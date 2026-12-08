@@ -784,8 +784,7 @@ toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
 its identity, conversation history, and Pane associations. Restore the
-Session from the sidebar’s Archived section, and its Panes from the Archived
-Panes list.
+Session, and its Panes, from the archive icon at the bottom of the sidebar.
 
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it

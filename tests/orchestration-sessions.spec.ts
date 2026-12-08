@@ -994,13 +994,9 @@ test('Session rows archive and restore without losing selection or associated Pa
     return mockWindow.__paneTestElectronMock.getOrchestrationSelectedSessionId();
   })).toBe('beta');
 
-  await page.getByRole('button', { name: 'Archived', exact: true }).click();
+  // Archived Sessions live in the archive icon's popover at the bottom of the sidebar.
+  await page.getByTestId('sidebar-archive-button').click();
   const archivedAlpha = page.getByTestId('archived-orchestration-session-alpha');
-  await expect(archivedAlpha).toBeVisible();
-  // The open Archived list survives the sidebar switching to the compact rail and back.
-  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Archived', exact: true })).toHaveAttribute('aria-expanded', 'true');
   await expect(archivedAlpha).toBeVisible();
   const archivedList = page.getByTestId('archived-orchestration-sessions').locator('..');
   await expect(archivedList.getByText('Panes', { exact: true })).toBeVisible();

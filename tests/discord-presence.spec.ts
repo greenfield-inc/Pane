@@ -22,7 +22,8 @@ test('sidebar Discord action opens the community invite', async ({ page }) => {
   const discord = page.getByRole('button', { name: 'Discord', exact: true });
   await expect(feedback).toBeVisible();
   await expect(discord).toBeVisible();
-  expect(await feedback.evaluate((element) => element.nextElementSibling?.textContent)).toContain('Discord');
+  // One icon row: Discord, then Feedback.
+  expect(await discord.evaluate((element) => element.nextElementSibling?.getAttribute('aria-label'))).toBe('Feedback');
   await discord.click();
 
   await expect.poll(() => openedExternalUrls(page)).toContain(inviteUrl);
@@ -37,7 +38,7 @@ test('sidebar footer keeps utility controls reachable at minimum width', async (
 
   const sidebarBounds = await page.getByTestId('sidebar').boundingBox();
   if (!sidebarBounds) throw new Error('Sidebar has no visible bounds');
-  for (const name of ['New project', 'Feedback', 'Discord', 'Settings']) {
+  for (const name of ['New project', 'Home', /^Archive: /, 'Discord', 'Feedback', 'Settings', 'More']) {
     const button = page.getByRole('button', { name, exact: true }).first();
     await expect(button).toBeVisible();
     const buttonBounds = await button.boundingBox();

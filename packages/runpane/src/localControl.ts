@@ -5558,7 +5558,7 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
     const left = result.remainingPath ? `its worktree folder was not removed: ${result.remainingPath} is still on disk` : 'its cleanup did not finish';
     console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but ${left}.`);
     if (result.cleanupError) console.error(result.cleanupError);
-    console.error("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.");
+    console.error("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.");
   } else {
     console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
   }
