@@ -52,10 +52,11 @@ Working habits for agents:
 - Close the tabs you opened when you are done.
 
 Every call answers within 45 seconds (plus a wait's own timeout), or fails with
-`ERR_BROWSER_CALL_TIMEOUT` and may still finish on the page. A screenshot needs the page to paint:
-when it gets no picture within 15 seconds (on some systems while Pane's window is minimized or
-covered) it fails with `ERR_BROWSER_SCREENSHOT_TIMEOUT`, and with a page dialog open it fails at
-once with `ERR_BROWSER_DIALOG_PENDING`.
+`ERR_BROWSER_CALL_TIMEOUT` and may still finish on the page. A screenshot needs the page to paint,
+and a page an agent is using is kept awake so it does
+([Awake while an agent uses it](#awake-while-an-agent-uses-it-idle-after)). When a capture still
+gets no picture within 15 seconds it fails with `ERR_BROWSER_SCREENSHOT_TIMEOUT`, and with a page
+dialog open it fails at once with `ERR_BROWSER_DIALOG_PENDING`.
 
 Snapshots show password fields, and every field of a page that holds a saved login, as dots. A dialog the page opens stays open until
 `browser_dialog` answers it or you answer it in the tab; until then every other action fails
@@ -166,14 +167,48 @@ and fails with `ERR_BROWSER_PERSON_DRIVING` after 4 minutes. With DevTools open 
 
 A tab's page lives on the computer that owns its Pane (the host), signed in with the host's
 sign-ins, and every agent call runs on that page. Each computer's own Panes keep that computer's
-sign-ins; nothing is copied between computers. When the tab is not in view, its page loads in the
-background and the tab never comes forward. With no Pane window (a headless host), Pane loads the
-page in a hidden window, where it hands no links to other apps, since nobody is there to approve
-them. When the window closes or comes back, each live page moves between it and
-a hidden window and reloads once from its URL.
+sign-ins; nothing is copied between computers.
 
-When the page doesn't load within 5 seconds, the call fails with `ERR_BROWSER_NOT_SHOWING`. A call
+An agent's call never depends on what Pane's window is doing. The window can be minimized, covered,
+hidden, on a locked screen or a disconnected desktop session, showing another Pane or another
+computer, or closed: the call runs the same on Windows, macOS and Linux. The tab never comes
+forward and nothing takes focus.
+
+- **A page that is already live** is the one the call uses: the tab's own view in the window, in
+  view or kept in the background.
+- **Otherwise Pane's main process loads the page itself**, at once, in a hidden window that is never
+  shown, in the same sign-in store as every other tab. It does this when there is no window (a
+  headless host), when the window shows another computer, and when a window that shows this
+  computer has not loaded the page within 5 seconds (its renderer is throttled, frozen or busy).
+  Only that last case waits, so the tab keeps its own view whenever the window can give it one.
+- **A page main loaded stays the tab's page** until the tab goes to sleep
+  ([Background tabs](#background-tabs)). When you open that tab in the window, the window shows
+  that same page as a live picture you can click and type in, at the tab's size, with what the
+  agent typed still there. After the tab sleeps, the window loads the tab's own view again from
+  its URL. A hidden page hands no links to other apps, since nobody is there to approve them.
+
+When the window closes or comes back, each live page moves between it and a hidden window and
+reloads once from its URL.
+
+A call on a tab that closed before its page could load fails with `ERR_BROWSER_NOT_SHOWING`. A call
 from an agent on another computer through `runpane workspace` fails with `ERR_BROWSER_LOCAL_ONLY`.
+
+### Awake while an agent uses it, idle after
+
+A page is **awake** while an agent's call runs on it and for 30 seconds after the agent's last
+call, and while a screen that draws it from frames has it on screen. Awake, Chromium treats the
+page as visible and focused wherever it is: its timers and animation frames run at full speed,
+`document.visibilityState` is `visible` (so pages that wait to be seen before loading or drawing
+carry on), and it paints, so `browser_screenshot` gets a picture.
+
+After those 30 seconds a page nobody sees goes **idle**: it is hidden to its own scripts and
+Chromium throttles it, with timers about once a second and no animation frames, to save power.
+The agent's next call wakes it at once, with everything on the page as it was. After 15 minutes
+with no call the tab sleeps and its page unloads ([Background tabs](#background-tabs)).
+
+Measured on Windows with a page main loaded behind a window showing another computer: 10 timer
+ticks a second (a 100 ms timer) while awake, 1 a second from 32 seconds after the last call, and
+10 a second again from the next call.
 
 ### On another screen
 
@@ -268,7 +303,8 @@ same time.
 While another device watches a tab, its page keeps running at full speed when hidden on the
 owning computer, and makes no sound there unless that computer's window shows it.
 
-A held page costs memory but next to no energy while it waits. Measured on a Mac with four held,
+A held page costs memory but next to no energy while it waits: 30 seconds after the agent's last
+call it idles, throttled, until the next one. Measured on a Mac with four held,
 hidden pages (three small test pages and a GitHub pull request page): about 70 MB each for the
 small pages and 100 MB for the GitHub page, 320 MB in all, with no CPU use and an energy impact of
 0.0 while idle.

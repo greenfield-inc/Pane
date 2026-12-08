@@ -35,6 +35,19 @@ export interface BrowserHost {
   page(panelId: string): BrowserPageContents | undefined;
   /** Whether this Pane has a window that can show a tab (headless hosts have none). */
   hasWindow(): boolean;
+  /**
+   * Whether the window's renderer said it mounts this computer's held tabs now. False with no
+   * window, while the window shows another computer, and until a renderer has reported.
+   */
+  windowMountsTabs(): boolean;
+  /**
+   * Main loads the tab's page itself, in a hidden window, and returns it at once (it may still be
+   * loading). The page is the tab's page until its hold ends; the window shows it as a stream.
+   * Undefined when the tab is gone.
+   */
+  mount(tab: ToolPanel): BrowserPageContents | undefined;
+  /** Whether main hosts the tab's page itself, in a hidden window (`mount`, or a host with no window). */
+  hosts(panelId: string): boolean;
   /** Where a Pane's screenshots go: its scratch folder, deleted with the Pane. */
   shotsDirectory(paneId: string): Promise<string>;
   /** A hidden window holding the tab's page (a host with no window) takes `size`, or its default size. */
@@ -116,7 +129,6 @@ interface ToolCall { tab: string | undefined; request: VerbRequest }
 /** Who called: the agent's Pane and tab. */
 interface BrowserCaller { paneId: string; panelId?: string; worktree?: string }
 
-const PAGE_WAIT_MS = 5_000;
 /** The person drives until this long after their last touch on a page an agent was driving. */
 export const TOUCH_HOLD_MS = 750;
 /** Password-like and key files browser_upload never sends. */
@@ -257,8 +269,14 @@ function checkedUploadPath(worktree: string | undefined, raw: string): string {
  * and when a screen that stopped reporting counts as gone (D-134). Deadlines: the longest a
  * screenshot, and any other call past its own wait, may take before the agent hears why.
  */
-export interface BrowserHoldSettings { limit: number; idleMs: number; sweepMs: number; watch: WatchLimits; screenshotMs: number; callMs: number }
-const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000 };
+export interface BrowserHoldSettings {
+  limit: number; idleMs: number; sweepMs: number; watch: WatchLimits; screenshotMs: number; callMs: number;
+  /** How long a page stays awake after an agent's last call on it, before it idles again. */
+  activeMs: number;
+  /** How long a call waits for the window to mount a page before main mounts it itself. */
+  pageWaitMs: number;
+}
+const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000, activeMs: 30_000, pageWaitMs: 5_000 };
 
 /**
  * The browser tools (docs/BROWSER_AGENTS.md): agents read and act on the browser tabs of their own
@@ -319,6 +337,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
   /** The screen each tab's page takes its size from, while one on another device controls it. */
   const controllers = new Map<string, string>();
+  /** The size each page main hosts last took from its tab in this computer's window. */
+  const filledTabs = new Map<string, string>();
   /** Tabs the person took over with the chip: they hold them until Hand to agent. */
   const chipHeld = new Set<string>();
   /** How each live page was last set up for its watchers, so a report that changes nothing touches nothing. */
@@ -461,24 +481,63 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     throw new PaneError('ERR_BROWSER_TAB_REQUIRED', `This Pane has ${tabs.length} browser tabs, so the call must name one. Nothing ran.`, `Pass --tab with one of: ${listing(tabs, caller)}.`);
   }
 
-  /** The tab's live page, brought forward (and waited for) when it is not showing. */
+  /**
+   * The tab's live page. A call never depends on what Pane's window does (#1961): when no page is
+   * live, main mounts one itself. Only a window whose renderer said it mounts this computer's tabs
+   * gets a moment to mount it first, so the person keeps the tab's own view; when it doesn't (it is
+   * throttled, frozen or busy), main mounts the page all the same. The tab never comes forward.
+   */
   async function livePage(tab: ToolPanel): Promise<BrowserPageContents> {
     let page = host.page(tab.id);
-    // The tab is held (runLocal holds it before this runs), so this computer mounts its page, hidden
-    // when it is not the tab in view; it never comes forward.
-    if (!page) {
-      const deadline = Date.now() + PAGE_WAIT_MS;
-      while (!page && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-        page = host.page(tab.id);
-      }
+    // The tab is held (runLocal holds it before this runs), so the window's renderer was told to mount it.
+    const deadline = Date.now() + holdSettings.pageWaitMs;
+    while (!page && host.windowMountsTabs() && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      page = host.page(tab.id);
     }
+    page ??= host.mount(tab);
     if (!page) {
       const paneName = services.sessionManager.getSession(tab.sessionId)?.name ?? 'this Pane';
-      const where = host.hasWindow() ? 'Pane\'s window' : 'a hidden window (Pane runs here without a window)';
-      throw new PaneError('ERR_BROWSER_NOT_SHOWING', `Tab ${tab.id} in ${paneName} did not load its page in ${where} within ${PAGE_WAIT_MS / 1000} seconds. Nothing ran.`, `Try again. If it fails again, ask the person to open ${paneName} in Pane.`);
+      throw new PaneError('ERR_BROWSER_NOT_SHOWING', `Tab ${tab.id} in ${paneName} closed before Pane could load its page. Nothing ran.`, 'List the tabs with browser_tabs, or open a new one with browser_open.');
     }
     return page;
+  }
+
+  /** When each tab's page goes idle again: `activeMs` after an agent's last call on it. */
+  const activeUntil = new Map<string, number>();
+  const activeTimers = new Map<string, NodeJS.Timeout>();
+  /** Calls running on each tab now. */
+  const running = new Map<string, number>();
+
+  /** An agent's call starts on the tab: its page is awake, hidden or not. */
+  function beginActive(tabId: string): void {
+    clearTimeout(activeTimers.get(tabId));
+    activeTimers.delete(tabId);
+    running.set(tabId, (running.get(tabId) ?? 0) + 1);
+    applyWatch(tabId);
+  }
+
+  /** The call ended: the page stays awake for `activeMs`, then idles until the next call. */
+  function endActive(tabId: string): void {
+    const left = (running.get(tabId) ?? 1) - 1;
+    if (left > 0) {
+      running.set(tabId, left);
+      return;
+    }
+    running.delete(tabId);
+    activeUntil.set(tabId, Date.now() + holdSettings.activeMs);
+    clearTimeout(activeTimers.get(tabId));
+    const timer = setTimeout(() => {
+      activeTimers.delete(tabId);
+      activeUntil.delete(tabId);
+      applyWatch(tabId);
+    }, holdSettings.activeMs);
+    timer.unref?.();
+    activeTimers.set(tabId, timer);
+  }
+
+  function isActive(tabId: string): boolean {
+    return running.has(tabId) || (activeUntil.get(tabId) ?? 0) > Date.now();
   }
 
   function driverFor(tabId: string, page: BrowserPageContents): PageDriver {
@@ -527,9 +586,11 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
 
   /**
-   * Sets up a tab's live page for the screens watching it: a page another device watches keeps
-   * running while hidden here, and makes no sound here unless this computer's window shows it.
-   * A page that woke from sleep gets back the size a viewer gave it.
+   * Sets up a tab's live page for who uses it now. A page is awake (PageDriver.setAwake) while an
+   * agent's call runs on it and for `activeMs` after, and while a screen that draws it from frames
+   * has it on screen; otherwise a hidden page idles, throttled, to save power. A page another
+   * device watches makes no sound here unless this computer's window shows it. A page that woke
+   * from sleep gets back the size a viewer gave it.
    */
   function applyWatch(tabId: string): void {
     if (sizeOutlivedItsScreen(tabId)) {
@@ -542,11 +603,18 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     // Only a screen that has the tab on screen keeps it running unthrottled here.
     const remote = viewers.some(viewer => viewer.kind !== 'host' && viewer.onScreen);
     const shownHere = viewers.some(viewer => viewer.kind === 'host' && viewer.onScreen);
+    // A page main hosts is drawn from frames on every screen, this computer's window included.
+    const hosted = host.hosts(tabId);
+    const awake = isActive(tabId) || remote || (hosted && shownHere);
+    // A page nobody ever woke has no driver, and needs none to stay idle.
+    if (awake || pages.has(page.id)) void driverFor(tabId, page).setAwake(awake).catch(cause => console.warn(`[browser] Could not ${awake ? 'wake' : 'idle'} tab ${tabId}'s page:`, cause));
     const key = JSON.stringify([remote, shownHere]);
     if (applied.get(page.id) !== key) {
       if (!applied.has(page.id)) page.once('destroyed', () => applied.delete(page.id));
       applied.set(page.id, key);
-      page.setBackgroundThrottling(!remote);
+      // A tab's own view in the window keeps running for another device this way. A hosted page is
+      // hidden for good, so only setAwake runs it: turning throttling off would leave it running.
+      if (!hosted) page.setBackgroundThrottling(!remote);
       page.setAudioMuted(remote && !shownHere);
     }
     const size = tabOf(tabId)?.pageSize;
@@ -568,6 +636,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   /** Sets (or clears) the size a viewer in control gave the tab's page, and keeps it in the tab. */
   async function setPageSize(tabId: string, size: BrowserPageSize | undefined): Promise<void> {
     if (!size) controllers.delete(tabId);
+    filledTabs.delete(tabId);
     const tab = host.tab(tabId);
     if (!tab) return;
     const state = tabState(tab);
@@ -675,6 +744,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     // A size whose screen left goes back before the call, so the agent works on (and captures) the page at its own size.
     if (sizeOutlivedItsScreen(tab.id)) await setPageSize(tab.id, undefined);
     host.setBusy(tab.id, true);
+    beginActive(tab.id);
     const documentBefore = documents.get(contents.id);
     let outcome: VerbOutcome;
     try {
@@ -684,6 +754,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       outcome = await withinDeadline(tab, request, runVerb(driverFor(tab.id, contents), contents, request));
     } finally {
       host.setBusy(tab.id, false);
+      endActive(tab.id);
     }
     refuseNonWebPage(contents, 'is now on');
     // Typing that loaded a new document (Enter submitting the form) left nothing typed on the page.
@@ -936,6 +1007,18 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       // The page follows the size of the screen in control as it changes (a window resized, a
       // sidebar closed), once the size holds still, so a drag doesn't reflow it at frame rate.
       if (controllers.get(id) === viewerId && tabOf(id)?.pageSize) followSize(id, viewerId);
+      // A page main hosts fills its tab in this computer's window, as the tab's own view would,
+      // unless a screen on another device gave it its size.
+      if (kind === 'host' && decoded.onScreen && host.hosts(id) && !tabOf(id)?.pageSize) {
+        const size = { width: Math.min(PAGE_MAX.width, Math.max(PAGE_MIN, Math.round(decoded.width))), height: Math.min(PAGE_MAX.height, Math.max(PAGE_MIN, Math.round(decoded.height))), mobile: false };
+        // A page that woke from sleep is a new page, at its default size again.
+        const key = `${host.page(id)?.id ?? 0}:${size.width}x${size.height}`;
+        if (filledTabs.get(id) !== key) {
+          filledTabs.set(id, key);
+          host.sizeHidden(id, size);
+          void refreshStill(id);
+        }
+      }
     }
     applyWatch(id);
     return { success: true };
@@ -1254,6 +1337,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   return () => {
     clearInterval(sweeper);
     for (const timer of resizeTimers.values()) clearTimeout(timer);
+    for (const timer of activeTimers.values()) clearTimeout(timer);
   };
 }
 

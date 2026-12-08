@@ -21,10 +21,55 @@ const BROWSER_AGENT_CURSOR_EVENT = 'browser-panel:agent-cursor';
 const BROWSER_HELD_EVENT = 'browser-panel:held';
 /** A call runs on a tab, so its page paints while hidden. */
 const BROWSER_BUSY_EVENT = 'browser-panel:busy';
+/** The window's renderer says whether it mounts this computer's held tabs (it shows this computer, not another). */
+export const BROWSER_MOUNTS_CHANNEL = 'browser-panel:mounts-tabs';
+
+/** The renderer that said it mounts this computer's held tabs, until it loads a new document or goes. */
+let mounting: WebContents | undefined;
+/** Tells the window which tabs are held and which main hosts, once electronBrowserHost has run. */
+let announceHeld: (() => void) | undefined;
+
+/**
+ * The window's renderer reports whether it mounts this computer's held tabs. It does while it shows
+ * this computer; showing another one, it asks that computer for its tabs and never learns of this
+ * computer's, so main loads their pages itself (#1961).
+ */
+export function reportWindowMounts(renderer: WebContents, mounts: boolean): void {
+  // Only Pane's own window mounts tabs: never a page in a tab, or another window.
+  if (renderer !== popupHost?.getMainWindow()?.webContents) return;
+  if (!mounts) {
+    if (mounting === renderer) mounting = undefined;
+    return;
+  }
+  if (mounting !== renderer) {
+    mounting = renderer;
+    // A renderer that loads a new document, crashes or closes mounts nothing until it reports again.
+    const forget = () => {
+      renderer.off('did-start-navigation', onNavigation);
+      renderer.off('render-process-gone', forget);
+      if (mounting === renderer) mounting = undefined;
+    };
+    const onNavigation = (_details: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) forget(); };
+    renderer.on('did-start-navigation', onNavigation);
+    renderer.on('render-process-gone', forget);
+    renderer.once('destroyed', forget);
+  }
+  // A renderer that just loaded has forgotten which tabs are held and which main hosts: tell it again.
+  announceHeld?.();
+}
 
 /** Browser tabs as this computer's main process has them: the panel store and the pages its window registered. */
 export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, commandRegistry: PaneCommandRegistry, sessions: Pick<NodeJS.EventEmitter, 'on'>): BrowserHost {
   popupHost = { getMainWindow, commandRegistry };
+  /** What setHeld last handed over, to tell the window again when main mounts a page itself. */
+  let held: readonly string[] = [];
+  let hadWindow = getMainWindow() !== null;
+  const announce = () => {
+    const window = getMainWindow();
+    if (!window || window.isDestroyed()) return;
+    window.webContents.send(BROWSER_HELD_EVENT, { tabs: held.map(panelId => ({ panelId, sessionId: panelManager.getPanel(panelId)?.sessionId, painting: remotelyWatched.has(panelId), hosted: hostedPages.has(panelId) })) });
+  };
+  announceHeld = announce;
   // A sign-in popup's tab closed: its page goes with it.
   panelManager.onPanelDeleted(panelId => {
     const popup = popupPages.get(panelId);
@@ -58,10 +103,21 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     },
     page: (panelId) => newestPage(panelId),
     sizeHidden: (panelId, size) => {
-      const window = headlessPages.get(panelId) ?? popupPages.get(panelId);
+      const window = hostedPages.get(panelId) ?? popupPages.get(panelId);
       if (window && !window.isDestroyed()) window.setContentSize(size?.width ?? HIDDEN_PAGE.width, size?.height ?? HIDDEN_PAGE.height);
     },
     hasWindow: () => getMainWindow() !== null,
+    windowMountsTabs: () => {
+      const window = getMainWindow();
+      return window !== null && !window.isDestroyed() && mounting === window.webContents && !mounting.isDestroyed() && !mounting.isCrashed();
+    },
+    hosts: (panelId) => { const window = hostedPages.get(panelId); return window !== undefined && !window.isDestroyed(); },
+    mount: (tab) => {
+      const page = hostPage(tab.id);
+      // The window draws a page main hosts as a stream, and never mounts a second one.
+      if (page) announce();
+      return page;
+    },
     shotsDirectory: async (paneId) => path.join(await paneScratchDirectory(paneId) ?? os.tmpdir(), 'browser-screenshots'),
     showCursor: (panelId, x, y) => getMainWindow()?.webContents.send(BROWSER_AGENT_CURSOR_EVENT, { panelId, x, y }),
     name: () => os.hostname().replace(/\.local$/i, ''),
@@ -78,17 +134,22 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     },
     setHeld: (tabIds, painting) => {
       remotelyWatched = new Set(painting);
+      held = [...tabIds];
       const window = getMainWindow();
       if (!window) {
-        holdHeadless(tabIds);
+        // Nothing else can mount a page here, so every held tab's page is hosted.
+        hadWindow = false;
+        releaseHostedExcept(tabIds);
+        for (const panelId of tabIds) hostPage(panelId);
         return;
       }
-      const paint = new Set(painting);
+      // The window is back: its tabs hold the pages again, so the hidden windows go (each page reloads once).
+      // A page main hosted while the window was there stays until its hold ends.
+      releaseHostedExcept(hadWindow ? tabIds : []);
+      hadWindow = true;
       // While another device streams a tab, the window keeps painting even when minimized or covered.
-      window.webContents.setBackgroundThrottling(paint.size === 0);
-      window.webContents.send(BROWSER_HELD_EVENT, { tabs: tabIds.map(panelId => ({ panelId, sessionId: panelManager.getPanel(panelId)?.sessionId, painting: paint.has(panelId) })) });
-      // The window is back: its tabs hold the pages now, so the hidden windows go.
-      holdHeadless([]);
+      window.webContents.setBackgroundThrottling(remotelyWatched.size === 0);
+      announce();
     },
     onDownload: (listener) => {
       void app.whenReady().then(() => {
@@ -121,14 +182,17 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
 
 /** A remounted tab registers a new page id and the old ones stay mapped, so the newest live one wins. */
 function newestPage(panelId: string): Electron.WebContents | undefined {
+  // A page main hosts is the tab's page for as long as it lives, whatever the window mounts meanwhile.
+  const hosted = hostedPages.get(panelId);
+  if (hosted && !hosted.isDestroyed()) return hosted.webContents;
   let newest: Electron.WebContents | undefined;
   for (const [id, context] of getPaneWebviewContextMap()) {
     if (context.panelId !== panelId) continue;
     const contents = webContents.fromId(id);
-    // Only a browser tab's own page (a tab's webview, or the hidden window holding it on a host with
-    // no window): never another kind of WebContents that reused a mapped id.
+    // Only a browser tab's own page (a tab's webview, or a sign-in popup's hidden window): never
+    // another kind of WebContents that reused a mapped id.
     if (!contents || contents.isDestroyed()) continue;
-    if (contents.getType() !== 'webview' && headlessPages.get(panelId)?.webContents !== contents && popupPages.get(panelId)?.webContents !== contents) continue;
+    if (contents.getType() !== 'webview' && popupPages.get(panelId)?.webContents !== contents) continue;
     if (!newest || contents.id > newest.id) newest = contents;
   }
   return newest;
@@ -137,8 +201,13 @@ function newestPage(panelId: string): Electron.WebContents | undefined {
 /** A hidden page's size while no screen on another device controls it. */
 const HIDDEN_PAGE = { width: 1280, height: 800 };
 
-/** A host with no window keeps each held tab's page in a hidden window, in the shared sign-in store. */
-const headlessPages = new Map<string, BrowserWindow>();
+/**
+ * Pages main hosts itself, by tab: each in a hidden window, in the shared sign-in store. Main hosts
+ * a held tab's page whenever the window's renderer doesn't mount it: there is no window, the window
+ * shows another computer, or its renderer did not mount the page in time (#1961). A hosted page
+ * lives until the tab's hold ends, and never depends on what the window does.
+ */
+const hostedPages = new Map<string, BrowserWindow>();
 
 /** Sign-in popups that became tabs, by tab: each one's hidden window, still linked to its opener. */
 const popupPages = new Map<string, BrowserWindow>();
@@ -292,28 +361,41 @@ function guardHeadlessPage(contents: Electron.WebContents): void {
   session.fromPartition(SHARED_BROWSER_PARTITION).setPermissionRequestHandler((_contents, permission, callback) => callback(permission !== 'openExternal'));
 }
 
-function holdHeadless(tabIds: readonly string[]): void {
+/** Closes the hosted pages of tabs that are no longer held: the tab sleeps, and reloads from its URL on next use. */
+function releaseHostedExcept(tabIds: readonly string[]): void {
   const wanted = new Set(tabIds);
-  for (const [panelId, window] of headlessPages) {
+  for (const [panelId, window] of hostedPages) {
     if (wanted.has(panelId)) continue;
-    headlessPages.delete(panelId);
+    hostedPages.delete(panelId);
     if (!window.isDestroyed()) window.destroy();
   }
-  for (const panelId of wanted) {
-    // A sign-in popup's tab already has its page, linked to its opener.
-    if (headlessPages.has(panelId) || popupPages.has(panelId)) continue;
-    const panel = panelManager.getPanel(panelId);
-    const url = decodeOptionalBoundary(panel?.state.customState, boundary.object({ currentUrl: boundary.optional(boundary.string) }))?.currentUrl;
-    if (!panel || !url) continue;
-    const webPreferences = { partition: SHARED_BROWSER_PARTITION };
-    hardenWebviewPreferences(webPreferences);
-    const size = decodeOptionalBoundary(panel.state.customState, boundary.object({ pageSize: boundary.optional(boundary.object({ width: boundary.number, height: boundary.number })) }))?.pageSize ?? HIDDEN_PAGE;
-    const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: true, webPreferences });
-    guardHeadlessPage(window.webContents);
-    headlessPages.set(panelId, window);
-    getPaneWebviewContextMap().set(window.webContents.id, { panelId, sessionId: panel.sessionId });
-    window.webContents.once('destroyed', () => { if (headlessPages.get(panelId) === window) headlessPages.delete(panelId); });
-    rememberUrl(window.webContents, panelId);
-    void window.loadURL(url).catch(error => console.warn(`[browser] A held tab's hidden page did not load ${url}:`, error));
-  }
+}
+
+/**
+ * The page main hosts for a tab, mounted now if it has none: a hidden window that is never shown,
+ * focused or brought forward, so it loads and runs the same whether Pane's window is minimized,
+ * covered, on a locked screen, showing another computer, or absent. Undefined when the tab is gone.
+ */
+function hostPage(panelId: string): WebContents | undefined {
+  // A sign-in popup's tab already has its page, linked to its opener.
+  const existing = hostedPages.get(panelId) ?? popupPages.get(panelId);
+  if (existing && !existing.isDestroyed()) return existing.webContents;
+  const panel = panelManager.getPanel(panelId);
+  if (!panel) return undefined;
+  const state = decodeOptionalBoundary(panel.state.customState, boundary.object({ currentUrl: boundary.optional(boundary.string), pageSize: boundary.optional(boundary.object({ width: boundary.number, height: boundary.number })) }));
+  const webPreferences = { partition: SHARED_BROWSER_PARTITION };
+  hardenWebviewPreferences(webPreferences);
+  const size = state?.pageSize ?? HIDDEN_PAGE;
+  // Hidden from the start, and for good: the page idles, throttled, unless the tools keep it awake
+  // (PageDriver.setAwake), which is the only thing that runs and paints it.
+  const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: false, webPreferences });
+  guardHeadlessPage(window.webContents);
+  hostedPages.set(panelId, window);
+  getPaneWebviewContextMap().set(window.webContents.id, { panelId, sessionId: panel.sessionId });
+  window.webContents.once('destroyed', () => { if (hostedPages.get(panelId) === window) hostedPages.delete(panelId); });
+  rememberUrl(window.webContents, panelId);
+  // A tab with no address yet has an empty page, as it does in the window.
+  const url = state?.currentUrl || 'about:blank';
+  void window.loadURL(url).catch(error => console.warn(`[browser] A held tab's hidden page did not load ${url}:`, error));
+  return window.webContents;
 }

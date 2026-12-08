@@ -33,7 +33,11 @@ const lastRects = new Map<string, { left: number; top: number; width: number; he
 const lastPanels = new Map<string, ToolPanel>();
 /** Held tabs whose Pane's tabs this window asked main for, so it asks once. */
 const requested = new Set<string>();
-let held: ReadonlyArray<{ panelId: string; sessionId?: string; painting?: boolean }> = [];
+/** `hosted`: main loaded the tab's page itself, in a hidden window; this window draws it as a stream. */
+interface HeldTab { panelId: string; sessionId?: string; painting?: boolean; hosted?: boolean }
+let held: readonly HeldTab[] = [];
+/** The window tells main whether it mounts this computer's held tabs: only while it shows this computer. */
+const MOUNTS_CHANNEL = 'browser-panel:mounts-tabs';
 const busy = new Map<string, number>();
 /** The expanded tab's id once its page was drawn over its view's main content (T-161). */
 let drawnExpanded: string | null = null;
@@ -92,7 +96,14 @@ export const BrowserLayer = memo(function BrowserLayer() {
   const panelsBySession = usePanelStore(state => state.panels);
   const [, relayout] = useState(0);
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
-  const remote = useRemoteRuntimeState().connectionState.mode === 'remote';
+  const runtime = useRemoteRuntimeState();
+  const remote = runtime.connectionState.mode === 'remote';
+  // Main waits for this window to mount an agent's tab only while it shows this computer: showing
+  // another one, it asks that computer for its tabs and never learns of this computer's (#1961).
+  const mountsTabs = runtime.connectionKnown && !remote;
+  useEffect(() => {
+    void window.electronAPI?.invoke(MOUNTS_CHANNEL, mountsTabs)?.catch(() => undefined);
+  }, [mountsTabs]);
   // An expanded tab's page is drawn over its view's main content instead of its slot (T-161). Only its rect and
   // stacking change: the page element stays where it is, so its webview never reloads.
   const expandedId = useExpandedTabStore(state => state.expandedId);
@@ -101,7 +112,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
   useEffect(() => {
     const onHeld = (event: Event) => {
       // SAFETY: preload dispatches this event with main's { tabs } payload.
-      held = (event as CustomEvent<{ tabs: Array<{ panelId: string; sessionId?: string; painting?: boolean }> }>).detail.tabs;
+      held = (event as CustomEvent<{ tabs: HeldTab[] }>).detail.tabs;
       changed();
     };
     window.addEventListener(HELD_EVENT, onHeld);
@@ -150,6 +161,8 @@ export const BrowserLayer = memo(function BrowserLayer() {
   for (const id of lastPanels.keys()) if (!ids.has(id)) lastPanels.delete(id);
   // Another device streams these, so their pages keep drawing while hidden here.
   const streamed = new Set(held.filter(tab => tab.painting).map(tab => tab.panelId));
+  // Main hosts these pages itself; a webview here would be a second page for the same tab.
+  const hosted = new Set(held.filter(tab => tab.hosted).map(tab => tab.panelId));
   const shown = new Map<string, WatchedTab>();
   // Main hears which tabs this window shows, so their pages outlive a switch away.
   useEffect(() => reportShownTabs(shown));
@@ -201,7 +214,8 @@ export const BrowserLayer = memo(function BrowserLayer() {
         // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
         const signInPopup = (panel.state.customState as BrowserPanelState | undefined)?.signInPopup === true;
         // A sign-in popup's page lives only in a hidden window on its host, this computer included: every screen streams it.
-        const fromHost = signInPopup || (remote && !held.some(tab => tab.panelId === id));
+        const hostedHere = hosted.has(id);
+        const fromHost = signInPopup || hostedHere || (remote && !held.some(tab => tab.panelId === id));
         if (visible && !fromHost) shown.set(id, { width: rect.width, height: rect.height });
         // A hidden page is not drawn, and Chromium throttles it. While a call runs on it, or another
         // device streams it, it is drawn fully transparent under the tab in view, so its frames are current.
@@ -221,7 +235,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
             <PanelErrorBoundary panelId={panel.id}>
               <Suspense fallback={null}>
                 {fromHost
-                  ? <StreamedBrowserPanel panel={panel} isActive={visible} ownCopy={onViewLive => <BrowserPanel panel={panel} isActive={visible} onViewLive={onViewLive} />} />
+                  ? <StreamedBrowserPanel panel={panel} isActive={visible} hostOnly={hostedHere} ownCopy={onViewLive => <BrowserPanel panel={panel} isActive={visible} onViewLive={onViewLive} />} />
                   : <BrowserPanel panel={panel} isActive={visible} />}
               </Suspense>
             </PanelErrorBoundary>

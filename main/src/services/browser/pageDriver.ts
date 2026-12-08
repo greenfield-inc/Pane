@@ -205,6 +205,7 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
+  private awake = false;
   private unfocusTimer: NodeJS.Timeout | undefined;
   private screenshots: Promise<void> = Promise.resolve();
   private actions: Promise<void> = Promise.resolve();
@@ -294,9 +295,32 @@ export class PageDriver {
   private unfocusNow(): void {
     clearTimeout(this.unfocusTimer);
     this.unfocusTimer = undefined;
+    // A page kept awake stays visible and focused until it is let idle (setAwake).
+    if (this.awake) return;
     // A closed page has nothing to give focus back to; touching its debugger would throw.
     if (this.contents.isDestroyed()) return;
     if (this.contents.debugger.isAttached()) void this.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined);
+  }
+
+  /**
+   * Keeps the page awake, or lets it idle. Awake, Chromium treats the page as visible and focused
+   * wherever it is (a hidden window, a minimized or covered one, a locked screen): its timers and
+   * frames run at full speed, `document.visibilityState` is `visible`, and it paints, so a capture
+   * gets a picture. Idle, the page is whatever its view is: a page nobody sees is hidden, and
+   * Chromium throttles it (timers about once a second, no frames), which is what saves power.
+   * The same switch on Windows, macOS and Linux: it never depends on a window's state.
+   */
+  async setAwake(awake: boolean): Promise<void> {
+    if (this.contents.isDestroyed()) return;
+    if (this.awake === awake && (!awake || this.contents.debugger.isAttached())) return;
+    this.awake = awake;
+    if (awake) {
+      await this.attach();
+      await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    } else if (!this.unfocusTimer) {
+      // Typing keeps the page's focus a while longer (unfocusLater); its timer ends it.
+      this.unfocusNow();
+    }
   }
 
   // Actions on one page run one at a time: two agents' typing never interleaves in one field.
@@ -1032,7 +1056,7 @@ export class PageDriver {
     if (this.listening) return;
     this.listening = true;
     // Chromium drops emulation with the session, so the size is set again on the next attach.
-    this.contents.debugger.on('detach', () => { this.listening = false; this.dialog = undefined; this.chooser = undefined; this.size = undefined; this.cast = undefined; });
+    this.contents.debugger.on('detach', () => { this.listening = false; this.dialog = undefined; this.chooser = undefined; this.size = undefined; this.cast = undefined; this.awake = false; });
     this.contents.debugger.on('message', (_event, method, params) => {
       if (method === 'Page.javascriptDialogOpening') {
         const opened = decodeOptionalBoundary(params, dialogEventSchema);
