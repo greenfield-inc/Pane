@@ -174,6 +174,7 @@ const CONTRACT_SECTION_9 = {
         "login"
       ],
       "onboarding": true,
+      "loops": true,
       "onboardingPanelId": "__pane_chat_terminal__",
       "chat": {
         "adapter": {
@@ -262,6 +263,7 @@ const CONTRACT_SECTION_9 = {
         "login"
       ],
       "onboarding": true,
+      "loops": true,
       "chat": {
         "adapter": {
           "package": "@agentclientprotocol/codex-acp",
@@ -355,6 +357,7 @@ const CONTRACT_SECTION_9 = {
         "login"
       ],
       "onboarding": true,
+      "loops": true,
       "chat": {
         "args": [
           "acp"
@@ -569,6 +572,7 @@ const CONTRACT_SECTION_9 = {
         "acp",
         "--login"
       ],
+      "loops": true,
       "chat": {
         "args": [
           "acp"
@@ -3212,7 +3216,7 @@ const CONTRACT_SECTION_11 = [
     "name": "loops create",
     "summary": "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
     "usage": [
-      "runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]"
+      "runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -3232,7 +3236,7 @@ const CONTRACT_SECTION_11 = [
     "name": "loops update",
     "summary": "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
     "usage": [
-      "runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]"
+      "runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor|agy>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "idempotent": true,
@@ -4657,7 +4661,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane machine health [--json]",
       "  runpane machine cleanup --kind <kind> [--yes] [--json]",
       "  runpane loops list [--json]",
-      "  runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>] --yes",
+      "  runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>] --yes",
       "  runpane loops update|run|pause|resume|delete --loop <id> --yes",
       "  runpane todos list [--all] [--json]",
       "  runpane todos create <title> [--summary <markdown>] [--done-when <text>]... [--parent <T-n>] [--repo <selector>] [--no-start] [--json]",
@@ -6280,8 +6284,8 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  runpane loops list [--json] [--pane-dir <path>]",
-      "  runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "  runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "  runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "  runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor|agy>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
       "  runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]",
       "  runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]",
       "  runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]",
@@ -6299,7 +6303,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "loops create": [
       "Usage:",
-      "runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
       "",
       "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
       "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
@@ -6340,7 +6344,7 @@ const CONTRACT_SECTION_13 = {
       "                                  it gets, not only loop runs.",
       "  --name <name>                   Loop name.",
       "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
+      "  --agent <claude|codex|cursor|agy>  Agent each run starts; for a Session loop, the Session's agent.",
       "                                  Runs skip permission prompts.",
       "  --tool-command <command>        Command each run starts instead of an agent, such as",
       "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
@@ -6358,7 +6362,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "loops update": [
       "Usage:",
-      "runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor|agy>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
       "",
       "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
       "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
@@ -6400,7 +6404,7 @@ const CONTRACT_SECTION_13 = {
       "                                  it gets, not only loop runs.",
       "  --name <name>                   Loop name.",
       "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
+      "  --agent <claude|codex|cursor|agy>  Agent each run starts; for a Session loop, the Session's agent.",
       "                                  Runs skip permission prompts.",
       "  --tool-command <command>        Command each run starts instead of an agent, such as",
       "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
@@ -7761,7 +7765,7 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane machine health [--json]",
       "  python -m runpane machine cleanup --kind <kind> [--yes] [--json]",
       "  python -m runpane loops list [--json]",
-      "  python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>] --yes",
+      "  python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>] --yes",
       "  python -m runpane loops update|run|pause|resume|delete --loop <id> --yes",
       "  python -m runpane todos list [--all] [--json]",
       "  python -m runpane todos create <title> [--summary <markdown>] [--done-when <text>]... [--parent <T-n>] [--repo <selector>] [--no-start] [--json]",
@@ -9266,8 +9270,8 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  python -m runpane loops list [--json] [--pane-dir <path>]",
-      "  python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "  python -m runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "  python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "  python -m runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor|agy>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
       "  python -m runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]",
       "  python -m runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]",
       "  python -m runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]",
@@ -9285,7 +9289,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "loops create": [
       "Usage:",
-      "python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor|agy>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
       "",
       "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
       "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
@@ -9326,7 +9330,7 @@ const CONTRACT_SECTION_13 = {
       "                                  it gets, not only loop runs.",
       "  --name <name>                   Loop name.",
       "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
+      "  --agent <claude|codex|cursor|agy>  Agent each run starts; for a Session loop, the Session's agent.",
       "                                  Runs skip permission prompts.",
       "  --tool-command <command>        Command each run starts instead of an agent, such as",
       "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
@@ -9344,7 +9348,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "loops update": [
       "Usage:",
-      "python -m runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
+      "python -m runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor|agy>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
       "",
       "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
       "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
@@ -9386,7 +9390,7 @@ const CONTRACT_SECTION_13 = {
       "                                  it gets, not only loop runs.",
       "  --name <name>                   Loop name.",
       "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
+      "  --agent <claude|codex|cursor|agy>  Agent each run starts; for a Session loop, the Session's agent.",
       "                                  Runs skip permission prompts.",
       "  --tool-command <command>        Command each run starts instead of an agent, such as",
       "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
@@ -19871,7 +19875,8 @@ const CONTRACT_SECTION_16 = {
         "enum": [
           "claude",
           "codex",
-          "cursor"
+          "cursor",
+          "agy"
         ]
       },
       "toolCommand": {
@@ -19922,7 +19927,8 @@ const CONTRACT_SECTION_16 = {
         "enum": [
           "claude",
           "codex",
-          "cursor"
+          "cursor",
+          "agy"
         ]
       },
       "toolCommand": {
@@ -30503,7 +30509,7 @@ const CONTRACT_SECTION_17 = {
         },
         {
           "name": "--agent",
-          "value": "<claude|codex|cursor>",
+          "value": "<claude|codex|cursor|agy>",
           "required": false,
           "description": "Agent each run starts; for a Session loop, the Session's agent. Pass this or --tool-command."
         },
@@ -30618,7 +30624,7 @@ const CONTRACT_SECTION_17 = {
         },
         {
           "name": "--agent",
-          "value": "<claude|codex|cursor>",
+          "value": "<claude|codex|cursor|agy>",
           "required": false,
           "description": "Agent each run starts; for a Session loop, the Session's agent. Pass this or --tool-command."
         },

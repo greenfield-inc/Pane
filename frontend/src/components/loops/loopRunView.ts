@@ -1,4 +1,4 @@
-import type { Loop, LoopRun } from '../../../../shared/types/loop';
+import { DEFAULT_LOOP_AGENT, type Loop, type LoopRun } from '../../../../shared/types/loop';
 import type { AgentState } from '../../../../shared/types/agentStatus';
 import type { Session } from '../../types/session';
 import { usePanelStore } from '../../stores/panelStore';
@@ -129,7 +129,7 @@ export function runWarning(view: LoopRunView): string | null {
 export function describeLoopCommand(loop: Pick<Loop, 'agent' | 'toolCommand' | 'initialInput'>): string {
   if (loop.toolCommand) return loop.toolCommand;
   const input = loop.initialInput?.trim();
-  return input ? `${loop.agent ?? 'claude'} · "${input}"` : loop.agent ?? 'claude';
+  return input ? `${loop.agent ?? DEFAULT_LOOP_AGENT} · "${input}"` : loop.agent ?? DEFAULT_LOOP_AGENT;
 }
 
 export const RUN_DOT_CLASS = {

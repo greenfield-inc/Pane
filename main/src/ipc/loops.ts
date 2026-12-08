@@ -5,7 +5,7 @@ import type { StoredLoop } from '../services/loops/loopRepository';
 import type { LoopRunStart, LoopSessionRecovery } from '../services/loops/loopManager';
 import { previewLoopSchedule } from '../services/loops/loopSchedule';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { LOOP_AGENTS, LOOP_NEW_SESSION, isLoopAgent, loopInputSchema, loopSlug, type LoopAgent } from '../../../shared/types/loop';
+import { DEFAULT_LOOP_AGENT, LOOP_AGENTS, LOOP_NEW_SESSION, isLoopAgent, loopInputSchema, loopSlug, type LoopAgent } from '../../../shared/types/loop';
 import { ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX } from '../../../shared/types/orchestrationSession';
 import type { RunpanePaneCreateRequest } from '../../../shared/types/runpaneOrchestration';
 import { PaneError } from '../../../shared/paneError';
@@ -50,7 +50,8 @@ const loopSessionSchema = boundary.object({
     launchCommand: boundary.optional(boundary.string),
     archived: boundary.optional(boundary.boolean),
     isPinned: boundary.optional(boundary.boolean),
-    panelIds: boundary.object({ claude: boundary.string, codex: boundary.string, cursor: boundary.string }),
+    // SAFETY: Object.fromEntries over LOOP_AGENTS sets every LoopAgent key to boundary.string.
+    panelIds: boundary.object(Object.fromEntries(LOOP_AGENTS.map(id => [id, boundary.string])) as Record<LoopAgent, typeof boundary.string>),
   }),
 });
 // The Session path also reads why a wait failed and what the panel is running.
@@ -131,7 +132,7 @@ export async function startLoopRun(
       pinned: false,
       tool: loop.toolCommand
         ? { command: loop.toolCommand, initialInput: loop.initialInput }
-        : { agent: loop.agent ?? 'claude', initialInput: loop.initialInput },
+        : { agent: loop.agent ?? DEFAULT_LOOP_AGENT, initialInput: loop.initialInput },
     }],
   };
   const result = decodeBoundary(await commandRegistry.invoke('runpane:panes:create', [request]), paneCreateResultSchema);

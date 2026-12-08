@@ -11,14 +11,6 @@
     "reason": "'cursor' here is the Cursor editor (Open in Cursor), not the Cursor agent.",
     "count": 1
   },
-  "frontend/src/components/loops/LoopDrawer.tsx": {
-    "reason": "Loops' own agent list; Loops are outside this plan's scope.",
-    "count": 6
-  },
-  "frontend/src/components/loops/loopRunView.ts": {
-    "reason": "Loops' own agent list; Loops are outside this plan's scope.",
-    "count": 2
-  },
   "frontend/src/components/sessionImport/SessionImportCard.tsx": {
     "reason": "Vendor file formats: sessions imported from other tools.",
     "count": 2
@@ -62,10 +54,6 @@
   "main/src/database/models.ts": {
     "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
     "count": 2
-  },
-  "main/src/ipc/loops.ts": {
-    "reason": "Loops' own agent list; Loops are outside this plan's scope.",
-    "count": 1
   },
   "main/src/ipc/missionControl.ts": {
     "reason": "Mission Control reads Claude and Codex transcripts (vendor file formats).",
@@ -275,17 +263,13 @@
     "reason": "Demo fixture data shown in the phone's demo mode.",
     "count": 9
   },
-  "packages/runpane-py/src/runpane/local_control.py": {
-    "reason": "Loops' own agent list; Loops are outside this plan's scope.",
-    "count": 3
-  },
   "packages/runpane/src/handoff.ts": {
     "reason": "Deferred terminal launch: each agent CLI's model and effort flags and session carry in a handoff.",
     "count": 8
   },
   "packages/runpane/src/localControl.ts": {
-    "reason": "Wire decoders matching the host's terminal agent shapes and Loops (published runpane).",
-    "count": 10
+    "reason": "Wire decoders matching the host's usage provider shapes (published runpane).",
+    "count": 4
   },
   "packages/runpane/src/nativeSession.ts": {
     "reason": "Vendor file format: carries each agent's own session store in a handoff.",
@@ -306,10 +290,6 @@
   "shared/types/customCommandResume.ts": {
     "reason": "Deferred terminal resume: custom command resume modes per agent.",
     "count": 13
-  },
-  "shared/types/loop.ts": {
-    "reason": "Loops' own agent list; Loops are outside this plan's scope.",
-    "count": 3
   },
   "shared/types/missionControl.ts": {
     "reason": "Mission Control reads Claude and Codex transcripts (vendor file formats).",

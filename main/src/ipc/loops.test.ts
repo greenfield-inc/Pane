@@ -4,6 +4,7 @@ import type { StoredLoop } from '../services/loops/loopRepository';
 import { agentFarmProfileOf } from '../services/sessionMove/rules';
 import { prepareLoopSession, startLoopRun } from './loops';
 import { PaneError } from '../../../shared/paneError';
+import { isLoopAgent, loopInputSchema } from '../../../shared/types/loop';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 // Slot times are worked for New York: 07:00 UTC on Oct 24 2026 is 03:00 EDT.
@@ -157,7 +158,7 @@ describe('startLoopRun', () => {
 });
 
 const SESSION_ID = '__orchestration_session_1111__';
-const panelIds = { claude: 'claude-panel', codex: 'codex-panel', cursor: 'cursor-panel' };
+const panelIds = { claude: 'claude-panel', codex: 'codex-panel', cursor: 'cursor-panel', agy: 'agy-panel' };
 
 /** A registry with stub Session and panel commands; records every call. */
 function sessionRegistry(options: {
@@ -314,6 +315,26 @@ describe('startLoopRun for a Session loop', () => {
     ]);
     expect(calls.at(-1)).toEqual({ channel: 'runpane:panels:submit', request: { panelId: 'claude-panel', input: 'Post the standup.', source: 'agent', expectReport: false } });
   });
+
+  it('starts an Antigravity Session tab and sends the prompt to its panel', async () => {
+    expect(isLoopAgent('agy')).toBe(true);
+    const decoded = decodeBoundary({
+      name: 'Antigravity check',
+      orchestrationSessionId: SESSION_ID,
+      cron: '0 * * * *',
+      agent: 'agy',
+      initialInput: 'Check open PRs.',
+      enabled: true,
+    }, loopInputSchema);
+    const agyLoop: StoredLoop = { ...standup, agent: decoded.agent, initialInput: decoded.initialInput };
+    const { registry, calls } = sessionRegistry({ session: { agent: 'agy' } });
+    await expect(startLoopRun(registry, agyLoop, slotAtMs, noLaunches)).resolves.toEqual({ sessionId: null });
+    expect(calls).toEqual([
+      { channel: 'runpane:sessions:get', request: { sessionId: SESSION_ID } },
+      { channel: 'runpane:panels:resume', request: { panelId: 'agy-panel', waitReady: true } },
+      { channel: 'runpane:panels:submit', request: { panelId: 'agy-panel', input: 'Check open PRs.', source: 'agent', expectReport: false } },
+    ]);
+  });
 });
 
 describe('prepareLoopSession', () => {
@@ -416,5 +437,31 @@ describe('prepareLoopSession', () => {
     const other = sessionRegistry({ session: { agent: 'codex', launchCommand: 'codex' } });
     await prepareLoopSession(other.registry, SESSION_ID, { name: 'Standup', agent: 'claude' });
     expect(other.calls[1]).toEqual({ channel: 'runpane:sessions:update', request: { selector: { sessionId: SESSION_ID }, input: { agent: 'claude', source: 'user' } } });
+  });
+
+  it('prepares Antigravity Sessions with --dangerously-skip-permissions for direct and Agent Farm commands', async () => {
+    const decoded = decodeBoundary({
+      name: 'Antigravity check',
+      orchestrationSessionId: SESSION_ID,
+      cron: '0 * * * *',
+      agent: 'agy',
+      initialInput: 'Check open PRs.',
+      enabled: true,
+    }, loopInputSchema);
+    if (!decoded.agent) throw new Error('expected decoded agent');
+
+    const direct = sessionRegistry({ session: { agent: 'agy', launchCommand: 'agy --model gemini-2.5-pro' } });
+    await expect(prepareLoopSession(direct.registry, SESSION_ID, { name: 'Check', agent: decoded.agent })).resolves.toBe(SESSION_ID);
+    expect(direct.calls[1]).toEqual({
+      channel: 'runpane:sessions:update',
+      request: { selector: { sessionId: SESSION_ID }, input: { launchCommand: 'agy --dangerously-skip-permissions --model gemini-2.5-pro', source: 'user' } },
+    });
+
+    const agentFarm = sessionRegistry({ session: { agent: 'agy', launchCommand: 'agent-farm run greenfield/sweep:agy --directory ~/repos/site' } });
+    await expect(prepareLoopSession(agentFarm.registry, SESSION_ID, { name: 'Check', agent: decoded.agent })).resolves.toBe(SESSION_ID);
+    expect(agentFarm.calls[1]).toEqual({
+      channel: 'runpane:sessions:update',
+      request: { selector: { sessionId: SESSION_ID }, input: { launchCommand: 'agent-farm run greenfield/sweep:agy --native-arg=--dangerously-skip-permissions --directory ~/repos/site', source: 'user' } },
+    });
   });
 });

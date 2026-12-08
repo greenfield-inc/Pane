@@ -38,6 +38,7 @@ export const AGENTS_CONFIG = {
         "login"
       ],
       "onboarding": true,
+      "loops": true,
       "onboardingPanelId": "__pane_chat_terminal__",
       "chat": {
         "adapter": {
@@ -126,6 +127,7 @@ export const AGENTS_CONFIG = {
         "login"
       ],
       "onboarding": true,
+      "loops": true,
       "chat": {
         "adapter": {
           "package": "@agentclientprotocol/codex-acp",
@@ -219,6 +221,7 @@ export const AGENTS_CONFIG = {
         "login"
       ],
       "onboarding": true,
+      "loops": true,
       "chat": {
         "args": [
           "acp"
@@ -433,6 +436,7 @@ export const AGENTS_CONFIG = {
         "acp",
         "--login"
       ],
+      "loops": true,
       "chat": {
         "args": [
           "acp"

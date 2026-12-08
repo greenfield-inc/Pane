@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import {
+  LOOP_AGENTS,
   LOOP_KEPT_RUNS,
   LOOP_NAME_MAX_LENGTH,
   LOOP_NEW_SESSION,
@@ -153,7 +154,7 @@ export class LoopManager {
     }
     const initialInput = input.initialInput?.trim() ? input.initialInput : undefined;
     if (sessionTarget && toolCommand) {
-      throw new PaneError('ERR_LOOP_INVALID', 'A Session loop sends its prompt to the Session\'s agent, so it cannot run a command. Nothing was saved.', 'Choose claude, codex or cursor as the agent, or target a project to run a command.');
+      throw new PaneError('ERR_LOOP_INVALID', 'A Session loop sends its prompt to the Session\'s agent, so it cannot run a command. Nothing was saved.', `Choose ${LOOP_AGENTS.slice(0, -1).join(', ')} or ${LOOP_AGENTS[LOOP_AGENTS.length - 1]} as the agent, or target a project to run a command.`);
     }
     if (sessionTarget && !initialInput) {
       throw new PaneError('ERR_LOOP_INVALID', 'A Session loop needs a prompt to send to the Session\'s agent. Nothing was saved.', 'Add the prompt (`--prompt`), then save again.');

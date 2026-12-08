@@ -13,7 +13,7 @@ A project loop is a cron schedule plus the same request `runpane panes create`
 takes:
 
 - the repository (`--repo`)
-- the agent (`--agent claude`, `codex` or `cursor`) or a custom command
+- the agent (`--agent claude`, `codex`, `cursor` or `agy`) or a custom command
   (`--tool-command`, such as `./scripts/nightly-report.sh` or `pnpm test`)
 - optional text typed into the agent or command after it starts (`--prompt
   <text>`, or `--prompt-file <path>` to read it from a file; `-` reads stdin)
@@ -106,7 +106,7 @@ You are the commitments-watch loop. You run at 7:30 and 16:30 while I am away.
 Open **Loops** in the sidebar, under Home and Pane Chat. The Loops page lists
 every loop across your projects. Select one to see its schedule, next run, the
 strip of its last 10 runs and a table of those runs. **+ New** and **Edit** open
-a side drawer where you pick the project, what runs (Claude, Codex, Cursor or a
+a side drawer where you pick the project, what runs (Claude, Codex, Cursor, Antigravity or a
 command), and the schedule. Each run's branch is named after the loop, as
 above.
 
@@ -196,12 +196,12 @@ runpane loops create --session new --name morning-standup --cron "0 9 * * 1-5" \
   --agent claude --prompt "Summarize what changed across my projects since yesterday." --yes
 ```
 
-- **Agent only.** A Session loop runs Claude, Codex or Cursor; it has no
+- **Agent only.** A Session loop runs Claude, Codex, Cursor or Antigravity; it has no
   command, and it needs a prompt.
 - **Unattended for every message.** Saving the loop makes the Session's agent
   skip permission prompts, with the same launch flags as project runs (`claude
   --dangerously-skip-permissions`, `codex --yolo`, `cursor-agent --force
-  --trust`). That holds for every message the Session gets, not only loop
+  --trust`, `agy --dangerously-skip-permissions`). That holds for every message the Session gets, not only loop
   runs. A custom launch command gets the flags added after the agent's
   program, or after the profile of an `agent-farm run` launch as
   `--native-arg=<flag>` (for example `agent-farm run greenfield/orchestrator
@@ -265,7 +265,7 @@ runpane loops create --session new --name morning-standup --cron "0 9 * * 1-5" \
   back in the Sessions list.
 - **Pause.** A paused loop starts no scheduled runs. Resuming picks up at the
   next scheduled time.
-- **Permissions.** Runs are unattended, so Claude, Codex and Cursor runs skip
+- **Permissions.** Runs are unattended, so Claude, Codex, Cursor and Antigravity runs skip
   their permission prompts. A `--tool-command` runs as written.
 - **Commands on Windows.** A `--tool-command` runs in Pane's terminal shell,
   which is Git Bash by default. Write it in bash, or call cmd with `//c`:

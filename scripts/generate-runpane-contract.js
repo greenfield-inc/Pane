@@ -235,6 +235,9 @@ function validateAgents(contract) {
   if (!entries[contract.agents.default]) {
     throw new Error(`agents.default names "${contract.agents.default}", which is not in agents.entries`);
   }
+  if (!entries[contract.agents.default].loops) {
+    throw new Error(`agents.default "${contract.agents.default}" must set loops: true`);
+  }
   const executables = new Map();
   for (const [id, agent] of Object.entries(entries)) {
     if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(`agents.entries.${id}: ids are lowercase letters, digits and dashes`);

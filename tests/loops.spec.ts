@@ -40,6 +40,11 @@ test('creates, runs, pauses, edits and deletes a loop', async ({ page }) => {
   await page.getByRole('button', { name: 'New loop' }).first().click();
 
   const drawer = page.getByRole('dialog');
+  for (const name of ['Claude', 'Codex', 'Cursor', 'Antigravity', 'Command']) {
+    const button = drawer.getByRole('radio', { name });
+    await expect(button).toBeVisible();
+    expect(await button.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
   await drawer.getByLabel('Name').fill('Nightly bug sweep');
   await drawer.getByRole('radio', { name: 'Command' }).click();
   await drawer.getByLabel('Command').fill('agent-farm run greenfield/bug-sweep --since 24h');
@@ -94,8 +99,11 @@ test('creates, runs, pauses, edits and deletes a loop', async ({ page }) => {
   await detail.getByRole('button', { name: 'Edit' }).click();
   await expect(drawer.getByLabel('Name')).toHaveValue('Nightly bug sweep');
   await drawer.getByLabel('Name').fill('Morning bug sweep');
+  await drawer.getByRole('radio', { name: 'Antigravity' }).click();
+  await drawer.getByLabel('First input').fill('Sweep open issues.');
   await drawer.getByRole('button', { name: 'Save' }).click();
   await expect(detail.getByRole('heading', { name: 'Morning bug sweep' })).toBeVisible();
+  await expect(detail.getByText('agy · "Sweep open issues."')).toBeVisible();
 
   await detail.getByRole('button', { name: 'Edit' }).click();
   await drawer.getByRole('button', { name: 'Delete loop' }).click();
@@ -106,14 +114,24 @@ test('creates, runs, pauses, edits and deletes a loop', async ({ page }) => {
 test('creates a loop that messages a Session', async ({ page }) => {
   await open(page, {}, () => {
     const id = '__orchestration_session_standups__';
+    const agyId = '__orchestration_session_antigravity__';
     const at = new Date().toISOString();
-    const sessions = [{
-      id, name: 'Standups', agent: 'codex', archived: false, isPinned: false,
-      internalSessionId: `${id}terminal__`,
-      panelIds: { claude: `${id}claude`, codex: `${id}codex`, cursor: `${id}cursor` },
-      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [],
-      revision: 1, createdAt: at, updatedAt: at,
-    }];
+    const sessions = [
+      {
+        id, name: 'Standups', agent: 'codex', archived: false, isPinned: false,
+        internalSessionId: `${id}terminal__`,
+        panelIds: { claude: `${id}claude`, codex: `${id}codex`, cursor: `${id}cursor`, agy: `${id}agy` },
+        goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [],
+        revision: 1, createdAt: at, updatedAt: at,
+      },
+      {
+        id: agyId, name: 'Release watch', agent: 'agy', archived: false, isPinned: false,
+        internalSessionId: `${agyId}terminal__`,
+        panelIds: { claude: `${agyId}claude`, codex: `${agyId}codex`, cursor: `${agyId}cursor`, agy: `${agyId}agy` },
+        goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [],
+        revision: 1, createdAt: at, updatedAt: at,
+      },
+    ];
     Object.assign(window.electronAPI, {
       orchestrationSessions: {
         list: async () => ({ success: true, data: { sessions, selectedSessionId: undefined } }),
@@ -131,6 +149,11 @@ test('creates a loop that messages a Session', async ({ page }) => {
   await expect(drawer.getByRole('note')).toHaveText('The new Session\'s agent will skip permission prompts for every message it gets, not only loop runs.');
   // A Session loop messages the agent: no command, and a message is required.
   await expect(drawer.getByRole('radio', { name: 'Command' })).toHaveCount(0);
+  for (const name of ['Claude', 'Codex', 'Cursor', 'Antigravity']) {
+    const button = drawer.getByRole('radio', { name });
+    await expect(button).toBeVisible();
+    expect(await button.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
   await expect(drawer.getByRole('button', { name: 'Save' })).toBeDisabled();
   await drawer.getByLabel('Message').fill('Summarize what changed across my projects since yesterday.');
   await shoot(page, '10-drawer-session-new');
@@ -139,6 +162,12 @@ test('creates a loop that messages a Session', async ({ page }) => {
   await page.getByRole('option', { name: 'Standups', exact: true }).click();
   await expect(drawer.getByRole('note')).toHaveText('This Session\'s agent will skip permission prompts for every message it gets, not only loop runs. If it is running now, runs wait until you restart it; Pane never restarts it for you.');
   // The existing Session keeps its own agent.
+  await expect(drawer.getByRole('radio', { name: 'Codex' })).toHaveAttribute('aria-checked', 'true');
+  await drawer.getByRole('combobox', { name: 'Session' }).click();
+  await page.getByRole('option', { name: 'Release watch', exact: true }).click();
+  await expect(drawer.getByRole('radio', { name: 'Antigravity' })).toHaveAttribute('aria-checked', 'true');
+  await drawer.getByRole('combobox', { name: 'Session' }).click();
+  await page.getByRole('option', { name: 'Standups', exact: true }).click();
   await expect(drawer.getByRole('radio', { name: 'Codex' })).toHaveAttribute('aria-checked', 'true');
   await shoot(page, '11-drawer-session-existing');
   await drawer.getByRole('button', { name: 'Save' }).click();

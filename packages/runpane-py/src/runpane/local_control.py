@@ -504,7 +504,7 @@ def format_lock_line(lock: Dict[str, Any]) -> str:
     )
 
 
-LOOP_AGENTS = ("claude", "codex", "cursor")
+LOOP_AGENTS = tuple(agent for agent, entry in RUNPANE_CONTRACT["agents"]["entries"].items() if entry.get("loops"))
 
 
 LOOP_KEYS = ("id", "name", "cron", "enabled", "createdAtMs", "nextRunAtMs", "scheduleText", "runs")

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { LOOP_NAME_MAX_LENGTH, LOOP_NEW_SESSION, isLoopAgent, type Loop, type LoopAgent, type LoopInput, type LoopSchedulePreview } from '../../../../shared/types/loop';
+import { agentLabel } from '../../../../shared/agents';
+import { DEFAULT_LOOP_AGENT, LOOP_AGENTS, LOOP_NAME_MAX_LENGTH, LOOP_NEW_SESSION, isLoopAgent, type Loop, type LoopAgent, type LoopInput, type LoopSchedulePreview } from '../../../../shared/types/loop';
 import { useLoopsStore } from '../../stores/loopsStore';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { API } from '../../utils/api';
@@ -23,14 +24,12 @@ const TARGETS = [
   { id: 'session', label: 'Session' },
 ] as const satisfies ReadonlyArray<{ id: Target; label: string }>;
 
-const RUNNERS = [
-  { id: 'claude', label: 'Claude' },
-  { id: 'codex', label: 'Codex' },
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'command', label: 'Command' },
-] as const satisfies ReadonlyArray<{ id: Runner; label: string }>;
 /** A Session loop messages the Session's agent, so it has no command. */
-const SESSION_RUNNERS = RUNNERS.filter(runner => runner.id !== 'command');
+const SESSION_RUNNERS = LOOP_AGENTS.map(id => ({ id, label: agentLabel(id) }));
+const RUNNERS: ReadonlyArray<{ id: Runner; label: string }> = [
+  ...SESSION_RUNNERS,
+  { id: 'command', label: 'Command' },
+];
 
 const REPEATS: readonly LoopRepeat[] = ['hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'custom'];
 
@@ -56,7 +55,7 @@ function formFrom(loop: Loop | undefined): LoopForm {
     target: loop?.orchestrationSessionId ? 'session' : 'project',
     projectId: loop?.projectId ?? null,
     sessionTarget: loop?.orchestrationSessionId ?? LOOP_NEW_SESSION,
-    runner: loop?.toolCommand ? 'command' : loop?.agent ?? 'claude',
+    runner: loop?.toolCommand ? 'command' : loop?.agent ?? DEFAULT_LOOP_AGENT,
     toolCommand: loop?.toolCommand ?? '',
     initialInput: loop?.initialInput ?? '',
     schedule: scheduleFromCron(loop?.cron ?? '0 3 * * *'),
@@ -115,7 +114,7 @@ function LoopDrawerForm({ loop, onClose }: { loop: Loop | undefined; onClose: ()
   }, [form.name, form.initialInput, form.runner, form.toolCommand, onSession, projectId]);
   const canSave = !busy && !missing && preview?.ok === true;
 
-  const chooseTarget = (target: Target) => update(target === 'session' && form.runner === 'command' ? { target, runner: 'claude' } : { target });
+  const chooseTarget = (target: Target) => update(target === 'session' && form.runner === 'command' ? { target, runner: DEFAULT_LOOP_AGENT } : { target });
   // An existing Session keeps its own agent unless the person picks another.
   const chooseSession = (sessionTarget: string) => {
     const agent = sessions.find(session => session.id === sessionTarget)?.agent;
@@ -137,7 +136,7 @@ function LoopDrawerForm({ loop, onClose }: { loop: Loop | undefined; onClose: ()
     if (onSession) input.orchestrationSessionId = form.sessionTarget;
     else if (projectId !== null) input.projectId = projectId;
     if (form.runner === 'command' && !onSession) input.toolCommand = form.toolCommand.trim();
-    else input.agent = form.runner === 'command' ? 'claude' : form.runner;
+    else input.agent = form.runner === 'command' ? DEFAULT_LOOP_AGENT : form.runner;
     if (form.initialInput.trim()) input.initialInput = form.initialInput.trim();
     // The branch template is set from the CLI or MCP only; saving keeps it.
     if (loop?.worktreeTemplate && !onSession) input.worktreeTemplate = loop.worktreeTemplate;
@@ -203,9 +202,9 @@ function LoopDrawerForm({ loop, onClose }: { loop: Loop | undefined; onClose: ()
         <div className="flex flex-col gap-2">
           <p className="text-label font-medium text-text-primary">Runs</p>
           {onSession ? (
-            <SegmentedControl label="Runs" value={form.runner} options={SESSION_RUNNERS} columns={3} onChange={runner => update({ runner })} />
+            <SegmentedControl label="Runs" value={form.runner} options={SESSION_RUNNERS} columns={4} onChange={runner => update({ runner })} />
           ) : (
-            <SegmentedControl label="Runs" value={form.runner} options={RUNNERS} columns={4} onChange={runner => update({ runner })} />
+            <SegmentedControl label="Runs" value={form.runner} options={RUNNERS} columns={3} onChange={runner => update({ runner })} />
           )}
           {form.runner === 'command' && !onSession && (
             <Input

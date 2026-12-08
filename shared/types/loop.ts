@@ -1,3 +1,5 @@
+import { CONFIGURED_AGENT_IDS, configuredAgent, type ConfiguredAgentId } from '../agents';
+import { AGENTS_CONFIG } from './generatedAgents';
 import { boundary } from '../validation/boundaryDecoder';
 import type { BoundarySchema } from '../validation/boundaryDecoder';
 
@@ -10,8 +12,15 @@ import type { BoundarySchema } from '../validation/boundaryDecoder';
  * only need to wait a few minutes use their own harness's sleep and wake.
  */
 
-export const LOOP_AGENTS = ['claude', 'codex', 'cursor'] as const;
-export type LoopAgent = typeof LOOP_AGENTS[number];
+export type LoopAgent = {
+  [Id in ConfiguredAgentId]: (typeof AGENTS_CONFIG.entries)[Id] extends { readonly loops: true } ? Id : never;
+}[ConfiguredAgentId];
+
+export const LOOP_AGENTS: readonly LoopAgent[] = CONFIGURED_AGENT_IDS.filter(
+  (id): id is LoopAgent => configuredAgent(id).loops === true,
+);
+
+export const DEFAULT_LOOP_AGENT: LoopAgent = AGENTS_CONFIG.default;
 
 /** Whether loops can run this agent's Sessions. */
 export function isLoopAgent(agent: string): agent is LoopAgent {
