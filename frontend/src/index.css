@@ -1828,11 +1828,20 @@ html.window-hidden .skeleton-fade-out {
    on without colouring the list (D-122). The row has no wash: its hover and
    selected shades are the sidebar's own, at the same corners on every row, so a
    row where one machine's rows meet the next one's looks like its neighbours.
-   The bar is shorter than the row so it never reads as a selection mark, and it
-   pulses or dims while its machine reconnects or is offline. */
+   The bar is shorter than the row so it never reads as a selection mark. It sits
+   under the row's open button (the row is its own stacking context and the bar
+   at z-index -1 in it, over the row's shade), so that button's focus ring stays
+   on top. An outage does not lean on the faint bar: while its machine
+   reconnects the bar pulses in the machine's full colour, and once it is
+   offline it is a solid neutral bar. */
+.pane-machine-bar {
+  isolation: isolate;
+}
+
 .pane-machine-bar::after {
   content: '';
   position: absolute;
+  z-index: -1;
   left: 0;
   top: 6px;
   bottom: 6px;
@@ -1843,13 +1852,16 @@ html.window-hidden .skeleton-fade-out {
 }
 
 .pane-machine-bar[data-machine-presence='pulsing']::after {
+  background-color: var(--pane-machine-color);
   animation: pane-machine-pulse 1.6s ease-in-out infinite;
 }
 
-.pane-machine-bar[data-machine-presence='dimmed']::after { opacity: 0.45; }
+.pane-machine-bar[data-machine-presence='dimmed']::after {
+  background-color: var(--color-text-tertiary);
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .pane-machine-bar[data-machine-presence='pulsing']::after { animation: none; opacity: 0.45; }
+  .pane-machine-bar[data-machine-presence='pulsing']::after { animation: none; opacity: 0.6; }
 }
 
 /* The actions button shows over the row's right end on hover or keyboard focus, so

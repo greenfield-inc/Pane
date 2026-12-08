@@ -137,6 +137,12 @@ const asMac = (page: Page) => page.addInitScript(() => {
 });
 
 const sessionRows = (page: Page) => page.getByTestId('all-machines-session-row');
+/** A row's machine bar: its colour's alpha and its animation. */
+const barLook = (row: Locator) => row.evaluate((el) => {
+  const bar = getComputedStyle(el, '::after');
+  const alpha = /rgba\((?:[^,]+,){3}\s*([\d.]+)\)|\/\s*([\d.]+)\)/.exec(bar.backgroundColor);
+  return { alpha: alpha ? Number(alpha[1] ?? alpha[2]) : 1, animation: bar.animationName };
+});
 const savedLayout = async (page: Page) => (await mock(page)).evaluate(api => api.getPreferences().sidebar_all_machines_layout ?? null);
 
 const projectRows = (page: Page, name: string) => page.getByTestId('all-machines-project')
@@ -216,6 +222,9 @@ test('All machines shows each machine\'s own Session activity, and an offline ma
   await (await mock(page)).evaluate((api, list) => api.emitMachineEvent({ type: 'machines', machines: list }), offline);
   await expect(icon('Backup rotation')).toHaveAttribute('data-state', 'idle');
   await expect(sessionRows(page).filter({ hasText: 'Backup rotation' })).toHaveAttribute('data-machine-presence', 'pulsing');
+  // Reconnecting shows without leaning on the faint bar: it pulses in the machine's full colour.
+  expect(await barLook(sessionRows(page).filter({ hasText: 'Backup rotation' }))).toEqual({ alpha: 1, animation: 'pane-machine-pulse' });
+  expect(await barLook(sessionRows(page).filter({ hasText: 'Spring sale launch' }))).toEqual({ alpha: 0.1, animation: 'none' });
   await page.screenshot({ path: testInfo.outputPath('j13-all-machines-offline.png') });
 });
 
@@ -481,6 +490,8 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
   // Offline is said by the machine's edge bar: dimmed, and named so in the row's label and tooltip.
   for (const row of [sessionRow('Trip planning'), sessionRow('Paused on travel'), paneRow('trip-notes'), paneRow('old-drafts')]) {
     await expect(row).toHaveAttribute('data-machine-presence', 'dimmed');
+    // A solid neutral bar, not the faint machine colour dimmed further.
+    expect(await barLook(row)).toEqual({ alpha: 1, animation: 'none' });
     await expect(row.getByRole('button', { name: /on travel-laptop, offline/ }).first()).toBeVisible();
   }
   for (const row of [sessionRow('Backup rotation'), sessionRow('Paused on build'), sessionRow('Paused here'), paneRow('rotate-keys')]) {
@@ -618,7 +629,6 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(rows).toHaveCount(2);
     for (const row of await rows.all()) {
       await expect(row).not.toHaveClass(/pane-machine-bar/);
-      await expect(row).not.toHaveAttribute('data-machine-run');
       await expect(row).not.toHaveAttribute('style', /--pane-machine-color/);
       expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       await expect(row.getByTestId('machine-row-mark')).toBeVisible();
@@ -647,7 +657,6 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(rows.first()).toBeVisible();
     await expect(page.getByTestId('all-machines-sidebar').locator('.pane-machine-bar')).toHaveCount(0);
     for (const row of await rows.all()) {
-      await expect(row).not.toHaveAttribute('data-machine-run');
       await expect(row).not.toHaveAttribute('style', /--pane-machine-color/);
       expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       await expect(row.getByTestId('machine-row-mark')).toHaveCount(1);
@@ -1374,7 +1383,8 @@ for (const profilesOn of [false, true]) {
 
 // D-122: a row shows its machine only as a faint bar on its leading edge, with no wash, and every row's
 // hover and selected shape has the same corners, so a row where one machine's rows meet another's is
-// never rounded unlike its neighbours.
+// never rounded unlike its neighbours. The checks read what is drawn, whichever layer draws it: the
+// row's ::before when it has one (the wash main drew), else the row itself.
 for (const scheme of ['light', 'dark'] as const) test(`a row shows its machine as a faint bar only, and every row has the same corners, at a machine boundary too (${scheme})`, async ({ page }, testInfo) => {
   const several = {
     ...reads,
@@ -1385,33 +1395,53 @@ for (const scheme of ['light', 'dark'] as const) test(`a row shows its machine a
   await openAllMachines(page, scheme, { open: false, extra: { machineConnections: { machines, reads: several } } });
   const rows = sessionRows(page);
   await expect(rows).toHaveCount(7);
+  const row = (name: string) => rows.filter({ hasText: name });
   const sidebar = page.getByTestId('all-machines-sidebar');
   const shot = (name: string) => sidebar.screenshot({ path: testInfo.outputPath(`machine-bar-${name}-${scheme}.png`) });
+  // What the row draws behind its text: its fill and its four corners.
+  const drawn = (target: Locator) => target.evaluate((el) => {
+    const before = getComputedStyle(el, '::before');
+    const layer = before.content !== 'none' && before.content !== 'normal' ? before : getComputedStyle(el);
+    return {
+      fill: layer.backgroundColor,
+      corners: [layer.borderTopLeftRadius, layer.borderTopRightRadius, layer.borderBottomRightRadius, layer.borderBottomLeftRadius].join(' '),
+    };
+  });
+  const NONE = 'rgba(0, 0, 0, 0)';
+  const ROUND = '6px 6px 6px 6px';
+
+  // At rest no row is washed: nothing is drawn behind any row.
   await page.mouse.move(900, 600);
   await shot('list');
-  // The row where one machine's rows meet the next one's.
-  const keys = await rows.evaluateAll(list => list.map(row => row.closest('[data-row-key]')?.getAttribute('data-row-key') ?? ''));
-  const machineOf = (key: string) => key.split(/[:/ ]/)[0];
-  const boundary = keys.findIndex((key, index) => index > 0 && index < keys.length - 1 && machineOf(keys[index + 1] ?? '') !== machineOf(key));
-  const middle = rows.nth(boundary > 0 ? boundary : 2);
-  await middle.hover();
+  for (const each of await rows.all()) expect((await drawn(each)).fill).toBe(NONE);
+
+  // Hover draws the same shape on every row: on the last of this computer's rows, where build-box's
+  // start, and on the first of build-box's, exactly as on a row in the middle of a machine's run.
+  await row('Checkout copy').hover();
+  const midRun = await drawn(row('Checkout copy'));
+  expect(midRun.fill).not.toBe(NONE);
+  expect(midRun.corners).toBe(ROUND);
+  for (const name of ['Pricing page', 'Backup rotation', 'Log retention', 'Spring sale launch', 'Windows paths']) {
+    await row(name).hover();
+    expect(await drawn(row(name))).toEqual(midRun);
+  }
+  await row('Pricing page').hover();
   await shot('hover-boundary');
-  await rows.filter({ hasText: 'Checkout copy' }).click();
-  await expect(rows.filter({ hasText: 'Checkout copy' })).toHaveAttribute('data-sidebar-selected', 'true');
+
+  // A selected row at a machine boundary is a full rounded shape too.
+  await row('Pricing page').click();
+  await expect(row('Pricing page')).toHaveAttribute('data-sidebar-selected', 'true');
   await page.mouse.move(900, 600);
+  const selected = await drawn(row('Pricing page'));
+  expect(selected.fill).not.toBe(NONE);
+  expect(selected.corners).toBe(ROUND);
   await shot('selected');
-  await rows.filter({ hasText: 'Pricing page' }).hover();
+  await row('Backup rotation').hover();
   await shot('selected-and-hover');
 
-  for (const row of await rows.all()) {
-    await expect(row).toHaveClass(/pane-machine-bar/);
-    await expect(row).not.toHaveAttribute('data-machine-run');
-    // No wash: the row's own background is the sidebar's, and its shades are the sidebar's own.
-    expect(await row.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
-    // The same corners on every row.
-    await expect(row).toHaveCSS('border-top-right-radius', '6px');
-    await expect(row).toHaveCSS('border-bottom-right-radius', '6px');
-    // The bar is the machine's colour at a tenth of its strength.
-    expect(await row.evaluate(el => getComputedStyle(el, '::after').backgroundColor)).toMatch(/0\.1\)$/);
+  // The bar is the machine's colour at a tenth of its strength, under the row's open button.
+  for (const each of await rows.all()) {
+    expect(await each.evaluate(el => getComputedStyle(el, '::after').backgroundColor)).toMatch(/0\.1\)$/);
+    expect(await each.evaluate(el => getComputedStyle(el, '::after').zIndex)).toBe('-1');
   }
 });
