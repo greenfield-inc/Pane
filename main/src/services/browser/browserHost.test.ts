@@ -1,0 +1,170 @@
+import { EventEmitter } from 'events';
+import { BrowserWindow } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ToolPanel } from '../../../../shared/types/panels';
+import { resetPaneRuntimeForTests, setPaneRuntime, type PaneRuntime, type PaneWebviewContext } from '../../core/runtime';
+import { PaneCommandRegistry } from '../../daemon/commandRegistry';
+import { panelManager } from '../panelManager';
+import { closeHostedPagesWithWindow, electronBrowserHost, isBrowserPageHost, reportWindowMounts, resumeHostingPages } from './browserHost';
+
+interface HeldTab { panelId: string; hosted: boolean }
+
+/** Stands in for an object of Electron's or Pane's that the host reads only a few members of. */
+function partial<Contract>(fake: Partial<Contract>): Contract {
+  // SAFETY: each fake has every member the host reads of the object it stands in for.
+  return fake as Contract;
+}
+
+/** A window as Electron makes one: its page is gone once it is destroyed. */
+class FakeWindow extends EventEmitter {
+  static made: FakeWindow[] = [];
+  private gone = false;
+  readonly held: HeldTab[][] = [];
+  readonly webContents = Object.assign(new EventEmitter(), {
+    id: 100 + FakeWindow.made.length,
+    isDestroyed: () => this.gone,
+    isCrashed: () => false,
+    getURL: () => 'about:blank',
+    setWindowOpenHandler: () => undefined,
+    setBackgroundThrottling: () => undefined,
+    send: (channel: string, payload: { tabs: HeldTab[] }) => { if (channel === 'browser-panel:held') this.held.push(payload.tabs.map(({ panelId, hosted }) => ({ panelId, hosted }))); },
+  });
+  constructor(readonly options: Electron.BrowserWindowConstructorOptions = {}) {
+    super();
+    FakeWindow.made.push(this);
+  }
+  loadURL = async () => undefined;
+  setContentSize = () => undefined;
+  isDestroyed(): boolean { return this.gone; }
+  destroy(): void {
+    if (this.gone) return;
+    this.gone = true;
+    this.webContents.emit('destroyed');
+    this.emit('closed');
+  }
+  asWindow(): BrowserWindow { return partial<BrowserWindow>(this); }
+}
+
+const tab: ToolPanel = { id: 'mine', sessionId: 'pane-a', type: 'browser', title: 'mine', state: { isActive: true, customState: { currentUrl: 'http://localhost:4173/' } }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+
+/** A host beside Pane's window, whose renderer has said nothing yet. */
+function hostBesideWindow() {
+  const appWindow = new FakeWindow();
+  FakeWindow.made = [];
+  const host = electronBrowserHost(() => (appWindow.isDestroyed() ? null : appWindow.asWindow()), new PaneCommandRegistry(), new EventEmitter());
+  return { host, appWindow };
+}
+
+describe('the pages main hosts for browser tabs (#1961)', () => {
+  beforeEach(() => {
+    FakeWindow.made = [];
+    vi.mocked(BrowserWindow).mockImplementation(function (options?: Electron.BrowserWindowConstructorOptions) { return new FakeWindow(options).asWindow(); });
+    const pages = new Map<number, PaneWebviewContext>();
+    setPaneRuntime(partial<PaneRuntime>({ getWebviewContextMap: () => pages }));
+    vi.spyOn(panelManager, 'getPanel').mockImplementation(id => (id === tab.id ? tab : undefined));
+    vi.spyOn(panelManager, 'onPanelDeleted').mockReturnValue(() => undefined);
+    resumeHostingPages();
+  });
+
+  afterEach(() => {
+    for (const window of FakeWindow.made) window.destroy();
+    vi.mocked(BrowserWindow).mockReset();
+    vi.restoreAllMocks();
+    resetPaneRuntimeForTests();
+    resumeHostingPages();
+  });
+
+  it('hosts a page in a window that is never shown, and paints so a capture gets a picture', () => {
+    const { host } = hostBesideWindow();
+    const page = host.mount(tab);
+    expect(page).toBeDefined();
+    expect(FakeWindow.made).toHaveLength(1);
+    expect(FakeWindow.made[0].options).toMatchObject({ show: false, paintWhenInitiallyHidden: true });
+    expect(host.page('mine')).toBe(page);
+    expect(host.hosts('mine')).toBe(true);
+    expect(isBrowserPageHost(FakeWindow.made[0].asWindow())).toBe(true);
+  });
+
+  it.each(['win32', 'linux'] as const)("closes the pages it hosts when Pane's window closes on %s, so Pane quits and can open again", (platform) => {
+    const { host, appWindow } = hostBesideWindow();
+    host.mount(tab);
+    const hidden = FakeWindow.made[0];
+    appWindow.destroy();
+    closeHostedPagesWithWindow(platform);
+    // No hidden window is left to keep the app running without its window.
+    expect(hidden.isDestroyed()).toBe(true);
+    expect(isBrowserPageHost(hidden.asWindow())).toBe(false);
+    // The sweep that follows hosts nothing new while Pane quits.
+    host.setHeld(['mine'], []);
+    expect(host.mount(tab)).toBeUndefined();
+    expect(FakeWindow.made).toHaveLength(1);
+  });
+
+  it("keeps the pages it hosts when Pane's window closes on macOS, where Pane keeps running", () => {
+    const { host, appWindow } = hostBesideWindow();
+    const page = host.mount(tab);
+    appWindow.destroy();
+    closeHostedPagesWithWindow('darwin');
+    expect(FakeWindow.made[0].isDestroyed()).toBe(false);
+    expect(host.page('mine')).toBe(page);
+  });
+
+  it('hosts pages again once Pane has a window again', () => {
+    const { host } = hostBesideWindow();
+    closeHostedPagesWithWindow('linux');
+    expect(host.mount(tab)).toBeUndefined();
+    resumeHostingPages();
+    expect(host.mount(tab)).toBeDefined();
+  });
+
+  it('replaces a hosted page whose process died on the next call', () => {
+    const { host, appWindow } = hostBesideWindow();
+    host.setHeld(['mine'], []);
+    const first = host.mount(tab);
+    FakeWindow.made[0].webContents.emit('render-process-gone', {}, { reason: 'crashed' });
+    expect(FakeWindow.made[0].isDestroyed()).toBe(true);
+    expect(host.page('mine')).toBeUndefined();
+    expect(host.hosts('mine')).toBe(false);
+    // The window hears the tab has no hosted page, so it may mount the tab's own view.
+    expect(appWindow.held.at(-1)).toEqual([{ panelId: 'mine', hosted: false }]);
+    const second = host.mount(tab);
+    expect(second).toBeDefined();
+    expect(second).not.toBe(first);
+    expect(host.page('mine')).toBe(second);
+  });
+
+  it('knows a window that has not said yet from one that shows another computer', () => {
+    const { host, appWindow } = hostBesideWindow();
+    const renderer = appWindow.asWindow().webContents;
+    // Starting or reloading: the renderer has said nothing.
+    expect(host.windowMountsTabs()).toBeUndefined();
+    // The window shows another computer.
+    reportWindowMounts(renderer, false);
+    expect(host.windowMountsTabs()).toBe(false);
+    // The person switches back to this computer.
+    reportWindowMounts(renderer, true);
+    expect(host.windowMountsTabs()).toBe(true);
+    // The window reloads: it has said nothing again.
+    appWindow.webContents.emit('did-start-navigation', {}, 'app://index.html', false, true);
+    expect(host.windowMountsTabs()).toBeUndefined();
+    // A page in a tab, or any other window, is never believed.
+    reportWindowMounts(new FakeWindow().asWindow().webContents, true);
+    expect(host.windowMountsTabs()).toBeUndefined();
+    appWindow.destroy();
+    expect(host.windowMountsTabs()).toBe(false);
+  });
+
+  it('tells a window that switches back to this computer which tabs main hosts, so it draws them as streams', () => {
+    const { host, appWindow } = hostBesideWindow();
+    const renderer = appWindow.asWindow().webContents;
+    reportWindowMounts(renderer, false);
+    host.setHeld(['mine'], []);
+    host.mount(tab);
+    reportWindowMounts(renderer, true);
+    expect(appWindow.held.at(-1)).toEqual([{ panelId: 'mine', hosted: true }]);
+    // The agent is done and the window can mount the tab: its own view comes back.
+    host.release('mine');
+    expect(FakeWindow.made[0].isDestroyed()).toBe(true);
+    expect(appWindow.held.at(-1)).toEqual([{ panelId: 'mine', hosted: false }]);
+  });
+});

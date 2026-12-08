@@ -53,7 +53,10 @@ function browser(pane: IsolatedPane, from: Caller | undefined, verb: string, arg
     env.PANE_PANEL_ID = from.panelId;
   }
   return new Promise((resolve, reject) => {
-    execFile(path.join(pane.paneDir, 'bin', 'runpane'), ['browser', verb, ...args, '--json'], { env, timeout: 120_000 }, (error, stdout, stderr) => {
+    // Windows cannot execute the `bin/runpane` shell shim, so there the bundled CLI runs through Node.
+    const win = process.platform === 'win32';
+    const cli = ['browser', verb, ...args, '--json'];
+    execFile(win ? process.execPath : path.join(pane.paneDir, 'bin', 'runpane'), win ? [path.resolve('main/dist/runpane/runpane.cjs'), ...cli] : cli, { env, timeout: 120_000 }, (error, stdout, stderr) => {
       if (!stdout.trim()) {
         reject(new Error(`runpane browser ${verb} printed nothing (${error?.message ?? 'no error'}): ${stderr}`));
         return;
@@ -271,6 +274,98 @@ test('agents drive a Pane\'s browser tabs: act, hand over to the person, answer 
     expect((await browser(pane, agent, 'snapshot')).code).toBe('ERR_BROWSER_NO_TAB');
   } finally {
     await app.close();
+    server.close();
+  }
+});
+
+// #1961: an agent's tab must load and run whatever Pane's window does. The window here stops being
+// Pane's app (a blank page), so nothing in it mounts a tab, as in a window that shows another
+// computer or whose renderer is frozen: before the fix every call failed with ERR_BROWSER_NOT_SHOWING.
+test('an agent\'s tab loads and runs when Pane\'s window mounts nothing, and the window then shows that same page', async ({ baseURL }) => {
+  test.setTimeout(300_000);
+  const pane = isolatedPane('pane-browser-hosted');
+  // Electron on Windows needs these under a throwaway home.
+  for (const folder of ['AppData/Roaming', 'AppData/Local']) mkdirSync(path.join(pane.home, folder), { recursive: true });
+  const bin = path.join(pane.root, 'fake-bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.999 (Claude Code)"; exit 0; fi\nexit 1\n');
+  chmodSync(path.join(bin, 'claude'), 0o755);
+  writeFileSync(path.join(bin, 'claude.cmd'), '@echo off\r\nif "%1"=="--version" (echo 2.1.999 ^(Claude Code^) & exit /b 0)\r\nexit /b 1\r\n');
+  pane.env.PATH = `${bin}${path.delimiter}${pane.env.PATH}`;
+  const repo = path.join(pane.root, 'repo');
+  mkdirSync(repo);
+  await new Promise<void>((resolve, reject) => execFile('sh', ['-c', 'git init -q -b main && echo hi > README.md && git add . && git -c user.email=qa@example.com -c user.name=qa commit -qm init'], { cwd: repo }, error => (error ? reject(error) : resolve())));
+  const { server, origin } = await serve();
+  const { app, page } = await launchIsolated(pane, baseURL);
+  try {
+    const firstRun = (title: string) => page.getByRole('dialog', { name: title });
+    await firstRun('Which agent do you use?').getByRole('button', { name: 'Skip', exact: true }).click();
+    await firstRun('Open your project').getByRole('button', { name: 'Skip', exact: true }).click();
+    await firstRun('Take your agents with you').getByRole('button', { name: 'Skip for now', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect.poll(() => runpane(pane, ['sessions', 'list', '--json']).then(() => true, () => false), { timeout: 30_000 }).toBe(true);
+    await runpane(pane, ['repos', 'add', '--path', repo, '--yes', '--json']);
+    const agent = await newPane(pane, 'repo', 'hosted');
+    const appUrl = page.url();
+    // Pane's own window, by id: the hidden windows main hosts pages in are never touched here.
+    const windowId = await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL() === url)?.id ?? -1, appUrl);
+    expect(windowId).toBeGreaterThan(-1);
+
+    // The window stays open, but it no longer runs Pane's app: nothing in it mounts a tab.
+    await page.goto('about:blank');
+    // Main gives the silent window a moment, then loads the page itself.
+    const opened = await browser(pane, agent, 'open', ['--url', `${origin}/`]);
+    expect(opened).toMatchObject({ ok: true, reused: false });
+    const read = await browser(pane, agent, 'snapshot');
+    expect(await browser(pane, agent, 'type', ['--ref', refIn(read.snapshot, 'textbox "Email"'), '--text', 'ada@example.com'])).toMatchObject({ ok: true });
+    // While the agent uses it the page is awake: visible to its own scripts, and it paints.
+    expect((await browser(pane, agent, 'evaluate', ['--expression', 'document.visibilityState'])).value).toBe('visible');
+    expect(await browser(pane, agent, 'screenshot')).toMatchObject({ ok: true, mimeType: 'image/png' });
+    expect(await browser(pane, agent, 'screenshot', ['--full-page'])).toMatchObject({ ok: true, mimeType: 'image/png' });
+
+    // Minimized, and hidden (as closing the window does on macOS): the calls still run.
+    for (const state of ['minimize', 'hide'] as const) {
+      await app.evaluate(({ BrowserWindow }, [id, how]) => BrowserWindow.fromId(id)?.[how](), [windowId, state] as const);
+      expect((await browser(pane, agent, 'evaluate', ['--expression', "document.getElementById('email').value"])).value).toBe('ada@example.com');
+      expect(await browser(pane, agent, 'screenshot')).toMatchObject({ ok: true });
+    }
+    await app.evaluate(({ BrowserWindow }, id) => { const window = BrowserWindow.fromId(id); window?.restore(); window?.showInactive(); }, windowId);
+    // The page main hosts lives in a window that was never shown.
+    expect(await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().filter(window => window.id !== id && window.isVisible()).length, windowId)).toBe(0);
+
+    // The person comes back to Pane: the window shows the agent's page itself, as a live picture of
+    // it, and mounts no second page for the tab. What the agent typed is still there.
+    await page.goto(appUrl);
+    // A reloaded window opens on Home: the person opens the agent's Pane.
+    await page.getByRole('button', { name: 'hosted', exact: true }).first().click();
+    const streamed = page.locator(`[data-browser-streamed="${opened.tab}"]`);
+    await expect(streamed).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => streamed.locator('canvas').evaluate(canvas => (canvas instanceof HTMLCanvasElement ? canvas.width : 0)), { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect(page.locator(`[data-browser-page="${opened.tab}"] webview`)).toHaveCount(0);
+    // The page fills its tab in the window (it was 1280 wide while nobody looked), as the tab's own view would.
+    const box = await streamed.boundingBox();
+    await expect.poll(async () => Number((await browser(pane, agent, 'evaluate', ['--expression', 'window.innerWidth'])).value), { timeout: 15_000 }).toBeLessThanOrEqual(Math.ceil(box?.width ?? 0));
+    await shot(page, 'hosted-page-streamed');
+    expect((await browser(pane, agent, 'evaluate', ['--expression', "document.getElementById('email').value"])).value).toBe('ada@example.com');
+    const tabs = await browser(pane, agent, 'tabs');
+    expect(JSON.stringify(tabs)).toContain('"showing":true');
+
+    // Idling is not checked here: Playwright keeps every page it attaches to focused, the hidden
+    // one included, so a page never idles under it. main/src/ipc/browser.test.ts covers when a
+    // page is woken and stopped, and the PR records the measurements on real windows.
+
+    // The person closes Pane's window while main still hosts the agent's page. Windows and Linux
+    // quit then: the hidden page never keeps Pane running with no window to come back to.
+    if (process.platform !== 'darwin') {
+      const exited = new Promise<boolean>(resolve => {
+        app.process().once('exit', () => resolve(true));
+        setTimeout(() => resolve(false), 45_000);
+      });
+      await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.close(), windowId).catch(() => undefined);
+      expect(await exited).toBe(true);
+    }
+  } finally {
+    await app.close().catch(() => undefined);
     server.close();
   }
 });
