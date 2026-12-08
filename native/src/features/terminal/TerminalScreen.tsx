@@ -40,7 +40,7 @@ import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { clearPaneNotifications } from '../notifications/device';
 import { LogsTab } from '../runScript/LogsTab';
 import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
-import { useOwnsBack } from '../app/backOwner';
+import { othersOwnBack, useOwnsBack } from '../app/backOwner';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
@@ -74,7 +74,7 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
-import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, keepSidePanelShown, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
@@ -204,6 +204,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const ownView = sidePanelView({ fits: fitsTwo, beside: ownBeside !== null, expanded });
   const ownSplit = ownView.split;
   const sidePanel = leadingTab ? ownView : tabsView;
+  // The panel is expanded wherever a split fits, also before this Pane has a right tab to show.
+  const sidePanelExpanded = expanded && fitsTwo;
   const focusedPanel = right && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   const columnOf = (tab: ToolPanel | undefined): Column | undefined => (wide && tab ? homeColumn(tabView(tab)) : undefined);
@@ -249,7 +251,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (leading || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
     namedAtOpen.current = undefined;
-    if (mirror) applySplit(named ? selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named))) : mirror, { mirrored: mirrorKey ?? '' });
+    // Expanded, the desktop's split shows its right tab even when the desktop's focus is on the left.
+    if (mirror) applySplit(named ? selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named))) : keepSidePanelShown(mirror, sidePanelExpanded), { mirrored: mirrorKey ?? '' });
     else applySplit(closeBeside(split), { mirrored: '' });
   });
   useEffect(() => {
@@ -260,7 +263,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (!followed || !follow) return;
     // Reading the screen's own tab (an approval), the phone stays put.
     if (followsHost(followed) && !leadingTab) {
-      const next = followOpen(split, followed.id, follow.placement, columnOf(followed));
+      const opened = followOpen(split, followed.id, follow.placement, columnOf(followed));
+      // Expanded, a tab opened beside the left one is shown: its column is the one drawn.
+      const next = opened.right === followed.id ? keepSidePanelShown(opened, sidePanelExpanded) : opened;
       // The desktop saves this open with the new tab's side focused; that echo leaves the phone's focus on the left.
       const echo = next.right === followed.id && follow.placement === 'split' ? { mirrored: `${next.left}|${next.right}|right` } : undefined;
       applySplit(next, echo);
@@ -285,6 +290,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (!backShrinks) return undefined;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Listeners run newest first, and this one is newer than anything already open when the panel
+      // expanded (a chat's file viewer): that closes first, and the next Back shrinks the panel.
+      if (othersOwnBack()) return false;
       setExpanded(false);
       return true;
     });

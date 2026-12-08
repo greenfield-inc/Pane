@@ -167,7 +167,8 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         accessibilityRole="button"
         accessibilityLabel={sidePanel.expanded ? 'Shrink the side panel' : 'Expand the side panel to full screen'}
         accessibilityState={{ expanded: sidePanel.expanded }}
-        hitSlop={9}
+        // Android's 48 dp tall; on the side facing the +, half the 8 dp gap, so the two targets never overlap.
+        hitSlop={onAdd ? { top: 9, bottom: 9, left: 9, right: 4 } : 9}
         onPress={() => {
           void Haptics.selectionAsync();
           sidePanel.onToggle();
@@ -190,8 +191,8 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         testID="panel-tab-add"
         accessibilityRole="button"
         accessibilityLabel="Add tool"
-        // 30 across with 9 around it: Android's 48 dp target.
-        hitSlop={9}
+        // 30 across with 9 around it: Android's 48 dp target. Beside the Expand button, half the gap on that side.
+        hitSlop={sidePanel ? { top: 9, bottom: 9, left: 4, right: 9 } : 9}
         onPress={onAdd}
         style={({ pressed }) => [
           styles.add,
