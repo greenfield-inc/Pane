@@ -37,6 +37,11 @@ export interface ChatTabRuntimeOptions {
   /** How the agent's command list marks a skill (the agents config's `chat.skills`). */
   skills?: 'meta' | 'dollar';
   onApprovedOnce?: (request: RequestPermissionRequest) => void;
+  /**
+   * The command is an adapter that runs the agent as its own child process (claude-agent-acp runs
+   * `claude`, codex-acp runs `codex app-server`), so an adapter left without one has lost its agent.
+   */
+  agentAsChild?: boolean;
 }
 
 /** ACP's JSON-RPC code for "authentication required". */
@@ -131,6 +136,8 @@ export class ChatTabRuntime {
   private early: SessionNotification[] = [];
   private stopping = false;
   private sequence = 0;
+  /** Whether the adapter was seen running its agent as a child once its conversation opened. */
+  private agentChildSeen: Promise<boolean> = Promise.resolve(false);
 
   constructor(private readonly options: ChatTabRuntimeOptions) {
     this.process = new AgentProcess(options.command);
@@ -261,6 +268,7 @@ export class ChatTabRuntime {
     } finally { this.creating = false; }
     this.sessionId = response.sessionId;
     this.configOptions = response.configOptions ?? [];
+    this.noteAgentChild();
     for (const params of this.early.splice(0)) this.receive(params);
     this.options.onState();
     return response;
@@ -275,8 +283,26 @@ export class ChatTabRuntime {
       throw chatFailure(error, decodeOptionalBoundary(error, rpcError)?.code === RESOURCE_NOT_FOUND ? { code: 'CHAT_CONVERSATION_NOT_FOUND', next: 'Press Restart.' } : undefined);
     });
     this.configOptions = response.configOptions ?? [];
+    this.noteAgentChild();
     this.options.onState();
     return response;
+  }
+
+  /**
+   * The adapter is alive but the agent process it ran has exited, as when a stray `pkill` ends
+   * `claude` and claude-agent-acp lives on, failing every prompt (#1948). Only for an adapter
+   * that was seen running its agent; one whose process table can't be read is taken as healthy.
+   */
+  async agentGone(): Promise<boolean> {
+    if (!this.options.agentAsChild || !this.isAlive() || !(await this.agentChildSeen)) return false;
+    const children = await this.process.children();
+    return children?.length === 0 && this.isAlive();
+  }
+
+  private noteAgentChild(): void {
+    if (!this.options.agentAsChild) return;
+    // `query()` in claude-agent-acp spawns `claude` as the session opens; one snapshot then is the baseline.
+    this.agentChildSeen = this.process.children().then(children => (children?.length ?? 0) > 0, () => false);
   }
 
   async prompt(content: ContentBlock[]): Promise<PromptResponse> {

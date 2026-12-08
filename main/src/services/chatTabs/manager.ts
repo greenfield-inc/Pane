@@ -1018,6 +1018,8 @@ export class ChatTabManager {
         if (event && !tab.loading) this.options.send('chat-tab:event', event);
       },
       terminalAuth: launch.ownCli === true,
+      // An agent run as its own CLI is the process itself; Pane's adapters run it as a child.
+      agentAsChild: launch.ownCli !== true,
       skills: agentConfig(this.required(panelId).agent)?.chat?.skills,
     });
     tab.runtime = runtime;
@@ -1232,14 +1234,14 @@ export class ChatTabManager {
     for (const event of tab.transcript?.userMessage(next.operationId, content, false, sent) ?? []) this.options.send('chat-tab:event', event);
     this.update(panelId, current => ({ ...current, queue: current.queue?.slice(1), turn: { operationId: next.operationId, startedAt }, status: 'working' }));
     this.bodies.remove(panelId, next.operationId);
-    const finish = (outcome: 'completed' | 'failed', stopReason: string, error?: PaneError) => {
+    const finish = (outcome: 'completed' | 'failed', stopReason: string, error?: PaneError, agentGone = false) => {
       // A turn of a released runtime ends after the release: the next runtime's delivery is not its to end.
       if (tab.run !== generation) return;
       tab.delivering = false;
       // A tool call the turn left open (an agent need not close one on cancel) is over with it.
       tab.toolsRunning = undefined;
       if (!this.options.store.state(panelId)) return;
-      const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
+      const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString(), ...(error && { error: error.message }) });
       if (marker) this.options.send('chat-tab:event', marker);
       tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
       this.update(panelId, current => ({
@@ -1251,10 +1253,47 @@ export class ChatTabManager {
         return;
       }
       this.publish(panelId);
+      // The next queued message waits for the new agent rather than failing on the old adapter.
+      if (agentGone) { void this.restartGoneAgent(panelId, tab, generation).catch(() => undefined); return; }
       this.drain(panelId);
     };
     this.publish(panelId);
-    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
+    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void this.failedTurn(panelId, runtime, error).then(failed => finish('failed', failed.stopReason, failed.error, failed.agentGone)); });
+  }
+
+  /**
+   * Why a prompt failed, logged. An adapter that answers but whose agent process has exited
+   * (#1948) fails every prompt the same way, so the tab is told the agent exited and restarts it.
+   */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A prompt's rejection, parsed by chatFailure.
+  private async failedTurn(panelId: string, runtime: ChatTabRuntime, cause: unknown): Promise<{ stopReason: string; error: PaneError; agentGone: boolean }> {
+    const error = chatFailure(cause);
+    if (await runtime.exitsWithin(250)) return { stopReason: 'exited', error, agentGone: false };
+    const agentGone = !isAuthRequired(error) && await runtime.agentGone().catch(() => false);
+    console.warn(`[ChatTabs] ${panelId}: a turn failed${agentGone ? ` because the agent process under its adapter (pid ${runtime.pid}) exited` : ''}: ${error.message}`);
+    return { stopReason: agentGone ? 'exited' : 'error', error, agentGone };
+  }
+
+  /**
+   * Whether the tab's adapter is running without its agent process, as `panels resume` asks before it
+   * answers already-running. When it is, the adapter (and only its own process group) is ended and the
+   * agent starts again on the same conversation.
+   */
+  async restartIfAgentGone(panelId: string): Promise<boolean> {
+    const tab = this.tabs.get(panelId);
+    const runtime = tab?.runtime;
+    if (!tab || !runtime || tab.starting || !(await runtime.agentGone().catch(() => false))) return false;
+    if (tab.runtime !== runtime) return false;
+    console.warn(`[ChatTabs] ${panelId}: the agent process under its adapter (pid ${runtime.pid}) exited; Pane ends the adapter and starts the agent again.`);
+    await this.restartGoneAgent(panelId, tab, tab.run);
+    return true;
+  }
+
+  /** Ends an adapter whose agent exited and starts the agent again on the same conversation, saying so in the tab. */
+  private async restartGoneAgent(panelId: string, tab: Tab, generation: number): Promise<void> {
+    if (tab.run !== generation || this.tabs.get(panelId) !== tab) return;
+    this.update(panelId, current => ({ ...current, notice: 'The agent process exited, so Pane restarted it with this conversation. Send your last message again if it did not go through.' }));
+    await this.restart(panelId);
   }
 
   /**

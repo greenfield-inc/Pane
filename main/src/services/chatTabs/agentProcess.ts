@@ -2,6 +2,7 @@ import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'child_proc
 import { Readable, Writable } from 'stream';
 import { ndJsonStream, type Stream } from '@agentclientprotocol/sdk';
 import { PaneError } from '../../../../shared/paneError';
+import { readProcessTable } from '../../utils/processTree';
 
 export interface AgentCommand {
   executable: string;
@@ -51,6 +52,18 @@ export class AgentProcess {
   get pid(): number | undefined { return this.child.pid; }
   get running(): boolean { return !this.exit; }
   stderrTail(): string { return this.stderr.trim(); }
+
+  /**
+   * The adapter's own child processes, read from one process table snapshot. Undefined when
+   * that cannot tell: the adapter has exited, or the table could not be read or lacks it.
+   */
+  async children(): Promise<number[] | undefined> {
+    const pid = this.child.pid;
+    if (!pid || this.exit) return undefined;
+    const table = await readProcessTable();
+    if (!table.some(row => row.pid === pid)) return undefined;
+    return table.filter(row => row.parentPid === pid).map(row => row.pid);
+  }
 
   /** Resolves once the process exists, or rejects with why it could not start. */
   async started(): Promise<void> {

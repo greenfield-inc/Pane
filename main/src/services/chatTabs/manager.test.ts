@@ -354,6 +354,78 @@ describe('chat tab manager', () => {
     expect(replyText(after.manager.view('busy'))).toContain('You said: next');
   });
 
+  describe('when the agent process under a live adapter exits (#1948)', () => {
+    const adapterPid = (manager: ChatTabManager) => manager.getPanelPids().find(entry => entry.panelId === 'p1')?.pid;
+    /** Ends only the agent process the adapter runs, as a stray `pkill` did; the adapter lives on. */
+    const killAgentChild = async (directory: string) => {
+      const file = path.join(directory, 'agent', 'child.pid');
+      await expect.poll(() => existsSync(file)).toBe(true);
+      const pid = Number(readFileSync(file, 'utf8'));
+      process.kill(pid, 'SIGKILL');
+      await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }).toBe(false);
+    };
+
+    it('restarts the agent with the same conversation after the next message fails, and says why', { timeout: 30_000 }, async () => {
+      const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_CHILD: '1' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'a', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+      const sessionId = store.state('p1')?.acpSessionId;
+      const before = adapterPid(manager);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      cleanup.push(() => warn.mockRestore());
+      await killAgentChild(directory);
+
+      manager.send('p1', { operationId: 'b', text: 'are you there' });
+      await expect.poll(() => manager.receipt('p1', 'b')?.state, { timeout: 10_000 }).toBe('failed');
+      // The adapter's own words, not a bare "Stopped by an error".
+      expect(manager.receipt('p1', 'b')?.error).toContain('The Claude Agent session has ended');
+      // The orphaned adapter is ended and a new one loads the same conversation.
+      await expect.poll(() => adapterPid(manager), { timeout: 15_000 }).not.toBe(before);
+      await expect.poll(() => manager.view('p1').status, { timeout: 15_000 }).toBe('idle');
+      expect(before && (() => { try { process.kill(before, 0); return true; } catch { return false; } })()).toBe(false);
+      expect(store.state('p1')?.acpSessionId).toBe(sessionId);
+      expect(manager.view('p1').notice).toMatch(/agent process exited.*restarted/i);
+      expect(warn.mock.calls.flat().join('\n')).toMatch(/p1.*agent process.*exited/i);
+      manager.send('p1', { operationId: 'c', text: 'hello again' });
+      await expect.poll(() => manager.receipt('p1', 'c')?.state, { timeout: 10_000 }).toBe('completed');
+      expect(replyText(manager.view('p1'))).toContain('You said: hello again');
+    });
+
+    it('restartIfAgentGone restarts a tab whose agent is gone, and leaves a healthy one running', { timeout: 30_000 }, async () => {
+      const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_CHILD: '1' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'a', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+      const sessionId = store.state('p1')?.acpSessionId;
+      const healthy = adapterPid(manager);
+      expect(await manager.restartIfAgentGone('p1')).toBe(false);
+      expect(adapterPid(manager)).toBe(healthy);
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      cleanup.push(() => warn.mockRestore());
+      await killAgentChild(directory);
+      // Before Pane looks, the tab still reads as running: nothing has told it otherwise.
+      expect(manager.isRunning('p1')).toBe(true);
+      expect(await manager.restartIfAgentGone('p1')).toBe(true);
+      expect(adapterPid(manager)).not.toBe(healthy);
+      expect(manager.view('p1').status).toBe('idle');
+      expect(store.state('p1')?.acpSessionId).toBe(sessionId);
+      expect(replyText(manager.view('p1'))).toContain('You said: hello');
+    });
+
+    it('never treats an adapter that never ran an agent process as orphaned', { timeout: 30_000 }, async () => {
+      const { manager, store, directory } = harness();
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      const pid = adapterPid(manager);
+      expect(await manager.restartIfAgentGone('p1')).toBe(false);
+      expect(adapterPid(manager)).toBe(pid);
+    });
+  });
+
   it('shows a stopped state with Restart when the agent dies, and Restart resumes the conversation', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));

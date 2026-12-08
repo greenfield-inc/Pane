@@ -52,7 +52,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   paused: boundary.optional(pausedMarkSchema),
   turnTimes: boundary.optional(boundary.object({
     sessionId: boundary.string,
-    turns: boundary.array(boundary.object({ after: boundary.string, stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string })),
+    turns: boundary.array(boundary.object({ after: boundary.string, stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string, error: boundary.optional(boundary.string) })),
   })),
   relaunch: boundary.optional(boundary.object({
     launch: launchSchema,
