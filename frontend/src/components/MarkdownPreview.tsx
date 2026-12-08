@@ -45,7 +45,7 @@ const COMPONENTS: Components = {
     if (!inline && language === 'mermaid') {
       // Keyed by the chart, so a changed chart gets a new renderer: one showing an error has no
       // element left to draw into.
-      return <MermaidRenderer key={codeString} chart={codeString} id="preview" />;
+      return <MermaidRenderer key={codeString} chart={codeString} />;
     }
 
     return (

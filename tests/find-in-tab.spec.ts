@@ -133,9 +133,7 @@ async function openMarkdownPreview(page: Page, content: string) {
   // The editor tab is loaded on demand, after navigation, and asks for the file only once its code
   // has run. Wait for the file itself, within the test's timeout, so the first assertion on the
   // preview times its rendering alone and not the loading of the tab's code on a busy machine.
-  const loaded = page.waitForResponse('**/__find-preview/**');
-  await openPane(page);
-  await loaded;
+  await Promise.all([page.waitForResponse('**/__find-preview/**'), openPane(page)]);
   return page.getByRole('tabpanel');
 }
 

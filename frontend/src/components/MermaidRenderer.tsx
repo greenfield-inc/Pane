@@ -5,10 +5,9 @@ import { ThemeContext } from '../contexts/themeContextValue';
 
 interface MermaidRendererProps {
   chart: string;
-  id: string;
 }
 
-export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) => {
+export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart }) => {
   const elementRef = useRef<HTMLDivElement>(null);
   const instanceId = useId().replace(/:/g, '');
   const renderSequence = useRef(0);
@@ -23,11 +22,13 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
       if (!elementRef.current || !chart) return;
 
       // Mermaid uses CSS selectors internally; each instance/render owns its ID.
-      const graphId = `mermaid-${instanceId}-${++renderSequence.current}`;
+      const sequence = ++renderSequence.current;
+      const graphId = `mermaid-${instanceId}-${sequence}`;
 
       try {
-        // Clear any previous content
-        elementRef.current.innerHTML = '';
+        // The diagram already on screen stays until the new one is ready: emptying the element
+        // first dropped it to its minimum height, which moved the document under the reader on
+        // every theme change.
         setHasError(false);
 
         // Configure mermaid
@@ -48,7 +49,8 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
         // Strict mode already sanitizes the SVG; sanitize again where it is inserted, with
         // mermaid's own settings, so this stays safe if that changes. Flowchart labels are
         // HTML inside foreignObject, so it must stay an HTML integration point.
-        if (elementRef.current) {
+        // A draw that finishes after a later one has started is out of date.
+        if (elementRef.current && sequence === renderSequence.current) {
           elementRef.current.innerHTML = DOMPurify.sanitize(svg, {
             ADD_TAGS: ['foreignobject'],
             ADD_ATTR: ['dominant-baseline'],
@@ -91,7 +93,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, id }) =
     // Render with a small delay to ensure DOM is ready
     const timer = setTimeout(renderChart, 50);
     return () => clearTimeout(timer);
-  }, [chart, id, instanceId, themeRevision]);
+  }, [chart, instanceId, themeRevision]);
 
   if (hasError) {
     return (
