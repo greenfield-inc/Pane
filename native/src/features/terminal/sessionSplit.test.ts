@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { besideOwnTab, expandSide, followOpen, keepSidePanelShown, focusedTab, homeColumn, openBeside, selectTab, sidePanelView, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { besideOwnTab, expandSide, followOpen, focusedTab, homeColumn, openBeside, selectTab, sidePanelFocus, sidePanelView, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
 
@@ -189,21 +189,44 @@ describe('the side panel full screen', () => {
   it('expanded, a Pane opened on a desktop split focused left still shows the side panel', () => {
     const mirrored = splitFromLayout(desktopSplit('g1'), shown);
     expect(mirrored?.focus).toBe('left');
-    expect(focusedTab(keepSidePanelShown(mirrored!, true))).toBe('page');
+    expect(focusedTab(sidePanelFocus(mirrored!, true, null))).toBe('page');
     // In split view the desktop's focus is mirrored as it is.
-    expect(keepSidePanelShown(mirrored!, false)).toBe(mirrored);
+    expect(sidePanelFocus(mirrored!, false, null)).toBe(mirrored);
   });
 
   it('expanded, a tab an agent opens beside the left one shows instead of landing in a hidden column', () => {
     const opened = followOpen({ left: 'chat', right: 'page', focus: 'left' }, 'file', 'split', 'right');
     expect(opened).toEqual({ left: 'chat', right: 'file', focus: 'left' });
-    expect(focusedTab(keepSidePanelShown(opened, true))).toBe('file');
-    expect(focusedTab(keepSidePanelShown(opened, false))).toBe('chat');
+    expect(focusedTab(sidePanelFocus(opened, true, null))).toBe('file');
+    expect(focusedTab(sidePanelFocus(opened, false, null))).toBe('chat');
   });
 
   it('expanded with no right tab, there is no side panel to show and nothing moves', () => {
     const alone: SplitState = { left: 'chat', right: null, focus: 'left' };
-    expect(keepSidePanelShown(alone, true)).toBe(alone);
+    expect(sidePanelFocus(alone, true, null)).toBe(alone);
+  });
+
+  it('a split applied before the screen knew it was expanded is corrected once it does', () => {
+    // A cached layout lands on the first frame, when the width is unknown and nothing reads as expanded.
+    const first = sidePanelFocus(splitFromLayout(desktopSplit('g1'), shown)!, false, null);
+    expect(focusedTab(first)).toBe('term');
+    // The width arrives (or the phone unfolds): the same split, asked again, shows the side panel.
+    const settled = sidePanelFocus(first, true, null);
+    expect(focusedTab(settled)).toBe('page');
+    // Asked again it is unchanged, so the screen writes nothing more.
+    expect(sidePanelFocus(settled, true, null)).toBe(settled);
+  });
+
+  it('expanded, the chat the person picked stays in view when the desktop\'s split changes', () => {
+    const picked = selectTab({ left: 'chat', right: 'page', focus: 'right' }, 'chat', 'left');
+    expect(sidePanelFocus(picked, true, 'left')).toBe(picked);
+    // The desktop moves focus to its right group: the phone keeps the left tab.
+    const changed = splitFromLayout(desktopSplit('g2'), shown)!;
+    expect(changed.focus).toBe('right');
+    expect(sidePanelFocus(changed, true, 'left').focus).toBe('left');
+    // A pick on the right, or none, shows the side panel.
+    expect(sidePanelFocus(changed, true, 'right').focus).toBe('right');
+    expect(sidePanelFocus({ ...changed, focus: 'left' }, true, 'right').focus).toBe('right');
   });
 
   it('stays expanded through a tab picked in the strip: the picked tab shows alone', () => {
