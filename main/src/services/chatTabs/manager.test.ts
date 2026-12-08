@@ -383,7 +383,12 @@ describe('chat tab manager', () => {
       // The adapter's own words, not a bare "Stopped by an error".
       expect(manager.receipt('p1', 'b')?.error).toContain('The Claude Agent session has ended');
       // The orphaned adapter is ended and a new one loads the same conversation.
-      await expect.poll(() => adapterPid(manager), { timeout: 15_000 }).not.toBe(before);
+      const replaced = await expect.poll(() => adapterPid(manager), { timeout: 15_000 }).not.toBe(before).then(() => true, () => false);
+      if (!replaced) {
+        // What Pane logged and what the process table shows under the adapter, should this fail on one OS.
+        const rows = (await readProcessTable()).filter(row => row.pid === before || row.parentPid === before).map(row => ({ ...row, born: row.born?.toString() }));
+        expect.fail(JSON.stringify({ adapter: before, warnings: warn.mock.calls.flat().map(String), rows }));
+      }
       await expect.poll(() => manager.view('p1').status, { timeout: 15_000 }).toBe('idle');
       expect(before && (() => { try { process.kill(before, 0); return true; } catch { return false; } })()).toBe(false);
       expect(store.state('p1')?.acpSessionId).toBe(sessionId);
