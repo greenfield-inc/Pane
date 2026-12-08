@@ -27,12 +27,19 @@ const invokeHost = (channel: string, ...args: Parameters<Parameters<typeof useSt
  * the last input by anyone (the agent's, or the person's after a Take over), or for a page the agent typed into or View live, until Back to my copy (docs/BROWSER_AGENTS.md). Host files and dev servers
  * always stay a copy, which live-reloads with the agent's edits.
  */
-export function StreamedBrowserPanel({ panel, isActive, ownCopy }: { panel: ToolPanel; isActive: boolean; ownCopy: (onViewLive?: () => void) => ReactNode }) {
+export function StreamedBrowserPanel({ panel, isActive, ownCopy, hostOnly }: {
+  panel: ToolPanel;
+  isActive: boolean;
+  ownCopy: (onViewLive?: () => void) => ReactNode;
+  /** The page exists only in a hidden window on its host (this computer included), so there is no copy to show. */
+  hostOnly?: boolean;
+}) {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const state = panel.state.customState as BrowserPanelState | undefined;
   const choice = useStreamChoice(panel.id, state);
   // A sign-in popup's page exists only on the host, linked to its opener: there is no copy to show.
-  if (state?.signInPopup) return <HostStreamPanel panel={panel} isActive={isActive} ownCopy={ownCopy} onInput={choice.input} />;
+  // Nor is there for a page the host's main process loaded for an agent: a copy would be a second page.
+  if (state?.signInPopup || hostOnly) return <HostStreamPanel panel={panel} isActive={isActive} ownCopy={hostOnly ? undefined : ownCopy} onInput={choice.input} />;
   const hostLocal = isHostLocalUrl(state?.currentUrl);
   if (hostLocal || !choice.stream) return <>{ownCopy(state?.agentUse && !hostLocal ? choice.live : undefined)}</>;
   return <HostStreamPanel panel={panel} isActive={isActive} ownCopy={ownCopy} onBack={choice.back} onInput={choice.input} />;

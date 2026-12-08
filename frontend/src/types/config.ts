@@ -1,4 +1,5 @@
 import type { DeviceSettings } from '../../../shared/types/devices';
+import type { TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
 import type { BrowserSettings } from '../../../shared/types/browser';
 import type { MachineHealthSettings } from '../../../shared/types/machineHealth';
 import type { NotifySettings } from '../../../shared/types/notify';
@@ -238,6 +239,10 @@ export interface AppConfig {
   arrowKeysOpenSessions?: boolean;
   // Whether the terminal answers kitty keyboard protocol requests (CSI = | ? | > | < u)
   kittyKeyboardEnabled?: boolean;
+  // Which Option keys act as Meta in a terminal on macOS ('off' when absent; ignored on other platforms)
+  terminalOptionAsMeta?: TerminalOptionAsMeta;
+  // Whether Ctrl+C copies selected terminal text on Windows instead of interrupting (on when absent; ignored on other platforms)
+  terminalCtrlCCopiesSelection?: boolean;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
   terminalCopyOnSelect?: boolean;
   // Whether typing @ in a terminal opens the picker for another terminal's scrollback (on when absent)
@@ -344,6 +349,8 @@ export interface UpdateConfigRequest {
   // ↑/↓ on a chat Session row in the sidebar shows that Session at once (default on, T-87)
   arrowKeysOpenSessions?: boolean;
   kittyKeyboardEnabled?: boolean;
+  terminalOptionAsMeta?: TerminalOptionAsMeta;
+  terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
   terminalReferencesEnabled?: boolean;
   worktreeFileSync?: WorktreeFileSyncEntry[];

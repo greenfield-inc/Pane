@@ -27,6 +27,7 @@ import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { readBrowserPanelFile } from '../services/browserPanelFiles';
 import { prepareRemoteBrowserFiles } from '../daemon/client/remoteBrowserFiles';
 import { clearPaneBrowserData } from '../services/browserData';
+import { BROWSER_MOUNTS_CHANNEL, reportWindowMounts } from '../services/browser/browserHost';
 import { ChunkedUploadStore, type UploadStart } from '../services/chunkedUploadStore';
 import { MACHINE_HEALTH_DEFAULTS } from '../../../shared/types/machineHealth';
 import { agentConfig } from '../../../shared/agents';
@@ -1065,6 +1066,12 @@ export function registerPanelHandlers(
   ipcMain.handle('browser-panel:register-webview', async (_, wcId: number, panelId: string, sessionId: string) => {
     const viewLive = getPaneWebviewContextMap().get(wcId)?.viewLive;
     getPaneWebviewContextMap().set(wcId, { panelId, sessionId, viewLive });
+    return { success: true };
+  });
+
+  // Whether the window mounts this computer's held browser tabs; main loads their pages itself when it doesn't.
+  ipcMain.handle(BROWSER_MOUNTS_CHANNEL, async (event, mounts: boolean) => {
+    reportWindowMounts(event.sender, mounts === true);
     return { success: true };
   });
 

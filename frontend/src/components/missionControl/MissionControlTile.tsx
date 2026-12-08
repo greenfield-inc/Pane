@@ -177,6 +177,8 @@ function SnapshotSurface({ text, height, fontFamily, ptyCols, isLive }: {
 
 function LiveTerminalSurface({
   panelId,
+  sessionId,
+  isCliPanel,
   cols,
   rows,
   height,
@@ -186,6 +188,9 @@ function LiveTerminalSurface({
   onEscapeExit,
 }: {
   panelId: string;
+  sessionId: string;
+  /** The tile shows a managed agent CLI, which changes what Shift+Enter and a multi-line paste do. */
+  isCliPanel: boolean;
   cols: number | null;
   rows: number | null;
   height: number;
@@ -199,6 +204,8 @@ function LiveTerminalSurface({
     wrapperRef, containerRef, error, focusTerminal, bottomOverflow, clippedRight, heightShortfall,
   } = useMissionControlTerminal({
     panelId,
+    sessionId,
+    isCliPanel,
     cols,
     rows,
     interactive,
@@ -232,6 +239,7 @@ function LiveTerminalSurface({
       */}
       <div
         ref={containerRef}
+        data-terminal-panel-id={panelId}
         className={fitWholeGrid
           ? 'absolute left-1/2 -translate-x-1/2'
           : 'absolute inset-x-0'}
@@ -458,6 +466,10 @@ export const MissionControlTile = memo(function MissionControlTile({
       {showLive ? (
         <LiveTerminalSurface
           panelId={tile.panelId}
+          sessionId={tile.sessionId}
+          // Mission Control lists agent panels only (main/src/ipc/missionControl.ts), whichever
+          // agent they run, so a tile follows the same agent rules as its tab.
+          isCliPanel
           cols={ptyDims.cols}
           rows={ptyDims.rows}
           height={bodyHeight}

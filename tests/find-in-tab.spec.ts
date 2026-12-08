@@ -130,7 +130,10 @@ async function openMarkdownPreview(page: Page, content: string) {
     };
     if (!wrap()) document.addEventListener('DOMContentLoaded', wrap, { once: true });
   });
-  await openPane(page);
+  // The editor tab is loaded on demand, after navigation, and asks for the file only once its code
+  // has run. Wait for the file itself, within the test's timeout, so the first assertion on the
+  // preview times its rendering alone and not the loading of the tab's code on a busy machine.
+  await Promise.all([page.waitForResponse('**/__find-preview/**'), openPane(page)]);
   return page.getByRole('tabpanel');
 }
 
@@ -181,17 +184,19 @@ test('markdown preview: matches scrolled into view by hand are highlighted', asy
   const tab = await openMarkdownPreview(page, many);
   const last = tab.getByText('Paragraph 1099 has a kiwi.');
   await expect(last).toBeAttached();
+  // The preview draws a document once: the paragraphs on screen now are still the ones on screen
+  // after the find bar has opened and searched. Redrawn paragraphs would leave the matches' ranges
+  // pointing at removed text, and made this test scroll to an element that was gone.
+  const firstDrawn = await last.elementHandle();
   await tab.getByText('Paragraph 0 has a kiwi.').click();
 
   await page.keyboard.press('ControlOrMeta+f');
   await findBar(page).getByRole('textbox', { name: 'Find' }).fill('kiwi');
   await expect(findBar(page)).toContainText('1 of 1100');
+  expect(await firstDrawn?.evaluate(node => node.isConnected)).toBe(true);
 
-  // The preview can re-render its paragraphs once more after loading; retry the scroll.
-  await expect(async () => {
-    await last.scrollIntoViewIfNeeded({ timeout: 1000 });
-    await expect(last).toBeInViewport({ timeout: 500 });
-  }).toPass();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
   await expect.poll(() => page.evaluate(() => {
     const target = Array.from(document.querySelectorAll('p')).find(p => p.textContent === 'Paragraph 1099 has a kiwi.');
     const highlight = CSS.highlights.get('pane-find-match');

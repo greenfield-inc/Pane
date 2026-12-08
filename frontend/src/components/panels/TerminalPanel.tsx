@@ -8,25 +8,15 @@ import type { SerializeAddon } from '@xterm/addon-serialize';
 import { useSession } from '../../contexts/SessionContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { TerminalPanelProps } from '../../types/panelComponents';
-import {
-  armKeySequence,
-  chordForEvent,
-  isHotkeyEnabledForEvent,
-  isKeySequencePending,
-  isTuiReleasableChordForEvent,
-  startsKeySequence,
-} from '../../stores/hotkeyStore';
 import { renderLog, devLog } from '../../utils/console';
 import { getTerminalTheme, buildTerminalFontFamily, getMinimumContrastRatio, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
+import { isAltGrAtSign } from '../../../../shared/terminal/terminalKeyPolicy';
+import { applyPaneTerminalKeyboard, createPaneTerminal } from '../../utils/paneTerminal';
+import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../../utils/paneTerminalDesktop';
 import {
-  isFineSurfaceScrollKey,
-  isPageSurfaceScrollKey,
-  isTerminalClearKey,
-  resolveTerminalKeyHandling,
-  terminalClaimsFineSurfaceScroll,
-} from '../../utils/terminalKeyHandling';
-import { isMac } from '../../utils/platformUtils';
-import { copyTerminalText, decodeOsc52Write, isTerminalCopyShortcut } from '../../utils/terminalClipboard';
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, pasteTextIntoTerminal, type TerminalPasteTarget,
+} from '../../utils/terminalPaste';
+import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboard';
 import { sendTerminalInput } from '../../utils/terminalInput';
 import { noteSendConfirmed, terminalKeyBytes, useControllerTarget } from '../../controller/controllerTargets';
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
@@ -36,7 +26,6 @@ import { terminalTiming } from '../../utils/terminalTiming';
 import { acknowledgeTerminalOutput } from '../../utils/terminalAck';
 import { FileEdit, FolderOpen } from 'lucide-react';
 import { hoverTerminalLink, openTerminalLink, useTerminalLinks } from '../terminal/hooks/useTerminalLinks';
-import { toAgentPasteInput } from '../terminal/agentPasteInput';
 import { openPaneLink } from '../terminal/openPaneLink';
 import { PANE_LINK_REGEX } from '../terminal/paneLink';
 import { TerminalLinkTooltip } from '../terminal/TerminalLinkTooltip';
@@ -50,10 +39,10 @@ import { usePanelFind } from '../find/usePanelFind';
 import { createTerminalFindAdapter, HIGHLIGHT_LIMIT } from '../terminal/terminalFindAdapter';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../../shared/types/appearance';
+import { loadTerminalCapabilities, type LoadedTerminalCapabilities } from '../../utils/terminalCapabilities';
 import {
-  loadTerminalCapabilities, terminalCapabilityOptions, type LoadedTerminalCapabilities,
-} from '../../utils/terminalCapabilities';
-import { createTerminalOutputAcknowledger, selectTerminalRestoreContent } from '../../utils/terminalRestore';
+  createTerminalOutputAcknowledger, selectTerminalBracketedPasteMode, selectTerminalRestoreContent,
+} from '../../utils/terminalRestore';
 import { TerminalInterceptor } from '../../services/terminalInterceptor/TerminalInterceptor';
 import { createAtTerminalHandler } from '../../services/terminalInterceptor/handlers/atTerminalHandler';
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
@@ -159,10 +148,6 @@ function getTerminalVisibilityViewerId(): string {
   } catch {
     return `viewer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
-}
-
-function isClipboardImagePlaceholderText(text: string): boolean {
-  return text.trim() === '[Image]';
 }
 
 function waitForNextPaint(): Promise<void> {
@@ -272,6 +257,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const capabilitiesRef = useRef<LoadedTerminalCapabilities | null>(null);
   const isActiveRef = useRef(isActive);
   const pasteFilesRef = useRef<((files: File[]) => void) | null>(null);
+  /** Pastes text into this terminal as a paste event's text is (terminalPaste.ts). */
+  const pasteTextRef = useRef<((text: string) => void) | null>(null);
   const hostUploads = useHostUploads(panel.id);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const isNearBottomRef = useRef(true); // Track if user is scrolled near the bottom
@@ -301,10 +288,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const terminalPowerMode = useConfigStore((state) => state.config?.terminalPowerMode ?? 'performance');
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
   const keyboardShortcutsEnabledRef = useRef(keyboardShortcutsEnabled);
-  // Opt-in per application: a program has to ask for it with CSI > flags u, so
-  // this only changes what reaches programs that requested enhanced reporting.
-  const kittyKeyboardEnabled = useConfigStore((state) => state.config?.kittyKeyboardEnabled !== false);
-  const kittyKeyboardEnabledRef = useRef(kittyKeyboardEnabled);
+  const terminalKeyboard = useDesktopTerminalKeyboard();
+  const terminalKeyboardRef = useRef(terminalKeyboard);
   const useBatterySaverTerminalVisibility = terminalPowerMode === 'batterySaver';
   const panelVisible = isActive;
   const effectiveVisible = useBatterySaverTerminalVisibility ? panelVisible && windowFocused : true;
@@ -352,7 +337,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   useControllerTarget(terminalRef, {
     panelId: panel.id,
     kind: 'terminal',
-    insertText: text => xtermRef.current?.paste(text),
+    insertText: text => pasteTextRef.current?.(text),
     send: () => {
       sendTerminalInput(panel.id, '\r');
       noteSendConfirmed(panel.id);
@@ -379,14 +364,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     keyboardShortcutsEnabledRef.current = keyboardShortcutsEnabled;
   }, [keyboardShortcutsEnabled]);
 
-  // vtExtensions is not a constructor-only option and useKitty reads it per key
-  // event, so the toggle takes effect on the live terminal with no restart.
+  // xterm reads its keyboard options per key event, so a changed setting
+  // takes effect on the live terminal with no restart.
   useEffect(() => {
-    kittyKeyboardEnabledRef.current = kittyKeyboardEnabled;
+    terminalKeyboardRef.current = terminalKeyboard;
     const terminal = xtermRef.current;
     if (!terminal) return;
-    terminal.options.vtExtensions = { ...terminal.options.vtExtensions, kittyKeyboard: kittyKeyboardEnabled };
-  }, [kittyKeyboardEnabled]);
+    applyPaneTerminalKeyboard(terminal, terminalKeyboard);
+  }, [terminalKeyboard]);
 
   // A read-only host takes no input: keys, pastes and query answers stop here, and no cursor invites them.
   useEffect(() => {
@@ -923,6 +908,31 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       setRefreshError(null);
       // A read-only viewer can't ask the app to redraw, so its screen is replayed like a normal buffer's.
       if (state?.isAlternateScreen && !watching) {
+        const restore = selectTerminalRestoreContent(state);
+        if (terminal.buffer.active.type !== 'alternate' && restore && restore.source !== 'scrollback') {
+          // The program's full-screen frame was never replayed into this
+          // terminal (it still shows the normal buffer): replay the snapshot,
+          // which also restores the modes it set, bracketed paste among them.
+          terminal.reset();
+          pendingReplayWritesRef.current += 1;
+          await new Promise<void>((resolve) => {
+            terminal.write(restore.content, () => {
+              pendingReplayWritesRef.current -= 1;
+              resolve();
+            });
+          });
+          if (xtermRef.current !== terminal) return;
+        } else {
+          // The refresh must not leave the terminal disagreeing with the
+          // program about bracketed paste: a paste would lose its markers.
+          const bracketedPaste = selectTerminalBracketedPasteMode(state);
+          if (bracketedPaste !== undefined && bracketedPaste !== terminal.modes.bracketedPasteMode) {
+            await new Promise<void>((resolve) => {
+              terminal.write(bracketedPaste ? '\x1b[?2004h' : '\x1b[?2004l', resolve);
+            });
+            if (xtermRef.current !== terminal) return;
+          }
+        }
         // Renderer refresh alone cannot repair an application frame that was
         // restored before the visible grid settled. Ask main for a forced resize
         // (single PTY row nudge) so the foreground app receives a real resize
@@ -1202,7 +1212,30 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Create XTerm instance
         devLog.debug('[TerminalPanel] Creating XTerm instance...');
         const initialFontFamily = buildTerminalFontFamily(terminalFontFamily);
-        terminal = new Terminal({
+        // Pasting, from the paste key and from a browser paste event alike (terminalPaste.ts).
+        const pasteTarget: TerminalPasteTarget = {
+          paste: text => terminal?.paste(text),
+          sendInput: data => sendTerminalInput(panel.id, data),
+          pasteFiles: files => pasteFilesRef.current?.(files),
+          saveClipboardImage: async () => decodeOptionalBoundary(await window.electronAPI.invoke(
+            'terminal:clipboard-paste-image',
+            terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId
+          ), terminalPasteImageResultSchema)?.filePath ?? null,
+          isRemoteMode: () => terminalRuntimeRef.current.isRemoteMode,
+          isCliPanel: () => isCliPanelRef.current,
+          // The alternate screen counts before the main process has reported a full-screen program.
+          isTuiActive: () => tuiActiveRef.current || terminal?.buffer.active.type === 'alternate',
+          isBracketedPaste: () => terminal?.modes.bracketedPasteMode ?? false,
+          isReadOnly: isReadOnlyHost,
+          isLive: () => !disposed && terminal !== null,
+          notify: message => {
+            setToastMessage(message);
+            scheduleToastClear(2500);
+          },
+        };
+
+        // Keys go through the shared terminal key policy before xterm encodes them.
+        terminal = createPaneTerminal({
           fontSize: terminalFontSize,
           fontFamily: initialFontFamily,
           theme: shownTerminalTheme(),
@@ -1213,14 +1246,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
           allowTransparency: false,
           disableStdin: isReadOnlyHost(),
-          ...terminalCapabilityOptions(kittyKeyboardEnabledRef.current),
           scrollOnUserInput: true,
           scrollSensitivity: 1,
           altClickMovesCursor: true,
           drawBoldTextInBrightColors: true,
           rescaleOverlappingGlyphs: true,
           minimumContrastRatio: getMinimumContrastRatio(terminalRuntimeRef.current.highContrast),
-          macOptionIsMeta: false,
           // OSC 8 hyperlinks: a click opens the page (Cmd/Ctrl-click in the other place), and
           // resting on one shows the link popover.
           linkHandler: {
@@ -1235,6 +1266,33 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
               if (!uri.startsWith('pane://')) hoverTerminalLink(uri, panel.sessionId, event);
             },
             leave: () => leaveLink(),
+          },
+        }, terminalKeyboardRef.current, {
+          ...desktopTerminalHost(),
+          state: () => ({
+            shortcutsEnabled: keyboardShortcutsEnabledRef.current,
+            isTuiActive: tuiActiveRef.current,
+            isCliPanel: isCliPanelRef.current,
+            findOpen: findOpenRef.current,
+          }),
+          copySelection: text => {
+            void copyTerminalText(text).catch(() => {
+              terminalRuntimeRef.current.handleClipboardError();
+            });
+          },
+          paste: () => pasteFromApp(appPasteRequest(), pasteTarget.notify),
+          clear: () => {
+            xtermRef.current?.clear();
+            if (!isReadOnlyHost()) window.electronAPI
+              .invoke('terminal:clearScrollback', panel.id)
+              .catch((error) => {
+                console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
+              });
+          },
+          sendInput: data => sendTerminalInput(panel.id, data),
+          onDecision: (event, decision) => {
+            // AltGr typing "@" (German AltGr+Q) is text: the @ picker skips this keystroke.
+            if (event.type === 'keydown' && decision.owner === 'program' && isAltGrAtSign(event)) skipNextInterceptRef.current = true;
           },
         });
         setTerminalFontObservation(initialFontFamily);
@@ -1259,114 +1317,6 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             });
           }
           return true;
-        });
-
-        // Intercept app-level shortcuts before xterm consumes them
-        terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
-          if (isTerminalCopyShortcut(e, isMac())) {
-            if (e.type === 'keydown' && terminal?.hasSelection()) {
-              void copyTerminalText(terminal.getSelection()).catch(() => {
-                terminalRuntimeRef.current.handleClipboardError();
-              });
-            }
-            return false;
-          }
-
-          if (!keyboardShortcutsEnabledRef.current) return !isHotkeyEnabledForEvent(e);
-
-          const ctrlOrMeta = e.ctrlKey || e.metaKey;
-
-          // On macOS Control+Backslash is SIGQUIT; Command owns Pane splitting.
-          // Stop bubbling so the app's Ctrl/Cmd-normalized registry cannot split.
-          if (isMac() && e.ctrlKey && !e.metaKey && !e.altKey
-            && (e.code === 'Backslash' || e.code === 'IntlBackslash')) {
-            e.stopPropagation();
-            return true;
-          }
-
-
-          // Pane owns focused-surface scrolling before xterm encodes the key.
-          // Managed CLI panels (Claude, Codex, Cursor, etc.) reserve the exact
-          // Shift+Arrow chords for Pane; ordinary alternate-screen TUIs keep them.
-          if (isFineSurfaceScrollKey(e) || isPageSurfaceScrollKey(e)) {
-            if (terminalClaimsFineSurfaceScroll(e, {
-              isCliPanel: isCliPanelRef.current,
-              isTuiActive: tuiActiveRef.current,
-            })) {
-              // The application hotkey registry listens on window, so accepting
-              // the key in xterm is not sufficient to keep it terminal-owned.
-              e.stopPropagation();
-              return true;
-            }
-            return !isHotkeyEnabledForEvent(e);
-          }
-
-          // Cmd+K (Ctrl+K off macOS): clear xterm scrollback without writing ^K
-          // to the PTY. When a two-step key starts with it (⌘K ⌘M), the clear
-          // waits: a second step held with Cmd runs that command instead, and
-          // releasing Cmd, another key or the timeout clears (D-250).
-          if (isTerminalClearKey(e, isMac()) && !isKeySequencePending()) {
-            if (e.type === 'keydown') {
-              const clear = () => {
-                xtermRef.current?.clear();
-                if (!isReadOnlyHost()) window.electronAPI
-                  .invoke('terminal:clearScrollback', panel.id)
-                  .catch((error) => {
-                    console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
-                  });
-              };
-              if (startsKeySequence(e)) {
-                e.stopPropagation();
-                armKeySequence(chordForEvent(e), { onUnmatched: clear, cancelOnModifierRelease: true });
-              } else {
-                clear();
-              }
-            }
-            return false;
-          }
-
-          const terminalKeyDecision = resolveTerminalKeyHandling(e, {
-            isTuiActive: tuiActiveRef.current,
-            isCliPanel: isCliPanelRef.current,
-            isMac: isMac(),
-            keyboardShortcutsEnabled: keyboardShortcutsEnabledRef.current,
-            findOpen: findOpenRef.current,
-            releasableFromTui: isTuiReleasableChordForEvent(e),
-            keySequencePending: isKeySequencePending(),
-          });
-
-          // Shift+Enter sends the same ESC+CR sequence as Alt+Enter for CLI
-          // composers. In fullscreen agent TUIs this must run before generic
-          // passthrough, while ordinary TUIs still receive Shift+Enter directly.
-          if (terminalKeyDecision.action === 'send-input') {
-            if (e.type === 'keydown') {
-              sendTerminalInput(panel.id, terminalKeyDecision.input);
-            }
-            return false;
-          }
-          if (terminalKeyDecision.action === 'block') return false;
-          if (terminalKeyDecision.action === 'release-to-app') {
-            return !isHotkeyEnabledForEvent(e);
-          }
-          if (terminalKeyDecision.action === 'pass-through') return true;
-
-          // Detect AltGr+key producing '@' (e.g. German AltGr+Q) — set flag so the
-          // interceptor skips activation for this keystroke. AltGr sets both ctrlKey+altKey
-          // on Windows/Linux, or e.getModifierState('AltGraph') on some platforms.
-          if (e.key === '@' && (e.getModifierState('AltGraph') || (e.ctrlKey && e.altKey))) {
-            skipNextInterceptRef.current = true;
-          }
-
-          // Right Alt: let OS/browser handle (e.g. voice transcription, IME)
-          // Use e.code for physical key (e.key may report 'AltGraph' on some layouts)
-          if (e.code === 'AltRight') return false;
-
-          // Ctrl/Cmd+V: stop xterm from sending raw \x16 to PTY
-          // Returning false lets the browser trigger a native paste event instead,
-          // which is handled by our paste event listener on the terminal container
-          if (ctrlOrMeta && e.key.toLowerCase() === 'v') return false;
-
-          return !isHotkeyEnabledForEvent(e);
         });
 
         // FIX: Additional check before DOM manipulation
@@ -1540,104 +1490,17 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             }
           }
 
-          // Handle paste events (Ctrl+V, voice transcription, external text injection)
-          // Attached on the container in CAPTURE phase so we fire BEFORE xterm's textarea
-          // handler. This is required for correct image paste in packaged builds: when
-          // pasting a screenshot on Windows the clipboard contains both the image bitmap
-          // AND a text/plain representation (e.g. "[Image]"). If xterm's handler fires
-          // first it pastes that text before we can intercept, and our old `!text` fallback
-          // condition was then false — so the Electron clipboard IPC was never called and
-          // no image path was pasted.
-          //
-          // Strategy:
-          //   1. Check browser clipboardData.items for an image (fast path, works on
-          //      native Windows/macOS when Chromium exposes the bitmap).
-          //   2. If not found, always try terminal:clipboard-paste-image (Electron's native
-          //      clipboard API, works for WSL screenshots and any case where Chromium
-          //      doesn't expose the image in items).  We capture the text from clipboardData
-          //      first so we can forward it manually if the Electron check finds no image.
-          //   3. If Electron clipboard has no image either, call terminal.paste(text) to
-          //      forward the text content — this replaces the xterm handler we blocked.
-          // Paste handler: we always paste the raw file path (no "[Image] " prefix).
-          // Claude Code CLI's paste parser auto-detects bare image file paths and
-          // attaches them as [Image #N] in the next API message on every platform.
-          // The "[Image] " prefix we used to add actually broke the parser's
-          // path-detection — on Windows+WSL it caused Claude to cache the file but
-          // never attach it to the API call (see commit 7b76ee5).
-          const pasteText = (text: string) => {
-            if (!terminal) return;
-            const shouldProtectMultilinePaste = isCliPanelRef.current && !tuiActiveRef.current && /[\r\n]/.test(text);
-            if (shouldProtectMultilinePaste) {
-              sendTerminalInput(panel.id, toAgentPasteInput(text));
-              return;
-            }
-
-            terminal.paste(text);
-          };
-
+          // A browser paste event: the paste key (which asks the main process to paste;
+          // see the host's `paste` above), right-click and Edit menu Paste, voice typing,
+          // text another app injects. Attached on the container in CAPTURE phase so it
+          // runs BEFORE xterm's textarea handler: a copied screenshot carries a
+          // text/plain "[Image]" beside the bitmap, and xterm would paste that text.
           const handlePaste = (e: ClipboardEvent) => {
-            if (isReadOnlyHost()) {
-              e.stopPropagation();
-              e.preventDefault();
-              return;
-            }
-            // Step 1: Check for images in browser clipboard (works on native Windows/macOS)
-            const items = e.clipboardData?.items;
-            const textVal = e.clipboardData?.getData('text') ?? '';
-            if (items) {
-              for (let i = 0; i < items.length; i++) {
-                if (items[i].type.startsWith('image/')) {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  const file = items[i].getAsFile();
-                  if (!file) return;
-
-                  // Same chunked copy as a dropped file: no size limit beyond the host's free space.
-                  pasteFilesRef.current?.([file]);
-                  return;
-                }
-              }
-            }
-
-            // Step 2: No image in browser clipboard. Capture text now (before any
-            // preventDefault clears it), block xterm, then check the Electron clipboard.
-            // We always check regardless of whether text is present — the old `!text`
-            // guard caused silent failures when Windows put "[Image]" in text/plain
-            // alongside the actual bitmap (making text non-empty, skipping the fallback).
-            const text = textVal;
+            // Read the content now: it is gone once the event has been handled.
+            const content = clipboardContentFromEvent(e);
             e.stopPropagation();
             e.preventDefault();
-
-            if (terminalRuntimeRef.current.isRemoteMode) {
-              if (text && !isClipboardImagePlaceholderText(text) && !disposed && terminal) {
-                terminal.paste(text);
-              } else {
-                setToastMessage('Native image clipboard paste is unavailable in remote mode. Use drag and drop or browser image paste instead.');
-                scheduleToastClear(2500);
-              }
-              return;
-            }
-
-            (async () => {
-              if (disposed || !terminal) return;
-              try {
-                const result = decodeOptionalBoundary(await window.electronAPI.invoke(
-                  'terminal:clipboard-paste-image',
-                  terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId
-                ), terminalPasteImageResultSchema);
-                if (result?.filePath && !disposed && terminal) {
-                  terminal.paste(`${result.filePath}\n`);
-                  return;
-                }
-              } catch (err) {
-                console.error('[TerminalPanel] Clipboard fallback failed:', err);
-              }
-
-              // No image found — forward the text content xterm would have pasted.
-              if (text && !disposed && terminal) {
-                pasteText(text);
-              }
-            })();
+            void pasteIntoTerminal(content, pasteTarget);
           };
           // Attach on the container in CAPTURE phase — fires before xterm's textarea
           // listener so we control whether an image or text is pasted.
@@ -1668,9 +1531,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             });
           };
           const detachUploadPaste = attachTerminalPaste(panel.id, text => {
-            if (!disposed && terminal) terminal.paste(text);
+            if (!disposed && terminal) pasteTextIntoTerminal(text, pasteTarget);
           });
           pasteFilesRef.current = pasteFiles;
+          pasteTextRef.current = text => pasteTextIntoTerminal(text, pasteTarget);
           const handleDrop = (e: DragEvent) => {
             e.preventDefault();
             pasteFiles(Array.from(e.dataTransfer?.files ?? []));
@@ -1846,7 +1710,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                   lines,
                 );
                 if (response?.success && response.data && terminal && !disposed) {
-                  terminal.paste(response.data.content);
+                  pasteTextIntoTerminal(response.data.content, pasteTarget);
                   setToastMessage(`Pasted ${response.data.lineCount} lines from ${response.data.panelTitle}`);
                 } else {
                   setToastMessage('Failed — no scrollback available');
@@ -1932,7 +1796,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             terminalElement?.removeEventListener('paste', handlePaste, { capture: true });
             terminalElement?.removeEventListener('dragover', handleDragOver);
             terminalElement?.removeEventListener('drop', handleDrop);
-            if (pasteFilesRef.current === pasteFiles) pasteFilesRef.current = null;
+            if (pasteFilesRef.current === pasteFiles) {
+              pasteFilesRef.current = null;
+              pasteTextRef.current = null;
+            }
             detachUploadPaste();
           };
         }
@@ -2207,6 +2074,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     <div
       ref={setTerminalSurfaceRef}
       data-pane-part="terminal"
+      data-terminal-panel-id={panel.id}
       className="h-full w-full relative group/terminal"
       onMouseMove={onMouseMove}
     >

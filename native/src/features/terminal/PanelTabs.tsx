@@ -70,15 +70,18 @@ export interface PanelTabsProps {
   chatId?: string;
   leading?: readonly LeadingTab[];
   onSelectLeading?: (id: string) => void;
+  /** The side panel's full-screen button, where there is a side panel. */
+  sidePanel?: { expanded: boolean; onToggle: () => void };
 }
 
 /**
  * The web app's tool tabs: bordered tabs on a raised strip and a square + at
  * the end that adds one. Each tab shows its type's icon; a tab that opens only
  * on the computer is dimmed, and a paused tab is grayed out behind a pause glyph. Ctrl+C lives on the floating controller.
- * A screen's own `leading` tabs come first, in the same style.
+ * A screen's own `leading` tabs come first, in the same style. Where two tabs show side by side, the
+ * desktop's Expand button sits before the +: it fills the screen with the side panel, and shrinks it.
  */
-export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading = [], onSelectLeading }: PanelTabsProps) {
+export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading = [], onSelectLeading, sidePanel }: PanelTabsProps) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
@@ -159,12 +162,37 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
           );
         })}
       </ScrollView>
+      {sidePanel ? <Pressable
+        testID="side-panel-expand"
+        accessibilityRole="button"
+        accessibilityLabel={sidePanel.expanded ? 'Shrink the side panel' : 'Expand the side panel to full screen'}
+        accessibilityState={{ expanded: sidePanel.expanded }}
+        // Android's 48 dp tall; on the side facing the +, half the 8 dp gap, so the two targets never overlap.
+        hitSlop={onAdd ? { top: 9, bottom: 9, left: 9, right: 4 } : 9}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          sidePanel.onToggle();
+        }}
+        style={({ pressed }) => [
+          styles.add,
+          {
+            borderRadius: theme.radius.md,
+            // Expanded, it stays pressed in, as the desktop's Collapse does.
+            backgroundColor: pressed || sidePanel.expanded ? colors.surfacePressed : colors.card,
+          },
+        ]}
+      >
+        {/* The desktop's Maximize and Minimize arrows. */}
+        {sidePanel.expanded
+          ? <Icon ios="arrow.down.right.and.arrow.up.left" android="close_fullscreen" size={16} color={colors.text} />
+          : <Icon ios="arrow.up.left.and.arrow.down.right" android="open_in_full" size={16} color={colors.textSecondary} />}
+      </Pressable> : null}
       {onAdd ? <Pressable
         testID="panel-tab-add"
         accessibilityRole="button"
         accessibilityLabel="Add tool"
-        // 30 across with 9 around it: Android's 48 dp target.
-        hitSlop={9}
+        // 30 across with 9 around it: Android's 48 dp target. Beside the Expand button, half the gap on that side.
+        hitSlop={sidePanel ? { top: 9, bottom: 9, left: 4, right: 9 } : 9}
         onPress={onAdd}
         style={({ pressed }) => [
           styles.add,

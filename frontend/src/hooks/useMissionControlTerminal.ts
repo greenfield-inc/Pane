@@ -1,7 +1,7 @@
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useCommittedRef } from './useCommittedRef';
-import { Terminal, type IDisposable } from '@xterm/xterm';
+import type { IDisposable, Terminal } from '@xterm/xterm';
 import {
   getTerminalTheme,
   buildTerminalFontFamily,
@@ -21,7 +21,16 @@ import {
   TERMINAL_CHROME_Y,
   TILE_LINE_HEIGHT,
 } from '../utils/terminalFit';
-import { loadTerminalCapabilities, terminalCapabilityOptions } from '../utils/terminalCapabilities';
+import { loadTerminalCapabilities } from '../utils/terminalCapabilities';
+import { applyPaneTerminalKeyboard, createPaneTerminal } from '../utils/paneTerminal';
+import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../utils/paneTerminalDesktop';
+import {
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, pasteTextIntoTerminal, type TerminalPasteTarget,
+} from '../utils/terminalPaste';
+import { copyTerminalText } from '../utils/terminalClipboard';
+import { sendTerminalInput } from '../utils/terminalInput';
+import { attachTerminalPaste, flushTerminalPaste, uploadToTerminal } from './useHostUploads';
+import { areKeyboardShortcutsEnabled } from '../stores/configStore';
 import { registerTerminalQueryHandlers } from '../utils/terminalQueries';
 import { subscribeToTerminalOutput } from '../services/terminalOutputBus';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
@@ -197,6 +206,10 @@ export interface UseMissionControlTerminalOptions {
    * a recoverable mistake.
    */
   interactive?: boolean;
+  /** The Pane the panel belongs to: where a pasted image or file is saved. */
+  sessionId?: string;
+  /** The panel runs a managed agent CLI, which changes what Shift+Enter and a multi-line paste do. */
+  isCliPanel?: boolean;
   /**
    * Reproduce the PTY's grid exactly — same columns *and* rows — and shrink the
    * font until the whole thing fits the box.
@@ -228,6 +241,8 @@ export interface UseMissionControlTerminalOptions {
 
 export function useMissionControlTerminal({
   panelId,
+  sessionId,
+  isCliPanel = false,
   cols,
   rows,
   interactive = false,
@@ -245,13 +260,15 @@ export function useMissionControlTerminal({
   const fontFamily = buildTerminalFontFamily(userFont);
   // The same setting `TerminalPanel` reads. A program that asked for enhanced
   // key reporting must get the same encoding whichever renderer it is typed in.
-  const kittyKeyboardEnabled = useConfigStore(state => state.config?.kittyKeyboardEnabled !== false);
+  const terminalKeyboard = useDesktopTerminalKeyboard();
   const { highContrast } = useTheme();
   // Read inside the persistent onData handler so toggling interactivity does
   // not tear the terminal down. Committed refs rather than writes during
   // render: render has to stay pure, and the layout effect behind them still
   // lands before the browser can deliver the next keystroke.
   const interactiveRef = useCommittedRef(interactive);
+  const sessionIdRef = useCommittedRef(sessionId);
+  const isCliPanelRef = useCommittedRef(isCliPanel);
   const sendEscapeRef = useCommittedRef(sendEscape);
   const escapeExitRef = useCommittedRef(onEscapeExit);
   // Read once when the terminal is constructed; changes are applied live below
@@ -260,7 +277,7 @@ export function useMissionControlTerminal({
   const highContrastRef = useCommittedRef(highContrast);
   const caretResting = useCaretResting();
   const caretRestingRef = useCommittedRef(caretResting);
-  const kittyKeyboardRef = useCommittedRef(kittyKeyboardEnabled);
+  const terminalKeyboardRef = useCommittedRef(terminalKeyboard);
   // Read inside the terminal's own overflow check, which outlives any single
   // render and must not rebuild the terminal when the budget changes.
   const fitHeightRef = useCommittedRef(fitHeightPx);
@@ -382,11 +399,38 @@ export function useMissionControlTerminal({
     // the moment its tile resized.
     const startsInteractive = interactiveRef.current;
 
-    const terminal = new Terminal({
-      // Proposed APIs and the kitty keyboard setting, shared with the real
-      // panel: the agent cannot tell its two renderers apart, so neither may
-      // their capabilities.
-      ...terminalCapabilityOptions(kittyKeyboardRef.current),
+    let disposed = false;
+    // A full-screen program is running when the tile's own xterm is on its alternate screen.
+    const isTuiActive = () => terminal.buffer.active.type === 'alternate';
+    const typing = () => interactiveRef.current && !isReadOnlyHost();
+    // The same paste steps as the terminal tab (terminalPaste.ts).
+    const pasteTarget: TerminalPasteTarget = {
+      paste: text => terminal.paste(text),
+      sendInput: data => sendTerminalInput(panelId, data),
+      pasteFiles: files => {
+        if (!files.length || !typing()) return;
+        void uploadToTerminal(panelId, files, {
+          invoke: (channel, args) => window.electronAPI.invoke(channel, ...args),
+          sessionId: sessionIdRef.current ?? '',
+        });
+      },
+      saveClipboardImage: async () => decodeOptionalBoundary(
+        await window.electronAPI.invoke('terminal:clipboard-paste-image', sessionIdRef.current ?? ''),
+        boundary.object({ filePath: boundary.optional(boundary.string) }),
+      )?.filePath ?? null,
+      isRemoteMode: () => useConfigStore.getState().config?.remoteDaemon?.client.mode === 'remote',
+      isCliPanel: () => isCliPanelRef.current,
+      isTuiActive,
+      isBracketedPaste: () => terminal.modes.bracketedPasteMode,
+      isReadOnly: () => !typing(),
+      isLive: () => !disposed,
+      notify: message => console.warn('[MissionControl]', message),
+    };
+
+    // The shared builder: the same keyboard options and key policy as the
+    // terminal tab. The agent cannot tell its two renderers apart, so neither
+    // may their capabilities or what a key does.
+    const terminal: Terminal = createPaneTerminal({
       // No `convertEol`: a tile replays and then follows the same byte stream
       // the real panel does, and rewriting bare LFs as CRLF shifts every line a
       // TUI paints without one.
@@ -407,7 +451,48 @@ export function useMissionControlTerminal({
       // the TUI never paints showing the tile's surface colour instead of the
       // terminal's, which reads as a broken, patchy background.
       theme: getTerminalTheme(),
+    }, terminalKeyboardRef.current, {
+      ...desktopTerminalHost(),
+      state: () => ({
+        shortcutsEnabled: areKeyboardShortcutsEnabled(useConfigStore.getState().config),
+        isTuiActive: isTuiActive(),
+        isCliPanel: isCliPanelRef.current,
+        findOpen: false,
+      }),
+      copySelection: text => {
+        void copyTerminalText(text).catch(error => console.warn('[MissionControl] Copy failed:', error));
+      },
+      paste: () => pasteFromApp(appPasteRequest(), pasteTarget.notify),
+      clear: () => {
+        terminal.clear();
+        if (typing()) void window.electronAPI.invoke('terminal:clearScrollback', panelId).catch(() => {});
+      },
+      sendInput: data => {
+        if (typing()) sendTerminalInput(panelId, data);
+      },
+      // Escape leaves typing mode by default; the agent only receives it when
+      // the user has explicitly asked for that. Asked before the key policy,
+      // so xterm never writes the sequence in the first place.
+      intercept: event => {
+        if (event.key !== 'Escape' || !interactiveRef.current || sendEscapeRef.current) return undefined;
+        if (event.type === 'keydown') escapeExitRef.current?.();
+        return false;
+      },
     });
+
+    // A browser paste event (voice typing, an injected paste) takes the same steps as the paste key.
+    const handlePaste = (event: ClipboardEvent) => {
+      const content = clipboardContentFromEvent(event);
+      event.stopPropagation();
+      event.preventDefault();
+      void pasteIntoTerminal(content, pasteTarget);
+    };
+    container.addEventListener('paste', handlePaste, { capture: true });
+    // A tile takes a finished upload's path only while it is typed into:
+    // otherwise its input is dropped, and the path must wait for the tab.
+    const detachUploadPaste = attachTerminalPaste(panelId, text => {
+      if (!disposed) pasteTextIntoTerminal(text, pasteTarget);
+    }, typing);
 
     terminal.open(container);
     terminalRef.current = terminal;
@@ -417,16 +502,6 @@ export function useMissionControlTerminal({
     syncHelperTextareaFocusability(container, startsInteractive);
     if (startsInteractive) terminal.focus();
 
-    // Escape leaves typing mode by default; the agent only receives it when the
-    // user has explicitly asked for that. Handled here rather than on `onData`
-    // so xterm never writes the sequence in the first place.
-    terminal.attachCustomKeyEventHandler(event => {
-      if (event.key !== 'Escape' || !interactiveRef.current || sendEscapeRef.current) return true;
-      if (event.type === 'keydown') escapeExitRef.current?.();
-      return false;
-    });
-
-    let disposed = false;
     /** True while the user is reading further up; suppresses auto-scroll. */
     let pinnedByUser = false;
     let capabilities: { dispose(): void } | null = null;
@@ -638,6 +713,8 @@ export function useMissionControlTerminal({
       scrollDisposable.dispose();
       for (const handler of queryHandlers) handler.dispose();
       capabilities?.dispose();
+      container.removeEventListener('paste', handlePaste, { capture: true });
+      detachUploadPaste();
       void window.electronAPI.invoke('terminal:setVisibility', panelId, false, VIEWER_ID).catch(() => {});
       // Never call clearTextureAtlas() here — it would poison other terminals.
       terminal.dispose();
@@ -646,8 +723,8 @@ export function useMissionControlTerminal({
     // Geometry changes rebuild and re-hydrate rather than resizing a live
     // terminal — see the note on charWidthRatio.
   }, [
-    panelId, geometry, measured, interactiveRef, sendEscapeRef, escapeExitRef,
-    fontFamilyRef, highContrastRef, kittyKeyboardRef, fitHeightRef, matchPtyExactlyRef,
+    panelId, geometry, measured, interactiveRef, sendEscapeRef, escapeExitRef, sessionIdRef, isCliPanelRef,
+    fontFamilyRef, highContrastRef, terminalKeyboardRef, fitHeightRef, matchPtyExactlyRef,
   ]);
 
   // A font or theme change is an option flip too: rebuilding every live tile
@@ -657,10 +734,10 @@ export function useMissionControlTerminal({
     if (!terminal) return;
     terminal.options.fontFamily = fontFamily;
     terminal.options.minimumContrastRatio = getMinimumContrastRatio(highContrast);
-    // vtExtensions is read per key event rather than at construction, so the
-    // setting takes effect on a live tile without a rebuild.
-    terminal.options.vtExtensions = { ...terminal.options.vtExtensions, kittyKeyboard: kittyKeyboardEnabled };
-  }, [fontFamily, highContrast, kittyKeyboardEnabled]);
+    // xterm reads its keyboard options per key event rather than at
+    // construction, so a setting takes effect on a live tile without a rebuild.
+    applyPaneTerminalKeyboard(terminal, terminalKeyboard);
+  }, [fontFamily, highContrast, terminalKeyboard]);
 
   // Collapsing back to preview size drops any growth the expanded view needed,
   // rather than leaving the tile tall until the rebuilt terminal measures again.
@@ -677,8 +754,12 @@ export function useMissionControlTerminal({
     if (!terminal) return;
     terminal.options.disableStdin = !interactive;
     syncHelperTextareaFocusability(containerRef.current, interactive);
-    if (interactive) terminal.focus();
-  }, [interactive]);
+    if (interactive) {
+      terminal.focus();
+      // Paths of uploads that finished while no terminal took input.
+      if (panelId) flushTerminalPaste(panelId);
+    }
+  }, [interactive, panelId]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
