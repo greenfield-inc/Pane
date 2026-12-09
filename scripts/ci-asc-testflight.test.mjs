@@ -1,15 +1,18 @@
-// node --test scripts/ci-asc-testflight-external.test.mjs
+// node --test scripts/ci-asc-testflight.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  AscError, builtFromCommit, changeTitles, chooseGroups, explainRefusal, release, waitForBuild, whatsNewText,
-} from './ci-asc-testflight-external.mjs';
+  AscError, builtFromCommit, changeTitles, chooseGroups, chooseInternalGroups, explainRefusal, notesText, release,
+  waitForBuild, whatsNewText,
+} from './ci-asc-testflight.mjs';
 
 const SHA = 'a'.repeat(40);
 const PREV = 'b'.repeat(40);
-const group = (id, name, isInternalGroup) => ({ id, attributes: { name, isInternalGroup } });
-const GROUPS = [group('1', 'Team', true), group('2', 'Friends', false), group('3', 'Public', false)];
+const group = (id, name, isInternalGroup, hasAccessToAllBuilds) => ({ id, attributes: { name, isInternalGroup, hasAccessToAllBuilds } });
+// Team gets every build by itself; Crew is an internal group builds are added to.
+const GROUPS = [group('1', 'Team', true, true), group('2', 'Friends', false), group('3', 'Public', false)];
+const CREW = group('4', 'Crew', true, false);
 
 test('every external group gets the build when no names are set', () => {
   assert.deepEqual(chooseGroups(GROUPS, undefined).groups.map((g) => g.id), ['2', '3']);
@@ -23,6 +26,23 @@ test('TESTFLIGHT_EXTERNAL_GROUPS picks external groups by name and names the mis
   assert.deepEqual(internal, ['Team']);
 });
 
+test('internal groups: builds are added to those that do not get every build by themselves', () => {
+  const all = [...GROUPS, CREW];
+  const every = chooseInternalGroups(all, undefined);
+  assert.deepEqual(every.groups.map((g) => g.id), ['4']);
+  assert.deepEqual(every.automatic, ['Team']);
+  const named = chooseInternalGroups(all, 'Crew, Nobody, Public');
+  assert.deepEqual(named.groups.map((g) => g.id), ['4']);
+  assert.deepEqual(named.automatic, []);
+  assert.deepEqual(named.missing, ['Nobody']);
+  assert.deepEqual(named.external, ['Public']);
+});
+
+test('notes become What to Test as given, within the limit', () => {
+  assert.equal(notesText({ notes: '  Try the new widget.\n' }), 'Try the new widget.');
+  assert.equal(notesText({ notes: 'x'.repeat(5000) }).length, 4000);
+});
+
 test('change titles come from squash subjects and merge-commit bodies, pull requests only', () => {
   assert.deepEqual(changeTitles([
     { subject: 'Widgets: pinned (#1888)', body: '' },
@@ -32,25 +52,46 @@ test('change titles come from squash subjects and merge-commit bodies, pull requ
   ]), ['Widgets: pinned (#1888)', 'Fix the thing (#12)']);
 });
 
-test('What to Test lists the changes and ends with the commit, which reads back', () => {
-  const text = whatsNewText({ titles: ['One (#1)', 'Two (#2)'], sha: SHA });
-  assert.equal(text, `Changes since the previous TestFlight build:\n• One (#1)\n• Two (#2)\n\nBuilt from ${SHA}.`);
-  assert.equal(builtFromCommit(text), SHA);
-  assert.equal(builtFromCommit('Hand-typed notes'), null);
+test('titles are written for testers: no CI, test, refactor or build-number changes, no bookkeeping', () => {
+  assert.deepEqual(changeTitles([
+    { subject: 'Widgets: Pinned in place of Ready (hold-menu P2, runtime 1.17, native change) (#1888)', body: '' },
+    { subject: 'Phone: the Live Activity board on iPhone (live activity L1, runtime 1.18) (#1892)', body: '' },
+    { subject: 'Open linked PDFs in a viewer on the phone (web app and desktop too) (#1911)', body: '' },
+    { subject: 'Bump the iOS build number to 28: App Store Connect already holds a build 27 (#1877)', body: '' },
+    { subject: 'iOS build number 29 for the runtime 1.18 store build (#1900)', body: '' },
+    { subject: 'ci: cache the pods (#7)', body: '' },
+    { subject: 'Refactor the snapshot store (#8)', body: '' },
+    { subject: 'Make CI faster on the Mac (#9)', body: '' },
+  ]), [
+    'Widgets: Pinned in place of Ready (#1888)',
+    'Phone: the Live Activity board on iPhone (#1892)',
+    'Open linked PDFs in a viewer on the phone (web app and desktop too) (#1911)',
+  ]);
 });
 
-test('What to Test says when the previous commit is unknown or nothing merged', () => {
-  assert.match(whatsNewText({ titles: null, sha: SHA }), /^The previous TestFlight build has no commit on record/);
-  assert.match(whatsNewText({ titles: [], sha: SHA }), /^No pull requests merged/);
+test('What to Test names the build and lists the changes since the previous one, with no commit hash', () => {
+  const text = whatsNewText({ titles: ['One (#1)', 'Two (#2)'], label: 'Pane 1.3 (31)', since: '30' });
+  assert.equal(text, 'Pane 1.3 (31): a new build of the phone app to try.\n\nChanges since build 30:\n• One (#1)\n• Two (#2)');
+  assert.doesNotMatch(text, /[0-9a-f]{12}/);
+  assert.equal(whatsNewText({ titles: [], label: 'Pane 1.3 (31)', since: '30' }), 'Pane 1.3 (31): a new build of the phone app to try.\n\nNo changes to the phone app since build 30.');
+});
+
+test('with no previous build on record, What to Test lists recent changes and never mentions records', () => {
+  assert.equal(whatsNewText({ titles: ['One (#1)'], label: 'Pane 1.3 (31)' }), 'Pane 1.3 (31): a new build of the phone app to try.\n\nRecent changes:\n• One (#1)');
+  assert.equal(whatsNewText({ titles: [] }), 'No recent changes to the phone app.');
+});
+
+test('the commit line of builds made before the tags still reads back', () => {
+  assert.equal(builtFromCommit(`Old notes\n\nBuilt from ${SHA}.`), SHA);
+  assert.equal(builtFromCommit('Hand-typed notes'), null);
 });
 
 test('What to Test stays within 4000 characters and says how many were left out', () => {
   const titles = Array.from({ length: 200 }, (_, i) => `A long pull request title number ${i} that takes room (#${i})`);
-  const text = whatsNewText({ titles, sha: SHA });
+  const text = whatsNewText({ titles, label: 'Pane 1.3 (31)', since: '30' });
   assert.ok(text.length <= 4000, `length ${text.length}`);
   const kept = text.split('\n').filter((line) => line.startsWith('• ')).length;
-  assert.match(text, new RegExp(`…and ${200 - kept} more\\.`));
-  assert.equal(builtFromCommit(text), SHA);
+  assert.match(text, new RegExp(`…and ${200 - kept} more\\.$`));
 });
 
 const err = (status, detail, code = 'ENTITY_ERROR') => new AscError(status, { errors: [{ code, title: 'Refused', detail }] });
@@ -109,7 +150,8 @@ test('a processed build gets What to Test, the external groups and a review subm
   const { request, calls } = fakeApi([
     ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
     ['GET /builds?filter[app]=app&filter[version]=30', () => ({ data: [{ id: 'b30', attributes: { processingState: 'VALID' } }] })],
-    ['GET /builds?filter[app]=app&sort', () => ({ data: [{ id: 'b30' }, { id: 'b29' }] })],
+    ['GET /builds?filter[app]=app&sort', () => ({ data: [{ id: 'b30', attributes: { version: '30' } }, { id: 'b29', attributes: { version: '29' } }] })],
+    ['GET /builds/b30/preReleaseVersion', () => ({ data: { attributes: { version: '1.3' } } })],
     ['GET /builds/b29/betaBuildLocalizations', () => ({ data: [{ id: 'l29', attributes: { locale: 'en-US', whatsNew: `x\n\nBuilt from ${PREV}.` } }] })],
     ['GET /builds/b30/betaBuildLocalizations', () => ({ data: [] })],
     ['POST /betaBuildLocalizations', () => null],
@@ -128,9 +170,10 @@ test('a processed build gets What to Test, the external groups and a review subm
   assert.deepEqual(result.warnings, []);
   const loc = calls.find((c) => c.method === 'POST' && c.path === '/betaBuildLocalizations');
   assert.equal(loc.body.data.attributes.locale, 'en-US');
-  assert.match(loc.body.data.attributes.whatsNew, /• Thing \(#5\)/);
-  const add = calls.find((c) => c.path === '/builds/b30/relationships/betaGroups');
-  assert.deepEqual(add.body.data.map((g) => g.id), ['2', '3']);
+  assert.equal(loc.body.data.attributes.whatsNew, 'Pane 1.3 (30): a new build of the phone app to try.\n\nChanges since build 29:\n• Thing (#5)');
+  const adds = calls.filter((c) => c.path === '/builds/b30/relationships/betaGroups');
+  assert.deepEqual(adds.map((c) => c.body.data.map((g) => g.id)), [['2', '3']]);
+  assert.ok(result.done.includes('Team gets every build automatically.'));
   assert.ok(result.done.some((line) => /already done/.test(line)));
   assert.ok(!calls.some((c) => /appStoreVersion|reviewSubmissions/.test(c.path)), 'never touches the App Store version or App Store review');
 });
@@ -149,8 +192,8 @@ test('a refused step warns and the later steps still run', async () => {
     request, bundleId: 'com.example', number: '30', sha: SHA, wantedGroups: undefined,
     changes: () => assert.fail('no previous commit, so no git log'), sleep: async () => {}, log: () => {},
   });
-  assert.equal(result.warnings.length, 1);
-  assert.match(result.warnings[0], /Account Holder must accept/);
+  assert.equal(result.warnings.length, 2, 'the internal and the external groups');
+  for (const warning of result.warnings) assert.match(warning, /Account Holder must accept/);
   assert.ok(calls.some((c) => c.method === 'PATCH'));
   assert.ok(calls.some((c) => c.path === '/betaAppReviewSubmissions'));
 });
@@ -209,7 +252,7 @@ test('an approved build with no submission record counts as submitted', async ()
 test('"already in a group" names the groups the build is still missing from', async () => {
   const result = await run([
     ['POST /builds/b30/relationships/betaGroups', () => { throw err(409, 'The build is already in group Friends.'); }],
-    ['GET /builds/b30/betaGroups', () => ({ data: [{ id: '2' }] })],
+    ['GET /betaGroups?filter[builds]=b30', () => ({ data: [{ id: '2' }] })],
     ['POST /betaAppReviewSubmissions', () => null],
   ]);
   assert.equal(result.warnings.length, 1);
@@ -232,4 +275,121 @@ test('the wait ends on another 4xx, or on five failures in a row', async () => {
   let calls = 0;
   await assert.rejects(waitForBuild({ request: async () => { calls += 1; throw err(401, 'Not authorized'); }, appId: 'app', number: '30', timeoutMs: 60 * 60_000, intervalMs: 1, sleep }), /401/);
   assert.equal(calls, 5);
+});
+
+/** A processed build 30 whose What to Test is `whatsNew`, in an app with the groups Team, Crew, Friends and Public. */
+const promoteRoutes = (whatsNew) => [
+  ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+  ['GET /builds?filter[app]=app&filter[version]=30', () => ({ data: [{ id: 'b30', attributes: { processingState: 'VALID' } }] })],
+  ['GET /builds/b30/betaBuildLocalizations', () => ({ data: [{ id: 'l30', attributes: { locale: 'en-US', whatsNew } }] })],
+  ['PATCH /betaBuildLocalizations/l30', () => null],
+  ['GET /betaGroups?filter[builds]=b30', () => ({ data: [CREW] })],
+  ['GET /betaGroups?', () => ({ data: [...GROUPS, CREW] })],
+  ['POST /builds/b30/relationships/betaGroups', () => null],
+  ['POST /betaAppReviewSubmissions', () => null],
+  ['GET /builds/b30/buildBetaDetail', () => ({ data: { attributes: { internalBuildState: 'IN_BETA_TESTING', externalBuildState: 'READY_FOR_BETA_SUBMISSION' } } })],
+];
+const writes = (calls) => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.path}`);
+const noGit = () => assert.fail('no git log');
+
+test('the internal lane adds the build to internal groups and stops before external testers', async () => {
+  const { request, calls } = fakeApi(promoteRoutes(`Old\n\nBuilt from ${PREV}.`));
+  const result = await release({ request, bundleId: 'com.example', number: '30', lane: 'internal', changes: noGit, sleep: async () => {}, log: () => {} });
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(writes(calls), ['POST /builds/b30/relationships/betaGroups']);
+  assert.deepEqual(calls.find((c) => c.method === 'POST').body.data.map((g) => g.id), ['4']);
+  assert.deepEqual(result.done, [
+    'Build 30 is processed.',
+    'What to Test stays as it is (no notes were given).',
+    'Team gets every build automatically.',
+    'Added to the internal groups Crew.',
+    'Build 30 is now in Crew; internal state IN_BETA_TESTING, external state READY_FOR_BETA_SUBMISSION.',
+  ]);
+});
+
+test('promoting a build with notes sets them as given', async () => {
+  const { request, calls } = fakeApi(promoteRoutes(`Old\n\nBuilt from ${PREV}.`));
+  await release({ request, bundleId: 'com.example', number: '30', lane: 'external', notes: 'Try this', changes: noGit, sleep: async () => {}, log: () => {} });
+  assert.equal(calls.find((c) => c.method === 'PATCH').body.data.attributes.whatsNew, 'Try this');
+  assert.deepEqual(writes(calls), [
+    'PATCH /betaBuildLocalizations/l30', 'POST /builds/b30/relationships/betaGroups',
+    'POST /builds/b30/relationships/betaGroups', 'POST /betaAppReviewSubmissions',
+  ]);
+});
+
+test('a new build with notes gets them and nothing else', async () => {
+  const { request, calls } = fakeApi(promoteRoutes(undefined));
+  await release({ request, bundleId: 'com.example', number: '30', sha: SHA, lane: 'internal', notes: 'Try this', changes: noGit, sleep: async () => {}, log: () => {} });
+  assert.equal(calls.find((c) => c.method === 'PATCH').body.data.attributes.whatsNew, 'Try this');
+});
+
+test('promoting a build number App Store Connect does not have warns at once and changes nothing', async () => {
+  const { request, calls } = fakeApi([
+    ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+    ['GET /builds?', () => ({ data: [] })],
+  ]);
+  const result = await release({ request, bundleId: 'com.example', number: '99', lane: 'external', changes: noGit, sleep: noGit, log: () => {} });
+  assert.match(result.warnings[0], /has no build 99/);
+  assert.deepEqual(writes(calls), []);
+});
+
+test('a dry run reads, says what it would do and writes nothing', async () => {
+  const { request, calls } = fakeApi([
+    ['GET /builds?filter[app]=app&sort', () => ({ data: [{ id: 'b30', attributes: { version: '30' } }] })],
+    ...promoteRoutes(''),
+  ]);
+  const result = await release({ request, bundleId: 'com.example', number: 'latest', lane: 'external', notes: 'Try this', dryRun: true, changes: noGit, sleep: noGit, log: () => {} });
+  assert.deepEqual(writes(calls), []);
+  assert.equal(result.number, '30');
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.done, [
+    'The newest build in App Store Connect is 30.',
+    'Build 30 is processed.',
+    'Would set What to Test to the notes given.',
+    'Team gets every build automatically.',
+    'Would add it to the internal groups Crew.',
+    'Would add it to the external groups Friends, Public.',
+    'Would submit it for Beta App Review.',
+    'Build 30 is in Crew; internal state IN_BETA_TESTING, external state READY_FOR_BETA_SUBMISSION.',
+  ]);
+});
+
+/** Builds 31 (new), 30 and 29 in App Store Connect; `whatsNew29` is what build 29 says. */
+const historyRoutes = (whatsNew29 = '') => [
+  ['GET /apps?', () => ({ data: [{ id: 'app' }] })],
+  ['GET /builds?filter[app]=app&filter[version]=31', () => ({ data: [{ id: 'b31', attributes: { processingState: 'VALID' } }] })],
+  ['GET /builds?filter[app]=app&sort', () => ({ data: [{ id: 'b31', attributes: { version: '31' } }, { id: 'b30', attributes: { version: '30' } }, { id: 'b29', attributes: { version: '29' } }] })],
+  ['GET /builds/b31/preReleaseVersion', () => ({ data: { attributes: { version: '1.3' } } })],
+  ['GET /builds/b31/betaBuildLocalizations', () => ({ data: [] })],
+  ['GET /builds/b30/betaBuildLocalizations', () => ({ data: [] })],
+  ['GET /builds/b29/betaBuildLocalizations', () => ({ data: [{ id: 'l29', attributes: { locale: 'en-US', whatsNew: whatsNew29 } }] })],
+  ['POST /betaBuildLocalizations', () => null],
+  ['GET /betaGroups?', () => ({ data: GROUPS })],
+];
+const written = (calls) => calls.find((c) => c.method === 'POST' && c.path === '/betaBuildLocalizations').body.data.attributes.whatsNew;
+
+test("the previous build's commit comes from its tag, which testers never see", async () => {
+  const { request, calls } = fakeApi(historyRoutes());
+  const seen = [];
+  await release({
+    request, bundleId: 'com.example', number: '31', sha: SHA, lane: 'internal',
+    commitOf: (number) => (number === '30' ? PREV : null),
+    changes: (from, to) => { seen.push([from, to]); return ['Thing (#5)']; }, recentChanges: noGit, sleep: async () => {}, log: () => {},
+  });
+  assert.deepEqual(seen, [[PREV, SHA]]);
+  assert.equal(written(calls), 'Pane 1.3 (31): a new build of the phone app to try.\n\nChanges since build 30:\n• Thing (#5)');
+});
+
+test('an older build without a tag is still found by the commit line in its What to Test', async () => {
+  const { request, calls } = fakeApi(historyRoutes(`Old\n\nBuilt from ${PREV}.`));
+  await release({ request, bundleId: 'com.example', number: '31', sha: SHA, lane: 'internal', changes: () => [], recentChanges: noGit, sleep: async () => {}, log: () => {} });
+  assert.equal(written(calls), 'Pane 1.3 (31): a new build of the phone app to try.\n\nNo changes to the phone app since build 29.');
+});
+
+test('with no previous commit on record, What to Test lists recent changes', async () => {
+  const { request, calls } = fakeApi(historyRoutes());
+  const result = await release({ request, bundleId: 'com.example', number: '31', sha: SHA, lane: 'internal', changes: noGit, recentChanges: (sha) => [`Recent thing for ${sha === SHA} (#6)`], sleep: async () => {}, log: () => {} });
+  assert.equal(written(calls), 'Pane 1.3 (31): a new build of the phone app to try.\n\nRecent changes:\n• Recent thing for true (#6)');
+  assert.deepEqual(result.warnings, []);
+  assert.ok(result.done.includes('What to Test lists 1 recent change.'));
 });
