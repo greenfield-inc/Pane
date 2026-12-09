@@ -174,3 +174,66 @@ test('leaving again while a file is still copying keeps every attachment of the 
   // One copy, however often the draft came back.
   expect(await page.evaluate(() => window.qaCopied)).toEqual(['log.txt']);
 });
+
+// T-200: New Session hands a first message with files to the new Session's chat, which attaches
+// them as dropped ones and sends the message by itself once every copy has landed.
+test('a first message handed over with files waits for every copy, then sends once with its image and path', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOver('Read the spec and look at the screen', [{ name: 'screen.png', type: 'image/png' }, { name: 'spec.pdf', type: 'application/pdf' }]));
+  await expect(chips(page)).toHaveCount(2);
+  await expect(chips(page).filter({ hasText: 'spec.pdf' })).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByRole('textbox', { name: 'Message Claude' })).toHaveValue('Read the spec and look at the screen');
+  // Still copying: nothing goes, however long that takes.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(0);
+  await page.evaluate(() => window.qaReleaseCopies?.());
+  await expect.poll(() => page.evaluate(() => window.qaSent.length)).toBe(1);
+  const sent = await page.evaluate(() => window.qaSent[0]);
+  expect(sent.text).toBe('Read the spec and look at the screen\n/repo/.pane/files/spec.pdf');
+  expect(sent.images).toHaveLength(1);
+  expect(sent.images?.[0].mimeType).toBe('image/png');
+  await expect(chips(page)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(1);
+});
+
+// The desktop app's development build mounts the chat twice (StrictMode), as a redraw does: a
+// first message waiting for it still goes, once, with its files (T-200 QA).
+test('a first message handed over with files before its chat shows still sends once', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOverAway('Read the spec', [{ name: 'spec.pdf', type: 'application/pdf' }]));
+  await expect(chips(page)).toHaveCount(1);
+  await expect(page.getByRole('textbox', { name: 'Message Claude' })).toHaveValue('Read the spec');
+  await page.evaluate(() => window.qaReleaseCopies?.());
+  await expect.poll(() => page.evaluate(() => window.qaSent.length)).toBe(1);
+  expect((await page.evaluate(() => window.qaSent[0])).text).toBe('Read the spec\n/repo/.pane/files/spec.pdf');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(1);
+  await expect(page.getByTestId('chat-draft-note')).toHaveCount(0);
+});
+
+test('a handed-over first message whose file could not be copied stays unsent, with why', async ({ page }) => {
+  await open(page, 'files=1');
+  await page.evaluate(() => window.qaHandOver('Summarize these', [{ name: 'fail.csv', type: 'text/csv' }, { name: 'ok.txt', type: 'text/plain' }]));
+  await expect(page.locator('.chat-attach-alert')).toContainText("fail.csv was not attached: it could not be copied to the chat's machine (the host is offline).");
+  await expect(page.getByTestId('chat-draft-note')).toContainText('Not sent: fail.csv could not be attached. Your message waits here with the rest');
+  await expect(chips(page)).toHaveCount(1);
+  await expect(page.getByRole('textbox', { name: 'Message Claude' })).toHaveValue('Summarize these');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(0);
+  // The person sends it as it is now.
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.poll(() => page.evaluate(() => window.qaSent.length)).toBe(1);
+  expect(await page.evaluate(() => window.qaSent[0].text)).toBe('Summarize these\n/repo/.pane/files/ok.txt');
+});
+
+test('removing a handed-over file while it copies leaves the message unsent, to send as it is', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOver('Check this', [{ name: 'big.zip', type: 'application/zip' }]));
+  await expect(chips(page).filter({ hasText: 'big.zip' })).toHaveAttribute('aria-busy', 'true');
+  await chips(page).getByRole('button', { name: 'Remove attachment' }).click();
+  await expect(page.getByTestId('chat-draft-note')).toContainText('Not sent: a file was removed before it was attached.');
+  await page.evaluate(() => window.qaReleaseCopies?.());
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(0);
+});

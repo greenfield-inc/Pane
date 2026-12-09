@@ -80,7 +80,7 @@ sidebar's and the app's keep working. A create keeps the page until it is done,
 and one you leave meanwhile finishes without moving you. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
 anywhere else does, and covers the whole main area. The page has a large composer (the
-message and its images, the message growing with its text from about three lines
+message and its files, the message growing with its text from about three lines
 to 60% of the window before it scrolls) with the attach **+** at its bottom left
 and a round send arrow at its bottom right; one quiet agent or profile chip
 above it, showing the current choice (plain Claude by default), whose list
@@ -97,12 +97,22 @@ variant). The page asks, in order:
    pinned in the Profiles tab (`pinnedProfiles` in config.json) come first. It
    starts on the last choice made here.
 2. **Message** (optional): the agent's first message, sent once as a one-time
-   opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
-   can be attached (the button, paste or drop) when the Session will open in a
-   chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
-   not WSL. They go to its chat with the message; if that send fails, the message
-   and images wait unsent in the chat's composer. **Return** or the send
-   arrow creates; **Shift+Return** adds a line.
+   opening prompt. Any file can be attached (the **+**, paste, or a drop
+   anywhere on the page, which shows a **Drop to attach** card naming the
+   machine) when the Session will open in a chat on the Run on machine, this one
+   or another: Chat tabs on there, an agent with a chat, its own launch, and not
+   WSL (T-200). The message and its files are handed to the new Session's chat
+   (`handOverChatDraft`), which takes them once it shows: here right after the
+   create, or once the window has switched to the other machine. The chat
+   attaches them as dropped files (see [Chat tabs](CHAT_TABS.md), Attachments):
+   images it takes go as images, everything else is copied to that machine, each
+   chip showing its copy, and the message sends by itself once every file has
+   landed, however long that takes. A file that can't be attached (its copy
+   failed, or its chip was removed) leaves the message unsent in the chat's box,
+   saying which; a chat that opens more than two minutes after the create (a
+   switch that failed, then a later visit) shows it unsent, to send with
+   **Return**. **Return** or the send arrow creates; **Shift+Return** adds a
+   line.
 3. **Run on**: the machine you last created on, else this one; **Return** on it
    creates. Another machine
    lists its own profiles and WSL distributions, creates there, and Pane
@@ -110,9 +120,10 @@ variant). The page asks, in order:
    drops offline, Create waits until it is back or you pick another.
 
 Create waits, with the reason under the message, while the first message
-couldn't all be delivered: images are still being read, attached images can't
-go to that Session (another machine, WSL, an agent without a chat, a launch
-that runs a terminal), or the text would go to a terminal whose shell is
+couldn't all be delivered: attached files can't go to that Session (WSL, Chat
+tabs off on that machine, an agent without a chat, a launch that runs a
+terminal; the reason names the machine), Pane is still reading how another
+machine starts its agent, or the text would go to a terminal whose shell is
 PowerShell or cmd, which can't take it on the launch line (turn on Chat tabs,
 or create without a message). Nothing in the draft is cleared. A Session that
 resumes with a custom command can't take a first message either: with launch

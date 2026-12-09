@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronLeft, FileImage, Folder, Loader2, Monitor, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronLeft, FileImage, FileText, Folder, Loader2, Monitor, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { CONFIGURED_AGENT_IDS, agentConfig, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
@@ -54,22 +54,19 @@ import { Button } from '../ui/Button';
 import { Input, Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
 import {
-  ATTACHABLE_IMAGE_TYPES,
   formatSize,
-  isAttachableImage,
-  readImageAttachment,
   rememberMode,
   rememberTo,
   rememberedMode,
   rememberedTo,
   type CreateNewMode,
-  type ImageAttachment,
+  type FileAttachment,
 } from './createNewMemory';
 import { ToField } from './ToField';
-import { imagesBlocked, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
-import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
-import { addDraftAttachment } from '../chatTab/chatDrafts';
-import { chatTabViewer } from '../../../../shared/chatTabViewer';
+import { attachmentsBlocked, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { handFirstMessage } from './firstMessageHandover';
+import { DropToAttach } from '../chatTab/DropToAttach';
+import { dropDetail } from '../chatTab/chatAttachments';
 import { usePinnedProfiles } from '../profiles/profilePins';
 
 const ENVIRONMENT_BY_OS = { macOS: 'macos', Windows: 'windows', Linux: 'linux' } satisfies Record<MachineOs, ProjectEnvironment>;
@@ -344,7 +341,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const orderedMachines = [...machines.filter(candidate => candidate.current), ...machines.filter(candidate => !candidate.current)];
   const onOtherMachine = machine !== undefined && !machine.current;
 
-  // Session: To, message and images; More options holds the name and the old dialog's settings.
+  // Session: To, message and files; More options holds the name and the old dialog's settings.
   const [settings, setSettings] = useState<SessionSettings>(() => initialSettings(config));
   const launchEdited = useRef(false);
   const runtimes = useMachineRuntimes(machine);
@@ -392,8 +389,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     .slice(0, RECENT_SESSIONS), [sessionList]);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
-  const [images, setImages] = useState<ImageAttachment[]>([]);
-  const [readingImages, setReadingImages] = useState(0);
+  const [files, setFiles] = useState<FileAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
 
   // The launch the create sends (F-5). A profile brings its own. Settings left alone are the chosen
@@ -405,18 +401,21 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const text = message.trim();
   const launch: Pick<OrchestrationSessionCreateInput, 'launchCommand' | 'customResume'> = to?.profileRef ? { launchCommand: '', customResume: null }
     : launchEdited.current ? { launchCommand: settings.launchCommand, customResume: settingsResume(config, settings.launchCommand) }
-      : text || images.length > 0 ? { customResume: null } : {};
+      : text || files.length > 0 ? { customResume: null } : {};
   const deliveryTarget: FirstMessageTarget = {
     here: !onOtherMachine, machineName: machine?.name ?? 'the machine', runtimes, chatTabsHere: config?.chatTabsEnabled === true, wsl, agent,
     profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? shownLaunch.launchCommand, customResume: launch.customResume ?? null,
   };
-  // Images go with the first message through the new Session's chat; text rides on the create.
-  const attachBlocked = imagesBlocked(deliveryTarget);
+  // Files go with the first message through the new Session's chat, which copies them to its
+  // machine (T-200); text alone rides on the create.
+  const attachBlocked = attachmentsBlocked(deliveryTarget);
+  // Still reading how that machine starts its agent: files are taken, and Create waits to know.
+  const attachRefused = onOtherMachine && runtimes === null ? undefined : attachBlocked;
+  const whereFilesGo = onOtherMachine ? machine?.name ?? 'the machine' : 'this computer';
   const createBlocked = machineUnavailable
-    ?? (readingImages > 0 ? 'Reading the attached images…' : undefined)
-    ?? (images.length > 0 ? attachBlocked : undefined)
+    ?? (files.length > 0 ? attachBlocked : undefined)
     ?? (text && launch.customResume && !to?.profileRef ? 'A Session that resumes with a custom command can\'t take a first message. Its resume template comes from Settings › AI Agents: change the launch command in More options, or remove the message.' : undefined)
-    ?? (text && images.length === 0 ? textBlocked(deliveryTarget) : undefined);
+    ?? (text && files.length === 0 ? textBlocked(deliveryTarget) : undefined);
 
   // Pane: a project on the Run on machine, then CreatePaneForm's own fields.
   const [chosenRepository, setChosenRepository] = useState<{ machineId: string; id: number; name: string } | null>(null);
@@ -456,28 +455,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     ?? repositories[0]);
   const repositoriesError = otherRepositories?.machineId === machineId ? otherRepositories?.error : undefined;
 
-  const addImages = async (files: readonly File[]) => {
-    if (attachBlocked) { setError(attachBlocked); return; }
-    const refused = files.filter(file => !isAttachableImage(file));
-    // The chat's own limit, checked before anything is read.
-    const tooLarge = files.filter(file => isAttachableImage(file) && file.size > MAX_IMAGE_BYTES);
-    const accepted = files.filter(file => isAttachableImage(file) && file.size <= MAX_IMAGE_BYTES);
-    const reasons = [
-      refused.length ? `${refused.map(file => file.name).join(', ')} ${refused.length === 1 ? 'isn\'t' : 'aren\'t'} attached: a Session's first message takes PNG, JPEG, WebP or GIF images.` : '',
-      tooLarge.length ? `${tooLarge.map(file => file.name).join(', ')} ${tooLarge.length === 1 ? 'isn\'t' : 'aren\'t'} attached: larger than ${formatSize(MAX_IMAGE_BYTES)}, the most a chat sends as an image. Attach ${tooLarge.length === 1 ? 'it' : 'them'} in the Session's chat, which sends a larger file as a file.` : '',
-    ].filter(Boolean);
-    if (accepted.length === 0) { setError(reasons.length ? reasons.join(' ') : null); return; }
-    // Create waits for these reads, so nothing is left out of the first message (F-2).
-    setReadingImages(count => count + 1);
-    try {
-      const read = await Promise.all(accepted.map(readImageAttachment));
-      setImages(current => [...current, ...read]);
-      setError(reasons.length ? reasons.join(' ') : null);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'An image could not be read. Attach it again.');
-    } finally {
-      setReadingImages(count => count - 1);
-    }
+  // Any file: an image the agent takes goes as an image, anything else is copied to the Session's machine.
+  const addFiles = (added: readonly File[]) => {
+    if (added.length === 0) return;
+    if (attachRefused) { setError(attachRefused); return; }
+    setFiles(current => [...current, ...added.map(file => ({ id: crypto.randomUUID(), name: file.name || 'pasted-file', size: file.size, file }))]);
+    setError(null);
   };
 
   const createSession = async () => {
@@ -489,7 +472,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     creating.current = true;
     setError(null);
     const typedName = name.trim();
-    const sendImages = images.length > 0;
+    const sendFiles = files.length > 0;
     const input: Omit<OrchestrationSessionCreateInput, 'name'> = {
       ...sessionChoiceInput(to),
       isPinned: settings.startPinned,
@@ -501,20 +484,22 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       input.runtime = 'wsl';
       input.wslDistribution = wslDistribution;
     }
-    // A message with images goes through the chat once it's open; text alone rides with the create.
-    const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
+    // A message with files goes through the chat once it's open; text alone rides with the create.
+    const opening = sendFiles ? undefined : newSessionFirstMessagePrompt(text);
     if (opening) input.openingPrompt = opening;
     try {
       if (onOtherMachine) {
         const sessionName = typedName || nextOrchestrationSessionName(await readSessionNames(machine));
-        const sessionId = await createSessionOn(machine, { ...input, name: sessionName, nameFromFirstMessage: !typedName });
+        const { sessionId, panel } = await createSessionOn(machine, { ...input, name: sessionName, nameFromFirstMessage: !typedName });
+        // Waits for the window to be on that machine: its chat copies the files there, then sends.
+        const handed = sendFiles ? handFirstMessage(panel, { text, files: files.map(item => item.file), machineName: machine.name }) : undefined;
         rememberNewMachine(machine.id);
         rememberTo(to.key);
         await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
         // Left meanwhile: you went elsewhere, and New may be open again with another draft.
         if (!mounted.current) return;
         onClose();
-        void openAfterSwitch(machine.name, switchTo, () => openCreatedSession(sessionId));
+        void openAfterSwitch(machine.name, switchTo, () => openCreatedSession(sessionId), handed ? { kept: handed } : undefined);
         return;
       }
       if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');
@@ -531,24 +516,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const launch = launchEdited.current ? rememberedLaunchDefaults(config, settings.launchCommand, input.customResume ?? null) : null;
       if (launch) Object.assign(defaults, launch);
       if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
-      if (sendImages) {
-        const chat = window.electronAPI.chatTab;
-        try {
-          if (view.panel.type !== 'chat') throw new Error('the Session started in a terminal, which takes no images');
-          await chat.send(view.panel.id, { operationId: crypto.randomUUID(), text, images: images.map(image => ({ mimeType: image.mimeType, data: image.data })) });
-        } catch (cause) {
-          // The draft isn't lost: in a chat it waits, unsent, in the Session's composer.
-          const kept = view.panel.type === 'chat';
-          if (kept) {
-            chatTabViewer(chat, view.panel.id).setDraft(text);
-            await Promise.all(images.map(image => addDraftAttachment(chat, view.panel.id, image.file))).catch(() => undefined);
-          }
-          useErrorStore.getState().showError({
-            title: 'Session created; first message not sent',
-            error: `The Session was created, but its first message wasn't sent: ${cause instanceof Error ? cause.message : 'Pane did not say why'}. ${kept ? 'It is waiting, unsent, in the Session\'s chat: send it from there.' : `Send it from the Session: ${text || 'your images'}`}`,
-          });
-        }
-      }
+      if (sendFiles) handFirstMessage(view.panel, { text, files: files.map(item => item.file), machineName: 'this computer' });
       // Left meanwhile: you went elsewhere, and New may be open again with another draft.
       if (!mounted.current) return;
       void useSessionStore.getState().setActiveSession(null);
@@ -654,10 +622,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     }
   };
   const onPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    const files = [...event.clipboardData.files];
-    if (files.length === 0) return;
+    const pasted = [...event.clipboardData.files];
+    if (pasted.length === 0) return;
     event.preventDefault();
-    void addImages(files);
+    addFiles(pasted);
   };
   const dropProps = mode === 'session' && screen === 'main' ? {
     onDragOver: (event: ReactDragEvent) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true); } },
@@ -666,7 +634,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       if (!event.dataTransfer.files.length) return;
       event.preventDefault();
       setDragging(false);
-      void addImages([...event.dataTransfer.files]);
+      addFiles([...event.dataTransfer.files]);
       messageRef.current?.focus();
     },
   } : {};
@@ -685,11 +653,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         <ToField ref={toRef} variant="chip" minListWidth={640} choices={choices} value={to} disabled={busy} profilesStatus={profilesStatus}
           onPick={pickTo} onPicked={() => messageRef.current?.focus()} />
       </div>
-      {/* The composer: the message with its images, then attach and send. No name here: the first message names the
+      {/* The composer: the message with its files, then attach and send. No name here: the first message names the
           Session, and More options takes a name for anyone who wants one (build 18). */}
       {/* Typing the message shows a tinted ring (QA #1809 polish, finding 1); Run on and Create show their own
-          focus. `color:` keeps tailwind-merge from reading the colour as a ring width and dropping ring-2. A dragged image
-          shows the full accent. */}
+          focus. `color:` keeps tailwind-merge from reading the colour as a ring width and dropping ring-2. Dragged files
+          show the full accent, and the page's Drop to attach card. */}
       <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow', COMPOSER_TYPING_RING, dragging && 'ring-2 ring-interactive')}>
         <label htmlFor={messageId} className="sr-only">Message</label>
         {/* Grows with its text from about three lines to 60% of the window, then scrolls (build 17). */}
@@ -697,14 +665,14 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
           placeholder="What should this Session do?"
           className="block max-h-[60vh] min-h-[calc(3lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-5 pt-[1.125rem] text-[15px] leading-relaxed text-text-primary [field-sizing:content] placeholder:text-text-tertiary focus:outline-none" />
-        {images.length > 0 && (
+        {files.length > 0 && (
           <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-5 pt-1">
-            {images.map(image => (
-              <li key={image.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-secondary py-1 pl-2 pr-1 text-xs text-text-secondary">
-                <FileImage className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
-                <span className="truncate text-text-primary">{image.name}</span>
-                <span>{formatSize(image.size)}</span>
-                <button type="button" aria-label={`Remove ${image.name}`} onClick={() => setImages(current => current.filter(item => item.id !== image.id))}
+            {files.map(item => (
+              <li key={item.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-secondary py-1 pl-2 pr-1 text-xs text-text-secondary">
+                {item.file.type.startsWith('image/') ? <FileImage className="h-3.5 w-3.5 flex-none" aria-hidden="true" /> : <FileText className="h-3.5 w-3.5 flex-none" aria-hidden="true" />}
+                <span className="truncate text-text-primary">{item.name}</span>
+                <span>{formatSize(item.size)}</span>
+                <button type="button" aria-label={`Remove ${item.name}`} onClick={() => setFiles(current => current.filter(other => other.id !== item.id))}
                   className="inline-flex h-5 w-5 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
                   <X className="h-3 w-3" />
                 </button>
@@ -716,12 +684,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           {/* After send in the Tab order (message → send → attach), drawn at the bottom left as in Claude's input. */}
           <span className="flex-1" />
           {sendButton}
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={busy || !!attachBlocked} title={attachBlocked ?? 'Attach images'} aria-label="Attach"
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={busy || !!attachRefused} title={attachRefused ?? `Attach photos or files (copied to ${whereFilesGo})`} aria-label="Attach"
             className="order-first inline-flex h-8 w-8 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
             <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
-          <input ref={fileRef} type="file" multiple hidden accept={ATTACHABLE_IMAGE_TYPES.join(',')}
-            onChange={event => { void addImages([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
+          <input ref={fileRef} type="file" multiple hidden
+            onChange={event => { addFiles([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
         </div>
       </div>
       {/* Under the composer, quiet: Run on at the left; the model (plain agents only) and More options at the right. */}
@@ -852,10 +820,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   };
 
   return (
-    // Over the main area, which stays mounted beneath; the whole page takes a dropped image for the first message.
+    // Over the main area, which stays mounted beneath; the whole page takes dropped files for the first message.
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Esc anywhere on the page leaves it; the fields own every other key.
     <div ref={pageRef} tabIndex={-1} className="absolute inset-0 z-20 flex bg-bg-primary focus:outline-none" data-testid="create-new-page" data-mode={mode} role="region" aria-label={title} onKeyDown={onPageKeyDown} {...dropProps}>
       <PortalContainerProvider value={layer}>
+        {dragging && <DropToAttach surface="page" detail={attachRefused ?? dropDetail({ copies: true, machine: whereFilesGo })} />}
         {closeButton}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[720px] px-8 pb-16 pt-[min(16vh,9rem)]">

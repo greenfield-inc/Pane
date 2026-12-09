@@ -114,3 +114,25 @@ describe('a handed-over draft and the draft already in the box (#1781 review F-1
     expect(draftConflicts('ship it', { text: '  ship it ', attachments: 0 })).toBe(false);
   });
 });
+
+describe('a handed-over Enter with files (T-200)', () => {
+  it('waits for every file with no deadline, never sends without one that failed, and keeps the usual checks once they are in', async () => {
+    const { pendingSendStep } = await import('./chatDraftHandover');
+    const pending = { until: 1000 };
+    // Copying: wait, even long past the deadline and with the chat able to send.
+    expect(pendingSendStep(pending, { edited: false, now: 9_999_999, sendDisabled: false, linkUp: true, files: 'attaching' })).toBe('wait');
+    expect(pendingSendStep(pending, { edited: false, now: 500, sendDisabled: false, linkUp: true, files: 'failed' })).toBe('failed');
+    // An edit still wins: the person took the message over.
+    expect(pendingSendStep(pending, { edited: true, now: 500, sendDisabled: false, linkUp: true, files: 'failed' })).toBe('edited');
+    expect(pendingSendStep(pending, { edited: false, now: 500, sendDisabled: false, linkUp: true, files: 'attached' })).toBe('send');
+    expect(pendingSendStep(pending, { edited: false, now: 500, sendDisabled: false, linkUp: false, files: 'attached' })).toBe('wait');
+    expect(pendingSendStep(pending, { edited: false, now: 1001, sendDisabled: false, linkUp: true, files: 'attached' })).toBe('expired');
+  });
+
+  it('says which files kept the message back, or that one was removed', async () => {
+    const { handoverFilesNote } = await import('./chatDraftHandover');
+    expect(handoverFilesNote(['a.pdf'])).toBe('Not sent: a.pdf could not be attached. Your message waits here with the rest: attach it again, or press Enter to send without.');
+    expect(handoverFilesNote(['a.pdf', 'b.zip', 'c.mov'])).toMatch(/^Not sent: a\.pdf, b\.zip and c\.mov could not be attached\..*attach them again/);
+    expect(handoverFilesNote([])).toBe('Not sent: a file was removed before it was attached. Press Enter to send the message as it is now.');
+  });
+});

@@ -38,35 +38,12 @@ export function rememberTo(key: string): void {
   write(TO_KEY, key);
 }
 
-/** The images a chat can take with a message, as the chat composer sends them. */
-export const ATTACHABLE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
-
-export interface ImageAttachment {
+/** A file picked, pasted or dropped for a Session's first message; its chat attaches it (T-200). */
+export interface FileAttachment {
   id: string;
   name: string;
   size: number;
-  mimeType: string;
-  /** The picked file, which goes into the chat's draft if the first send fails. */
   file: File;
-  /** Base64, without the `data:` prefix. */
-  data: string;
-}
-
-export function isAttachableImage(file: { type: string }): boolean {
-  return ATTACHABLE_IMAGE_TYPES.some(type => type === file.type);
-}
-
-/** Reads a picked, pasted or dropped image for the first message, as base64. */
-export async function readImageAttachment(file: File): Promise<ImageAttachment> {
-  let bytes: Uint8Array;
-  try {
-    bytes = new Uint8Array(await file.arrayBuffer());
-  } catch {
-    throw new Error(`${file.name || 'The image'} could not be read. Attach it again.`);
-  }
-  let binary = '';
-  for (let start = 0; start < bytes.length; start += 0x8000) binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
-  return { id: crypto.randomUUID(), name: file.name || 'pasted-image', size: file.size, mimeType: file.type, file, data: btoa(binary) };
 }
 
 export function formatSize(bytes: number): string {

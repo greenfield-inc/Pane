@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentTerminalCommand } from '../../../../shared/agents';
 import { AGENT_FARM_RESUME } from '../../../../shared/types/customCommandResume';
-import { imagesBlocked, opensInChat, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { attachmentsBlocked, opensInChat, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
 
 const here: FirstMessageTarget = {
   here: true, machineName: 'This computer', runtimes: { distributions: [], promptAtLaunch: true, chatTabs: true },
@@ -23,13 +23,18 @@ describe('Create New first message delivery (T-63)', () => {
     expect(opensInChat({ ...here, here: false, chatTabsHere: false, runtimes: { distributions: [], chatTabs: true } })).toBe(true);
   });
 
-  it('refuses images a terminal would drop: another machine, WSL, chat tabs off, and an agent with no chat (F-2)', () => {
-    expect(imagesBlocked(here)).toBeUndefined();
-    expect(imagesBlocked({ ...here, here: false })).toMatch(/runs on this computer/);
-    expect(imagesBlocked({ ...here, wsl: true })).toMatch(/WSL/);
-    expect(imagesBlocked({ ...here, chatTabsHere: false })).toMatch(/Turn on Chat tabs/);
-    expect(imagesBlocked({ ...here, agent: 'pi' })).toMatch(/Pi runs in a terminal/);
-    expect(imagesBlocked({ ...here, launchCommand: 'my-wrapper claude' })).toMatch(/launch settings run it in a terminal/);
+  it('takes files for a chat on any machine, and refuses those a terminal would drop, naming the machine (T-200)', () => {
+    const mini = { ...here, here: false, machineName: 'Tylers-Mac-mini', chatTabsHere: false };
+    expect(attachmentsBlocked(here)).toBeUndefined();
+    // Another machine whose chat tabs are on takes them: its chat copies them there.
+    expect(attachmentsBlocked(mini)).toBeUndefined();
+    expect(attachmentsBlocked({ ...mini, runtimes: null })).toBe('Checking how Tylers-Mac-mini starts a Session\'s agent…');
+    expect(attachmentsBlocked({ ...mini, runtimes: { distributions: [], chatTabs: false } }))
+      .toBe('On Tylers-Mac-mini this Session starts in a terminal, which takes no files. Turn on Chat tabs in Settings › AI & Agents on Tylers-Mac-mini, or remove them.');
+    expect(attachmentsBlocked({ ...here, chatTabsHere: false })).toMatch(/^On this computer this Session starts in a terminal.*Turn on Chat tabs in Settings › AI & Agents, or remove them\.$/);
+    expect(attachmentsBlocked({ ...mini, wsl: true })).toMatch(/WSL/);
+    expect(attachmentsBlocked({ ...here, agent: 'pi' })).toMatch(/Pi runs in a terminal/);
+    expect(attachmentsBlocked({ ...mini, launchCommand: 'my-wrapper claude' })).toMatch(/launch settings run it in a terminal/);
   });
 
   it('refuses text a PowerShell or cmd terminal could not take, and waits while the machine is read (F-4)', () => {

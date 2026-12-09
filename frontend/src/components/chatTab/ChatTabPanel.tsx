@@ -4,7 +4,7 @@ import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, ThreadPrimitive,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
-import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, LoaderCircle, Paperclip, Plus, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, LoaderCircle, Plus, Square, X } from 'lucide-react';
 import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
@@ -38,7 +38,8 @@ import { statusMenuFitsRow } from '../../../../shared/chatStatusBar';
 import { ChatStatusBar, ChatStatusMenu, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
-import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
+import { ChatAttachmentAdapter, dragHasFiles, dropDetail, type SaveChatFile } from './chatAttachments';
+import { DropToAttach } from './DropToAttach';
 import { describeUpload } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
@@ -51,7 +52,7 @@ import { useSurfaceFind } from '../find/surfaceFind';
 import { useFindBarOpen } from '../find/findController';
 import { leftAway, useTurnWindow } from './turnWindow';
 import { takeLaunchDraft, type LaunchDraft } from '../../utils/launchOutline';
-import { acceptChatDraft, chatTabShown, declineChatDraft, draftConflicts, draftNoteStays, handOverChatDraft, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
+import { acceptChatDraft, chatTabShown, handoverFilesNote, type HandoverFiles, declineChatDraft, draftConflicts, draftNoteStays, handOverChatDraft, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
 import { useWindowLink } from '../../stores/windowLink';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } from './agentMessagesContext';
@@ -92,7 +93,6 @@ function Attachment() {
   </AttachmentPrimitive.Root>;
 }
 
-const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
 /** A window scrolled back from the newest message reads the newest window again first. */
 /** `follow` is set to a function that makes the thread follow its live end again (used when sending). */
@@ -382,6 +382,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [copies, setCopies] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   const copying = copies.size;
   const canAttachImages = !!view?.canAttachImages;
+  // Where dropped files are copied, as the machine menu names it; the phone and web app don't say.
+  const machineName = machine ? (machine.local ? 'this computer' : machine.name) : undefined;
   const attachments = useMemo(() => {
     const onProgress = (id: string, progress: UploadProgress | null) => setCopies(current => {
       const next = new Map(current);
@@ -389,9 +391,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       else next.delete(id);
       return next;
     });
-    const options = { images: canAttachImages, saveFile, onProgress, panelId };
+    const options = { images: canAttachImages, saveFile, onProgress, panelId, machine: machineName };
     return ChatAttachmentAdapter.available(options) ? new ChatAttachmentAdapter(options) : undefined;
-  }, [canAttachImages, saveFile, panelId]);
+  }, [canAttachImages, saveFile, panelId, machineName]);
   /** Why dropped, pasted or picked files were not attached; shown until dismissed or the next attempt. */
   const [attachProblems, setAttachProblems] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -575,7 +577,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // The launch outline's message box (index.html) hands over as this tab first paints: its text and
   // caret, focus when it had it, and an Enter pressed before the chat loaded, which sends that text
   // once (D-62) if the chat can send it soon after; an edit or a chat that stays unable drops it.
-  const launchSend = useRef<{ text: string; until: number; expiredNote?: string } | null>(null);
+  const launchSend = useRef<{ text: string; until: number; expiredNote?: string; files?: HandoverFiles } | null>(null);
+  // Files handed over with a draft (New Session's first message, T-200): attached once the chat
+  // knows what it takes, so an image the agent takes goes as an image rather than as a copied file.
+  const handedFiles = useRef<HandoverFiles | null>(null);
   // Why a handed-over text is in the box unsent. It stays until that text is edited or sent, not
   // only until the chat's next read clears its error (QA 1781 F-2, D-22).
   const [draftNote, setShownDraftNote] = useState<DraftNote | null>(() => rememberedDraftNote(panelId));
@@ -588,15 +593,21 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   /** Re-runs the launch send check: the handover can land after mount, once the box settles, and the send window closes. */
   const [launchTick, setLaunchTick] = useState(0);
   const watching = watchOnly !== undefined;
+  // The runtime of the chat set up now, if any: React's development build sets the same chat up
+  // twice (StrictMode), and a send waiting in it must survive that, not only a real remount.
+  const shown = useRef<unknown>(null);
   useLayoutEffect(() => {
     // A chat shown read-only from another machine takes no draft: the live chat there does (T-132).
     if (watching) return undefined;
+    shown.current = runtime;
     const input = () => document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
     const take = (draft: LaunchDraft) => {
       switchMark('chat:draft', { panelId, status: draft.send ? 'send' : 'text' });
       viewer.setDraft(draft.text);
       runtime.thread.composer.setText(draft.text);
-      if (draft.send) launchSend.current = { text: draft.text, until: sendDeadline(draft, LAUNCH_SEND_MS), expiredNote: draft.expiredNote };
+      const files: HandoverFiles | undefined = draft.files?.length ? { files: draft.files, state: 'attaching', failed: [], started: false, takenAt: Date.now() } : undefined;
+      handedFiles.current = files ?? null;
+      if (draft.send) launchSend.current = { text: draft.text, until: sendDeadline(draft, LAUNCH_SEND_MS), expiredNote: draft.expiredNote, files };
       setDraftNote(draft.note ? { text: draft.text, note: draft.note } : null);
       setLaunchTick(tick => tick + 1);
       const box = input();
@@ -625,13 +636,28 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     return () => {
       stopAccepting();
       stopLaunch();
+      shown.current = null;
       // An Enter still waiting to send outlives this instance (a reconnect redraws the chat): the
-      // next one to show this tab sends it, once.
-      const pending = launchSend.current;
-      if (pending && pending.until > Date.now()) {
-        launchSend.current = null;
-        handOverChatDraft(panelId, { text: pending.text, selectionStart: pending.text.length, selectionEnd: pending.text.length, focused: false, send: true, sendBy: pending.until });
-      }
+      // next one to show this tab sends it, once. Decided once React is done: the same chat set up
+      // again keeps it as it is.
+      queueMicrotask(() => {
+        if (shown.current === runtime) return;
+        const pending = launchSend.current;
+        if (pending?.files && !pending.files.started) {
+          // No copy began yet (the chat redrew as it showed): the next one takes the files with the text.
+          launchSend.current = null;
+          handedFiles.current = null;
+          handOverChatDraft(panelId, { text: pending.text, selectionStart: pending.text.length, selectionEnd: pending.text.length, focused: false, send: true, sendBy: pending.until, expiredNote: pending.expiredNote, files: pending.files.files });
+        } else if (pending?.files) {
+          // Its files come back with the draft's attachments, which a handover would refuse to join:
+          // the message stays in the box, unsent, saying so.
+          launchSend.current = null;
+          rememberDraftNote(panelId, { text: pending.text, note: 'Not sent: the chat was redrawn before it could send. Your message and its files are here; press Enter to send it once they have finished copying.' });
+        } else if (pending && pending.until > Date.now()) {
+          launchSend.current = null;
+          handOverChatDraft(panelId, { text: pending.text, selectionStart: pending.text.length, selectionEnd: pending.text.length, focused: false, send: true, sendBy: pending.until });
+        }
+      });
     };
   }, [panelId, runtime, setDraftNote, viewer, watching]);
   // The live chat painted: an engage waiting on it lets the mirror's view go (T-132).
@@ -639,10 +665,32 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   useLayoutEffect(() => {
     if (painted) chatTabShown(panelId);
   }, [painted, panelId]);
+  const viewKnown = view !== undefined;
+  useEffect(() => {
+    const handed = handedFiles.current;
+    if (!handed || handed.started || !viewKnown) return;
+    handed.started = true;
+    const composer = runtime.thread.composer;
+    void Promise.all(handed.files.map(file => composer.addAttachment(file).catch(() => { handed.failed.push(file.name); }))).then(() => {
+      // A chip removed while it copied ends its add without an error, and without the file.
+      handed.state = handed.failed.length > 0 || composer.getState().attachments.length < handed.files.length ? 'failed' : 'attached';
+      if (handedFiles.current === handed) handedFiles.current = null;
+      // The usual window to send starts once the files are there, however long they took.
+      const pending = launchSend.current;
+      if (pending?.files === handed && handed.state === 'attached' && handed.takenAt <= pending.until) pending.until = Math.max(pending.until, Date.now() + LAUNCH_SEND_MS);
+      setLaunchTick(tick => tick + 1);
+    });
+  }, [viewKnown, runtime, launchTick]);
   useEffect(() => {
     const pending = launchSend.current;
     if (!pending) return;
-    const step = pendingSendStep(pending, { edited: runtime.thread.composer.getState().text !== pending.text, now: Date.now(), sendDisabled, linkUp });
+    const step = pendingSendStep(pending, { edited: runtime.thread.composer.getState().text !== pending.text, now: Date.now(), sendDisabled, linkUp, files: pending.files?.state });
+    if (step === 'failed') {
+      switchMark('chat:draft-send', { panelId, status: step });
+      launchSend.current = null;
+      setDraftNote({ text: pending.text, note: handoverFilesNote(pending.files?.failed ?? []) });
+      return;
+    }
     if (step === 'edited' || step === 'expired') {
       switchMark('chat:draft-send', { panelId, status: step });
       launchSend.current = null;
@@ -762,15 +810,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
       <FindBar panelId={panelId} />
-      {dragging && <div className="chat-drop" aria-hidden>
-        <div className="chat-drop-card">
-          <Paperclip className="chat-drop-icon" />
-          <p className="chat-drop-title">Drop to attach</p>
-          <p className="chat-drop-detail">{saveFile
-            ? `Images up to ${megabytes(MAX_IMAGE_BYTES)} go to the agent as images; other files, of any size, are copied to the chat's machine.`
-            : `PNG, JPEG, WebP or GIF images up to ${megabytes(MAX_IMAGE_BYTES)}.`}</p>
-        </div>
-      </div>}
+      {dragging && <DropToAttach surface="chat" detail={dropDetail({ copies: !!saveFile, machine: machineName })} />}
       {view?.problem && stoppedNotice && stopped && !view.problem.action ? stoppedNotice : view?.problem && <ChatProblem problem={view.problem} agent={agentName} busy={busy || !connected || readOnly}
         restart={!readOnly && !(stoppedNotice && stopped)}
         onRestart={() => void act(() => client.restart(panelId))}

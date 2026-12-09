@@ -13,6 +13,7 @@ import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
 import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import { handOverChatDraft } from '../../frontend/src/utils/chatDraftHandover';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -187,6 +188,12 @@ const changed = (path: string): ChatTabFile => ({ path, isDirectory: false, chan
 const FILES: ChatTabFile[] = [file('frontend/src/components/chatTab/ChatComposerControls.tsx'), file('native/src/features/chatTab/ChatTabComposer.tsx'), file('native/src/features/chatTab/chatComposer.ts'), file('shared/chatComposerControls.ts'), folder('native/src/features/composer'), file('frontend/src/components/chatTab/composerControls.test.ts'), file('tests/chat-composer-layout.spec.ts'), file('docs/my notes.md')];
 const EMPTY_FILES: ChatTabFile[] = params.get('placeholder') === 'session' ? [folder('plans'), folder('reports'), file('decisions.md'), file('AGENTS.md')]
   : [changed('frontend/src/components/chatTab/ChatTabPanel.tsx'), changed('frontend/src/components/chatTab/chatTab.css'), folder('docs'), folder('frontend'), folder('main'), folder('native'), file('README.md')];
+// A first message handed over with files, as New Session hands it to a new Session's chat (T-200).
+declare global { interface Window { qaHandOver: (text: string, files: Array<{ name: string; type: string }>) => void } }
+window.qaHandOver = (text, files) => handOverChatDraft('composer', {
+  text, selectionStart: text.length, selectionEnd: text.length, focused: true, send: true, sendBy: Date.now() + 60_000,
+  files: files.map(({ name, type }) => new File([new Uint8Array(16)], name, { type })),
+});
 declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
@@ -329,6 +336,14 @@ declare global { interface Window { qaSwitchAway: () => Promise<void> } }
 window.qaSwitchAway = async () => {
   render(false);
   await new Promise(resolve => setTimeout(resolve, 50));
+  render(true);
+};
+// window.qaHandOverAway(text, files): the handover waits while the chat isn't shown, then the chat mounts (T-200).
+declare global { interface Window { qaHandOverAway: (text: string, files: Array<{ name: string; type: string }>) => Promise<void> } }
+window.qaHandOverAway = async (text, files) => {
+  render(false);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  window.qaHandOver(text, files);
   render(true);
 };
 if (params.has('newSession')) {

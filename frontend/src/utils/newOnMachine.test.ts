@@ -49,7 +49,7 @@ beforeEach(() => {
       read: async (machineId: string, channel: string) => ({ machineId, data: replies.get(machineId)?.get(channel) ?? { success: false, error: 'not served' } }),
       run: async (machineId: string, command: MachineCommand) => {
         runs.push({ machineId, command });
-        return { machineId, data: command.type === 'create-session' ? { success: true, data: { session: { id: 'session-7', name: 'Rotate keys' }, agent: 'codex', started: true } } : { success: true, data: { jobId: 'job-1' } } };
+        return { machineId, data: command.type === 'create-session' ? { success: true, data: { session: { id: 'session-7', name: 'Rotate keys' }, panel: { id: 'chat-7', type: 'chat', title: 'Codex' }, agent: 'codex', started: true } } : { success: true, data: { jobId: 'job-1' } } };
       },
     } },
   });
@@ -139,8 +139,8 @@ describe('reading and creating on the picked machine', () => {
     expect(createdIds).toEqual(['pane-21', 'pane-22']);
   });
 
-  it('creates a Session on the picked machine and returns its id', async () => {
-    expect(await createSessionOn({ id: 'build-box', name: 'build-box' }, { name: 'Rotate keys', agent: 'codex' })).toBe('session-7');
+  it('creates a Session on the picked machine and returns its id and tab', async () => {
+    expect(await createSessionOn({ id: 'build-box', name: 'build-box' }, { name: 'Rotate keys', agent: 'codex' })).toEqual({ sessionId: 'session-7', panel: { id: 'chat-7', type: 'chat' } });
     expect(runs).toEqual([{ machineId: 'build-box', command: { type: 'create-session', input: { name: 'Rotate keys', agent: 'codex' } } }]);
   });
 });

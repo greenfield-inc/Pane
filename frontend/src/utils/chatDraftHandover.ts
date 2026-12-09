@@ -49,9 +49,40 @@ export function onChatDraftTaker(listener: (panelId: string) => void): () => voi
   return () => { takerListeners.delete(listener); };
 }
 
-/** What a chat does next with an Enter handed to it (`launchSend`): send it now, keep waiting, or give up and why. */
-export function pendingSendStep(pending: { until: number }, { edited, now, sendDisabled, linkUp }: { edited: boolean; now: number; sendDisabled: boolean; linkUp: boolean }): 'send' | 'wait' | 'edited' | 'expired' {
+/**
+ * Where the files handed over with a draft are: none came, some are still being attached (copied
+ * to the chat's machine), all are attached, or one could not be (refused, failed or removed).
+ */
+export type HandedFiles = 'none' | 'attaching' | 'attached' | 'failed';
+
+/** The files a chat took with a handed-over draft, and how attaching them went. */
+export interface HandoverFiles {
+  files: readonly File[];
+  state: HandedFiles;
+  /** The names of those it could not attach, each with its reason shown above the box. */
+  failed: string[];
+  /** Attaching has begun (once the chat knew what it takes). */
+  started: boolean;
+  /** When the chat took the draft: one taken after its Enter's deadline leaves it unsent once the files are in. */
+  takenAt: number;
+}
+
+/** Why a handed-over message with files stays unsent: one or more could not be attached, or was removed. */
+export function handoverFilesNote(failed: readonly string[]): string {
+  if (failed.length === 0) return 'Not sent: a file was removed before it was attached. Press Enter to send the message as it is now.';
+  const names = failed.length === 1 ? failed[0] : `${failed.slice(0, -1).join(', ')} and ${failed[failed.length - 1]}`;
+  return `Not sent: ${names} could not be attached. Your message waits here with the rest: attach ${failed.length === 1 ? 'it' : 'them'} again, or press Enter to send without.`;
+}
+
+/**
+ * What a chat does next with an Enter handed to it (`launchSend`): send it now, keep waiting, or give up and why.
+ * Files still copying hold the send without a deadline (each chip shows how far it has got); one
+ * that could not be attached never lets the message go without it.
+ */
+export function pendingSendStep(pending: { until: number }, { edited, now, sendDisabled, linkUp, files = 'none' }: { edited: boolean; now: number; sendDisabled: boolean; linkUp: boolean; files?: HandedFiles }): 'send' | 'wait' | 'edited' | 'expired' | 'failed' {
   if (edited) return 'edited';
+  if (files === 'failed') return 'failed';
+  if (files === 'attaching') return 'wait';
   if (now > pending.until) return 'expired';
   // The window's link isn't up yet (a switch still restoring): main would refuse the send.
   if (sendDisabled || !linkUp) return 'wait';

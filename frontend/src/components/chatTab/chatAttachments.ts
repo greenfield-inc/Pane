@@ -1,6 +1,7 @@
 import type { AttachmentAdapter, CompleteAttachment, PendingAttachment } from '@assistant-ui/react';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
+import { UPLOAD_NO_ROOM_MESSAGE } from '../../../../shared/chunkedUpload';
 import { bytesToBase64 } from '../../../../shared/utils/base64';
 
 /** Image types an agent takes as image content (ACP image blocks). */
@@ -81,6 +82,8 @@ export interface ChatAttachmentOptions {
   /** Told how a file's copy is going, by attachment id, and null once it is done or failed, so the composer can show it and wait for it. */
   onProgress?: (id: string, progress: UploadProgress | null) => void;
   readDataUrl?: (file: File) => Promise<string>;
+  /** Where the files are copied, as the person knows it ("Tylers-Mac-mini", "this computer"); refusals name it. */
+  machine?: string;
 }
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
@@ -135,7 +138,7 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
     } catch (error) {
       // Removed while copying: the chip is gone, and so is the copy.
       if (copy.controller.signal.aborted) return;
-      throw new Error(`${file.name} was not attached: it could not be copied to the chat's machine (${ipcErrorMessage(error, 'Pane did not say why')}).`);
+      throw new Error(copyFailure(file.name, ipcErrorMessage(error, 'Pane did not say why'), this.options.machine));
     } finally {
       copy.watchers.delete(watch);
       copyingFiles.delete(id);
@@ -157,6 +160,28 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
     const file = copyingFiles.get(attachment.id);
     if (file) fileCopies.get(file)?.controller.abort();
   }
+}
+
+/**
+ * What a drop does, named for the machine the files go to: images the agent takes go as images,
+ * anything else is copied there. `machine` is the machine's name, or undefined for the chat's own.
+ */
+export function dropDetail({ copies, machine }: { copies: boolean; machine?: string }): string {
+  if (!copies) return `PNG, JPEG, WebP or GIF images up to ${megabytes(MAX_IMAGE_BYTES)}.`;
+  return `Images up to ${megabytes(MAX_IMAGE_BYTES)} go to the agent as images; other files, of any size, are copied to ${machine ?? 'the chat\'s machine'}.`;
+}
+
+/**
+ * Why a file was not attached after its copy failed, naming the machine it was going to. The
+ * host's no-room refusal says "this computer", meaning itself: here that is the named machine.
+ */
+export function copyFailure(fileName: string, reason: string, machine?: string): string {
+  const where = machine ?? 'the chat\'s machine';
+  if (machine && machine !== 'this computer' && reason.startsWith(UPLOAD_NO_ROOM_MESSAGE)) {
+    const detail = reason.slice(UPLOAD_NO_ROOM_MESSAGE.length).replace(/^:\s*/, '').replace(/Free up space here/, `Free up space on ${machine}`);
+    return `${fileName} was not attached: ${machine} doesn't have the free space for it${detail ? ` (${detail})` : ''}.`.replace(/\.\)\.$/, '.)');
+  }
+  return `${fileName} was not attached: it could not be copied to ${where} (${reason}).`.replace(/\.\)\.$/, '.)');
 }
 
 /** Files carried by a drag, when the browser says so (it may hide them until the drop). */

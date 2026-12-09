@@ -557,7 +557,17 @@ composer marks it in amber like a mode that never asks.
   every file has finished copying. Leaving the chat keeps a copy running, and the
   draft's chip picks it up again when you come back (or takes the path of a copy
   that finished meanwhile). Closing the chat tab stops its copies. The host refuses a file only when it would leave less free space than
-  Machine health's critical level. Every refusal says why, and nothing is attached for it.
+  Machine health's critical level. Every refusal says why, naming the machine the
+  file was going to, and nothing is attached for it. The drop card names that
+  machine too. Archiving the Pane deletes its copied files, each attachment's own
+  folder included.
+- **A message handed over with files** (New Session's first message, T-200):
+  the chat attaches them as above once it knows what its agent takes, and sends
+  the message by itself once every file is attached, with no deadline while
+  they copy. One that can't be attached, or whose chip is removed, leaves the
+  message unsent in the box with a note saying which. A chat redrawn before
+  its copies begin passes the message and files to the next one; one redrawn
+  while they copy keeps the message unsent, with a note.
   The phone app keeps its **+** photo picker.
 - The composer does not show the machine: the window's machine picker does, and
   an approval from a remote machine names it.

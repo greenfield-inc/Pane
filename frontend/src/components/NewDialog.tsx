@@ -252,7 +252,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
         onCreate={async ({ name: requestedName, ...input }) => {
           if (onOtherMachine) {
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));
-            const sessionId = await createSessionOn(machine, { ...input, name, nameFromFirstMessage: !requestedName });
+            const { sessionId } = await createSessionOn(machine, { ...input, name, nameFromFirstMessage: !requestedName });
             rememberNewMachine(machine.id);
             // Without the memory the switch still works; openSession then selects it after the restore.
             await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name }).catch(() => undefined);
