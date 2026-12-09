@@ -1148,9 +1148,10 @@ function App() {
         <KeymapNotice
           onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
           firstRun={firstRunThisLaunch}
-          suppressed={!hasCheckedOnboarding || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+          suppressed={!hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
             || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
-            || isKeyboardShortcutsOpen || isDocsOpen || !!currentError || !!currentPermissionRequest}
+            || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
+            || !!currentError || !!currentPermissionRequest}
         />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}

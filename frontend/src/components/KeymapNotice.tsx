@@ -10,7 +10,7 @@ import { Kbd } from './ui/Kbd';
 
 interface KeymapNoticeProps {
   onOpenKeyboardShortcuts: () => void;
-  /** Another dialog is open, or Pane hasn't yet decided whether to show onboarding: wait. */
+  /** Another dialog is open, or Pane hasn't yet decided whether to show onboarding or Welcome: wait. */
   suppressed: boolean;
   /** Onboarding opened by itself on this launch: a new user, with no old keys to unlearn. */
   firstRun: boolean;

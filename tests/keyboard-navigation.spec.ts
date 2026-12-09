@@ -476,6 +476,33 @@ test('the moved-keys notice waits while another dialog is open (D-123)', async (
   await expect(notice).toBeVisible();
 });
 
+test('the moved-keys notice waits until Pane has decided whether to open Welcome (D-123)', async ({ page }) => {
+  // Onboarding done, no projects: the Welcome check reads its preferences. Slow that read down, and
+  // note when the notice first appears and when the read returns: Welcome may still open then.
+  await installElectronApiMock(page, { initialConfig: { keymapNotice: 'pending' }, initialPreferences: { onboarding_repo_setup: 'true' } });
+  await page.addInitScript(() => {
+    const times = { welcomeRead: 0, notice: 0 };
+    Object.defineProperty(window, '__keymapNoticeTimes', { value: times });
+    const get = window.electronAPI.preferences.get;
+    window.electronAPI.preferences.get = async (key: string) => {
+      if (key !== 'hide_welcome') return get(key);
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+      const value = await get(key);
+      times.welcomeRead ||= performance.now();
+      return value;
+    };
+    new MutationObserver(() => {
+      if (!times.notice && document.querySelector('[data-testid="keymap-notice"]')) times.notice = performance.now();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await gotoApp(page);
+  await expect(page.getByTestId('keymap-notice')).toBeVisible();
+  // SAFETY: the init script above defines __keymapNoticeTimes before the app loads.
+  const times = await page.evaluate(() => (window as typeof window & { __keymapNoticeTimes: { welcomeRead: number; notice: number } }).__keymapNoticeTimes);
+  expect(times.welcomeRead).toBeGreaterThan(0);
+  expect(times.notice).toBeGreaterThan(times.welcomeRead);
+});
+
 test('a launch that opens onboarding never shows the moved-keys notice, and marks it seen (D-123)', async ({ page }) => {
   // No projects and onboarding not done: Pane opens onboarding by itself, as on a first launch.
   await installElectronApiMock(page, { initialConfig: { keymapNotice: 'pending' }, initialPreferences: { onboarding_repo_setup: 'false' } });

@@ -1571,6 +1571,8 @@ test('Session app defaults save for new Sessions without changing existing launc
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const appSettings = page.getByTestId('settings-page');
   await appSettings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+  // First launch no longer says it, so Settings does (D-19, D-123).
+  await expect(appSettings.getByText('Pane runs the agent with its permission prompts off.', { exact: false })).toBeVisible();
   await appSettings.getByLabel('Custom command and arguments').fill('af run coordinator --quiet');
   await appSettings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Coordinate only the requested work.');
