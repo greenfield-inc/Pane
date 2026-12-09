@@ -972,8 +972,9 @@ else:
 
 1. **Which agent do you use?** Claude Code, Codex or Cursor, showing only the
    agents this computer supports. An agent whose CLI Pane can't find says "Not
-   found on this computer", with an install link. The screen says Pane runs it
-   with its permission prompts off, as Pane always launches these agents.
+   found on this computer", with an install link. Pane launches these agents
+   with their permission prompts off, as Settings → AI & Agents → Session
+   defaults says (where a custom launch command changes that).
    When Claude Code then shows its one-time bypass-permissions warning in the
    Onboarding Session, Pane answers "Yes, I accept" in the terminal, and Claude
    records the acceptance itself. Pane never edits Claude's config files while

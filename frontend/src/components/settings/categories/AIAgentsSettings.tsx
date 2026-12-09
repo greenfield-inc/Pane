@@ -179,7 +179,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="session-defaults"
           label="Launch command and behavior"
-          description="Used for new Sessions. Existing Sessions keep their saved settings."
+          description="Used for new Sessions. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
           saveState={persistence.saveStates['session-defaults']}
           align="start"
         >
