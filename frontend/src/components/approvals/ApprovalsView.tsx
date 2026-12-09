@@ -22,7 +22,7 @@ import { useNow } from '../notify/useNow';
 import { SessionBeside } from '../PaneChatView';
 import { ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
 import { advanceApproval } from './approvalAdvance';
-import { noteSwitchIntent } from './approvalMotion';
+import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { cardChip } from './approvalCard';
 import { approvalStatus } from '../../../../shared/approvalStatus';
@@ -453,15 +453,15 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const archived = useNotifyStore((state) => state.archived);
   useEffect(() => sendArchived, []);
 
-  // Send or Dismiss moves on to the next approval down the list, focus in its first question (T-88).
+  // Send, Close or Dismiss moves on to the next approval down the list, focus in its first question (T-88).
   // After the last Send, Approvals goes back to where you were, and a toast says what was sent
   // (T-156); after the last Dismiss the column empties. Only Waiting moves on: Done today has nothing to send.
   const noteAdvanced = useApprovalColumnStore((state) => state.noteAdvanced);
-  // The list as it is now, for a Send or Dismiss that returns after it changed (review S-2).
+  // The list as it is now, for a Send, Close or Dismiss that returns after it changed (review S-2).
   const latestOrder = useRef(order);
   latestOrder.current = order;
   /** `before`: the order when it was sent. Nothing moves when the person picked another card meanwhile. */
-  const advanceFrom = (id: string, sent: boolean, before: readonly string[]) => {
+  const advanceFrom = (id: string, done: ApprovalDone, before: readonly string[]) => {
     if (tab !== 'waiting') return false;
     if (useNavigationStore.getState().selectedApprovalId !== id) return true;
     advanceApproval({
@@ -470,12 +470,12 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
       before,
       fromId: id,
       items: useNotifyStore.getState().snapshot?.items ?? [],
-      sent,
+      done,
       open: (next) => { setDismissed(false); selectApproval(next); },
       nothingLeft: () => {
         setDismissed(true);
         selectApproval(null);
-        if (!sent) return;
+        if (done !== 'sent') return;
         toggleApprovals();
         useApprovalSentToastStore.getState().show(id, () => openApprovals(id));
       },
@@ -691,7 +691,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
             itemId={selected.id}
             order={order}
             onSelect={(id) => selectApproval(id)}
-            onSent={() => { advanceFrom(selected.id, true, order); }}
+            onDone={(done) => { advanceFrom(selected.id, done, order); }}
             groupLabel={tab === 'waiting' ? 'Approvals' : 'Done today'}
             // Dismiss answers nothing: the item stays in the list (and leaves the floating strip).
             closeLabel="Dismiss"
@@ -704,7 +704,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
               // a refused one (machine offline, say) leaves the card here to try again.
               if (tab === 'waiting') {
                 void (selected.state === 'waiting' ? sendNotify({ type: 'dismiss', id }) : Promise.resolve(true))
-                  .then((accepted) => { if (accepted) advanceFrom(id, false, before); });
+                  .then((accepted) => { if (accepted) advanceFrom(id, 'dismissed', before); });
                 return;
               }
               if (selected.state === 'waiting') runNotify({ type: 'dismiss', id });
