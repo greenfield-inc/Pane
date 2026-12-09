@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useId, useState, type RefObject } from 'react';
 import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchedParts, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
 import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
@@ -10,6 +10,16 @@ import { useFileSearch, type FileSearch } from './useFileSearch';
 import { useSessionMentionRows } from './useSessionMentionRows';
 
 type PickedMark = ComposerMark & { session?: SessionMention };
+/** The text box the menu reads and writes picks into: a textarea, or the chat's editor (ComposerBox). */
+export interface MenuTextBox {
+  value: string;
+  readonly selectionStart: number;
+  readonly selectionEnd: number;
+  focus(options?: FocusOptions): void;
+  setSelectionRange(start: number, end: number): void;
+}
+/** The parts of a key press the menu reads, from React or from the DOM. */
+type MenuKey = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'metaKey' | 'ctrlKey' | 'preventDefault'>;
 type PickedReferences = { text: string; marks: PickedMark[] };
 const savedPicks = new WeakMap<object, PickedReferences>();
 const NO_SKILLS = new Set<string>();
@@ -17,7 +27,7 @@ const EMPTY_PICKS: PickedReferences = { text: '', marks: [] };
 
 /** Dialogs give the open composer's menu first use of Escape. */
 export function preventComposerMenuEscape(event: KeyboardEvent): void {
-  if (event.target instanceof HTMLTextAreaElement && event.target.hasAttribute('data-composer-menu-open')) event.preventDefault();
+  if (event.target instanceof HTMLElement && event.target.hasAttribute('data-composer-menu-open')) event.preventDefault();
 }
 
 function fileMenu(trigger: ComposerTrigger, search: FileSearch): ComposerMenu {
@@ -42,7 +52,7 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
   sessions?: boolean; hostId?: string;
   /** The chat viewer keeps its draft when the panel unmounts. Keep its picks with it. */
   draftOwner?: object;
-  commands?: readonly ChatMenuCommand[]; skills?: ReadonlySet<string>; input: RefObject<HTMLTextAreaElement | null>;
+  commands?: readonly ChatMenuCommand[]; skills?: ReadonlySet<string>; input: RefObject<MenuTextBox | null>;
   setText: (text: string) => void;
   /** Runs one of Pane's own commands, picked as a row. */
   runPaneCommand?: (command: ChatMenuCommand) => void;
@@ -116,15 +126,15 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
       'aria-controls': menu?.rows.length ? id : undefined,
       'aria-activedescendant': menu && active ? rowId(id, active, menu.rows) : undefined,
     },
-    changed: (box: HTMLTextAreaElement, pasted: boolean) => {
+    changed: (box: MenuTextBox, pasted: boolean) => {
       rememberPicks({ text: box.value, marks: moveMarks(marksOf(draft), draft, box.value) });
       state.edited(box.value, box.selectionStart, pasted);
     },
-    caretMoved: (box: HTMLTextAreaElement) => {
+    caretMoved: (box: MenuTextBox) => {
       if (box.value === draft) state.caretMoved(box.value, box.selectionStart, box.selectionEnd);
     },
     /** Handles a key the open menu takes; true when it did. */
-    keyDown: (event: ReactKeyboardEvent): boolean => {
+    keyDown: (event: MenuKey): boolean => {
       if (!menu) return false;
       if (event.key === 'Escape') { event.preventDefault(); state.dismiss(); return true; }
       if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || !menu.rows.length) return false;

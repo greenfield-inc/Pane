@@ -97,7 +97,7 @@ function rowsFor(item: NotifyItem): RoundRow[] {
 }
 
 function isTextInput(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
 }
 
 function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {

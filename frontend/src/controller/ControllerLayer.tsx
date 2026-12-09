@@ -237,6 +237,6 @@ function switchColumn(): void {
   if (groups.length < 2) return;
   const current = groups.findIndex(group => group.contains(document.activeElement));
   const next = groups[(current + 1) % groups.length];
-  const input = next.querySelector<HTMLElement>('.xterm-helper-textarea, textarea[data-chat-composer], [role="tab"][aria-selected="true"]');
+  const input = next.querySelector<HTMLElement>('.xterm-helper-textarea, [data-chat-composer], [role="tab"][aria-selected="true"]');
   (input ?? next).focus({ preventScroll: true });
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expectComposerValue } from './chatComposerBox';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, dragSessionOntoTile, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
@@ -4266,7 +4267,7 @@ for (const keys of JOURNEY_KEYS) {
     // 7. Left: back in the chat box, the draft kept. The sidebar key goes back to the same row; Esc returns.
     await page.keyboard.press(keys.left);
     await expect(chatBox).toBeFocused();
-    await expect(chatBox).toHaveValue('draft');
+    await expectComposerValue(chatBox, 'draft');
     await step('back-to-chat', 'chat');
     await page.keyboard.press(keys.sidebar);
     await expect(row('Plan demo')).toBeFocused();

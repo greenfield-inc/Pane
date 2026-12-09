@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { composerValue, expectComposerValue } from './chatComposerBox';
 import path from 'node:path';
 
 // D-139: files and photos dropped onto the chat, or pasted into its composer, attach as chips:
@@ -96,17 +97,18 @@ test('a pasted image attaches as an image chip', async ({ page }) => {
 
 test('text over 1 MiB is refused with the reason, and a paste up to 1 MiB goes in', async ({ page }) => {
   await open(page, 'files=1');
-  const paste = (length: number) => page.getByRole('textbox', { name: 'Message Claude' }).evaluate((input, length) => {
+  const box = page.getByRole('textbox', { name: 'Message Claude' });
+  const paste = (length: number) => box.evaluate((input, length) => {
     const clipboardData = new DataTransfer();
     clipboardData.setData('text/plain', 'x'.repeat(length));
-    const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
-    input.dispatchEvent(event);
-    return event.defaultPrevented;
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   }, length);
-  expect(await paste(1024 * 1024)).toBe(false);
+  await paste(1024 * 1024);
+  await expect.poll(async () => (await composerValue(box)).length).toBe(1024 * 1024);
   await expect(page.getByRole('alert')).toHaveCount(0);
-  expect(await paste(1024 * 1024 + 1)).toBe(true);
+  await paste(1024 * 1024 + 1);
   await expect(page.getByRole('alert')).toContainText('Nothing was pasted: the text is larger than 1 MiB');
+  expect((await composerValue(box)).length).toBe(1024 * 1024);
 });
 
 test('every refusal is shown and nothing is attached for it', async ({ page }) => {
@@ -142,7 +144,7 @@ test("a draft's attachments stay with it when you leave the chat and come back, 
   await expect(chips(page)).toHaveText(['one.png', 'notes.pdf', 'two.png']);
 
   await page.evaluate(() => window.qaSwitchAway());
-  await expect(box).toHaveValue('Compare these');
+  await expectComposerValue(box, 'Compare these');
   await expect(chips(page)).toHaveText(['one.png', 'notes.pdf', 'two.png']);
   await expect(chips(page).locator('img')).toHaveCount(2);
 
@@ -156,7 +158,7 @@ test("a draft's attachments stay with it when you leave the chat and come back, 
 
   await page.evaluate(() => window.qaSwitchAway());
   await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
-  await expect(box).toHaveValue('');
+  await expectComposerValue(box, '');
   await expect(chips(page)).toHaveCount(0);
 });
 

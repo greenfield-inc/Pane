@@ -1,4 +1,5 @@
 import { expect as baseExpect, test, type Page } from '@playwright/test';
+import { composerSelection, expectComposerValue } from './chatComposerBox';
 import { installElectronApiMock, type ElectronApiMockOptions } from './electronApiMock';
 
 // The launch outline (frontend/index.html): the window's first frame, with the launch chat's
@@ -64,7 +65,8 @@ async function recordLaunchBox(page: Page): Promise<void> {
     const rectOf = (element: Element) => { const { x, y, width, height } = element.getBoundingClientRect(); return [x, y, width, height]; };
     const tick = () => {
       const box = document.querySelector('textarea[data-launch-composer]');
-      const chat = document.querySelector('textarea[data-chat-composer]');
+      // The chat input is an editor (T-198): its outer box is where the launch box's text sat.
+      const chat = document.querySelector('[data-chat-composer]')?.closest('.chat-composer-editor');
       if (box && getComputedStyle(box).fontSize === '15px') record.__launchBox = rectOf(box);
       else if (record.__launchBox && !box) {
         const shown = chat ? rectOf(chat) : [];
@@ -76,8 +78,9 @@ async function recordLaunchBox(page: Page): Promise<void> {
   });
 }
 
+// The chat input is an editor (T-198): its outer box, with the text box's padding, is where the launch box sat.
 const rectOf = (page: Page) => chatBox(page).evaluate(element => {
-  const { x, y, width, height } = element.getBoundingClientRect();
+  const { x, y, width, height } = element.closest('.chat-composer-editor')!.getBoundingClientRect();
   return [x, y, width, height];
 });
 // SAFETY: written by recordLaunchBox.
@@ -131,9 +134,9 @@ test('text and caret typed before the app loads move into the chat, which takes 
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   release();
-  await expect(chatBox(page)).toHaveValue('hello');
+  await expectComposerValue(chatBox(page), 'hello');
   await expect(chatBox(page)).toBeFocused();
-  expect(await chatBox(page).evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd])).toEqual([3, 3]);
+  expect(await composerSelection(chatBox(page))).toEqual([3, 3]);
   await expect(page.locator('#pane-launch-outline')).toHaveCount(0);
 });
 
@@ -149,7 +152,7 @@ test('Enter pressed before the app loads sends the message once the chat is read
   // SAFETY: installElectronApiMock defines this test-only bridge.
   const sends = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getChatSends: () => Array<{ panelId: string; request: { text: string } }> } }).__paneTestElectronMock.getChatSends());
   await expect.poll(sends).toEqual([expect.objectContaining({ panelId: 'chat', request: expect.objectContaining({ text: 'hi' }) })]);
-  await expect(chatBox(page)).toHaveValue('');
+  await expectComposerValue(chatBox(page), '');
   await page.waitForTimeout(1000);
   expect(await sends()).toHaveLength(1);
 });
@@ -166,7 +169,7 @@ test('an IME composition open when the chat mounts finishes in the first box, th
   // Still composing: the first box keeps the composition.
   await expect(launchBox(page)).toHaveValue('にほ');
   await cdp.send('Input.insertText', { text: '日本' });
-  await expect(chatBox(page)).toHaveValue('日本');
+  await expectComposerValue(chatBox(page), '日本');
   await expect(chatBox(page)).toBeFocused();
   await expect(page.locator('#pane-launch-outline')).toHaveCount(0);
 });
@@ -181,11 +184,11 @@ test('an Enter on an empty box, or followed by more typing, sends nothing', asyn
   await page.keyboard.press('Enter');
   await page.keyboard.type('lo');
   release();
-  await expect(chatBox(page)).toHaveValue('hello');
+  await expectComposerValue(chatBox(page), 'hello');
   await page.waitForTimeout(1500);
   // SAFETY: installElectronApiMock defines this test-only bridge.
   expect(await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getChatSends: () => unknown[] } }).__paneTestElectronMock.getChatSends())).toEqual([]);
-  await expect(chatBox(page)).toHaveValue('hello');
+  await expectComposerValue(chatBox(page), 'hello');
 });
 
 test('the launch box refuses a paste over 1 MiB, as the chat\'s box does', async ({ page }) => {
@@ -258,7 +261,7 @@ test('a person who goes elsewhere first finds their text waiting in the launch c
   await page.getByRole('button', { name: 'Expand project Launch fixture', exact: true }).click();
   await expect(page.locator('#pane-launch-outline')).toHaveCount(0);
   await page.getByRole('button', { name: 'chat-pane', exact: true }).click();
-  await expect(chatBox(page)).toHaveValue('abc');
+  await expectComposerValue(chatBox(page), 'abc');
   // SAFETY: installElectronApiMock defines this test-only bridge.
   expect(await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getChatSends: () => unknown[] } }).__paneTestElectronMock.getChatSends())).toEqual([]);
 });
@@ -277,7 +280,7 @@ test('clicking the restored Pane in the sidebar keeps its chat mounted and focus
   await row.click();
   await chatBox(page).click();
   await page.keyboard.type('h');
-  await expect(chatBox(page)).toHaveValue('h');
+  await expectComposerValue(chatBox(page), 'h');
   await page.waitForTimeout(300);
   // The same element: selecting the open Pane does not reload its panels and remount the chat.
   await expect(chatBox(page)).toHaveAttribute('data-test-mounted', 'launch');
@@ -305,5 +308,5 @@ test('clicking the restored Pane in the sidebar before its chat shows still hand
   await row.click();
   await expect(chatBox(page)).toBeFocused();
   await page.keyboard.type('h');
-  await expect(chatBox(page)).toHaveValue('h');
+  await expectComposerValue(chatBox(page), 'h');
 });

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectComposerValue } from './chatComposerBox';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 // Enter goes to the chat (D-328): with a chat tab on screen and focus on no
@@ -57,7 +58,7 @@ test('Enter in the sidebar opens a Pane whose main tab is a chat and lands in it
   await expect(page.getByRole('button', { name: 'chat-pane', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(messageBox(page)).toBeFocused();
   await page.keyboard.type('hello');
-  await expect(messageBox(page)).toHaveValue('hello');
+  await expectComposerValue(messageBox(page), 'hello');
   await page.screenshot({ path: testInfo.outputPath('enter-from-sidebar-lands-in-chat.png') });
 });
 
@@ -169,6 +170,6 @@ test('Enter stays in its own split: a chat tab opens into its own message box, n
   await page.keyboard.press('Enter');
   await expect(right).toBeFocused();
   await page.keyboard.type('xyz');
-  await expect(right).toHaveValue('xyz');
-  await expect(left).toHaveValue('');
+  await expectComposerValue(right, 'xyz');
+  await expectComposerValue(left, '');
 });

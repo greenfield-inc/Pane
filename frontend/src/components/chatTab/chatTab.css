@@ -202,19 +202,14 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-input-box > textarea { position:relative; }
 .chat-input-box > .chat-input-highlight { position:absolute; top:0; left:0; min-height:0; max-height:none; overflow:hidden; color:transparent; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; }
 .chat-input-box > .chat-queue-input.chat-input-highlight { top:1px; left:1px; border:0; background:transparent; }
-/* A draft with a list (T-198): the layer draws the text, a round bullet over each "- " marker, and the
-   box keeps the caret, selection and spell check over it. Same characters, so the same shape. While
-   an input method composes, the box draws its own text, so its underline and clauses show. */
-.chat-input-box:has(> .chat-input-highlight .chat-bullet):not([data-composing]) > textarea { color:transparent; caret-color:var(--chat-foreground); }
-.chat-input-box:has(> .chat-input-highlight .chat-bullet):not([data-composing]) > .chat-input-highlight { color:var(--chat-foreground); }
-/* Translucent, so the layer's text shows through; on every draft, so a list doesn't change it. */
-.chat-input-box > textarea::selection { background:color-mix(in oklab,var(--chat-primary) 35%,transparent); }
-.chat-input-box:has(> .chat-input-highlight .chat-bullet):not([data-composing]) > textarea::selection { color:transparent; }
-.chat-input-box[data-composing] .chat-bullet::after { display:none; }
-/* The marker stays as a transparent character, so the dot is drawn over its box: filled, then
-   hollow, then square, by nesting level. */
-.chat-bullet { position:relative; color:transparent; }
-.chat-bullet::after { content:''; position:absolute; left:50%; top:52%; width:.36em; height:.36em; box-sizing:border-box; border-radius:999px; background:var(--chat-foreground); transform:translate(-50%,-50%); }
+/* The chat input is a CodeMirror editor (ChatComposerEditor, T-198): sized and styled as the text box
+   it replaced, growing to its max height and then scrolling. Its structure is in the editor's own theme. */
+.chat-input-box > .chat-composer-editor-host { flex:1 1 auto; min-width:0; display:flex; }
+/* A bullet line: its marker and indent are drawn as one round bullet, and its wrapped lines hang under
+   its text. Filled, then hollow, then square, by nesting level. */
+.chat-bullet-line { padding-left:var(--chat-bullet-indent); text-indent:calc(-1 * var(--chat-bullet-indent)); }
+.chat-bullet { display:inline-block; position:relative; width:var(--chat-bullet-indent); height:1em; vertical-align:-.12em; text-indent:0; }
+.chat-bullet::after { content:''; position:absolute; right:.6em; top:50%; width:.36em; height:.36em; box-sizing:border-box; border-radius:999px; background:var(--chat-foreground); transform:translate(50%,-50%); }
 .chat-bullet[data-level='1']::after { border:1.5px solid var(--chat-foreground); background:transparent; }
 .chat-bullet[data-level='2']::after { border-radius:1px; width:.32em; height:.32em; }
 /* Dictation: the mic sits after the mode chip. Mic, stop key and spinner share one 28px box, so the row never shifts between them. */
@@ -235,7 +230,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-dot { position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
 @container chat-composer (max-width:560px) { .chat-dictation-setup .chat-chip-label { display:none; } .chat-dictation-setup { padding:0 7px; border-color:transparent; } }
 /* While listening, the box shows the draft and the words heard so far; the text area keeps focus underneath, read-only. */
-.chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }
+.chat-input-box[data-dictating] > .chat-composer-editor-host { position:absolute; inset:0; overflow:hidden; opacity:0; pointer-events:none; }
 .chat-dictation-preview { overflow-y:auto; white-space:pre-wrap; overflow-wrap:break-word; }
 .chat-dictation-words { color:var(--chat-muted-foreground); }
 .chat-dictation-note { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; padding:2px 10px; border-radius:8px; background:var(--chat-background); font-size:13px; line-height:18px; color:var(--color-status-error); }

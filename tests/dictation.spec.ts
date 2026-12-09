@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectComposerValue } from './chatComposerBox';
 import path from 'node:path';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 
@@ -694,8 +695,8 @@ test.describe('the chat composer\'s mic', () => {
     await expect(page.getByTestId('chat-mic')).toHaveAccessibleName('Stop dictation');
     await expect(page.getByTestId('dictation-timer')).toHaveText(/^0:0[7-9]$/);
     // The draft is untouched and can't be edited until the words land.
-    await expect(input).toHaveValue('Before you push:');
-    await expect(input).toHaveAttribute('readonly', '');
+    await expectComposerValue(input, 'Before you push:');
+    await expect(input).toHaveAttribute('aria-readonly', 'true');
     await page.locator('.chat-composer').screenshot({ path: testInfo.outputPath('chat-2-listening.png') });
 
     // Esc ends the recording.
@@ -831,12 +832,12 @@ test.describe('recording into a chat', () => {
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await expect(page.getByTestId('chat-dictation-preview')).toHaveText('Before you push: run the tests again');
     await mic.click();
-    await expect(input).toHaveValue('Before you push: ' + CLEANED);
+    await expectComposerValue(input, 'Before you push: ' + CLEANED);
     await expect(mic).toHaveAccessibleName('Dictate');
     expect(await sentTexts(page)).toEqual([]);
     // Typing carries on in the box: the mic never took focus.
     await page.keyboard.type(' Thanks.');
-    await expect(input).toHaveValue('Before you push: ' + CLEANED + ' Thanks.');
+    await expectComposerValue(input, 'Before you push: ' + CLEANED + ' Thanks.');
   });
 
   test('"Send when I stop" sends the message as soon as the words are in', async ({ page }) => {
@@ -847,7 +848,7 @@ test.describe('recording into a chat', () => {
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await mic.click();
     await expect.poll(() => sentTexts(page)).toEqual([CLEANED]);
-    await expect(page.getByRole('textbox', { name: /^Message / })).toHaveValue('');
+    await expectComposerValue(page.getByRole('textbox', { name: /^Message / }), '');
   });
 
   test('a blocked microphone leads to the system\'s settings and back: the note offers Try again, and it records', async ({ page }) => {
@@ -868,7 +869,7 @@ test.describe('recording into a chat', () => {
     await expect(note).toHaveCount(0);
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await mic.click();
-    await expect(input).toHaveValue('Before you push: ' + CLEANED);
+    await expectComposerValue(input, 'Before you push: ' + CLEANED);
   });
 
   test('after the options menu closes, typing goes to the message box again', async ({ page }) => {
@@ -881,6 +882,6 @@ test.describe('recording into a chat', () => {
     await page.keyboard.press('Escape');
     await expect(options).toHaveCount(0);
     await page.keyboard.type('still typing');
-    await expect(input).toHaveValue('still typing');
+    await expectComposerValue(input, 'still typing');
   });
 });

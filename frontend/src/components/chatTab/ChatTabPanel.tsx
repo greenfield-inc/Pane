@@ -24,10 +24,10 @@ import { ChatBlocksContext, type ChatPhoto, type ChatRendering } from './chatRen
 import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
-import { ComposerHighlight } from './ComposerHighlight';
 import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
-import { bulletKey, typeBulletEdit } from './composerBullets';
+import { bulletKey } from './composerBullets';
+import { ChatComposerEditor, type ComposerBox } from './ChatComposerEditor';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
 import { ChatQueue } from './ChatQueue';
@@ -285,8 +285,6 @@ export interface ChatTabPanelProps {
 /** The most text one paste puts in the composer, in UTF-16 units (about 1 MiB). */
 const PASTE_LIMIT = 1024 * 1024;
 
-/** Input that arrives whole: pasted or dropped text opens no menu. */
-const PASTE_INPUTS: ReadonlySet<string> = new Set(['insertFromPaste', 'insertFromDrop', 'insertFromYank']);
 
 /** A chat tab: one agent conversation over ACP, with no terminal (D-20). */
 const NO_ACTIONS: ChatTurnActions = {};
@@ -591,7 +589,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   useLayoutEffect(() => {
     // A chat shown read-only from another machine takes no draft: the live chat there does (T-132).
     if (watching) return undefined;
-    const input = () => document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
+    const input = () => document.querySelector<ComposerBox>(`[data-chat-composer="${CSS.escape(panelId)}"]`);
     const take = (draft: LaunchDraft) => {
       switchMark('chat:draft', { panelId, status: draft.send ? 'send' : 'text' });
       viewer.setDraft(draft.text);
@@ -621,7 +619,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       take(draft);
     };
     const stopAccepting = acceptChatDraft(panelId, takeHandedOver);
-    const stopLaunch = takeLaunchDraft(panelId, input, take);
+    // The outline's box stands where the editor's outer box (with the text box's padding) will be.
+    const stopLaunch = takeLaunchDraft(panelId, () => input()?.closest<HTMLElement>('.chat-composer-editor') ?? null, take);
     return () => {
       stopAccepting();
       stopLaunch();
@@ -746,7 +745,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     runtime.thread.composer.setText('');
     setPicking(true);
   }
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<ComposerBox>(null);
   // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
   const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
   const dictatedWords = hasDictationWords(dictation);
@@ -758,6 +757,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const menuOpen = !!composerMenu.menu;
+  const inputPlaceholder = dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone });
 
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
@@ -855,16 +855,17 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
-          {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" bullets />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
-            placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+          <ChatComposerEditor ref={inputRef} composer={runtime.thread.composer}
+            readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined}
+            attributes={{ ...composerMenu.inputProps, 'data-chat-composer': panelId, 'aria-label': `Message ${agentName}`, 'aria-placeholder': inputPlaceholder }}
+            placeholder={inputPlaceholder}
+            marks={composerMenu.marks}
             // Pasted images and files attach through attachFiles, which shows any refusal.
-            addAttachmentOnPaste={false}
             onPaste={event => {
-              const files = [...event.clipboardData.files];
+              const files = [...(event.clipboardData?.files ?? [])];
               if (!files.length) {
-                // The composer lays out its whole text on every render: megabytes of it stall the window (D-7).
-                if (event.clipboardData.getData('text/plain').length <= PASTE_LIMIT) return;
+                // Megabytes of text in one message stall the window (D-7).
+                if ((event.clipboardData?.getData('text/plain').length ?? 0) <= PASTE_LIMIT) return;
                 event.preventDefault();
                 setAttachProblems([`Nothing was pasted: the text is larger than 1 MiB, too large to paste into a message. Save it as a file, then attach the file or ask ${agentName} to read it.`]);
                 return;
@@ -872,12 +873,16 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               event.preventDefault();
               attachFiles(files);
             }}
-            onChange={event => { composerMenu.changed(event.target, PASTE_INPUTS.has('inputType' in event.nativeEvent ? String(event.nativeEvent.inputType) : '')); viewer.setDraft(event.target.value); }}
-            onSelect={event => composerMenu.caretMoved(event.currentTarget)}
-            onKeyDown={event => {
+            onChange={(box, pasted) => {
+              composerMenu.changed(box, pasted);
+              viewer.setDraft(box.value);
+              runtime.thread.composer.setText(box.value);
+            }}
+            onSelect={box => composerMenu.caretMoved(box)}
+            onKeyDown={(event, box) => {
               // Keys that pick an IME candidate are the input method's. Safari reports the commit
-              // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              // Enter with isComposing false and keyCode 229.
+              if (event.isComposing || event.keyCode === 229) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();
@@ -910,15 +915,19 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               }
               if (composerMenu.keyDown(event)) return;
               // Bullet lists: Enter continues one and Tab indents it; off a bullet, both keep their usual meaning.
-              const box = event.currentTarget;
               const bullet = !event.altKey && !event.metaKey && !event.ctrlKey && !box.readOnly
                 ? bulletKey(box.value, box.selectionStart, box.selectionEnd, event.key, event.shiftKey) : undefined;
               if (bullet) {
                 event.preventDefault();
-                typeBulletEdit(box, bullet);
+                box.applyEdit(bullet);
+                return;
               }
-            }}
-            className="chat-input" />
+              // Enter sends, through the composer's form, as the text box it replaced did; Shift-Enter is a line break.
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                box.closest('form')?.requestSubmit();
+              }
+            }} />
           </div>
           <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
             {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}

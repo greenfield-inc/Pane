@@ -13,6 +13,9 @@
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.31",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@excalidraw/excalidraw": "^0.18.1",
     "@git-diff-view/react": "^0.0.40",
     "@git-diff-view/shiki": "^0.0.40",
