@@ -187,11 +187,14 @@ Preview components never enter the editable auto-save path, even on errors.
   those intents, validates physical directory/Git identity, and serializes work
   per repository with two global slots. Awaited, cooperative purge batches use
   Electron's `original-fs` and job-level busy retries. There are no detached
-  deletion helpers or timed-out deletions left running. Failed jobs remain
-  visible through ArchiveProgress; interrupted scripts require explicit skip
-  on retry. Completed rows can be dismissed one by one or cleared together
-  (`archive:dismiss-completed`); that deletes only finished job rows, never
-  failed or unfinished ones, and leaves the archived Pane and its branch alone. Create/remove and pool background mutations share FIFO repository
+  deletion helpers or timed-out deletions left running. Jobs show behind the
+  archive icon in the sidebar's bottom row (`ArchiveButton.tsx`): a count while
+  archiving, a red dot on failure, and a popover with the jobs and the archived
+  Sessions and Panes. It never opens by itself. Failed jobs stay until retried;
+  interrupted scripts require explicit skip on retry. A finished job shows for
+  a few seconds and then leaves the popover; its row stays in SQLite (the last
+  10) for diagnosis. `archive:dismiss-completed`, which deletes only finished
+  job rows, is kept for older clients. Create/remove and pool background mutations share FIFO repository
   admission with no waiter timeout; archive scripts and purge run outside it.
   Known process trees are captured before committing intent. Teardown preserves
   PTY retirement cleanup, escalates freshly matched process identities, and

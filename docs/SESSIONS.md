@@ -146,7 +146,7 @@ A profile's SVG photo replaces the initials: yours, set in the Profiles tab
 one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
 keyboard focus. While it works, a grey spinner sits on the right, before the
 approvals count; an idle row shows none. In All machines, Session and Pane rows
-aren't tinted in their machine's colour: each ends with the machine's mark, and
+have no bar of their machine's colour: each ends with the machine's mark, and
 the row's actions take the mark's place on hover.
 With Profiles off, New, the `+` and the rows are as described below.
 
@@ -784,8 +784,7 @@ toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
 its identity, conversation history, and Pane associations. Restore the
-Session from the sidebar’s Archived section, and its Panes from the Archived
-Panes list.
+Session, and its Panes, from the archive icon at the bottom of the sidebar.
 
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it
@@ -973,8 +972,9 @@ else:
 
 1. **Which agent do you use?** Claude Code, Codex or Cursor, showing only the
    agents this computer supports. An agent whose CLI Pane can't find says "Not
-   found on this computer", with an install link. The screen says Pane runs it
-   with its permission prompts off, as Pane always launches these agents.
+   found on this computer", with an install link. Pane launches these agents
+   with their permission prompts off, as Settings → AI & Agents → Session
+   defaults says (where a custom launch command changes that).
    When Claude Code then shows its one-time bypass-permissions warning in the
    Onboarding Session, Pane answers "Yes, I accept" in the terminal, and Claude
    records the acceptance itself. Pane never edits Claude's config files while

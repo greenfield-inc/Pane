@@ -1,18 +1,20 @@
-import { useState, useEffect, useId, useCallback, useRef } from 'react';
-import { Loader2, Archive, CheckCircle, AlertCircle, X } from 'lucide-react';
-import { LiveRegion } from './ui/LiveRegion';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Loader2, Archive, CheckCircle, AlertCircle } from 'lucide-react';
 import type { ArchiveProgressSnapshot, ArchiveProgressTask } from '../../../shared/types/archiveProgress';
+
+/** How long a finished job stays in the list after it finishes in front of you. */
+const ARCHIVE_DONE_VISIBLE_MS = 4000;
 
 function getStatusIcon(status: ArchiveProgressTask['status']) {
   switch (status) {
     case 'completed':
-      return <CheckCircle className="w-3 h-3 text-status-success" />;
+      return <CheckCircle className="w-3 h-3 flex-shrink-0 text-status-success" aria-hidden="true" />;
     case 'failed':
-      return <AlertCircle className="w-3 h-3 text-status-error" />;
+      return <AlertCircle className="w-3 h-3 flex-shrink-0 text-status-error" aria-hidden="true" />;
     case 'queued':
-      return <Archive className="w-3 h-3 text-status-neutral" />;
+      return <Archive className="w-3 h-3 flex-shrink-0 text-status-neutral" aria-hidden="true" />;
     default:
-      return <Loader2 className="w-3 h-3 text-status-info animate-spin" />;
+      return <Loader2 className="w-3 h-3 flex-shrink-0 text-status-info animate-spin" aria-hidden="true" />;
   }
 }
 
@@ -45,23 +47,47 @@ function formatElapsedTime(startTime: string, endTime: string | undefined, now: 
   return `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`;
 }
 
-export function ArchiveProgress() {
-  const taskListId = useId();
+export interface ArchiveJobs {
+  /** The jobs worth showing: unfinished and failed ones, and a job for a few seconds after it finishes. */
+  tasks: ArchiveProgressTask[];
+  activeCount: number;
+  failedCount: number;
+  retrying: string | null;
+  retryError: string | null;
+  retryCleanup: (task: ArchiveProgressTask) => Promise<void>;
+  now: number;
+}
+
+/**
+ * Archive jobs on the active host. Nothing here opens anything: a failure only changes what the
+ * archive icon shows. A finished job shows for a few seconds after it finishes, then clears itself;
+ * one that had already finished before this view saw it running is never shown.
+ */
+export function useArchiveJobs(): ArchiveJobs {
   const [progress, setProgress] = useState<ArchiveProgressSnapshot | null>(null);
-  const [isExpanded, setIsExpanded] = useState(false);
+  // When each job finished while this view watched it run.
+  const [finishedAt, setFinishedAt] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const failedIds = useRef<Set<string> | null>(null);
-  const hasActiveTasks = (progress?.activeCount ?? 0) > 0;
+  const lastStatus = useRef(new Map<string, ArchiveProgressTask['status']>());
+  const finished = useRef(new Map<string, number>());
 
-  // The panel stays as the user left it; only a failure that appears after a host's first snapshot opens it.
   const applyProgress = useCallback((data: ArchiveProgressSnapshot | null) => {
-    const failed = new Set<string>();
-    for (const task of data?.tasks ?? []) if (task.status === 'failed') failed.add(task.sessionId);
-    const seen = failedIds.current;
-    if (seen && [...failed].some(id => !seen.has(id))) setIsExpanded(true);
-    failedIds.current = failed;
+    const seenAt = Date.now();
+    const next = new Map<string, ArchiveProgressTask['status']>();
+    const nextFinished = new Map<string, number>();
+    for (const task of data?.tasks ?? []) {
+      const before = lastStatus.current.get(task.sessionId);
+      const at = finished.current.get(task.sessionId)
+        ?? (task.status === 'completed' && before !== undefined && before !== 'completed' ? seenAt : undefined);
+      if (task.status === 'completed' && at !== undefined) nextFinished.set(task.sessionId, at);
+      next.set(task.sessionId, task.status);
+    }
+    lastStatus.current = next;
+    finished.current = nextFinished;
+    setFinishedAt(nextFinished);
+    setNow(seenAt);
     setProgress(data);
   }, []);
 
@@ -77,7 +103,7 @@ export function ArchiveProgress() {
     }
   }, [applyProgress]);
 
-  const retryCleanup = async (task: ArchiveProgressTask) => {
+  const retryCleanup = useCallback(async (task: ArchiveProgressTask) => {
     setRetrying(task.sessionId);
     setRetryError(null);
     try {
@@ -89,25 +115,17 @@ export function ArchiveProgress() {
     } finally {
       setRetrying(null);
     }
-  };
-
-  // Removes finished rows from the list only (one row, or all); the archived Pane is untouched.
-  const dismissCompleted = async (sessionId?: string) => {
-    setRetryError(null);
-    try {
-      const response = await window.electronAPI.invoke('archive:dismiss-completed', sessionId);
-      if (!response.success) setRetryError(response.error || 'Could not clear completed archive tasks');
-      await loadProgress();
-    } catch (error) {
-      setRetryError(error instanceof Error ? error.message : 'Could not clear completed archive tasks');
-    }
-  };
+  }, [loadProgress]);
 
   useEffect(() => {
     void loadProgress();
     const unsubscribeProgress = window.electronAPI.events.onArchiveProgress(applyProgress);
     const unsubscribeResync = window.electronAPI.events.onRemoteDaemonResyncRequested?.(({ hostChanged }) => {
-      if (hostChanged) failedIds.current = null;
+      // Another host's jobs are new to this view: none of them just finished here.
+      if (hostChanged) {
+        lastStatus.current = new Map();
+        finished.current = new Map();
+      }
       void loadProgress();
     });
     return () => {
@@ -116,13 +134,15 @@ export function ArchiveProgress() {
     };
   }, [applyProgress, loadProgress]);
 
-  // Elapsed times tick here, once a second, rather than jumping when a snapshot arrives.
+  const hasActiveTasks = (progress?.activeCount ?? 0) > 0;
+  const showingFinished = [...finishedAt.values()].some(at => now - at < ARCHIVE_DONE_VISIBLE_MS);
+
+  // Elapsed times tick here, once a second, and a finished job leaves on time.
   useEffect(() => {
-    if (!hasActiveTasks) return;
-    setNow(Date.now());
+    if (!hasActiveTasks && !showingFinished) return;
     const interval = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(interval);
-  }, [hasActiveTasks]);
+  }, [hasActiveTasks, showingFinished]);
 
   // Pushes carry every change; a slow poll covers a push missed while a job runs.
   useEffect(() => {
@@ -131,145 +151,74 @@ export function ArchiveProgress() {
     return () => clearInterval(interval);
   }, [hasActiveTasks, loadProgress]);
 
-  const completedCount = progress?.tasks.filter(task => task.status === 'completed').length ?? 0;
-  const failedTask = progress?.tasks.find(task => task.status === 'failed');
-  const archiveAnnouncement = progress && progress.totalCount > 0
-    ? progress.activeCount > 0
-      ? `Archiving ${progress.activeCount} ${progress.activeCount === 1 ? 'pane' : 'panes'}`
-      : completedCount === progress.totalCount
-        ? `Archive complete for ${completedCount} ${completedCount === 1 ? 'pane' : 'panes'}`
-        : ''
-    : '';
+  const tasks = useMemo(() => (progress?.tasks ?? []).filter(task => {
+    if (task.status !== 'completed') return true;
+    const at = finishedAt.get(task.sessionId);
+    return at !== undefined && now - at < ARCHIVE_DONE_VISIBLE_MS;
+  }), [progress, finishedAt, now]);
+  const activeCount = tasks.filter(task => task.status !== 'completed' && task.status !== 'failed').length;
+  const failedCount = tasks.filter(task => task.status === 'failed').length;
 
-  if (!progress || progress.totalCount === 0) {
-    return <LiveRegion>{archiveAnnouncement}</LiveRegion>;
-  }
+  return { tasks, activeCount, failedCount, retrying, retryError, retryCleanup, now };
+}
 
+/** "133 archived · archiving 3 · 1 archive failed": what the archive icon's tooltip says. */
+export function archiveSummary(archivedCount: number | null, jobs: Pick<ArchiveJobs, 'activeCount' | 'failedCount'>): string {
+  const parts: string[] = [];
+  if (archivedCount !== null) parts.push(`${archivedCount} archived`);
+  if (jobs.activeCount > 0) parts.push(`archiving ${jobs.activeCount}`);
+  if (jobs.failedCount > 0) parts.push(`${jobs.failedCount} ${jobs.failedCount === 1 ? 'archive' : 'archives'} failed`);
+  return parts.length > 0 ? parts.join(' · ') : 'Archived Panes and Sessions';
+}
+
+/** The jobs part of the archive popover: running, failed with Retry, and just-finished jobs. */
+export function ArchiveJobList({ jobs }: { jobs: ArchiveJobs }) {
+  const { tasks, retrying, retryError, retryCleanup, now } = jobs;
+  if (tasks.length === 0 && !retryError) return null;
   return (
-    <div className="border-t border-border-primary flex-shrink-0">
-      <LiveRegion>{archiveAnnouncement}</LiveRegion>
-      {retryError && <div role="alert" className="px-4 py-2 text-xs text-status-error">{retryError}</div>}
-      <LiveRegion mode="assertive">{failedTask ? `Archive failed for ${failedTask.sessionName}: ${failedTask.error ?? 'Unknown error'}` : ''}</LiveRegion>
-      <div className="flex items-center">
-      <button
-        type="button"
-        onClick={() => setIsExpanded(!isExpanded)}
-        aria-expanded={isExpanded}
-        aria-controls={taskListId}
-        className="flex-1 min-w-0 px-4 py-2 flex items-center justify-between hover:bg-surface-hover transition-colors"
-      >
-        <div className="flex items-center gap-2">
-          <Archive className={`w-3.5 h-3.5 ${hasActiveTasks ? 'text-status-info' : 'text-text-tertiary'}`} />
-          <span className="text-xs text-text-tertiary">
-            Archive Tasks
-          </span>
-          {progress.activeCount > 0 && (
-            <span className="px-1.5 py-0.5 bg-status-info/20 text-status-info-on-tint text-xs rounded-full tabular-nums">
-              {progress.activeCount} active
-            </span>
-          )}
-          {progress.tasks.filter(t => t.status === 'queued').length > 0 && (
-            <span className="px-1.5 py-0.5 bg-status-neutral/20 text-status-neutral text-xs rounded-full tabular-nums">
-              {progress.tasks.filter(t => t.status === 'queued').length} queued
-            </span>
-          )}
-        </div>
-        <svg
-          className={`w-3.5 h-3.5 text-text-tertiary transition-transform ${
-            isExpanded ? 'rotate-180' : ''
-          }`}
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M19 9l-7 7-7-7"
-          />
-        </svg>
-      </button>
-      {completedCount > 0 && (
-        <button
-          type="button"
-          onClick={() => void dismissCompleted()}
-          className="mr-3 px-2 py-1 text-xs text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded whitespace-nowrap transition-colors"
-        >
-          Clear completed
-        </button>
-      )}
-      </div>
-
-      {isExpanded && (
-        <div id={taskListId} className="border-t border-border-primary max-h-48 overflow-y-auto bg-surface-secondary">
-          {progress.tasks.length === 0 ? (
-            <div className="px-4 py-2 text-xs text-text-tertiary">
-              No archive tasks
+    <section aria-label="Archive jobs" data-testid="archive-jobs" className="pb-1">
+      <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-text-tertiary">
+        {jobs.activeCount > 0 ? `Archiving ${jobs.activeCount}` : jobs.failedCount > 0 ? 'Cleanup needs attention' : 'Archived'}
+      </p>
+      {retryError && <div role="alert" className="px-2.5 py-1 text-xs text-status-error">{retryError}</div>}
+      <ul className="max-h-64 overflow-y-auto">
+        {tasks.map((task) => (
+          <li key={task.sessionId} data-testid={`archive-job-${task.sessionId}`} className="px-2.5 py-1.5 space-y-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                {getStatusIcon(task.status)}
+                <span className="text-xs text-text-secondary truncate" title={task.sessionName}>{task.sessionName}</span>
+              </div>
+              <span className="text-xs text-text-tertiary whitespace-nowrap tabular-nums">
+                {formatElapsedTime(task.startTime, task.endTime, now)}
+              </span>
             </div>
-          ) : (
-            <div className="divide-y divide-border-primary">
-              {progress.tasks.map((task) => (
-                <div key={task.sessionId} className="group px-4 py-2 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 flex-1 min-w-0">
-                      {getStatusIcon(task.status)}
-                      <div className="flex-1 min-w-0">
-                        <div className="text-xs text-text-secondary truncate" title={task.sessionName}>
-                          {task.sessionName}
-                        </div>
-                        <div className="text-xs text-text-tertiary truncate">
-                          {task.projectName} / {task.worktreeName}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <span className="text-xs text-text-tertiary whitespace-nowrap tabular-nums">
-                        {formatElapsedTime(task.startTime, task.endTime, now)}
-                      </span>
-                      {task.status === 'completed' && (
-                        <button
-                          type="button"
-                          aria-label={`Dismiss ${task.sessionName}`}
-                          title="Dismiss"
-                          onClick={() => void dismissCompleted(task.sessionId)}
-                          className="w-4 h-4 flex items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {/* One line for every running state, so a row keeps its height as its job moves on. */}
-                  <div className="text-xs text-text-tertiary pl-5 truncate" title={getStatusText(task.status)}>
-                    {getStatusText(task.status)}
-                  </div>
-                  {task.error && (
-                    <div className="select-text text-xs text-status-error pl-5 mt-1">
-                      {task.error}
-                    </div>
-                  )}
-                  {task.cleanupId && (
-                    <div className="text-xs text-text-tertiary pl-5 space-y-1">
-                      {task.status === 'failed' && <div>Archived; cleanup needs attention</div>}
-                      {task.remainingPath && task.status === 'failed' && <div className="break-all select-text">{task.remainingPath}</div>}
-                      {(task.attempts ?? 0) > 0 && <div>Failed attempts: {task.attempts}</div>}
-                      {task.nextAttempt && task.status === 'queued' && <div>Retry scheduled for {new Date(task.nextAttempt).toLocaleTimeString()}</div>}
-                      {task.status === 'failed' && (
-                        <button type="button" disabled={retrying === task.sessionId}
-                          className="text-text-primary underline disabled:opacity-50"
-                          onClick={() => void retryCleanup(task)}>
-                          {task.interruptedScript ? 'Retry cleanup (skip interrupted script)' : 'Retry cleanup'}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
+            {/* One line for every running state, so a row keeps its height as its job moves on. */}
+            <div className="text-xs text-text-tertiary pl-5 truncate" title={getStatusText(task.status)}>
+              {getStatusText(task.status)}
             </div>
-          )}
-        </div>
-      )}
-    </div>
+            {task.error && (
+              // Three lines keep Retry in view; the whole reason is in the hover title.
+              <div className="select-text text-xs text-status-error pl-5 line-clamp-3 break-words" title={task.error}>{task.error}</div>
+            )}
+            {task.cleanupId && (
+              <div className="text-xs text-text-tertiary pl-5 space-y-1">
+                {task.status === 'failed' && <div>Archived; cleanup needs attention</div>}
+                {task.remainingPath && task.status === 'failed' && <div className="break-all select-text">{task.remainingPath}</div>}
+                {(task.attempts ?? 0) > 0 && <div>Failed attempts: {task.attempts}</div>}
+                {task.nextAttempt && task.status === 'queued' && <div>Retry scheduled for {new Date(task.nextAttempt).toLocaleTimeString()}</div>}
+                {task.status === 'failed' && (
+                  <button type="button" disabled={retrying === task.sessionId}
+                    className="text-text-primary underline rounded disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+                    onClick={() => void retryCleanup(task)}>
+                    {task.interruptedScript ? 'Retry cleanup (skip interrupted script)' : 'Retry cleanup'}
+                  </button>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

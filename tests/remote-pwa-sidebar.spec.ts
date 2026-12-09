@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dropRemoteConnection, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
-// The Remote Pane PWA sidebar mirrors the desktop one: Pinned, Sessions,
-// Repositories and Archived sections over the connected host's state.
+// The Remote Pane PWA sidebar has Pinned, Sessions, Repositories and Archived
+// sections over the connected host's state.
 
 const paneRow = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^${name}`) });
 

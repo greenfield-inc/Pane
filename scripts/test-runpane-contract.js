@@ -4759,7 +4759,7 @@ print(stdout.getvalue())
   const failedLines = [
     'Archived pane session-3, but its worktree folder was not removed: /repo/worktrees/held is still on disk.',
     leftBehind.cleanupError,
-    "Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.",
+    "Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.",
   ];
   // The worktree is gone and a later step failed: no folder is named.
   const afterRemoval = { ...leftBehind, paneId: 'session-4', cleanupError: 'EPERM: operation not permitted, unlink', remainingPath: undefined };

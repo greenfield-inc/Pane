@@ -3008,7 +3008,7 @@ def print_pane_archive_result(result: Dict[str, Any]) -> None:
         print(f"Archived pane {result.get('paneId')}{forced}, but {left}.", file=sys.stderr)
         if result.get("cleanupError"):
             print(result.get("cleanupError"), file=sys.stderr)
-        print("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.", file=sys.stderr)
+        print("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.", file=sys.stderr)
     else:
         print(f"Archived pane {result.get('paneId')}{forced}. Worktree cleanup: {result.get('worktreeCleanup')}{trash}.")
     print_archive_skip_reason(result.get("safetyCheck") or {})
