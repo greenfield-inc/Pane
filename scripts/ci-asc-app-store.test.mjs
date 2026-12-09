@@ -101,15 +101,19 @@ test('an existing draft of the version is set to release after approval; another
   assert.ok(result.done.includes('The version being prepared, 1.25, is now 1.3.'));
 });
 
-test("without notes the version keeps its What's New, and an update with none is refused before anything is submitted", async () => {
-  const kept = fakeApi(routes({ whatsNew: 'Earlier text' }));
+test("without notes the version keeps its What's New, and an update with none is refused before anything is written", async () => {
+  const kept = fakeApi(routes({ versions: [LIVE, version('v13', '1.3', 'PREPARE_FOR_SUBMISSION')], whatsNew: 'Earlier text' }));
   const result = await submit(kept, { notes: '' });
   assert.ok(result.done.includes("What's New stays as it is (no notes were given)."));
   assert.ok(!writes(kept.calls).includes('PATCH /appStoreVersionLocalizations/l1'));
 
-  const none = fakeApi(routes());
-  await assert.rejects(submit(none, { notes: ' ' }), (error) => error instanceof Refusal && /has no What's New \(en-US\), and no notes were given\. Run the lane again with notes/.test(error.message));
-  assert.ok(!writes(none.calls).some((call) => /reviewSubmission/.test(call)));
+  // Refused before any write: nothing is created, renamed or attached.
+  const none = fakeApi(routes({ versions: [LIVE, version('v13', '1.25', 'PREPARE_FOR_SUBMISSION')] }));
+  await assert.rejects(submit(none, { notes: ' ' }), (error) => error instanceof Refusal && error.message.startsWith("Version 1.3 has no What's New (en-US), and no notes were given. Run the lane again with notes"));
+  assert.deepEqual(writes(none.calls), []);
+  const fresh = fakeApi(routes());
+  await assert.rejects(submit(fresh, { notes: '' }), /Version 1\.3 would be new, with no What's New, and no notes were given\./);
+  assert.deepEqual(writes(fresh.calls), []);
 });
 
 test("the app's first version has no What's New", async () => {
@@ -136,7 +140,7 @@ test('a version that is out, or with Apple with another build, is refused with w
 test('a submission Apple already has is refused; a draft one is reused', async () => {
   const busy = fakeApi(routes({ open: [{ id: 'r0', attributes: { state: 'IN_REVIEW' } }] }));
   await assert.rejects(submit(busy), /already has a submission with Apple \(IN_REVIEW\)/);
-  assert.ok(!writes(busy.calls).some((call) => /reviewSubmission/.test(call)));
+  assert.deepEqual(writes(busy.calls), []);
 
   const draft = fakeApi(routes({ open: [{ id: 'r1', attributes: { state: 'READY_FOR_REVIEW' } }] }));
   await submit(draft);
@@ -207,6 +211,8 @@ test('a version Apple rejected is resubmitted: its item is marked resolved and t
     'PATCH /reviewSubmissionItems/i13', 'PATCH /reviewSubmissions/r9',
   ]);
   assert.deepEqual(api.calls.find((c) => c.path === '/reviewSubmissionItems/i13').body, { data: { type: 'reviewSubmissionItems', id: 'i13', attributes: { resolved: true } } });
+  const firstWrite = api.calls.findIndex((c) => c.method !== 'GET');
+  assert.ok(api.calls.findIndex((c) => c.path.startsWith('/reviewSubmissions/r9/items')) < firstWrite, 'the submission and its items are read before any write');
   assert.deepEqual(api.calls.find((c) => c.method === 'PATCH' && c.path === '/reviewSubmissions/r9').body.data.attributes, { submitted: true });
   assert.equal(result.state, 'WAITING_FOR_REVIEW');
   assert.deepEqual(result.done.slice(-2), [
@@ -215,11 +221,13 @@ test('a version Apple rejected is resubmitted: its item is marked resolved and t
   ]);
 });
 
-test('a sent-back submission with another rejected item is refused before it is submitted', async () => {
+test('a sent-back submission with another rejected item is refused before anything is written, also in a dry run', async () => {
   const event = { type: 'reviewSubmissionItems', id: 'i2', attributes: { state: 'REJECTED' }, relationships: { appEvent: { data: { type: 'appEvents', id: 'e1' } } } };
   const api = fakeApi(rejected([event]));
   await assert.rejects(submit(api), /also holds 1 other rejected item \(not version 1\.3\).* Resolve or remove it/);
-  assert.ok(!writes(api.calls).some((call) => /reviewSubmission/.test(call)));
+  assert.deepEqual(writes(api.calls), [], 'refused before the version, What\'s New or the build is touched');
+  const dry = fakeApi(rejected([event]));
+  await assert.rejects(submit(dry, { dryRun: true }), /also holds 1 other rejected item/);
 });
 
 test('a dry run says it would resubmit a rejected version', async () => {
@@ -245,4 +253,15 @@ test("a failed run's summary lists what it already changed before the reason it 
   ]);
   assert.match(lines.at(-1), /^- ❌ App Store Connect refused to submit version 1\.3 for App Review/);
   assert.deepEqual(summaryLines({ done: [], number: '30' }, false, 'Usage'), ['### App Store: build 30', '- ❌ Usage']);
+});
+
+test('the version removed from a sent-back submission, or in another state there, is refused before anything is written', async () => {
+  for (const state of ['REMOVED', 'ACCEPTED']) {
+    const api = fakeApi([
+      ['GET /reviewSubmissions/r9/items', () => ({ data: [{ type: 'reviewSubmissionItems', id: 'i13', attributes: { state }, relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: 'v13' } } } }] })],
+      ...rejected(),
+    ]);
+    await assert.rejects(submit(api), new RegExp(`Version 1\\.3 is ${state} in the app's open review submission \\(UNRESOLVED_ISSUES\\), so it can't be submitted from there\\. Cancel that submission`));
+    assert.deepEqual(writes(api.calls), []);
+  }
 });

@@ -35,6 +35,8 @@ const SUBMITTED = new Set(['WAITING_FOR_REVIEW', 'IN_REVIEW']);
 const OPEN_REVIEWS = 'READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES';
 // Open submissions this lane submits: a draft, or one Apple sent back after a rejection.
 const REUSABLE = new Set(['READY_FOR_REVIEW', 'UNRESOLVED_ISSUES']);
+// States of the version's item in such a submission that it can be submitted from.
+const SUBMITTABLE_ITEMS = new Set(['READY_FOR_REVIEW', 'REJECTED']);
 
 /** A refusal that fails the run: what happened, and `next`, what to do. */
 export class Refusal extends Error {
@@ -147,6 +149,44 @@ async function submitSteps({ done, request, bundleId, number, notes = '', upload
     }
     throw new Refusal(`Version ${versionString} is already ${version.attributes.appStoreState} with build ${has ?? 'unknown'}, not ${number}.`, `To replace it, remove that version from review in ${VERSIONS}, then ${again}`);
   }
+  // Every read, and every refusal it settles, comes before the first write,
+  // so a refusal leaves App Store Connect as it was.
+  const text = notes.trim().slice(0, WHATS_NEW_LIMIT);
+  const locs = version ? (await request('GET', `/appStoreVersions/${version.id}/appStoreVersionLocalizations?fields[appStoreVersionLocalizations]=locale,whatsNew&limit=200`))?.data ?? [] : [];
+  const empty = version ? locs.filter((loc) => !(loc.attributes?.whatsNew ?? '').trim()).map((loc) => loc.attributes?.locale) : ['a new version'];
+  const noWhatsNew = !first && !text && empty.length > 0;
+  if (noWhatsNew && !dryRun) {
+    const which = version ? `Version ${versionString} has no What's New (${empty.join(', ')})` : `Version ${versionString} would be new, with no What's New`;
+    throw new Refusal(`${which}, and no notes were given.`, `Run the lane again with notes: gh workflow run native-testflight.yml --ref main -f lane=app-store -f build=${number} -f notes='<what is new, for the App Store>'.`);
+  }
+
+  // One review submission per app can be open. A draft is reused. So is one
+  // Apple sent back (UNRESOLVED_ISSUES, after a rejection): its rejected
+  // version is marked resolved and the submission is submitted again, as
+  // "Resubmit to App Review" does in App Store Connect. One Apple has is
+  // refused.
+  const open = (await request('GET', `/reviewSubmissions?filter[app]=${appId}&filter[platform]=IOS&filter[state]=${OPEN_REVIEWS}&fields[reviewSubmissions]=state`))?.data ?? [];
+  const stateOf = (submission) => submission?.attributes?.state;
+  const busy = open.find((submission) => !REUSABLE.has(stateOf(submission)));
+  if (busy) {
+    throw new Refusal(`The app already has a submission with Apple (${stateOf(busy)}).`, `Wait for Apple's answer, or remove it from review in ${VERSIONS}; then ${again}`);
+  }
+  let submission = open.find((candidate) => stateOf(candidate) === 'UNRESOLVED_ISSUES') ?? open[0];
+  const sentBack = stateOf(submission) === 'UNRESOLVED_ISSUES';
+  const items = submission ? (await request('GET', `/reviewSubmissions/${submission.id}/items?fields[reviewSubmissionItems]=state,appStoreVersion&include=appStoreVersion&limit=50`))?.data ?? [] : [];
+  const ours = version ? items.find((item) => item.relationships?.appStoreVersion?.data?.id === version.id) : undefined;
+  const othersRejected = items.filter((item) => item !== ours && item.attributes?.state === 'REJECTED');
+  if (othersRejected.length > 0) {
+    throw new Refusal(`The submission Apple sent back also holds ${othersRejected.length} other rejected item${othersRejected.length === 1 ? '' : 's'} (not version ${versionString}), which this lane does not resolve.`, `Resolve or remove ${othersRejected.length === 1 ? 'it' : 'them'} in ${VERSIONS}, then ${again}`);
+  }
+  // In the submission, the version can be ready (a draft) or rejected (sent
+  // back). Removed, or in any other state, it can't simply be submitted again.
+  const oursState = ours?.attributes?.state;
+  if (ours && !SUBMITTABLE_ITEMS.has(oursState)) {
+    throw new Refusal(`Version ${versionString} is ${oursState} in the app's open review submission (${stateOf(submission)}), so it can't be submitted from there.`, `Cancel that submission in ${VERSIONS} › App Review, then ${again}`);
+  }
+
+  // The writes.
   if (choice.create) {
     const created = await attempt(`create version ${versionString}`, () => write('POST', '/appStoreVersions', {
       data: { type: 'appStoreVersions', attributes: { platform: 'IOS', versionString, releaseType: 'AFTER_APPROVAL' }, relationships: { app: { data: { type: 'apps', id: appId } } } },
@@ -163,49 +203,32 @@ async function submitSteps({ done, request, bundleId, number, notes = '', upload
   }
   done.push(say('It releases automatically as soon as Apple approves it.', 'Would set it to release automatically as soon as Apple approves it.'));
 
-  // What's New, on every language of the version. The app's first version has none.
-  if (version) {
-    const locs = (await request('GET', `/appStoreVersions/${version.id}/appStoreVersionLocalizations?fields[appStoreVersionLocalizations]=locale,whatsNew&limit=200`))?.data ?? [];
-    const text = notes.trim().slice(0, WHATS_NEW_LIMIT);
-    const empty = locs.filter((loc) => !(loc.attributes?.whatsNew ?? '').trim()).map((loc) => loc.attributes?.locale);
-    if (first) {
-      done.push(`This is the app's first App Store version, which has no What's New${text ? '; the notes were not used' : ''}.`);
-    } else if (text) {
-      for (const loc of locs) {
-        await attempt(`set What's New (${loc.attributes?.locale})`, () => write('PATCH', `/appStoreVersionLocalizations/${loc.id}`, {
-          data: { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { whatsNew: text } },
-        }));
-      }
-      done.push(say(`What's New is the notes given (${locs.map((loc) => loc.attributes?.locale).join(', ')}).`, `Would set What's New to the notes given (${locs.map((loc) => loc.attributes?.locale).join(', ')}).`));
-    } else if (empty.length > 0 && dryRun) {
-      done.push(`A real run would stop here: version ${versionString} has no What's New (${empty.join(', ')}), and no notes were given.`);
-    } else if (empty.length > 0) {
-      throw new Refusal(`Version ${versionString} has no What's New (${empty.join(', ')}), and no notes were given.`, `Run the lane again with notes: gh workflow run native-testflight.yml --ref main -f lane=app-store -f build=${number} -f notes='<what is new, for the App Store>'.`);
-    } else {
-      done.push("What's New stays as it is (no notes were given).");
-    }
-  } else if (!first && !notes.trim()) {
-    done.push("A real run would stop here: a new version has no What's New, and no notes were given.");
-  } else if (!first) {
+  // What's New, on every language of the version. The app's first version
+  // has none; a new one's languages are only known once it exists.
+  if (first) {
+    done.push(`This is the app's first App Store version, which has no What's New${text ? '; the notes were not used' : ''}.`);
+  } else if (noWhatsNew) {
+    done.push(version && !choice.create
+      ? `A real run would stop here: version ${versionString} has no What's New (${empty.join(', ')}), and no notes were given.`
+      : "A real run would stop here: a new version has no What's New, and no notes were given.");
+  } else if (!text) {
+    done.push("What's New stays as it is (no notes were given).");
+  } else if (dryRun && choice.create) {
     done.push("Would set What's New to the notes given.");
+  } else {
+    const targets = choice.create ? (await request('GET', `/appStoreVersions/${version.id}/appStoreVersionLocalizations?fields[appStoreVersionLocalizations]=locale,whatsNew&limit=200`))?.data ?? [] : locs;
+    for (const loc of targets) {
+      await attempt(`set What's New (${loc.attributes?.locale})`, () => write('PATCH', `/appStoreVersionLocalizations/${loc.id}`, {
+        data: { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { whatsNew: text } },
+      }));
+    }
+    const languages = targets.map((loc) => loc.attributes?.locale).join(', ');
+    done.push(say(`What's New is the notes given (${languages}).`, `Would set What's New to the notes given (${languages}).`));
   }
 
   await attempt(`attach build ${number} to version ${versionString}`, () => write('PATCH', `/appStoreVersions/${version?.id}/relationships/build`, { data: { type: 'builds', id: buildId } }));
   done.push(say(`Build ${number} is attached to version ${versionString}.`, `Would attach build ${number} to version ${versionString}.`));
 
-  // One review submission per app can be open. A draft is reused. So is one
-  // Apple sent back (UNRESOLVED_ISSUES, after a rejection): its rejected
-  // version is marked resolved and the submission is submitted again, as
-  // "Resubmit to App Review" does in App Store Connect. One Apple has is
-  // refused.
-  const open = (await request('GET', `/reviewSubmissions?filter[app]=${appId}&filter[platform]=IOS&filter[state]=${OPEN_REVIEWS}&fields[reviewSubmissions]=state`))?.data ?? [];
-  const stateOf = (submission) => submission?.attributes?.state;
-  const busy = open.find((submission) => !REUSABLE.has(stateOf(submission)));
-  if (busy) {
-    throw new Refusal(`The app already has a submission with Apple (${stateOf(busy)}).`, `Wait for Apple's answer, or remove it from review in ${VERSIONS}; then ${again}`);
-  }
-  let submission = open.find((candidate) => stateOf(candidate) === 'UNRESOLVED_ISSUES') ?? open[0];
-  const sentBack = stateOf(submission) === 'UNRESOLVED_ISSUES';
   if (dryRun) {
     const where = sentBack ? ', in the submission Apple sent back (UNRESOLVED_ISSUES), marking the rejected version resolved' : submission ? ', in the submission already drafted' : '';
     done.push(`Would submit version ${versionString} for App Review${where}. Apple checks the listing only then, so a dry run cannot say whether it is complete.`);
@@ -216,17 +239,11 @@ async function submitSteps({ done, request, bundleId, number, notes = '', upload
       data: { type: 'reviewSubmissions', attributes: { platform: 'IOS' }, relationships: { app: { data: { type: 'apps', id: appId } } } },
     })))?.data;
   }
-  const items = (await request('GET', `/reviewSubmissions/${submission.id}/items?fields[reviewSubmissionItems]=state,appStoreVersion&include=appStoreVersion&limit=50`))?.data ?? [];
-  const ours = items.find((item) => item.relationships?.appStoreVersion?.data?.id === version.id);
-  const othersRejected = items.filter((item) => item !== ours && item.attributes?.state === 'REJECTED');
-  if (othersRejected.length > 0) {
-    throw new Refusal(`The submission Apple sent back also holds ${othersRejected.length} other rejected item${othersRejected.length === 1 ? '' : 's'} (not version ${versionString}), which this lane does not resolve.`, `Resolve or remove ${othersRejected.length === 1 ? 'it' : 'them'} in ${VERSIONS}, then ${again}`);
-  }
   if (!ours) {
     await attempt(`add version ${versionString} to the review submission`, () => request('POST', '/reviewSubmissionItems', {
       data: { type: 'reviewSubmissionItems', relationships: { reviewSubmission: { data: { type: 'reviewSubmissions', id: submission.id } }, appStoreVersion: { data: { type: 'appStoreVersions', id: version.id } } } },
     }));
-  } else if (ours.attributes?.state === 'REJECTED') {
+  } else if (oursState === 'REJECTED') {
     await attempt(`mark the rejected version ${versionString} resolved`, () => request('PATCH', `/reviewSubmissionItems/${ours.id}`, {
       data: { type: 'reviewSubmissionItems', id: ours.id, attributes: { resolved: true } },
     }));
