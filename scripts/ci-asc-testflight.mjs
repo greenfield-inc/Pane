@@ -12,15 +12,20 @@
 // - LANE: internal stops at the internal groups; external (the default) goes
 //   on to the external groups and Beta App Review.
 // - <commit sha>: the commit a build just made was built from. Leave it out
-//   to promote a build made earlier: its commit is read from its What to Test.
-// - NOTES: What to Test. Empty: the pull requests merged since the previous
-//   TestFlight build, or, for a build made earlier, what it already says.
+//   to promote a build made earlier: its commit is read from its tag.
+// - NOTES: What to Test, as given. Empty: the changes to the phone app since
+//   the previous TestFlight build, or, for a build made earlier, what it
+//   already says.
 // - DRY_RUN=true: reads from App Store Connect, prints what the lane would
 //   do and changes nothing. `latest` names the newest build.
 // - TESTFLIGHT_INTERNAL_GROUPS, TESTFLIGHT_EXTERNAL_GROUPS (comma-separated
 //   group names) limit the groups; unset, every group of that kind is used.
 //
-// Run it in a full clone of the repository so it can list the changes.
+// What to Test is written for testers: the app's version and build, then one
+// line per pull request that changed the phone app (native/), and no commit
+// hash. Which commit a build was made from is kept out of their sight, in the
+// git tag testflight/<build number> the workflow pushes. Run it in a full
+// clone of the repository, with its tags, so it can list the changes.
 //
 // It never fails the run: whatever App Store Connect refuses becomes a
 // ::warning:: and a job-summary line saying what to do by hand. It never
@@ -34,7 +39,13 @@ import { appStoreConnectToken } from './ci-asc-build-number.mjs';
 
 const API = 'https://api.appstoreconnect.apple.com/v1';
 export const WHATS_NEW_LIMIT = 4000;
+// Builds made before the testflight/<n> tags named their commit in What to Test.
 const COMMIT_MARKER = /^Built from ([0-9a-f]{40})\.?$/m;
+// Titles of changes a tester has no use for.
+const NOT_FOR_TESTERS = /^(ci|tests?|refactor|chore|docs|build|release)\s*[(:]|^(bump|refactor|rename)\b|\bbuild number\b|\bCI\b/i;
+// Bookkeeping in a title's brackets: "(hold-menu P2, runtime 1.17, native change)".
+const BOOKKEEPING = / \((?=[^)]*(runtime \d|native change|JS only|over the air|review-\d|\b[A-Z]+-?\d+\b))[^)]*\)/g;
+const CHANGES_LOOK_BACK_DAYS = 14;
 const TESTFLIGHT = 'App Store Connect › Apps › Pane › TestFlight';
 // buildBetaDetail.externalBuildState values that mean the build was submitted.
 const SUBMITTED_STATES = new Set(['WAITING_FOR_BETA_REVIEW', 'IN_BETA_REVIEW', 'BETA_APPROVED', 'IN_BETA_TESTING']);
@@ -86,9 +97,11 @@ export function chooseInternalGroups(groups, wanted) {
 
 /**
  * The titles of the changes on main, newest first, from `git log
- * --first-parent` records ({ subject, body }). A squash merge's subject is
- * the PR title; a merge commit's title is the first line of its body.
- * Commits that are no pull request (a release bump) are left out.
+ * --first-parent` records ({ subject, body }), as a tester should read them.
+ * A squash merge's subject is the PR title; a merge commit's title is the
+ * first line of its body. Left out: commits that are no pull request (a
+ * release bump), and CI, test, refactor and build-number changes. A title's
+ * bookkeeping brackets (runtime, plan and review codes) are dropped.
  */
 export function changeTitles(commits) {
   return commits.map(({ subject, body }) => {
@@ -96,23 +109,22 @@ export function changeTitles(commits) {
     if (!merge) return subject.trim();
     const title = (body ?? '').split('\n').map((line) => line.trim()).find(Boolean);
     return title ? `${title} (#${merge[1]})` : '';
-  }).filter((title) => /\(#\d+\)$/.test(title));
+  }).filter((title) => /\(#\d+\)$/.test(title) && !NOT_FOR_TESTERS.test(title))
+    .map((title) => title.replace(BOOKKEEPING, ''));
 }
 
 /**
- * "What to Test" for the build: one line per change, then the commit it was
- * built from (the next run reads that line to know where to start), within
- * Apple's 4000-character limit. `titles` null means the previous build's
- * commit is unknown.
+ * "What to Test" for the build, for testers to read: which build it is, there
+ * to try, then one line per change, within Apple's 4000-character limit. `since` is the
+ * previous build's number; without it the list is headed "Recent changes".
  */
-export function whatsNewText({ titles, sha, limit = WHATS_NEW_LIMIT }) {
-  const footer = `Built from ${sha}.`;
-  let header;
-  if (titles === null) header = 'The previous TestFlight build has no commit on record, so its changes are not listed.';
-  else if (titles.length === 0) header = 'No pull requests merged since the previous TestFlight build.';
-  else header = 'Changes since the previous TestFlight build:';
-  const lines = (titles ?? []).map((title) => `• ${title}`);
-  const join = (kept, dropped) => [header, ...kept, ...(dropped ? [`…and ${dropped} more.`] : []), '', footer].join('\n');
+export function whatsNewText({ titles, label = '', since = null, limit = WHATS_NEW_LIMIT }) {
+  let heading;
+  if (titles.length === 0) heading = since ? `No changes to the phone app since build ${since}.` : 'No recent changes to the phone app.';
+  else heading = since ? `Changes since build ${since}:` : 'Recent changes:';
+  const lines = titles.map((title) => `• ${title}`);
+  const intro = label ? `${label}: a new build of the phone app to try.` : '';
+  const join = (kept, dropped) => [...(intro ? [intro, ''] : []), heading, ...kept, ...(dropped ? [`…and ${dropped} more.`] : [])].join('\n');
   let kept = lines.length;
   let text = join(lines, 0);
   while (text.length > limit && kept > 0) {
@@ -122,16 +134,12 @@ export function whatsNewText({ titles, sha, limit = WHATS_NEW_LIMIT }) {
   return text.length > limit ? text.slice(0, limit) : text;
 }
 
-/**
- * "What to Test" from the `notes` input: the notes, then the commit the build
- * was built from when it is known, within Apple's limit.
- */
-export function notesText({ notes, sha, limit = WHATS_NEW_LIMIT }) {
-  const footer = sha ? `\n\nBuilt from ${sha}.` : '';
-  return `${notes.trim().slice(0, limit - footer.length).trimEnd()}${footer}`;
+/** "What to Test" from the `notes` input: the notes as given, within Apple's limit. */
+export function notesText({ notes, limit = WHATS_NEW_LIMIT }) {
+  return notes.trim().slice(0, limit).trimEnd();
 }
 
-/** The commit a previous build's "What to Test" says it was built from. */
+/** The commit an older build's "What to Test" says it was built from. */
 export function builtFromCommit(whatsNew) {
   return COMMIT_MARKER.exec(whatsNew ?? '')?.[1] ?? null;
 }
@@ -242,28 +250,54 @@ export async function waitForBuild({ request, appId, number, timeoutMs, interval
   }
 }
 
-export function gitChanges(previous, sha) {
-  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  try {
-    git('merge-base', '--is-ancestor', previous, sha);
-  } catch {
-    return null;
-  }
-  const out = git('log', '--first-parent', '--format=%s%x1f%b%x1e', `${previous}..${sha}`);
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+// The phone app without its tests: a change only to tests is not listed.
+const APP_PATHS = ['--', 'native', ':(exclude,glob)native/**/__tests__/**', ':(exclude,glob)native/**/*.test.*'];
+
+function logTitles(...range) {
+  const out = git('log', '--first-parent', '--format=%s%x1f%b%x1e', ...range, ...APP_PATHS);
   return changeTitles(out.split('\x1e').map((record) => record.trim()).filter(Boolean).map((record) => {
     const [subject, body] = record.split('\x1f');
     return { subject: subject ?? '', body: body ?? '' };
   }));
 }
 
-async function previousCommit(request, appId, buildId) {
+/** The changes to the phone app between two commits, or null when `previous` is no ancestor of `sha`. */
+export function gitChanges(previous, sha) {
+  try {
+    git('merge-base', '--is-ancestor', previous, sha);
+  } catch {
+    return null;
+  }
+  return logTitles(`${previous}..${sha}`);
+}
+
+/** The changes to the phone app in the two weeks before `sha` (or the tip checked out). */
+export function recentGitChanges(sha) {
+  return logTitles(`--since=${CHANGES_LOOK_BACK_DAYS}.days.ago`, sha ?? 'HEAD');
+}
+
+/** The commit build `number` was made from: where its tag testflight/<number> points, or null. */
+export function taggedCommit(number) {
+  try {
+    return git('rev-parse', '--verify', '--quiet', `refs/tags/testflight/${number}^{commit}`).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The newest earlier build whose commit is known, as { number, commit }, or null. */
+async function previousBuild(request, appId, buildId, commitOf) {
   const builds = await request('GET', `/builds?filter[app]=${appId}&sort=-uploadedDate&fields[builds]=version&limit=10`);
   for (const build of builds?.data ?? []) {
     if (build.id === buildId) continue;
+    const number = build.attributes?.version;
+    const tagged = number ? commitOf(number) : null;
+    if (tagged) return { number, commit: tagged };
     const locs = await request('GET', `/builds/${build.id}/betaBuildLocalizations?fields[betaBuildLocalizations]=locale,whatsNew`);
     for (const loc of locs?.data ?? []) {
       const commit = builtFromCommit(loc.attributes?.whatsNew);
-      if (commit) return commit;
+      if (commit) return { number, commit };
     }
   }
   return null;
@@ -286,7 +320,7 @@ const names = (groups) => groups.map((group) => group.attributes?.name).join(', 
  * written and each line says what would happen. Returns { done, warnings,
  * number }, `number` being the build `latest` stood for.
  */
-export async function release({ request, bundleId, number, sha = null, lane = 'external', notes = '', dryRun = false, wantedGroups, wantedInternalGroups, changes, timeoutMs = 30 * 60_000, intervalMs = 60_000, sleep, now = Date.now, log = console.error }) {
+export async function release({ request, bundleId, number, sha = null, lane = 'external', notes = '', dryRun = false, wantedGroups, wantedInternalGroups, changes, recentChanges = () => [], commitOf = () => null, timeoutMs = 30 * 60_000, intervalMs = 60_000, sleep, now = Date.now, log = console.error }) {
   const done = [];
   const warnings = [];
   const external = lane === 'external';
@@ -365,22 +399,24 @@ export async function release({ request, bundleId, number, sha = null, lane = 'e
         const locs = await request('GET', `/builds/${buildId}/betaBuildLocalizations?fields[betaBuildLocalizations]=locale,whatsNew`);
         const english = (locs?.data ?? []).find((loc) => loc.attributes?.locale === 'en-US');
         const current = english?.attributes?.whatsNew ?? '';
-        const commit = sha ?? builtFromCommit(current);
         if (notes.trim()) {
-          await setWhatsNew(write, buildId, english, notesText({ notes, sha: commit }));
-          const from = commit ? '' : ' It names no commit: this build has none on record.';
-          return say(`What to Test is the notes given.${from}`, `Would set What to Test to the notes given.${from}`);
+          await setWhatsNew(write, buildId, english, notesText({ notes }));
+          return say('What to Test is the notes given.', 'Would set What to Test to the notes given.');
         }
         if (promoted && current.trim()) return 'What to Test stays as it is (no notes were given).';
-        if (!commit) {
-          warnings.push(`Build ${number} has no What to Test and no commit on record to list changes from, so it was left empty. Run again with notes, or type What to Test on the build in ${TESTFLIGHT}.`);
-          return null;
-        }
+        const commit = sha ?? commitOf(number) ?? builtFromCommit(current);
+        let version = null;
+        try { version = (await request('GET', `/builds/${buildId}/preReleaseVersion?fields[preReleaseVersions]=version`))?.data?.attributes?.version ?? null; } catch (error) { log(`Could not read the app version of build ${number} (${error.message}).`); }
+        const label = version ? `Pane ${version} (${number})` : `Pane build ${number}`;
         let previous = null;
-        try { previous = await previousCommit(request, appId, buildId); } catch (error) { log(`Could not read the previous build's What to Test (${error.message}).`); }
-        const titles = previous ? changes(previous, commit) : null;
-        await setWhatsNew(write, buildId, english, whatsNewText({ titles, sha: commit }));
-        const lists = titles === null ? 'no changes (the previous build has no commit on record)' : `${titles.length} change${titles.length === 1 ? '' : 's'}`;
+        if (commit) {
+          try { previous = await previousBuild(request, appId, buildId, commitOf); } catch (error) { log(`Could not find the previous build's commit (${error.message}).`); }
+        }
+        // Null when the previous build's commit is no ancestor of this one.
+        const since = previous ? changes(previous.commit, commit) : null;
+        const titles = since ?? recentChanges(commit);
+        await setWhatsNew(write, buildId, english, whatsNewText({ titles, label, since: since ? previous.number : null }));
+        const lists = `${titles.length} ${since ? `change${titles.length === 1 ? '' : 's'} since build ${previous.number}` : `recent change${titles.length === 1 ? '' : 's'}`}`;
         return say(`What to Test lists ${lists}.`, `Would set What to Test to list ${lists}.`);
       },
     },
@@ -494,7 +530,7 @@ async function main({ lane, dryRun }) {
     notes: process.env.NOTES ?? '',
     wantedGroups: process.env.TESTFLIGHT_EXTERNAL_GROUPS,
     wantedInternalGroups: process.env.TESTFLIGHT_INTERNAL_GROUPS,
-    changes: gitChanges,
+    changes: gitChanges, recentChanges: recentGitChanges, commitOf: taggedCommit,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
 }

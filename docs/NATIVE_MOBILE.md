@@ -128,7 +128,7 @@ iPhone releases of the Expo app in `native/` come from the `Native iOS TestFligh
 Three more inputs apply to every lane but `build-only`:
 
 - `build`: the number of a build already in TestFlight. The lane takes that build on without building, so what you tested is what goes out, and the run finishes in minutes. Empty: build the tip of `main`.
-- `notes`: What to Test, or on `app-store` the What's New shown on the App Store. Empty: the titles of the pull requests merged since the previous TestFlight build; for a build made earlier, what it already says; on `app-store`, what the version already says.
+- `notes`: What to Test, or on `app-store` the What's New shown on the App Store, used as written. Empty: the changes to the phone app since the previous TestFlight build; for a build made earlier, what it already says; on `app-store`, what the version already says.
 - `dry_run`: reads from App Store Connect and lists in the run's summary what the lane would do, to `build` or to the newest build. It builds nothing and changes nothing.
 
 ```bash
@@ -148,7 +148,9 @@ The workflow also refuses a manual run of any of those lanes that anyone else st
 
 **What a lane does to the build.** `scripts/ci-asc-testflight.mjs` waits up to 30 minutes for App Store Connect to finish processing the build, then:
 
-1. Sets its What to Test (en-US). From `notes` when given, otherwise the titles of the pull requests merged on `main` since the previous TestFlight build. Either way it ends with "Built from <commit>.", which is how the next run knows where its list starts; a build uploaded by hand has no such line and is skipped, and when none of the last 10 builds has one, What to Test says the changes are not listed. A build made earlier keeps what it says unless `notes` is given, and keeps its own commit line.
+1. Sets its What to Test (en-US), which testers read. From `notes` when given, exactly as written. Otherwise a line naming the app's version and build as a new build to try, then "Changes since build N:" and one line per pull request merged on `main` since the previous TestFlight build that changed the phone app (`native/`, tests aside), by its title and number. CI, test, refactor and build-number changes are left out, and so is the bookkeeping in a title's brackets (runtime, plan and review codes), so write a pull request's title for the person who will use the change. A build made earlier keeps what it says unless `notes` is given.
+
+   Which commit a build was made from is not in the notes. After an upload the `Tag the build's commit` job pushes the tag `testflight/<build number>` on that commit, and the next run starts its list there. Builds from before the tags named their commit in a last line, "Built from <commit>.", which is still read. When none of the last 10 builds has a tag or that line (builds uploaded by hand have neither), the list is headed "Recent changes" and covers the last 14 days.
 2. Adds it to the internal beta groups. A group that gets every build automatically needs nothing and is named in the summary; the others get the build added. To limit the groups, set the repository variable `TESTFLIGHT_INTERNAL_GROUPS` to comma-separated names.
 3. On `external`: adds it to every external beta group (or those named in `TESTFLIGHT_EXTERNAL_GROUPS`) and submits it for Beta App Review. A build of a version Apple has already approved is usually available at once; the first build of a new version waits for Apple's review.
 
