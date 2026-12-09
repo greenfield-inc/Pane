@@ -20,7 +20,16 @@ describe('Reload profile in a Session\'s menu', () => {
     const item = reloadItem(session({ agentFarmSnapshot: '.agent-farm/snapshots/d1', agentProfileChanged: true }));
     expect(item).toContain('aria-disabled="false"');
     expect(item).not.toContain('no profile');
-    expect(item).toContain('changed');
+    expect(item).toContain('data-testid="session-reload-profile-changed"');
+    expect(item).toContain('>changed</span>');
+    // A word, not a dot (T-204).
+    expect(item).not.toContain('rounded-full');
+  });
+
+  it('says the profile is gone in the error tone and stays unavailable', () => {
+    const item = reloadItem(session({ agentProfile: { ref: 'greenfield/implementer', hash: 'h' }, agentProfileGone: true }));
+    expect(item).toContain('aria-disabled="true"');
+    expect(item).toMatch(/text-status-error[^>]*>profile gone</);
   });
 
   it('stays unavailable for a Session with neither, and says why', () => {

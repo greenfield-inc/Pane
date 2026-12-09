@@ -40,6 +40,7 @@ export function SessionApprovalsButton({ sessionId }: { sessionId: string }) {
 export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sessionId: string; onOpenSession: () => void }) {
   const waiting = useSessionApprovals(sessionId);
   if (waiting.length === 0) return null;
+  const ready = readyCount(waiting);
   return (
     <button
       type="button"
@@ -49,8 +50,8 @@ export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sess
         if (first) openSessionApproval(sessionId, first.id);
         onOpenSession();
       }}
-      aria-label={`Open ${waiting.length} ${waiting.length === 1 ? 'approval' : 'approvals'}`}
-      title="Open its approvals"
+      aria-label={`Open ${waiting.length} ${waiting.length === 1 ? 'approval' : 'approvals'}${ready > 0 ? `, ${ready} ready again` : ''}`}
+      title={ready > 0 ? `Open its approvals: ${ready} ready again` : 'Open its approvals'}
       className="mr-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning hover:bg-status-warning-hover"
       data-testid="session-approvals-count-button"
     >
