@@ -12,9 +12,9 @@ export function composerValue(box: Locator): Promise<string> {
   return box.evaluate(element => (element as ComposerElement).value);
 }
 
-/** Waits for the draft to read `text` (toHaveValue for the editor). */
+/** Waits for the draft to read `text` (toHaveValue for the editor), with the config's expect timeout. */
 export async function expectComposerValue(box: Locator, text: string, options?: { timeout?: number }): Promise<void> {
-  await expect.poll(() => composerValue(box), options).toBe(text);
+  await expect(box).toHaveJSProperty('value', text, options);
 }
 
 export function composerSelection(box: Locator): Promise<[number, number]> {

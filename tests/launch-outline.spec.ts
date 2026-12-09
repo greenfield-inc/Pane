@@ -134,7 +134,8 @@ test('text and caret typed before the app loads move into the chat, which takes 
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   release();
-  await expectComposerValue(chatBox(page), 'hello');
+  // The whole app loads first, as for the layouts above.
+  await expectComposerValue(chatBox(page), 'hello', { timeout: 15_000 });
   await expect(chatBox(page)).toBeFocused();
   expect(await composerSelection(chatBox(page))).toEqual([3, 3]);
   await expect(page.locator('#pane-launch-outline')).toHaveCount(0);
@@ -184,7 +185,7 @@ test('an Enter on an empty box, or followed by more typing, sends nothing', asyn
   await page.keyboard.press('Enter');
   await page.keyboard.type('lo');
   release();
-  await expectComposerValue(chatBox(page), 'hello');
+  await expectComposerValue(chatBox(page), 'hello', { timeout: 15_000 });
   await page.waitForTimeout(1500);
   // SAFETY: installElectronApiMock defines this test-only bridge.
   expect(await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getChatSends: () => unknown[] } }).__paneTestElectronMock.getChatSends())).toEqual([]);
