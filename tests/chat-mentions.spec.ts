@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectComposerValue } from './chatComposerBox';
 import path from 'node:path';
 
 // #1705: @ files, $ skills and / in one menu above the message box.
@@ -14,7 +15,7 @@ async function open(page: Page, query = '') {
 }
 const sent = (page: Page) => page.evaluate(() => window.qaSent.map(({ text }) => text));
 const options = (page: Page) => page.getByRole('option');
-const caret = (page: Page) => page.evaluate(() => document.querySelector('textarea')!.selectionStart);
+const caret = (page: Page) => page.evaluate(() => document.querySelector<HTMLElement & { selectionStart: number }>('[data-chat-composer]')!.selectionStart);
 
 test('@ picks a file: the box shows the highlighted path and sends it', async ({ page }) => {
   const input = await open(page);
@@ -24,8 +25,8 @@ test('@ picks a file: the box shows the highlighted path and sends it', async ({
   await expect(options(page).first().locator('b')).toHaveText('Comp');
   await expect(input).toHaveAttribute('aria-activedescendant', await options(page).first().getAttribute('id') ?? '');
   await input.press('Enter');
-  await expect(input).toHaveValue('Why does @frontend/src/components/chatTab/ChatComposerControls.tsx ');
-  await expect(page.locator('.chat-input-highlight mark')).toHaveText('@frontend/src/components/chatTab/ChatComposerControls.tsx');
+  await expectComposerValue(input, 'Why does @frontend/src/components/chatTab/ChatComposerControls.tsx ');
+  await expect(page.locator('.chat-composer-editor mark')).toHaveText('@frontend/src/components/chatTab/ChatComposerControls.tsx');
   await input.pressSequentially('wrap?');
   await input.press('Enter');
   await expect.poll(() => sent(page)).toEqual(['Why does @frontend/src/components/chatTab/ChatComposerControls.tsx wrap?']);
@@ -57,11 +58,23 @@ test('keys: arrows wrap, Tab picks, hover chooses, a click picks, Escape closes 
   await input.pressSequentially('@comp');
   await expect(options(page)).toHaveCount(7);
   await options(page).nth(4).click();
-  await expect(input).toHaveValue('@native/src/features/composer/ ');
+  await expectComposerValue(input, '@native/src/features/composer/ ');
   await input.fill('');
   await input.pressSequentially('then $u');
   await input.press('Tab');
-  await expect(input).toHaveValue('then $ui-options ');
+  await expectComposerValue(input, 'then $ui-options ');
+});
+
+test('Enter in the same moment as the text that opens a menu picks from it, not sends (#1986 review)', async ({ page }) => {
+  const input = await open(page);
+  await input.focus();
+  // The text and the key in one task: no render between them, as with fast typing.
+  await input.evaluate(element => {
+    document.execCommand('insertText', false, '$si');
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  });
+  await expectComposerValue(input, '$simplify ');
+  expect(await sent(page)).toEqual([]);
 });
 
 test('a pick in the middle keeps one space and puts the caret after it', async ({ page }) => {
@@ -70,10 +83,10 @@ test('a pick in the middle keeps one space and puts the caret after it', async (
   for (let step = 0; step < 4; step += 1) await input.press('ArrowLeft');
   await input.pressSequentially('$si');
   await input.press('Enter');
-  await expect(input).toHaveValue('fix $simplify now');
+  await expectComposerValue(input, 'fix $simplify now');
   expect(await caret(page)).toBe(14);
   await input.pressSequentially('x');
-  await expect(input).toHaveValue('fix $simplify xnow');
+  await expectComposerValue(input, 'fix $simplify xnow');
 });
 
 test('a mid-message /: Enter sends, Tab picks the top skill, an arrow then Enter picks', async ({ page }) => {
@@ -88,11 +101,11 @@ test('a mid-message /: Enter sends, Tab picks the top skill, an arrow then Enter
   await input.press('ArrowDown');
   await expect(page.getByText('Tab or ↓ picks · Enter sends')).toBeHidden();
   await input.press('Enter');
-  await expect(input).toHaveValue('Fix it, then $simplify ');
+  await expectComposerValue(input, 'Fix it, then $simplify ');
   await input.fill('');
   await input.pressSequentially('go /si');
   await input.press('Tab');
-  await expect(input).toHaveValue('go $simplify ');
+  await expectComposerValue(input, 'go $simplify ');
 });
 
 test('paths, money, emails, code and pastes open nothing and send as typed', async ({ page }) => {
@@ -104,16 +117,14 @@ test('paths, money, emails, code and pastes open nothing and send as typed', asy
     await input.press('Enter');
   }
   await expect.poll(() => sent(page)).toEqual(typed);
-  await page.evaluate(() => {
-    const box = document.querySelector('textarea')!;
+  // A real paste event: the editor inserts its text as pasted.
+  await input.evaluate(box => {
     box.focus();
-    document.execCommand('insertText', false, '');
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '@comp');
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
   });
-  await input.evaluate((box: HTMLTextAreaElement) => {
-    box.setRangeText('@comp', 0, 0, 'end');
-    box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: '@comp' }));
-  });
-  await expect(input).toHaveValue('@comp');
+  await expectComposerValue(input, '@comp');
   await expect(options(page)).toHaveCount(0);
 });
 
@@ -126,7 +137,7 @@ test('a first-word / lists commands and skills; a full command sends, a skill be
   await expect.poll(() => sent(page)).toEqual(['/compact']);
   await input.pressSequentially('/simp');
   await input.press('Enter');
-  await expect(input).toHaveValue('$simplify ');
+  await expectComposerValue(input, '$simplify ');
 });
 
 test('searching, no match and a failed search say so; with no rows Enter sends', async ({ page }) => {
@@ -150,11 +161,12 @@ test('an agent that marks no skills, and an older host', async ({ page }, testIn
   await page.goto('/chat-tab-composer.html?mentions=files&skills=1&width=640');
   input = page.getByRole('textbox', { name: 'Message Claude' });
   // The composer is under 480px wide in the phone project, so the box says it the phone's shorter way.
-  await expect(input).toHaveAttribute('placeholder', testInfo.project.name === 'phone' ? 'Ask anything, @ files, / commands' : 'Ask anything, @ for files, / for commands');
+  await expect(input).toHaveAttribute('aria-placeholder', testInfo.project.name === 'phone' ? 'Ask anything, @ files, / commands' : 'Ask anything, @ for files, / for commands');
   await input.pressSequentially('$s');
   await expect(options(page)).toHaveCount(0);
   await page.goto('/chat-tab-composer.html?skills=1&width=640');
-  await expect(input).toHaveAttribute('placeholder', 'Message Autopilot…');
+  await expect(input).toHaveAttribute('aria-placeholder', 'Message Autopilot…');
+  await expect(page.locator('.chat-composer-editor .cm-placeholder')).toHaveText('Message Autopilot…');
   await input.pressSequentially('@comp');
   await expect(options(page)).toHaveCount(0);
   await input.fill('');
@@ -183,14 +195,11 @@ test('the highlight stays on its text while it wraps and scrolls', async ({ page
   await input.pressSequentially('wrap under 360px?');
   // Enough lines to pass the input's cap (about 40% of the chat) so it scrolls.
   for (let line = 0; line < 24; line += 1) await input.press('Shift+Enter');
-  const read = () => page.evaluate(() => {
-    const box = document.querySelector('textarea')!;
-    const layer = document.querySelector<HTMLElement>('.chat-input-highlight')!;
-    return { width: [box.clientWidth, layer.clientWidth], height: [box.scrollHeight, layer.scrollHeight], top: [box.scrollTop, layer.scrollTop] };
-  });
-  await expect.poll(async () => Object.values(await read()).every(([box, layer]) => box === layer)).toBe(true);
-  const sizes = await read();
-  expect(sizes.top[0]).toBeGreaterThan(0);
+  // The highlight is part of the editor's text (T-198), so it wraps and scrolls with it.
+  const mark = page.locator('.chat-composer-editor mark');
+  await expect(mark).toHaveText(/^@frontend\/src\/components\/chatTab\/\S+\.tsx$/);
+  const scroller = page.locator('.chat-composer-editor .cm-scroller');
+  await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
 });
 
 if (shots) for (const theme of ['light', 'dark']) for (const width of [900, 360]) {
@@ -230,12 +239,12 @@ test('@ picks a Session on another machine and sends its reference only on submi
   const session = page.getByRole('option', { name: /Omni Chat \+ MMS.*Studio/ });
   await expect(session).toBeVisible();
   await input.press('Tab');
-  await expect(input).toHaveValue('@Omni Chat + MMS ');
-  await expect(page.locator('.chat-input-highlight mark')).toHaveText('@Omni Chat + MMS');
+  await expectComposerValue(input, '@Omni Chat + MMS ');
+  await expect(page.locator('.chat-composer-editor mark')).toHaveText('@Omni Chat + MMS');
   expect(await sent(page)).toEqual([]);
   await page.evaluate(() => window.qaSwitchAway());
-  await expect(input).toHaveValue('@Omni Chat + MMS ');
-  await expect(page.locator('.chat-input-highlight mark')).toHaveText('@Omni Chat + MMS');
+  await expectComposerValue(input, '@Omni Chat + MMS ');
+  await expect(page.locator('.chat-composer-editor mark')).toHaveText('@Omni Chat + MMS');
   await input.press('End');
   if (shots && info.project.name.includes('desktop')) await page.screenshot({ path: path.join(shots, 'composer-chip.png') });
   await input.pressSequentially('please summarize');

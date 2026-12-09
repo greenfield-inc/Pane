@@ -38,6 +38,12 @@ function isLibraryGlobal(name: string): boolean {
   return name === 'self' || name.startsWith('__');
 }
 
+// style-mod (CodeMirror's style sheets) counts the class names it has made in
+// this symbol, so they stay unique for the life of the process; without symbols
+// it uses '__ͼ', which isLibraryGlobal already allows. Each file's fresh copy
+// moves the count on.
+const LIBRARY_COUNTERS: ReadonlySet<PropertyKey> = new Set([Symbol.for('ͼ')]);
+
 // Tests override these with Object.defineProperty to exercise another
 // platform; a value left behind changes what the next file runs or skips.
 const PROCESS_PROPERTIES = ['platform', 'arch'] as const;
@@ -91,7 +97,7 @@ export function guardFileState({ afterAll, vi }: VitestHandles): void {
         }
         continue;
       }
-      if ('value' in before && !Object.is(now.value, before.value)) {
+      if ('value' in before && !Object.is(now.value, before.value) && !LIBRARY_COUNTERS.has(key)) {
         leaks.push(`globalThis.${String(key)} was replaced (use vi.stubGlobal, or restore it yourself)`);
         Object.defineProperty(globalThis, key, before);
       }

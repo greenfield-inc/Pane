@@ -16,6 +16,7 @@ import { requestOpenSettings } from '../../utils/openSettings';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
 import { Kbd } from '../ui/Kbd';
 import { Toggle } from '../ui/Toggle';
+import { BulletLines } from '../chatTab/BulletLines';
 
 export interface PanelDictation {
   /** False where no dictation layer runs (the web client): draw nothing. */
@@ -179,9 +180,8 @@ export function ChatDictationPreview({ draft, dictation }: { draft: string; dict
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [words]);
   const shown = dictationPreview(draft, words);
-  const kept = shown.slice(0, shown.length - words.length);
   return <div ref={box} className="chat-input chat-dictation-preview" data-testid="chat-dictation-preview" aria-live="off">
-    {kept}<span className="chat-dictation-words">{words}</span>
+    <BulletLines text={shown} dimFrom={shown.length - words.length} dimClass="chat-dictation-words" />
   </div>;
 }
 

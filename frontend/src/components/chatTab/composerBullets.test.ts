@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyBulletEdit, bulletKey } from './composerBullets';
+import { applyBulletEdit, BULLET_DRAW_LIMIT, bulletKey, bulletMarkers } from './composerBullets';
 
 /** Presses a key with the caret (or selection) marked by | (or [ and ]) in the text; returns the result the same way. */
 function press(marked: string, key: 'Enter' | 'Tab', shift = false): string | undefined {
@@ -83,5 +83,32 @@ describe('bullet lists in the chat input', () => {
   it('Tab off a bullet is left alone, so focus moves as usual', () => {
     expect(press('hello|', 'Tab')).toBeUndefined();
     expect(press('[- a\nplain]', 'Tab')).toBeUndefined();
+  });
+});
+
+describe('bulletMarkers (T-198)', () => {
+  it('finds each line\'s marker and its nesting level, two spaces a level', () => {
+    expect(bulletMarkers('Plan:\n- a\n  - b\n    * c\n- d')).toEqual([
+      { index: 6, level: 0 }, { index: 12, level: 1 }, { index: 20, level: 2 }, { index: 24, level: 0 },
+    ]);
+  });
+
+  it('needs the space after the marker, so "-" alone and "-x" stay text', () => {
+    expect(bulletMarkers('-')).toEqual([]);
+    expect(bulletMarkers('-x\nwell - not\n--- rule')).toEqual([]);
+    expect(bulletMarkers('- ')).toEqual([{ index: 0, level: 0 }]);
+  });
+
+  it('rounds an odd indent down to the level below', () => {
+    expect(bulletMarkers('   - a')).toEqual([{ index: 3, level: 1 }]);
+  });
+
+  it('draws none inside a fenced code block, where markdown shows the line as typed (#1986 review)', () => {
+    const text = '- before\n```js\n/**\n * @param x\n- removed\n```\n- after\n~~~\n- kept as code\n~~~';
+    expect(bulletMarkers(text).map(({ index }) => text.slice(index).split('\n')[0])).toEqual(['- before', '- after']);
+  });
+
+  it('draws none in a draft past the size limit, so a huge paste lays out once', () => {
+    expect(bulletMarkers(`- a\n${'x'.repeat(BULLET_DRAW_LIMIT)}`)).toEqual([]);
   });
 });

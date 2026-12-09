@@ -125,7 +125,7 @@ export function activateFocused(): boolean {
   if (!active || isTerminalInput(active)) return false;
   if (answerGuardActive()) return false;
   if (active instanceof HTMLInputElement && (active.type === 'text' || active.type === 'search')) return false;
-  if (active instanceof HTMLTextAreaElement) return false;
+  if (active instanceof HTMLTextAreaElement || (active instanceof HTMLElement && active.isContentEditable)) return false;
   active.click();
   return true;
 }

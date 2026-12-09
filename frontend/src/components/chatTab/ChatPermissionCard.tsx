@@ -24,7 +24,8 @@ export function ChatPermissionCard({ permission, agent, machine, disabled, compo
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || !composerEmpty) return;
       const target = event.target instanceof HTMLElement ? event.target : undefined;
-      if (target && target.closest('input:not(.chat-input), select, [contenteditable=true]')) return;
+      // The chat input (an editor) answers with a number while its draft is empty, as its text box did.
+      if (target && target.closest('input:not(.chat-input), select, [contenteditable=true]:not([data-chat-composer])')) return;
       const index = Number(event.key) - 1;
       const option = Number.isInteger(index) ? permission.options[index] : undefined;
       if (!option) return;

@@ -595,6 +595,14 @@ Package: @radix-ui/react-compose-refs
 Version: 1.0.0
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-compose-refs
+Version: 1.1.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-compose-refs
+Version: 1.1.2
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-context
 Version: 1.0.0
 Homepage: https://radix-ui.com/primitives
@@ -613,6 +621,22 @@ Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-direction
 Version: 1.1.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-dismissable-layer
+Version: 1.1.5
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-focus-guards
+Version: 1.1.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-focus-guards
+Version: 1.1.2
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-focus-scope
+Version: 1.1.2
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-id
@@ -655,6 +679,10 @@ Package: @radix-ui/react-primitive
 Version: 2.0.2
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-roving-focus
+Version: 1.0.2
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-slot
 Version: 1.0.1
 Homepage: https://radix-ui.com/primitives
@@ -671,12 +699,44 @@ Package: @radix-ui/react-use-callback-ref
 Version: 1.0.0
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-use-callback-ref
+Version: 1.1.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-callback-ref
+Version: 1.1.1
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-use-controllable-state
 Version: 1.0.0
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-use-controllable-state
+Version: 1.1.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-escape-keydown
+Version: 1.1.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-escape-keydown
+Version: 1.1.1
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-use-layout-effect
 Version: 1.0.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-layout-effect
+Version: 1.1.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-layout-effect
+Version: 1.1.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-previous
+Version: 1.1.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-use-rect
@@ -719,6 +779,10 @@ Package: @react-native/codegen
 Version: 0.86.3
 Homepage: https://github.com/react/react-native/tree/HEAD/packages/react-native-codegen#readme
 
+Package: @react-native/community-cli-plugin
+Version: 0.86.3
+Homepage: https://github.com/react/react-native/tree/HEAD/packages/community-cli-plugin#readme
+
 Package: @react-native/debugger-shell
 Version: 0.86.3
 Homepage: https://github.com/react/react-native/tree/HEAD/packages/debugger-shell#readme
@@ -754,6 +818,10 @@ Homepage: https://github.com/react/react-native/tree/HEAD/packages/normalize-col
 Package: @react-native/normalize-colors
 Version: 0.86.3
 Homepage: https://github.com/react/react-native/tree/HEAD/packages/normalize-color#readme
+
+Package: @react-native/virtualized-lists
+Version: 0.86.3
+Homepage: https://github.com/react/react-native/tree/HEAD/packages/virtualized-lists#readme
 
 Package: @rolldown/binding-darwin-arm64
 Version: 1.2.14
@@ -1421,6 +1489,16 @@ Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Repository: https://github.com/babel/babel.git
 
+Package: @babel/helper-create-class-features-plugin
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Repository: https://github.com/babel/babel.git
+
+Package: @babel/helper-create-regexp-features-plugin
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Repository: https://github.com/babel/babel.git
+
 Package: @babel/helper-globals
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
@@ -1450,6 +1528,11 @@ Package: @babel/helper-plugin-utils
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-helper-plugin-utils
+
+Package: @babel/helper-remap-async-to-generator
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-helper-remap-async-to-generator
 
 Package: @babel/helper-replace-supers
 Version: 7.29.7
@@ -1501,6 +1584,11 @@ Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-proposal-decorators
 
+Package: @babel/plugin-proposal-export-default-from
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-proposal-export-default-from
+
 Package: @babel/plugin-syntax-decorators
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
@@ -1509,6 +1597,11 @@ Homepage: https://babel.dev/docs/en/next/babel-plugin-syntax-decorators
 Package: @babel/plugin-syntax-dynamic-import
 Version: 7.8.3
 Repository: https://github.com/babel/babel/tree/master/packages/babel-plugin-syntax-dynamic-import
+
+Package: @babel/plugin-syntax-export-default-from
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-syntax-export-default-from
 
 Package: @babel/plugin-syntax-flow
 Version: 7.29.7
@@ -1520,40 +1613,178 @@ Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-syntax-jsx
 
+Package: @babel/plugin-syntax-nullish-coalescing-operator
+Version: 7.8.3
+Repository: https://github.com/babel/babel/tree/master/packages/babel-plugin-syntax-nullish-coalescing-operator
+
+Package: @babel/plugin-syntax-optional-chaining
+Version: 7.8.3
+Repository: https://github.com/babel/babel/tree/master/packages/babel-plugin-syntax-optional-chaining
+
 Package: @babel/plugin-syntax-typescript
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-syntax-typescript
+
+Package: @babel/plugin-transform-arrow-functions
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-arrow-functions
+
+Package: @babel/plugin-transform-async-generator-functions
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-async-generator-functions
+
+Package: @babel/plugin-transform-async-to-generator
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-async-to-generator
+
+Package: @babel/plugin-transform-block-scoping
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-block-scoping
+
+Package: @babel/plugin-transform-class-properties
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-class-properties
+
+Package: @babel/plugin-transform-class-static-block
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-class-static-block
 
 Package: @babel/plugin-transform-classes
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-classes
 
+Package: @babel/plugin-transform-destructuring
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-destructuring
+
+Package: @babel/plugin-transform-export-namespace-from
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-export-namespace-from
+
+Package: @babel/plugin-transform-flow-strip-types
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-flow-strip-types
+
 Package: @babel/plugin-transform-for-of
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-for-of
+
+Package: @babel/plugin-transform-logical-assignment-operators
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-logical-assignment-operators
+
+Package: @babel/plugin-transform-modules-commonjs
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-modules-commonjs
+
+Package: @babel/plugin-transform-named-capturing-groups-regex
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-named-capturing-groups-regex
+
+Package: @babel/plugin-transform-nullish-coalescing-operator
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-nullish-coalescing-operator
+
+Package: @babel/plugin-transform-object-rest-spread
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-object-rest-spread
+
+Package: @babel/plugin-transform-optional-catch-binding
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-optional-catch-binding
+
+Package: @babel/plugin-transform-optional-chaining
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-optional-chaining
 
 Package: @babel/plugin-transform-parameters
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-parameters
 
+Package: @babel/plugin-transform-private-methods
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-private-methods
+
+Package: @babel/plugin-transform-private-property-in-object
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-private-property-in-object
+
+Package: @babel/plugin-transform-react-display-name
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-react-display-name
+
 Package: @babel/plugin-transform-react-jsx
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-react-jsx
+
+Package: @babel/plugin-transform-react-jsx-development
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Repository: https://github.com/babel/babel.git
+
+Package: @babel/plugin-transform-react-jsx-self
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-react-jsx-self
+
+Package: @babel/plugin-transform-react-jsx-source
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-react-jsx-source
+
+Package: @babel/plugin-transform-react-pure-annotations
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Repository: https://github.com/babel/babel.git
 
 Package: @babel/plugin-transform-runtime
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-runtime
 
+Package: @babel/plugin-transform-shorthand-properties
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-shorthand-properties
+
+Package: @babel/plugin-transform-template-literals
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-template-literals
+
 Package: @babel/plugin-transform-typescript
 Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-typescript
+
+Package: @babel/plugin-transform-unicode-regex
+Version: 7.29.7
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-unicode-regex
 
 Package: @babel/preset-typescript
 Version: 7.29.7
@@ -1588,6 +1819,47 @@ Homepage: https://babel.dev/docs/en/next/babel-types
 MIT License
 
 Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: @babel/helper-define-polyfill-provider
+Version: 0.6.8
+Repository: https://github.com/babel/babel-polyfills.git
+
+Package: babel-plugin-polyfill-corejs2
+Version: 0.4.17
+Repository: https://github.com/babel/babel-polyfills.git
+
+Package: babel-plugin-polyfill-corejs3
+Version: 0.13.0
+Repository: https://github.com/babel/babel-polyfills.git
+
+Package: babel-plugin-polyfill-regenerator
+Version: 0.6.8
+Repository: https://github.com/babel/babel-polyfills.git
+
+MIT License
+
+Copyright (c) 2014-present Nicolò Ribaudo and other contributors
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -1670,6 +1942,37 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: @babel/plugin-transform-regenerator
+Version: 7.29.8
+Author: The Babel Team (https://babel.dev/team)
+Homepage: https://babel.dev/docs/en/next/babel-plugin-transform-regenerator
+
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+Copyright (c) 2014-present Facebook, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -1898,6 +2201,55 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: @codemirror/commands
+Version: 6.11.2
+Author: Marijn Haverbeke
+Repository: git+https://code.haverbeke.berlin/codemirror/commands.git
+
+Package: @codemirror/language
+Version: 6.13.1
+Author: Marijn Haverbeke
+Repository: git+https://code.haverbeke.berlin/codemirror/language.git
+
+Package: @codemirror/state
+Version: 6.7.6
+Author: Marijn Haverbeke
+Repository: git+https://code.haverbeke.berlin/codemirror/state.git
+
+Package: @codemirror/streamparser
+Version: 6.0.0
+Author: Marijn Haverbeke
+Repository: git+https://code.haverbeke.berlin/codemirror/streamparser.git
+
+Package: @codemirror/view
+Version: 6.44.2
+Author: Marijn Haverbeke
+Repository: git+https://code.haverbeke.berlin/codemirror/view.git
+
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -3444,6 +3796,45 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: @lezer/common
+Version: 1.5.7
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Repository: git+https://code.haverbeke.berlin/lezer/common.git
+
+Package: @lezer/highlight
+Version: 1.2.5
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Repository: git+https://code.haverbeke.berlin/lezer/highlight.git
+
+Package: @lezer/lr
+Version: 1.4.13
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Repository: git+https://code.haverbeke.berlin/lezer/lr.git
+
+MIT License
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: @lydell/node-pty
 Version: 1.2.0-beta.18
 Author: Simon Lydell
@@ -3595,6 +3986,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: @marijn/find-cluster-break
+Version: 1.0.4
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://code.haverbeke.berlin/marijn/find-cluster-break
+
+MIT License
+
+Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -4770,8 +5190,16 @@ Package: @radix-ui/primitive
 Version: 1.2.0
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-accessible-icon
+Version: 1.2.0
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-accordion
 Version: 1.3.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-alert-dialog
+Version: 1.2.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-arrow
@@ -4782,12 +5210,20 @@ Package: @radix-ui/react-arrow
 Version: 1.1.7
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-aspect-ratio
+Version: 1.2.0
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-avatar
 Version: 1.3.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-checkbox
 Version: 1.4.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-collapsible
+Version: 1.2.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-collection
@@ -4802,12 +5238,20 @@ Package: @radix-ui/react-collection
 Version: 1.2.0
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-compose-refs
+Version: 1.1.5
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-context
 Version: 1.2.2
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-context
 Version: 1.3.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-context-menu
+Version: 2.4.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-dialog
@@ -4819,11 +5263,35 @@ Version: 1.3.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-direction
-Version: 1.2.0
+Version: 1.1.4
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-direction
-Version: 1.1.4
+Version: 1.2.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-dismissable-layer
+Version: 1.1.10
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-dismissable-layer
+Version: 1.2.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-dropdown-menu
+Version: 2.2.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-focus-guards
+Version: 1.2.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-focus-scope
+Version: 1.1.7
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-focus-scope
+Version: 1.3.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-form
@@ -4848,6 +5316,18 @@ Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-menubar
 Version: 1.2.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-navigation-menu
+Version: 1.4.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-one-time-password-field
+Version: 0.2.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-password-toggle-field
+Version: 0.2.1
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-popover
@@ -4875,11 +5355,11 @@ Version: 1.1.10
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-presence
-Version: 1.1.4
+Version: 1.1.11
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-presence
-Version: 1.1.11
+Version: 1.1.4
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-primitive
@@ -4896,6 +5376,22 @@ Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-progress
 Version: 1.2.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-radio-group
+Version: 1.5.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-roving-focus
+Version: 1.1.19
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-roving-focus
+Version: 1.2.1
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-scroll-area
+Version: 1.4.0
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-select
@@ -4946,6 +5442,10 @@ Package: @radix-ui/react-toggle
 Version: 1.2.1
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-toggle-group
+Version: 1.2.1
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-toolbar
 Version: 1.2.1
 Homepage: https://radix-ui.com/primitives
@@ -4954,12 +5454,64 @@ Package: @radix-ui/react-tooltip
 Version: 1.4.1
 Homepage: https://radix-ui.com/primitives
 
+Package: @radix-ui/react-use-callback-ref
+Version: 1.1.4
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-callback-ref
+Version: 1.1.5
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-controllable-state
+Version: 1.2.2
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-controllable-state
+Version: 1.2.6
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-controllable-state
+Version: 1.3.0
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-effect-event
+Version: 0.0.2
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-effect-event
+Version: 0.0.5
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-escape-keydown
+Version: 1.1.6
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-is-hydrated
+Version: 0.1.3
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-layout-effect
+Version: 1.1.4
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-use-previous
+Version: 1.1.4
+Homepage: https://radix-ui.com/primitives
+
 Package: @radix-ui/react-use-rect
 Version: 1.1.4
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/react-use-size
 Version: 1.1.5
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-visually-hidden
+Version: 1.2.13
+Homepage: https://radix-ui.com/primitives
+
+Package: @radix-ui/react-visually-hidden
+Version: 1.2.3
 Homepage: https://radix-ui.com/primitives
 
 Package: @radix-ui/rect
@@ -4973,6 +5525,40 @@ Homepage: https://radix-ui.com/primitives
 MIT License
 
 Copyright (c) 2022 WorkOS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: @react-native-masked-view/masked-view
+Version: 0.3.2
+Author: Mike Nedosekin <crespo8800@gmail.com>
+Homepage: https://github.com/react-native-masked-view/masked-view#readme
+
+Package: react-native-webview
+Version: 13.16.1
+Author: Jamon Holmgren <jamon@infinite.red>
+Homepage: https://github.com/react-native-webview/react-native-webview#readme
+
+MIT License
+
+Copyright (c) 2015-present, Facebook, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -6855,43 +7441,6 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
-Package: babel-plugin-polyfill-corejs2
-Version: 0.4.17
-Repository: https://github.com/babel/babel-polyfills.git
-
-Package: babel-plugin-polyfill-corejs3
-Version: 0.13.0
-Repository: https://github.com/babel/babel-polyfills.git
-
-Package: babel-plugin-polyfill-regenerator
-Version: 0.6.8
-Repository: https://github.com/babel/babel-polyfills.git
-
-MIT License
-
-Copyright (c) 2014-present Nicolò Ribaudo and other contributors
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -9172,6 +9721,33 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: crelt
+Version: 1.0.7
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://code.haverbeke.berlin/marijn/crelt
+
+Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -17002,6 +17578,98 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: react-native-gesture-handler
+Version: 2.32.0
+Author: Krzysztof Magiera
+Homepage: https://docs.swmansion.com/react-native-gesture-handler/
+
+Package: react-native-reanimated
+Version: 4.5.1
+Author: Krzysztof Magiera
+Homepage: https://docs.swmansion.com/react-native-reanimated
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Software Mansion <swmansion.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: react-native-is-edge-to-edge
+Version: 1.3.1
+Author: Mathieu Acthernoene <zoontek@gmail.com>
+Homepage: https://github.com/zoontek/react-native-edge-to-edge
+
+MIT License
+
+Copyright (c) 2024 Mathieu Acthernoene
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: react-native-keyboard-controller
+Version: 1.21.9
+Author: Kiryl Ziusko <zyusko.kirik@gmail.com> (https://github.com/kirillzyusko)
+Homepage: https://kirillzyusko.github.io/react-native-keyboard-controller/
+
+MIT License
+
+Copyright (c) 2021 Kiryl Ziusko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: react-native-marked
 Version: 8.3.2
 Author: Gowtham G <webappsbygowtham@gmail.com> (https://github.com/gmsgowtham)
@@ -17030,14 +17698,43 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: react-native-reanimated
-Version: 4.5.1
-Author: Krzysztof Magiera
-Homepage: https://docs.swmansion.com/react-native-reanimated
+Package: react-native-reanimated-table
+Version: 0.0.2
+Author: Caspian <caspian.zhao@outlook.com> (https://github.com/dohooo)
+Homepage: https://github.com/dohooo/react-native-reanimated-table#readme
 
-The MIT License (MIT)
+MIT License
 
-Copyright (c) 2016 Software Mansion <swmansion.com>
+Copyright (c) 2023 Caspian
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: react-native-safe-area-context
+Version: 5.7.0
+Author: Janic Duplessis <janicduplessis@gmail.com>
+Homepage: https://github.com/AppAndFlow/react-native-safe-area-context#readme
+
+MIT License
+
+Copyright (c) 2019 Th3rd Wave
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -17095,35 +17792,6 @@ Homepage: https://github.com/react-native-community/react-native-svg
 The MIT License (MIT)
 
 Copyright (c) [2015-2016] [Horcrux]
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
---------------------------------------------------------------------------------
-
-Package: react-native-webview
-Version: 13.16.1
-Author: Jamon Holmgren <jamon@infinite.red>
-Homepage: https://github.com/react-native-webview/react-native-webview#readme
-
-MIT License
-
-Copyright (c) 2015-present, Facebook, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -20799,6 +21467,33 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: style-mod
+Version: 4.1.5
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://code.haverbeke.berlin/marijn/style-mod
+
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: style-to-js
 Version: 1.1.17
 Author: Mark <mark@remarkablemark.org>
@@ -21777,6 +22472,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: use-isomorphic-layout-effect
+Version: 1.2.1
+Homepage: https://github.com/Andarist/use-isomorphic-layout-effect#readme
+
+MIT License
+
+Copyright (c) Mateusz Burzyński
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: use-latest
 Version: 1.3.0
 Homepage: https://github.com/Andarist/use-latest#readme
@@ -22150,6 +22873,33 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: w3c-keyname
+Version: 2.2.8
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://github.com/marijnh/w3c-keyname#readme
+
+Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -24463,203 +25213,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ## Apache-2.0 LICENSE
 ================================================================================
 
-Package: @agentclientprotocol/codex-acp
-Version: 2.5.0
-Author: Agent Client Protocol
-Homepage: https://github.com/agentclientprotocol/codex-acp#readme
-
-Copyright 2025 JetBrains s.r.o.
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-                                Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
---------------------------------------------------------------------------------
+Package: @agentclientprotocol/claude-agent-acp
+Version: 0.100.0
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/claude-agent-acp#readme
 
 Package: @agentclientprotocol/sdk
 Version: 2.0.1
@@ -24869,6 +25426,204 @@ Apache License
 
 --------------------------------------------------------------------------------
 
+Package: @agentclientprotocol/codex-acp
+Version: 2.5.0
+Author: Agent Client Protocol
+Homepage: https://github.com/agentclientprotocol/codex-acp#readme
+
+Copyright 2025 JetBrains s.r.o.
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+                                Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+--------------------------------------------------------------------------------
+
 Package: @ampproject/remapping
 Version: 2.3.0
 Author: Justin Ridgewell <jridgewell@google.com>
@@ -24941,6 +25696,26 @@ Version: 2.5.1
 Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-core
 
+Package: @opentelemetry/exporter-logs-otlp-http
+Version: 0.208.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/experimental/packages/exporter-logs-otlp-http
+
+Package: @opentelemetry/instrumentation
+Version: 0.220.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/experimental/packages/opentelemetry-instrumentation
+
+Package: @opentelemetry/otlp-exporter-base
+Version: 0.208.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/experimental/packages/otlp-exporter-base
+
+Package: @opentelemetry/otlp-transformer
+Version: 0.208.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/experimental/packages/otlp-transformer
+
 Package: @opentelemetry/resources
 Version: 2.10.0
 Author: OpenTelemetry Authors
@@ -24970,6 +25745,11 @@ Package: @opentelemetry/sdk-trace
 Version: 2.10.0
 Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/sdk-trace
+
+Package: @opentelemetry/sdk-trace-base
+Version: 2.10.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-sdk-trace-base
 
 Package: @opentelemetry/sdk-trace-base
 Version: 2.2.0
@@ -33595,6 +34375,19 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 --------------------------------------------------------------------------------
 
 ================================================================================
+## SEE LICENSE IN README.md LICENSE
+================================================================================
+
+Package: @anthropic-ai/claude-agent-sdk
+Version: 0.3.316
+Author: Anthropic <support@anthropic.com>
+Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
+
+© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
+
+--------------------------------------------------------------------------------
+
+================================================================================
 ## UNLICENSED LICENSE
 ================================================================================
 
@@ -33696,7 +34489,7 @@ SOFTWARE.
 ================================================================================
 
 Package: Pane
-Version: 2.4.275
+Version: 2.4.278
 Author: Dcouple Inc
 License: AGPL-3.0
 

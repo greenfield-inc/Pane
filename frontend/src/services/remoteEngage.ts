@@ -238,7 +238,8 @@ function hostReset(): void {
   if (!last || useRemoteEngage.getState().engaging || Date.now() - last.at > REHOLD_AFTER_LAND_MS) return;
   // A switch to another machine since then: this reset is for that machine, not a repeat of this one's.
   if (latestMachineSwitchTicket() !== last.switchTicket) return;
-  const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${last.panelId}"]`);
+  // The chat input is an editor whose element carries the draft as `value` (ChatComposerEditor).
+  const box = document.querySelector<HTMLElement & { value: string }>(`[data-chat-composer="${last.panelId}"]`);
   if (!box || document.activeElement !== box) return;
   const target = { machineId: last.machineId, sessionId: last.sessionId };
   shownMeanwhile.clear();

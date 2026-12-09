@@ -584,7 +584,7 @@ async function recordColumns(page: Page, ms: number): Promise<void> {
       // The Session's own workspace, not the one kept dimmed behind the cursor while it is read.
       const content = Array.from(document.querySelectorAll('[data-session-content-id]')).find(element => !element.closest('[data-session-shown-before]'));
       const groups = content ? Array.from(content.querySelectorAll('[data-panel-group-id]')).map(group => box(group) ?? [0, 0]) : [];
-      frames.push({ t: +(now - start).toFixed(1), via, session: content?.getAttribute('data-session-content-id') ?? null, groups, composer: box(content?.querySelector('textarea[data-chat-composer]'), true) });
+      frames.push({ t: +(now - start).toFixed(1), via, session: content?.getAttribute('data-session-content-id') ?? null, groups, composer: box(content?.querySelector('[data-chat-composer]'), true) });
     };
     const observer = new MutationObserver(() => sample('commit'));
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'data-session-content-id', 'data-session-shown-before'] });

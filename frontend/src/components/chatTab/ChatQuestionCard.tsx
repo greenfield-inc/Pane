@@ -5,7 +5,7 @@ import { isQuestionSubmitKey } from './questionKeys';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /** Typing in a box keeps its keys: digits are text there, and Enter is the box's own. */
-const typing = (target: EventTarget) => target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number') || target instanceof HTMLTextAreaElement;
+const typing = (target: EventTarget) => target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number') || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable);
 
 /**
  * An agent's question (ACP form elicitation), such as Claude's AskUserQuestion,

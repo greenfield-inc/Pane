@@ -51,7 +51,7 @@ export async function armVisibleProbe(page: Page, { panelId, mark, focuses, time
     };
     const tick = () => {
       const now = performance.now();
-      const composer = document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
+      const composer = document.querySelector<HTMLElement>(`[data-chat-composer="${CSS.escape(panelId)}"]`);
       if (done.visible === undefined && laidOut(composer)) {
         if (Array.from(document.querySelectorAll('[aria-label="Conversation messages"]')).some(markerOnScreen)) done.visible = now;
       } else if (done.visible !== undefined && done.painted === undefined && now > done.visible) done.painted = now;
