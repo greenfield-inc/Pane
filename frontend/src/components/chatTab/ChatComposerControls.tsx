@@ -60,12 +60,19 @@ function Field({ control, disabled, configure }: { control: AgentChatConfigOptio
 }
 
 /** Model and effort on one button; its menu also holds the agent's other settings, each under its own name. */
-export function ChatModelMenu({ arranged, disabled, configure }: { arranged: ComposerControls; disabled: boolean; configure: Configure }) {
+export function ChatModelMenu({ arranged, disabled, configure, position = 'top-right', title, testId }: {
+  arranged: ComposerControls; disabled: boolean; configure: Configure;
+  /** Where the menu opens; the chat's composer opens it above. */
+  position?: 'top-right' | 'bottom-right';
+  /** The button's tooltip; the summary by default. */
+  title?: string;
+  testId?: string;
+}) {
   const primary = [arranged.model, arranged.effort].flatMap(control => control ? [control] : []);
   if (!primary.length && !arranged.more.length) return null;
   const summary = modelSummary(arranged);
-  return <Dropdown className="chat-anchor" position="top-right" width="lg" items={[]} formLabel="Model and options"
-    trigger={<button type="button" disabled={disabled} title={summary} className="chat-chip chat-model">
+  return <Dropdown className="chat-anchor" position={position} width="lg" items={[]} formLabel="Model and options"
+    trigger={<button type="button" disabled={disabled} title={title ?? summary} className="chat-chip chat-model" data-testid={testId}>
       <span className="sr-only">Model and options: </span><span className="chat-chip-label">{summary}</span>
       <ChevronDown className="chat-chip-chevron" aria-hidden />
     </button>}

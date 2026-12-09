@@ -198,6 +198,11 @@ export interface OrchestrationSessionRecord {
    * so a tab created or repaired before launch still sends it. Dropped once sent.
    */
   openingPrompt?: string;
+  /**
+   * The model and effort New Session picked for the Session's agent (T-203), applied once when its
+   * chat first starts and only to that agent; a choice the agent no longer offers is left out.
+   */
+  initialChoices?: SessionInitialChoices;
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
   /**
@@ -400,6 +405,13 @@ export interface SessionRuntimes {
   chatTabs?: boolean;
 }
 
+/** The model and effort a Session's agent starts on (T-203), as New Session's picker offers them. */
+export interface SessionInitialChoices {
+  agent: PaneChatAgent;
+  model?: string;
+  effort?: string;
+}
+
 export interface OrchestrationSessionCreateInput {
   /** Omit for the native host. 'windows' is accepted as a legacy alias for native. */
   runtime?: 'windows' | 'wsl';
@@ -407,6 +419,8 @@ export interface OrchestrationSessionCreateInput {
   name: string;
   /** The person left the name blank; the Session agent names the Session once it understands the work. */
   nameFromFirstMessage?: boolean;
+  /** The model and effort to start the agent on (New Session's picker); ignored for a profile, which sets its own. */
+  initialChoices?: SessionInitialChoices;
   isPinned?: boolean;
   /** The to-do (T-n) this Session is created for; see `OrchestrationSessionRecord.todoNumber`. */
   todoNumber?: number;

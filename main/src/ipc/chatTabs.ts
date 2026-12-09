@@ -180,6 +180,8 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   });
   registry.register('chat-tab:keys', () => chatTabSecrets.status());
   registry.register('chat-tab:agents', () => getChatAgentCatalog().entries());
+  // New Session's model picker (T-203): the model and effort choices this agent's chats last offered; null before any has run.
+  registry.register('chat-tab:model-choices', (agent: string) => manager.modelChoices.get(decodeBoundary(agent, agentSchema)) ?? null);
   // The Agent Farm profiles a Session can start with on this machine (T-63); another machine reads it over machines:run.
   // Empty while Profiles is off (Settings › Advanced), when no Session starts with a profile.
   registry.register('chat-tab:profiles', async () => profilesOn()

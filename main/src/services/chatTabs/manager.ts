@@ -15,6 +15,7 @@ import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from '.
 import { ChatTranscript, type TurnMarker } from './transcript';
 import type { PauseOutcome } from '../terminalPanelManager';
 import { QueuedBodies } from './queuedBodies';
+import { AgentModelChoicesStore } from './agentModelChoices';
 import { SentMessages } from './sentMessages';
 import { agentContent, contentTexts, promptContent, type PromptBody } from './skillDispatch';
 import { RISKY_AGENT_MODES, agentConfig, agentLabel } from '../../../../shared/agents';
@@ -178,11 +179,14 @@ export class ChatTabManager {
   private lastUpdateAt = 0;
   private readonly bodies: QueuedBodies;
   private readonly sentMessages: SentMessages;
+  /** Each agent's model and effort choices, as its chats last offered them, for New Session (T-203). */
+  readonly modelChoices: AgentModelChoicesStore;
   private readonly name: (agent: string) => string;
 
   constructor(private readonly options: ChatTabManagerOptions) {
     this.name = options.agentName ?? agentLabel;
     this.sentMessages = new SentMessages(path.join(options.spoolDirectory, 'sent-messages'));
+    this.modelChoices = new AgentModelChoicesStore(path.join(options.spoolDirectory, 'model-choices.json'));
     this.bodies = new QueuedBodies(panelId => path.join(options.spoolDirectory, safeName(panelId), 'queue'));
   }
 
@@ -1173,8 +1177,13 @@ export class ChatTabManager {
     for (const role of ['mode', 'model', 'effort'] as const) {
       const wanted = initialChoices[role];
       if (wanted === undefined) continue;
-      const control = arranged[role];
+      // Effort is read after the model changed: an agent may offer other efforts for another model.
+      const control = role === 'effort' ? arrangeComposerControls(runtime.controls()).effort : arranged[role];
       const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase());
+      if ((!control || !choice) && initialChoices.ifOffered) {
+        console.warn(`[ChatTabs] ${panelId}: ${this.name(agent)} no longer offers ${role} "${wanted}", so it starts on its own ${role}.`);
+        continue;
+      }
       if (!control || !choice) {
         throw new PaneError('CHAT_SETTING_UNAVAILABLE', `${this.name(agent)} offers no ${role} "${wanted}", so the tab stopped before its first message was sent.`,
           control ? `Close the tab and create it again with one of: ${control.options.map(option => option.value).join(', ')}.` : `Close the tab and create it again without --${role}.`);
@@ -1435,7 +1444,10 @@ export class ChatTabManager {
 
   private snapshot(panelId: string, state: ChatPanelState, tab: Tab, limit: number): ChatTabView {
     const runtime = tab.runtime?.isAlive() && !tab.loading ? tab.runtime : undefined;
-    if (runtime) tab.shown = { controls: [...runtime.controls(), ...fullAccessControl(state)], commands: runtime.commands(), canAttachImages: runtime.supportsImages() };
+    if (runtime) {
+      tab.shown = { controls: [...runtime.controls(), ...fullAccessControl(state)], commands: runtime.commands(), canAttachImages: runtime.supportsImages() };
+      this.modelChoices.record(state.agent, runtime.controls());
+    }
     // A stopped tab offers nothing; a starting or paused one keeps showing what its agent last offered.
     const shown = state.status === 'stopped' ? undefined : tab.shown;
     const ready = tab.transcript && replayed(tab);

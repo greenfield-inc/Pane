@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { AgentFarmProfileList } from '../shared/types/agentFarmProfiles';
+import type { AgentModelChoices } from '../shared/types/chatTab';
 import type { ParsedYaml, ProfilePhotos, ProfilePlugin, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
 import type { ProfileSyncStatus } from '../shared/types/profileSync';
 import type { ArchiveProgressSnapshot } from '../shared/types/archiveProgress';
@@ -202,6 +203,8 @@ export type ElectronApiMockOptions = {
   setupImportError?: string;
   /** chat-tab:profiles, this computer's Agent Farm profiles (T-63). Absent: none, and no chatTab API without a chat panel. */
   agentFarmProfiles?: AgentFarmProfileList;
+  /** chat-tab:model-choices by agent (T-203), what this computer's chats last offered; served with agentFarmProfiles. */
+  agentModelChoices?: Record<string, AgentModelChoices>;
   /**
    * window.electronAPI.profiles, the Profiles tab (T-63 PR 5): the plugins, each file's content by
    * `plugin/path`, and photos. `saveError` makes every save fail with that PaneError text, as a
@@ -1437,7 +1440,12 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     })() : undefined;
     // New Session reads this computer's Agent Farm profiles through chatTab.profiles (T-63).
     const profilesList = mockOptions.agentFarmProfiles;
-    const chatTabWithProfiles = profilesList ? { ...chatTabApi, profiles: () => Promise.resolve(clone(profilesList)) } : chatTabApi;
+    const modelChoices = mockOptions.agentModelChoices ?? {};
+    const chatTabWithProfiles = profilesList ? {
+      ...chatTabApi,
+      profiles: () => Promise.resolve(clone(profilesList)),
+      modelChoices: (agent: string) => Promise.resolve(modelChoices[agent] ? clone(modelChoices[agent]) : null),
+    } : chatTabApi;
     // The Profiles tab (T-63 PR 5): an in-memory copy of the plugins it edits. Saves mark Pane's own plugins Edited.
     const profilesApi = mockOptions.profileEditor ? (() => {
       const state = clone(mockOptions.profileEditor);

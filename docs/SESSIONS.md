@@ -86,9 +86,15 @@ and a round send arrow at its bottom right; one quiet agent or profile chip
 above it, showing the current choice (plain Claude by default), whose list
 always starts with plain Claude and Codex, in view; Run on as a quiet chip
 below it, with the model and More options at the right; and the three most
-recent Sessions under it, each of which opens on a click. The model shows only
-for plain Claude or Codex: a profile decides its own model (its default
-variant). The page asks, in order:
+recent Sessions under it, each of which opens on a click. For plain Claude or
+Codex starting in a chat on this computer, the model opens the chat input's own
+model and effort menu, with the choices that agent's chats last offered here
+(Pane keeps them in `chat-tabs/model-choices.json`); the Session's chat starts
+on the pick, and New Session remembers it per agent. A choice the agent no
+longer offers is left out and the agent starts on its own. Before a chat with
+that agent has run here, on another machine, or in a terminal, the model shows
+as text. A profile decides its own model (its default variant), so it shows
+read-only, with a tooltip saying the profile sets it. The page asks, in order:
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then

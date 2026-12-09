@@ -53,7 +53,26 @@ export interface ChatTabProblem {
  * Composer settings named by their place in the composer (arrangeComposerControls), each a choice's
  * value or its name as the composer shows it. The agent's own setting ids are known only once it runs.
  */
-export interface ChatTabInitialChoices { mode?: string; model?: string; effort?: string }
+export interface ChatTabInitialChoices {
+  mode?: string;
+  model?: string;
+  effort?: string;
+  /**
+   * Leave out a choice the agent doesn't offer instead of stopping the start (New Session, T-203):
+   * those choices came from what the agent offered before, which may have changed since.
+   */
+  ifOffered?: true;
+}
+
+/**
+ * The model and effort settings an agent's chat offered last (`chat-tab:model-choices`), for New
+ * Session's picker (T-203). `efforts` holds the effort setting by model value: an agent may offer
+ * other efforts, or none, for another model.
+ */
+export interface AgentModelChoices {
+  model: AgentChatConfigOption;
+  efforts: Record<string, AgentChatConfigOption>;
+}
 
 /** What the composer's settings row shows: the current choices' values, and whether the agent acts without asking. */
 export interface ChatComposerSettings extends ChatTabInitialChoices { fullAccess: boolean }

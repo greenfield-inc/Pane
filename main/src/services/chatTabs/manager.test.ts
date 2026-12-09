@@ -443,6 +443,31 @@ describe('chat tab manager', () => {
     expect(store.state('p2')?.initialInputSentAt).toBeUndefined();
   });
 
+  it('leaves out a New Session choice the agent no longer offers, and still sends the opening message (T-203)', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'opus-9', effort: 'high', ifOffered: true } });
+    await manager.ensure('p1');
+    await expect.poll(() => manager.receipt('p1', 'initial:p1')?.state).toBe('completed');
+    expect(store.state('p1')?.initialChoices).toBeUndefined();
+    expect(manager.composerSettings('p1').model).toBe('default');
+    // One it offers is still set.
+    store.add('p2', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'fast', effort: 'high', ifOffered: true } });
+    await manager.ensure('p2');
+    expect(store.state('p2')).toMatchObject({ settings: { model: 'fast' } });
+  });
+
+  it('keeps each agent\'s model choices as its chats offer them, for New Session, across a restart (T-203)', async () => {
+    const { manager, store, directory } = harness();
+    expect(manager.modelChoices.get('claude')).toBeUndefined();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.view('p1');
+    const choices = manager.modelChoices.get('claude');
+    expect(choices?.model).toMatchObject({ id: 'model', options: expect.arrayContaining([expect.objectContaining({ value: 'fast' })]) });
+    const again = harness(undefined, {}, directory);
+    expect(again.manager.modelChoices.get('claude')).toEqual(choices);
+  });
+
   it('reports full access from the mode the agent is in, and from the saved launch while the tab is stopped (#1828)', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));

@@ -578,6 +578,11 @@ export class OrchestrationSessionManager extends EventEmitter {
         updatedAt: now,
       };
       if (agentProfile) record.agentProfile = agentProfile;
+      // New Session's model and effort (T-203); a profile the person picked sets its own (D-511, D-514).
+      const choices = input.initialChoices;
+      if (choices && !explicitProfile && !sourcePanel && choices.agent === sessionAgent && (choices.model || choices.effort)) {
+        record.initialChoices = { agent: choices.agent, ...(choices.model && { model: choices.model }), ...(choices.effort && { effort: choices.effort }) };
+      }
       // How it starts is kept (D-510): a Session started through Agent Farm keeps its private CODEX_HOME.
       const started = this.chatLaunch(record);
       record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
@@ -2217,6 +2222,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
       const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
       if (opening) state.initialInput = opening;
+      // Only the agent New Session picked them for; a choice it no longer offers is left out rather than stopping the start.
+      const choices = !switched && record.initialChoices?.agent === record.agent ? record.initialChoices : undefined;
+      if (choices) state.initialChoices = { ...(choices.model && { model: choices.model }), ...(choices.effort && { effort: choices.effort }), ifOffered: true };
       if (switched) state.dividers = [switched.divider];
       const panel = await panelManager.createPanel({
         id: panelId, sessionId: record.internalSessionId, type: 'chat',
