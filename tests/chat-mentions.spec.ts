@@ -65,6 +65,18 @@ test('keys: arrows wrap, Tab picks, hover chooses, a click picks, Escape closes 
   await expectComposerValue(input, 'then $ui-options ');
 });
 
+test('Enter in the same moment as the text that opens a menu picks from it, not sends (#1986 review)', async ({ page }) => {
+  const input = await open(page);
+  await input.focus();
+  // The text and the key in one task: no render between them, as with fast typing.
+  await input.evaluate(element => {
+    document.execCommand('insertText', false, '$si');
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  });
+  await expectComposerValue(input, '$simplify ');
+  expect(await sent(page)).toEqual([]);
+});
+
 test('a pick in the middle keeps one space and puts the caret after it', async ({ page }) => {
   const input = await open(page);
   await input.fill('fix  now');

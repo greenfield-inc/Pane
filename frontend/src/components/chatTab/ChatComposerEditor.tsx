@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction, Annotation, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap, placeholder as placeholderText, type DecorationSet } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, insertNewline, isolateHistory } from '@codemirror/commands';
@@ -97,6 +98,8 @@ const marks = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
+const lineBreak = (view: EditorView) => view.state.readOnly || insertNewline(view);
+
 function composerText(composer: EditorComposer): string {
   const state = composer.getState();
   return state.isEditing ? state.text : '';
@@ -106,7 +109,18 @@ function attributes(values: Record<string, string | undefined>): Record<string, 
   return Object.fromEntries(Object.entries(values).flatMap(([name, value]) => value === undefined ? [] : [[name, value]]));
 }
 
-function textBox(view: EditorView, isReadOnly: () => boolean): ComposerBox {
+/** What a text box offers a phone's keyboard by default; CodeMirror turns these off. */
+const TEXT_BOX_INPUT = { spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', writingsuggestions: 'true' };
+
+interface TextBoxHooks {
+  isReadOnly: () => boolean;
+  /** The text was replaced from outside: a change of the person's still waiting to be told is out of date. */
+  replaced: () => void;
+  /** Forgets the undo history: it is of a text that is no longer there. */
+  forgetHistory: () => void;
+}
+
+function textBox(view: EditorView, { isReadOnly, replaced, forgetHistory }: TextBoxHooks): ComposerBox {
   const clamp = (position: number) => Math.max(0, Math.min(position, view.state.doc.length));
   const element = view.contentDOM;
   Object.defineProperties(element, {
@@ -115,7 +129,10 @@ function textBox(view: EditorView, isReadOnly: () => boolean): ComposerBox {
       get: () => view.state.doc.toString(),
       set: (text: string) => {
         if (text === view.state.doc.toString()) return;
+        replaced();
         view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length }, annotations: [outside.of(true), Transaction.addToHistory.of(false)] });
+        // As a textarea's value does: undo would otherwise replay old deletions into the new text.
+        forgetHistory();
       },
     },
     selectionStart: { configurable: true, get: () => view.state.selection.main.from },
@@ -124,7 +141,7 @@ function textBox(view: EditorView, isReadOnly: () => boolean): ComposerBox {
     setSelectionRange: { configurable: true, value: (start: number, end: number) => view.dispatch({ selection: { anchor: clamp(start), head: clamp(end) }, scrollIntoView: true }) },
     applyEdit: {
       configurable: true,
-      value: (edit: BulletEdit) => view.dispatch({
+      value: (edit: BulletEdit) => !isReadOnly() && view.dispatch({
         changes: { from: edit.start, to: edit.end, insert: edit.insert },
         // In the text after the edit, which bulletKey computed it for.
         selection: { anchor: edit.selectionStart, head: edit.selectionEnd },
@@ -165,7 +182,15 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const box = useRef<ComposerBox | null>(null);
-  const compartments = useRef({ readOnly: new Compartment(), placeholder: new Compartment(), attributes: new Compartment() });
+  const compartments = useRef({ readOnly: new Compartment(), placeholder: new Compartment(), attributes: new Compartment(), history: new Compartment() });
+  // The person's change or caret move, told to the chat once the editor's update is over (React
+  // can't commit inside it), and before the next key, so a key sees the menu and draft it made.
+  const pending = useRef<(() => void) | null>(null);
+  const tell = useRef(() => {
+    const call = pending.current;
+    pending.current = null;
+    if (call) flushSync(call);
+  });
   // The latest props, for handlers the editor keeps from its creation.
   const latest = useRef({ readOnly, onChange, onSelect, onKeyDown, onPaste });
   useLayoutEffect(() => { latest.current = { readOnly, onChange, onSelect, onKeyDown, onPaste }; });
@@ -173,9 +198,9 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
   useLayoutEffect(() => {
     const parent = host.current;
     if (!parent) return undefined;
-    const { readOnly: readOnlyPart, placeholder: placeholderPart, attributes: attributesPart } = compartments.current;
+    const { readOnly: readOnlyPart, placeholder: placeholderPart, attributes: attributesPart, history: historyPart } = compartments.current;
     const extensions: Extension[] = [
-      history(),
+      historyPart.of(history()),
       textBoxTheme,
       // An error in an editor handler is logged, not lost in window.onerror.
       EditorView.exceptionSink.of(error => console.error('[ChatComposerEditor]', error)),
@@ -183,11 +208,13 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
       bullets, marks,
       readOnlyPart.of(EditorState.readOnly.of(latest.current.readOnly)),
       placeholderPart.of(placeholderText(placeholder)),
-      attributesPart.of(EditorView.contentAttributes.of(attributes({ spellcheck: 'true', ...shown }))),
+      attributesPart.of(EditorView.contentAttributes.of(attributes({ ...TEXT_BOX_INPUT, ...shown }))),
       EditorView.editorAttributes.of({ class: 'chat-input chat-composer-editor' }),
       Prec.highest(EditorView.domEventHandlers({
         keydown: event => {
           if (!box.current) return false;
+          // The editor has just read in any typing still in the page: the chat hears of it first.
+          tell.current();
           latest.current.onKeyDown(event, box.current);
           return event.defaultPrevented;
         },
@@ -199,7 +226,8 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
         drop: event => !!event.dataTransfer?.files.length,
       })),
       // Enter is the chat's (send, or the next bullet) before it gets here; what reaches the editor is a plain line break, as in a textarea.
-      Prec.high(keymap.of([{ key: 'Enter', run: insertNewline, shift: insertNewline }])),
+      // insertNewline does not check readOnly: a locked draft (dictation, a send waiting) takes no line break.
+      Prec.high(keymap.of([{ key: 'Enter', run: lineBreak, shift: lineBreak }])),
       keymap.of([...defaultKeymap.filter(binding => !binding.key || !NOT_A_TEXT_BOX.has(binding.key)), ...historyKeymap]),
       EditorView.updateListener.of(update => {
         const current = box.current;
@@ -207,15 +235,25 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
         const typed = update.transactions.some(transaction => transaction.docChanged && !transaction.annotation(outside));
         if (typed) {
           const pasted = update.transactions.some(transaction => transaction.isUserEvent('input.paste') || transaction.isUserEvent('input.drop'));
-          latest.current.onChange(current, pasted);
+          pending.current = () => latest.current.onChange(current, pasted);
         } else if (update.transactions.some(transaction => transaction.selection && !transaction.annotation(outside))) {
-          latest.current.onSelect(current);
+          pending.current ??= () => latest.current.onSelect(current);
+        } else {
+          return;
         }
+        queueMicrotask(tell.current);
       }),
     ];
     const editor = new EditorView({ parent, state: EditorState.create({ doc: composerText(composer), extensions }) });
     view.current = editor;
-    box.current = textBox(editor, () => latest.current.readOnly);
+    box.current = textBox(editor, {
+      isReadOnly: () => latest.current.readOnly,
+      replaced: () => { pending.current = null; },
+      forgetHistory: () => {
+        editor.dispatch({ effects: historyPart.reconfigure([]) });
+        editor.dispatch({ effects: historyPart.reconfigure(history()) });
+      },
+    });
     ref.current = box.current;
     // The composer is the text's source: a send clears it, a restored draft or a pick sets it.
     const unsubscribe = composer.subscribe(() => {
@@ -224,6 +262,7 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
     });
     return () => {
       unsubscribe();
+      pending.current = null;
       ref.current = null;
       box.current = null;
       view.current = null;
@@ -240,7 +279,7 @@ export function ChatComposerEditor({ ref, composer, readOnly, placeholder, attri
   }, [placeholder]);
   const shownKey = JSON.stringify(shown);
   useLayoutEffect(() => {
-    view.current?.dispatch({ effects: compartments.current.attributes.reconfigure(EditorView.contentAttributes.of(attributes({ spellcheck: 'true', ...shown }))) });
+    view.current?.dispatch({ effects: compartments.current.attributes.reconfigure(EditorView.contentAttributes.of(attributes({ ...TEXT_BOX_INPUT, ...shown }))) });
     // shownKey stands for shown, a new object each render.
   }, [shownKey]);
   const marksKey = references.map(({ start, end }) => `${start}-${end}`).join(',');

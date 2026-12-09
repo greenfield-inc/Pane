@@ -67,6 +67,27 @@ test('undo takes back a continued bullet', async ({ page }) => {
   await expectComposerValue(input(page), '- a');
 });
 
+test('undo after a send or a restored text brings back none of the old text (#1986 review)', async ({ page }) => {
+  await open(page, `status=1&width=${width()}`);
+  await input(page).click();
+  await page.keyboard.type('helo');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('lo');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent(page)).toEqual(['hello']);
+  await expectComposerValue(input(page), '');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  expect(await composerValue(input(page))).toBe('');
+});
+
+test('a phone keyboard capitalizes and corrects in the input, as in a text box (#1986 review)', async ({ page }) => {
+  await open(page, `status=1&width=${width()}`);
+  await expect(input(page)).toHaveAttribute('autocapitalize', 'sentences');
+  await expect(input(page)).toHaveAttribute('autocorrect', 'on');
+  await expect(input(page)).toHaveAttribute('spellcheck', 'true');
+});
+
 test('the input grows to about 40% of the chat before it scrolls', async ({ page }) => {
   await open(page, `status=1&width=${width()}`);
   await input(page).fill(Array.from({ length: 60 }, (_, line) => `line ${line + 1}`).join('\n'));
@@ -264,5 +285,10 @@ test('dictating over a list keeps its bullets, hanging, in the preview', async (
   const preview = page.getByTestId('chat-dictation-preview');
   await expect(preview.locator('.chat-bullet')).toHaveCount(2);
   await expect(preview).toContainText('run the tests again');
+  expect(await composerValue(input(page))).toBe('Steps:\n- build\n- ');
+  // The draft is locked while the words come: no line break, no bullet edit (#1986 review).
+  await input(page).focus();
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.press('Tab');
   expect(await composerValue(input(page))).toBe('Steps:\n- build\n- ');
 });
