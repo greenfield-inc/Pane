@@ -49,7 +49,7 @@ on:
     branches: [ main ]
     paths: [ 'native/**', 'pnpm-lock.yaml', 'scripts/ci-native-fingerprint.sh' ]
   pull_request:
-    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs', 'scripts/ci-asc-testflight.mjs', 'scripts/ci-asc-app-store.mjs', 'scripts/ci-ios-release-plan.mjs' ]
+    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs', 'scripts/ci-asc-key-check.mjs', 'scripts/ci-asc-testflight.mjs', 'scripts/ci-asc-app-store.mjs', 'scripts/ci-ios-release-plan.mjs' ]
   workflow_dispatch:
     inputs:
       lane:
@@ -317,15 +317,31 @@ jobs:
         cd ios
         pod install
 
-    # Cloud signing needs the key during the archive, so its build-phase
-    # scripts run while the key file exists; nothing before it does.
+    # xcodebuild takes the key only as a file. This step only writes it,
+    # under the runner's temp folder outside the checkout, so no step that
+    # runs xcodebuild has the key's text in its environment: xcodebuild turns
+    # its environment into build settings, which Run Script phases print.
+    # Cloud signing needs the file during the archive, so the archive's
+    # build-phase scripts run while it exists; expo prebuild and pod install
+    # ran before it did. `Remove the App Store Connect key` deletes it right
+    # after the upload. scripts/ci-asc-key-check.mjs holds these rules.
+    - name: Write the App Store Connect key
+      if: env.UPLOAD == 'true'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        mkdir -p "$RUNNER_TEMP/asc"
+        printf '%s' "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+
     - name: Archive
       working-directory: native/ios
       env:
         NODE_ENV: production
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: |
         set -euo pipefail
@@ -334,27 +350,24 @@ jobs:
         args=(-workspace "$workspace" -scheme "$scheme" -configuration Release
           -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Pane.xcarchive")
         if [ "$UPLOAD" = true ]; then
-          # xcodebuild takes the key only as a file. It is written here, under
-          # the runner's temp folder outside the checkout, and deleted when this
-          # step ends, so expo prebuild, pod install and the other steps run
-          # without it on disk.
-          key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
-          trap 'rm -f "$key"' EXIT
-          (umask 077 && mkdir -p "$RUNNER_TEMP/asc" && printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key")
-          args+=(-allowProvisioningUpdates -authenticationKeyPath "$key"
+          args+=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
             CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$APPLE_TEAM_ID")
         else
           args+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
         fi
-        # The full log runs to tens of thousands of lines; it is kept as an
-        # artifact when the build fails.
+        # The IDs are in the arguments now; build phases need neither.
+        unset ASC_KEY_ID ASC_ISSUER_ID
+        # The full log runs to tens of thousands of lines, so only its errors
+        # and its end are printed, here in the job log, where GitHub masks
+        # secrets. It is never uploaded as an artifact: artifacts are public
+        # in this repository and never masked.
         log="$RUNNER_TEMP/xcodebuild-archive.log"
         if ! xcodebuild archive "${args[@]}" > "$log" 2>&1; then
-          grep -E 'error:|\*\* ARCHIVE FAILED' "$log" | head -n 60 || true
-          echo '--- last 80 lines ---'
-          tail -n 80 "$log"
-          echo "::error::xcodebuild archive failed; the xcodebuild-log artifact has the full log."
+          grep -E 'error:|\*\* ARCHIVE FAILED' "$log" | head -n 100 || true
+          echo '--- last 200 lines ---'
+          tail -n 200 "$log"
+          echo "::error::xcodebuild archive failed; its errors and the end of its log are above."
           exit 1
         fi
         tail -n 5 "$log"
@@ -389,17 +402,13 @@ jobs:
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: |
         set -euo pipefail
-        # xcodebuild takes the key only as a file. It is written here, under
-        # the runner's temp folder outside the checkout, and deleted when this
-        # step ends, so expo prebuild, pod install and the other steps run
-        # without it on disk.
         key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
-        trap 'rm -f "$key"' EXIT
-        (umask 077 && mkdir -p "$RUNNER_TEMP/asc" && printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key")
+        id="$ASC_KEY_ID"
+        issuer="$ASC_ISSUER_ID"
+        unset ASC_KEY_ID ASC_ISSUER_ID
         options="$RUNNER_TEMP/ExportOptions.plist"
         cat > "$options" <<EOF
         <?xml version="1.0" encoding="UTF-8"?>
@@ -418,8 +427,14 @@ jobs:
         xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Pane.xcarchive" \
           -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export" \
           -allowProvisioningUpdates -authenticationKeyPath "$key" \
-          -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          -authenticationKeyID "$id" -authenticationKeyIssuerID "$issuer"
         echo "uploaded=true" >> "$GITHUB_OUTPUT"
+
+    # Right after the last step that needs the file, whatever happened; the
+    # steps after it read the key from their environment.
+    - name: Remove the App Store Connect key
+      if: always()
+      run: rm -rf "$RUNNER_TEMP/asc"
 
     - name: Summarize
       env:
@@ -466,21 +481,6 @@ jobs:
         BUNDLE_ID: ${{ steps.build-number.outputs.bundle }}
         NUMBER: ${{ steps.build-number.outputs.number }}
       run: node scripts/ci-asc-app-store.mjs "$BUNDLE_ID" "$NUMBER" new
-
-    # The steps that write the key delete it themselves; this also covers a
-    # step that was cancelled before its trap ran.
-    - name: Remove the App Store Connect key
-      if: always()
-      run: rm -rf "$RUNNER_TEMP/asc"
-
-    - name: Keep the build log
-      if: failure()
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        name: xcodebuild-log
-        path: ${{ runner.temp }}/xcodebuild-archive.log
-        if-no-files-found: ignore
-        retention-days: 14
 
   # Records which commit an uploaded build was made from, as the tag
   # testflight/<build number>: the next build's What to Test lists the changes
