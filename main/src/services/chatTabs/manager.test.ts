@@ -10,6 +10,7 @@ import { PaneError } from '../../../../shared/paneError';
 import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
+import { AgentModelChoicesStore } from './agentModelChoices';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
 import { ChatTabNotifyBridge } from './notifyBridge';
 import { ChatTabRuntime } from './runtime';
@@ -464,8 +465,8 @@ describe('chat tab manager', () => {
     manager.view('p1');
     const choices = manager.modelChoices.get('claude');
     expect(choices?.model).toMatchObject({ id: 'model', options: expect.arrayContaining([expect.objectContaining({ value: 'fast' })]) });
-    const again = harness(undefined, {}, directory);
-    expect(again.manager.modelChoices.get('claude')).toEqual(choices);
+    // What a restarted Pane reads: the same file, through a store of its own.
+    expect(new AgentModelChoicesStore(path.join(directory, 'spool', 'model-choices.json')).get('claude')).toEqual(choices);
   });
 
   it('reports full access from the mode the agent is in, and from the saved launch while the tab is stopped (#1828)', async () => {

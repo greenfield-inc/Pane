@@ -31,7 +31,8 @@ describe('AgentModelChoicesStore (T-203)', () => {
     expect(choices.get('codex')).toBeUndefined();
     // Saved for the next start, readable only by this user.
     expect(new AgentModelChoicesStore(file).get('claude')).toEqual(choices.get('claude'));
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // POSIX permissions; Windows has none to check.
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
   it('forgets a model\'s effort once it offers none, and ignores an agent with no model setting', () => {
