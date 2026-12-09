@@ -1,5 +1,5 @@
 import { AppWindow, Copy, ExternalLink, FolderOpen, RotateCw, X } from 'lucide-react';
-import type { NotifyLink } from '../../../../shared/types/notify';
+import { isTabLink, type NotifyLink } from '../../../../shared/types/notify';
 import type { DropdownItem } from '../ui/Dropdown';
 
 /** What a reference tab's menu can do here; each one Pane can't do on this screen is absent. */
@@ -31,12 +31,17 @@ export interface ApprovalTabMenuContext {
 /**
  * A reference tab's right-click menu (T-153), like Pane's other tab menus: copy what it points
  * at, Refresh a page, open it outside Pane or in a Pane tab, then Close past a divider. A link to
- * another approval only closes.
+ * another approval, or to a Pane tab, only closes.
  */
 export function approvalTabMenu(link: NotifyLink, context: ApprovalTabMenuContext, actions: ApprovalTabActions): DropdownItem[] {
   const items: DropdownItem[] = [];
   const { paneId } = context;
   const { openInPane, reveal, openExternal } = actions;
+  // A Pane tab has its own menu in its Pane; here it only closes.
+  if (isTabLink(link)) {
+    if (context.close) items.push({ id: 'close', label: 'Close tab', icon: X, onClick: context.close });
+    return items;
+  }
   if ('url' in link) {
     items.push({ id: 'copy', label: 'Copy URL', icon: Copy, onClick: () => actions.copy(link.url) });
     if (context.refresh) items.push({ id: 'refresh', label: 'Refresh', icon: RotateCw, onClick: context.refresh });

@@ -107,6 +107,7 @@ import {
   terminalGraphicsProtocols,
 } from '../../../shared/constants/terminalGraphics';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { parsePaneLink } from '../services/paneLinks';
 import { customCommandResumeSchema, effectiveCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
 import {
   decodeOrchestrationSessionPayload,
@@ -1444,6 +1445,8 @@ export function registerRunpaneHandlers(
   commandRegistry.register('runpane:panels:open', async (request: PaneCommandValue): Promise<RunpanePanelOpenResult> => {
     return withRunpaneAction(services, 'panels:open', {}, async () => {
       const normalized = parsePanelOpenRequest(request);
+      // A pane:// link to a tab names its own Pane: that tab comes forward, and nothing new opens.
+      if (normalized.url !== undefined && /^pane:/iu.test(normalized.url)) return openLinkedTab(sessionManager, normalized);
       const pane = resolvePane(sessionManager, normalized.paneId);
       if (pane.archived) {
         throw new Error(`Pane ${pane.id} is archived; panels cannot be opened in it`);
@@ -2205,12 +2208,12 @@ export function registerRunpaneHandlers(
       }
       // Its buttons take notify's own checks (count, distinct labels, choices or questions).
       checkNotifyOptions(normalized.choices, normalized.questions);
-      const report = normalizeAgentReport(normalized, new Date().toISOString());
+      const report = normalizeAgentReport({ ...normalized, actIn: reportActIn(normalized.actIn, panel.sessionId) }, new Date().toISOString());
       // T-51: which machine sent the number, for the Session's machine.
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
       if (installId) report.installId = installId;
       // A blocked report becomes an approval card: it takes the card check before it's recorded (P3).
-      const card = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact }) : undefined;
+      const card = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact, actIn: report.actIn ? { pane: panel.sessionId, ...report.actIn } : undefined }) : undefined;
       const warnings = card ? [...card.warnings] : [];
       const { summaryPage } = card ? summaryFiles(report.summaryPath, card.summaryPage) : {};
       if (card && (summaryPage || card.links?.some(link => 'path' in link && /\.html?$/iu.test(link.path)))) {
@@ -2309,7 +2312,15 @@ export function registerRunpaneHandlers(
       }
       const ids = normalized.ids?.map(id => id.trim()).filter(Boolean) ?? [];
       if (ids.length === 0) throw new Error('Name the inbox items to clear (ids), or pass all with a session.');
-      return { ok: true, ...sessionInbox.ack(ids, sessionId, normalized.decision) };
+      const outcome = sessionInbox.ack(ids, sessionId, normalized.decision);
+      // #1976: an answer that hasn't reached its worker's tab is named here, so the orchestrator passes it on.
+      const unreached = outcome.acknowledged.flatMap((id) => {
+        const item = services.approvalStore?.readItem(id);
+        return item?.state === 'answered' && item.source.panelId && !item.delivered
+          ? [{ ...inboxAnswer(item), undelivered: item.undelivered?.reason ?? 'Pane has not typed it into its tab yet' }]
+          : [];
+      });
+      return unreached.length ? { ok: true, ...outcome, undelivered: unreached } : { ok: true, ...outcome };
     }, result => ({ resultCount: result.acknowledged.length }));
   });
 
@@ -5746,12 +5757,13 @@ function parsePanelOpenRequest(value: PaneCommandValue): RunpanePanelOpenRequest
     throw new Error('Panel open request must be an object');
   }
 
-  const paneId = optionalString(value.paneId)?.trim();
-  if (!paneId) {
-    throw new Error('Panel open request must include paneId');
-  }
   const url = optionalString(value.url)?.trim();
   const filePath = optionalString(value.filePath)?.trim();
+  // A pane:// link to a tab names its own Pane, so it needs none beside it.
+  const paneId = optionalString(value.paneId)?.trim() || (url && /^pane:/iu.test(url) ? '' : undefined);
+  if (paneId === undefined) {
+    throw new Error('Panel open request must include paneId');
+  }
   if (Boolean(url) === Boolean(filePath)) {
     throw new Error('Panel open request must include exactly one of url or filePath');
   }
@@ -5784,6 +5796,43 @@ type PanelOpenTarget =
 
 const PANEL_OPEN_URL_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
 
+/**
+ * `runpane panels open --url pane://open?pane=<id>&panel=<id>`: brings that tab forward in its own
+ * Pane, as opening a page that is already open does. It never raises or focuses the window.
+ */
+async function openLinkedTab(sessionManager: AppServices['sessionManager'], request: RunpanePanelOpenRequest): Promise<RunpanePanelOpenResult> {
+  const otherLinks = 'Open a link to a Pane, a repository or a Session, or a pane://new link, with runpane links open --url <link>.';
+  let link: ReturnType<typeof parsePaneLink>;
+  try {
+    link = parsePaneLink(request.url ?? '');
+  } catch (error) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane can't open this pane:// link as a tab: ${reasonOf(error)}. Nothing was opened.`, 'Pass a link to a tab, pane://open?pane=<pane-id>&panel=<panel-id>, as runpane links create --pane <pane-id> --panel <panel-id> prints it.');
+  }
+  if (link.kind !== 'pane' || !link.panelId) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', 'runpane panels open takes a pane:// link only when it names a tab (pane://open?pane=<pane-id>&panel=<panel-id>). Nothing was opened.', otherLinks);
+  }
+  const pane = resolvePane(sessionManager, link.paneId);
+  if (pane.archived) throw new Error(`Pane ${pane.id} is archived; its tabs cannot be opened`);
+  const tab = panelManager.getPanel(link.panelId);
+  if (!tab || tab.sessionId !== pane.id) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane ${pane.id} has no tab ${link.panelId}: it may have been closed. Nothing was opened.`, `List its tabs with runpane panels list --pane ${pane.id} --json.`);
+  }
+  const placement = request.placement ?? 'split';
+  if (request.noFocus !== true) await panelManager.setActivePanel(pane.id, tab.id, placement);
+  const current = panelManager.getPanel(tab.id) ?? tab;
+  return {
+    ok: true,
+    paneId: pane.id,
+    panelId: current.id,
+    type: current.type,
+    title: current.title,
+    url: decodeOptionalBoundary(current.state.customState, boundary.object({ currentUrl: boundary.optional(boundary.string) }))?.currentUrl,
+    placement,
+    active: Boolean(current.state.isActive),
+    reused: true,
+  };
+}
+
 async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: Session): Promise<PanelOpenTarget> {
   let parsed: URL;
   try {
@@ -5792,7 +5841,7 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
     throw new Error(`Invalid URL: ${rawUrl}`);
   }
   if (!PANEL_OPEN_URL_PROTOCOLS.has(parsed.protocol)) {
-    throw new Error(`Unsupported URL scheme ${parsed.protocol} (use http, https, or file)`);
+    throw new Error(`Unsupported URL scheme ${parsed.protocol} (use http, https, or file, or a pane:// link to a tab)`);
   }
   if (parsed.protocol === 'file:' && process.platform === 'win32'
     && (services.sessionManager.getProjectContext(pane.id) || (pane.isHidden && isOrchestrationInternalSessionId(pane.id)))) {
@@ -5958,6 +6007,20 @@ function parsePanelLastMessageRequest(value: PaneCommandValue): RunpanePanelLast
   return { panelId, limit: parsePositiveInteger(value.limit, 'limit') };
 }
 
+/**
+ * `runpane report --act-in <panel-id>`: the tab the person must act in, which must be one of the
+ * reporting worker's own Pane, with its title as it reads now (the card's main action names it).
+ */
+function reportActIn(actIn: string | undefined, paneId: string): { panel: string; label: string } | undefined {
+  const panelId = actIn?.trim();
+  if (actIn === undefined) return undefined;
+  const tab = panelId ? panelManager.getPanel(panelId) : undefined;
+  if (!tab || tab.sessionId !== paneId) {
+    throw new PaneError('ERR_REPORT_ACT_IN', `--act-in ${panelId || '(empty)'} is not a tab of this Pane, so the card would open nothing. Nothing was recorded.`, `Pass the panel id of the tab the person must act in, from runpane panels list --pane ${paneId} --json.`);
+  }
+  return { panel: tab.id, label: tab.title?.trim() || 'the tab' };
+}
+
 const reportRequestSchema = boundary.object({
   paneId: boundary.optional(boundary.string),
   panelId: boundary.nonEmptyString,
@@ -5968,6 +6031,8 @@ const reportRequestSchema = boundary.object({
   summaryPath: boundary.optional(boundary.string),
   question: boundary.optional(boundary.string),
   ...agentReportOptionFields,
+  // As the CLI sends it: the panel id alone. The stored report keeps its title too.
+  actIn: boundary.optional(boundary.string),
   todo: boundary.optional(boundary.string),
 });
 

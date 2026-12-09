@@ -10,6 +10,7 @@ import type { AppConfig } from '../../types/config';
 import {
   countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
+  isTabLink,
   type NotifyCaller,
   type NotifyAgentAction,
   type NotifyCommand,
@@ -338,6 +339,7 @@ export class NotifyService {
         choices: entry.report?.choices,
         questions: entry.report?.questions,
         compact: entry.report?.compact,
+        actIn: entry.report?.actIn ? { pane: entry.paneId, ...entry.report.actIn } : undefined,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
@@ -793,6 +795,17 @@ export class NotifyService {
       throw new PaneError('ERR_APPROVALS_LINK_GONE', 'That link is no longer on the card, so nothing was opened.', 'Open the link from the card again.');
     }
     const openLink = this.deps.openLink;
+    // A tab opens in its own Pane, whichever Pane shows beside the card.
+    if (isTabLink(link)) {
+      try {
+        await openLink(link.pane, link);
+        return;
+      } catch (error) {
+        throw new PaneError('ERR_APPROVALS_LINK_OPEN',
+          `Pane couldn't open the tab ${link.label} (${error instanceof Error ? error.message : String(error)}). Nothing was opened.`,
+          'The tab may be closed, or on another machine: open its Pane from the card.');
+      }
+    }
     // A Session's workspace Pane holds no checkout, so a file outside the shown Pane's worktree
     // opens there as a page (file://), as orchestrators show pages; only then the asking Pane.
     const attempts: Array<[string, NotifyLink]> = [];
@@ -812,7 +825,7 @@ export class NotifyService {
     }
     throw new PaneError('ERR_APPROVALS_LINK_OPEN',
       `Pane couldn't open ${link.label} as a tab (${failure instanceof Error ? failure.message : 'the card names no Pane'}). Nothing was opened.`,
-      'url' in link ? 'Open the address in your browser.' : 'Check the file still exists inside the asking Pane\'s folder.');
+      !isTabLink(link) && 'url' in link ? 'Open the address in your browser.' : 'Check the file still exists inside the asking Pane\'s folder.');
   }
 
   /**

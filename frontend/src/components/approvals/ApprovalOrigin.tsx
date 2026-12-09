@@ -65,8 +65,11 @@ function OriginHeader({ icon, name, onOpen }: { icon: 'session' | 'pane'; name: 
   );
 }
 
-/** The tab that asked, live, inside its own Pane's context; its Pane's panels load here if no view has them yet. */
-function AskingTab({ paneId, panelId }: { paneId: string; panelId?: string }) {
+/**
+ * The tab that asked, live, inside its own Pane's context; its Pane's panels load here if no view
+ * has them yet. `exact`: only the named tab (a card's link to it), never the Pane's agent tab in its place.
+ */
+export function AskingTab({ paneId, panelId, exact = false }: { paneId: string; panelId?: string; exact?: boolean }) {
   const pane = useSessionStore((state) => state.sessions.find((candidate) => candidate.id === paneId));
   const stored = usePanelStore((state) => state.panels[paneId]);
   const [loaded, setLoaded] = useState<ToolPanel[] | null>(null);
@@ -79,8 +82,8 @@ function AskingTab({ paneId, panelId }: { paneId: string; panelId?: string }) {
     return () => { live = false; };
   }, [paneId, stored?.length]);
   const panels = stored?.length ? stored : loaded ?? [];
-  const panel = panels.find((candidate) => candidate.id === panelId) ?? panels.find((candidate) => candidate.type === 'terminal' || candidate.type === 'chat');
-  if (!pane || failed) return <p className="p-6 text-[13px] text-text-tertiary">The Pane that asked isn't open here.</p>;
+  const panel = panels.find((candidate) => candidate.id === panelId) ?? (exact ? undefined : panels.find((candidate) => candidate.type === 'terminal' || candidate.type === 'chat'));
+  if (!pane || failed) return <p className="p-6 text-[13px] text-text-tertiary" data-testid="approval-origin-missing">{exact ? "Its Pane isn't open on this computer: it was archived, or it is on another machine." : "The Pane that asked isn't open here."}</p>;
   if (!panel && (loaded || stored)) return <p className="p-6 text-[13px] text-text-tertiary">Its tab is no longer open.</p>;
   // An asking tab is an agent's terminal: its screen, from the last time it was shown here.
   if (!panel) return (

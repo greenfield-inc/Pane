@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { NotifyItem, NotifySnapshot } from '../../../../shared/types/notify';
-import { DEFAULT_NOTIFY_SETTINGS } from '../../../../shared/types/notify';
+import { DEFAULT_NOTIFY_SETTINGS, tabLink } from '../../../../shared/types/notify';
 import { useNotifyStore } from '../../stores/notifyStore';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { useConfigStore } from '../../stores/configStore';
@@ -160,6 +160,40 @@ describe('ApprovalColumn', () => {
 
   it('No agent can read replies right now', () => {
     expect(text(show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } }))).toContain('No agent can read replies right now. You can still pick an option.');
+  });
+});
+
+describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
+  const signIn = tabLink('Open Stripe sign-in', 'wp', 'signin-tab', true);
+  const staging = tabLink('Staging logs', 'wp', 'logs-tab');
+  const blocked: NotifyItem = { ...q20, id: 'q23', title: 'Q-23: Sign in to Stripe so I can read the invoices?', links: [signIn, staging, { label: 'PR #2480', url: 'https://github.com/x/y/pull/2480' }] };
+  const button = (markup: string, testId: string) => markup.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>.*?</button>`, 'u'))?.[0] ?? '';
+
+  it('shows the tab the worker says to act in as the main action under the title, and every tab link among its tabs', () => {
+    const markup = show(blocked);
+    expect(text(button(markup, 'approval-act-in'))).toBe('Open Stripe sign-in');
+    expect(text(markup)).toMatch(/Decide Summary Open Stripe sign-in Staging logs PR #2480/u);
+    // A tab link is a tab of its own kind, never the page its pane:// address would load.
+    expect(markup).toContain('data-link-panel="signin-tab"');
+    expect(markup).not.toContain('data-link-url="pane://');
+  });
+
+  it('has no main action once answered, or when no link is marked as the one to act in', () => {
+    expect(show({ ...blocked, state: 'answered', answerSummary: 'Signed in' })).not.toContain('data-testid="approval-act-in"');
+    expect(show({ ...blocked, links: [staging] })).not.toContain('data-testid="approval-act-in"');
+  });
+
+  it("draws the tab itself beside the card, with a way to its Pane", () => {
+    const markup = renderToStaticMarkup(<LinkTab item={blocked} link={signIn} target={undefined} onOpenApproval={() => undefined} />);
+    expect(markup).toContain('data-testid="approval-tab-link" data-panel-id="signin-tab"');
+    expect(text(button(markup, 'approval-tab-link-open-pane'))).toBe('Open in Pane');
+  });
+
+  it("offers another machine's tab as View live there, and draws none of it here", () => {
+    const remote = { ...blocked, machineId: 'studio', machine: 'mac-studio' };
+    const markup = renderToStaticMarkup(<LinkTab item={remote} link={signIn} target={undefined} onOpenApproval={() => undefined} />);
+    expect(text(markup)).toBe('Open Stripe sign-in is a tab on mac-studio. View it live on mac-studio');
+    expect(markup).not.toContain('data-testid="approval-tab-link"');
   });
 });
 

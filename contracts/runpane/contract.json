@@ -2648,7 +2648,7 @@
       "name": "report",
       "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
       "usage": [
-        "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
+        "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
       ],
       "mutates": true,
       "additive": true,
@@ -3765,7 +3765,7 @@
       {
         "name": "--url",
         "value": "<url>",
-        "description": "http(s) or file URL for panels open; pane:// link for links open."
+        "description": "http(s) or file URL, or a pane:// link to a tab, for panels open; pane:// link for links open."
       },
       {
         "name": "--file",
@@ -4129,6 +4129,11 @@
         "description": "notify and report --state blocked: the card's subhead there, up to 80 characters on one line. Absent: Pane cuts one down from the context."
       },
       {
+        "name": "--act-in",
+        "value": "<panel-id>",
+        "description": "report --state blocked: the panel id of the tab of this Pane the person must act in, such as the browser tab waiting on a sign-in. The question's card opens it as its main action."
+      },
+      {
         "name": "--choices",
         "value": "<json>",
         "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
@@ -4156,7 +4161,7 @@
       {
         "name": "--links",
         "value": "<json>",
-        "description": "notify: up to 6 related files, pages or approvals as a JSON array of {label, path}, {label, url} or {label, approval}; any ui."
+        "description": "notify: up to 6 related files, pages, approvals or Pane tabs as a JSON array of {label, path}, {label, url}, {label, approval} or {label, panel}; any ui."
       },
       {
         "name": "--content",
@@ -5548,7 +5553,7 @@
         "",
         "Options:",
         "  --pane <pane-id>              Pane to open the tab in; defaults to PANE_SESSION_ID.",
-        "  --url <url>                   http(s) or file URL to open in a browser tab.",
+        "  --url <url>                   http(s) or file URL to open in a browser tab, or a pane:// link to a tab to bring it forward.",
         "  --file <path>                 File inside the Pane worktree (relative, Linux, Windows, or WSL UNC path).",
         "  --title <title>               Tab title override.",
         "  --split                       Open in split view beside the agent (default).",
@@ -6014,7 +6019,7 @@
       ],
       "report": [
         "Usage:",
-        "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+        "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
         "",
         "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
         "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -6041,6 +6046,8 @@
         "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
         "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
         "  --subhead <text>               blocked: why it matters there, up to 80 characters",
+        "  --act-in <panel-id>            blocked: the tab the person must act in (a browser sign-in, say);",
+        "                                 the card opens it as its main action",
         "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
         "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
         "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -6086,8 +6093,9 @@
         "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
         "  --suggestions <json>           ask: suggested answers, such as [\"main\",\"release\"]",
         "  --action <json>                info: one button, such as {\"label\":\"Open PR\",\"url\":\"https://...\"}",
-        "  --links <json>                 Any ui: up to 6 related files, pages or approvals: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
-        "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), or [{\"label\":\"Q-19\",\"approval\":\"Q-19\"}]",
+        "  --links <json>                 Any ui: up to 6 related files, pages, approvals or Pane tabs: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
+        "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), an approval {\"label\":\"Q-19\",\"approval\":\"Q-19\"},",
+        "                                 a Pane tab {\"label\":\"Sign-in tab\",\"panel\":\"<panel-id>\"} (add \"pane\" for a tab on another machine)",
         "  --relays <item>                Session orchestrator: improve this worker's waiting card (an id from runpane inbox)",
         "                                 instead of posting a second one; the call waits on it, and the answer goes to the worker's tab",
         "  --about-session <id|name>      Autopilot's own item: the Session it is about",
@@ -8567,7 +8575,7 @@
         "",
         "Options:",
         "  --pane <pane-id>              Pane to open the tab in; defaults to PANE_SESSION_ID.",
-        "  --url <url>                   http(s) or file URL to open in a browser tab.",
+        "  --url <url>                   http(s) or file URL to open in a browser tab, or a pane:// link to a tab to bring it forward.",
         "  --file <path>                 File inside the Pane worktree (relative, Linux, Windows, or WSL UNC path).",
         "  --title <title>               Tab title override.",
         "  --split                       Open in split view beside the agent (default).",
@@ -9000,7 +9008,7 @@
       ],
       "report": [
         "Usage:",
-        "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+        "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
         "",
         "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
         "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -9027,6 +9035,8 @@
         "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
         "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
         "  --subhead <text>               blocked: why it matters there, up to 80 characters",
+        "  --act-in <panel-id>            blocked: the tab the person must act in (a browser sign-in, say);",
+        "                                 the card opens it as its main action",
         "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
         "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
         "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -9072,8 +9082,9 @@
         "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
         "  --suggestions <json>           ask: suggested answers, such as [\"main\",\"release\"]",
         "  --action <json>                info: one button, such as {\"label\":\"Open PR\",\"url\":\"https://...\"}",
-        "  --links <json>                 Any ui: up to 6 related files, pages or approvals: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
-        "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), or [{\"label\":\"Q-19\",\"approval\":\"Q-19\"}]",
+        "  --links <json>                 Any ui: up to 6 related files, pages, approvals or Pane tabs: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
+        "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), an approval {\"label\":\"Q-19\",\"approval\":\"Q-19\"},",
+        "                                 a Pane tab {\"label\":\"Sign-in tab\",\"panel\":\"<panel-id>\"} (add \"pane\" for a tab on another machine)",
         "  --relays <item>                Session orchestrator: improve this worker's waiting card (an id from runpane inbox)",
         "                                 instead of posting a second one; the call waits on it, and the answer goes to the worker's tab",
         "  --about-session <id|name>      Autopilot's own item: the Session it is about",
@@ -10579,7 +10590,7 @@
       "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. When the folder could not be removed, the result says so: `ok: false`, `worktreeCleanup: failed`, with `cleanupError` (why) and `remainingPath` (what is still on disk); Pane keeps the cleanup: Retry cleanup on the Pane's row under Archive Tasks runs it again, and when something held a file open Pane also retries once when it next starts. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
       "`runpane panes rename` trims and updates a Pane's display name without changing its worktree, branch, panels, or focus, and returns the updated pane summary.",
       "`runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.",
-      "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
+      "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. Given a `pane://open?pane=<id>&panel=<id>` link as `--url`, it brings that tab forward in its own Pane and opens nothing. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
       "`runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.",
       "`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
       "`runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.",
@@ -20124,13 +20135,13 @@
       "additionalProperties": false
     },
     "notifyLink": {
-      "description": "A related file, page or approval shown as a chip on the card: a label and exactly one of path, url or approval.",
+      "description": "A related file, page, approval or Pane tab shown as a chip on the card: a label and exactly one of path, url, approval or panel (a panel may add its pane).",
       "type": "object",
       "required": [
         "label"
       ],
       "minProperties": 2,
-      "maxProperties": 2,
+      "maxProperties": 3,
       "properties": {
         "label": {
           "type": "string",
@@ -20152,6 +20163,16 @@
           "type": "string",
           "minLength": 1,
           "description": "Another approval, by its id or Q-n; it opens in place, with Back."
+        },
+        "panel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A Pane tab, by its panel id (from panels list): a browser tab, a terminal or any other tab. It opens that tab, live, beside the card."
+        },
+        "pane": {
+          "type": "string",
+          "minLength": 1,
+          "description": "With panel only: the tab's Pane id. Needed for a tab on another machine in the Session; left out, Pane finds the tab's Pane on this computer."
         }
       },
       "additionalProperties": false
@@ -27667,7 +27688,7 @@
             "name": "--url",
             "value": "<url>",
             "required": false,
-            "description": "http(s) or file URL to open in a browser tab. WSL file URLs use the same automatic path conversion as --file. Pass exactly one of --url or --file."
+            "description": "http(s) or file URL to open in a browser tab. WSL file URLs use the same automatic path conversion as --file. A pane:// link to a tab (pane://open?pane=<pane-id>&panel=<panel-id>) brings that tab forward in its own Pane instead of opening anything. Pass exactly one of --url or --file."
           },
           {
             "name": "--file",
@@ -29140,6 +29161,12 @@
               "minLength": 1,
               "maxLength": 80
             }
+          },
+          {
+            "name": "--act-in",
+            "value": "<panel-id>",
+            "required": false,
+            "description": "With --state blocked: the panel id of the tab the person must act in to unblock you, such as the browser tab waiting on their sign-in (from runpane panels list; it must be a tab of the reporting Pane). The card shows \"Open <tab title>\" as its main action, which opens that tab beside the card, and a relayed card keeps it."
           },
           {
             "name": "--pane",
@@ -30917,7 +30944,7 @@
             "name": "--links",
             "value": "<json>",
             "required": false,
-            "description": "Any ui: up to 6 related files, pages or approvals, shown as chips on the card. A file is {label, path}, on this machine; a relative path resolves against the working directory. A page is {label, url}, http or https: url is only for http(s) pages (a file:// URL or an absolute path given as url is taken as its path). Another approval is {label, approval}, its id or Q-n. A file the title, context or an option names (an absolute, ~/ or drive path; whole in backticks or quotes) but no link opens is attached when it exists; a path with a file extension that isn't there refuses the card, and so does a card whose 6 links are full. An --update or relay keeps the card's links unless it passes --links.",
+            "description": "Any ui: up to 6 related files, pages, approvals or Pane tabs, shown as chips on the card. A file is {label, path}, on this machine; a relative path resolves against the working directory. A page is {label, url}, http or https: url is only for http(s) pages (a file:// URL or an absolute path given as url is taken as its path). Another approval is {label, approval}, its id or Q-n. A Pane tab is {label, panel}, the panel id of a browser tab, terminal or any other tab (from runpane panels list); it opens that tab, live, beside the card, and a tab on another machine in the Session also gives its pane. A file the title, context or an option names (an absolute, ~/ or drive path; whole in backticks or quotes) but no link opens is attached when it exists; a path with a file extension that isn't there refuses the card, and so does a card whose 6 links are full. An --update or relay keeps the card's links unless it passes --links.",
             "schema": {
               "type": "array",
               "maxItems": 6,

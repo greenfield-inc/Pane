@@ -27,7 +27,7 @@ import type {
   NotifyStripView,
   NotifyVersion,
 } from '../../../../shared/types/notify';
-import { NOTIFY_CHANGED_CODE, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
+import { mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
@@ -837,6 +837,7 @@ export class NotifyQueue extends EventEmitter {
     if (!improved.asSent) delete entry.item.asSent;
     // A headline or subhead the relay gives replaces that part; the worker's other part stays.
     if (improved.compact) improved.compact = { ...entry.item.compact, ...improved.compact };
+    if (improved.links) improved.links = keepingMainTab(entry.item.links, improved.links);
     Object.assign(entry.item, improved, title.trim() ? { title } : {});
     // It reads a reply when the worker's tab can't (D-258).
     if (by?.panelId) entry.item.relayedBy = { panelId: by.panelId, name: by.session ? `the ${by.session.name} orchestrator` : by.name };
@@ -1191,7 +1192,7 @@ export class NotifyQueue extends EventEmitter {
       item.choices = update.choices;
       delete item.questions;
     }
-    if (update.links) item.links = update.links;
+    if (update.links) item.links = keepingMainTab(item.links, update.links);
     if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
@@ -2625,6 +2626,16 @@ function waitingResult(item: NotifyItem): NotifyResult {
     id: item.id,
     next: outlivesCall(item) ? `${resume}, or stop waiting: the card stays open, and its answer is typed into this tab as an answer: line.` : `${resume}.`,
   };
+}
+
+/**
+ * New links for a card that names the tab the person must act in (a worker's --act-in): that tab
+ * stays the card's main action unless the new links name one of their own.
+ */
+function keepingMainTab(stored: NotifyQuestion['links'], next: NonNullable<NotifyQuestion['links']>): NonNullable<NotifyQuestion['links']> {
+  const main = mainTabLink(stored);
+  if (!main || mainTabLink(next)) return next;
+  return [main, ...next.filter(link => !('panel' in link) || link.panel !== main.panel)].slice(0, NOTIFY_LINKS_MAX);
 }
 
 function isOpen(item: NotifyItem): boolean {

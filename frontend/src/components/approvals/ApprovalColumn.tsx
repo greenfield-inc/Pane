@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
+import { AppWindow, ArrowLeft, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
+import { ApprovalTabLink } from './ApprovalTabLink';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
@@ -186,7 +187,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
       fileHere: linkedFileReadsHere(item, activeMachineId),
       machine: otherMachine(item),
       revealLabel: REVEAL_LABEL,
-      refresh: 'url' in candidate.link ? () => setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })) : undefined,
+      refresh: 'url' in candidate.link && !isTabLink(candidate.link) ? () => setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })) : undefined,
       close: () => {
         setClosedTabs({ itemId, keys: new Set([...closed, key]) });
         if (tab?.key === key) setTab(surface, itemId, 'qa');
@@ -261,6 +262,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
         )}
         {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Summary: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
+        {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
         {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} /></ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
       </ApprovalCardMotion>
@@ -352,15 +354,16 @@ function tabIcon(tab: CardTab) {
   if (tab.kind === 'origin') return MessageSquare;
   if (tab.kind === 'link') {
     if ('approval' in tab.link) return CircleAlert;
+    if (isTabLink(tab.link)) return AppWindow;
     if ('url' in tab.link) return /\/pull\/\d+/.test(tab.link.url) ? GitPullRequest : Globe;
     return FileText;
   }
   return null;
 }
 
-/** A page, file or the Summary: what can expand to fill the main content (T-161). */
+/** A page, file or the Summary: what can expand to fill the main content (T-161). A Pane tab expands from its own Pane. */
 function canExpand(tab: CardTab): boolean {
-  return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link));
+  return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link) && !isTabLink(tab.link));
 }
 
 function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: CardTab[]; active: string; focused?: boolean; onPick: (key: string) => void; menuFor?: (tab: CardTab) => DropdownItem[]; trailing?: ReactNode }) {
@@ -471,6 +474,9 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
   const [showSent, setShowSent] = useState(false);
   const replyBox = useRef<HTMLTextAreaElement>(null);
   const references = tabs.filter((candidate): candidate is Extract<CardTab, { kind: 'link' }> => candidate.kind === 'link');
+  // The tab the asker says the person must act in (a worker's --act-in): the card's main action.
+  const actIn = mainTabLink(item.links);
+  const actInTab = actIn && references.find((reference) => reference.link === actIn);
   const more = item.todo?.moreAttachments ?? 0;
   const tidied = item.asSent;
   // ⌘↩ (the send-approval command) sends from anywhere in the approval: an option, the reply box.
@@ -632,6 +638,13 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
         {item.context && (item.todo?.kind === 'review'
           ? <ReviewSubtitle text={item.context} />
           : <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">{item.context}</p>)}
+        {actInTab && waiting && (
+          <button type="button" onClick={() => onOpenTab(actInTab.key)} data-testid="approval-act-in"
+            className="mt-3 inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover">
+            <AppWindow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{actInTab.label}</span>
+          </button>
+        )}
         {item.revision && waiting && (
           <section className="mt-4 rounded-xl border border-status-info/30 bg-status-info/10 p-4" data-testid="approval-revision">
             <div className="flex items-center gap-2 text-[14px] font-semibold text-text-primary">
@@ -696,7 +709,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
                 {references.map((reference) => {
                   const Icon = tabIcon(reference) ?? FileText;
                   const chip = (
-                    <button key={reference.key} type="button" onClick={() => onOpenTab(reference.key)} data-link-url={'url' in reference.link ? reference.link.url : undefined}
+                    <button key={reference.key} type="button" onClick={() => onOpenTab(reference.key)} data-link-url={'url' in reference.link && !isTabLink(reference.link) ? reference.link.url : undefined} data-link-panel={isTabLink(reference.link) ? reference.link.panel : undefined}
                       className={REFERENCE_CHIP} data-testid="approval-reference">
                       <Icon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
                       <span className="truncate">{reference.label}</span>
@@ -1063,6 +1076,7 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
       </div>
     );
   }
+  if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
   if ('url' in link) return <div className="absolute inset-0 flex flex-col"><AutopilotWebPage key={link.url} src={link.url} title={link.label} /></div>;
   if (linkedFileReadsHere(item, activeMachineId)) return <div className="absolute inset-0 flex flex-col overflow-y-auto"><AutopilotDocument key={link.path} path={link.path} label={link.label} /></div>;
   return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'the asking machine'} /></MachineFileFrame>;

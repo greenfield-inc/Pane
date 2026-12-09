@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
-import { NOTIFY_QUESTIONS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
 import { fitLinks } from './cardCheck';
@@ -167,6 +167,12 @@ function choicesOf(options: NeedsYouOption[]): NotifyChoice[] | undefined {
 function linkOf(file: string): NotifyLink | undefined {
   const target = file.trim();
   if (!target) return undefined;
+  // A tab, written as the pane:// link `runpane links create --pane <id> --panel <id>` prints (#1975).
+  if (/^pane:\/\/open\?/iu.test(target)) {
+    const query = new URLSearchParams(target.slice(target.indexOf('?') + 1));
+    const [pane, panel] = [query.get('pane'), query.get('panel')];
+    if (pane && panel) return tabLink('Pane tab', pane, panel);
+  }
   if (/^https?:\/\/\S+$/iu.test(target)) {
     const label = target.replace(/^https?:\/\//iu, '').replace(/\/$/u, '');
     return { label: label.slice(0, 80), url: target };
@@ -315,6 +321,14 @@ export interface WorkerCardOptions {
   questions?: NotifySubQuestion[];
   /** The report's own --headline and --subhead: each part given comes before needs_you.compact's. */
   compact?: NotifyCompact;
+  /** The report's --act-in: the tab the person must act in, as the card's main action and first link. */
+  actIn?: { pane: string; panel: string; label: string };
+}
+
+/** The main action's words for a tab titled `title`: "Open App Store Connect". */
+export function actInLabel(title: string): string {
+  const label = `Open ${title.trim()}`;
+  return [...label].length > NOTIFY_LINK_LABEL_MAX ? `${[...label].slice(0, NOTIFY_LINK_LABEL_MAX - 1).join('')}…` : label;
 }
 
 /**
@@ -342,7 +356,8 @@ export function workerCard(summary: string | undefined, question: string, option
     throw packedOptionsError(question);
   }
   const statusLink = summaryPath && options.statusLabel ? [{ label: options.statusLabel, path: summaryPath }] : [];
-  const fitted = fitLinks([...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
+  const actIn = options.actIn ? [tabLink(actInLabel(options.actIn.label), options.actIn.pane, options.actIn.panel, true)] : [];
+  const fitted = fitLinks([...actIn, ...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
   const compact = options.compact || card.compact ? { ...card.compact, ...options.compact } : undefined;
   const summaryPage = html ? summaryPath : card.summaryPage;
   const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact, summaryPage };

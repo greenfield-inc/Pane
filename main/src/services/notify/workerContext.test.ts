@@ -4,7 +4,8 @@ import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { journalAgentReport, normalizeAgentReport } from '../agentReport';
-import { statusCard, workerCard, workerReportCard } from './workerContext';
+import { mainTabLink, NOTIFY_LINK_LABEL_MAX } from '../../../../shared/types/notify';
+import { actInLabel, statusCard, workerCard, workerReportCard } from './workerContext';
 
 /**
  * Q-80's report, as the Session inbox holds it: the worker sent its whole status file as the
@@ -151,6 +152,26 @@ describe("a blocked report's own buttons (--choices, --questions)", () => {
     expect(card.questions).toBeUndefined();
     expect(card.context).toContain('The PDF name depends on it.');
     expect(card.links).toEqual([{ label: 'options.html', path: '/w/options.html' }]);
+  });
+
+  it('puts the tab the worker says to act in first, as the main action, before its files (#1975)', () => {
+    const card = workerCard(status, 'Q-3: Sign in to Stripe so I can read the invoices?', { choices, actIn: { pane: 'worker', panel: 'signin-tab', label: 'Stripe sign-in' } });
+    expect(card.links).toEqual([
+      { label: 'Open Stripe sign-in', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab', main: true },
+      { label: 'options.html', path: '/w/options.html' },
+    ]);
+    expect(mainTabLink(card.links)?.panel).toBe('signin-tab');
+    // A long tab title is cut to fit a link label.
+    expect([...actInLabel('x'.repeat(200))].length).toBeLessThanOrEqual(NOTIFY_LINK_LABEL_MAX);
+  });
+
+  it('reads a pane:// link to a tab in needs_you.files as a tab link (#1975)', () => {
+    const withTab = JSON.stringify({ needs_you: { why: 'Sign in first.', questions: [{ q: 'Signed in?' }], files: ['pane://open?pane=worker&panel=signin-tab', 'pane://open?pane=worker'] } });
+    expect(workerCard(withTab, 'Q-4: Sign in to Stripe?').links).toEqual([
+      { label: 'Pane tab', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab' },
+      // A link to a whole Pane names no tab, so it stays what it was: a path the card lists.
+      { label: 'open?pane=worker', path: 'pane://open?pane=worker' },
+    ]);
   });
 
   it('give each of several questions its own buttons', () => {

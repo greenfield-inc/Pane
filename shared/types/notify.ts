@@ -97,7 +97,43 @@ export interface NotifyAction {
  * A related link on a card (Approvals): a file on the asking machine, or an http(s) URL. A file
  * opens as a tab of the item's Pane; a URL opens as a browser tab there. Older agents send none.
  */
-export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string };
+export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | NotifyTabLink;
+
+/**
+ * A link to a tab of a Pane on the asking machine (#1975): the browser tab the person signs in on,
+ * a terminal, any tool tab. It opens that tab, live, beside the card.
+ */
+export interface NotifyTabLink {
+  label: string;
+  /** The tab's panel id. */
+  panel: string;
+  /** The Pane the tab is in. */
+  pane: string;
+  /**
+   * The same tab as a `pane://open` link. A Pane or phone from before tab links reads only this
+   * field, as a page it refuses to load, so the card still shows there; this build never opens it.
+   */
+  url: string;
+  /** The tab the person must act in (`runpane report --act-in`): the card's main action, not only a reference. */
+  main?: boolean;
+}
+
+/** Whether a link names a Pane tab. Checked before `'url' in link`: a tab link carries a url too. */
+export function isTabLink(link: NotifyLink): link is NotifyTabLink {
+  return 'panel' in link;
+}
+
+/** The tab link for a tab, as cards store it. */
+export function tabLink(label: string, pane: string, panel: string, main = false): NotifyTabLink {
+  const link: NotifyTabLink = { label, panel, pane, url: `pane://open?${new URLSearchParams({ pane, panel })}` };
+  if (main) link.main = true;
+  return link;
+}
+
+/** The tab the person must act in, when the card names one. */
+export function mainTabLink(links: readonly NotifyLink[] | undefined): NotifyTabLink | undefined {
+  return links?.find((link): link is NotifyTabLink => isTabLink(link) && link.main === true);
+}
 
 /** The to-do a card is about: its number on the asking machine, and its title for the label. */
 export interface NotifyTodoLink {

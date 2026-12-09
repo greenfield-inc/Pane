@@ -1367,7 +1367,8 @@ export interface RunpanePanelOpenResult {
   ok: true;
   paneId: string;
   panelId: string;
-  type: 'browser' | 'editor';
+  /** The tab's type: a page or file opens as `browser` or `editor`; a pane:// link to a tab gives that tab's own. */
+  type: ToolPanelType;
   title: string;
   url?: string;
   filePath?: string;
@@ -1495,6 +1496,8 @@ export interface RunpaneReportRequest {
   questions?: NotifySubQuestion[];
   /** `--state blocked` only: the card's small text (`--headline`, `--subhead`). */
   compact?: NotifyCompact;
+  /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
+  actIn?: string;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }
@@ -1782,4 +1785,9 @@ export interface RunpaneInboxAckResult {
   acknowledged: string[];
   /** Ids that matched no item (already acknowledged, or never existed). */
   unknown: string[];
+  /**
+   * Acknowledged items whose answer has not reached the worker's tab (#1976), each with why
+   * (`undelivered`): pass the answer on with `runpane panels submit --panel <panelId>`.
+   */
+  undelivered?: RunpaneInboxAnswer[];
 }

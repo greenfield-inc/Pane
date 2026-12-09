@@ -33,6 +33,8 @@ export interface AgentReportInput {
   questions?: NotifySubQuestion[];
   /** The question card's small text: --headline, --subhead. */
   compact?: NotifyCompact;
+  /** --act-in, resolved: the tab the person must act in and its title. */
+  actIn?: { panel: string; label: string };
   /** To-dos (D-408): the to-do this report is about, "T-14". */
   todo?: string;
 }
@@ -73,6 +75,9 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   if (input.state !== 'blocked' && input.compact !== undefined) {
     throw new Error('headline and subhead go only with state blocked: they are the small text of its question card');
   }
+  if (input.state !== 'blocked' && input.actIn !== undefined) {
+    throw new Error('act-in goes only with state blocked: it is the tab the person must act in to answer its question');
+  }
   const summaryPath = input.summaryPath?.trim();
   if (summaryPath !== undefined && summaryPath.length > MAX_SUMMARY_PATH_LENGTH) {
     throw new Error('summaryPath is too long');
@@ -92,6 +97,7 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   if (input.questions?.length) report.questions = input.questions;
   else if (input.choices?.length) report.choices = input.choices;
   if (input.compact && (input.compact.headline !== undefined || input.compact.subhead !== undefined)) report.compact = input.compact;
+  if (input.actIn) report.actIn = input.actIn;
   const todo = input.todo?.trim();
   if (todo) report.todo = todo;
   return report;

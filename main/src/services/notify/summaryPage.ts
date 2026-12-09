@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
+import { isTabLink, NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { inlinePageAssets } from '../pageAssets/inline';
 import { readServed } from '../pageAssets/safeRead';
@@ -58,6 +58,7 @@ function whereItStands(statusFile: string | undefined): string | undefined {
 
 function referenceLine(link: NotifyLink): string {
   if ('path' in link) return `<li><strong>${escape(link.label)}</strong>: <code>${escape(link.path)}</code></li>`;
+  if (isTabLink(link)) return `<li><strong>${escape(link.label)}</strong>: a tab in Pane</li>`;
   if ('url' in link) return `<li><strong>${escape(link.label)}</strong>: <code>${escape(link.url)}</code></li>`;
   return `<li><strong>${escape(link.label)}</strong>: approval ${escape(link.approval)}</li>`;
 }
