@@ -31,6 +31,12 @@ describe('approvalTabMenu (T-153)', () => {
     expect(act.openInPane).toHaveBeenCalledWith('p1', { filePath: '/w/plan.md' });
   });
 
+  it('a Pane tab (#1975) only closes: its own menu is in its Pane', () => {
+    const act = actions();
+    const items = approvalTabMenu({ label: 'Open Stripe sign-in', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab' }, here, act);
+    expect(labels(items)).toEqual(['Close tab']);
+  });
+
   it('a file on another machine can be copied, but not revealed or opened here, and says where it is', () => {
     const items = approvalTabMenu({ label: 'plan.md', path: '/w/plan.md' }, { ...here, fileHere: false, machine: 'mac-mini' }, actions());
     expect(items.find(item => item.id === 'reveal')).toMatchObject({ disabled: true, description: 'On mac-mini' });

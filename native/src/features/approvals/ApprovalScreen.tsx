@@ -5,7 +5,8 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { originLine } from '@shared/approvalReceipts';
-import { notifyAnswerCommand, type NotifyItem, type NotifyLink, type NotifySharedState } from '@shared/types/notify';
+import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
+import { viewLive } from '@shared/utils/streamChoice';
 
 import { useDaemon } from '@/daemon';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
@@ -34,7 +35,7 @@ import { useApprovalSort } from './approvalSortPreference';
 import { ApprovalDeck, useApprovalDeck, type ApprovalDeckHandle } from './ApprovalDeck';
 import { useShownApproval } from './approvalDeckStore';
 import { ApprovalPagerBar, PAGER_ISLAND_SPACE } from './ApprovalPager';
-import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, type ApprovalList, type ApprovalWorkspace } from './approvals';
+import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, approvalNeighbours, approvalPager, approvalParams, approvalWorkspace, connectedLink, isResolved, OLDER_MACHINE_NOTE, receiptLines, resolveSelection, summaryItemId, tabLinkOpen, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { sessionApprovalOrder } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
 import { SummaryTab } from './SummaryTab';
@@ -169,7 +170,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
 /** What one of the approval's tabs past its own shows: its Summary, or one of its links that isn't another approval. */
 type Reference =
   | { kind: 'summary'; title: string; icon: LeadingTab['icon']; notifyId: string }
-  | { kind: 'link'; title: string; icon: LeadingTab['icon']; link: Exclude<NotifyLink, { approval: string }> };
+  | { kind: 'link'; title: string; icon: LeadingTab['icon']; link: Exclude<NotifyLink, { approval: string } | NotifyTabLink> };
 
 function referenceOf(item: NotifyItem, id: string): Reference | null {
   if (id === SUMMARY_TAB) {
@@ -177,7 +178,7 @@ function referenceOf(item: NotifyItem, id: string): Reference | null {
     return notifyId ? { kind: 'summary', title: 'Summary', icon: { ios: 'doc.richtext', android: 'article' }, notifyId } : null;
   }
   const link = item.links?.find((_link, at) => linkTab(at) === id);
-  return link && !('approval' in link) ? { kind: 'link', title: link.label, icon: linkIcon(link), link } : null;
+  return link && !('approval' in link) && !isTabLink(link) ? { kind: 'link', title: link.label, icon: linkIcon(link), link } : null;
 }
 
 /**
@@ -429,6 +430,7 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
       <CardHeading item={item} />
       <RevisionLines item={item} />
       <ConnectedRow link={connectedLink(item, profile.label)} />
+      <ActInButton item={item} />
       <LinkChips item={item} shared={shared} onOpenTab={onOpenTab} />
       <SummaryRow item={item} onOpen={() => onOpenTab(SUMMARY_TAB)} />
       {item.relay ? null : <ReplyStatusLines item={item} fixing={fixing} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />}
@@ -443,6 +445,30 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
 }
 
 /**
+ * A card's link to a Pane tab (#1975): the tab opens beside the approval when the approval shows
+ * that Pane's tabs, else on its Pane's screen. A browser tab shows the computer's live page (where
+ * the agent stopped, such as a sign-in), as View live does, not the phone's own copy.
+ */
+function openTabLink(item: NotifyItem, link: NotifyTabLink): void {
+  const open = tabLinkOpen(item, link);
+  if (open.kind === 'elsewhere') {
+    toastFailure(`Couldn’t open ${link.label}`, `It is a tab on ${open.machine}. Connect the phone to ${open.machine} to open it.`);
+    return;
+  }
+  viewLive(link.panel, undefined);
+  if (open.kind === 'tab') router.setParams({ panelId: open.panelId });
+  else router.push({ pathname: '/pane/[paneId]', params: { paneId: open.paneId, panelId: open.panelId } });
+}
+
+/** The tab the asker says the person must act in (a worker's --act-in), as the card's main action. */
+function ActInButton({ item }: { item: NotifyItem }) {
+  const theme = useTheme();
+  const link = mainTabLink(item.links);
+  if (!link || item.state !== 'waiting') return null;
+  return <Button testID="approval-act-in" title={link.label} icon={<Icon {...linkIcon(link)} size={16} color={theme.colors.onAccent} />} onPress={() => openTabLink(item, link)} />;
+}
+
+/**
  * The card's related files and pages. Tapping one opens it as a tab beside the approval, or brings
  * its tab forward; another approval opens on this screen instead, with Back to this one.
  */
@@ -454,6 +480,10 @@ function LinkChips({ item, shared, onOpenTab }: { item: NotifyItem; shared: Noti
 
   const openLink = (index: number) => {
     const link = links[index];
+    if (link && isTabLink(link)) {
+      openTabLink(item, link);
+      return;
+    }
     if (link && 'approval' in link) {
       const target = approvalLinkTarget(shared, link.approval, Date.now());
       if (target) openApproval(target.id, target.list);

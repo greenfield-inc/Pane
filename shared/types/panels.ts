@@ -64,6 +64,8 @@ export interface TerminalAgentReport {
   questions?: NotifySubQuestion[];
   /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
   compact?: NotifyCompact;
+  /** A blocked report's `--act-in`: the tab of the worker's Pane the person must act in, and its title then. */
+  actIn?: { panel: string; label: string };
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
   todo?: string;
   /**

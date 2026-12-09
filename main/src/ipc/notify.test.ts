@@ -14,7 +14,7 @@ import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
-import type { NotifyCheckResult, NotifyItem, NotifyResult, NotifySharedState, NotifyTodoLink } from '../../../shared/types/notify';
+import { tabLink, type NotifyCheckResult, type NotifyItem, type NotifyResult, type NotifySharedState, type NotifyTodoLink } from '../../../shared/types/notify';
 import { FIXTURES, withAgentText } from '../test/compactFixtures';
 import type { MachineConnectionsEvent, MachineState } from '../../../shared/types/machineConnections';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
@@ -925,6 +925,21 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
+  it("shows the tab a blocked worker says to act in as its card's main action, and keeps it when the orchestrator relays with its own links (#1975)", async () => {
+    const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };
+    const item = blocked(Date.now());
+    const signIn = { label: 'Open Stripe sign-in', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab', main: true };
+    const pane = await startWithSessions(inboxOf([{ ...item, report: { ...item.report, state: 'blocked', reportedAt: item.at, actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } } }]));
+    await flush();
+    expect(pane.notify.snapshot().items[0].links?.[0]).toEqual(signIn);
+
+    const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
+    void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
+    await flush();
+    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, pr]);
+    pane.notify.dispose();
+  });
+
   it("keeps a worker's links when a relay names another file, and takes the relay's own --links when it gives them", async () => {
     const folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-relay-files-'));
     try {
@@ -1408,6 +1423,90 @@ describe('Approvals related links, through the registered handlers', () => {
       { paneId: 'session-pane', url: pathToFileURL(planPath).href, title: 'Plan', placement: 'tab', source: 'user' },
     ]);
     notify.dispose();
+  });
+});
+
+describe('A card that links a Pane tab (#1975), through the registered handlers', () => {
+  beforeEach(() => vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1'));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  /** One tab on this computer, `signin-tab` in Pane `worker`; `focused` records each tab brought forward. */
+  async function startWithTab() {
+    const registry = new PaneCommandRegistry();
+    const configManager = new ConfigManager();
+    await configManager.initialize();
+    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    const focused: PaneCommandValue[] = [];
+    registry.register('runpane:panes:focus', async (request: PaneCommandValue) => { focused.push(request); return { ok: true }; });
+    vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => panelId === 'signin-tab' ? {
+      id: panelId, sessionId: 'worker', type: 'browser', title: 'Sign in',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    } : undefined);
+    const worker = { id: 'worker', name: 'api-fix' };
+    const notify = registerNotifyHandlers(ipcMain, { configManager, sessionManager: { getSession: (id: string) => id === 'worker' ? worker : undefined }, getMainWindow: () => null }, registry);
+    const post = (links: PaneCommandValue) => registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Sign in to Stripe?', caller: { paneId: 'worker', cwd: '/work/api' }, links }]);
+    return { registry, notify, focused, post };
+  }
+
+  it("keeps a tab link with its Pane and a pane:// address, and opens it by bringing that tab forward", async () => {
+    const pane = await startWithTab();
+    void pane.post([{ label: 'Sign-in tab', panel: 'signin-tab' }, { label: 'Staging tab', panel: 'remote-tab', pane: 'remote-pane' }]);
+    await flush();
+    const item = pane.notify.snapshot().items[0];
+    // The Pane is found from the tab; a tab that isn't on this computer keeps the Pane the asker named.
+    expect(item.links).toEqual([
+      { label: 'Sign-in tab', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab' },
+      { label: 'Staging tab', panel: 'remote-tab', pane: 'remote-pane', url: 'pane://open?pane=remote-pane&panel=remote-tab' },
+    ]);
+
+    // Whichever Pane the card shows beside, the tab opens in its own Pane; a phone's tap does the same.
+    await pane.notify.run({ type: 'open-link', id: item.id, index: 0, paneId: 'session-pane' });
+    await pane.registry.invoke('notify:remote-command', [{ type: 'open-link', id: item.id, index: 0 }, { device: 'iPhone' }]);
+    expect(pane.focused).toEqual([
+      { paneId: 'worker', panelId: 'signin-tab', source: 'user' },
+      { paneId: 'worker', panelId: 'signin-tab', source: 'user' },
+    ]);
+    pane.notify.dispose();
+  });
+
+  it('refuses a tab link it cannot place, and a pane:// URL, naming the panel kind', async () => {
+    const pane = await startWithTab();
+    const refused = (links: PaneCommandValue, text: string) => expect(pane.post(links)).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID', message: expect.stringContaining(text) });
+    await refused([{ label: 'Tab', url: 'pane://open?pane=worker&panel=signin-tab' }], 'link a Pane tab as {"label":…,"panel":"<panel-id>"}');
+    await refused([{ label: 'Tab', panel: 'no-such-tab' }], 'is no tab on this computer');
+    await refused([{ label: 'Tab', panel: 'signin-tab', pane: 'other-pane' }], 'is a tab of Pane worker, not other-pane');
+    await refused([{ label: 'Tab', panel: 'signin tab' }], "must be a tab's panel id");
+    await refused([{ label: 'Tab', panel: 'signin-tab', url: 'https://a.example' }], 'exactly one of path, url, approval or panel');
+    await refused([{ label: 'Plan', path: 'plan.md', pane: 'worker' }], 'pane only goes with panel');
+    expect(pane.notify.snapshot().items).toEqual([]);
+    pane.notify.dispose();
+  });
+
+  it("reads to an older Pane or phone as a URL link it will not load, so the machine's other cards still arrive", () => {
+    // The link shape every Pane before #1975 decodes with: unknown keys are dropped, and no member takes `panel`.
+    const older = boundary.union(
+      boundary.object({ label: boundary.string, path: boundary.string }),
+      boundary.object({ label: boundary.string, url: boundary.string }),
+      boundary.object({ label: boundary.string, approval: boundary.string }),
+    );
+    const link = tabLink('Sign-in tab', 'worker', 'signin-tab', true);
+    expect(decodeBoundary(link, older)).toEqual({ label: 'Sign-in tab', url: 'pane://open?pane=worker&panel=signin-tab' });
+    // Without the address it would match no shape, and the whole shared state would fail to decode.
+    expect(() => decodeBoundary({ label: link.label, panel: link.panel, pane: link.pane }, older)).toThrow();
+  });
+
+  it("follows a saved machine's card with a tab link, main action and all", async () => {
+    const link = tabLink('Open Sign in', 'remote-pane', 'remote-tab', true);
+    const remote = { ...question('q-1', 'Sign in to Stripe?', 1_000), links: [link] };
+    const saved = savedMachines({ studio: stateOf('mac-studio', remote) });
+    const pane = await startPane();
+    followSavedMachines(saved.machines);
+    await settle();
+    expect(pane.notify.snapshot().items).toMatchObject([{ id: 'studio:q-1', links: [link] }]);
+    pane.notify.dispose();
   });
 });
 

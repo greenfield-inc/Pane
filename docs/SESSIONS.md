@@ -2184,7 +2184,8 @@ default), a Session has one voice to the person: its orchestrator.
   already answers (D-79). The answer goes straight to the asking tab, whether or
   not the orchestrator is running: `answer: Q-n → <answer> (by you)`, once its
   agent is at its prompt ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md) has the rule).
-  An answer Pane can't type shows in `runpane inbox` as `undelivered`; the
+  An answer Pane can't type shows in `runpane inbox` as `undelivered`, and
+  `runpane inbox ack` names each one it clears that Pane could not type; the
   orchestrator passes it on unless its tab closed. A relayed question stays
   open after its worker's tab closes, since its orchestrator can still read a
   reply to it (the reply goes to the orchestrator). The tab can
@@ -2300,7 +2301,10 @@ only while one of its tool or agent terminals is live, not for the dock alone.
 Agents show pages and files with `runpane panels open --file <path>` or
 `--url <url>`. Files open in an editor tab with read-only previews for supported
 formats; HTML opens as editable source. Use `--url` with an HTTP, HTTPS or file
-URL for a live browser tab. By default the tab opens in split view:
+URL for a live browser tab. `--url` also takes a pane:// link to a tab
+(`pane://open?pane=<pane-id>&panel=<panel-id>`, as `runpane links create
+--pane <id> --panel <id>` prints): it opens nothing new, brings that tab
+forward in its own Pane, and needs no `--pane`. By default the tab opens in split view:
 the first one splits the stage to the right of the conversation, and later ones
 join that side group as tabs. A page opened while you are looking at another
 Session or Pane is in that side group when you come back, without taking focus

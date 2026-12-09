@@ -1,6 +1,6 @@
 import { decisionLine, receiptLine } from '@shared/approvalReceipts';
 import { approvalHolder } from '@shared/approvalStatus';
-import type { NotifyItem, NotifyLink, NotifySharedState } from '@shared/types/notify';
+import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 
 import { NOTIFY_KIND_LABEL } from '@/features/notify/notifyQuestions';
 
@@ -317,8 +317,25 @@ export function approvalLinkTarget(state: NotifySharedState | undefined, ref: st
   return list ? { id: ref, list } : null;
 }
 
-/** A related link's chip icon: a page, another approval, or a file. */
+/**
+ * Where a card's link to a Pane tab opens on the phone (#1975): as a tab beside the approval when
+ * the approval already shows that Pane's tabs, else on that Pane's own screen. A tab on a machine
+ * the phone isn't connected to opens from that machine.
+ */
+export type TabLinkOpen =
+  | { kind: 'tab'; panelId: string }
+  | { kind: 'pane'; paneId: string; panelId: string }
+  | { kind: 'elsewhere'; machine: string };
+
+export function tabLinkOpen(item: NotifyItem, link: NotifyTabLink): TabLinkOpen {
+  if (!summaryItemId(item)) return { kind: 'elsewhere', machine: item.machine ?? 'its machine' };
+  const workspace = approvalWorkspace(item);
+  return workspace.kind === 'pane' && workspace.paneId === link.pane ? { kind: 'tab', panelId: link.panel } : { kind: 'pane', paneId: link.pane, panelId: link.panel };
+}
+
+/** A related link's chip icon: a Pane tab, a page, another approval, or a file. */
 export function linkIcon(link: NotifyLink) {
+  if (isTabLink(link)) return { ios: 'macwindow', android: 'tab' } as const;
   if ('url' in link) return { ios: 'globe', android: 'language' } as const;
   if ('approval' in link) return { ios: 'checkmark.circle', android: 'check_circle' } as const;
   return { ios: 'doc.text', android: 'description' } as const;

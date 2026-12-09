@@ -3738,6 +3738,7 @@ print(json.dumps([
     [['report', '--state', 'ready', '--head', 'zzzzzzz'], /--head must be a commit SHA/],
     [['report', '--state', 'ready', '--summary', 'a', '--summary-file', '/tmp/x'], /either --summary or --summary-file/],
     [['report', '--state', 'ready', '--headline', 'Pick a key'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
+    [['report', '--state', 'ready', '--act-in', 'panel-2'], /runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question\.$/],
     [['report', '--state', 'done', '--subhead', 'Why'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
   ];
   for (const [args, pattern] of parseErrors) {
@@ -7903,6 +7904,25 @@ async function checkNotifyCompact() {
         assert.deepStrictEqual(frames[0].args[0].compact, { headline: 'Id or number?', subhead: 'Names the files' }, `${runtime} report sends compact`);
         assert.deepStrictEqual(frames[0].args[0].choices, extra.length ? choices : undefined, `${runtime} report keeps short on its choices`);
       }
+
+      // #1975: report --act-in names the tab to act in; --links takes a tab; panels open takes a tab's pane:// link with no --pane.
+      const actFrames = [];
+      const acted = await withFakeDaemon(paneDir, (frame) => { actFrames.push(frame); return { result: reportResult }; },
+        () => runCliOnce(runtime, ['report', '--state', 'blocked', '--question', 'Q-4: Sign in to Stripe?', '--act-in', 'panel-2', '--panel', 'panel-1', '--json'], paneDir));
+      assert.strictEqual(acted.code, 0, `${runtime} report --act-in: ${acted.stderr}`);
+      assert.strictEqual(actFrames[0].args[0].actIn, 'panel-2', `${runtime} report sends actIn`);
+
+      const tabCard = await withFakeDaemon(paneDir, (frame) => ({ result: { check: true, card: frame.args[0], warnings: [] } }),
+        () => runCliOnce(runtime, ['notify', '--ui', 'approve', '--title', 'Sign in?', '--links', '[{"label":"Sign-in tab","panel":"panel-2"},{"label":"Logs","panel":"panel-3","pane":"pane-9"}]', '--check', '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(tabCard.code, 0, `${runtime} notify --links with a tab: ${tabCard.stderr}`);
+      assert.deepStrictEqual(JSON.parse(tabCard.stdout).card.links, [{ label: 'Sign-in tab', panel: 'panel-2' }, { label: 'Logs', panel: 'panel-3', pane: 'pane-9' }], `${runtime} sends tab links`);
+
+      const openFrames = [];
+      const openedTab = await withFakeDaemon(paneDir, (frame) => { openFrames.push(frame); return { result: { ok: true, paneId: 'pane-9', panelId: 'panel-3', type: 'terminal', title: 'Logs', placement: 'split', active: true, reused: true } }; },
+        () => runCliOnce(runtime, ['panels', 'open', '--url', 'pane://open?pane=pane-9&panel=panel-3', '--yes', '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(openedTab.code, 0, `${runtime} panels open pane:// link: ${openedTab.stderr}`);
+      assert.deepStrictEqual([openFrames[0].channel, openFrames[0].args[0].paneId, openFrames[0].args[0].url], ['runpane:panels:open', 'pane-9', 'pane://open?pane=pane-9&panel=panel-3'], `${runtime} panels open names the link's Pane`);
+      assert.strictEqual(JSON.parse(openedTab.stdout).type, 'terminal', `${runtime} panels open reports the tab's own type`);
     }
     assert.deepStrictEqual(sent.pip.map((frame) => [frame.channel, frame.args]), sent.npm.map((frame) => [frame.channel, frame.args]), 'Python and Node send the small text alike');
   } finally {
@@ -8067,9 +8087,14 @@ async function checkNotifyParity() {
     ['resume', ['--resume', 'n-1', '--links', '[{"label":"Notes","path":"a.md"}]'], 'resume keeps waiting on an earlier question, so it takes no other fields; remove links.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '{"label":"Notes","path":"a.md"}'], undefined],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', sevenLinks], 'links takes up to 6 links; got 7.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":"a.md","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url" and "approval"; give one.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","approval":"Q-1","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url" and "approval"; give one.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes"}]'], 'links[0] needs one of "path" (a file), "url" (a web page) or "approval" (another approval\'s id or Q-n).'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":"a.md","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url", "approval" and "panel"; give one.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","approval":"Q-1","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url", "approval" and "panel"; give one.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes"}]'], 'links[0] needs one of "path" (a file), "url" (a web page), "approval" (another approval\'s id or Q-n) or "panel" (a Pane tab\'s panel id).'],
+    // #1975: a Pane tab is its own kind; a pane:// URL names it.
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Tab","panel":"p-1","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url", "approval" and "panel"; give one.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Tab","panel":" "}]'], 'links[0] panel must be a tab\'s panel id, from runpane panels list.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":"a.md","pane":"p"}]'], 'links[0] pane only goes with panel; link a Pane tab as {"label":…,"panel":"<panel-id>"}.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Tab","url":"pane://open?pane=p&panel=t"}]'], 'links[0] url is a pane:// link, and url is only for http(s) pages; link a Pane tab as {"label":…,"panel":"<panel-id>"}, with the panel id from the link\'s panel=.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Q-1","approval":" "}]'], 'links[0] approval must be another approval\'s id or Q-n.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":" "}]'], 'links[0] path must be non-empty text.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"PR","url":"https://example.com"},{"label":"Files","url":"ftp://files.example/a.md"}]'], 'links[1] url must start with http:// or https://; for a local file use {"label":…,"path":"/abs/path"}; url is only for http(s) pages.'],
@@ -8079,7 +8104,7 @@ async function checkNotifyParity() {
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Bad","url":"file:///tmp/a%ZZ.md"}]'], 'links[0] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.'],
     ['check', ['--check', '--resume', 'n-1'], 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.'],
     ['check', ['--check', '--close', 'Q-20'], 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"","url":"https://example.com"}]'], 'links[0] must be an object with a non-empty "label" and one of "path", "url" or "approval".'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"","url":"https://example.com"}]'], 'links[0] must be an object with a non-empty "label" and one of "path", "url", "approval" or "panel".'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', `[{"label":"${'x'.repeat(81)}","path":"a.md"}]`], 'links[0] label takes up to 80 characters; got 81.'],
     ['questions', ['--ui', 'ask', '--title', 'x', '--questions', twoQuestions], 'questions is only for ui options; this call is ui ask.'],
     ['questions', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a"}]', '--questions', twoQuestions], 'questions asks several questions in place of choices; give choices or questions, not both.'],

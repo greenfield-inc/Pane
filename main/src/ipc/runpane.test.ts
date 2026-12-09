@@ -22,6 +22,7 @@ import type { AppConfig } from '../types/config';
 import type { Session } from '../types/session';
 import type { AppServices } from './types';
 import type { CreatePanelRequest, TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import type { NotifyItem } from '../../../shared/types/notify';
 import type { RunpaneCommandToolSpec, RunpanePaneListResult, RunpanePanelListResult, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 
@@ -8455,6 +8456,42 @@ describe('runpane IPC handlers', () => {
       expect(stored.state.customState).not.toHaveProperty('agentReport.todo');
     });
 
+    it("records the tab a blocked report says to act in, by its title, and refuses one that is not this Pane's (#1975)", async () => {
+      const registry = createRegistry();
+      const signIn: ToolPanel = { ...terminalPanel, id: 'signin-tab', type: 'browser', title: 'Stripe sign-in' };
+      vi.mocked(panelManager.getPanel).mockImplementation((panelId: string) => (panelId === signIn.id ? signIn : panelId === terminalPanel.id ? stored : panelId === 'elsewhere' ? { ...signIn, id: 'elsewhere', sessionId: 'other-pane' } : undefined));
+      const report = (extra: { actIn: string }) => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Sign in to Stripe so I can read the invoices?', ...extra }]);
+
+      expect((await report({ actIn: 'signin-tab' })).report).toMatchObject({ state: 'blocked', actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } });
+      await expect(report({ actIn: 'elsewhere' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN' });
+      await expect(report({ actIn: 'no-such-tab' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN', next: expect.stringContaining('runpane panels list') });
+      await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', actIn: 'signin-tab' }])).rejects.toThrow('act-in goes only with state blocked');
+      // The state is what's wrong, even with a tab that isn't this Pane's.
+      await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', actIn: 'no-such-tab' }])).rejects.toThrow('act-in goes only with state blocked');
+    });
+
+    it('names an acknowledged answer Pane could not type into its worker tab, and never one still queued for it (#1976)', async () => {
+      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      const registry = createRegistry(services);
+      const store = services.approvalStore;
+      if (!store) throw new Error('the handlers create the approval store');
+      const answered = (extra: Partial<NotifyItem>): NotifyItem => ({
+        id: 'q-9', ui: 'options', title: 'Q-9: Id or number?', state: 'answered', createdAt: 1_000, resolvedAt: 2_000, answerSummary: 'Invoice id',
+        source: { name: 'api-fix', agent: 'Claude', paneId: session.id, panelId: terminalPanel.id }, ...extra,
+      });
+      vi.spyOn(store, 'recordDecision').mockReturnValue(true);
+      const ack = () => registry.invoke('runpane:inbox:ack', [{ ids: ['q-9'], decision: 'D-3' }]);
+
+      vi.spyOn(store, 'readItem').mockReturnValue(answered({ undelivered: { reason: 'Pane can not see what runs in its tab', at: 3_000 } }));
+      expect(await ack()).toMatchObject({ acknowledged: ['q-9'], undelivered: [{ id: 'q-9', answer: 'Invoice id', worker: 'api-fix', panelId: terminalPanel.id, undelivered: 'Pane can not see what runs in its tab' }] });
+      // Queued: Pane types it at the tab's next prompt, so passing it on as well would deliver it twice.
+      vi.mocked(store.readItem).mockReturnValue(answered({}));
+      expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });
+      // One that reached the tab says nothing more.
+      vi.mocked(store.readItem).mockReturnValue(answered({ delivered: { via: 'tab', at: 3_000 } }));
+      expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });
+    });
+
     // T-181 review 2: the report's page check uses the scope of the approval the report becomes.
     it('checks a blocked report\'s Summary page with the scope of its Session: a sibling folder there is fine, outside it is named', async () => {
       const session = sessionWorkspacePath('sess-pages');
@@ -11316,6 +11353,22 @@ describe('runpane IPC handlers', () => {
         } as never,
       });
     }
+
+    it('brings a tab forward from its pane:// link, and refuses a link that names no tab (#1975)', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      const signIn: ToolPanel = { ...terminalPanel, id: 'signin-tab', type: 'browser', title: 'Stripe sign-in', state: { isActive: false, customState: { currentUrl: 'https://dashboard.stripe.com/login' } } };
+      vi.mocked(panelManager.getPanel).mockImplementation((panelId: string) => (panelId === signIn.id ? signIn : undefined));
+
+      const result = await registry.invoke('runpane:panels:open', [{ url: `pane://open?pane=${session.id}&panel=signin-tab`, source: 'agent' }]);
+
+      expect(result).toMatchObject({ ok: true, paneId: session.id, panelId: 'signin-tab', type: 'browser', title: 'Stripe sign-in', url: 'https://dashboard.stripe.com/login', reused: true });
+      expect(panelManager.setActivePanel).toHaveBeenCalledWith(session.id, 'signin-tab', 'split');
+      expect(panelManager.createPanel).not.toHaveBeenCalled();
+
+      await expect(registry.invoke('runpane:panels:open', [{ url: `pane://open?pane=${session.id}&panel=closed-tab`, source: 'agent' }])).rejects.toMatchObject({ code: 'ERR_PANEL_OPEN_LINK', message: expect.stringContaining('has no tab closed-tab') });
+      await expect(registry.invoke('runpane:panels:open', [{ url: `pane://open?pane=${session.id}`, source: 'agent' }])).rejects.toMatchObject({ code: 'ERR_PANEL_OPEN_LINK', next: expect.stringContaining('runpane links open') });
+      await expect(registry.invoke('runpane:panels:open', [{ paneId: 'other-pane', url: `pane://open?pane=${session.id}&panel=signin-tab`, source: 'agent' }])).rejects.toMatchObject({ code: 'ERR_PANEL_OPEN_LINK', next: expect.stringContaining('Leave --pane out') });
+    });
 
     it('opens an HTML file in the editor preview in split view by default', async () => {
       const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
