@@ -1786,7 +1786,8 @@ export interface RunpaneInboxAckResult {
   /** Ids that matched no item (already acknowledged, or never existed). */
   unknown: string[];
   /**
-   * Acknowledged items whose answer has not reached the worker's tab (#1976), each with why
+   * Acknowledged items whose answer Pane could not type into the worker's tab and will not retry
+   * (#1976), each with why; an answer still queued for the tab is not listed
    * (`undelivered`): pass the answer on with `runpane panels submit --panel <panelId>`.
    */
   undelivered?: RunpaneInboxAnswer[];

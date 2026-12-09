@@ -63,6 +63,7 @@ import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator
 import {
   AGENT_REPORT_STATES,
   journalAgentReport,
+  ACT_IN_NOT_BLOCKED,
   normalizeAgentReport,
   readPanelAgentReport,
 } from '../services/agentReport';
@@ -2208,6 +2209,8 @@ export function registerRunpaneHandlers(
       }
       // Its buttons take notify's own checks (count, distinct labels, choices or questions).
       checkNotifyOptions(normalized.choices, normalized.questions);
+      // The state check comes first: --act-in on a report that isn't blocked is refused for that, not for its tab.
+      if (normalized.state !== 'blocked' && normalized.actIn !== undefined) throw new Error(ACT_IN_NOT_BLOCKED);
       const report = normalizeAgentReport({ ...normalized, actIn: reportActIn(normalized.actIn, panel.sessionId) }, new Date().toISOString());
       // T-51: which machine sent the number, for the Session's machine.
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
@@ -2313,11 +2316,13 @@ export function registerRunpaneHandlers(
       const ids = normalized.ids?.map(id => id.trim()).filter(Boolean) ?? [];
       if (ids.length === 0) throw new Error('Name the inbox items to clear (ids), or pass all with a session.');
       const outcome = sessionInbox.ack(ids, sessionId, normalized.decision);
-      // #1976: an answer that hasn't reached its worker's tab is named here, so the orchestrator passes it on.
+      // #1976: an answer Pane gave up typing into its worker's tab is named here, so the orchestrator
+      // passes it on. One still queued is not: Pane types it at the tab's next prompt, and a second
+      // copy from the orchestrator would reach the worker twice.
       const unreached = outcome.acknowledged.flatMap((id) => {
         const item = services.approvalStore?.readItem(id);
-        return item?.state === 'answered' && item.source.panelId && !item.delivered
-          ? [{ ...inboxAnswer(item), undelivered: item.undelivered?.reason ?? 'Pane has not typed it into its tab yet' }]
+        return item?.state === 'answered' && item.source.panelId && !item.delivered && item.undelivered
+          ? [{ ...inboxAnswer(item), undelivered: item.undelivered.reason }]
           : [];
       });
       return unreached.length ? { ok: true, ...outcome, undelivered: unreached } : { ok: true, ...outcome };
@@ -5811,8 +5816,11 @@ async function openLinkedTab(sessionManager: AppServices['sessionManager'], requ
   if (link.kind !== 'pane' || !link.panelId) {
     throw new PaneError('ERR_PANEL_OPEN_LINK', 'runpane panels open takes a pane:// link only when it names a tab (pane://open?pane=<pane-id>&panel=<panel-id>). Nothing was opened.', otherLinks);
   }
+  if (request.paneId && request.paneId !== link.paneId) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', `--pane ${request.paneId} and the link's Pane ${link.paneId} differ, so Pane can't tell which tab you mean. Nothing was opened.`, 'Leave --pane out: a pane:// link to a tab names its own Pane.');
+  }
   const pane = resolvePane(sessionManager, link.paneId);
-  if (pane.archived) throw new Error(`Pane ${pane.id} is archived; its tabs cannot be opened`);
+  if (pane.archived) throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane ${pane.id} is archived, so its tabs can't be opened. Nothing was opened.`, `Restore it first with runpane panes restore --pane ${pane.id}.`);
   const tab = panelManager.getPanel(link.panelId);
   if (!tab || tab.sessionId !== pane.id) {
     throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane ${pane.id} has no tab ${link.panelId}: it may have been closed. Nothing was opened.`, `List its tabs with runpane panels list --pane ${pane.id} --json.`);

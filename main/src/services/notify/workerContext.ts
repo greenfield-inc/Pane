@@ -5,6 +5,7 @@ import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
 import { fitLinks } from './cardCheck';
+import { checkedFileTabLinks, keptFileTabLinks } from './tabLinks';
 import { assertCompact, compactWarnings } from './compactCheck';
 
 /** The longest context a card carries; cards clamp it to a few lines with Show more. */
@@ -168,10 +169,10 @@ function linkOf(file: string): NotifyLink | undefined {
   const target = file.trim();
   if (!target) return undefined;
   // A tab, written as the pane:// link `runpane links create --pane <id> --panel <id>` prints (#1975).
-  if (/^pane:\/\/open\?/iu.test(target)) {
-    const query = new URLSearchParams(target.slice(target.indexOf('?') + 1));
-    const [pane, panel] = [query.get('pane'), query.get('panel')];
-    if (pane && panel) return tabLink('Pane tab', pane, panel);
+  // Unchecked here, and never a file: tabLinks.ts checks it as --links are, and refuses one with no panel.
+  if (/^pane:/iu.test(target)) {
+    const query = new URLSearchParams(target.includes('?') ? target.slice(target.indexOf('?') + 1) : '');
+    return { label: '', panel: query.get('panel') ?? '', pane: query.get('pane') ?? '', url: target };
   }
   if (/^https?:\/\/\S+$/iu.test(target)) {
     const label = target.replace(/^https?:\/\//iu, '').replace(/\/$/u, '');
@@ -357,7 +358,8 @@ export function workerCard(summary: string | undefined, question: string, option
   }
   const statusLink = summaryPath && options.statusLabel ? [{ label: options.statusLabel, path: summaryPath }] : [];
   const actIn = options.actIn ? [tabLink(actInLabel(options.actIn.label), options.actIn.pane, options.actIn.panel, true)] : [];
-  const fitted = fitLinks([...actIn, ...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
+  const fileLinks = options.quietly ? keptFileTabLinks(card.links) : checkedFileTabLinks(card.links, 'needs_you.files');
+  const fitted = fitLinks([...actIn, ...statusLink, ...(fileLinks ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
   const compact = options.compact || card.compact ? { ...card.compact, ...options.compact } : undefined;
   const summaryPage = html ? summaryPath : card.summaryPage;
   const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact, summaryPage };

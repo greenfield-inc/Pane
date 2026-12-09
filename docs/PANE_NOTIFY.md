@@ -542,9 +542,11 @@ the PTY host), or the tab closed, the answer is never typed: the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. The orchestrator passes on one Pane couldn't see to type; one
 whose tab closed has no one left to tell. `runpane inbox ack` says so too: for
-each item it clears whose answer has not reached the worker's tab, it prints
+each item it clears whose answer Pane could not type into the worker's tab, it prints
 the answer, why, and the `runpane panels submit` command that passes it on
-(`undelivered` in `--json`). An
+(`undelivered` in `--json`). An answer still queued for the tab is not
+listed: Pane types it at the tab's next prompt, and passing it on too would
+deliver it twice. An
 asker that posts the same question again from the same tab (same Q-n or title)
 joins the waiting card instead of adding one.
 

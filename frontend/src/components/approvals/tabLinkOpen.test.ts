@@ -12,6 +12,7 @@ describe("where a card's tab link opens (#1975)", () => {
   afterEach(() => {
     streamChoices.dispatch(link.panel, { kind: 'back' }, () => ({ stream: false, agent: false, typed: false, live: false }));
     usePanelStore.getState().clearActivationRequest('worker');
+    usePanelStore.setState((state) => ({ panels: { ...state.panels, worker: [] } }));
   });
 
   it('is shown here for a card of the machine the app is on, and opened there for any other', () => {
@@ -33,7 +34,16 @@ describe("where a card's tab link opens (#1975)", () => {
     const open = vi.fn(() => Promise.resolve(outcome));
     await expect(openTabOnMachine('studio', link, 'api-fix', open)).resolves.toBe(outcome);
     expect(open).toHaveBeenCalledWith('studio', { kind: 'pane', id: 'worker', name: 'api-fix' });
-    expect(usePanelStore.getState().activationRequests.worker).toMatchObject({ sessionId: 'worker', panelId: 'signin-tab' });
     expect(streamChoices.all().get(link.panel)).toMatchObject({ stream: true, live: true });
+    // The switch restores the new host with no tabs and no activation requests; the tab comes forward once its Pane's tabs load.
+    expect(usePanelStore.getState().activationRequests.worker).toBeUndefined();
+    usePanelStore.getState().setPanels('worker', [{ id: 'signin-tab', sessionId: 'worker', type: 'browser', title: 'Stripe sign-in', state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } }]);
+    expect(usePanelStore.getState().activationRequests.worker).toMatchObject({ sessionId: 'worker', panelId: 'signin-tab' });
+  });
+
+  it('brings nothing forward when the switch fails', async () => {
+    await openTabOnMachine('studio', link, 'api-fix', () => Promise.resolve({ kind: 'failed', reason: 'offline' }));
+    usePanelStore.getState().setPanels('worker', [{ id: 'signin-tab', sessionId: 'worker', type: 'browser', title: 'Stripe sign-in', state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } }]);
+    expect(usePanelStore.getState().activationRequests.worker).toBeUndefined();
   });
 });

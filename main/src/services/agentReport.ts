@@ -54,6 +54,9 @@ const agentReportSchema = boundary.object({
 });
 
 /** Validates a report request and bounds its text; throws a message the CLI prints as is. */
+/** Why a report that isn't blocked can't name a tab to act in. */
+export const ACT_IN_NOT_BLOCKED = 'act-in goes only with state blocked: it is the tab the person must act in to answer its question';
+
 export function normalizeAgentReport(input: AgentReportInput, reportedAt: string): TerminalAgentReport {
   if (!AGENT_REPORT_STATES.includes(input.state)) {
     throw new Error(`state must be one of: ${AGENT_REPORT_STATES.join(', ')}`);
@@ -76,7 +79,7 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
     throw new Error('headline and subhead go only with state blocked: they are the small text of its question card');
   }
   if (input.state !== 'blocked' && input.actIn !== undefined) {
-    throw new Error('act-in goes only with state blocked: it is the tab the person must act in to answer its question');
+    throw new Error(ACT_IN_NOT_BLOCKED);
   }
   const summaryPath = input.summaryPath?.trim();
   if (summaryPath !== undefined && summaryPath.length > MAX_SUMMARY_PATH_LENGTH) {

@@ -19,13 +19,37 @@ export function openTabInPane(link: NotifyTabLink, open: typeof openPaneTarget =
   return open({ paneId: link.pane, panelId: link.panel });
 }
 
+/** How long a switch may take before the linked tab is no longer brought forward. */
+const ACTIVATE_WITHIN_MS = 30_000;
+
+/**
+ * Brings the tab forward once its Pane's tabs are loaded. A machine switch clears every activation
+ * request while it restores the new host, so the request is made only after that, when the tab is there.
+ */
+function activateWhenLoaded(link: NotifyTabLink, within = ACTIVATE_WITHIN_MS): void {
+  const loaded = () => usePanelStore.getState().panels[link.pane]?.some((panel) => panel.id === link.panel) === true;
+  const activate = () => usePanelStore.getState().requestActivation({ sessionId: link.pane, panelId: link.panel });
+  if (loaded()) {
+    activate();
+    return;
+  }
+  const stop = usePanelStore.subscribe(() => {
+    if (!loaded()) return;
+    stop();
+    clearTimeout(timer);
+    activate();
+  });
+  const timer = setTimeout(stop, within);
+}
+
 /**
  * A tab on another machine, opened the way View live does: the app goes to that machine's Pane on
  * that tab, and a browser tab shows the host's live page (where the agent stopped), not this
  * screen's own copy of it.
  */
-export function openTabOnMachine(machineId: string, link: NotifyTabLink, paneName: string, open: typeof openOnMachine = openOnMachine): Promise<MachineOpenOutcome> {
+export async function openTabOnMachine(machineId: string, link: NotifyTabLink, paneName: string, open: typeof openOnMachine = openOnMachine): Promise<MachineOpenOutcome> {
   viewLive(link.panel, undefined);
-  usePanelStore.getState().requestActivation({ sessionId: link.pane, panelId: link.panel });
-  return open(machineId, { kind: 'pane', id: link.pane, name: paneName });
+  const outcome = await open(machineId, { kind: 'pane', id: link.pane, name: paneName });
+  if (outcome.kind === 'opened' || outcome.kind === 'here') activateWhenLoaded(link);
+  return outcome;
 }

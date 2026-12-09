@@ -8466,9 +8466,11 @@ describe('runpane IPC handlers', () => {
       await expect(report({ actIn: 'elsewhere' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN' });
       await expect(report({ actIn: 'no-such-tab' })).rejects.toMatchObject({ code: 'ERR_REPORT_ACT_IN', next: expect.stringContaining('runpane panels list') });
       await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', actIn: 'signin-tab' }])).rejects.toThrow('act-in goes only with state blocked');
+      // The state is what's wrong, even with a tab that isn't this Pane's.
+      await expect(registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'ready', actIn: 'no-such-tab' }])).rejects.toThrow('act-in goes only with state blocked');
     });
 
-    it('names an acknowledged answer that has not reached its worker tab, so the orchestrator passes it on (#1976)', async () => {
+    it('names an acknowledged answer Pane could not type into its worker tab, and never one still queued for it (#1976)', async () => {
       const services = createServices({ workspaceJournal: new WorkspaceJournal() });
       const registry = createRegistry(services);
       const store = services.approvalStore;
@@ -8482,8 +8484,9 @@ describe('runpane IPC handlers', () => {
 
       vi.spyOn(store, 'readItem').mockReturnValue(answered({ undelivered: { reason: 'Pane can not see what runs in its tab', at: 3_000 } }));
       expect(await ack()).toMatchObject({ acknowledged: ['q-9'], undelivered: [{ id: 'q-9', answer: 'Invoice id', worker: 'api-fix', panelId: terminalPanel.id, undelivered: 'Pane can not see what runs in its tab' }] });
+      // Queued: Pane types it at the tab's next prompt, so passing it on as well would deliver it twice.
       vi.mocked(store.readItem).mockReturnValue(answered({}));
-      expect((await ack()).undelivered).toEqual([expect.objectContaining({ undelivered: 'Pane has not typed it into its tab yet' })]);
+      expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });
       // One that reached the tab says nothing more.
       vi.mocked(store.readItem).mockReturnValue(answered({ delivered: { via: 'tab', at: 3_000 } }));
       expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });
@@ -11364,6 +11367,7 @@ describe('runpane IPC handlers', () => {
 
       await expect(registry.invoke('runpane:panels:open', [{ url: `pane://open?pane=${session.id}&panel=closed-tab`, source: 'agent' }])).rejects.toMatchObject({ code: 'ERR_PANEL_OPEN_LINK', message: expect.stringContaining('has no tab closed-tab') });
       await expect(registry.invoke('runpane:panels:open', [{ url: `pane://open?pane=${session.id}`, source: 'agent' }])).rejects.toMatchObject({ code: 'ERR_PANEL_OPEN_LINK', next: expect.stringContaining('runpane links open') });
+      await expect(registry.invoke('runpane:panels:open', [{ paneId: 'other-pane', url: `pane://open?pane=${session.id}&panel=signin-tab`, source: 'agent' }])).rejects.toMatchObject({ code: 'ERR_PANEL_OPEN_LINK', next: expect.stringContaining('Leave --pane out') });
     });
 
     it('opens an HTML file in the editor preview in split view by default', async () => {

@@ -35,7 +35,8 @@ import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes'
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { isTabLink, tabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyTabLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
@@ -1150,7 +1151,7 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
   }
   if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (card.links) {
-    const files = card.links.map(link => (!isTabLink(link) && 'path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
+    const files = (checkedFileTabLinks(card.links, 'needs_you.files') ?? []).map(link => (!isTabLink(link) && 'path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
     const fitted = fitLinks([...request.links ?? [], ...files], request.context);
     request.links = fitted.links;
     if (fitted.context !== undefined) request.context = fitted.context;
@@ -1207,24 +1208,6 @@ export function parseRewriteQuestion(value: PaneCommandValue, cwd?: string): Not
   return { ...question, ui: question.ui, title: question.title };
 }
 
-/** A Pane or panel id, as a pane:// link takes it. */
-const TAB_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/u;
-const TAB_LINK_FORM = '{"label":…,"panel":"<panel-id>"}';
-
-/**
- * A link to a Pane tab. A tab on this computer is checked and its Pane filled in; one this computer
- * doesn't hold needs its `pane` (a Session member on another machine), and opening it says if it is gone.
- */
-function tabLinkOf(label: string, panel: string, pane: string | undefined, where: string): NotifyTabLink {
-  if (!TAB_ID.test(panel)) throw invalid(`${where}.panel must be a tab's panel id, from runpane panels list.`);
-  if (pane !== undefined && !TAB_ID.test(pane)) throw invalid(`${where}.pane must be a Pane id, from runpane panes list.`);
-  const local = panelManager.getPanel(panel);
-  if (local && pane && local.sessionId !== pane) throw invalid(`${where}.panel ${panel} is a tab of Pane ${local.sessionId}, not ${pane}; leave pane out, or give that Pane.`);
-  const paneId = local?.sessionId ?? pane;
-  if (!paneId) throw invalid(`${where}.panel ${panel} is no tab on this computer (runpane panels list --pane <pane-id> shows a Pane's tabs); for a tab on another machine, also give its "pane".`);
-  return tabLink(label, paneId, panel);
-}
-
 /**
  * Related links: up to 6, each a label and exactly one of a file path (relative to the asking
  * folder), an http(s) URL, another approval, or a Pane tab (`panel`, with an optional `pane`).
@@ -1242,7 +1225,7 @@ function parseLinks(links: Array<{ label: string; path?: string; url?: string; a
     const panel = link.panel?.trim();
     if ([filePath, url, approval, panel].filter(Boolean).length !== 1) throw invalid(`${where} needs exactly one of path, url, approval or panel.`);
     if (link.pane?.trim() && !panel) throw invalid(`${where}.pane only goes with panel: a tab is linked as ${TAB_LINK_FORM}.`);
-    if (panel) return tabLinkOf(label, panel, link.pane?.trim() || undefined, where);
+    if (panel) return checkedTabLink({ label, panel, pane: link.pane?.trim() || undefined }, where);
     if (approval) return { label, approval };
     if (url) {
       if (/^pane:/iu.test(url)) throw invalid(`${where}.url is a pane:// link, and url is only for http(s) pages; link a Pane tab as ${TAB_LINK_FORM}, with the panel id from the link's panel=.`);

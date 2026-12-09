@@ -7,6 +7,7 @@ import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
 import { useConfigStore } from '../../stores/configStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { ApprovalColumn, ApprovalSentBefore, LinkTab } from './ApprovalColumn';
+import { TabLinkHeader } from './ApprovalTabLink';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -183,16 +184,25 @@ describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
     expect(show({ ...blocked, links: [staging] })).not.toContain('data-testid="approval-act-in"');
   });
 
-  it("draws the tab itself beside the card, with a way to its Pane", () => {
+  it("draws the tab beside the card only once Pane has found it, headed by Pane's own record of it", () => {
     const markup = renderToStaticMarkup(<LinkTab item={blocked} link={signIn} target={undefined} onOpenApproval={() => undefined} />);
     expect(markup).toContain('data-testid="approval-tab-link" data-panel-id="signin-tab"');
-    expect(text(button(markup, 'approval-tab-link-open-pane'))).toBe('Open in Pane');
+    // Its Pane isn't loaded in this render: no tab to type into, and no header naming one.
+    expect(markup).not.toContain('approval-tab-link-header');
+  });
+
+  it("names the tab by its own title, Pane and machine, and the asker's label only when it differs", () => {
+    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} pane={{ name: 'api-fix' }} panel={{ title }} machine={machine} />);
+    const misleading = header('Terminal (zsh)', 'mac-studio');
+    expect(text(misleading)).toBe('Terminal (zsh) · in api-fix on mac-studio Linked as “Open Stripe sign-in” Open in Pane');
+    expect(text(header('Open Stripe sign-in'))).toBe('Open Stripe sign-in · in api-fix Open in Pane');
   });
 
   it("offers another machine's tab as View live there, and draws none of it here", () => {
     const remote = { ...blocked, machineId: 'studio', machine: 'mac-studio' };
     const markup = renderToStaticMarkup(<LinkTab item={remote} link={signIn} target={undefined} onOpenApproval={() => undefined} />);
-    expect(text(markup)).toBe('Open Stripe sign-in is a tab on mac-studio. View it live on mac-studio');
+    expect(text(markup)).toContain('This card links a tab on mac-studio, which the asker calls “Open Stripe sign-in”.');
+    expect(text(markup)).toContain('View it live on mac-studio');
     expect(markup).not.toContain('data-testid="approval-tab-link"');
   });
 });

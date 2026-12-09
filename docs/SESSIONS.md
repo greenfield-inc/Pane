@@ -2185,7 +2185,7 @@ default), a Session has one voice to the person: its orchestrator.
   not the orchestrator is running: `answer: Q-n → <answer> (by you)`, once its
   agent is at its prompt ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md) has the rule).
   An answer Pane can't type shows in `runpane inbox` as `undelivered`, and
-  `runpane inbox ack` names each one it clears that has not reached its tab; the
+  `runpane inbox ack` names each one it clears that Pane could not type; the
   orchestrator passes it on unless its tab closed. A relayed question stays
   open after its worker's tab closes, since its orchestrator can still read a
   reply to it (the reply goes to the orchestrator). The tab can

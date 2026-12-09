@@ -2,7 +2,9 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { panelManager } from '../panelManager';
+import type { ToolPanel } from '../../../../shared/types/panels';
 import { journalAgentReport, normalizeAgentReport } from '../agentReport';
 import { mainTabLink, NOTIFY_LINK_LABEL_MAX } from '../../../../shared/types/notify';
 import { actInLabel, statusCard, workerCard, workerReportCard } from './workerContext';
@@ -165,13 +167,39 @@ describe("a blocked report's own buttons (--choices, --questions)", () => {
     expect([...actInLabel('x'.repeat(200))].length).toBeLessThanOrEqual(NOTIFY_LINK_LABEL_MAX);
   });
 
-  it('reads a pane:// link to a tab in needs_you.files as a tab link (#1975)', () => {
-    const withTab = JSON.stringify({ needs_you: { why: 'Sign in first.', questions: [{ q: 'Signed in?' }], files: ['pane://open?pane=worker&panel=signin-tab', 'pane://open?pane=worker'] } });
-    expect(workerCard(withTab, 'Q-4: Sign in to Stripe?').links).toEqual([
-      { label: 'Pane tab', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab' },
-      // A link to a whole Pane names no tab, so it stays what it was: a path the card lists.
-      { label: 'open?pane=worker', path: 'pane://open?pane=worker' },
-    ]);
+  describe('a pane:// link to a tab in needs_you.files (#1975)', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const signIn: ToolPanel = { id: 'signin-tab', sessionId: 'worker', type: 'browser', title: 'Stripe sign-in', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+    const withFiles = (files: string[]) => JSON.stringify({ needs_you: { why: 'Sign in first.', questions: [{ q: 'Signed in?' }], files } });
+    const tabs = () => {
+      vi.spyOn(panelManager, 'getPanelsForSession').mockImplementation(paneId => (paneId === 'worker' ? [signIn] : []));
+      return vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => (panelId === 'signin-tab' ? {
+      ...signIn, id: panelId,
+    } : undefined));
+    };
+
+    it('is a tab link named by the tab\'s own title, checked as --links are', () => {
+      tabs();
+      expect(workerCard(withFiles(['pane://open?pane=worker&panel=signin-tab']), 'Q-4: Sign in to Stripe?').links).toEqual([
+        { label: 'Stripe sign-in', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab' },
+      ]);
+      expect(() => workerCard(withFiles(['pane://open?pane=other&panel=signin-tab']), 'Q-4: Sign in to Stripe?')).toThrow('is a tab of Pane worker, not other');
+      expect(() => workerCard(withFiles(['pane://open?pane=worker&panel=bad tab']), 'Q-4: Sign in to Stripe?')).toThrow("must be a tab's panel id");
+      expect(() => workerCard(withFiles(['pane://open?pane=worker&panel=closed-tab']), 'Q-4: Sign in to Stripe?')).toThrow('closed-tab is no longer a tab of Pane worker');
+      // A Pane this computer doesn't hold: a tab on another machine, as --links takes it.
+      expect(workerCard(withFiles(['pane://open?pane=remote&panel=remote-tab']), 'Q-4: Sign in to Stripe?').links).toEqual([{ label: 'Pane tab', panel: 'remote-tab', pane: 'remote', url: 'pane://open?pane=remote&panel=remote-tab' }]);
+    });
+
+    it('is refused when it names no tab, never read as a file', () => {
+      tabs();
+      expect(() => workerCard(withFiles(['pane://open?pane=worker']), 'Q-4: Sign in to Stripe?')).toThrow('pane://open?pane=worker names no tab');
+    });
+
+    it('is left off a card rebuilt later once it no longer checks out', () => {
+      tabs();
+      const card = workerCard(withFiles(['pane://open?pane=worker', 'pane://open?pane=worker&panel=closed-tab', 'pane://open?pane=worker&panel=signin-tab']), 'Q-4: Sign in to Stripe?', { quietly: true });
+      expect(card.links).toEqual([{ label: 'Stripe sign-in', panel: 'signin-tab', pane: 'worker', url: 'pane://open?pane=worker&panel=signin-tab' }]);
+    });
   });
 
   it('give each of several questions its own buttons', () => {
