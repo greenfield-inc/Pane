@@ -112,3 +112,21 @@ export function typeBulletEdit(box: HTMLTextAreaElement, edit: BulletEdit) {
   }
   box.setSelectionRange(edit.selectionStart, edit.selectionEnd);
 }
+
+/** A bullet's marker ("-" or "*") at index in the text, and its nesting level (two spaces a level). */
+export interface BulletMarker {
+  index: number;
+  level: number;
+}
+
+/** Where the input draws a round bullet over a list marker, in text order (T-198). */
+export function bulletMarkers(text: string): BulletMarker[] {
+  const markers: BulletMarker[] = [];
+  let start = 0;
+  for (const line of text.split('\n')) {
+    const bullet = BULLET.exec(line);
+    if (bullet) markers.push({ index: start + bullet[1].length, level: Math.floor(bullet[1].length / INDENT.length) });
+    start += line.length + 1;
+  }
+  return markers;
+}

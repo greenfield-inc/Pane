@@ -466,7 +466,13 @@ composer marks it in amber like a mode that never asks.
   first, and never sends), Enter on an empty bullet ends the list, and
   Tab / Shift-Tab indent and outdent it by two spaces. Shift-Tab on a bullet
   with no indent left moves focus out of the input. Off a bullet, Enter sends
-  as usual. The message is sent as the plain markdown you see.
+  as usual. While you type, a bullet shows as a round dot (hollow one level in,
+  square the next) drawn over its `-`; Backspace after the dot leaves the `-`.
+  Wrapped lines still start at the left edge: the input is a text box, and
+  hanging them would need a rich-text input. The draft, the copy and the
+  message stay plain markdown (`- item`). The dots come from
+  `ComposerHighlight`, which then draws the text itself while the text box
+  keeps the caret, selection and spell check.
 - The dock (approval and question cards, the status bar, the composer) floats
   over the conversation: only its cards and rows cover it, and the conversation
   shows, scrolls and takes clicks in the gaps around them. Every card, row and
