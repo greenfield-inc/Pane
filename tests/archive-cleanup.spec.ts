@@ -193,6 +193,14 @@ test('the popover holds the archived list with its actions, by keyboard', async 
   const deleteAll = archived.getByRole('button', { name: 'Permanently delete all archived panes' });
   await expect(deleteAll).toBeVisible();
   // Opening focuses the popover, not its first button, so Enter can't delete everything.
+  const body = popover.getByRole('group', { name: 'Archive jobs and archived Sessions' });
+  await expect(body).toBeFocused();
+  await expect(deleteAll).not.toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(deleteAll).toBeFocused();
+  // The arrow keys move between controls only: wrapping up and back never stops on the popover itself.
+  await page.keyboard.press('ArrowUp');
+  await expect(body).not.toBeFocused();
   await expect(deleteAll).not.toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(deleteAll).toBeFocused();

@@ -152,7 +152,7 @@ interface SidebarProps {
 
 const REMOTE_DESKTOP_URL = 'https://remotedesktop.google.com/access';
 const REMOTE_DESKTOP_TOOLTIP = 'Use Remote Desktop to access the host device for Electron apps, native windows, and UI running on the remote machine.';
-type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived';
+type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions';
 const COMPACT_RAIL_BUTTON = 'relative flex h-9 min-h-9 w-9 min-w-9 shrink-0 items-center justify-center rounded transition-colors focus:outline-none focus:ring-2 focus:ring-interactive';
 const COMPACT_RAIL_IDLE = 'text-text-tertiary hover:bg-surface-hover hover:text-text-primary';
 const COMPACT_RAIL_ACTIVE = 'bg-surface-selected text-text-primary';
@@ -189,7 +189,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     repositories: true,
     sshHosts: true,
     sessions: true,
-    archived: false,
   });
   const { connectionState: remoteConnectionState, hostState: remoteHostState } = useRemoteRuntimeState();
   const { presence: remotePresence } = useConnectionPresence(remoteConnectionState);
@@ -213,7 +212,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             repositories: result.data.repositoriesSectionExpanded ?? true,
             sshHosts: result.data.sshHostsSectionExpanded ?? true,
             sessions: result.data.sessionsSectionExpanded ?? true,
-            archived: result.data.archivedSectionExpanded ?? false,
           });
         }
       } catch (error) {

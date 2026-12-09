@@ -73,7 +73,8 @@ export function ArchiveButton({ className }: { className?: string }) {
         onOpenChange={open => { if (open) archived.load(); }}
         footer={({ close }) => (
           // Opening focuses the popover itself, never its first button: that can be Delete all.
-          <div className="flex flex-col focus:outline-none" tabIndex={0} data-autofocus>
+          // tabIndex -1 keeps it out of Tab and the arrow keys, which move between its controls.
+          <div role="group" aria-label="Archive jobs and archived Sessions" className="flex flex-col focus:outline-none" tabIndex={-1} data-autofocus>
             <ArchiveJobList jobs={jobs} />
             {jobs.tasks.length > 0 && <div className="pane-glass-divider border-t border-border-secondary my-1" />}
             <ArchivedSessionsList archived={archived} onOpen={close} />
