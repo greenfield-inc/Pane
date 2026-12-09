@@ -645,6 +645,26 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(existsSync(path.join(f.source, 'keep.txt'))).toBe(true);
   });
 
+  it('removes a chat attachment\'s own folder with the Pane\'s pasted files, and leaves other Panes\' files', async () => {
+    const f = fixture();
+    const files = path.join(f.root, 'data', 'files');
+    // A chat attachment keeps its name in a folder of its own (D-162); a terminal paste is a plain file.
+    const attachment = path.join(files, `${f.session.id}_1700000000000_abc1234`, 'report.pdf');
+    mkdirSync(path.dirname(attachment), { recursive: true });
+    writeFileSync(attachment, 'pdf');
+    writeFileSync(path.join(files, `${f.session.id}_1700000000001_def5678.txt`), 'paste');
+    const other = path.join(files, 'pane-2_1700000000000_abc1234', 'keep.pdf');
+    mkdirSync(path.dirname(other), { recursive: true });
+    writeFileSync(other, 'other');
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    f.restart();
+    await settled(f, 'completed');
+    expect(existsSync(path.dirname(attachment))).toBe(false);
+    expect(existsSync(path.join(files, `${f.session.id}_1700000000001_def5678.txt`))).toBe(false);
+    expect(readFileSync(other, 'utf8')).toBe('other');
+  });
+
   it('does not blame the worktree folder for a file held open after the worktree was removed', async () => {
     const f = fixture();
     const images = path.join(f.root, 'data', 'images');

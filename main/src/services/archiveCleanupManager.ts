@@ -402,7 +402,15 @@ export class ArchiveCleanupManager {
             throw cause;
           });
           for (const entry of entries.filter(name => name.startsWith(`${job.sessionId}_`))) {
-            await archiveFs.unlink(path.join(directory, entry));
+            const target = path.join(directory, entry);
+            // A chat attachment keeps its own name in a folder of its own (D-162); a link is removed, never followed.
+            const stat = await archiveFs.lstat(target).catch((cause: unknown) => {
+              if (archiveErrorCode(cause) === 'ENOENT') return undefined;
+              throw cause;
+            });
+            if (!stat) continue;
+            if (stat.isDirectory()) await archiveFs.rm(target, { recursive: true, force: true });
+            else await archiveFs.unlink(target);
           }
         }
         job.status = 'completed';
