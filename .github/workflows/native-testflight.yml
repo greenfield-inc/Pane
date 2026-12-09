@@ -188,6 +188,10 @@ jobs:
     # The build takes about 20 minutes; waiting for Apple to process the
     # upload can take 30 more.
     timeout-minutes: 130
+    outputs:
+      uploaded: ${{ steps.upload.outputs.uploaded }}
+      number: ${{ steps.build-number.outputs.number }}
+      sha: ${{ steps.build-number.outputs.sha }}
     env:
       UPLOAD: ${{ needs.plan.outputs.mode == 'upload' }}
       LANE: ${{ needs.plan.outputs.lane }}
@@ -241,13 +245,14 @@ jobs:
 
     # An upload builds the tip of main, not the commit that queued it, so a
     # run that waited behind another (or for approval) can't upload older code
-    # last. It takes main's full first-parent history, to list the pull
-    # requests merged since the previous TestFlight build.
+    # last. It takes main's full first-parent history and the testflight/<n>
+    # tags, to list the changes since the previous TestFlight build.
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ env.UPLOAD == 'true' && 'refs/heads/main' || '' }}
         fetch-depth: ${{ env.UPLOAD == 'true' && '0' || '1' }}
+        fetch-tags: ${{ env.UPLOAD == 'true' }}
         filter: ${{ env.UPLOAD == 'true' && 'blob:none' || '' }}
         persist-credentials: false
 
@@ -450,6 +455,29 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
+  # Records which commit an uploaded build was made from, as the tag
+  # testflight/<build number>: the next build's What to Test lists the changes
+  # since it, and no commit hash has to sit in the notes testers read. Its own
+  # job, so only it may write to the repository, and it holds no key. A
+  # failure only warns: the build is uploaded.
+  tag:
+    name: Tag the build's commit
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.uploaded == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+    - name: Create the tag
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NUMBER: ${{ needs.build.outputs.number }}
+        SHA: ${{ needs.build.outputs.sha }}
+      run: |
+        gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/testflight/$NUMBER" -f "sha=$SHA" --silent \
+          || echo "::warning::Could not create the tag testflight/$NUMBER on $SHA, so the next build's What to Test will list recent changes instead of the changes since this build. Create it by hand: git tag testflight/$NUMBER $SHA && git push origin testflight/$NUMBER"
+
   # Takes a build that is already in TestFlight through the lane without
   # building (`build` set), or shows what a lane would do (`dry_run`). On
   # Linux: nothing here needs a Mac. Every refusal ends green with a warning
@@ -486,13 +514,14 @@ jobs:
         done
         [ "$failed" = false ]
 
-    # The full first-parent history of main, to list the pull requests merged
-    # since the previous TestFlight build.
+    # The full first-parent history of main and the testflight/<n> tags, to
+    # list the changes since the previous TestFlight build.
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: refs/heads/main
         fetch-depth: 0
+        fetch-tags: true
         filter: blob:none
         persist-credentials: false
 
