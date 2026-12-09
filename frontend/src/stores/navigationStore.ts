@@ -59,7 +59,7 @@ interface NavigationState {
   hydrateExpandedSessions: (sessionIds: string[]) => void;
   toggleSessionExpanded: (sessionId: string) => string[];
 
-  // Repositories open inside the sidebar's Archived list, kept here for the same reason.
+  // Repositories open inside the archive popover's list, kept here for the same reason.
   expandedArchivedProjects: Set<number>;
   hydrateExpandedArchivedProjects: (projectIds: number[]) => void;
   toggleArchivedProjectExpanded: (projectId: number) => number[];
