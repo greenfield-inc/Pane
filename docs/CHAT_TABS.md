@@ -472,7 +472,8 @@ composer marks it in amber like a mode that never asks.
   hanging them would need a rich-text input. The draft, the copy and the
   message stay plain markdown (`- item`). The dots come from
   `ComposerHighlight`, which then draws the text itself while the text box
-  keeps the caret, selection and spell check.
+  keeps the caret, selection and spell check (while an input method composes,
+  the text box draws its own text). Lines in a fenced code block get no dot.
 - The dock (approval and question cards, the status bar, the composer) floats
   over the conversation: only its cards and rows cover it, and the conversation
   shows, scrolls and takes clicks in the gaps around them. Every card, row and
