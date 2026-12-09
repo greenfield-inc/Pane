@@ -145,19 +145,27 @@ if (shots) for (const theme of ['light', 'dark']) {
 
 // T-198: a bullet line shows a round bullet while you type; the text stays plain markdown.
 const layer = (page: Page) => page.locator('.chat-input-box > .chat-input-highlight');
-const glyphs = (page: Page) => layer(page).locator('.chat-bullet').evaluateAll(spans => spans.map(span => span.getAttribute('data-glyph')));
-/** The layer draws exactly the box's text, so the box's caret and selection sit on it. */
+const levels = (page: Page) => layer(page).locator('.chat-bullet').evaluateAll(spans => spans.map(span => span.getAttribute('data-level')));
+const transparent = 'rgba(0, 0, 0, 0)';
+const textColor = (page: Page) => input(page).evaluate(box => getComputedStyle(box).color);
+/** The layer draws exactly the box's text, wrapped at the same points, so the box's caret and selection sit on it. */
 async function drawsTheBox(page: Page) {
   const [drawn, value] = await Promise.all([layer(page).evaluate(element => element.textContent?.replace(/\u200b$/, '')), input(page).inputValue()]);
   expect(drawn).toBe(value);
-  const heights = await page.evaluate(() => {
+  const lines = await page.evaluate(() => {
     const box = document.querySelector<HTMLTextAreaElement>('textarea.chat-input')!;
     const drawnLayer = document.querySelector<HTMLElement>('.chat-input-box > .chat-input-highlight')!;
-    return { box: box.scrollHeight, layer: drawnLayer.scrollHeight, textColor: getComputedStyle(box).color };
+    // The layer takes the box's height; unset it to measure its own.
+    const height = drawnLayer.style.height;
+    drawnLayer.style.height = 'auto';
+    const measured = { layer: drawnLayer.scrollHeight, box: box.scrollHeight, width: drawnLayer.clientWidth === box.clientWidth };
+    drawnLayer.style.height = height;
+    return measured;
   });
-  // Same lines in both: a gap that grew with each line would mean the wrapping differs.
-  expect(Math.abs(heights.layer - heights.box)).toBeLessThanOrEqual(1);
-  expect(heights.textColor).toBe('rgba(0, 0, 0, 0)');
+  // A layer that wrapped differently would have more or fewer lines than the box.
+  expect(Math.abs(lines.layer - lines.box)).toBeLessThanOrEqual(1);
+  expect(lines.width).toBe(true);
+  expect(await textColor(page)).toBe(transparent);
 }
 
 test('typing "- " shows a round bullet, nested levels a hollow one, and the box keeps the markdown', async ({ page }) => {
@@ -168,12 +176,12 @@ test('typing "- " shows a round bullet, nested levels a hollow one, and the box 
   await page.keyboard.type('-');
   await expect(layer(page)).toHaveCount(0);
   await page.keyboard.type(' first point, long enough to wrap onto a second line in a narrow column of the chat');
-  await expect.poll(() => glyphs(page)).toEqual(['•']);
+  await expect.poll(() => levels(page)).toEqual(['0']);
   await drawsTheBox(page);
   await page.keyboard.press('Enter');
   await page.keyboard.type('nested');
   await page.keyboard.press('Tab');
-  await expect.poll(() => glyphs(page)).toEqual(['•', '◦']);
+  await expect.poll(() => levels(page)).toEqual(['0', '1']);
   await expect(input(page)).toHaveValue('Plan:\n- first point, long enough to wrap onto a second line in a narrow column of the chat\n  - nested');
   await drawsTheBox(page);
   if (shots) await page.locator('.chat-composer').screenshot({ path: path.join(shots, `bullets-${test.info().project.name}.png`) });
@@ -183,13 +191,12 @@ test('Backspace right after a bullet takes it back to "-", then to nothing, and 
   await open(page, `status=1&width=${width()}`);
   await input(page).click();
   await page.keyboard.type('- ');
-  await expect.poll(() => glyphs(page)).toEqual(['•']);
-  await expect(page.locator('.chat-input-box')).toHaveAttribute('data-bullets', '');
+  await expect.poll(() => levels(page)).toEqual(['0']);
+  expect(await textColor(page)).toBe(transparent);
   await page.keyboard.press('Backspace');
   await expect(input(page)).toHaveValue('-');
   await expect(layer(page)).toHaveCount(0);
-  await expect(page.locator('.chat-input-box')).not.toHaveAttribute('data-bullets');
-  expect(await input(page).evaluate(box => getComputedStyle(box).color)).not.toBe('rgba(0, 0, 0, 0)');
+  expect(await textColor(page)).not.toBe(transparent);
   await page.keyboard.press('Backspace');
   await expect(input(page)).toHaveValue('');
 });
@@ -201,7 +208,7 @@ test('a pasted list shows bullets, copies and sends as plain markdown, and comes
   await page.evaluate(() => navigator.clipboard.writeText('- one\n  - two\n- three'));
   await page.keyboard.press('ControlOrMeta+v');
   await expect(input(page)).toHaveValue('- one\n  - two\n- three');
-  await expect.poll(() => glyphs(page)).toEqual(['•', '◦', '•']);
+  await expect.poll(() => levels(page)).toEqual(['0', '1', '0']);
   await drawsTheBox(page);
 
   await page.keyboard.press('ControlOrMeta+a');
@@ -211,7 +218,7 @@ test('a pasted list shows bullets, copies and sends as plain markdown, and comes
 
   await page.evaluate(() => window.qaSwitchAway());
   await expect(input(page)).toHaveValue('- one\n  - two\n- three');
-  await expect.poll(() => glyphs(page)).toEqual(['•', '◦', '•']);
+  await expect.poll(() => levels(page)).toEqual(['0', '1', '0']);
 
   await page.getByRole('button', { name: 'Send message' }).click();
   await expect.poll(() => sent(page)).toEqual(['- one\n  - two\n- three']);
@@ -219,15 +226,40 @@ test('a pasted list shows bullets, copies and sends as plain markdown, and comes
   await expect(layer(page)).toHaveCount(0);
 });
 
-test('text being composed with an input method shows on a bullet line', async ({ page, browserName }) => {
+test('while an input method composes on a bullet line the box draws its own text, then the bullet comes back', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'composition goes through the Chrome DevTools Protocol');
   await open(page, `status=1&width=${width()}`);
   await input(page).click();
   await page.keyboard.type('- ');
   const devtools = await page.context().newCDPSession(page);
   await devtools.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
-  await expect(layer(page)).toContainText('にほ');
+  await expect(input(page)).toHaveValue('- にほ');
+  // While composing, the box draws its own text, so the input method's underline shows (#1986 review).
+  await expect(page.locator('.chat-input-box')).toHaveAttribute('data-composing', '');
+  expect(await textColor(page)).not.toBe(transparent);
   await devtools.send('Input.insertText', { text: '日本' });
+  await expect(page.locator('.chat-input-box')).not.toHaveAttribute('data-composing');
   await expect(input(page)).toHaveValue('- 日本');
   await drawsTheBox(page);
+});
+
+test('a draft with a list shows its bullets when the chat opens again in a production build (#1986 review)', async ({ page }) => {
+  // StrictMode runs layout effects twice, which would hide a layer that missed the box on mount.
+  await open(page, `status=1&strict=0&width=${width()}`);
+  await input(page).fill('- one\n  - two, long enough to wrap onto another line in a narrow column of the chat input');
+  await page.evaluate(() => window.qaSwitchAway());
+  await expect(input(page)).toHaveValue('- one\n  - two, long enough to wrap onto another line in a narrow column of the chat input');
+  await expect.poll(() => levels(page)).toEqual(['0', '1']);
+  // Sized to the box on mount, before any typing.
+  expect(await layer(page).evaluate(element => element.style.width)).not.toBe('');
+  await drawsTheBox(page);
+});
+
+test('dictating over a list keeps its bullets in the preview', async ({ page }) => {
+  await open(page, `status=1&dictation=key&width=${width()}`);
+  await input(page).fill('Steps:\n- build\n- ');
+  await page.evaluate(() => window.qaDictation('listening'));
+  const preview = page.getByTestId('chat-dictation-preview');
+  await expect(preview.locator('.chat-bullet')).toHaveCount(2);
+  await expect(preview).toContainText('run the tests again');
 });

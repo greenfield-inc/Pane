@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyBulletEdit, bulletKey, bulletMarkers } from './composerBullets';
+import { applyBulletEdit, BULLET_DRAW_LIMIT, bulletKey, bulletMarkers } from './composerBullets';
 
 /** Presses a key with the caret (or selection) marked by | (or [ and ]) in the text; returns the result the same way. */
 function press(marked: string, key: 'Enter' | 'Tab', shift = false): string | undefined {
@@ -101,5 +101,14 @@ describe('bulletMarkers (T-198)', () => {
 
   it('rounds an odd indent down to the level below', () => {
     expect(bulletMarkers('   - a')).toEqual([{ index: 3, level: 1 }]);
+  });
+
+  it('draws none inside a fenced code block, where markdown shows the line as typed (#1986 review)', () => {
+    const text = '- before\n```js\n/**\n * @param x\n- removed\n```\n- after\n~~~\n- kept as code\n~~~';
+    expect(bulletMarkers(text).map(({ index }) => text.slice(index).split('\n')[0])).toEqual(['- before', '- after']);
+  });
+
+  it('draws none in a draft past the size limit, so a huge paste lays out once', () => {
+    expect(bulletMarkers(`- a\n${'x'.repeat(BULLET_DRAW_LIMIT)}`)).toEqual([]);
   });
 });

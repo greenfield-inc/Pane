@@ -119,13 +119,29 @@ export interface BulletMarker {
   level: number;
 }
 
-/** Where the input draws a round bullet over a list marker, in text order (T-198). */
+/** Past this length a draft draws no bullets, so a huge paste lays out once, not twice (D-7). */
+export const BULLET_DRAW_LIMIT = 100_000;
+const FENCE = /^ {0,3}(```|~~~)/;
+
+/**
+ * Where the input draws a round bullet over a list marker, in text order (T-198). Lines inside a
+ * fenced code block are code, which markdown shows as typed, so they get none.
+ */
 export function bulletMarkers(text: string): BulletMarker[] {
   const markers: BulletMarker[] = [];
+  if (text.length > BULLET_DRAW_LIMIT) return markers;
   let start = 0;
+  let fence: string | undefined;
   for (const line of text.split('\n')) {
-    const bullet = BULLET.exec(line);
-    if (bullet) markers.push({ index: start + bullet[1].length, level: Math.floor(bullet[1].length / INDENT.length) });
+    const opens = FENCE.exec(line)?.[1];
+    if (fence) {
+      if (opens === fence) fence = undefined;
+    } else if (opens) {
+      fence = opens;
+    } else {
+      const bullet = BULLET.exec(line);
+      if (bullet) markers.push({ index: start + bullet[1].length, level: Math.floor(bullet[1].length / INDENT.length) });
+    }
     start += line.length + 1;
   }
   return markers;
