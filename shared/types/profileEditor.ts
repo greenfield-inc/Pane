@@ -1,4 +1,5 @@
 import { boundary, type BoundarySchema, type JsonValue } from '../validation/boundaryDecoder';
+import { pluginManagementSchema, pluginMigrationNoticeSchema, type PluginManagement, type PluginMigrationNotice } from './pluginManagement';
 
 /**
  * The Profiles tab (T-63 PR 5): the Agent Farm plugins in this computer's Pane, their profiles and
@@ -15,6 +16,11 @@ export interface ProfilesOverview {
    * shipped copy (#1740 review F-3), whose one-time notice hasn't been dismissed. Absent when none.
    */
   recovered?: ProfileRecovery[];
+  /**
+   * The one-time notice the first management pass leaves (T-164 P-15): plugins it moved to Mine.
+   * Absent once dismissed, and while Profiles is off.
+   */
+  migration?: PluginMigrationNotice;
 }
 
 /** One saved-aside plugin the tab tells you about once. */
@@ -34,6 +40,11 @@ export interface ProfilePlugin {
   bundled: boolean;
   /** Ships with Pane and was changed here, so Pane updates no longer replace it (A-3). */
   edited: boolean;
+  /**
+   * Who manages it (T-164): its source (read-only) or you (Mine), where it comes from, and what a
+   * fork started from. Absent from a Pane before T-164; `pluginManagementOf` then works it out.
+   */
+  management?: PluginManagement;
   profiles: ProfileSummary[];
   /** Every file in the plugin's sections and plugin.yaml, relative with `/`, sorted. */
   files: string[];
@@ -201,6 +212,7 @@ export const profilePluginSchema: BoundarySchema<ProfilePlugin> = boundary.objec
   description: boundary.optional(boundary.string),
   bundled: boundary.boolean,
   edited: boundary.boolean,
+  management: boundary.optional(pluginManagementSchema),
   profiles: boundary.array(profileSummarySchema),
   files: boundary.array(boundary.string),
 });
@@ -210,7 +222,24 @@ export const profilesOverviewSchema: BoundarySchema<ProfilesOverview> = boundary
   machine: boundary.string,
   error: boundary.optional(boundary.string),
   recovered: boundary.optional(boundary.array(boundary.object({ id: boundary.string, plugin: boundary.string, folder: boundary.string }))),
+  migration: boundary.optional(pluginMigrationNoticeSchema),
 });
+
+/**
+ * The order plugins list in, everywhere (main's list and the Profiles screen's groups, QA F3): Pane's
+ * own plugins first, then by name. A plugin's profiles keep their own order.
+ */
+export function comparePlugins(a: Pick<ProfilePlugin, 'name' | 'bundled'>, b: Pick<ProfilePlugin, 'name' | 'bundled'>): number {
+  return Number(b.bundled) - Number(a.bundled) || a.name.localeCompare(b.name);
+}
+
+/**
+ * Who manages a plugin as the Profiles screen groups it: its own management state, or for a Pane
+ * that sent none, Pane's own unedited plugin is managed by it and anything else is yours.
+ */
+export function pluginManagementOf(plugin: Pick<ProfilePlugin, 'management' | 'bundled' | 'edited'>): PluginManagement {
+  return plugin.management ?? { managedBy: plugin.bundled && !plugin.edited ? 'plugin' : 'me' };
+}
 
 export const profilePhotosSchema: BoundarySchema<ProfilePhotos> = boundary.object({
   profiles: boundary.record(boundary.string),

@@ -269,6 +269,12 @@ export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOp
           <MarkdownPreview content={body} />
         </CoverSection>
       )}
+      {/* What it runs (T-164 states 4, 6, 7), on the profile's own cover. */}
+      {!subagent && runs && (
+        <CoverSection title="What it runs">
+          <p className="text-[13px] text-text-primary" data-testid="profiles-cover-main-agent"><span className="text-text-tertiary">Main agent</span> · {runs}</p>
+        </CoverSection>
+      )}
       {facts.subagents.length > 0 && (
         <CoverSection title="Subagents">
           <div className="flex flex-wrap gap-1.5">{facts.subagents.map(item => <Chip key={item.id} onClick={() => onOpenSubagent(item.id)}>{item.label}</Chip>)}</div>

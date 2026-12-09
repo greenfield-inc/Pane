@@ -63,6 +63,8 @@ interface ProfilesState {
   dismissRecovery: (id: string) => Promise<void>;
   /** Opens the folder a saved-aside plugin is in. */
   openRecovery: (id: string) => Promise<void>;
+  /** Hides the "moved to Mine" notice for good (T-164 P-15). */
+  dismissMigration: () => Promise<void>;
   /** How each of your other computers stands with this one's profiles; null until read. */
   sync: ProfileSyncStatus | null;
   loadSync: () => Promise<void>;
@@ -347,6 +349,10 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
     },
     openRecovery: async (id) => {
       await answer(api().openRecovery(id), nothing);
+    },
+    dismissMigration: async () => {
+      await answer(api().dismissMigration(), nothing);
+      set(state => (state.overview?.migration ? { overview: { ...state.overview, migration: undefined } } : {}));
     },
     sync: null,
     loadSync: async () => {

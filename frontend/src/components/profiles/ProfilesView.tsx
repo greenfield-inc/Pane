@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, ImageIcon, Pencil, Pin, Plus, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bot, ChevronDown, ChevronRight, FileText, FolderOpen, GitFork, ImageIcon, MessageSquarePlus, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Sparkles, X } from 'lucide-react';
 import { DEFAULT_AGENT_ID, agentLabel, configuredAgent } from '../../../../shared/agents';
 import { plainProfileAgents } from '../../../../shared/agentProfiles';
 import { MAX_PROFILE_PHOTO_BYTES, PROFILE_NAME_PATTERN, type ProfileNewFileKind, type ProfilePlugin, type ProfileRecovery, type ProfileSubagentNode, type ProfileSummary } from '../../../../shared/types/profileEditor';
+import type { PluginMigrationNotice } from '../../../../shared/types/pluginManagement';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { profilePhotoSource, useProfilesStore } from '../../stores/profilesStore';
 import { usePausableDismiss } from '../../hooks/usePausableDismiss';
 import { cn } from '../../utils/cn';
+import { requestOpenNewSession } from '../../utils/openNewSession';
 import { requestOpenSettings } from '../../utils/openSettings';
 import { profileDisplayName } from '../../utils/profileAvatar';
 import { Modal } from '../ui/Modal';
@@ -20,10 +22,11 @@ import { ProfileAvatar } from './ProfileAvatar';
 import { PROFILES_FIND_ID, ProfileFilePane } from './ProfileFilePane';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { ProfileTree } from './ProfileTree';
-import { isPinned, splitPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
+import { isPinned, togglePinnedProfile, usePinnedProfiles } from './profilePins';
+import { groupProfiles, isFork, profileTitle, type ProfileItem } from './profileGroups';
+import { profileOwnership } from './profileOwnership';
 import { PHOTO_ACCEPT, PHOTO_SAMPLES, readSvgPhoto } from './profilePhotos';
 import { leaveProfiles } from './profilesNavigation';
-import { directSubagents } from './profilePreview';
 import { openSubagentTab } from './subagentTab';
 import { syncFooterText, syncNowText, syncStateText } from './profileSyncText';
 import { MachineMark } from '../machines/MachineMark';
@@ -57,20 +60,13 @@ function useSessionsByProfile(): Map<string, number> {
   }, [sessions]);
 }
 
-/** A profile's name as people see it: its title from Edit details, else the one Pane makes from its ref. */
-function titleOf(profile: ProfileSummary): string {
-  return profile.title ?? profileDisplayName(profile.ref);
-}
+const titleOf = profileTitle;
 
 /** The agents a profile runs on: "Claude or Codex" for one with both variants, else its harness. */
 function runsOn(profile: ProfileSummary): string {
   return profile.variants?.length ? profile.variants.map(agentLabel).join(' or ') : agentLabel(profile.harness);
 }
 
-/** How many agents a profile links to directly. */
-function subagentCount(profile: ProfileSummary): number {
-  return directSubagents(profile.tree).length;
-}
 
 /** A short notice at the bottom of the tab, which fades after a few seconds unless hovered. */
 function Notice({ text, onDismiss }: { text: string; onDismiss: () => void }) {
@@ -117,6 +113,38 @@ function RecoveryNotice({ recovery }: { recovery: ProfileRecovery }) {
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The one-time notice the first management pass leaves (T-164 P-15, R19 restyled): the plugins it
+ * moved to Mine, your edits kept as they were. Got it hides it for good.
+ */
+function MigrationNotice({ notice }: { notice: PluginMigrationNotice }) {
+  const dismiss = useProfilesStore(state => state.dismissMigration);
+  const [error, setError] = useState<string | null>(null);
+  const count = notice.moved.length;
+  return (
+    <div className="mx-auto mt-4 max-w-[820px] px-6">
+      <div role="status" data-testid="profiles-migration" className="rounded-lg bg-surface-secondary px-4 py-3 text-[13px] text-text-primary">
+        <p>
+          {count === 1 ? `${notice.moved[0].plugin} moved to Mine.` : `${count} plugins moved to Mine.`}{' '}
+          Your edits are kept exactly as they were, and updates never overwrite them.
+        </p>
+        <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[12.5px] text-text-secondary" data-testid="profiles-migration-list">
+          {notice.moved.map(move => (
+            <li key={move.plugin}>
+              <span className="text-text-primary">{move.plugin}</span>
+              {' · '}{move.reason === 'no-source' ? 'made in Pane' : move.from === 'Pane' ? 'edited, from Pane' : `edited, from ${move.from ?? 'its source'}`}
+            </li>
+          ))}
+        </ul>
+        {error && <p role="alert" className="mt-1 text-status-error">{error}</p>}
+        <div className="mt-2">
+          <Button size="sm" variant="secondary" data-testid="profiles-migration-dismiss" onClick={() => { setError(null); dismiss().catch((failure: Error) => setError(failure.message)); }}>Got it</Button>
+        </div>
       </div>
     </div>
   );
@@ -175,6 +203,8 @@ export function ProfilesView() {
   const loadSync = useProfilesStore(state => state.loadSync);
   const follow = useProfilesStore(state => state.follow);
   const syncOn = useSyncOn();
+  // Search stays while a profile is open, so back returns to the same list.
+  const [query, setQuery] = useState('');
 
   useEffect(() => { void load(); }, [load]);
   // Saves sync to your other computers: the footer follows each sync, and saves that arrive show here.
@@ -228,6 +258,19 @@ export function ProfilesView() {
               <h1 className="shrink-0 whitespace-nowrap text-[15px] font-semibold">Profiles</h1>
               {overview && <span className="truncate text-[12px] text-text-tertiary" data-testid="profiles-machine">on {overview.machine}</span>}
               <span className="flex-1" />
+              <label className="flex h-7 w-[220px] min-w-0 items-center gap-1.5 rounded-md bg-surface-secondary px-2 text-text-tertiary focus-within:ring-2 focus-within:ring-interactive">
+                <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={event => setQuery(event.target.value)}
+                  placeholder="Search"
+                  aria-label="Search profiles, skills and agents"
+                  data-testid="profiles-search"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary placeholder:text-text-tertiary focus:outline-none"
+                />
+              </label>
+              {/* Browse profiles (T-164 Phase 4) opens its own view; it isn't shown until that view exists. */}
               {syncOn && (
                 <button
                   type="button"
@@ -245,10 +288,11 @@ export function ProfilesView() {
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {error && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-error">{error}</p>}
+              {overview?.migration && <MigrationNotice notice={overview.migration} />}
               {overview?.recovered?.map(recovery => <RecoveryNotice key={recovery.id} recovery={recovery} />)}
               {overview?.error && <p role="alert" className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-status-warning">{overview.error}</p>}
               {!overview && loading && <p className="mx-auto mt-6 max-w-[820px] px-6 text-[13px] text-text-tertiary">Reading profiles…</p>}
-              {overview && <ProfileList plugins={overview.plugins} />}
+              {overview && <ProfileList plugins={overview.plugins} query={query} />}
             </div>
           </>
         )}
@@ -260,10 +304,10 @@ export function ProfilesView() {
   );
 }
 
-function ProfileRow({ plugin, profile, pinned, sessions, first }: { plugin: ProfilePlugin; profile: ProfileSummary; pinned: boolean; sessions: number; first: boolean }) {
+/** A row: photo, name (with a fork mark for a fork) and one line. Details live in the opened profile. */
+function ProfileRow({ plugin, profile, pinned, first }: { plugin: ProfilePlugin; profile: ProfileSummary; pinned: boolean; first: boolean }) {
   const open = useProfilesStore(state => state.open);
-  const subagents = subagentCount(profile);
-  const meta = [subagents ? `${subagents} subagent${subagents === 1 ? '' : 's'}` : '', sessions ? `${sessions} Session${sessions === 1 ? '' : 's'}` : '', runsOn(profile)].filter(Boolean).join(' · ');
+  const fork = isFork(plugin);
   return (
     <div role="listitem" className="group relative flex items-center rounded-lg hover:bg-surface-hover focus-within:bg-surface-hover">
       <button
@@ -277,13 +321,12 @@ function ProfileRow({ plugin, profile, pinned, sessions, first }: { plugin: Prof
       >
         <ProfileAvatar profileRef={profile.ref} size={30} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[13.5px] font-medium text-text-primary">{titleOf(profile)}</span>
-            {plugin.edited && <span className="shrink-0 rounded-full border border-status-warning px-1.5 text-[10.5px] text-status-warning" data-testid={`profiles-edited-${plugin.name}`}>Edited</span>}
+            {fork && <GitFork className="h-3 w-3 shrink-0 text-text-tertiary" aria-label="Your copy" data-testid={`profile-fork-${profile.ref}`} />}
           </span>
-          <span className="truncate text-[12px] text-text-tertiary">{profile.ref}{profile.description ? ` · ${profile.description}` : ''}</span>
+          <span className="truncate text-[12px] text-text-secondary">{profile.description || runsOn(profile)}</span>
         </span>
-        <span className="shrink-0 whitespace-nowrap text-[12.5px] text-text-secondary">{meta}</span>
       </button>
       <PinButton profile={profile} pinned={pinned} className={cn('absolute right-8', !pinned && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')} />
       <ChevronRight className="pointer-events-none absolute right-2.5 h-4 w-4 text-text-tertiary" aria-hidden="true" />
@@ -291,56 +334,62 @@ function ProfileRow({ plugin, profile, pinned, sessions, first }: { plugin: Prof
   );
 }
 
+const SECTION_HEADING = 'mb-1 mt-5 flex items-center px-2 text-[13px] font-semibold text-text-primary';
+
 /**
- * The list (build-6 feedback items 1 and 2): every profile Agent Farm lists (T-83: the helpers a
- * profile starts are agents in its tree, not profiles), with pinned ones first.
+ * The list (T-164, concept C simplified): **Mine** (made in Pane, and forks) then **Installed**,
+ * grouped under small grey source labels, Greenfield first. Pinned profiles lead their group. Search
+ * narrows every group to profiles whose title, description, plugin, skills or agents match.
  */
-function ProfileList({ plugins }: { plugins: ProfilePlugin[] }) {
-  const used = useSessionsByProfile();
+function ProfileList({ plugins, query }: { plugins: ProfilePlugin[]; query: string }) {
   const pins = usePinnedProfiles();
   const listRef = useRef<HTMLDivElement>(null);
-  const { pinned, rest } = splitPinned(plugins, pins);
+  const { mine, installed } = groupProfiles(plugins, pins, query);
   // Keys belong to the list once it is open: the first profile takes focus.
   useEffect(() => { listRef.current?.querySelector<HTMLElement>('[data-profiles-item]')?.focus({ preventScroll: true }); }, []);
-  if (!pinned.length && !rest.length) {
+  if (!plugins.some(plugin => plugin.profiles.length)) {
     return <p className="mx-auto mt-8 max-w-[820px] px-6 text-[13px] text-text-secondary">No profiles here yet. Use New profile to make one.</p>;
   }
-  const first = (pinned[0] ?? rest[0])?.profile.ref;
-  const row = ({ plugin, profile }: { plugin: ProfilePlugin; profile: ProfileSummary }) => (
-    <ProfileRow key={profile.ref} plugin={plugin} profile={profile} pinned={isPinned(pins, profile.ref)} sessions={used.get(profile.ref) ?? 0} first={profile.ref === first} />
+  if (!mine.length && !installed.length) {
+    return <p className="mx-auto mt-8 max-w-[820px] px-6 text-[13px] text-text-secondary" data-testid="profiles-no-match">No profile matches “{query.trim()}”.</p>;
+  }
+  const first = (mine[0] ?? installed[0]?.items[0])?.profile.ref;
+  const row = ({ plugin, profile }: ProfileItem) => (
+    <ProfileRow key={profile.ref} plugin={plugin} profile={profile} pinned={isPinned(pins, profile.ref)} first={profile.ref === first} />
   );
   return (
-    <div ref={listRef} role="list" aria-label="Profiles" className="mx-auto max-w-[820px] px-6 pb-8 pt-4" onKeyDown={arrowKeys} data-testid="profiles-list">
-      {pinned.length > 0 && (
+    <div ref={listRef} role="list" aria-label="Profiles" className="mx-auto max-w-[820px] px-6 pb-8 pt-1" onKeyDown={arrowKeys} data-testid="profiles-list">
+      {mine.length > 0 && (
         <>
-          <div role="presentation" className="mb-1 mt-3 flex items-center gap-1.5 px-2 text-[12.5px] font-semibold text-text-primary" data-testid="profiles-pinned-heading">
-            <Pin className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />Pinned
-          </div>
-          {pinned.map(row)}
+          <div role="presentation" className={SECTION_HEADING} data-testid="profiles-mine-heading">Mine</div>
+          {mine.map(row)}
         </>
       )}
-      <div role="presentation" className="mb-1 mt-5 flex items-center gap-1.5 px-2 text-[12.5px]" data-testid="profiles-all-heading">
-        <span className="font-semibold text-text-primary">{pinned.length ? 'All profiles' : 'Profiles'}</span>
-        <span className="text-text-tertiary">· {rest.length}</span>
-      </div>
-      {rest.map(row)}
+      {installed.length > 0 && (
+        <>
+          {/* "Checked N min ago" (T-164 Phase 3, update checks) sits at this heading's right once checks exist. */}
+          <div role="presentation" className={SECTION_HEADING} data-testid="profiles-installed-heading">Installed</div>
+          {installed.map(group => (
+            <div key={group.owner} role="presentation" data-testid={`profiles-group-${group.owner}`}>
+              <div role="presentation" className="mb-0.5 mt-2.5 px-2 text-[11.5px] text-text-tertiary" data-testid="profiles-group-label">{group.owner}</div>
+              {group.items.map(row)}
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }
 
+/** The sync line and the telemetry setting; the list itself carries no counts (T-164 simplified). */
 function ProfilesFooter() {
   const overview = useProfilesStore(state => state.overview);
   const sync = useProfilesStore(state => state.sync);
   const syncOn = useSyncOn();
   const telemetry = useConfigStore(state => state.config?.agentFarmTelemetry === true);
-  const used = useSessionsByProfile();
   if (!overview) return null;
-  const profiles = overview.plugins.reduce((total, plugin) => total + plugin.profiles.length, 0);
-  const known = new Set(overview.plugins.flatMap(plugin => plugin.profiles.map(profile => profile.ref)));
-  const sessions = [...used].filter(([ref]) => known.has(ref)).reduce((total, [, count]) => total + count, 0);
   return (
     <div className="flex h-[34px] shrink-0 items-center gap-4 border-t border-border-primary px-4 text-[12px] text-text-secondary" data-testid="profiles-footer">
-      <span>{profiles} profile{profiles === 1 ? '' : 's'} · {sessions} Session{sessions === 1 ? ' uses' : 's use'} one</span>
       {syncOn && <span className="truncate text-text-tertiary" data-testid="profiles-sync-status">{syncFooterText(sync)}</span>}
       <span className="ml-auto shrink-0">
         Agent Farm telemetry: {telemetry ? 'on' : 'off'} ·{' '}
@@ -350,7 +399,31 @@ function ProfilesFooter() {
   );
 }
 
+/**
+ * About (T-164 states 4, 6, 7): a right column beside the profile's cover page, saying where it is
+ * from, its version and the Sessions using it, or that you made it.
+ */
+function ProfileAbout({ plugin, profile }: { plugin: ProfilePlugin; profile: ProfileSummary }) {
+  const ownership = profileOwnership(plugin, profile);
+  const used = useSessionsByProfile().get(profile.ref) ?? 0;
+  const rows = [...ownership.about, { label: 'Used by', value: used ? `${used} Session${used === 1 ? '' : 's'}` : 'No Sessions' }];
+  return (
+    <aside className="w-60 shrink-0 overflow-y-auto border-l border-border-primary px-5 py-5" aria-label="About" data-testid="profiles-about">
+      <h3 className="mb-3 text-[13px] font-semibold text-text-primary">About</h3>
+      <dl className="flex flex-col gap-3 text-[13px]">
+        {rows.map(row => (
+          <div key={row.label}>
+            <dt className="text-[12px] text-text-tertiary">{row.label}</dt>
+            <dd className="min-w-0 break-words text-text-primary" data-testid={`profiles-about-${row.label.toLowerCase().replace(/\s+/g, '-')}`}>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
+  );
+}
+
 function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugin; profile: ProfileSummary; file: string; notify: (text: string) => void }) {
+  const ownership = profileOwnership(plugin, profile);
   const restore = useProfilesStore(state => state.restore);
   const back = useProfilesStore(state => state.back);
   const openFile = useProfilesStore(state => state.openFile);
@@ -385,7 +458,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
 
   return (
     <>
-      <div className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-border-primary px-4">
+      <div className="flex h-[62px] shrink-0 items-center gap-2.5 border-b border-border-primary px-4">
         {/* Back to the list, as Esc does (build 17 feedback 4). */}
         <button
           type="button"
@@ -399,17 +472,25 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
         </button>
         <PhotoMenu profile={profile} notify={notify} />
         <span className="flex min-w-0 flex-col leading-tight">
-          <span className="truncate text-[15px] font-semibold" data-testid="profiles-title">{titleOf(profile)}</span>
-          <span className="truncate text-[11.5px] text-text-tertiary" data-testid="profiles-subtitle">
-            {profile.ref}{profile.description ? ` · ${profile.description}` : ` · ${runsOn(profile)}`}{plugin.bundled ? ` · ships with Pane${plugin.edited ? ', edited' : ''}` : ''}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[15px] font-semibold" data-testid="profiles-title">{titleOf(profile)}</span>
+            {ownership.kind === 'fork' && <GitFork className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-label="Your copy" data-testid="profiles-title-fork" />}
           </span>
+          <span className="truncate text-[11.5px] text-text-secondary" data-testid="profiles-subtitle">{profile.description || runsOn(profile)}</span>
+          <span className="truncate text-[11.5px] text-text-tertiary" data-testid="profiles-ownership" data-ownership={ownership.kind}>{ownership.line}</span>
         </span>
         <PinButton profile={profile} pinned={isPinned(pins, profile.ref)} />
         <span className="flex-1" />
+        {/* Create New, with this profile in To. */}
+        <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-start-session" onClick={() => requestOpenNewSession(`profile:${profile.ref}`)}>
+          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />Start a Session
+        </button>
+        {/* Edit details edits Pane's own title, description and photo, never the plugin's files, so read-only profiles keep it (rev 2 P-14). */}
         <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-edit-details" onClick={() => setDetails(true)}>
           <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Edit details
         </button>
-        <Dropdown
+        {/* A profile managed by its source is read-only: Fork to edit (T-164 Phase 2) is how it becomes editable. */}
+        {!ownership.readOnly && <Dropdown
           trigger={(
             <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-add">
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />New<ChevronDown className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
@@ -423,7 +504,7 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
           position="bottom-right"
           width="md"
           menuLabel="New"
-        />
+        />}
         {plugin.bundled && plugin.edited && (
           <button type="button" className={TODOS_HEADER_BUTTON} data-testid="profiles-restore" onClick={() => setRestoring(true)}>
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Restore Pane’s version
@@ -432,7 +513,17 @@ function ProfileDetail({ plugin, profile, file, notify }: { plugin: ProfilePlugi
       </div>
       <div ref={findRoot} className="flex min-h-0 flex-1">
         {/* Round 5, layout (a): the file in the middle, the profile's files and subagents in a right sidebar. */}
-        <ProfileFilePane plugin={plugin} profile={profile} file={file} notify={notify} onShow={show} onOpenTab={openTab} searchRef={findSearch} />
+        <ProfileFilePane
+          plugin={plugin}
+          profile={profile}
+          file={file}
+          notify={notify}
+          onShow={show}
+          onOpenTab={openTab}
+          searchRef={findSearch}
+          readOnly={ownership.readOnly}
+          aside={<ProfileAbout plugin={plugin} profile={profile} />}
+        />
         <ProfileTree plugin={plugin.name} profile={profile} file={file} selectedId={selectedId} onSelect={show} onOpenTab={openTab} />
       </div>
       {newKind && <NewFileDialog kind={newKind} plugin={plugin} profile={profile} onClose={() => setNewKind(null)} notify={notify} onCreated={path => show(null, path)} />}

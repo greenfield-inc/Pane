@@ -1,4 +1,5 @@
 import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
+import { pluginBaseSchema, pluginSourceSchema, type PluginManagedBy, type PluginManagement } from './pluginManagement';
 
 /**
  * Profile sync across computers (T-63 PR 6). Each computer's `<PANE_DIR>/agent-farm/sync.json`
@@ -14,7 +15,13 @@ import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
  */
 export type ProfileSyncRecordState = 'saved' | 'pane' | 'deleted';
 
-export interface ProfileSyncRecord {
+/**
+ * A plugin's record. The management fields (T-164 P-3) are optional so a record from an older Pane
+ * still reads, and an older Pane reading a new record ignores them and goes by `state`: `pane` is
+ * plugin-managed, `saved` is managed by you (see `managedByOf`). A plugin managed by its source that
+ * isn't Pane's own is still `saved`, so its files travel and an older peer installs it.
+ */
+export interface ProfileSyncRecord extends Partial<PluginManagement> {
   state: ProfileSyncRecordState;
   /** The plugin's sync hash (its files, ignoring pack checksums, and its photos); empty for a deletion. */
   hash: string;
@@ -119,7 +126,37 @@ export const profileSyncRecordSchema: BoundarySchema<ProfileSyncRecord> = bounda
   hash: boundary.string,
   savedAt: boundary.refine(boundary.number, value => Number.isFinite(value) && value >= 0, 'expected a time in ms'),
   machine: boundary.string,
+  managedBy: boundary.optional(boundary.enumeration('plugin', 'me')),
+  source: boundary.optional(pluginSourceSchema),
+  base: boundary.optional(pluginBaseSchema),
+  profiles: boundary.optional(boundary.array(boundary.string)),
+  skipped: boundary.optional(boundary.array(boundary.string)),
 });
+
+/**
+ * Who manages a plugin by its record: the record's own `managedBy` when it has one (T-164), else
+ * what an older Pane meant by its state: Pane's own version (`pane`) is managed by its plugin, a
+ * save of files (`saved`) is yours.
+ */
+export function managedByOf(record: Pick<ProfileSyncRecord, 'state' | 'managedBy'>): PluginManagedBy {
+  return record.managedBy ?? (record.state === 'pane' ? 'plugin' : 'me');
+}
+
+/** A record's management fields alone, leaving out the ones it doesn't have. */
+export function managementOf(record: ProfileSyncRecord): PluginManagement {
+  const management: PluginManagement = { managedBy: managedByOf(record) };
+  if (record.source) management.source = record.source;
+  if (record.base) management.base = record.base;
+  if (record.profiles) management.profiles = record.profiles;
+  if (record.skipped) management.skipped = record.skipped;
+  return management;
+}
+
+/** The management fields of `from`, to carry onto a new save of the same plugin (a refresh or a save keeps them). */
+export function withManagement(record: ProfileSyncRecord, from: ProfileSyncRecord | undefined): ProfileSyncRecord {
+  if (!from || from.managedBy === undefined) return record;
+  return { ...record, ...managementOf(from) };
+}
 
 export const profileSyncStateSchema: BoundarySchema<ProfileSyncState> = boundary.object({
   machine: boundary.string,

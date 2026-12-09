@@ -9,6 +9,7 @@ import { PANE_PROFILE_PLUGIN, plainProfileAgents } from '../../../../shared/agen
 import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import {
   PROFILE_NAME_PATTERN,
+  comparePlugins,
   MAX_PROFILE_PHOTO_BYTES,
   type ProfileDetails,
   type ProfileFileChange,
@@ -35,7 +36,9 @@ import {
   withoutPackChecksums,
 } from './bundledAgentFarm';
 import { listedDefault, parseProfileListJson, type AgentFarmListedLink, type AgentFarmListedProfile } from './agentFarmProfiles';
-import { forgetSyncedEdit, syncedPluginEdits } from './profileSyncFile';
+import { forgetSyncedEdit, readProfileSync, type ProfileSyncFileData } from './profileSyncFile';
+import { managementOf } from '../../../../shared/types/profileSync';
+import { dismissMigrationNotice, pendingMigrationNotice } from './pluginMigrationState';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
 
 /** The folders of a plugin Agent Farm reads, besides plugin.yaml (Agent Farm's plugins.js). */
@@ -231,7 +234,7 @@ async function fileStamps(paths: string[]): Promise<string> {
 }
 
 /** Every file of a plugin Agent Farm reads, relative with `/`, sorted; links are left out. */
-async function pluginFiles(root: string): Promise<string[]> {
+export async function pluginFiles(root: string): Promise<string[]> {
   const files: string[] = [];
   const visit = async (folder: string): Promise<void> => {
     const children = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -448,7 +451,7 @@ export class ProfileEditor {
     return profiles;
   }
 
-  private async readPlugin(name: string, listed?: AgentFarmListedProfile[], failed: string[] = []): Promise<ProfilePlugin> {
+  private async readPlugin(name: string, listed?: AgentFarmListedProfile[], failed: string[] = [], records?: ProfileSyncFileData['plugins']): Promise<ProfilePlugin> {
     const root = this.pluginRoot(name);
     await checkNoLinks(root, ['plugin.yaml']);
     const all = listed ?? await this.listing(await this.pluginNames());
@@ -483,14 +486,17 @@ export class ProfileEditor {
       profiles.push(summary);
     }
     const bundled = BUNDLED.includes(name);
+    const record = (records ?? (await readProfileSync(this.configRoot)).plugins)[name];
     const plugin: ProfilePlugin = {
       name,
       version: text(manifest.version) ?? '',
       bundled,
-      edited: bundled && (await this.editedHere(name) || (await syncedPluginEdits(this.configRoot)).has(name)),
+      edited: bundled && (await this.editedHere(name) || record?.state === 'saved'),
       profiles,
       files,
     };
+    // Who manages it (T-164), once the management pass gave its record a state.
+    if (record && record.state !== 'deleted' && record.managedBy !== undefined) plugin.management = managementOf(record);
     const description = text(manifest.description);
     if (description) plugin.description = description;
     return plugin;
@@ -500,22 +506,29 @@ export class ProfileEditor {
   async list(): Promise<ProfilesOverview> {
     const machine = (this.options.machine ?? (() => os.hostname().replace(/\.local$/i, '')))();
     const names = await this.pluginNames();
-    const order = (name: string) => (BUNDLED.includes(name) ? BUNDLED.indexOf(name) : BUNDLED.length);
-    names.sort((a, b) => order(a) - order(b) || a.localeCompare(b));
+    names.sort((a, b) => comparePlugins({ name: a, bundled: BUNDLED.includes(a) }, { name: b, bundled: BUNDLED.includes(b) }));
     let listed: AgentFarmListedProfile[];
     try { listed = await this.listing(names); }
     catch (error) { return { plugins: [], machine, error: reasonOf(error) }; }
     const plugins: ProfilePlugin[] = [];
     const failed: string[] = [];
+    const records = (await readProfileSync(this.configRoot)).plugins;
     for (const name of names) {
-      try { plugins.push(await this.readPlugin(name, listed, failed)); }
+      try { plugins.push(await this.readPlugin(name, listed, failed, records)); }
       catch (error) { failed.push(`${name} (${reasonOf(error)})`); }
     }
     const overview: ProfilesOverview = { plugins, machine };
     if (failed.length) overview.error = `Pane couldn't read ${failed.join(', ')}. Fix or reinstall the plugin, then open Profiles again.`;
     const recovered = await pendingRecoveries(this.configRoot);
     if (recovered.length) overview.recovered = recovered;
+    const migration = await pendingMigrationNotice(this.configRoot);
+    if (migration) overview.migration = migration;
     return overview;
+  }
+
+  /** Hides the "moved to Mine" notice for good (T-164 P-15). */
+  dismissMigration(): Promise<void> {
+    return dismissMigrationNotice(this.configRoot);
   }
 
   /** Hides one recovery's notice for good (#1740 review F-3); its saved files stay. */
