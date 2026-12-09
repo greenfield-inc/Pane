@@ -293,7 +293,7 @@ test('notify types its inputs, so a model passes choices as objects, and needs n
   assert.equal(links.type, 'array');
   assert.equal(links.maxItems, 6);
   assert.deepEqual(links.items.required, ['label']);
-  assert.deepEqual(Object.keys(links.items.properties).sort(), ['approval', 'label', 'path', 'url']);
+  assert.deepEqual(Object.keys(links.items.properties).sort(), ['approval', 'label', 'pane', 'panel', 'path', 'url']);
   assert.equal(links.items.properties.label.maxLength, 80);
   assert.ok(!('yes' in notify.inputSchema.properties), 'notify must run without yes');
   assert.deepEqual(
