@@ -273,29 +273,16 @@ jobs:
     - name: Install dependencies
       run: pnpm install --frozen-lockfile --ignore-scripts
 
-    # The key lives under the runner's temp folder, outside the checkout, and
-    # the last step deletes it.
-    - name: Write the App Store Connect key
-      if: env.UPLOAD == 'true'
-      env:
-        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      run: |
-        set -euo pipefail
-        umask 077
-        mkdir -p "$RUNNER_TEMP/asc"
-        key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
-        printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key"
-        echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
-
     # Asks App Store Connect for the highest build so far, so a build uploaded
     # by hand from Xcode still counts. The new number goes into app.json on
     # this runner only, so prebuild writes it into the app and its extensions.
+    # The script reads the key from its environment: no key file exists yet.
     - name: Choose the build number
       id: build-number
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       run: |
         set -euo pipefail
         bundle_id="$(jq -er .expo.ios.bundleIdentifier native/app.json)"
@@ -325,12 +312,15 @@ jobs:
         cd ios
         pod install
 
+    # Cloud signing needs the key during the archive, so its build-phase
+    # scripts run while the key file exists; nothing before it does.
     - name: Archive
       working-directory: native/ios
       env:
         NODE_ENV: production
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: |
         set -euo pipefail
@@ -339,7 +329,14 @@ jobs:
         args=(-workspace "$workspace" -scheme "$scheme" -configuration Release
           -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Pane.xcarchive")
         if [ "$UPLOAD" = true ]; then
-          args+=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH"
+          # xcodebuild takes the key only as a file. It is written here, under
+          # the runner's temp folder outside the checkout, and deleted when this
+          # step ends, so expo prebuild, pod install and the other steps run
+          # without it on disk.
+          key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && mkdir -p "$RUNNER_TEMP/asc" && printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key")
+          args+=(-allowProvisioningUpdates -authenticationKeyPath "$key"
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
             CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$APPLE_TEAM_ID")
         else
@@ -387,9 +384,17 @@ jobs:
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: |
         set -euo pipefail
+        # xcodebuild takes the key only as a file. It is written here, under
+        # the runner's temp folder outside the checkout, and deleted when this
+        # step ends, so expo prebuild, pod install and the other steps run
+        # without it on disk.
+        key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+        trap 'rm -f "$key"' EXIT
+        (umask 077 && mkdir -p "$RUNNER_TEMP/asc" && printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key")
         options="$RUNNER_TEMP/ExportOptions.plist"
         cat > "$options" <<EOF
         <?xml version="1.0" encoding="UTF-8"?>
@@ -407,7 +412,7 @@ jobs:
         EOF
         xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Pane.xcarchive" \
           -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export" \
-          -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+          -allowProvisioningUpdates -authenticationKeyPath "$key" \
           -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
         echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
@@ -434,6 +439,7 @@ jobs:
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         NOTES: ${{ inputs.notes }}
         TESTFLIGHT_INTERNAL_GROUPS: ${{ vars.TESTFLIGHT_INTERNAL_GROUPS }}
         TESTFLIGHT_EXTERNAL_GROUPS: ${{ vars.TESTFLIGHT_EXTERNAL_GROUPS }}
@@ -442,6 +448,8 @@ jobs:
         SHA: ${{ steps.build-number.outputs.sha }}
       run: node scripts/ci-asc-testflight.mjs "$BUNDLE_ID" "$NUMBER" "$SHA"
 
+    # The steps that write the key delete it themselves; this also covers a
+    # step that was cancelled before its trap ran.
     - name: Remove the App Store Connect key
       if: always()
       run: rm -rf "$RUNNER_TEMP/asc"
