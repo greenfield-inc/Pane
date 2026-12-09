@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { NotifyCommand, NotifySnapshot } from '../shared/types/notify';
+import type { NotifyCommand, NotifyItem, NotifySnapshot } from '../shared/types/notify';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import type { MachineState } from '../shared/types/machineConnections';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
@@ -562,12 +562,44 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(2);
   });
 
-  test('D-121: Close with a reason moves on to the next approval, as Send does; a refused Close stays with its reason', async ({ page }) => {
+  test('D-121: Close, with a reason or none, moves on from the last card to the one above it and from a middle card to the one below', async ({ page }) => {
     const snapshot = await bootWaiting(page);
     const [options, approve, ask] = snapshot.items;
     const column = page.getByTestId('approval-column');
+    const rows = page.getByTestId('approvals-queue').getByTestId('approvals-row');
+    const form = column.getByTestId('notify-close-form');
+    const closed = (item: NotifyItem, reason = ''): NotifyItem => ({ ...item, state: 'expired', closed: { by: 'you', reason, at: Date.now() } });
+    // The last card, 3 of 3, closed with a reason: the one above it opens, not the top one.
+    await rows.nth(2).click();
+    await expect(column.getByTestId('approval-pager')).toHaveText('3 of 3');
+    await column.getByTestId('approval-close-item').click();
+    await form.getByRole('textbox').fill('handled it myself');
+    await form.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'close', id: 'q-ask', reason: 'handled it myself' }]);
+    await emit(page, { ...snapshot, items: [options, approve, closed(ask, 'handled it myself')], queue: [options.id, approve.id] });
+    await expect(column.getByTestId('approval-title')).toHaveText(approve.title);
+    await expect(column.getByTestId('approval-pager')).toHaveText('2 of 2');
+    await expect(column.getByTestId('approval-sent-before')).toHaveCount(0);
+
+    // A middle card closed with no reason: the one below it opens.
+    const fresh: NotifyItem = { ...options, id: 'q-fresh', title: 'Q-14: Rename the export job?', createdAt: Date.now() };
+    await emit(page, { ...snapshot, items: [fresh, options, approve, closed(ask)], queue: [fresh.id, options.id, approve.id] });
+    await rows.nth(1).click();
+    await expect(column.getByTestId('approval-pager')).toHaveText('2 of 3');
     await expect(column.getByTestId('approval-title')).toHaveText(options.title);
-    // Refused first (the machine went offline): the form and its reason stay.
+    await column.getByTestId('approval-close-item').click();
+    await form.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect.poll(() => commands(page)).toHaveLength(2);
+    expect((await commands(page))[1]).toEqual({ type: 'close', id: 'q-options' });
+    await emit(page, { ...snapshot, items: [fresh, closed(options), approve, closed(ask)], queue: [fresh.id, approve.id] });
+    await expect(column.getByTestId('approval-title')).toHaveText(approve.title);
+    await expect(column.getByTestId('approval-pager')).toHaveText('2 of 2');
+  });
+
+  test('D-121: a refused Close keeps the card, its form and the reason typed', async ({ page }) => {
+    const snapshot = await bootWaiting(page);
+    const [options] = snapshot.items;
+    const column = page.getByTestId('approval-column');
     await page.evaluate(() => {
       const run = window.electronAPI.notify.run;
       window.electronAPI.notify.run = async (command) => {
@@ -584,12 +616,26 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.getByRole('button', { name: 'Close modal' }).click();
     await expect(column.getByTestId('approval-title')).toHaveText(options.title);
     await expect(form.getByRole('textbox')).toHaveValue('handled it myself');
-    // Accepted: the next one down opens, with nothing said as sent.
-    await form.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect.poll(() => commands(page)).toEqual([{ type: 'close', id: 'q-options', reason: 'handled it myself' }]);
-    await emit(page, { ...snapshot, items: [{ ...options, state: 'expired', closed: { by: 'you', reason: 'handled it myself', at: Date.now() } }, approve, ask], queue: [approve.id, ask.id] });
-    await expect(column.getByTestId('approval-title')).toHaveText(approve.title);
-    await expect(column.getByTestId('approval-sent-before')).toHaveCount(0);
+  });
+
+  test('D-121: a plain card’s own Close (a secret request, the last card) moves on to the card above it', async ({ page }) => {
+    const base = secretFixture();
+    const secret = { ...base.items[0], createdAt: Date.now() - 30 * 60_000 };
+    const waiting = base.items.slice(1).filter(item => item.state === 'waiting');
+    const snapshot: NotifySnapshot = { ...base, items: [...waiting, secret], queue: [...waiting.map(item => item.id), secret.id], strip: null };
+    await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
+    await boot(page, snapshot);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    const rows = page.getByTestId('approvals-queue').getByTestId('approvals-row');
+    await rows.nth(3).click();
+    await expect(column.getByTestId('approval-pager')).toHaveText('4 of 4');
+    await column.getByTestId('notify-close').click();
+    await column.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'close', id: 'q-secret' }]);
+    await emit(page, { ...snapshot, items: [...waiting, { ...secret, state: 'expired', closed: { by: 'you', reason: '', at: Date.now() } }], queue: waiting.map(item => item.id) });
+    await expect(column.getByTestId('approval-pager')).toHaveText('3 of 3');
+    await expect(column.getByTestId('approval-title')).toHaveText(waiting[2].title);
   });
 
   test('review M-1: a refused Dismiss leaves the card open to try again', async ({ page }) => {
@@ -685,23 +731,34 @@ test.describe('Notify secret requests', () => {
     await field.pressSequentially('sk_test_123');
     await expect(column.getByRole('button', { name: 'Save securely' })).toBeEnabled();
     expect(await commands(page)).toEqual([]);
+    // The host can't save it: main keeps the card waiting with the reason on it, and refuses the
+    // command, so the column stays on the card (D-121) and says why where the destination was.
+    const failed = secretFixture(true);
+    failed.items[0] = { ...failed.items[0], secretError: 'The login keychain is locked. Nothing was saved. Unlock it and save again.' };
+    await page.evaluate((snapshot) => {
+      // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
+      const mock = (window as MockWindow).__paneTestElectronMock;
+      const run = window.electronAPI.notify.run;
+      window.electronAPI.notify.run = async (command) => {
+        window.electronAPI.notify.run = run;
+        await run(command);
+        mock.emitNotifySnapshot(snapshot);
+        throw new Error('The login keychain is locked.');
+      };
+    }, failed);
     await column.getByRole('button', { name: 'Save securely' }).click();
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-secret', answer: { text: 'sk_test_123' }, version: 1 }]);
     await expect(field).toHaveValue('');
-
-    // The host couldn't save it: the card keeps waiting and says why where the destination was.
-    const failed = secretFixture(true);
-    failed.items[0] = { ...failed.items[0], secretError: 'The login keychain is locked. Nothing was saved. Unlock it and save again.' };
-    // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
-    await page.evaluate((snapshot) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(snapshot), failed);
+    await page.getByRole('button', { name: 'Close modal' }).click();
+    await expect(column.getByTestId('approval-title')).toHaveText('Stripe test secret key');
     await expect(column.getByRole('alert')).toHaveText('The login keychain is locked. Nothing was saved. Unlock it and save again.');
     await expect(column).not.toContainText('Saves as Pane secret');
-    await expect(field).toHaveValue('');
 
+    // Decline is accepted: it declines, and the column moves on to the next approval (D-121).
     await field.pressSequentially('typed then declined');
     await column.getByRole('button', { name: 'Decline' }).click();
     await expect.poll(async () => (await commands(page)).at(-1)).toEqual({ type: 'answer', id: 'q-secret', answer: { approved: false }, version: 1 });
-    await expect(field).toHaveValue('');
+    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
   });
 
   test('the inbox history says where a secret was saved, never its value', async ({ page }) => {

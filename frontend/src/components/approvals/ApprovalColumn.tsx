@@ -403,6 +403,13 @@ function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: Ca
 }
 
 /** Decide: who asks, the question, how it changed, its options and the one reply box. */
+/** Whether a card's command finishes it, and how: an answer is sent, a Close closes it (D-121). */
+function finishes(command: NotifyCommand): Exclude<ApprovalDone, 'dismissed'> | null {
+  if (command.type === 'answer') return 'sent';
+  if (command.type === 'close') return 'closed';
+  return null;
+}
+
 /** The Decide tab's root: ⇧↩ inside it is its own; the card routes the rest to it. */
 const DECIDE_ROOT = '[data-approval-decide]';
 
@@ -469,12 +476,24 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     // Send closes a chat's column; the chat's status line says who reads it (P7, D-344).
     if (shown.current) onDone?.('sent');
   };
-  // Close moves on as Send does (D-121): once accepted, and only while this card still shows.
-  // A refused Close keeps the form open, its reason typed.
+  // Every other way of finishing a card moves on as Send does (D-121): the column's own Close
+  // form, and a plain card's Close and answer buttons. Once accepted, and only while this card
+  // still shows; a refused one leaves the card, and its Close form with the reason typed, as it was.
+  // It relies on the run reply arriving before the snapshot that drops the card from Waiting:
+  // NotifyService.scheduleBroadcast defers that snapshot with setImmediate. Were the broadcast to
+  // go out first, the Approvals screen would fall back to its top card before this ran.
+  const finishWith = async (command: NotifyCommand): Promise<boolean> => {
+    const done = finishes(command);
+    if (!done) {
+      runNotify(command);
+      return true;
+    }
+    if (!await sendNotify(command)) return false;
+    if (shown.current) onDone?.(done);
+    return true;
+  };
   const closeItem = async (command: NotifyCommand) => {
-    if (!await sendNotify(command)) return;
-    setClosing(false);
-    if (shown.current) onDone?.('closed');
+    if (await finishWith(command)) setClosing(false);
   };
   const before = previousVersion(item);
   const earlier = [...item.versions ?? []].reverse();
@@ -666,7 +685,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
           <p className="mt-4 text-[13px] text-text-tertiary" data-testid="approvals-read-only">{relayReadOnlyLine(item)}</p>
         ) : plain || ended ? (
           <div className="mt-4">
-            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={runNotify} />
+            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={(command) => { void finishWith(command); }} />
           </div>
         ) : (
           <>

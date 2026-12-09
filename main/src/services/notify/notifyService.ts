@@ -912,7 +912,11 @@ export class NotifyService {
     return { name: caller.cwd ? path.basename(caller.cwd) : 'Outside Pane', agent };
   }
 
-  /** Coalesces a burst of queue changes into one snapshot per tick. */
+  /**
+   * Coalesces a burst of queue changes into one snapshot per tick. Deferred, so a card command's
+   * `notify:run` reply reaches the renderer before the snapshot it causes: a closed card's column
+   * moves on to the next card from the reply, before the card leaves Waiting (D-121). Keep it so.
+   */
   private scheduleBroadcast(): void {
     if (this.broadcastPending) return;
     this.broadcastPending = true;
