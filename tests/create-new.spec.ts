@@ -1110,7 +1110,7 @@ test('plain Claude picks its model and effort with the chat\'s own menu, starts 
   await expect(dialog(page).getByTestId('create-new-model')).toHaveText(/Fable 5\.2 · Max/);
 });
 
-test('with nothing picked, plain Claude starts on its own model; Codex with no chat run yet shows its model as text (T-203)', async ({ page }) => {
+test('with nothing picked, plain Claude starts on what the label shows; Codex with no chat run yet shows its model as text (T-203, #1990 review)', async ({ page }) => {
   await openApp(page, { agentModelChoices: CLAUDE_MODELS });
   await page.getByTestId('new-orchestration-session').click();
   await expect(dialog(page).getByTestId('create-new-model')).toHaveText(/Opus 5\.5 · Medium/);
@@ -1124,7 +1124,42 @@ test('with nothing picked, plain Claude starts on its own model; Codex with no c
   await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Tidy the README');
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
-  expect((await createInputs(page))[0]).not.toHaveProperty('initialChoices');
+  // The label is the truth: Opus at Medium starts, though nothing was picked.
+  expect((await createInputs(page))[0]).toMatchObject({ agent: 'claude', initialChoices: { agent: 'claude', model: 'opus', effort: 'medium' } });
+  // Nothing was picked, so nothing is remembered.
+  expect(await page.evaluate(() => window.localStorage.getItem('pane.new.model.claude'))).toBeNull();
+});
+
+// Codex's settings as codex-acp offers them on session/new (recorded live, Dec 9).
+const CODEX_MODELS = {
+  codex: {
+    model: { id: 'model', name: 'Model', category: 'model', currentValue: 'gpt-6.2-sol', options: [{ value: 'gpt-6.2-sol', name: '6.2 Sol' }, { value: 'gpt-6.2-astra', name: '6.2 Astra' }, { value: 'gpt-6-astra', name: '6 Astra' }, { value: 'gpt-6-luna', name: '6 Luna' }] },
+    efforts: {
+      'gpt-6-astra': { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Xhigh' }] },
+      'gpt-6.2-sol': { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+    },
+  },
+};
+
+test('plain Codex picks its model and reasoning effort with its own settings and starts on them (T-203, #1990 review)', async ({ page }) => {
+  await openApp(page, { agentModelChoices: CODEX_MODELS });
+  await page.getByTestId('new-orchestration-session').click();
+  await to(page).fill('codex');
+  await to(page).press('Enter');
+  await expect(to(page)).toHaveValue('Codex');
+  const model = dialog(page).getByTestId('create-new-model');
+  // Its Agent Farm model (gpt-6-astra), with that model's effort.
+  await expect(model).toHaveText(/6 Astra · Low/);
+  await model.click();
+  await page.getByRole('combobox', { name: 'Model' }).selectOption('gpt-6.2-sol');
+  await expect(page.getByRole('combobox', { name: 'Reasoning effort' })).toHaveValue('low');
+  await page.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('high');
+  await model.click();
+  await expect(model).toHaveText(/6\.2 Sol · High/);
+  await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Add rate limiting to the API');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await createInputs(page))[0]).toMatchObject({ agent: 'codex', initialChoices: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high' } });
 });
 
 test('going elsewhere from the sidebar leaves the page, and a recent Session opens from it', async ({ page }) => {

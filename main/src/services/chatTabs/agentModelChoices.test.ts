@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -54,11 +54,17 @@ describe('AgentModelChoicesStore (T-203)', () => {
     expect(readFileSync(file, 'utf8')).toBe(first);
   });
 
-  it('reads a damaged file as empty and starts over', () => {
-    const { file, choices } = store();
-    choices.record('claude', [model('opus')]);
-    rmSync(file);
-    const fresh = new AgentModelChoicesStore(path.join(path.dirname(file), 'missing.json'));
-    expect(fresh.get('claude')).toBeUndefined();
+  it('reads a damaged file as empty, and the next record writes it again cleanly', () => {
+    for (const damaged of ['{"claude": {"model": ', JSON.stringify({ claude: { model: 'opus', efforts: [] } })]) {
+      const { file } = store();
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, damaged);
+      const fresh = new AgentModelChoicesStore(file);
+      expect(fresh.get('claude')).toBeUndefined();
+      fresh.record('claude', [model('opus'), effort('high', ['low', 'high'])]);
+      const expected = { claude: { model: model('opus'), efforts: { opus: effort('high', ['low', 'high']) } } };
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(expected);
+      expect(new AgentModelChoicesStore(file).get('claude')).toEqual(expected.claude);
+    }
   });
 });

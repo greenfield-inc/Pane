@@ -14,7 +14,11 @@ const control = boundary.object({
 });
 const schema = boundary.record(boundary.object({ model: control, efforts: boundary.record(control) }));
 
-/** Only what a picker needs: the choices, not the current value of whichever tab offered them last. */
+/**
+ * What a picker needs: the choices, and the value the chat that offered them last was on. New Session
+ * shows that value (for effort, and for the model when the agent's own model isn't among the choices)
+ * and sends it as the Session's choice, so the label is what starts (#1990 review).
+ */
 function stored(option: AgentChatConfigOption): AgentChatConfigOption {
   const kept: AgentChatConfigOption = { id: option.id, name: option.name, currentValue: option.currentValue, options: option.options.map(({ value, name }) => ({ value, name })) };
   if (option.category) kept.category = option.category;

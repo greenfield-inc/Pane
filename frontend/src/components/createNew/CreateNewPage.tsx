@@ -528,8 +528,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       input.runtime = 'wsl';
       input.wslDistribution = wslDistribution;
     }
-    // Only a model someone picked, here or for an earlier Session; otherwise the agent starts on its own.
-    const pick = modelControls && pickedModel ? { model: modelControls.model?.currentValue, effort: modelControls.effort?.currentValue } : undefined;
+    // What the model label shows is what the Session starts on (#1990 review): the pick, or with none the
+    // label's own default. A choice the agent no longer offers is left out when its chat starts (ifOffered).
+    const pick = modelControls ? { model: modelControls.model?.currentValue, effort: modelControls.effort?.currentValue } : undefined;
     if (pick && isConfiguredAgent(agent)) input.initialChoices = { agent, ...(pick.model && { model: pick.model }), ...(pick.effort && { effort: pick.effort }) };
     // A message with images goes through the chat once it's open; text alone rides with the create.
     const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
@@ -554,7 +555,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName });
       rememberNewMachine(machine.id);
       rememberTo(to.key);
-      if (pick) rememberModelPick(agent, pick);
+      // Remembered only once someone has picked, so an unpicked label keeps following the agent's own model.
+      if (pick && pickedModel) rememberModelPick(agent, pick);
       // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
       const defaults: Partial<AppConfig> = {};
       if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;

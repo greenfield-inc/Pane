@@ -2231,6 +2231,8 @@ export class OrchestrationSessionManager extends EventEmitter {
         title: `${record.name} · ${configuredAgent(record.agent).title}`,
         initialState: { customState: state }, metadata: { permanent: true },
       });
+      // The chat's own state carries them now: a chat made again later keeps what the person chose since (#1990 review).
+      if (choices) this.forgetInitialChoices(record);
       void this.chatTabs().ensure(panel.id).catch(error => console.warn(`[Sessions] ${record.name}'s chat did not start: ${error instanceof Error ? error.message : String(error)}`));
       return panel;
     }
@@ -2560,6 +2562,16 @@ export class OrchestrationSessionManager extends EventEmitter {
     this.store.write({
       ...data,
       sessions: data.sessions.map(session => session.id === record.id ? { ...session, openingPrompt: undefined } : session),
+    });
+  }
+
+  /** New Session's model and effort went into the Session's chat; the record drops them so no later chat applies them again. */
+  private forgetInitialChoices(record: OrchestrationSessionRecord): void {
+    delete record.initialChoices;
+    const data = this.store.read();
+    this.store.write({
+      ...data,
+      sessions: data.sessions.map(session => session.id === record.id ? { ...session, initialChoices: undefined } : session),
     });
   }
 

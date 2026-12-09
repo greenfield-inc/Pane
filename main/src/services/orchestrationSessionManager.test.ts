@@ -366,11 +366,12 @@ describe('OrchestrationSessionManager', () => {
     // T-203: New Session's model and effort start a plain agent's chat; a profile the person picked sets its own (D-511, D-514).
     it('starts a plain Session\'s chat on the model and effort New Session picked, and never a picked profile\'s', async () => withChatTabs(async (fixture) => {
       const plain = await fixture.manager.create({ name: 'Picked model', agent: 'claude', initialChoices: { agent: 'claude', model: 'fable', effort: 'max' } });
-      expect(plain.session.initialChoices).toEqual({ agent: 'claude', model: 'fable', effort: 'max' });
-      expect(fixture.store.read().sessions.find(session => session.id === plain.session.id)?.initialChoices).toEqual({ agent: 'claude', model: 'fable', effort: 'max' });
       expect(plain.panel.type).toBe('chat');
       // Left out rather than stopping the start when the agent no longer offers one.
       expect(plain.panel.state.customState).toMatchObject({ initialChoices: { model: 'fable', effort: 'max', ifOffered: true } });
+      // Once the chat carries them, the record drops them, so a chat made again later keeps what was chosen since (#1990 review).
+      expect(plain.session.initialChoices).toBeUndefined();
+      expect(fixture.store.read().sessions.find(session => session.id === plain.session.id)?.initialChoices).toBeUndefined();
       const profile = await fixture.manager.create({ name: 'Profile decides', agentProfile: 'greenfield/orchestrator', initialChoices: { agent: 'claude', model: 'haiku' } });
       expect(profile.session.initialChoices).toBeUndefined();
       expect(profile.panel.state.customState).not.toHaveProperty('initialChoices');

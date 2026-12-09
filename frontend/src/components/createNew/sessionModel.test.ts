@@ -44,6 +44,32 @@ describe('New Session model picker (T-203)', () => {
     expect(changePick(opusMedium, 'effort', 'low', choices)).toEqual({ model: 'opus', effort: 'low' });
   });
 
+  // Codex's own settings, as codex-acp offered them on session/new (recorded live, Dec 9): another id
+  // and category for effort than Claude's, model values that are the model ids, names without the vendor.
+  const codex: AgentModelChoices = {
+    model: { id: 'model', name: 'Model', category: 'model', currentValue: 'gpt-6.2-sol', options: [
+      { value: 'gpt-6.2-sol', name: '6.2 Sol' }, { value: 'gpt-6.2-astra', name: '6.2 Astra' }, { value: 'gpt-6.1-terra', name: '6.1 Terra' },
+      { value: 'gpt-6-astra', name: '6 Astra' }, { value: 'gpt-6-luna', name: '6 Luna' },
+    ] },
+    efforts: {
+      'gpt-6-astra': { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', currentValue: 'low', options: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map(value => ({ value, name: value })) },
+      'gpt-6.2-sol': { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', currentValue: 'medium', options: ['low', 'medium', 'high'].map(value => ({ value, name: value })) },
+    },
+  };
+
+  it('offers Codex\'s own model and reasoning effort settings, starting on its Agent Farm model', () => {
+    const controls = pickerControls(codex, undefined, 'gpt-6-astra');
+    expect(controls.model).toMatchObject({ id: 'model', currentValue: 'gpt-6-astra' });
+    expect(controls.effort).toMatchObject({ id: 'reasoning_effort', category: 'thought_level', currentValue: 'low' });
+    // Codex's effort setting is changed by its own id; a model without that effort drops it.
+    expect(changePick(controls, 'reasoning_effort', 'ultra', codex)).toEqual({ model: 'gpt-6-astra', effort: 'ultra' });
+    const ultra = pickerControls(codex, { model: 'gpt-6-astra', effort: 'ultra' }, 'gpt-6-astra');
+    expect(changePick(ultra, 'model', 'gpt-6.2-sol', codex)).toEqual({ model: 'gpt-6.2-sol' });
+    expect(pickerControls(codex, { model: 'gpt-6.2-sol' }, 'gpt-6-astra').effort?.currentValue).toBe('medium');
+    // A model with no effort seen yet shows none.
+    expect(pickerControls(codex, { model: 'gpt-6-luna' }, 'gpt-6-astra').effort).toBeUndefined();
+  });
+
   it('remembers the pick per agent on this computer', () => {
     expect(rememberedModelPick('claude')).toBeUndefined();
     rememberModelPick('claude', { model: 'fable', effort: 'max' });
