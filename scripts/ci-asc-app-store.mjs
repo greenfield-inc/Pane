@@ -33,6 +33,8 @@ const EDITABLE = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJEC
 // States in which the version is with Apple or already out.
 const SUBMITTED = new Set(['WAITING_FOR_REVIEW', 'IN_REVIEW']);
 const OPEN_REVIEWS = 'READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES';
+// Open submissions this lane submits: a draft, or one Apple sent back after a rejection.
+const REUSABLE = new Set(['READY_FOR_REVIEW', 'UNRESOLVED_ISSUES']);
 
 /** A refusal that fails the run: what happened, and `next`, what to do. */
 export class Refusal extends Error {
@@ -79,10 +81,21 @@ function whatToDo(error) {
  * Takes build `number` to App Review. `uploaded` says this run uploaded it,
  * so it may not be listed yet. With `dryRun` nothing is written and each
  * line says what would happen. Returns { done, number }; throws a Refusal
- * when the build can't go to review.
+ * when the build can't go to review. Whatever it throws carries `done`, the
+ * lines for what it read and changed before it stopped (a rename, What's
+ * New, the attached build), so a failed run can say what it left behind.
  */
-export async function submitForReview({ request, bundleId, number, notes = '', uploaded = false, dryRun = false, timeoutMs = 30 * 60_000, intervalMs = 60_000, sleep, now = Date.now, log = console.error }) {
+export async function submitForReview(options) {
   const done = [];
+  try {
+    return await submitSteps({ ...options, done });
+  } catch (error) {
+    if (error instanceof Error) error.done = done;
+    throw error;
+  }
+}
+
+async function submitSteps({ done, request, bundleId, number, notes = '', uploaded = false, dryRun = false, timeoutMs = 30 * 60_000, intervalMs = 60_000, sleep, now = Date.now, log = console.error }) {
   const write = dryRun ? async () => null : request;
   const say = (did, would) => (dryRun ? would : did);
   // Every write goes through here, so a refusal names the step it stopped at.
@@ -180,27 +193,44 @@ export async function submitForReview({ request, bundleId, number, notes = '', u
   await attempt(`attach build ${number} to version ${versionString}`, () => write('PATCH', `/appStoreVersions/${version?.id}/relationships/build`, { data: { type: 'builds', id: buildId } }));
   done.push(say(`Build ${number} is attached to version ${versionString}.`, `Would attach build ${number} to version ${versionString}.`));
 
-  // One review submission per app can be open; reuse a draft, refuse one Apple has.
+  // One review submission per app can be open. A draft is reused. So is one
+  // Apple sent back (UNRESOLVED_ISSUES, after a rejection): its rejected
+  // version is marked resolved and the submission is submitted again, as
+  // "Resubmit to App Review" does in App Store Connect. One Apple has is
+  // refused.
   const open = (await request('GET', `/reviewSubmissions?filter[app]=${appId}&filter[platform]=IOS&filter[state]=${OPEN_REVIEWS}&fields[reviewSubmissions]=state`))?.data ?? [];
-  const busy = open.find((submission) => submission.attributes?.state !== 'READY_FOR_REVIEW');
+  const stateOf = (submission) => submission?.attributes?.state;
+  const busy = open.find((submission) => !REUSABLE.has(stateOf(submission)));
   if (busy) {
-    throw new Refusal(`The app already has a submission with Apple (${busy.attributes.state}).`, `Wait for Apple's answer, or remove it from review in ${VERSIONS}; then ${again}`);
+    throw new Refusal(`The app already has a submission with Apple (${stateOf(busy)}).`, `Wait for Apple's answer, or remove it from review in ${VERSIONS}; then ${again}`);
   }
+  let submission = open.find((candidate) => stateOf(candidate) === 'UNRESOLVED_ISSUES') ?? open[0];
+  const sentBack = stateOf(submission) === 'UNRESOLVED_ISSUES';
   if (dryRun) {
-    done.push(`Would submit version ${versionString} for App Review${open[0] ? ', in the submission already drafted' : ''}. Apple checks the listing only then, so a dry run cannot say whether it is complete.`);
+    const where = sentBack ? ', in the submission Apple sent back (UNRESOLVED_ISSUES), marking the rejected version resolved' : submission ? ', in the submission already drafted' : '';
+    done.push(`Would submit version ${versionString} for App Review${where}. Apple checks the listing only then, so a dry run cannot say whether it is complete.`);
     return { done, number, version: versionString, state: version?.attributes?.appStoreState ?? 'not created' };
   }
-  let submission = open[0];
   if (!submission) {
     submission = (await attempt('open a review submission', () => request('POST', '/reviewSubmissions', {
       data: { type: 'reviewSubmissions', attributes: { platform: 'IOS' }, relationships: { app: { data: { type: 'apps', id: appId } } } },
     })))?.data;
   }
-  const items = (await request('GET', `/reviewSubmissions/${submission.id}/items?fields[reviewSubmissionItems]=state&limit=50`))?.data ?? [];
-  if (items.length === 0) {
+  const items = (await request('GET', `/reviewSubmissions/${submission.id}/items?fields[reviewSubmissionItems]=state,appStoreVersion&include=appStoreVersion&limit=50`))?.data ?? [];
+  const ours = items.find((item) => item.relationships?.appStoreVersion?.data?.id === version.id);
+  const othersRejected = items.filter((item) => item !== ours && item.attributes?.state === 'REJECTED');
+  if (othersRejected.length > 0) {
+    throw new Refusal(`The submission Apple sent back also holds ${othersRejected.length} other rejected item${othersRejected.length === 1 ? '' : 's'} (not version ${versionString}), which this lane does not resolve.`, `Resolve or remove ${othersRejected.length === 1 ? 'it' : 'them'} in ${VERSIONS}, then ${again}`);
+  }
+  if (!ours) {
     await attempt(`add version ${versionString} to the review submission`, () => request('POST', '/reviewSubmissionItems', {
       data: { type: 'reviewSubmissionItems', relationships: { reviewSubmission: { data: { type: 'reviewSubmissions', id: submission.id } }, appStoreVersion: { data: { type: 'appStoreVersions', id: version.id } } } },
     }));
+  } else if (ours.attributes?.state === 'REJECTED') {
+    await attempt(`mark the rejected version ${versionString} resolved`, () => request('PATCH', `/reviewSubmissionItems/${ours.id}`, {
+      data: { type: 'reviewSubmissionItems', id: ours.id, attributes: { resolved: true } },
+    }));
+    done.push(`Marked version ${versionString}, which Apple had rejected, resolved in the submission Apple sent back.`);
   }
   await attempt(`submit version ${versionString} for App Review`, () => request('PATCH', `/reviewSubmissions/${submission.id}`, {
     data: { type: 'reviewSubmissions', id: submission.id, attributes: { submitted: true } },
@@ -210,14 +240,24 @@ export async function submitForReview({ request, bundleId, number, notes = '', u
   if (state !== 'WAITING_FOR_REVIEW' && state !== 'IN_REVIEW') {
     throw new Refusal(`App Store Connect took the submission of version ${versionString}, but its state is ${state}.`, `Open the version in ${VERSIONS} and submit it from there, or ${again}`);
   }
-  done.push(`Submitted version ${versionString} with build ${number} for App Review; its state is ${state}.`);
+  done.push(`${sentBack ? 'Resubmitted' : 'Submitted'} version ${versionString} with build ${number} for App Review; its state is ${state}.`);
   return { done, number, version: versionString, state };
+}
+
+/** The run summary's lines: what the run did and, when it failed, why. */
+export function summaryLines({ done, number }, dryRun, failure) {
+  const lines = [`### App Store: build ${number}${dryRun ? ' (dry run: nothing was changed)' : ''}`];
+  // A failed run's lines say what it did before it stopped; what it changed
+  // stays in App Store Connect.
+  if (failure && done.length > 0 && !dryRun) lines.push('Before it stopped (any change below stays in App Store Connect):');
+  lines.push(...done.map((line) => `- ${line}`));
+  if (failure) lines.push(`- ❌ ${failure}`);
+  return lines;
 }
 
 function report({ done, number }, dryRun, failure) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
-  const lines = [`### App Store: build ${number}${dryRun ? ' (dry run: nothing was changed)' : ''}`, ...done.map((line) => `- ${line}`)];
-  if (failure) lines.push(`- ❌ ${failure}`);
+  const lines = summaryLines({ done, number }, dryRun, failure);
   if (dryRun) console.log('Dry run: nothing was changed.');
   for (const line of done) console.log(line);
   // One line: an annotation shows only the first.
@@ -230,7 +270,6 @@ async function main() {
   const dryRun = process.env.DRY_RUN === 'true';
   const { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuerId, ASC_KEY_P8: keyBase64, ASC_KEY_PATH: keyPath } = process.env;
   const numbered = /^\d+$/.test(number ?? '') || (number === 'latest' && dryRun);
-  const done = [];
   try {
     if (!bundleId || !numbered || (fresh && fresh !== 'new') || !keyId || !issuerId || !(keyBase64 || keyPath)) {
       throw new Refusal('Usage: ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_P8=<base64> node scripts/ci-asc-app-store.mjs <bundle-id> <build number|latest> [new]; "latest" is for DRY_RUN=true only.', 'Nothing was submitted.');
@@ -243,7 +282,7 @@ async function main() {
     report(result, dryRun, null);
   } catch (error) {
     const failure = error instanceof Refusal ? error.message : `Submitting build ${number ?? '?'} for App Review stopped (${refusalReasons(error)}). Run the lane again; if it stops again, submit the version from ${VERSIONS}.`;
-    report({ done, number: number ?? '?' }, dryRun, failure);
+    report({ done: error?.done ?? [], number: number ?? '?' }, dryRun, failure);
     process.exitCode = 1;
   }
 }

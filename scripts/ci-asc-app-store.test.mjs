@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { chooseVersion, Refusal, refusalReasons, submitForReview } from './ci-asc-app-store.mjs';
+import { chooseVersion, Refusal, refusalReasons, submitForReview, summaryLines } from './ci-asc-app-store.mjs';
 import { AscError } from './ci-asc-testflight.mjs';
 
 const version = (id, versionString, appStoreState) => ({ id, attributes: { versionString, appStoreState } });
@@ -178,4 +178,71 @@ test('a dry run reads, says what it would do and writes nothing', async () => {
   assert.ok(noNotes.done.some((line) => /A real run would stop here/.test(line)));
   const draft = await submit(fakeApi(routes({ versions: [LIVE, version('v13', '1.3', 'PREPARE_FOR_SUBMISSION')] })), { dryRun: true, notes: '' });
   assert.ok(draft.done.some((line) => /A real run would stop here: version 1\.3 has no What's New \(en-US\)/.test(line)));
+});
+
+/**
+ * What App Store Connect answers after Apple rejects version 1.3: the version
+ * is REJECTED, and its review submission r9 is sent back (UNRESOLVED_ISSUES)
+ * with the version as a REJECTED item. `extra` adds other items.
+ */
+const rejected = (extra = []) => [
+  ['GET /reviewSubmissions/r9/items', () => ({
+    data: [
+      { type: 'reviewSubmissionItems', id: 'i13', attributes: { state: 'REJECTED' }, relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: 'v13' } } } },
+      ...extra,
+    ],
+    included: [{ type: 'appStoreVersions', id: 'v13' }],
+  })],
+  ['PATCH /reviewSubmissionItems/i13', () => null],
+  ['PATCH /reviewSubmissions/r9', () => null],
+  ['GET /reviewSubmissions/r9', () => ({ data: { type: 'reviewSubmissions', id: 'r9', attributes: { state: 'WAITING_FOR_REVIEW' } } })],
+  ...routes({ versions: [LIVE, version('v13', '1.3', 'REJECTED')], open: [{ type: 'reviewSubmissions', id: 'r9', attributes: { state: 'UNRESOLVED_ISSUES' } }] }),
+];
+
+test('a version Apple rejected is resubmitted: its item is marked resolved and the sent-back submission submitted again', async () => {
+  const api = fakeApi(rejected());
+  const result = await submit(api);
+  assert.deepEqual(writes(api.calls), [
+    'PATCH /appStoreVersions/v13', 'PATCH /appStoreVersionLocalizations/l1', 'PATCH /appStoreVersions/v13/relationships/build',
+    'PATCH /reviewSubmissionItems/i13', 'PATCH /reviewSubmissions/r9',
+  ]);
+  assert.deepEqual(api.calls.find((c) => c.path === '/reviewSubmissionItems/i13').body, { data: { type: 'reviewSubmissionItems', id: 'i13', attributes: { resolved: true } } });
+  assert.deepEqual(api.calls.find((c) => c.method === 'PATCH' && c.path === '/reviewSubmissions/r9').body.data.attributes, { submitted: true });
+  assert.equal(result.state, 'WAITING_FOR_REVIEW');
+  assert.deepEqual(result.done.slice(-2), [
+    'Marked version 1.3, which Apple had rejected, resolved in the submission Apple sent back.',
+    'Resubmitted version 1.3 with build 30 for App Review; its state is WAITING_FOR_REVIEW.',
+  ]);
+});
+
+test('a sent-back submission with another rejected item is refused before it is submitted', async () => {
+  const event = { type: 'reviewSubmissionItems', id: 'i2', attributes: { state: 'REJECTED' }, relationships: { appEvent: { data: { type: 'appEvents', id: 'e1' } } } };
+  const api = fakeApi(rejected([event]));
+  await assert.rejects(submit(api), /also holds 1 other rejected item \(not version 1\.3\).* Resolve or remove it/);
+  assert.ok(!writes(api.calls).some((call) => /reviewSubmission/.test(call)));
+});
+
+test('a dry run says it would resubmit a rejected version', async () => {
+  const api = fakeApi(rejected());
+  const result = await submit(api, { dryRun: true });
+  assert.deepEqual(writes(api.calls), []);
+  assert.match(result.done.at(-1), /^Would submit version 1\.3 for App Review, in the submission Apple sent back \(UNRESOLVED_ISSUES\), marking the rejected version resolved\./);
+});
+
+test("a failed run's summary lists what it already changed before the reason it stopped", async () => {
+  const api = fakeApi([['PATCH /reviewSubmissions/r1', () => { throw err(409, 'The app is missing screenshots.'); }], ...routes({ versions: [LIVE, version('v13', '1.25', 'PREPARE_FOR_SUBMISSION')] })]);
+  const error = await submit(api).then(() => assert.fail('should refuse'), (refusal) => refusal);
+  assert.ok(error instanceof Refusal);
+  const lines = summaryLines({ done: error.done, number: '30' }, false, error.message);
+  assert.deepEqual(lines.slice(0, 7), [
+    '### App Store: build 30',
+    'Before it stopped (any change below stays in App Store Connect):',
+    '- Build 30 is processed; it is a build of version 1.3.',
+    '- The version being prepared, 1.25, is now 1.3.',
+    '- It releases automatically as soon as Apple approves it.',
+    "- What's New is the notes given (en-US).",
+    '- Build 30 is attached to version 1.3.',
+  ]);
+  assert.match(lines.at(-1), /^- ❌ App Store Connect refused to submit version 1\.3 for App Review/);
+  assert.deepEqual(summaryLines({ done: [], number: '30' }, false, 'Usage'), ['### App Store: build 30', '- ❌ Usage']);
 });
