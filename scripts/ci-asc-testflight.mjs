@@ -29,8 +29,8 @@
 //
 // It never fails the run: whatever App Store Connect refuses becomes a
 // ::warning:: and a job-summary line saying what to do by hand. It never
-// submits for App Store review, never touches an App Store version and never
-// prints the key.
+// submits for App Store review and never touches an App Store version
+// (scripts/ci-asc-app-store.mjs does), and it never prints the key.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -153,6 +153,8 @@ export class AscError extends Error {
     this.status = status;
     this.codes = errors.map((error) => error.code ?? '');
     this.text = errors.map((error) => `${error.title ?? ''} ${error.detail ?? ''}`).join(' ');
+    // The reasons Apple nests under a refused App Store submission.
+    this.associated = errors.flatMap((error) => Object.values(error.meta?.associatedErrors ?? {}).flat());
   }
 }
 
@@ -199,7 +201,8 @@ function capitalize(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function client({ keyId, issuerId, privateKeyPem, fetchImpl = fetch }) {
+/** Calls the App Store Connect API as request(method, path, body); a refusal throws an AscError. */
+export function client({ keyId, issuerId, privateKeyPem, fetchImpl = fetch }) {
   return async function request(method, path, body) {
     // A token lasts 10 minutes and the wait is longer: sign one per call.
     const token = appStoreConnectToken({ keyId, issuerId, privateKeyPem });
