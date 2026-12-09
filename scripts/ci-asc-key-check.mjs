@@ -3,63 +3,79 @@
 // masked:
 //
 // - a step that has ASC_KEY_P8 in its environment (its own, its job's or the
-//   workflow's) and runs xcodebuild: xcodebuild turns its environment into
-//   build settings, and Run Script phases print them into the build log;
+//   workflow's `env:`) and runs xcodebuild: xcodebuild turns its environment
+//   into build settings, and Run Script phases print them into the build log;
 // - a job that reads ASC_KEY_P8 and uploads an artifact: artifacts of a
-//   public repository are public, and GitHub never masks their contents.
+//   public repository are public, and GitHub never masks their contents;
+// - a step that writes an ASC_* value or the key into $GITHUB_ENV, which
+//   would hand it to every later step of the job;
+// - a job that parses to no steps, so a layout this check can't read fails
+//   instead of passing.
 //
 //   node scripts/ci-asc-key-check.mjs [workflow.yml ...]
 //
-// With no arguments it checks every workflow in .github/workflows. It reads
-// the workflows as text, by indentation, the way they are written here (jobs
-// at two spaces, steps at four), and ignores comments.
+// With no arguments it checks every workflow in .github/workflows. It parses
+// them as YAML and reads only what a step says directly: its `run:` script,
+// `uses:` and `with:`, and the `env:` of the step, its job and the workflow.
+// It can't see xcodebuild started from a script file or a composite action
+// (`run: ./build.sh`), nor the key held under a secret of another name.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { load } from 'js-yaml';
+
 const KEY = 'ASC_KEY_P8';
 const RUNS_XCODEBUILD = /\bxcodebuild\b/;
-const UPLOADS = /uses:\s*actions\/upload-artifact@/;
+const UPLOADS = /^actions\/upload-artifact@/;
+const WRITES_ENV = /GITHUB_ENV/;
+const ASC_VALUE = /\bASC_[A-Z0-9_]+|AuthKey_/;
 
-/** The workflow's lines without comments and blank lines. */
-function codeLines(text) {
-  return text.split(/\r?\n/).filter((line) => line.trim() && !line.trim().startsWith('#'));
+/** A `run:` script without its comment lines. */
+function script(run) {
+  return String(run ?? '').split(/\r?\n/).filter((line) => !line.trim().startsWith('#')).join('\n');
+}
+
+/**
+ * Whether an `env:` block holds the key, by name or by value; it may be a
+ * map or one expression string, and both serialize with the name in them.
+ */
+function envHasKey(env) {
+  return JSON.stringify(env ?? {}).includes(KEY);
 }
 
 /**
  * The places in a workflow where the key could leak, as sentences naming the
- * job and step. Empty means the workflow keeps both rules.
+ * job and step. Empty means the workflow keeps every rule.
  */
 export function keyExposures(text) {
-  const lines = codeLines(text);
-  const jobsAt = lines.findIndex((line) => /^jobs:\s*$/.test(line));
-  const workflowHasKey = lines.slice(0, jobsAt < 0 ? lines.length : jobsAt).some((line) => line.includes(KEY));
-  if (jobsAt < 0) return [];
-  const jobs = [];
-  for (const line of lines.slice(jobsAt + 1)) {
-    const job = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
-    if (job) jobs.push({ name: job[1], head: [], steps: [], inSteps: false });
-    else if (jobs.length === 0) continue;
-    else if (/^ {4}steps:\s*$/.test(line)) jobs.at(-1).inSteps = true;
-    else if (!jobs.at(-1).inSteps) jobs.at(-1).head.push(line);
-    else if (/^ {4}- /.test(line)) jobs.at(-1).steps.push([line]);
-    else jobs.at(-1).steps.at(-1)?.push(line);
-  }
+  const workflow = load(text);
+  const jobs = workflow?.jobs;
+  if (!(jobs instanceof Object)) return [];
+  const workflowHasKey = envHasKey(workflow.env);
   const found = [];
-  for (const job of jobs) {
-    const jobHasKey = workflowHasKey || job.head.some((line) => line.includes(KEY));
+  for (const [jobName, job] of Object.entries(jobs)) {
+    // A job that calls a reusable workflow has no steps of its own.
+    if (job?.uses !== undefined) continue;
+    const steps = Array.isArray(job?.steps) ? job.steps : [];
+    if (steps.length === 0) {
+      found.push(`Job ${jobName}: parses to no steps, so this check can't tell whether it keeps ${KEY} safe.`);
+      continue;
+    }
+    const jobHasKey = workflowHasKey || envHasKey(job.env);
     let jobReadsKey = jobHasKey;
     const uploads = [];
-    for (const step of job.steps) {
-      const text = step.join('\n');
-      const name = /name:\s*(.+)/.exec(text)?.[1]?.trim() ?? step[0].trim();
-      const hasKey = jobHasKey || text.includes(KEY);
-      jobReadsKey ||= hasKey;
-      if (hasKey && RUNS_XCODEBUILD.test(text)) found.push(`Job ${job.name}, step "${name}": runs xcodebuild with ${KEY} in its environment, so build phases can print the key into the log.`);
-      if (UPLOADS.test(text)) uploads.push(name);
-    }
+    steps.forEach((step, index) => {
+      const name = step?.name ?? step?.uses ?? `step ${index + 1}`;
+      const run = script(step?.run);
+      const hasKey = jobHasKey || envHasKey(step?.env);
+      jobReadsKey ||= hasKey || run.includes(KEY) || JSON.stringify(step?.with ?? {}).includes(KEY);
+      if (hasKey && RUNS_XCODEBUILD.test(run)) found.push(`Job ${jobName}, step "${name}": runs xcodebuild with ${KEY} in its environment, so build phases can print the key into the log.`);
+      if (run.split('\n').some((line) => WRITES_ENV.test(line) && ASC_VALUE.test(line))) found.push(`Job ${jobName}, step "${name}": writes an App Store Connect value into $GITHUB_ENV, which hands it to every later step, xcodebuild included.`);
+      if (UPLOADS.test(step?.uses ?? '')) uploads.push(name);
+    });
     if (jobReadsKey) {
-      for (const name of uploads) found.push(`Job ${job.name}, step "${name}": uploads an artifact in a job that reads ${KEY}; artifacts are public and never masked.`);
+      for (const name of uploads) found.push(`Job ${jobName}, step "${name}": uploads an artifact in a job that reads ${KEY}; artifacts are public and never masked.`);
     }
   }
   return found;
