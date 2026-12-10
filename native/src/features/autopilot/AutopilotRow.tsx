@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { AutopilotSnapshot } from '@shared/types/autopilot';
@@ -13,39 +12,32 @@ import { autopilotRowState } from './autopilot';
 import { useAutopilotControl } from './hooks';
 
 /**
- * Home's Autopilot bar (D-75), under the tiles whichever one is selected, for a computer whose
- * Autopilot is on (`autopilotEntries`). Before Start it carries Start (which starts it and opens
- * it) and reads "Autopilot · Walk these" over Needs you's list (`walkThese`), its name alone
- * elsewhere; then it says Running, Paused or Sentinel, with how many items are open on its stack.
- * On All it wears its computer's mark, and another computer's bar (`otherMachineKey`) switches to
- * that computer and opens Autopilot there, where Start is.
+ * Home's Autopilot bar (D-75), pinned above the tiles while the connected computer's Autopilot is on
+ * (`pinnedAutopilot`). Before Start it carries Start (which starts it and opens it) and reads
+ * "Autopilot · Walk these" over Needs you's list (`walkThese`), its name alone elsewhere; then it
+ * says Running, Paused or Sentinel, with how many items are open on its stack. On All it wears its
+ * computer's mark.
  */
-export function AutopilotRow({ snapshot, walkThese = false, machine, otherMachineKey }: {
+export function AutopilotRow({ snapshot, walkThese = false, machine }: {
   snapshot: AutopilotSnapshot;
   walkThese?: boolean;
   /** On All, the computer it runs on. */
   machine?: Pick<Machine, 'name' | 'os' | 'slot' | 'state'>;
-  /** A computer the phone isn't connected to. */
-  otherMachineKey?: string;
 }) {
   const theme = useTheme();
   const { colors } = theme;
   const start = useAutopilotControl('start');
   const open = useOpenFromHome();
-  const openAutopilot = () => (otherMachineKey
-    ? router.push({ pathname: '/open', params: { host: otherMachineKey, autopilot: '1' } })
-    : open({ pathname: '/autopilot', params: {} }));
+  const openAutopilot = () => open({ pathname: '/autopilot', params: {} });
   const state = autopilotRowState(snapshot);
-  const testID = otherMachineKey ? `autopilot-row-${otherMachineKey}` : 'autopilot-row';
-  // Start is a command on the connected computer; another computer's bar opens its screen instead.
-  const canStart = state.kind === 'start' && !otherMachineKey;
+  const canStart = state.kind === 'start';
   const blocked = state.kind === 'start' ? state.blocked : undefined;
   const walking = snapshot.walk.sessions.find(session => session.id === snapshot.walk.sessionId)?.name;
   const detail = state.kind === 'sentinel' ? 'Sentinel · keeping Sessions moving' : state.kind === 'paused' ? 'Paused' : walking ? `Running · ${walking}` : 'Running';
   return (
     <View style={styles.wrap}>
       <Pressable
-        testID={testID}
+        testID="autopilot-row"
         accessibilityRole="button"
         accessibilityLabel={[`Autopilot, ${state.kind === 'start' ? 'not started' : state.kind === 'open' ? `${detail}, ${state.count} open` : detail}`, machine?.name].filter(Boolean).join(', ')}
         onPress={openAutopilot}
@@ -61,7 +53,7 @@ export function AutopilotRow({ snapshot, walkThese = false, machine, otherMachin
         <Text testID="autopilot-row-state" variant="subhead" tone="secondary" numberOfLines={1} style={styles.text}>
           <Text variant="subhead" style={styles.bold}>Autopilot</Text>
           {/* Beside Start, "Not started" would only repeat it. */}
-          {state.kind !== 'start' ? ` · ${detail}` : walkThese ? ' · Walk these' : canStart ? '' : ' · Not started'}
+          {state.kind !== 'start' ? ` · ${detail}` : walkThese ? ' · Walk these' : ''}
         </Text>
         {canStart ? (
           <Pressable

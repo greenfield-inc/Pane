@@ -7,7 +7,6 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import {
   answerBar,
-  autopilotEntries,
   autopilotRowState,
   autopilotUnsupported,
   cardState,
@@ -16,6 +15,7 @@ import {
   docBackLabel,
   fileName,
   itemPosition,
+  pinnedAutopilot,
   relatedDocs,
   startBlocked,
   walkBar,
@@ -67,33 +67,15 @@ describe('home\'s Autopilot row', () => {
     expect(autopilotRowState(snapshot())).toEqual({ kind: 'open', count: 2 });
   });
 
-  it('shows a bar for the connected computer only while its Autopilot is on', () => {
-    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot() }], 'mac')).toEqual([{ machineKey: 'mac', snapshot: snapshot(), here: true }]);
-    // Off (or a computer paired Read only, which answers as off), not read yet, or older than Autopilot.
-    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot({ enabled: false }) }], 'mac')).toEqual([]);
-    expect(autopilotEntries([{ key: 'mac', snapshot: undefined }], 'mac')).toEqual([]);
+  it('pins a bar for the connected computer while its Autopilot is on, and only then', () => {
+    expect(pinnedAutopilot(snapshot())).toEqual(snapshot());
     // On but never started still shows: the bar is where Start is.
-    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot({ state: 'stopped', panelId: null }) }], 'mac')).toHaveLength(1);
-  });
-
-  it('on All, shows a bar per computer with Autopilot on, the connected one first', () => {
-    const machines = [
-      { key: 'studio', snapshot: snapshot({ state: 'paused' }) },
-      { key: 'linux', snapshot: snapshot({ enabled: false }) },
-      { key: 'mac', snapshot: snapshot() },
-      { key: 'old', snapshot: undefined },
-    ];
-    expect(autopilotEntries(machines, 'mac').map(entry => [entry.machineKey, entry.here])).toEqual([['mac', true], ['studio', false]]);
-    // The connected computer has it off: another computer's bar still shows.
-    expect(autopilotEntries(machines, 'linux').map(entry => [entry.machineKey, entry.here])).toEqual([['studio', false], ['mac', false]]);
-  });
-
-  it('drops another computer\'s bar once that computer stops answering', () => {
-    // Its last good snapshot said Running; the read after it failed, so nothing vouches for that now.
-    const machines = [{ key: 'mac', snapshot: snapshot() }, { key: 'studio', snapshot: snapshot(), unanswered: true }];
-    expect(autopilotEntries(machines, 'mac').map(entry => entry.machineKey)).toEqual(['mac']);
-    // It answers again: the bar is back.
-    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot() }, { key: 'studio', snapshot: snapshot(), unanswered: false }], 'mac').map(entry => entry.machineKey)).toEqual(['mac', 'studio']);
+    expect(pinnedAutopilot(snapshot({ state: 'stopped', panelId: null }))).toBeDefined();
+    expect(pinnedAutopilot(snapshot({ state: 'paused' }))).toBeDefined();
+    // Off (or a computer paired Read only, which answers as off): the one thing that removes the bar.
+    expect(pinnedAutopilot(snapshot({ enabled: false }))).toBeUndefined();
+    // Not read yet, or older than Autopilot.
+    expect(pinnedAutopilot(undefined)).toBeUndefined();
   });
 
   it('says why Start can\'t run and what to do', () => {
