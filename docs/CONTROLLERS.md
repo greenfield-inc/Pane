@@ -117,7 +117,7 @@ way of dictating through that computer: the desktop mic, R2, the phone app, the
 web client and glasses. Recorded dictation (fal) transcribes English.
 
 The sentences and the settings addresses are in
-`shared/voice/microphoneAccess.ts`; `main/src/ipc/microphone.ts` reads what
+`shared/voice/microphoneAccess.ts`; `main/src/ipc/voice.ts` reads what
 the OS allows and opens the page.
 
 ## Button letters

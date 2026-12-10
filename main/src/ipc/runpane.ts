@@ -8,7 +8,7 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { paneCommandCaller, paneCommandSignal, readOnlyPaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases } from '../services/workspaceWatchLeases';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
@@ -24,7 +24,6 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { browserFileContext } from '../services/browserFileContext';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
-import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import { paneInactiveSince, parseSessionTimestampMs } from '../services/paneInactivity';
 import { chatPanelIdsOf, chatTabsNotPausedNote, panesWithStoppedRunScripts, pausePanes, restartRunScripts, terminalPanelIdsOf } from '../services/panePause';
 import { isOrchestrationInternalSessionId, resolveSessionRetention } from '../../../shared/types/orchestrationSession';
@@ -6366,6 +6365,15 @@ function resolvePane(sessionManager: AppServices['sessionManager'], paneId: stri
     throw paneNotFound(paneId);
   }
   return session;
+}
+
+/**
+ * A Session's profile changes only from the computer it runs on (T-63 review F-1): the desktop menu
+ * and, since T-171, `runpane sessions switch-profile` and `reload-profile` there. A remote caller is refused.
+ */
+export function refuseRemoteProfileChange(outcome: string): void {
+  if (!isRemotePaneCommand()) return;
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer, or run runpane sessions switch-profile there.');
 }
 
 /**
