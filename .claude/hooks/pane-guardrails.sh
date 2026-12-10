@@ -37,7 +37,8 @@ fi
 # Unquote quoted text that has no space in it (a path such as "$HOME/.pane"),
 # then drop the quoted text that is left (commit messages, echo strings), so a
 # command that only mentions a blocked one is allowed. Then collapse whitespace.
-CMD=$(tr '\n\t' '  ' <<<"$COMMAND" | sed -E \
+# A newline ends a command, so it becomes ';'.
+CMD=$(tr '\n\t' '; ' <<<"$COMMAND" | sed -E \
   -e "s/'([^' ]*)'/\1/g" -e 's/"([^" ]*)"/\1/g' \
   -e "s/'[^']*'//g" -e 's/"[^"]*"//g' \
   -e 's/  */ /g' -e 's/^ //' -e 's/ $//')
@@ -60,13 +61,29 @@ if [[ $CMD =~ PANE_DIR=$REAL_PANE/?$END ]]; then
   block "PANE_DIR points at the real ~/.pane, the installed Pane's data. Use an isolated directory, for example PANE_DIR=~/.pane_test."
 fi
 
-if [[ $CMD =~ ${START}pnpm\ (run\ )?(dev|daemon:headless|test)$END ]]; then
-  SCRIPT=${BASH_REMATCH[3]}
-  ENV_PANE_DIR=${PANE_DIR%/}
-  if ! [[ $CMD =~ PANE_DIR=[^\ \;\&\|] ]] && { [ -z "$ENV_PANE_DIR" ] || [ "$ENV_PANE_DIR" = "${HOME%/}/.pane" ]; }; then
+# These two checks read one command at a time, in order, so a PANE_DIR or a
+# --dry-run on one command never excuses another. A PANE_DIR counts for a launch
+# when it is in the hook's environment, exported by an earlier command, or set
+# on the launch itself (the check above already refused the real ~/.pane).
+ENV_PANE_DIR=${PANE_DIR%/}
+if [ -n "$ENV_PANE_DIR" ] && [ "$ENV_PANE_DIR" != "${HOME%/}/.pane" ]; then
+  ISOLATED=1
+else
+  ISOLATED=
+fi
+IFS=';&|' read -r -a SEGMENTS <<<"$CMD"
+for SEG in "${SEGMENTS[@]}"; do
+  if [[ $SEG =~ ${START}export\ PANE_DIR=[^\ ] ]]; then
+    ISOLATED=1
+  fi
+  if [ -z "$ISOLATED" ] && ! [[ $SEG =~ PANE_DIR=[^\ ] ]] && [[ $SEG =~ ${START}pnpm\ (run\ )?(dev|daemon:headless|test)$END ]]; then
+    SCRIPT=${BASH_REMATCH[3]}
     block "'pnpm $SCRIPT' launches Pane, and no isolated PANE_DIR is set. Prefix the command with one, for example 'PANE_DIR=~/.pane_test pnpm $SCRIPT'."
   fi
-fi
+  if [[ $SEG =~ ${START}p?npm(\ --filter\ [^\ ]+|\ -[^\ ]+)*\ publish$END ]] && ! [[ $SEG =~ --dry-run ]]; then
+    block "'npm publish' publishes a package. Never publish unless asked; when asked, ask the person to run it ('--dry-run' is allowed)."
+  fi
+done
 
 if [[ $CMD =~ ${START}rm\ ([^\;\&\|]*\ )?$REAL_PANE(/\*?)?$END ]]; then
   block "this rm deletes the real ~/.pane, the installed Pane's data. Delete only a test instance's own PANE_DIR (for example ~/.pane_test)."
@@ -78,10 +95,6 @@ fi
 
 if [[ $CMD =~ ${START}pnpm\ (run\ )?release: ]]; then
   block "'pnpm release:*' builds and publishes a release. Never release unless asked; when asked, ask the person to run it."
-fi
-
-if [[ $CMD =~ ${START}p?npm(\ --filter\ [^\ ]+|\ -[^\ ]+)*\ publish$END ]] && ! [[ $CMD =~ --dry-run ]]; then
-  block "'npm publish' publishes a package. Never publish unless asked; when asked, ask the person to run it ('--dry-run' is allowed)."
 fi
 
 if [[ $CMD =~ ${START}electron-builder[^\;\&\|]*\ (--publish|-p)[\ =]always ]]; then
