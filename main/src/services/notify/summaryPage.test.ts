@@ -57,13 +57,13 @@ describe("an approval's Explainer page", () => {
 
   it("settles a page's light and dark rules for the theme Pane shows it in, and leaves its text alone", async () => {
     const file = path.join(dir, 'themed.html');
-    fs.writeFileSync(file, '<style>@media (prefers-color-scheme: dark){p{color:#fff}}</style><picture><source srcset="data:," media="(prefers-color-scheme:light)"></picture><p>(prefers-color-scheme: dark)</p>');
+    fs.writeFileSync(file, '<style>@media (prefers-color-scheme: dark){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(prefers-color-scheme:light)"></picture><p>(prefers-color-scheme: dark)</p>');
     const shown = async (theme: 'light' | 'dark') => {
       const page = await summaryPage({ ...q80, summaryPage: file }, theme);
       return page.kind === 'page' ? page.html : '';
     };
-    expect(await shown('dark')).toContain('<style>@media (min-width:0){p{color:#fff}}</style><picture><source srcset="data:," media="(max-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
-    expect(await shown('light')).toContain('<style>@media (max-width:0){p{color:#fff}}</style><picture><source srcset="data:," media="(min-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
+    expect(await shown('dark')).toContain('<style>@media (min-width:0){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(max-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
+    expect(await shown('light')).toContain('<style>@media (max-width:0){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(min-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
   });
 
   it('shows a to-do question and its escalation in full, escaped, paragraph by paragraph, after the choices (T-147)', async () => {
