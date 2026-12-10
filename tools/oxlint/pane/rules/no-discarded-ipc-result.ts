@@ -14,6 +14,7 @@ import { TEST_FILE, unwrap } from "./shared.ts";
  * `.catch` are all read as handling it.
  */
 
+// `openExternal` and `openLocalPage` exist today; the rest are the names a file-opening method would take.
 const FALLIBLE = new Set(["openExternal", "openLocalPage", "openLocalFile", "revealInFileManager", "showItemInFolder"]);
 
 /** `<x>.electronAPI.<method>(...)` or `<x>.electronAPI?.<method>(...)` for a fallible method: its name. */
