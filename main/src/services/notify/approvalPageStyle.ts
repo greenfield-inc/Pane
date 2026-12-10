@@ -24,6 +24,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:4px}
 .trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .pick{background:var(--green-bg);border-left:5px solid var(--green);border-radius:10px;padding:10px 12px;margin-top:4px}
 .why{font-size:15px;color:var(--soft);margin-top:4px}
+.d>.why{margin:0 0 10px}
 .alt{font-size:15px;color:var(--muted);margin:8px 0 0;padding-left:18px}
 .alt li{margin:2px 0}
 .noshot{font-size:14px;color:var(--muted);background:var(--quiet);border-radius:10px;padding:8px 10px;margin-bottom:10px}

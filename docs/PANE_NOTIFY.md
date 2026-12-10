@@ -54,7 +54,7 @@ page written for the person: a worker's `--summary-file`, or `summary` in a
 `needs_you` (a status file's, or one passed as `context`). They copy
 [`docs/approval-page.html`](approval-page.html), which
 `runpane docs read --doc docs/approval-page.html` prints: one scroll, one box
-per decision with its number, the screen it changes and the recommended pick in
+per decision with its number, why it came up, the screen it changes and the recommended pick in
 green, in a light and a dark version. Scripts are off in it. Without one, Pane
 builds the Explainer from these fields in the same look (D-225): the two share
 one style sheet (`main/src/services/notify/approvalPageStyle.ts`). Either page

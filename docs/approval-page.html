@@ -25,6 +25,7 @@ figcaption{font-size:14px;color:var(--muted);margin-top:4px}
 .trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .pick{background:var(--green-bg);border-left:5px solid var(--green);border-radius:10px;padding:10px 12px;margin-top:4px}
 .why{font-size:15px;color:var(--soft);margin-top:4px}
+.d>.why{margin:0 0 10px}
 .alt{font-size:15px;color:var(--muted);margin:8px 0 0;padding-left:18px}
 .alt li{margin:2px 0}
 .noshot{font-size:14px;color:var(--muted);background:var(--quiet);border-radius:10px;padding:8px 10px;margin-bottom:10px}
@@ -34,32 +35,36 @@ figcaption{font-size:14px;color:var(--muted);margin-top:4px}
 <!--
 An example to copy when you write an approval's Explainer page. All of it is made up.
 Save it as your page, keep the style sheet as it is, and replace the words and pictures: one box per decision, in this order.
+- Say what is done, what is not and what waits. Background, such as a plan, goes after the decisions.
 - Pictures: use <img src="shot.png" alt="..."> with files beside the page, cropped on every side to the part that changes.
 - "To decide" names only choices your card really has. This card has one labelled "Take all 3"; Pane adds no such button.
-- A single yes or no is one box: leave out the numbers, the group headings and "To decide".
+- A single yes or no, such as "Merge this?", is one box: what changed, its picture, then the pick, which may be an action.
+  Leave out the numbers, the group headings and "To decide".
 - No recommendation? Leave out the green box and list the options.
 -->
 <main>
 <h1>Order page: 3 decisions</h1>
-<p class="lede">Each box shows the screen it changes and the pick I recommend, in <b>green</b>.</p>
-<div class="how"><b>To decide:</b> scroll once. If every green pick is fine, tap <b>Take all 3</b> on the card. To change one, reply with its number and your pick, like "2: keep it".</div>
+<p class="lede">The new order page is built and tested. Nothing is live yet: the release waits on these 3 answers. My picks are in <b>green</b>.</p>
+<div class="how"><b>To decide:</b> scroll once. If every green pick is fine, tap <b>Take all 3</b> on the card. To change one, reply with its number and your pick, like "2: remove it now".</div>
 
 <div class="group">What customers see</div>
 
 <section class="d">
 <p class="q"><span class="n">1</span><span>Should people be able to reorder from the order page?</span></p>
+<p class="why">Today, buying the same thing again means searching for each item. Customers keep asking support for a quicker way.</p>
 <div class="pair">
 <figure><svg viewBox="0 0 320 200" role="img" aria-label="Order page today, with only a Help button"><rect x="20" y="22" width="280" height="156" rx="14" fill="var(--box)" stroke="var(--line)"/><text x="38" y="58" font-size="18" font-weight="700" fill="var(--text)">Order #1042</text><text x="38" y="84" font-size="14" fill="var(--muted)">Delivered Tuesday</text><rect x="38" y="118" width="110" height="40" rx="10" fill="var(--quiet)"/><text x="93.0" y="143" font-size="14" text-anchor="middle" fill="var(--text)">Help</text></svg><figcaption>Today</figcaption></figure>
 <figure><svg viewBox="0 0 320 200" role="img" aria-label="Order page with a Reorder button"><rect x="20" y="22" width="280" height="156" rx="14" fill="var(--box)" stroke="var(--line)"/><text x="38" y="58" font-size="18" font-weight="700" fill="var(--text)">Order #1042</text><text x="38" y="84" font-size="14" fill="var(--muted)">Delivered Tuesday</text><rect x="38" y="118" width="110" height="40" rx="10" fill="var(--text)"/><text x="93.0" y="143" font-size="14" text-anchor="middle" fill="var(--box)">Reorder</text><rect x="160" y="118" width="110" height="40" rx="10" fill="var(--quiet)"/><text x="215.0" y="143" font-size="14" text-anchor="middle" fill="var(--text)">Help</text></svg><figcaption>With Reorder</figcaption></figure>
 </div>
-<div class="pick"><b>Pick: Yes, add Reorder.</b><div class="why">It's the most common request. One small change on this page.</div></div>
+<div class="pick"><b>Pick: Yes, add Reorder.</b><div class="why">One small change on this page, and it's where people look first.</div></div>
 <ul class="alt"><li>Put it in the order list instead</li><li>Leave the page as it is</li></ul>
 </section>
 
 <section class="d">
 <p class="q"><span class="n">2</span><span>Keep the old receipt link?</span></p>
+<p class="why">Receipts now open on the order page. The old link still works, but it needs a server we want to switch off.</p>
 <p class="noshot">No screen: the link is only in old emails.</p>
-<div class="pick"><b>Pick: Keep it for 90 days.</b><div class="why">About 40 people a week still use it. Removing it now would break their emails.</div></div>
+<div class="pick"><b>Pick: Keep it for 90 days.</b><div class="why">About 40 people a week still open it from old emails.</div></div>
 <ul class="alt"><li>Remove it now</li></ul>
 </section>
 
@@ -67,6 +72,7 @@ Save it as your page, keep the style sheet as it is, and replace the words and p
 
 <section class="d">
 <p class="q"><span class="n">3</span><span>Who gets it first?</span></p>
+<p class="why">We usually release to everyone at once. This page is the one customers open most, so a mistake would show.</p>
 <div class="pick"><b>Pick: One in ten customers, then everyone after two days.</b><div class="why">A problem would reach few people, and we can switch it off.</div></div>
 <ul class="alt"><li>Everyone at once</li></ul>
 </section>

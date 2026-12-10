@@ -77,7 +77,6 @@ function stateLabel(item: NotifyItem): string {
 const PANE_PAGE_STYLE = `
 .state{display:inline-block;font-size:13px;font-weight:600;color:var(--muted);background:var(--box);border:1px solid var(--line);border-radius:999px;padding:1px 9px;vertical-align:middle}
 .meta,footer{font-size:14px;color:var(--muted)}.meta{margin:0 0 12px}footer{margin:22px 4px 0}
-.d>.why{margin:0 0 10px}
 h2{font-size:17px;line-height:1.3;margin:0 0 6px}.d p{margin:0 0 10px}.d p:last-child{margin-bottom:0}
 .refs{margin:0;padding-left:18px;font-size:15px}.refs li{margin:4px 0}
 code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
