@@ -20,6 +20,7 @@ import type { AppConfig } from '../../../shared/types/config';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import * as openCodeLaunch from './agents/opencodeLaunch';
 import * as claudePrompts from './claudePrompts';
+import { chatLaunchForTerminal } from './chatTabs/launch';
 
 import { TerminalPanelManager, relaunchLogDetail } from './terminalPanelManager';
 import { databaseService } from './database';
@@ -1781,6 +1782,24 @@ describe('TerminalPanelManager hidden output delivery', () => {
       }, undefined, true);
       expect(resumed.commandToRun).toBe('claude --permission-mode auto --resume "22222222-2222-4222-8222-222222222222"');
       expect(resumed.commandToRun).not.toContain('--dangerously-skip-permissions');
+    });
+
+    it('auto changes only the launch: the saved command keeps its flag, so Switch to chat and switching back work', () => {
+      const command = 'claude --dangerously-skip-permissions';
+      const auto = withPermissionMode('auto').resolveCliLaunchCommand(panelId, command, { agentType: 'claude' });
+      expect(auto.commandToRun).toContain('--permission-mode auto');
+      expect(auto.customState.launchCommand).toBe(command);
+      expect(chatLaunchForTerminal(auto.customState.launchCommand, 'claude')).toEqual({ launch: { kind: 'agent', mode: 'bypassPermissions' } });
+
+      const back = withPermissionMode('ignore').resolveCliLaunchCommand(panelId, command, auto.customState);
+      expect(back.commandToRun).toContain('--dangerously-skip-permissions');
+      expect(back.customState.launchCommand).toBe(command);
+    });
+
+    it('auto finds Claude from the command when the tab names no agent', () => {
+      const result = withPermissionMode('auto').resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', {});
+      expect(result.commandToRun).toBe(`claude --permission-mode auto --session-id ${panelId}`);
+      expect(result.customState.launchCommand).toBe('claude --dangerously-skip-permissions');
     });
 
     it.each(['ignore', 'approve', undefined] as const)('%s keeps skipping permission prompts', (mode) => {

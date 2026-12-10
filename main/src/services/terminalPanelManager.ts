@@ -683,8 +683,14 @@ export class TerminalPanelManager extends EventEmitter {
     shellType?: string,
     isWSL = false,
   ): CliLaunchResolution {
+    const savedCommand = initialCommand;
     initialCommand = this.withDefaultPermissionMode(initialCommand, customState, isWSL);
     const resolution = this.resolveSavedCliLaunchCommand(panelId, initialCommand, customState, shellType, isWSL);
+    // The permission mode changes this launch only: the tab keeps the command it was saved with, which
+    // Switch to chat, `panels list` and a Session move read, and which the next launch swaps again.
+    if (initialCommand !== savedCommand && resolution.customState.launchCommand === initialCommand) {
+      resolution.customState = { ...resolution.customState, launchCommand: savedCommand };
+    }
     // From here until it settles, this launch is the relaunch's: a new request waits for it (review #1886).
     if (resolution.relaunch) this.relaunchLaunching.set(panelId, { requestedAt: resolution.relaunch.requestedAt, at: Date.now() });
     if (customState.updateResumeId) {
