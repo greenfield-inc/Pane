@@ -242,7 +242,7 @@ jobs:
     # result, which runs it every time at the end of the critical path.
     - name: Test the CI result gate and the pre-push hook
       if: ${{ !cancelled() }}
-      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/todo-key-lint.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs scripts/pane-guardrails.test.mjs
+      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs
 
     # Every tracked test file runs in a lane of this workflow (or another
     # workflow), or is listed with its reason in scripts/ci-test-inventory.mjs.
@@ -290,8 +290,10 @@ jobs:
   # The smoke suites run beside quality-checks. The browser shards split the
   # browser suite (playwright.ci.minimal.config.ts), which loads the renderer
   # from Vite with a mocked Electron API; the two renderer selection race shards
-  # also run from Vite alone. The two Electron shards launch real Electron and
-  # split the specs playwright.chat-tabs.config.ts lists.
+  # also run from Vite alone. The Electron lanes launch real Electron.
+  # scripts/playwright-shard.mjs splits a suite into shards of about equal
+  # time, from the seconds per test in scripts/ci-test-durations.json, and
+  # fails a shard that ran fewer tests than its share.
   # scripts/ci-test-inventory.mjs (in Type Check and Lint) fails when a test file
   # runs in no lane.
   # Pinned: ubuntu-latest is Ubuntu 26.04, which Playwright 1.54.1 cannot
@@ -302,7 +304,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
 
     steps:
     - name: Checkout code
@@ -321,7 +323,7 @@ jobs:
         save: ${{ matrix.shard == 1 }}
 
     - name: Run maintained functional smoke tests
-      run: pnpm test:ci:minimal --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      run: node scripts/playwright-shard.mjs --config=playwright.ci.minimal.config.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # Reported only: CI result does not wait for this job (REPORTED_ONLY_JOBS in
   # scripts/ci-gate.mjs). It runs playwright.ci.stabilizing.config.ts, whose
@@ -401,13 +403,28 @@ jobs:
       env:
         PANE_DIR: ${{ runner.temp }}/pane-renderer-selection
 
+  # Real Electron, one suite per lane so no lane runs two of them back to back:
+  # `journeys` is the specs playwright.chat-tabs.config.ts lists, split by file;
+  # `switch` the Session switch benchmark, split by test; `remote` the remote
+  # Session switch rig; `checks` the preload and trash sweep checks and the
+  # stabilizing specs. scripts/ci-gate.test.mjs checks each suite's shards are
+  # 1/n to n/n.
   functional-smoke-electron:
-    name: Functional Smoke (Electron ${{ matrix.shard }}/${{ strategy.job-total }})
+    name: Functional Smoke (Electron ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.of }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        include:
+          - { suite: journeys, shard: 1, of: 4 }
+          - { suite: journeys, shard: 2, of: 4 }
+          - { suite: journeys, shard: 3, of: 4 }
+          - { suite: journeys, shard: 4, of: 4 }
+          - { suite: switch, shard: 1, of: 3 }
+          - { suite: switch, shard: 2, of: 3 }
+          - { suite: switch, shard: 3, of: 3 }
+          - { suite: remote, shard: 1, of: 1 }
+          - { suite: checks, shard: 1, of: 1 }
 
     steps:
     - name: Checkout code
@@ -478,18 +495,19 @@ jobs:
       run: scripts/ci-background.sh wait electron-rebuild
 
     - name: Verify sandboxed Electron preload
-      if: ${{ matrix.shard == 1 }}
+      if: ${{ matrix.suite == 'checks' }}
       run: xvfb-run -a pnpm exec electron scripts/smoke-sandboxed-preload.cjs
 
     - name: Verify worktree trash sweep under Electron's ASAR
-      if: ${{ !cancelled() && matrix.shard == 1 }}
+      if: ${{ !cancelled() && matrix.suite == 'checks' }}
       run: xvfb-run -a node scripts/test-worktree-trash-electron.cjs
 
     # Launches Electron from the build above with a scripted ACP agent; never a real account.
     # PANE_ELECTRON_E2E turns on the remote browser and browser auth specs.
+    # Split by file: each spec's tests share a worker, in file order.
     - name: Run chat tab journeys
-      if: ${{ !cancelled() }}
-      run: xvfb-run -a pnpm test:chat-tabs --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      if: ${{ !cancelled() && matrix.suite == 'journeys' }}
+      run: xvfb-run -a node scripts/playwright-shard.mjs --config=playwright.chat-tabs.config.ts --shard=${{ matrix.shard }}/${{ matrix.of }} --by=file
       env:
         PANE_DIR: ${{ runner.temp }}/pane-chat-tabs
         PANE_ELECTRON_E2E: '1'
@@ -498,36 +516,35 @@ jobs:
     # config's comment says why each spec there is not yet required.
     - name: Run stabilizing Electron specs
       id: stabilizing-electron
-      if: ${{ !cancelled() && matrix.shard == 1 }}
+      if: ${{ !cancelled() && matrix.suite == 'checks' }}
       continue-on-error: true
       run: xvfb-run -a pnpm exec playwright test --config=playwright.ci.stabilizing-electron.config.ts --output=test-results/stabilizing-electron
       env:
         PANE_DIR: ${{ runner.temp }}/pane-stabilizing-electron
         PANE_ELECTRON_E2E: '1'
 
-    # Session switch latency against the production renderer (frontend/dist), on
-    # shard 2, which has no stabilizing step. Timing is reported only, in the job
-    # summary and the uploaded samples; its hard checks (DOM kept per switch, one
-    # chat mount per switch, Enter focus) fail the job.
+    # Session switch latency against the production renderer (frontend/dist).
+    # Timing is reported only, in the job summary and the uploaded samples; its
+    # hard checks (DOM kept per switch, one chat mount per switch, Enter focus)
+    # fail the job. Each shard seeds its own Sessions and reports its own tests.
     - name: Build production renderer for the switch benchmark
       id: session-switch-build
-      if: ${{ !cancelled() && matrix.shard == 2 }}
+      if: ${{ !cancelled() && (matrix.suite == 'switch' || matrix.suite == 'remote') }}
       run: pnpm build:frontend
 
-    # Runs after an unrelated journey failure, but never on a renderer that failed to build.
     - name: Run Session switch benchmark
       id: session-switch
-      if: ${{ !cancelled() && matrix.shard == 2 && steps.session-switch-build.outcome == 'success' }}
-      run: xvfb-run -a pnpm test:session-switch --output=test-results/session-switch-playwright
+      if: ${{ !cancelled() && matrix.suite == 'switch' && steps.session-switch-build.outcome == 'success' }}
+      run: xvfb-run -a node scripts/playwright-shard.mjs --config=playwright.session-switch.config.ts --shard=${{ matrix.shard }}/${{ matrix.of }} -- --output=test-results/session-switch-playwright
       env:
         PANE_DIR: ${{ runner.temp }}/pane-session-switch
         SESSION_SWITCH_OUT: test-results/session-switch
 
     - name: Upload Session switch samples
-      if: ${{ !cancelled() && matrix.shard == 2 }}
+      if: ${{ !cancelled() && matrix.suite == 'switch' }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: session-switch-latency
+        name: session-switch-latency-${{ matrix.shard }}
         path: test-results/session-switch/
         retention-days: 30
         if-no-files-found: ignore
@@ -538,14 +555,14 @@ jobs:
     # row's machine, a cut link shows as offline) fail the job.
     - name: Run remote Session switch rig
       id: remote-switch
-      if: ${{ !cancelled() && matrix.shard == 2 && steps.session-switch-build.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.suite == 'remote' && steps.session-switch-build.outcome == 'success' }}
       run: xvfb-run -a pnpm test:remote-switch --output=test-results/remote-switch-playwright
       env:
         PANE_DIR: ${{ runner.temp }}/pane-remote-switch
         REMOTE_SWITCH_OUT: test-results/remote-session-switch
 
     - name: Upload remote Session switch samples
-      if: ${{ !cancelled() && matrix.shard == 2 }}
+      if: ${{ !cancelled() && matrix.suite == 'remote' }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
         name: remote-session-switch
@@ -559,13 +576,14 @@ jobs:
       if: ${{ failure() || steps.stabilizing-electron.outcome == 'failure' }}
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: electron-test-results-${{ matrix.shard }}
+        name: electron-test-results-${{ matrix.suite }}-${{ matrix.shard }}
         path: test-results/
         retention-days: 14
 
-    # Last, so only a build that Electron loaded and passed the tests with is saved.
+    # Last, so only a build that Electron loaded and passed the tests with is
+    # saved. One lane saves: a key is written once.
     - name: Save the Electron SQLite build
-      if: steps.sqlite-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: steps.sqlite-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'journeys' && matrix.shard == 1
       uses: actions/cache/save@v5
       with:
         path: node_modules/.pnpm/better-sqlite3-multiple-ciphers@*/node_modules/better-sqlite3-multiple-ciphers/build/Release/better_sqlite3.node

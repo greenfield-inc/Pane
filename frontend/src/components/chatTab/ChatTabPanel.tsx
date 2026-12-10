@@ -14,7 +14,6 @@ import { switchMark } from '../../../../shared/switchMarks';
 import { useSessionShow } from '../../contexts/SessionShowContext';
 import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
-import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
@@ -166,7 +165,27 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
   const anchor = useRef<ScrollAnchor | undefined>(undefined);
   const newer = useRef(hasNewer);
   newer.current = hasNewer;
-  const record = useCallback(() => { if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current); }, [viewport]);
+  const recordRaf = useRef(0);
+  const recordImmediate = useCallback(() => {
+    if (recordRaf.current) {
+      cancelAnimationFrame(recordRaf.current);
+      recordRaf.current = 0;
+    }
+    if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current);
+  }, [viewport]);
+  const record = useCallback(() => {
+    if (recordRaf.current) return;
+    recordRaf.current = requestAnimationFrame(() => {
+      recordRaf.current = 0;
+      if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current);
+    });
+  }, [viewport]);
+  useEffect(() => () => {
+    if (recordRaf.current) {
+      cancelAnimationFrame(recordRaf.current);
+      recordRaf.current = 0;
+    }
+  }, []);
   const previous = useRef({ start, length });
   /** The row just placed, held there for about 10 frames: assistant-ui sees the same prepend a commit later and moves the scroll by the height change, which is wrong when the window also trimmed its newest end. */
   const held = useRef<{ id: string; offset: number; frames: number } | undefined>(undefined);
@@ -192,11 +211,11 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
         held.current = { id: row.id, offset: row.offset, frames: 10 };
         break;
       }
-      record();
+      recordImmediate();
     }
     // Not re-read otherwise: right after new content renders, a chat that follows the
     // live end has not scrolled yet, and reading then would mistake it for a reader.
-  }, [viewport, start, length, record]);
+  }, [viewport, start, length, recordImmediate]);
   // Every commit while held, and each frame until the hold ends: put the row back. A gesture ends the hold.
   useLayoutEffect(() => { if (held.current) hold(); });
   useEffect(() => {
@@ -404,8 +423,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const agentName = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const commands = useMemo(() => menuCommands(view?.commands ?? [], clearable), [view?.commands, clearable]);
   // The same set while the names stay the same, so a published view does not re-render every message.
-  const skillKey = JSON.stringify([...skillNames(view?.commands ?? [])].sort());
-  const skills = useMemo(() => new Set(decodeBoundary(JSON.parse(skillKey), boundary.array(boundary.string))), [skillKey]);
+  const skillsRef = useRef<{ key: string; set: ReadonlySet<string> }>({ key: '', set: new Set() });
+  const skills = useMemo(() => {
+    const names = [...skillNames(view?.commands ?? [])].sort();
+    const key = names.join('\0');
+    if (skillsRef.current.key === key) return skillsRef.current.set;
+    const next = new Set(names);
+    skillsRef.current = { key, set: next };
+    return next;
+  }, [view?.commands]);
   const { onOpenFile } = actions;
   const references = useMemo<ChatReferences>(() => ({
     skills,

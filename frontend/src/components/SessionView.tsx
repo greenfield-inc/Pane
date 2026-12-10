@@ -111,7 +111,8 @@ function isInspectorPanelType(type: ToolPanel['type']): boolean {
 }
 
 export const SessionView = memo(() => {
-  const { activeView, activeProjectId } = useNavigationStore();
+  const activeView = useNavigationStore(state => state.activeView);
+  const activeProjectId = useNavigationStore(state => state.activeProjectId);
   // The repository view renders its own Pane through ProjectView, which owns
   // that Pane's shown tab and memory; this view's layout stays out of it.
   const projectViewShown = activeView === 'project' && !!activeProjectId;
@@ -127,7 +128,8 @@ export const SessionView = memo(() => {
   const [currentUpstream, setCurrentUpstream] = useState<string | null>(null);
 
   // Config store for custom commands in terminal row pills
-  const { config, fetchConfig } = useConfigStore();
+  const config = useConfigStore(state => state.config);
+  const fetchConfig = useConfigStore(state => state.fetchConfig);
   useEffect(() => { if (!config) { fetchConfig(); } }, [config, fetchConfig]);
   const missionControlEnabled = isMissionControlEnabled(config);
   const navigateToSessions = useNavigationStore(state => state.navigateToSessions);
@@ -220,7 +222,7 @@ export const SessionView = memo(() => {
   })));
 
   // History store for navigation
-  const { addToHistory } = useSessionHistoryStore();
+  const addToHistory = useSessionHistoryStore(state => state.addToHistory);
 
   // --- Layout debounced persist ---
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

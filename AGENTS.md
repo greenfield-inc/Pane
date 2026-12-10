@@ -15,11 +15,10 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 
 ## Rules
 
-- `.claude/hooks/pane-guardrails.sh` blocks these in Claude Code; they hold
-  everywhere. Never run `pnpm electron-dev` (its watcher overwrites the bundled
-  preload). Never point a dev build, test run or script at your real `~/.pane`,
-  or `rm` a `/tmp/pane-daemon-*` glob. Never release, publish, deploy or
-  migrate real data unless asked.
+- Never run `pnpm electron-dev` (its watcher overwrites the bundled preload).
+  Never point a dev build, test run or script at your real `~/.pane`, or `rm` a
+  `/tmp/pane-daemon-*` glob. Never release, publish, deploy or migrate real data
+  unless asked.
 - `PANE_DIR` does not isolate Electron's browser profile: see
   [Running a dev build safely](CONTRIBUTING.md#running-a-dev-build-safely).
 - Start programs through `CommandRunner`/`CommandExecutor`, or name the program

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../../shared/types/appearance';
 import { useConfigStore } from '../../stores/configStore';
 import { buildTerminalFontFamily, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
@@ -27,29 +27,34 @@ const TRANSCRIPT: readonly RowExtent[] = [
   [0, 49], [2, 72], [2, 57], [0, 0],
 ];
 /** Enough rows for a tall window; the surface clips the rest. */
-const TRANSCRIPT_SCREEN = [...TRANSCRIPT, ...TRANSCRIPT, ...TRANSCRIPT, ...TRANSCRIPT];
+const TRANSCRIPT_SCREEN = [...TRANSCRIPT, ...TRANSCRIPT, ...TRANSCRIPT];
+const DEFAULT_VISIBLE_ROWS = 48;
 
 /**
  * The loading skeleton of a terminal: one bone per line of text, on xterm's
  * own cell grid. A terminal this window revealed before is cached content and
  * gets the plain surface, with no bones.
  */
-export function TerminalSkeleton({ panelId, chain }: {
+export const TerminalSkeleton = memo(function TerminalSkeleton({ panelId, chain, rows = DEFAULT_VISIBLE_ROWS }: {
   /** The terminal this stands in for, when known. */
   panelId?: string;
   /** The Pane or Session being opened (Skeleton's `chain`). */
   chain?: string;
+  /** Maximum rows to draw (clipped by the container); keeps short docks light. */
+  rows?: number;
 }) {
   const fontFamily = useConfigStore(state => state.config?.terminalFontFamily) || DEFAULT_TERMINAL_FONT_FAMILY;
   const fontSize = useConfigStore(state => state.config?.terminalFontSize) || DEFAULT_TERMINAL_FONT_SIZE;
   const cell = useMemo(() => measureTerminalCell(buildTerminalFontFamily(fontFamily), fontSize), [fontFamily, fontSize]);
   const boneHeight = Math.round(cell.height * BONE_HEIGHT_RATIO);
-  if (panelId && wasTerminalRevealed(panelId)) return <div aria-hidden="true" className="absolute inset-0" />;
-
-  return (
-    <Skeleton testId="terminal-skeleton" chain={chain} className="absolute inset-0"
-      style={{ paddingLeft: SCREEN_LEFT_PX, paddingTop: SCREEN_TOP_PX }}>
-      {TRANSCRIPT_SCREEN.map(([start, end], row) => (
+  const revealed = Boolean(panelId && wasTerminalRevealed(panelId));
+  const boneRows = useMemo(() => {
+    if (revealed) return null;
+    const count = Math.min(rows, TRANSCRIPT_SCREEN.length);
+    const items = [];
+    for (let row = 0; row < count; row += 1) {
+      const [start, end] = TRANSCRIPT_SCREEN[row];
+      items.push(
         <div key={row} className="relative" style={{ height: cell.height }}>
           {end > start && (
             <div className="skeleton-bone absolute rounded-sm bg-surface-tertiary" style={{
@@ -60,7 +65,17 @@ export function TerminalSkeleton({ panelId, chain }: {
             }} />
           )}
         </div>
-      ))}
+      );
+    }
+    return items;
+  }, [revealed, rows, cell.height, cell.width, boneHeight]);
+
+  if (revealed) return <div aria-hidden="true" className="absolute inset-0" />;
+
+  return (
+    <Skeleton testId="terminal-skeleton" chain={chain} className="absolute inset-0"
+      style={{ paddingLeft: SCREEN_LEFT_PX, paddingTop: SCREEN_TOP_PX }}>
+      {boneRows}
     </Skeleton>
   );
-}
+});
