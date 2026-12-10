@@ -88,7 +88,7 @@ describe('checking an approval card', () => {
   it('warns, without refusing, when no HTML page explains the decision', () => {
     const result = checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices });
     expect(result.refusal).toBeUndefined();
-    expect(result.warnings).toEqual([expect.stringMatching(/^No HTML page explains this decision: link the plan, design or page that does, or give the card a Summary page.*--summary-file.*summary in needs_you/u)]);
+    expect(result.warnings).toEqual([expect.stringMatching(/^No HTML page explains this decision: link the plan, design or page that does, or give the card an Explainer page.*--summary-file.*summary in needs_you/u)]);
     expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, summaryPage: '  ' }).warnings).toHaveLength(1);
     const pr = { label: 'PR #1790', url: 'https://github.com/org/repo/pull/1790' };
     expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, links: [pr, { label: 'Plan', path: '/Users/me/q/plan.md' }] }).warnings).toHaveLength(1);

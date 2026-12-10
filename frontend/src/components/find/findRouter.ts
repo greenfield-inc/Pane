@@ -139,7 +139,7 @@ export function useFindHotkeys(): void {
     const remember = (event: Event) => {
       lastInteractedId = targetIdContaining(event.target);
     };
-    // Summary frames and reference pages load on their own time; an open
+    // Explainer frames and reference pages load on their own time; an open
     // search runs again on the new page. None of these events bubble, so they
     // are caught on the way down.
     const onLoad = (event: Event) => {

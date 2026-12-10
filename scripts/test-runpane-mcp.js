@@ -1117,6 +1117,13 @@ test('docs search finds docs, help, and installed skills; docs read and resource
       const resource = resources.find((entry) => entry.name === 'docs/PANE_MCP.md');
       const contents = await client.readResource({ uri: resource.uri });
       assert.match(contents.contents[0].text, /^# Pane MCP Server/);
+
+      // The example approval page is served as the page it is, byte for byte, from both the tool and the resource.
+      const page = fs.readFileSync(path.join(__dirname, '..', 'docs', 'approval-page.html'), 'utf8');
+      assert.equal((await client.callTool({ name: 'docs_read', arguments: { doc: 'docs/approval-page.html' } })).structuredContent.text, page);
+      const { uri, mimeType } = resources.find((entry) => entry.name === 'docs/approval-page.html');
+      assert.equal(mimeType, 'text/html');
+      assert.deepEqual((await client.readResource({ uri })).contents, [{ uri, mimeType: 'text/html', text: page }]);
     }, { args: [], env: { PANE_DIR: paneDir } });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });

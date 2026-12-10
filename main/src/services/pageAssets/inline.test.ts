@@ -597,7 +597,7 @@ describe('pageRoot', () => {
 });
 
 describe('post-time warnings', () => {
-  it('names each reference that will not show and why, for links and the Summary page', async () => {
+  it('names each reference that will not show and why, for links and the Explainer page', async () => {
     const { work, mock } = workspace();
     const link = path.join(mock, 'mock.html');
     const summary = path.join(mock, 'summary.html');
@@ -608,7 +608,7 @@ describe('post-time warnings', () => {
     expect(narrow).toEqual([
       expect.stringMatching(/^mock\.html references \.\.\/current\/b\.png: outside .* Move it beside the page/),
       expect.stringMatching(/^mock\.html references gone\.png: not there/),
-      expect.stringMatching(/^summary\.html is a Summary page, which loads nothing from the network, so https:\/\/example\.com\/x\.png won't show/),
+      expect.stringMatching(/^summary\.html is an Explainer page, which loads nothing from the network, so https:\/\/example\.com\/x\.png won't show/),
     ]);
     // With the worktree as the approval's folder, the sibling folder is fine; links the card had before aren't checked again.
     expect(await cardPageWarnings({ links: [{ label: 'Mock', path: link }] }, { scopes: [work] })).toEqual([expect.stringMatching(/gone\.png: not there/)]);
