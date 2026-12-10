@@ -1,6 +1,6 @@
 import { STREAM_FRAME_MS } from './constants/streamCadence';
 import { switchMark } from './switchMarks';
-import { reconcileOutgoing, type ChatTabOutgoing } from './chatTabOutgoing';
+import { inTranscript, reconcileOutgoing, type ChatTabOutgoing } from './chatTabOutgoing';
 import type { AgentChatMessage } from './types/agentChat';
 import { applyChatTabEvent, type ChatTabClient, type ChatTabEvent, type ChatTabSend, type ChatTabTranscript, type ChatTabView } from './types/chatTab';
 
@@ -254,8 +254,17 @@ export class ChatTabViewer {
       const patch: Partial<ChatTabViewerState> = { view: { ...view, transcript: undefined } };
       // A view after the host took the outgoing message and moved it on from its queue: once its copy is in, the
       // host's status is the one shown. (An idle view still listing it comes before the host delivers it.)
+      // And one after its copy is in says how the turn is going, receipt or not (see viewAfterCopy).
       const sent = this.state.outgoing;
-      if (sent?.accepted && !sent.viewSinceAccepted && !view.queue.some(item => item.operationId === sent.operationId)) patch.outgoing = { ...sent, viewSinceAccepted: true };
+      if (sent && !view.queue.some(item => item.operationId === sent.operationId)) {
+        const afterCopy = inTranscript(this.state.transcript, sent.operationId);
+        if ((sent.accepted && !sent.viewSinceAccepted) || (afterCopy && !sent.viewAfterCopy)) {
+          const next: ChatTabOutgoing = { ...sent };
+          if (sent.accepted) next.viewSinceAccepted = true;
+          if (afterCopy) next.viewAfterCopy = true;
+          patch.outgoing = next;
+        }
+      }
       this.publish(patch);
       if ((newGeneration || finishedStarting) && view.status !== 'starting') void this.resync();
     });
@@ -291,6 +300,8 @@ export class ChatTabViewer {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
       if (transport !== this.transport) return;
       let transcript = view.transcript;
+      // The read's own window and view come from one moment on the host (before the events heard meanwhile).
+      const readCopy = !!this.state.outgoing && inTranscript(transcript, this.state.outgoing.operationId);
       // A copy older than the window shown (a held copy behind the live events, T-116 PR 6) never
       // replaces it: the conversation would jump backwards. The events that arrived meanwhile apply to
       // the newer window, so they are neither lost nor taken for a gap. A host's own read is never older.
@@ -320,6 +331,8 @@ export class ChatTabViewer {
         && !view.queue.some(item => item.operationId === sent.operationId);
       const patch: Partial<ChatTabViewerState> = { view: { ...view, transcript: undefined }, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined };
       if (gone) patch.outgoing = undefined;
+      // A read holding the copy, whose view no longer lists it as waiting, says how the turn is going.
+      else if (sent && readCopy && !sent.viewAfterCopy && !view.queue.some(item => item.operationId === sent.operationId)) patch.outgoing = { ...sent, viewAfterCopy: true };
       this.publish(patch);
       if (closed && transcript) keepClosed(this);
     }).catch(error => {

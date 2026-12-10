@@ -42,7 +42,7 @@ import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile
 import { describeUpload } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
-import { draftAttachments, shownComposers } from './chatDrafts';
+import { addAttachmentsInOrder, draftAttachments, restoreDraft, shownComposers, unsentParts } from './chatDrafts';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
@@ -465,25 +465,25 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   };
 
   /**
-   * The host refused a message it has no record of: its bubble goes and its text is back in the box,
-   * before anything typed since (T-209).
+   * The host refused a message it has no record of: its bubble goes and it is back in the box, its
+   * text, picks and attachments ahead of anything added since (T-209). Through the viewer, so it lands
+   * in the composer shown now even when this mount has since gone.
    */
   const restoreUnsent = (operationId: string) => {
+    const parts = unsentParts.get(operationId);
+    unsentParts.delete(operationId);
     const sent = viewer.snapshot().outgoing;
     if (sent?.operationId !== operationId) return;
     viewer.setOutgoing(undefined);
-    const typed = runtime.thread.composer.getState().text;
-    const text = typed.trim() ? `${sent.typed}\n${typed}` : sent.typed;
-    viewer.setDraft(text);
-    runtime.thread.composer.setText(text);
+    void restoreDraft(viewer, { text: sent.typed, parts });
   };
   /** True when the host took the message. */
   const settle = (receipt: AgentChatReceipt): boolean => {
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
     if (receipt.state === 'failed') { restoreUnsent(receipt.operationId); return false; }
+    unsentParts.delete(receipt.operationId);
     viewer.acceptOutgoing(receipt.operationId);
-    composerMenu.clearPicks();
     noteSendConfirmed(panelId);
     return true;
   };
@@ -533,6 +533,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       const waitingPermissions = view?.permissions ?? [];
       const operationId = crypto.randomUUID();
       const request: ChatTabSend = { operationId, text: composerMenu.prompt(text), images: imageParts };
+      // What goes back into the box if the host refuses it: the box's own text (not an attached file's), its picks and attachments.
+      const typed = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+      unsentParts.set(operationId, { attachments: message.attachments ?? [], picks: composerMenu.takePicks() });
       // Send now only means something while a turn runs; otherwise it is a plain send.
       if (now && working) request.now = true;
       // The message shows in this frame (T-209): the composer cleared itself before onNew, the bubble
@@ -540,15 +543,17 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // host queues it (D-193), so it shows as a queued row instead. A refusal puts the text back.
       const queued = !!request.now || working || view?.status === 'starting' || !!view?.queue.length;
       viewer.setDraft('');
-      viewer.setOutgoing(outgoing(request, { queued, typed: text }));
+      viewer.setOutgoing(outgoing(request, { queued, typed }));
       followSent.current = operationId;
-      // Sending returns to the live end, wherever the reader had paged to.
+      // Delivery starts now, holding the send slot, whatever the read below takes.
+      const delivered = deliver(request, true);
+      // Sending returns to the live end, wherever the reader had paged to: the bubble shows once it is read.
       setPaged(false);
       if (viewer.snapshot().hasNewer) {
         await viewer.jumpToLatest();
         requestAnimationFrame(() => followLiveEnd.current?.());
       }
-      if (!await deliver(request, true)) return;
+      if (!await delivered) return;
       // Typing while an approval waits tells the agent what to do instead (round 2): once the message is in.
       await Promise.all(waitingPermissions.map(permission => {
         const reject = rejectOption(permission);
@@ -575,18 +580,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // image (or a file still copying) is added again from the file itself. One the chat now
       // refuses says why through attachmentAddError, below.
       void (async () => {
-        for (const { id, type, name, contentType, content, file } of saved) {
-          const restored = content ? { id, type, name, contentType, content } : file;
-          if (!restored) continue;
-          // On to the next once this one shows, without waiting for a file to copy again.
-          const count = composer.getState().attachments.length;
-          let stopWatching = () => {};
-          const shown = new Promise<void>(resolve => {
-            stopWatching = composer.subscribe(() => { if (composer.getState().attachments.length > count) resolve(); });
-          });
-          await Promise.race([composer.addAttachment(restored).catch(() => undefined), shown]);
-          stopWatching();
-        }
+        await addAttachmentsInOrder(composer, saved);
         restoring.done = true;
         // Left before every attachment was back: the saved list stays whole for next time.
         if (restoring.mounted > 0) save();

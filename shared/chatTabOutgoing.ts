@@ -29,6 +29,12 @@ export interface ChatTabOutgoing {
   copied?: true;
   /** A view came after the receipt no longer listing it as waiting: once the copy is in, the host's status is the one to show. */
   viewSinceAccepted?: true;
+  /**
+   * A view of the host's known to be newer than its copy, not listing it as waiting: the host emits
+   * the copy before it publishes the working state, so this view's status is the turn's own (an idle
+   * one: the turn is over, however its working views were missed, by a reconnect or a tab switch).
+   */
+  viewAfterCopy?: true;
 }
 
 /** As long as the host's own queue preview (`QUEUE_PREVIEW` in the chat tab manager). */
@@ -53,7 +59,8 @@ export function outgoing(request: ChatTabSend, options: { queued: boolean; typed
   return sent;
 }
 
-function inTranscript(transcript: ChatTabTranscript | undefined, operationId: string): boolean {
+/** The host's copy of the send (`user:<operationId>`, or its Send now steer) is in the window. */
+export function inTranscript(transcript: ChatTabTranscript | undefined, operationId: string): boolean {
   if (!transcript) return false;
   const ids = new Set([`user:${operationId}`, steeredMessageId(operationId)]);
   // The copy is among the newest messages: look from the end.
@@ -71,13 +78,13 @@ const inQueue = (view: ChatTabView | undefined, operationId: string) => !!view?.
  *   a message and delivering it, which its answer can overtake.)
  * - A queued row goes once the host's queue or the window holds the message.
  * - What remains after the copy is in only keeps the chat reading as working, until the host's view
- *   says so itself (any status but idle) or a view has come since the receipt.
+ *   says so itself (any status but idle), or a view has come since the receipt or since the copy.
  */
 export function reconcileOutgoing(sent: ChatTabOutgoing | undefined, transcript: ChatTabTranscript | undefined, view: ChatTabView | undefined): ChatTabOutgoing | undefined {
   if (!sent) return undefined;
   const copied = inTranscript(transcript, sent.operationId) || (inQueue(view, sent.operationId) && (sent.queued || view?.status !== 'idle'));
   if (!copied) return sent;
-  if (sent.queued || (view && view.status !== 'idle') || sent.viewSinceAccepted) return undefined;
+  if (sent.queued || (view && view.status !== 'idle') || sent.viewSinceAccepted || sent.viewAfterCopy) return undefined;
   return sent.copied ? sent : { ...sent, copied: true };
 }
 

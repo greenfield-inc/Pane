@@ -13,6 +13,7 @@ import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
 import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import { chatTabViewer } from '../../shared/chatTabViewer';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -191,7 +192,8 @@ declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
 // ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
-// ?send=refused: the host refuses it (a stopped chat). ?send=held: the host takes it but its copy waits for window.qaReleaseCopy().
+// ?send=refused: the host refuses it (a stopped chat); ?send=slowRefused refuses it once window.qaReleaseSend() runs.
+// ?send=held: the host takes it but its copy waits for window.qaReleaseCopy().
 declare global { interface Window { qaReleaseCopy?: () => void } }
 /**
  * As the host does (ChatTabManager.send): a message sent while the agent is busy waits in the queue;
@@ -228,15 +230,17 @@ function hostTakes(request: ChatTabSend) {
   if (sendParam === 'held') window.qaReleaseCopy = copy;
   else copy();
 }
+// window.qaHoldReads = true: the next reads of the chat wait for window.qaReleaseRead() (a slow host).
+declare global { interface Window { qaHoldReads?: boolean; qaReleaseRead?: () => void } }
 const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
+  get: async () => { if (window.qaHoldReads) await new Promise<void>(resolve => { window.qaReleaseRead = resolve; }); return structuredClone(view); }, history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
-    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'slow' || sendParam === 'slowRefused') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
-    if (sendParam === 'refused') return { operationId: request.operationId, state: 'failed', error: 'This chat is stopped. Nothing was sent.' };
+    if (sendParam === 'refused' || sendParam === 'slowRefused') return { operationId: request.operationId, state: 'failed', error: 'This chat is stopped. Nothing was sent.' };
     hostTakes(request);
     return { operationId: request.operationId, state: 'accepted' };
   },
@@ -364,12 +368,17 @@ const render = (mounted: boolean) => root.render(<StrictMode>
   <LinkPopoverHost />
   {realDictation && <RealDictation />}
 </StrictMode>);
-declare global { interface Window { qaSwitchAway: () => Promise<void> } }
+declare global { interface Window { qaSwitchAway: () => Promise<void>; qaShowPanel: (shown: boolean) => void } }
 window.qaSwitchAway = async () => {
   render(false);
   await new Promise(resolve => setTimeout(resolve, 50));
   render(true);
 };
+// window.qaViewer: the chat's own viewer (the one the panel reads), for what the DOM draws only in part.
+declare global { interface Window { qaViewer: ReturnType<typeof chatTabViewer> } }
+window.qaViewer = chatTabViewer(client, 'composer');
+// window.qaShowPanel(false) leaves the panel's Pane, and (true) comes back, for what happens while away.
+window.qaShowPanel = shown => render(shown);
 if (params.has('newSession')) {
   root.render(<CreateOrchestrationSessionDialog isOpen onClose={() => {}} onCreate={async request => { window.qaCreatedSession = request; }} />);
 } else render(true);

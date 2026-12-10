@@ -83,13 +83,14 @@ function host(messages: AgentChatMessage[]) {
   return {
     client,
     /** The host's copy of a sent message, as its event. */
-    copy: (operationId: string) => {
+    copy: (operationId: string, heard = true) => {
       const index = (current.transcript?.messages.length ?? 0);
       const message = text(`user:${operationId}`, 'user', 'hi');
       const revision = (current.transcript?.revision ?? 0) + 1;
       current = { ...current, transcript: { ...current.transcript!, revision, messages: [...current.transcript!.messages, message] } };
       const event: ChatTabEvent = { panelId: 'p', generation: 1, revision, index, change: { type: 'append', id: message.id, role: 'user', part: message.parts[0] } };
-      events.forEach(callback => callback(event));
+      // Not heard: missed in a disconnect or while the tab was away; only a read finds it.
+      if (heard) events.forEach(callback => callback(event));
     },
     state: (patch: Partial<ChatTabView>) => { current = { ...current, ...patch }; states.forEach(callback => callback({ ...current, transcript: undefined })); },
     set: (patch: Partial<ChatTabView>) => { current = { ...current, ...patch }; },
@@ -158,6 +159,63 @@ describe('chat tab viewer outgoing send (T-209)', () => {
     fake.state({ status: 'working', queue: [] });
     expect(viewer.snapshot().outgoing).toBeUndefined();
     expect(queueShown()).toEqual([]);
+  });
+
+  it('stops reading as working when a read after a missed turn finds the copy and an idle host (before the receipt)', async () => {
+    const fake = host(earlier);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    viewer.setOutgoing(outgoing({ operationId: 'op', text: 'hi' }, { queued: false, typed: 'hi' }));
+    // The copy and the whole turn happen while this screen hears nothing.
+    fake.copy('op', false);
+    fake.set({ status: 'idle', queue: [] });
+    await viewer.refresh();
+    expect(viewer.snapshot().outgoing).toBeUndefined();
+    expect(viewer.snapshot().transcript?.messages.filter(message => message.id === 'user:op')).toHaveLength(1);
+  });
+
+  it('stops reading as working when a read after a missed turn finds the copy and an idle host (after the receipt)', async () => {
+    const fake = host(earlier);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    viewer.setOutgoing(outgoing({ operationId: 'op', text: 'hi' }, { queued: false, typed: 'hi' }));
+    viewer.acceptOutgoing('op');
+    fake.copy('op', false);
+    fake.set({ status: 'idle', queue: [] });
+    await viewer.refresh();
+    expect(viewer.snapshot().outgoing).toBeUndefined();
+  });
+
+  it('stops reading as working on an idle view after the copy, when the receipt is late', async () => {
+    const fake = host(earlier);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    viewer.setOutgoing(outgoing({ operationId: 'op', text: 'hi' }, { queued: false, typed: 'hi' }));
+    fake.copy('op');
+    // The working views were missed; the turn's end arrives before the receipt.
+    fake.state({ status: 'idle', queue: [] });
+    expect(viewer.snapshot().outgoing).toBeUndefined();
+    viewer.acceptOutgoing('op');
+    expect(viewer.snapshot().outgoing).toBeUndefined();
+  });
+
+  it('keeps reading as working on a read whose idle view still lists the message, or that has no copy yet', async () => {
+    const fake = host(earlier);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    viewer.setOutgoing(outgoing({ operationId: 'op', text: 'hi' }, { queued: false, typed: 'hi' }));
+    fake.set({ status: 'idle', queue: [row('op')] });
+    await viewer.refresh();
+    expect(viewer.snapshot().outgoing).toBeDefined();
+    fake.copy('op', false);
+    await viewer.refresh();
+    expect(viewer.snapshot().outgoing?.copied).toBe(true);
+    viewer.acceptOutgoing('op');
+    expect(outgoingWorks(viewer.snapshot().outgoing, false)).toBe(true);
   });
 
   it('lets a taken send go when a later read of the host has no copy of it (removed, or cleared)', async () => {
