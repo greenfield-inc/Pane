@@ -100,7 +100,6 @@ function createServicesStub(projects: Project[]): AppServices {
     gitDiffManager: {},
     analyticsManager: {},
     taskQueue: {},
-    cliManagerFactory: {},
     claudeCodeManager: {
       clearAvailabilityCache: () => undefined,
     },

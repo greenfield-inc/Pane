@@ -36,7 +36,7 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   that module, and run `pnpm build:main` to check the bundle still loads.
 - **Renderer** (`frontend/src`) is React with Zustand stores
   (`frontend/src/stores`). `frontend/index.html` is the desktop app;
-  `frontend/remote.html` is the Remote PWA that `mobile/` also bundles. The
+  `frontend/remote.html` is the Remote PWA. The
   desktop window shows on its first frame, the launch outline that an inline
   script in `index.html` draws before any app code loads: the title bar,
   sidebar and, when launch reopens a chat, that chat's message box, which the
@@ -313,7 +313,7 @@ Notes tab.
 | Background checks (pause while nobody looks) | `main/src/services/backgroundActivity.ts` decides when Pane is away: nobody looking (no phone, remote desktop or glasses stream open, which a saved machine's Notify stream does not count as, and the screen locked or the window off screen) while the Settings › General › Power profile's condition holds (Balanced: locked, asleep or Low Power Mode; Battery saver: also on battery; Performance: never). While away, port reads (`listeningPorts.ts`) and usage indexing (`main/src/services/usage/`) pause and catch up on return; nothing an agent, Approvals or a phone push needs depends on it | |
 | Ports list (listening ports and what they serve) | `main/src/services/listeningPorts.ts` reads the socket table (`ss`, `lsof`, `netstat`) and sends `HEAD /` to each new listener to label it `web` or `tcp`, skipping one-shot relays such as `nc`. Settings › General › Ports turns that probe off (`portProbesEnabled`) or keeps it off ports and ranges such as `5173, 9000-9100` (`portProbeExcludedPorts`, parsed by `shared/types/portProbes.ts`); an unprobed listener is still listed, as `tcp` with `unprobed`, and nothing connects to it. A list in config.json that does not parse turns every probe off and logs why | |
 | Usage and cost | `main/src/services/usage/` | [usage/README.md](../main/src/services/usage/README.md) |
-| Mobile companion | `mobile/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
+| Mobile companion | `native/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
 
 ## Rules that follow from this design
 

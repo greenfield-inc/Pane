@@ -21,8 +21,8 @@ concurrency:
 # runner's own platform, so they skip the other platforms' binaries that
 # pnpm-workspace.yaml's supportedArchitectures adds for package builds (about
 # 1.2 GB of the 3.2 GB store on Linux). Jobs that test only the desktop app
-# also leave out the mobile, native and glasses workspaces (about 500 of the
-# 2,165 locked packages); Type Check and Lint installs every workspace.
+# also leave out the native and glasses workspaces (about 470 of the
+# 2,131 locked packages); Type Check and Lint installs every workspace.
 
 jobs:
   changes:
@@ -110,7 +110,7 @@ jobs:
 
     # The frontend tests load no native module and no Electron, so the
     # Electron-targeted postinstall rebuild is skipped.
-    # Every workspace: this job also runs the native, glasses and mobile unit tests.
+    # Every workspace: this job also runs the native and glasses unit tests.
     - name: Install dependencies
       run: pnpm install --ignore-scripts --os=current --cpu=current
 
@@ -123,10 +123,10 @@ jobs:
     - name: Run frontend unit tests
       run: CI=1 pnpm --filter frontend exec vitest run
 
-    # The Expo app, the glasses app and the Capacitor shell, each its own Vitest run.
-    - name: Run native, glasses and mobile unit tests
+    # The Expo app and the glasses app, each its own Vitest run.
+    - name: Run native and glasses unit tests
       if: ${{ !cancelled() }}
-      run: CI=1 pnpm --filter native --filter glasses --filter mobile run test
+      run: CI=1 pnpm --filter native --filter glasses run test
 
     - name: Run release and network script tests
       if: ${{ !cancelled() }}
@@ -178,7 +178,7 @@ jobs:
     # Skip the Electron-targeted postinstall rebuild; the Node rebuild below
     # builds the only native module these tests load.
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     # The unit tests load the real electron package (main/src/utils/shellPath.ts).
     - name: Fetch Electron
@@ -314,7 +314,7 @@ jobs:
       uses: ./.github/actions/setup-pnpm
 
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     - name: Install Playwright browsers
       uses: ./.github/actions/playwright-browsers
@@ -340,7 +340,7 @@ jobs:
       uses: ./.github/actions/setup-pnpm
 
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     - name: Install Playwright browsers
       uses: ./.github/actions/playwright-browsers
@@ -367,7 +367,7 @@ jobs:
       uses: ./.github/actions/setup-pnpm
 
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     - name: Install Playwright browser dependencies
       run: scripts/playwright-chromium.sh
@@ -393,7 +393,7 @@ jobs:
       uses: ./.github/actions/setup-pnpm
 
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     - name: Install Playwright browsers
       uses: ./.github/actions/playwright-browsers
@@ -434,7 +434,7 @@ jobs:
       uses: ./.github/actions/setup-pnpm
 
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     - name: Restore Playwright browsers
       uses: ./.github/actions/playwright-browsers
@@ -736,7 +736,7 @@ jobs:
     # Skip the Electron-targeted postinstall rebuild; the Node rebuild below
     # builds the only native module these tests load.
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     # The unit tests load the real electron package (main/src/utils/shellPath.ts);
     # without this, each test worker downloads Electron and they collide on Windows.
@@ -869,7 +869,7 @@ jobs:
       uses: ./.github/actions/setup-pnpm
 
     - name: Install dependencies
-      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/mobile' --filter '!@pane/native' --filter '!@pane/glasses'
+      run: pnpm install --ignore-scripts --os=current --cpu=current --filter '!@pane/native' --filter '!@pane/glasses'
 
     - name: Fetch Electron
       uses: ./.github/actions/fetch-electron

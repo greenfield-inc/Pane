@@ -134,7 +134,7 @@ import { UIStateManager } from './services/uiStateManager';
 import { getActiveRemoteHostId } from '../../shared/types/remoteDaemon';
 import { encodeLaunchChatArg } from '../../shared/types/hostNavigation';
 import { cancelRestartToUpdate, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
-import type { CliManagerFactory } from './services/cliManagerFactory';
+import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManager';
 import { setupConsoleWrapper } from './utils/consoleWrapper';
 import * as fs from 'fs';
 import { terminalPanelManager } from './services/terminalPanelManager';
@@ -305,7 +305,7 @@ let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
 let worktreeManager: WorktreeManager;
-let cliManagerFactory: CliManagerFactory;
+let claudeCodeManager: ClaudeCodeManager;
 let gitStatusManager: GitStatusManager;
 let databaseService: DatabaseService;
 let runCommandManager: RunCommandManager;
@@ -1271,7 +1271,7 @@ async function initializeServices() {
   databaseService = services.databaseService;
   sessionManager = services.sessionManager;
   worktreeManager = services.worktreeManager;
-  cliManagerFactory = services.cliManagerFactory;
+  claudeCodeManager = services.claudeCodeManager;
   gitStatusManager = services.gitStatusManager;
   runCommandManager = services.runCommandManager;
   versionChecker = services.versionChecker;
@@ -1586,11 +1586,8 @@ if (launchRemoteSetup) {
         const respawnTasks: Array<Promise<void>> = [
           terminalPanelManager.respawnAll(),
         ];
-        if (cliManagerFactory) {
-          const managers = cliManagerFactory.getAllManagers();
-          for (const manager of managers) {
-            respawnTasks.push(manager.respawnAll());
-          }
+        if (claudeCodeManager) {
+          respawnTasks.push(claudeCodeManager.respawnAll());
         }
         if (runCommandManager) {
           respawnTasks.push(runCommandManager.respawnAll());
