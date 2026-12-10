@@ -91,6 +91,8 @@ interface ConnectedRemoteEventClient {
   remoteRuntimeId: string | null;
   /** The Pane install reading this computer's cards on this stream (`readingMachines`); null for anything else. */
   readerMachineId: string | null;
+  /** Precomputed visibility prefix matching `terminal:setVisibility` invokes from this client/runtime. */
+  visibilityPrefix: string;
   /**
    * Whether the stream shows this computer to a person (`remoteEventStreams`). A saved machine's
    * stream, which names its install (`X-Pane-Machine-Id`), only follows Notify and does not.
@@ -363,6 +365,8 @@ export class PaneRemoteHttpApiServer {
   private readonly admittedSockets = new Map<WebSocket, AdmittedIdentity>();
   private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
+  /** Per remote client/runtime visibility map: clientPrefix -> viewerId -> visible panel IDs. */
+  private readonly visiblePanelsByClientPrefix = new Map<string, Map<string, Set<string>>>();
   /** Responses not yet closed, so stop() can close each connection once its response ends. */
   private readonly openResponses = new Set<ServerResponse>();
   private readonly deviceLabelsByRuntime = new Map<string, string>();
@@ -411,11 +415,15 @@ export class PaneRemoteHttpApiServer {
           };
 
           // Pre-serialize once per broadcast instead of once per connected client.
+          const terminalOutputPanelId = channel === 'terminal:output' ? extractTerminalOutputPanelId(eventArgs[0]) : null;
           const fullFrame = formatSseEvent('daemon-event', payload);
           let readFrame: string | null | undefined;
 
           for (const [clientConnectionId, client] of this.eventClients) {
             if (!mayReceive(client.access, channel)) {
+              continue;
+            }
+            if (terminalOutputPanelId !== null && !this.isPanelVisibleToClient(client.visibilityPrefix, terminalOutputPanelId)) {
               continue;
             }
             let frame: string | null = fullFrame;
@@ -1038,7 +1046,8 @@ export class PaneRemoteHttpApiServer {
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
         { teammate, readOnly: access === 'read', caller: invokeRequest.caller },
       );
-      return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(result ?? null, boundary.json)) : result;
+      const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
+      return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;
     });
   }
 
@@ -1178,6 +1187,7 @@ export class PaneRemoteHttpApiServer {
     const heartbeatTimer = setInterval(() => {
       this.sendHeartbeat(clientConnectionId);
     }, this.heartbeatIntervalMs);
+    const remoteRuntimeId = getRemoteRuntimeIdFromRequest(request, url.searchParams.get('runtime_id'));
     const connectedClient: ConnectedRemoteEventClient = {
       id: clientConnectionId,
       stream,
@@ -1186,8 +1196,13 @@ export class PaneRemoteHttpApiServer {
       access,
       label: auth.client?.label ?? getClientLabelFromRequest(request, url.searchParams.get('client_label')),
       deviceLabel: getClientDeviceLabelFromHeaders(request),
-      remoteRuntimeId: getRemoteRuntimeIdFromRequest(request, url.searchParams.get('runtime_id')),
+      remoteRuntimeId,
       readerMachineId: glassesClient ? null : this.readerMachineId(request, auth),
+      visibilityPrefix: this.getRemoteVisibilityViewerPrefix(
+        auth.client?.id ?? null,
+        auth.client?.tokenHash ?? null,
+        remoteRuntimeId,
+      ),
       shown: access !== 'read' && !getSingleHeaderValue(request.headers['x-pane-machine-id'])?.trim(),
       remoteAddress: getRemoteAddress(request),
       connectedAt,
@@ -1724,10 +1739,14 @@ export class PaneRemoteHttpApiServer {
     }
 
     clearInterval(client.heartbeatTimer);
-    terminalPanelManager.clearVisibilityViewersByPrefix(
-      this.getRemoteVisibilityViewerPrefix(client.remoteClientId, client.remoteClientTokenHash, client.remoteRuntimeId),
-    );
+    terminalPanelManager.clearVisibilityViewersByPrefix(client.visibilityPrefix);
     this.eventClients.delete(clientConnectionId);
+    const hasSiblingClient = [...this.eventClients.values()].some(
+      (other) => other.visibilityPrefix === client.visibilityPrefix,
+    );
+    if (!hasSiblingClient) {
+      this.visiblePanelsByClientPrefix.delete(client.visibilityPrefix);
+    }
     if (client.readerMachineId) readingMachines.remove(client.readerMachineId);
     if (client.shown) remoteEventStreams.remove();
     if (!client.stream.writableEnded) {
@@ -1920,12 +1939,50 @@ export class PaneRemoteHttpApiServer {
     } catch {
       // Missing viewer IDs share the existing default remote visibility scope.
     }
-    args[2] = `${this.getRemoteVisibilityViewerPrefix(
+    const clientPrefix = this.getRemoteVisibilityViewerPrefix(
       auth.client?.id ?? null,
       auth.client?.tokenHash ?? null,
       getRemoteRuntimeIdFromRequest(request, invokeRequest.runtimeId),
-    )}:viewer:${sanitizeVisibilityViewerPart(rawViewerId)}`;
+    );
+    const viewerKey = sanitizeVisibilityViewerPart(rawViewerId);
+    if (invokeRequest.channel === 'terminal:setVisibility' && typeof args[0] === 'string' && typeof args[1] === 'boolean') {
+      this.recordClientTerminalVisibility(clientPrefix, viewerKey, args[0], args[1]);
+    }
+    args[2] = `${clientPrefix}:viewer:${viewerKey}`;
     return args;
+  }
+
+  private recordClientTerminalVisibility(
+    clientPrefix: string,
+    viewerKey: string,
+    panelId: string,
+    isVisible: boolean,
+  ): void {
+    let viewers = this.visiblePanelsByClientPrefix.get(clientPrefix);
+    if (!viewers) {
+      viewers = new Map();
+      this.visiblePanelsByClientPrefix.set(clientPrefix, viewers);
+    }
+    let panels = viewers.get(viewerKey);
+    if (!panels) {
+      panels = new Set();
+      viewers.set(viewerKey, panels);
+    }
+    if (isVisible) {
+      panels.add(panelId);
+    } else {
+      panels.delete(panelId);
+    }
+  }
+
+  private isPanelVisibleToClient(clientPrefix: string, panelId: string): boolean {
+    const viewers = this.visiblePanelsByClientPrefix.get(clientPrefix);
+    // Clients that have never reported visibility receive all terminal output (backwards-compatible).
+    if (!viewers) return true;
+    for (const panels of viewers.values()) {
+      if (panels.has(panelId)) return true;
+    }
+    return false;
   }
 
   private getRemoteVisibilityViewerPrefix(
@@ -1970,6 +2027,43 @@ export class PaneRemoteHttpApiServer {
       connected_client_count_bucket: getConnectedClientCountBucket(this.eventClients.size),
     });
   }
+}
+
+function extractTerminalOutputPanelId(arg: JsonValue | undefined): string | null {
+  if (!arg || typeof arg !== 'object' || Array.isArray(arg)) return null;
+  const panelId = (arg as Record<string, JsonValue>).panelId;
+  return typeof panelId === 'string' && panelId.length > 0 ? panelId : null;
+}
+
+/**
+ * Strips unused duplicate buffers from remote `terminal:getState` responses:
+ * - Alternate-screen restore uses `serializedBuffer` exclusively (`terminalSnapshotText` & `selectTerminalRestoreContent`),
+ *   so sending the raw `scrollbackBuffer` and `alternateScreenBuffer` alongside it doubles/triples wire bytes.
+ * - Normal-buffer restore never reads `alternateScreenBuffer`.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Remote invoke boundary handles heterogeneous channel payloads.
+function compactRemoteInvokeResult(channel: string, result: unknown): unknown {
+  if (channel !== 'terminal:getState' || !result || typeof result !== 'object' || Array.isArray(result)) {
+    return result;
+  }
+  const state = result as Record<string, unknown>;
+  const isAlternateScreen = state.isAlternateScreen === true;
+  const hasSerialized = typeof state.serializedBuffer === 'string' && state.serializedBuffer.length > 0;
+  if (isAlternateScreen && hasSerialized) {
+    if (!state.scrollbackBuffer && !state.alternateScreenBuffer) return result;
+    return {
+      ...state,
+      scrollbackBuffer: '',
+      alternateScreenBuffer: '',
+    };
+  }
+  if (!isAlternateScreen && state.alternateScreenBuffer) {
+    return {
+      ...state,
+      alternateScreenBuffer: '',
+    };
+  }
+  return result;
 }
 
 function getRemoteClientKind(client: ConnectedRemoteEventClient): 'desktop' | 'browser_pwa' | 'unknown' {
