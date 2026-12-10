@@ -81,7 +81,7 @@ if (process.platform === 'win32') {
 }
 
 // Now import the rest of electron
-import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, WebContentsView, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
+import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
 import * as path from 'path';
 import * as os from 'os';
 import type { SessionManager } from './services/sessionManager';
@@ -177,6 +177,7 @@ import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabN
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
 
@@ -184,6 +185,7 @@ export let mainWindow: BrowserWindow | null = null;
 
 // Map webContentsId → {panelId, sessionId} for webview popup interception.
 // Populated by browser-panel:register-webview IPC, consumed by did-attach-webview handler.
+// Entries go when their page is destroyed (browserPanelHost.ts).
 export const webviewContextMap = new Map<number, PaneWebviewContext>();
 
 /** Shows a line under a browser tab's address bar: an app link to confirm, a sign-in that refused Pane, a download. */
@@ -194,8 +196,6 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
 
-// Active DevTools WebContentsViews, keyed by the page webContentsId they inspect
-const activeDevToolsViews = new Map<number, Electron.WebContentsView>();
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
 
@@ -815,9 +815,7 @@ async function createWindow() {
     }
   });
 
-  // Inline DevTools: create a WebContentsView overlay at the specified bounds.
-  // WebContentsView from the main process satisfies setDevToolsWebContents' requirement
-  // that the target has never navigated (webview-to-webview is broken since Electron 3).
+  // Browser tab handlers; inline DevTools live in browserPanelHost.ts.
   // Guard: only register once (createWindow can be called again on macOS activate).
   if (!devToolsHandlersRegistered) {
   devToolsHandlersRegistered = true;
@@ -836,49 +834,25 @@ async function createWindow() {
     else findActiveWebviews.delete(wcId);
     return { success: true };
   });
-  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
+  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
     try {
-      const pageWC = webContents.fromId(pageWcId);
-      if (!pageWC || !mainWindow) return { success: false, error: 'WebContents or window not found' };
-
-      // Clean up any existing devtools view for this page
-      const existing = activeDevToolsViews.get(pageWcId);
-      if (existing) {
-        mainWindow.contentView.removeChildView(existing);
-        existing.webContents.close();
-      }
-
-      const devtoolsView = new WebContentsView();
-      mainWindow.contentView.addChildView(devtoolsView);
-      devtoolsView.setBounds(bounds);
-
-      pageWC.setDevToolsWebContents(devtoolsView.webContents);
-      pageWC.openDevTools({ mode: 'detach' });
-
-      activeDevToolsViews.set(pageWcId, devtoolsView);
+      if (!mainWindow) return { success: false, error: 'WebContents or window not found' };
+      openInlineDevTools(mainWindow, pageWcId, bounds);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to open inline devtools:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
     }
   });
 
-  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
-    const view = activeDevToolsViews.get(pageWcId);
-    if (view) view.setBounds(bounds);
+  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
+    resizeInlineDevTools(pageWcId, bounds);
     return { success: true };
   });
 
   ipcMain.handle('browser-panel:close-devtools', async (_, pageWcId: number) => {
     try {
-      const view = activeDevToolsViews.get(pageWcId);
-      if (view && mainWindow) {
-        mainWindow.contentView.removeChildView(view);
-        view.webContents.close();
-        activeDevToolsViews.delete(pageWcId);
-      }
-      const pageWC = webContents.fromId(pageWcId);
-      if (pageWC) pageWC.closeDevTools();
+      closeInlineDevTools(pageWcId);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to close devtools:', error);

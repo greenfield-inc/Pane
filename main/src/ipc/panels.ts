@@ -28,6 +28,7 @@ import { readBrowserPanelFile } from '../services/browserPanelFiles';
 import { prepareRemoteBrowserFiles } from '../daemon/client/remoteBrowserFiles';
 import { clearPaneBrowserData } from '../services/browserData';
 import { BROWSER_MOUNTS_CHANNEL, reportWindowMounts } from '../services/browser/browserHost';
+import { registerWebview } from '../services/browser/browserPanelHost';
 import { ChunkedUploadStore, type UploadStart } from '../services/chunkedUploadStore';
 import { MACHINE_HEALTH_DEFAULTS } from '../../../shared/types/machineHealth';
 import { agentConfig } from '../../../shared/agents';
@@ -1064,8 +1065,7 @@ export function registerPanelHandlers(
   // Register a webview's panel/session context so the did-attach-webview popup handler
   // (in index.ts) can route popups to the correct browser panel.
   ipcMain.handle('browser-panel:register-webview', async (_, wcId: number, panelId: string, sessionId: string) => {
-    const viewLive = getPaneWebviewContextMap().get(wcId)?.viewLive;
-    getPaneWebviewContextMap().set(wcId, { panelId, sessionId, viewLive });
+    registerWebview(wcId, panelId, sessionId);
     return { success: true };
   });
 
