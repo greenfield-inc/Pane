@@ -242,6 +242,54 @@ function resolveRemotePwaEntryPaths(distRoot: string): string[] {
   return [...paths].sort().slice(0, 8);
 }
 
+// Wire bytes (sent plus received) measured on main at v2.4.281, without the
+// PWA's files. #1999 brought pane switch down from 32,922 and active streaming
+// from 6,436. Session load and pane switch are the same every run; active
+// streaming moves by about 2% with how gzip flushes land (3,655 to 3,720 over
+// 16 runs), so its baseline is the largest seen.
+const WIRE_BASELINE_BYTES = {
+  sessionLoad: 7_263,
+  paneSwitch: 23_347,
+  activeStreaming: 3_720,
+  total: 34_330,
+};
+// A bucket may grow this far past its baseline before the test fails: room for
+// a few new fields, not for undoing #1999 (pane switch +41%, streaming +73%)
+// or losing compression (237,497 bytes in total, 6.9 times the baseline).
+const WIRE_HEADROOM = 0.2;
+// Under this share of its baseline a bucket is either a real win to lock in or
+// a benchmark that stopped exercising its path.
+const WIRE_FLOOR = 0.5;
+
+type WireBucket = keyof typeof WIRE_BASELINE_BYTES;
+
+/** One line per bucket outside its budget; empty when every bucket is inside. */
+function wireBudgetProblems(actual: Record<WireBucket, number>): string[] {
+  const problems: string[] = [];
+  for (const [bucket, baseline] of Object.entries(WIRE_BASELINE_BYTES)) {
+    // SAFETY: `bucket` comes from the keys of WIRE_BASELINE_BYTES.
+    const bytes = actual[bucket as WireBucket];
+    const budget = Math.round(baseline * (1 + WIRE_HEADROOM));
+    const floor = Math.round(baseline * WIRE_FLOOR);
+    const delta = `${bytes >= baseline ? '+' : ''}${(((bytes - baseline) / baseline) * 100).toFixed(1)}% against the baseline of ${baseline}`;
+    if (bytes > budget) {
+      problems.push(`${bucket}: ${bytes} bytes is over its budget of ${budget} (${delta}; ${bytes - budget} bytes over).`);
+    } else if (bytes < floor) {
+      problems.push(`${bucket}: ${bytes} bytes is under its floor of ${floor} (${delta}).`);
+    }
+  }
+  return problems;
+}
+
+const WIRE_BUDGET_HELP = [
+  'Remote access (the phone and another computer) pays for every one of these bytes on a mobile link.',
+  'To see the numbers: pnpm --filter main exec vitest run src/daemon/nbrWireBench.test.ts, then read the NBR_WIRE_BENCH_JSON line',
+  '(PANE_NBR_OUT=<file> also writes it as JSON). Compare the per-bucket bytes with main to find what grew:',
+  'sessionLoad is the first RPCs after connecting, paneSwitch is panels:list and terminal:getState, activeStreaming is the /events stream.',
+  'If the change is intended (or a bucket fell under its floor because it got smaller), set WIRE_BASELINE_BYTES in',
+  'main/src/daemon/nbrWireBench.test.ts to the new numbers in the same pull request and give the before and after in its description.',
+].join('\n');
+
 describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
   const cleanups: Array<() => Promise<void>> = [];
 
@@ -251,7 +299,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
     }
   });
 
-  it('measures exact RX+TX wire bytes across session load, pane switch, and active agent streaming', async () => {
+  it('keeps session load, pane switch and active agent streaming within their wire-byte budgets', async () => {
     const token = 'nbr-bench-secret-token';
     const remoteConfig: RemoteDaemonConfig = createDefaultRemoteDaemonConfig();
     remoteConfig.host.config = {
@@ -396,6 +444,9 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
       const warmRes = await rawRequest(proxy.port, 'GET', '/app/', warmHeaders);
       expect([200, 304]).toContain(warmRes.statusCode);
     }
+    // The PWA's files are there only after a frontend build, and their size is
+    // the bundle's, so the budget leaves them out.
+    const assetBytes = proxy.totals().totalBytes;
 
     await invoke('sessions:get-all-with-projects', []);
     await invoke('orchestration-sessions:list', [{ summary: true }]);
@@ -505,6 +556,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
       activeStreaming,
       totalWireBytes: sessionLoad.totalBytes + paneSwitch.totalBytes + activeStreaming.totalBytes,
       assetCount: assetPaths.length,
+      assetBytes,
       sseEncoding: contentEnc || 'identity',
     };
 
@@ -514,6 +566,18 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
       fs.writeFileSync(process.env.PANE_NBR_OUT, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
     }
     process.stdout.write(`\nNBR_WIRE_BENCH_JSON=${json}\n`);
-    expect(summary.totalWireBytes).toBeGreaterThan(0);
+
+    const problems = wireBudgetProblems({
+      sessionLoad: sessionLoad.totalBytes - assetBytes,
+      paneSwitch: paneSwitch.totalBytes,
+      activeStreaming: activeStreaming.totalBytes,
+      total: summary.totalWireBytes - assetBytes,
+    });
+    if (summary.sseEncoding === 'identity') {
+      problems.unshift("sseEncoding: /events answered a browser's Accept-Encoding without compression.");
+    }
+    if (problems.length > 0) {
+      expect.fail(`Wire bytes are outside their budget:\n  ${problems.join('\n  ')}\n${WIRE_BUDGET_HELP}`);
+    }
   });
 });
