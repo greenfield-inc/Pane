@@ -227,6 +227,54 @@ test('a handed-over first message whose file could not be copied stays unsent, w
   expect(await page.evaluate(() => window.qaSent[0].text)).toBe('Summarize these\n/repo/.pane/files/ok.txt');
 });
 
+// Copies that outlast the send window wait quietly: the chat re-renders when they land, not in a loop meanwhile (T-202 review).
+test('a handed-over message whose copies outlast its send window does not re-render the chat while it waits', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOver('Read the spec', [{ name: 'spec.pdf', type: 'application/pdf' }], Date.now() + 200));
+  await expect(chips(page).filter({ hasText: 'spec.pdf' })).toHaveAttribute('aria-busy', 'true');
+  await page.waitForTimeout(500);
+  const before = await page.evaluate(() => window.qaCommits);
+  await page.waitForTimeout(1000);
+  const during = await page.evaluate(() => window.qaCommits) - before;
+  expect(during, 'chat commits in one second while the copy is held').toBeLessThan(10);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(0);
+});
+
+// A chat that shows another tab without remounting never sends the first tab's waiting message there (T-202 review).
+test('a handed-over message never goes to another tab the same chat shows next', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOver('For the first tab', [{ name: 'spec.pdf', type: 'application/pdf' }]));
+  await expect(chips(page).filter({ hasText: 'spec.pdf' })).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => window.qaShowPanel('other-tab'));
+  await page.evaluate(() => window.qaReleaseCopies?.());
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => window.qaSentTo)).not.toContain('other-tab');
+});
+
+test('a file dropped beside a handed-over one does not stand in for it when that one is removed', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOver('Check these', [{ name: 'big.zip', type: 'application/zip' }]));
+  await expect(chips(page).filter({ hasText: 'big.zip' })).toHaveAttribute('aria-busy', 'true');
+  await drop(page, [{ name: 'extra.txt', type: 'text/plain' }]);
+  await chips(page).filter({ hasText: 'big.zip' }).getByRole('button', { name: 'Remove attachment' }).click();
+  await page.evaluate(() => window.qaReleaseCopies?.());
+  await expect(page.getByTestId('chat-draft-note')).toContainText('Not sent');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(0);
+});
+
+// A chat redrawn while its handed files copy keeps the message unsent and says why (T-202 review).
+test('a chat redrawn while its handed-over files copy shows why the message waits', async ({ page }) => {
+  await open(page, 'files=1&holdCopies=1');
+  await page.evaluate(() => window.qaHandOver('Read the spec', [{ name: 'spec.pdf', type: 'application/pdf' }]));
+  await expect(chips(page).filter({ hasText: 'spec.pdf' })).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => window.qaRedraw());
+  await expect(page.getByTestId('chat-draft-note')).toContainText('the chat was redrawn before it could send');
+  await page.evaluate(() => window.qaReleaseCopies?.());
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.qaSent.length)).toBe(0);
+});
+
 test('removing a handed-over file while it copies leaves the message unsent, to send as it is', async ({ page }) => {
   await open(page, 'files=1&holdCopies=1');
   await page.evaluate(() => window.qaHandOver('Check this', [{ name: 'big.zip', type: 'application/zip' }]));

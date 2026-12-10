@@ -98,10 +98,35 @@ export interface DraftNote {
 /** Each chat tab's note, so a remount of the chat (a reconnect redraws it) keeps showing it. */
 const draftNotes = new Map<string, DraftNote>();
 
-/** Keeps `note` for the chat tab `panelId`, or forgets it (null). */
+const noteListeners = new Map<string, Set<(note: DraftNote | null) => void>>();
+
+/** Keeps `note` for the chat tab `panelId`, or forgets it (null), and tells the chat showing it. */
 export function rememberDraftNote(panelId: string, note: DraftNote | null): void {
   if (note) draftNotes.set(panelId, note);
   else draftNotes.delete(panelId);
+  for (const listener of noteListeners.get(panelId) ?? []) listener(note);
+}
+
+/** Calls `listener` with each note kept for `panelId` from now on; returns the unsubscribe. */
+export function onDraftNote(panelId: string, listener: (note: DraftNote | null) => void): () => void {
+  const listeners = noteListeners.get(panelId) ?? new Set();
+  listeners.add(listener);
+  noteListeners.set(panelId, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) noteListeners.delete(panelId);
+  };
+}
+
+/** Whether every handed file has its own chip in `attached` (by name, each name as often as it was handed). */
+export function everyFileAttached(handed: readonly { name: string }[], attached: readonly { name: string }[]): boolean {
+  const left = new Map<string, number>();
+  for (const { name } of attached) left.set(name, (left.get(name) ?? 0) + 1);
+  return handed.every(({ name }) => {
+    const count = left.get(name) ?? 0;
+    left.set(name, count - 1);
+    return count > 0;
+  });
 }
 
 /** The note a chat tab showed before it remounted, if it still has one. */

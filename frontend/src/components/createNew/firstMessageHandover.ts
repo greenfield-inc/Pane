@@ -35,5 +35,5 @@ export function handFirstMessage(panel: { id: string; type: string } | undefined
     files,
     expiredNote: `Not sent: the chat opened too late to send it by itself. Your message and its ${count(files.length)} are here; press Enter to send it.`,
   });
-  return `Your message and its ${count(files.length)} wait for its chat: open the Session there and they go into its message box, unsent.`;
+  return `Your message and its ${count(files.length)} wait for its chat while Pane stays open: open the Session there and they go into its message box, unsent. Quitting Pane drops them.`;
 }

@@ -52,7 +52,7 @@ import { useSurfaceFind } from '../find/surfaceFind';
 import { useFindBarOpen } from '../find/findController';
 import { leftAway, useTurnWindow } from './turnWindow';
 import { takeLaunchDraft, type LaunchDraft } from '../../utils/launchOutline';
-import { acceptChatDraft, chatTabShown, handoverFilesNote, type HandoverFiles, declineChatDraft, draftConflicts, draftNoteStays, handOverChatDraft, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
+import { acceptChatDraft, chatTabShown, handoverFilesNote, type HandoverFiles, declineChatDraft, draftConflicts, draftNoteStays, everyFileAttached, handOverChatDraft, onDraftNote, pendingSendStep, rememberDraftNote, rememberedDraftNote, sendDeadline, type DraftNote } from '../../utils/chatDraftHandover';
 import { useWindowLink } from '../../stores/windowLink';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } from './agentMessagesContext';
@@ -584,6 +584,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // Why a handed-over text is in the box unsent. It stays until that text is edited or sent, not
   // only until the chat's next read clears its error (QA 1781 F-2, D-22).
   const [draftNote, setShownDraftNote] = useState<DraftNote | null>(() => rememberedDraftNote(panelId));
+  // A note kept after this chat rendered (the one it replaced decided as it went) shows here too.
+  useEffect(() => onDraftNote(panelId, setShownDraftNote), [panelId]);
   // Remembered per tab, so a remount (a reconnect redraws the chat) keeps showing it.
   const setDraftNote = useCallback((note: DraftNote | null) => {
     rememberDraftNote(panelId, note);
@@ -595,11 +597,11 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const watching = watchOnly !== undefined;
   // The runtime of the chat set up now, if any: React's development build sets the same chat up
   // twice (StrictMode), and a send waiting in it must survive that, not only a real remount.
-  const shown = useRef<unknown>(null);
+  const shown = useRef<{ runtime: unknown; panelId: string } | null>(null);
   useLayoutEffect(() => {
     // A chat shown read-only from another machine takes no draft: the live chat there does (T-132).
     if (watching) return undefined;
-    shown.current = runtime;
+    shown.current = { runtime, panelId };
     const input = () => document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
     const take = (draft: LaunchDraft) => {
       switchMark('chat:draft', { panelId, status: draft.send ? 'send' : 'text' });
@@ -641,7 +643,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // next one to show this tab sends it, once. Decided once React is done: the same chat set up
       // again keeps it as it is.
       queueMicrotask(() => {
-        if (shown.current === runtime) return;
+        if (shown.current?.runtime === runtime && shown.current.panelId === panelId) return;
         const pending = launchSend.current;
         if (pending?.files && !pending.files.started) {
           // No copy began yet (the chat redrew as it showed): the next one takes the files with the text.
@@ -673,7 +675,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const composer = runtime.thread.composer;
     void Promise.all(handed.files.map(file => composer.addAttachment(file).catch(() => { handed.failed.push(file.name); }))).then(() => {
       // A chip removed while it copied ends its add without an error, and without the file.
-      handed.state = handed.failed.length > 0 || composer.getState().attachments.length < handed.files.length ? 'failed' : 'attached';
+      handed.state = handed.failed.length > 0 || !everyFileAttached(handed.files, composer.getState().attachments) ? 'failed' : 'attached';
       if (handedFiles.current === handed) handedFiles.current = null;
       // The usual window to send starts once the files are there, however long they took.
       const pending = launchSend.current;
@@ -698,6 +700,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (step === 'expired') setDraftNote({ text: pending.text, note: pending.expiredNote ?? 'Not sent: the chat could not take your message in time (its connection may have dropped). It is still here; press Enter to send it.' });
       return;
     }
+    // Files still copying: their attach ends by setting the tick, with no deadline to wake for.
+    if (step === 'wait' && pending.files?.state === 'attaching') return;
     if (step === 'wait') {
       // Re-checked when the window closes, so a chat that never becomes able to send never sends.
       const timer = setTimeout(() => setLaunchTick(tick => tick + 1), pending.until - Date.now() + 1);

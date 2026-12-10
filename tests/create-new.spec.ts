@@ -394,8 +394,13 @@ test('files of any kind attached to the first message are handed with it to the 
     const url = '/src/utils/chatDraftHandover.ts';
     const { acceptChatDraft }: typeof import('../frontend/src/utils/chatDraftHandover') = await import(/* @vite-ignore */ url);
     const panelId = localStorage.getItem('__createdChat') ?? '';
-    return new Promise<{ text: string; send: boolean; files: Array<{ name: string; size: number }> }>(resolve => {
-      acceptChatDraft(panelId, draft => resolve({ text: draft.text, send: draft.send, files: (draft.files ?? []).map(file => ({ name: file.name, size: file.size })) }));
+    // Fails in seconds, saying why, if nothing was handed to this chat (or another taker got it first).
+    return new Promise<{ text: string; send: boolean; files: Array<{ name: string; size: number }> }>((resolve, reject) => {
+      const timer = setTimeout(() => { stop(); reject(new Error(`No first message was handed to chat ${panelId || '(none created)'} within 5 s`)); }, 5_000);
+      const stop = acceptChatDraft(panelId, draft => {
+        clearTimeout(timer);
+        resolve({ text: draft.text, send: draft.send, files: (draft.files ?? []).map(file => ({ name: file.name, size: file.size })) });
+      });
     });
   });
   expect(handed).toEqual({ text: 'What is wrong here?', send: true, files: [

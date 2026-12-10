@@ -567,7 +567,9 @@ composer marks it in amber like a mode that never asks.
   they copy. One that can't be attached, or whose chip is removed, leaves the
   message unsent in the box with a note saying which. A chat redrawn before
   its copies begin passes the message and files to the next one; one redrawn
-  while they copy keeps the message unsent, with a note.
+  while they copy (a reconnect can redraw it) keeps the message unsent, with a
+  note: press Enter once the copies finish. A message waiting for a chat that
+  hasn't opened yet is held only while Pane stays open.
   The phone app keeps its **+** photo picker.
 - The composer does not show the machine: the window's machine picker does, and
   an approval from a remote machine names it.

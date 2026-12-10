@@ -136,3 +136,26 @@ describe('a handed-over Enter with files (T-200)', () => {
     expect(handoverFilesNote([])).toBe('Not sent: a file was removed before it was attached. Press Enter to send the message as it is now.');
   });
 });
+
+describe('a handed-over message\'s files, each with its own chip (T-202 review)', () => {
+  it('counts each handed name once per chip, so another file in the box does not stand in for a removed one', async () => {
+    const { everyFileAttached } = await import('./chatDraftHandover');
+    expect(everyFileAttached([{ name: 'a.pdf' }, { name: 'b.zip' }], [{ name: 'b.zip' }, { name: 'a.pdf' }])).toBe(true);
+    expect(everyFileAttached([{ name: 'a.pdf' }, { name: 'b.zip' }], [{ name: 'a.pdf' }, { name: 'dropped.txt' }])).toBe(false);
+    expect(everyFileAttached([{ name: 'a.pdf' }, { name: 'a.pdf' }], [{ name: 'a.pdf' }])).toBe(false);
+    expect(everyFileAttached([], [{ name: 'x' }])).toBe(true);
+  });
+
+  it('tells the chat showing a tab of a note kept for it after it rendered', async () => {
+    const { onDraftNote, rememberDraftNote } = await import('./chatDraftHandover');
+    const seen: Array<string | null> = [];
+    const stop = onDraftNote('tab-r', note => seen.push(note?.note ?? null));
+    rememberDraftNote('tab-r', { text: 'hi', note: 'Not sent: redrawn' });
+    rememberDraftNote('other', { text: 'x', note: 'elsewhere' });
+    rememberDraftNote('tab-r', null);
+    stop();
+    rememberDraftNote('tab-r', { text: 'hi', note: 'after' });
+    expect(seen).toEqual(['Not sent: redrawn', null]);
+    rememberDraftNote('tab-r', null);
+  });
+});
