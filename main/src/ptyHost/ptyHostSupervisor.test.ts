@@ -1,0 +1,176 @@
+import { utilityProcess, type MessagePortMain, type UtilityProcess } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { PtyHostSupervisor } from './ptyHostSupervisor';
+
+// `electron` resolves to the test stand-in in `src/test/setup.ts`: forked
+// processes are emitters and each RPC channel is a linked port pair, so these
+// tests play the host on the port the supervisor transfers to it.
+
+interface HostFrame {
+  id?: number;
+  type?: string;
+  method?: string;
+  args?: object;
+}
+
+interface Host {
+  proc: UtilityProcess;
+  port: MessagePortMain;
+  /** Every frame the supervisor has sent this host since it was first looked up. */
+  frames: HostFrame[];
+}
+
+const hosts = new Map<number, Host>();
+
+/** The nth process the supervisor forked. */
+function host(index: number): Host {
+  const known = hosts.get(index);
+  if (known) return known;
+  const proc = vi.mocked(utilityProcess.fork).mock.results[index].value;
+  const port = vi.mocked(proc.postMessage).mock.calls[0][1]?.[0];
+  if (!port) throw new Error(`host ${index} was not sent its RPC port`);
+  const frames: HostFrame[] = [];
+  port.on('message', (event) => frames.push(event.data));
+  const created = { proc, port, frames };
+  hosts.set(index, created);
+  return created;
+}
+
+function forkCount(): number {
+  return vi.mocked(utilityProcess.fork).mock.calls.length;
+}
+
+/** The nth host confirms it attached the RPC port. */
+function hostReady(index: number): void {
+  host(index).proc.emit('message', { type: 'host-ready' });
+}
+
+function hostExits(index: number): void {
+  host(index).proc.emit('exit', 1);
+}
+
+function pings(index: number): HostFrame[] {
+  return host(index).frames.filter((frame) => frame.type === 'heartbeat-ping');
+}
+
+function requests(index: number): HostFrame[] {
+  return host(index).frames.filter((frame) => frame.method !== undefined);
+}
+
+/** The nth host answers every request it has received. */
+function hostAnswers(index: number): void {
+  for (const request of requests(index)) {
+    host(index).port.postMessage({ id: request.id, ok: true });
+  }
+}
+
+describe('PtyHostSupervisor', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    hosts.clear();
+    vi.mocked(utilityProcess.fork).mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('joins the host already starting or running when start() is called again', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const first = supervisor.start();
+    const second = supervisor.start();
+    hostReady(0);
+    await Promise.all([first, second]);
+    await supervisor.start();
+
+    expect(forkCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(pings(0)).toHaveLength(1);
+    supervisor.stop();
+  });
+
+  it('cancels the pending restart when stopped during backoff', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    hostReady(0);
+    await started;
+    hostExits(0);
+    const waiting = supervisor.write('pty-1', 'ls\n');
+
+    supervisor.stop();
+    supervisor.stop();
+
+    await expect(waiting).rejects.toThrow('PTY_HOST_STOPPED');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkCount()).toBe(1);
+    await expect(supervisor.start()).rejects.toThrow('PTY_HOST_STOPPED');
+    expect(forkCount()).toBe(1);
+  });
+
+  it('fails a first start that times out, and starts again on request', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    const startFailure = expect(started).rejects.toThrow('PTY_HOST_READY_TIMEOUT');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await startFailure;
+    expect(host(0).proc.kill).toHaveBeenCalled();
+
+    // The killed host's exit lands after the timeout already failed the start.
+    hostExits(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkCount()).toBe(1);
+    expect(pings(0)).toHaveLength(0);
+    await expect(supervisor.write('pty-1', 'ls\n')).rejects.toThrow('PTY_HOST_READY_TIMEOUT');
+
+    const restarted = supervisor.start();
+    hostReady(1);
+    await restarted;
+    const write = supervisor.write('pty-1', 'ls\n');
+    hostAnswers(1);
+    await write;
+    supervisor.stop();
+  });
+
+  it('sends an RPC that waited through a timed-out restart to the host that comes up', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    hostReady(0);
+    await started;
+    hostExits(0);
+    const write = supervisor.write('pty-1', 'ls\n');
+
+    await vi.advanceTimersByTimeAsync(200); // first backoff: host 1 forks
+    await vi.advanceTimersByTimeAsync(5_000); // host 1 never signals ready
+    await vi.advanceTimersByTimeAsync(400); // second backoff: host 2 forks
+    expect(forkCount()).toBe(3);
+    hostReady(2);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(requests(0)).toEqual([]);
+    expect(requests(2)).toMatchObject([{ method: 'write', args: { ptyId: 'pty-1', data: 'ls\n' } }]);
+    hostAnswers(2);
+    await write;
+    supervisor.stop();
+  });
+
+  it('rejects a waiting RPC when the host gives up after five restarts', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    hostReady(0);
+    await started;
+    hostExits(0);
+    const write = supervisor.write('pty-1', 'ls\n');
+    const writeFailure = expect(write).rejects.toThrow('PTY_HOST_GAVE_UP');
+
+    for (let restart = 1; restart <= 5; restart += 1) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      hostExits(restart);
+    }
+
+    await writeFailure;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(forkCount()).toBe(6);
+    await expect(supervisor.write('pty-1', 'ls\n')).rejects.toThrow('PTY_HOST_GAVE_UP');
+  });
+});

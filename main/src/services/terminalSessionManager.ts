@@ -464,7 +464,7 @@ export class TerminalSessionManager extends EventEmitter {
    * Re-spawn every live terminal-session after a ptyHost `UtilityProcess`
    * restart.
    *
-   * Order in the supervisor (see `ptyHostSupervisor.onProcExit`):
+   * Order in the supervisor (see `ptyHostSupervisor.onHostDown`):
    *   rejectPendingRpcs → keep manager maps → await nextReady → respawnAll
    *
    * The supervisor intentionally does not emit synthetic exits on host crash.

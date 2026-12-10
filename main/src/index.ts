@@ -1962,6 +1962,10 @@ if (launchRemoteSetup) {
       console.log('[Main] Daemon host services stopped');
     }
 
+    // After the managers killed their PTYs: stops the host and cancels a
+    // pending restart, so nothing forks while the app exits.
+    ptyHostSupervisor?.stop();
+
     acknowledgeUpdateQuiescence();
 
     // Track app closed event with session duration.
