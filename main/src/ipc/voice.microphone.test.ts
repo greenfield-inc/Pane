@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MicrophoneSystem } from '../services/microphoneAccess';
-import { registerMicrophoneHandlers } from './microphone';
+import { registerMicrophoneHandlers } from './voice';
 
 type Handler = (event: null, ...args: Array<string | boolean | undefined>) => Promise<object> | object;
 

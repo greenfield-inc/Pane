@@ -83,7 +83,7 @@ export function pasteFromApp(requestPaste: (() => Promise<void>) | undefined, on
   return true;
 }
 
-/** The main process's paste into this window's focused element (main/src/ipc/clipboard.ts), or undefined in a browser. */
+/** The main process's paste into this window's focused element (main/src/ipc/app.ts), or undefined in a browser. */
 export function appPasteRequest(): (() => Promise<void>) | undefined {
   const app = window.electron;
   if (!app) return undefined;

@@ -227,6 +227,8 @@ const SESSION_CHANNELS = [
   'sessions:get-resumable',
   'sessions:resume-interrupted',
   'sessions:dismiss-interrupted',
+  'sessions:get-logs',
+  'sessions:clear-logs',
   'archive:get-progress',
   'archive:retry-cleanup',
   'archive:dismiss-completed',
