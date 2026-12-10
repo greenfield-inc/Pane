@@ -6,7 +6,7 @@ import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_O
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import { useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { cn } from '../utils/cn';

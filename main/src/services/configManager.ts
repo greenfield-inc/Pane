@@ -1,6 +1,7 @@
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
-import type { AnalyticsIdentity, AppConfig } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
@@ -125,6 +126,17 @@ function mergeChangedOverrides(
   }
   // SAFETY: every value came from one of the three override maps; the map is normalized again at runtime and kept verbatim like a hand edit.
   return merged as KeyboardShortcutOverrides;
+}
+
+/**
+ * The keymap notice (D-236) for a config.json without `keymapNotice`. Only a
+ * config the Pane app saved before the VS Code keymap gets it: every save by
+ * the app since v0.0.1 carries `sessionCreationPreferences`. A file someone
+ * else made before Pane's first launch, such as the runpane CLI's
+ * `{ analytics: { installId } }`, is a fresh install with no old keys.
+ */
+function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 'seen' {
+  return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
 }
 
 export class ConfigManager extends EventEmitter {
@@ -369,8 +381,7 @@ export class ConfigManager extends EventEmitter {
       ),
       // A config saved without the key had chat tabs off; only a fresh install starts with them on (D-329).
       chatTabsEnabled: loadedConfig.chatTabsEnabled ?? false,
-      // Configs saved before the VS Code keymap (D-236) get a one-time notice of the moved keys.
-      keymapNotice: loadedConfig.keymapNotice ?? 'pending',
+      keymapNotice: loadedConfig.keymapNotice ?? keymapNoticeForUnmarkedConfig(loadedConfig),
       // Configs saved before this setting existed kept the machine awake while plugged in.
       keepAwakeWhilePluggedIn: loadedConfig.keepAwakeWhilePluggedIn ?? true,
       remoteDaemon: normalizeRemoteDaemonConfig(loadedConfig.remoteDaemon),

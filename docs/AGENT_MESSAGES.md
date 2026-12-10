@@ -82,7 +82,9 @@ Delivery reuses the path that to-do messages and owed answers take
 - Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
   terminals, Pane cannot verify the foreground agent and marks the typed delivery
   undelivered. Use a chat tab for automatic delivery or read the reply with
-  `messages wait` or `messages show`.
+  `messages wait` or `messages show`. `runpane reply` then says the reply is
+  recorded and prints the `runpane panels submit --panel <id>` command that
+  types it into that tab, since the tab is still there.
   A tab that is mid-turn,
   or that has unsent text in its composer, keeps the reply `queued`. Pane tries
   again when any tab goes idle, and every 3 seconds.

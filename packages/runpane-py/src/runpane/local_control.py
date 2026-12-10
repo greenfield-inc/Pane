@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import uuid
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -1434,7 +1435,11 @@ def run_panels_create(parsed: Any) -> int:
 
 
 def run_panels_open(parsed: Any) -> int:
-    pane_id = parsed.pane_id or os.environ.get("PANE_SESSION_ID")
+    # A pane:// link to a tab names its own Pane.
+    linked_pane = None
+    if parsed.url and parsed.url.lower().startswith("pane:"):
+        linked_pane = (urllib.parse.parse_qs(parsed.url.partition("?")[2]).get("pane") or [None])[0]
+    pane_id = parsed.pane_id or linked_pane or os.environ.get("PANE_SESSION_ID")
     if not pane_id:
         raise ValueError("runpane panels open requires --pane (or PANE_SESSION_ID from a Pane terminal).")
     if bool(parsed.url) == bool(parsed.file):
@@ -1750,7 +1755,7 @@ def run_report(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
     identity = resolve_report_identity(parsed, env)
     summary = strip_utf8_bom(read_input_source(parsed.summary_file)) if parsed.summary_file is not None else parsed.summary
     summary_path = os.path.abspath(parsed.summary_file) if parsed.summary_file not in (None, "-") else None
-    options = parse_report_options(parsed.question or "", parsed.notify_choices, parsed.notify_questions, {"headline": parsed.notify_headline, "subhead": parsed.notify_subhead})
+    options = parse_report_options(parsed.question or "", parsed.notify_choices, parsed.notify_questions, {"headline": parsed.notify_headline, "subhead": parsed.notify_subhead}, parsed.report_act_in)
     request: Dict[str, Any] = {
         **identity,
         "state": parsed.report_state,
@@ -1873,6 +1878,10 @@ def run_inbox_ack(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
         unknown = result.get("unknown") or []
         if unknown:
             print(f"Not found (already acknowledged?): {', '.join(unknown)}")
+        # One line per answer that has not reached its worker's tab, with the command that passes it on.
+        for answer in result.get("undelivered") or []:
+            why = answer.get("undelivered") or "not typed into its tab"
+            print(f"Not delivered to {answer.get('worker')}: \"{answer.get('answer')}\" ({why}). Pass it on: runpane panels submit --panel {answer.get('panelId') or '<panel-id>'} --text \"answer: {answer.get('answer')}\" --yes")
     return 0
 
 
@@ -2999,7 +3008,7 @@ def print_pane_archive_result(result: Dict[str, Any]) -> None:
         print(f"Archived pane {result.get('paneId')}{forced}, but {left}.", file=sys.stderr)
         if result.get("cleanupError"):
             print(result.get("cleanupError"), file=sys.stderr)
-        print("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.", file=sys.stderr)
+        print("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.", file=sys.stderr)
     else:
         print(f"Archived pane {result.get('paneId')}{forced}. Worktree cleanup: {result.get('worktreeCleanup')}{trash}.")
     print_archive_skip_reason(result.get("safetyCheck") or {})

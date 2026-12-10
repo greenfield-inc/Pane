@@ -10,6 +10,24 @@ anti-slop rules on one JavaScript thread per process, so a single process
 leaves the other cores idle. Arguments after it reach every process, and each
 process prints its own report.
 
+## Suppressions
+
+A suppression is written
+`// oxlint-disable-next-line <plugin>/<rule> -- <reason>` (or `-line`, or a
+block `/* oxlint-disable ... */`). Three checks keep them honest:
+
+- `pane/lint-disable-hygiene` fails on an `eslint-disable` comment, which
+  Oxlint would obey, and on an `oxlint-disable` comment with no ` -- <reason>`.
+  Use the rule's Oxlint name: `react/exhaustive-deps`,
+  `typescript/no-require-imports`, `eslint/no-console`.
+- `unicorn/no-abusive-eslint-disable` fails on a suppression that names no
+  rule.
+- `scripts/oxlint.mjs` passes
+  `--report-unused-disable-directives-severity=error`, so a suppression that
+  no longer suppresses anything fails the run. Delete it.
+
+`scripts/lint-disable-hygiene.test.mjs` tests all three on fixtures.
+
 ## What is on
 
 `.oxlintrc.json` turns on every Oxlint category except `nursery`
@@ -31,7 +49,7 @@ Rules with options or a narrower scope:
 | `eslint/no-unused-vars` | everywhere | names starting with `_` and rest-sibling omissions are allowed |
 | `eslint/prefer-const` | everywhere | a variable a closure reads before its one assignment may stay `let` |
 | `jsx-a11y/no-static-element-interactions` | everywhere | checks `onClick` only |
-| `typescript/no-require-imports` | `frontend/src`, `main/src`, `packages/runpane/src`, `mobile/src`, `mobile/scripts` | error |
+| `typescript/no-require-imports` | `frontend/src`, `main/src`, `packages/runpane/src` | error |
 | `eslint/no-console` | `frontend/src` | `console.warn` and `console.error` allowed |
 | `react/exhaustive-deps` | `frontend/src` | warning |
 | `react/only-export-components` | `frontend/src` | warning, constant exports allowed |
@@ -44,7 +62,9 @@ does not look inside comments or regular expression literals.
 ## Pane's own rules
 
 `tools/oxlint/pane` is a JS plugin, like anti-slop, for rules specific to this
-codebase. `scripts/todo-key-lint.test.mjs` tests it on fixtures.
+codebase: `pane/lint-disable-hygiene` ([Suppressions](#suppressions)) and
+`pane/no-bare-todo-number`, which `scripts/todo-key-lint.test.mjs` tests on
+fixtures.
 
 `pane/no-bare-todo-number` (T-51): every machine numbers its own to-dos T-1,
 T-2 and so on, so two machines each have a T-28. The rule fails when a bare

@@ -1,40 +1,14 @@
 # Native Pane mobile companion
 
-To use Pane on an iPhone, get [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038) on the App Store, built from `native/`. This page is for developing the mobile apps.
-
-`mobile/` is a Capacitor companion that bundles `frontend/remote.html`; it never navigates a WebView to a remote host. Remote hosts are ordinary authenticated HTTP/SSE endpoints, so an arbitrary host never receives a privileged native bridge.
+To use Pane on an iPhone, get [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038) on the App Store, built from `native/`. To develop the app, see [native/README.md](../native/README.md). This page covers what the host and its operator set up: push delivery and iOS releases.
 
 Even G2 glasses pair from the native app's **Settings › Glasses**; see [Use Pane from Even G2 glasses](EVEN_G2_GLASSES.md).
 
-## Development
-
-Use patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), and pnpm:
-
-```bash
-pnpm mobile:sync
-pnpm mobile:build:ios
-pnpm mobile:build:android
-```
-
-The first command builds the Remote Pane entrypoint and copies it to `mobile/www/` before syncing checked-in iOS and Android projects. iOS Simulator builds need Xcode. Android builds need `ANDROID_HOME` plus a JDK (Android Studio's bundled JBR is suitable).
-
-For a first local Android build on macOS:
-
-```bash
-export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-# Install the complete API 36 platform (including android.jar), build tools,
-# and accept its licenses in Android Studio's SDK Manager before this command.
-# Equivalent command-line setup when cmdline-tools is installed:
-# "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-pnpm mobile:build:android
-```
-
-`mobile:build:ios` is a non-signing Simulator build. To run it, select a booted simulator in Xcode or use `xcrun simctl boot <device-udid>` first. It is not a substitute for a signed-device push test.
+## The app on the phone
 
 Saved connections and bearer tokens are in Keychain on iOS and EncryptedSharedPreferences on Android. On iPhone, while a Pane widget is placed, each saved computer's address and token are also kept as a second copy in the keychain group the widget extension shares, so the widgets can read the computers while Pane is closed; the copy is removed when the last widget or the computer is removed (`native/README.md`, The iPhone widgets refresh themselves). Removing a saved connection in the native app makes a best-effort authenticated per-installation revoke before deleting the local bearer token; if the host is unreachable, rotate that host's pairing credential to revoke it server-side. Browser PWA storage remains browser `localStorage`.
 
-Voice dictation uses the transcription provider configured on the host. In the Expo app (`native/`), tapping the mic on a host without voice keys opens a sheet that asks for the one key the mode needs (live: Deepgram; recorded: fal), with OpenRouter as an optional key that cleans up the transcript. It saves them to the host through `remote:settings:update`, then starts recording. Saved keys show only as "Set", and Settings › Voice replaces them; see `native/README.md` (The composer). iOS declares its microphone purpose in `Info.plist`; Android declares `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`, which Capacitor requests when recording starts. Test both allowing and denying microphone access on a device before distributing a mobile build. The launcher icons reuse the existing opaque 1024px Pane artwork in `main/assets/icon.png`.
+Voice dictation uses the transcription provider configured on the host. In the Expo app (`native/`), tapping the mic on a host without voice keys opens a sheet that asks for the one key the mode needs (live: Deepgram; recorded: fal), with OpenRouter as an optional key that cleans up the transcript. It saves them to the host through `remote:settings:update`, then starts recording. Saved keys show only as "Set", and Settings › Voice replaces them; see `native/README.md` (The composer). Both platforms declare the microphone permission (`microphonePermission` in `native/app.json`), and the app requests it when recording starts. Test both allowing and denying microphone access on a device before distributing a mobile build. The launcher icons reuse the existing opaque 1024px Pane artwork in `main/assets/icon.png`.
 
 ## Push delivery operator setup
 
@@ -65,7 +39,7 @@ These are the provider credentials Dcouple uses for `com.dcouple.pane.mobile`. O
   ```
 
   A host launched as a service reads these from its service environment (systemd unit, launchd plist, or the shell that runs `pnpm daemon:headless`). `mobile:push-status` reports `APNs delivery is configured.` once they're valid.
-For Android, create a Firebase Android app with the same application ID and download its real `google-services.json` (to `native/google-services.json` for the Expo app, or `mobile/android/app/google-services.json` for Capacitor; the checked-in `.example` is only a shape guide). The host then needs a way to call FCM as a sender service account. It supports two ways to do that:
+For Android, create a Firebase Android app with the same application ID and download its real `google-services.json` to `native/google-services.json`. The host then needs a way to call FCM as a sender service account. It supports two ways to do that:
 
 **Keyless (recommended).** The host impersonates a sender service account with the operator's own gcloud login, so no key file exists anywhere. This is the only option where the organization policy `iam.disableServiceAccountKeyCreation` is on. For the Pane project (`pane-pwa-preview`) the sender account already exists and has the Firebase Cloud Messaging API Admin role. Each operator needs two things:
 
@@ -104,9 +78,9 @@ Agent panels send alerts. A plain shell sends one only when a program in it repo
 
 **Notify questions.** A Notify question still waiting about 90 seconds after it arrives sends one alert to each phone with Needs Input on; answering it, closing it or turning Approvals off first cancels the alert ([Alerts](PANE_NOTIFY.md#alerts)). The alert reads the card's headline as its title, who asked (the Pane's name, the folder's outside Pane) as the subtitle, and the subhead as its text, from `compactText` (`shared/approvalCompact.ts`); a card with no buttons ends its text with the Open label. APNs alerts carry `notifyId`, `notifyUi` and a category: `pane.notify.approve`, `pane.notify.ask`, or `pane.notify.options` with `notifyChoices` (the choices' button words, recommended first) and `mutable-content: 1` for 1 to 3 choices. Android data messages carry who asked as `notifySubtitle`; through a relay too old for it, the alert goes again without that line. A registration from Pane app 1.1+ (`notifyButtons: true`) gets Android data-only messages instead, and the app draws the alert with its buttons. An alert's `eventId` ends with the question's version when it was raised (`notify:<id>:ask:<n>:v<version>`), which a button's answer sends back, so the host refuses a press on an alert whose question its asker has since updated; the version rides in `eventId` because the relay passes only the fields it lists. When the question is answered elsewhere, the host sends a silent clear (`notifyClear`); older Android builds get the system alert and no clear. The phone answers from the alert's buttons through `notify:remote-command`, with the token from its secure storage, also from the lock screen and while the app isn't running. The app side, its iPhone notification service extension and how to test them are in `native/README.md` (Notify questions). Phones get this only from a new app build: the change is native, so it does not reach installed builds over the air.
 
-The Expo app in `native/` also shows Autopilot when it is on for the computer: a bar under home's tiles (one per computer with it on when All is selected), its chat with decision cards, and full-screen approvals and documents, over the same host connection ([Autopilot on the phone](AUTOPILOT.md#on-the-phone-d-75-to-d-77), `native/README.md` (Autopilot)). The Capacitor shell does not.
+The Expo app in `native/` also shows Autopilot when it is on for the computer: a bar under home's tiles (one per computer with it on when All is selected), its chat with decision cards, and full-screen approvals and documents, over the same host connection ([Autopilot on the phone](AUTOPILOT.md#on-the-phone-d-75-to-d-77), `native/README.md` (Autopilot)).
 
-The Expo app in `native/` uses the same host commands and payload. It registers the raw APNs/FCM device token, not an Expo push token, and routes taps and `pane-remote://` / `pane://pane/…` links as described in `native/README.md` (Notifications and links).
+The Expo app in `native/` registers the raw APNs/FCM device token, not an Expo push token, and routes taps and `pane-remote://` / `pane://pane/…` links as described in `native/README.md` (Notifications and links).
 
 **Home-screen widgets.** The Expo app has three widgets on Android and iPhone (Recent Panes, Needs you, Status board), drawn from one snapshot the app saves on the phone; see `native/README.md` (Home-screen widgets). The host's part is `mobile:status-history`: Pane records its own status in five-minute slots (`main/src/services/statusHistory.ts`, saved as `status-history.json` in the data folder) and the channel returns the last two hours as 24 letters (`shared/types/statusHistory.ts`): `b` an agent needed the person, `w` working, `d` an agent finished, `i` idle, `o` Pane was not running or the computer slept. It is a read that carries no names, so a device paired Read only may call it. Phones get the widgets only from a build with runtime 1.8 or newer. From runtime 1.10 the iPhone widget extension reads the computers itself while Pane is closed, with the same reads the app makes and no change on the host; see `native/README.md` (The iPhone widgets refresh themselves).
 
@@ -114,42 +88,102 @@ Provider credentials, Apple signing, Firebase setup, and physical-device deliver
 
 ## iOS releases
 
-TestFlight builds of the Expo app in `native/` come from the `Native iOS TestFlight` workflow (`.github/workflows/native-testflight.yml`), on a GitHub-hosted Mac. Nobody builds on their own Mac.
+iPhone releases of the Expo app in `native/` come from the `Native iOS TestFlight` workflow (`.github/workflows/native-testflight.yml`), on a GitHub-hosted Mac. Nobody builds on their own Mac, and nobody needs to open App Store Connect to send a build to testers or to the App Store.
 
-**When it uploads.** A push to `main` that touches `native/`, `pnpm-lock.yaml` or `scripts/ci-native-fingerprint.sh` first compares the commit before the push with the new one, using the Expo iOS fingerprint (`native/fingerprint.config.js`, the one the `Native Runtime` PR check compares), `runtimeVersion` and `version` in `native/app.json`. When any of the three changed, it builds, signs and uploads to TestFlight; otherwise the push is JavaScript only, ships over the air through `Native OTA Updates`, and the Mac job is skipped. When the comparison itself fails (a registry timeout, a base commit gone after a force-push), it builds. A native change already bumps `runtimeVersion` (the `Native Runtime` check requires it), so merging one uploads the store build that carries it. It never submits for App Store review and never touches the App Store version.
+**Lanes.** A manual run picks how far the build goes with its `lane` input:
 
-**External testers.** After an upload, the `Send to external testers` job (`scripts/ci-asc-testflight-external.mjs`, on Linux) hands the build to external testers. It waits up to 30 minutes for App Store Connect to finish processing the build, then sets its What to Test (en-US) to the titles of the pull requests merged on `main` since the previous TestFlight build, adds it to every external beta group of the app, and submits it for Beta App Review. A build of a version Apple has already approved is usually available at once; the first build of a new version waits for Apple's review. To limit the groups, set the repository variable `TESTFLIGHT_EXTERNAL_GROUPS` to comma-separated names of external groups. What to Test ends with "Built from <commit>.", which is how the next run knows where its list starts; a build uploaded by hand has no such line and is skipped, and when none of the last 10 builds has one (the first run), What to Test says the changes are not listed. An "already submitted", "already approved" or "already in the group" answer counts as done only once the build's own review state or groups confirm it. Internal groups named in `TESTFLIGHT_EXTERNAL_GROUPS` are skipped with a warning. While it waits, a dropped connection or a 5xx, 401, 408 or 429 answer is tried again with growing pauses. Whatever else App Store Connect refuses (an agreement the Account Holder has not accepted, missing Test Information, another build of the version still in review, a build still processing after 30 minutes) leaves the run green with a warning and a line in the run's summary saying what to do in App Store Connect; re-run just that job once it is fixed. To check a run, read its summary, then the build's Groups in App Store Connect › TestFlight.
+| Lane | What it does |
+| --- | --- |
+| `build-only` (the default) | Builds an unsigned archive and uploads nothing, on any branch, by anyone. It uses no key and proves the app still builds. |
+| `internal` | Builds the tip of `main`, signs it, uploads it to TestFlight, waits for App Store Connect to process it, sets What to Test and adds it to the internal beta groups that don't get every build automatically. |
+| `external` | Everything `internal` does, then adds the build to the external beta groups and submits it for Beta App Review. |
+| `app-store` | Builds, signs and uploads like `internal`, then submits the build for App Review; Apple's approval releases it to the public. It skips the tester groups. See App Store below. |
 
-**By hand.** `gh workflow run native-testflight.yml --ref main` builds the tip of `main` and uploads it. Uploads run from `main` only. With `-f upload=false`, on any branch, it builds an unsigned archive and uploads nothing, which proves the app still builds. A pull request that changes the workflow, `scripts/ci-asc-build-number.mjs` or `scripts/ci-asc-testflight-external.mjs` runs that unsigned build too.
+Three more inputs apply to every lane but `build-only`:
 
-**Build numbers.** Each upload asks App Store Connect for the highest build number of the app, across versions, and uses one more, or one past `ios.buildNumber` in `app.json` if that is higher. A build uploaded by hand from Xcode before the run starts is counted. One uploaded while a run is building (about 20 minutes) can take the same number; Apple then rejects the run's upload, and running the workflow again picks a new number. The number is written into `app.json` on the runner only; the repository's `ios.buildNumber` is not bumped, and does not need to be. To ship a new version, change `version` in `app.json`, which also triggers an upload. Once a version is approved for the App Store, App Store Connect takes no more builds of it, so bump `version` before the next upload.
+- `build`: the number of a build already in TestFlight. The lane takes that build on without building, so what you tested is what goes out, and the run finishes in minutes. Empty: build the tip of `main`.
+- `notes`: What to Test, or on `app-store` the What's New shown on the App Store, used as written. Empty: the changes to the phone app since the previous TestFlight build; for a build made earlier, what it already says; on `app-store`, what the version already says.
+- `dry_run`: reads from App Store Connect and lists in the run's summary what the lane would do, to `build` or to the newest build. It builds nothing and changes nothing.
 
-**One at a time.** Uploads from `main` share one queue: a newer push waits for a running upload rather than cancelling it. GitHub keeps only the newest waiting run, and every upload checks out the tip of `main` when it starts, not the commit that queued it, so the last upload carries the newest code and an older commit is never uploaded after a newer one. A push whose build failed is not retried by later JavaScript-only pushes; run the workflow by hand on `main`.
+```bash
+gh workflow run native-testflight.yml --ref main -f lane=internal                         # new build to internal testers
+gh workflow run native-testflight.yml --ref main -f lane=external -f build=31             # send build 31 on to external testers
+gh workflow run native-testflight.yml --ref main -f lane=external -f notes='Try the new widget'
+gh workflow run native-testflight.yml --ref main -f lane=external -f dry_run=true         # what would happen
+gh workflow run native-testflight.yml --ref main -f lane=app-store -f build=31 -f notes='Widgets refresh themselves.'   # build 31 to App Review
+gh workflow run native-testflight.yml --ref my-branch                                     # unsigned archive of a branch
+```
 
-**Secrets.** The App Store Connect key goes in the GitHub environment **`ios-testflight`** (Settings › Environments), never in repository secrets. That environment's deployment branches are limited to `main`, so a workflow edited on another branch can't read the key. Only an upload from `main` uses the environment; unsigned builds run without it. Secrets are read by name only and never printed.
+**Who can ship.** Only `parsakhaz`. Every job that reads the App Store Connect key runs in the `ios-testflight` environment or, for the `app-store` lane, in `ios-app-store`. Both are limited to `main`, have `parsakhaz` as their required reviewer and do not let administrators bypass that. They hold the same key; the second name makes a public release unmistakable in the approval prompt. So a run of `internal`, `external` or `app-store`, and a push to `main` that uploads, stops at "Waiting for review" until they approve it (on the run's page, in the GitHub phone app, or with `gh`); until then no step that reads a secret starts. A run has one such job, so it asks once. The run's title names the lane, the build and who started it, and the `Plan the run` job's summary says what the approval is for, including the app version; read both before approving a run you didn't start, because the approval prompt shows no diff. A workflow edited on another branch, or a pull request, can name the environment but GitHub refuses it there.
+
+The workflow also refuses a manual run of any of those lanes that anyone else started or re-ran, in its first job and before anyone is asked to approve (`RELEASERS` at the top of the workflow, checked by `scripts/ci-ios-release-plan.mjs`). That check is a courtesy: it is a line anyone who can push may edit. The environment is the lock. An organization owner can still change an environment's rules; that shows in the organization's audit log.
+
+**After a native merge.** A push to `main` that touches `native/`, `pnpm-lock.yaml` or `scripts/ci-native-fingerprint.sh` first compares the commit before the push with the new one, using the Expo iOS fingerprint (`native/fingerprint.config.js`, the one the `Native Runtime` PR check compares), `runtimeVersion` and `version` in `native/app.json`. When any of the three changed, it starts the `external` lane by itself, which waits for approval like any other run; nothing is built or uploaded until then. Otherwise the push is JavaScript only, ships over the air through `Native OTA Updates`, and the Mac job is skipped. When the comparison itself fails (a registry timeout, a base commit gone after a force-push), it starts the lane. A native change already bumps `runtimeVersion` (the `Native Runtime` check requires it), and after one, over-the-air updates stop reaching phones until the new store build is installed, so approve that run soon after the merge.
+
+**What a lane does to the build.** `scripts/ci-asc-testflight.mjs` waits up to 30 minutes for App Store Connect to finish processing the build, then:
+
+1. Sets its What to Test (en-US), which testers read. From `notes` when given, exactly as written. Otherwise a line naming the app's version and build as a new build to try, then "Changes since build N:" and one line per pull request merged on `main` since the previous TestFlight build that changed the phone app (`native/`, tests aside), by its title and number. CI, test, refactor and build-number changes are left out, and so is the bookkeeping in a title's brackets (runtime, plan and review codes), so write a pull request's title for the person who will use the change. A build made earlier keeps what it says unless `notes` is given.
+
+   Which commit a build was made from is not in the notes. After an upload the `Tag the build's commit` job pushes the tag `testflight/<build number>` on that commit, and the next run starts its list there. Builds from before the tags named their commit in a last line, "Built from <commit>.", which is still read. When none of the last 10 builds has a tag or that line (builds uploaded by hand have neither), the list is headed "Recent changes" and covers the last 14 days.
+2. Adds it to the internal beta groups. A group that gets every build automatically needs nothing and is named in the summary; the others get the build added. To limit the groups, set the repository variable `TESTFLIGHT_INTERNAL_GROUPS` to comma-separated names.
+3. On `external`: adds it to every external beta group (or those named in `TESTFLIGHT_EXTERNAL_GROUPS`) and submits it for Beta App Review. A build of a version Apple has already approved is usually available at once; the first build of a new version waits for Apple's review.
+
+The summary ends with where the build stands: its groups and its internal and external states. An "already submitted", "already approved" or "already in the group" answer counts as done only once the build's own review state or groups confirm it. A group named in the wrong variable is skipped with a warning. While it waits, a dropped connection or a 5xx, 401, 408 or 429 answer is tried again with growing pauses. Whatever else App Store Connect refuses (an agreement the Account Holder has not accepted, missing Test Information, another build of the version still in review, a build still processing after 30 minutes) leaves the run green with a warning and a line in the run's summary saying what to do; once it is fixed, run the same lane with `build` set to that number, which retries without building. A `build` number App Store Connect does not have ends at once with a warning. To check a run, read its summary, then the build's Groups in App Store Connect › TestFlight.
+
+**App Store.** The `app-store` lane (`scripts/ci-asc-app-store.mjs`) takes a processed build to App Review; it does not need external testing first. It reads the app version the build belongs to from App Store Connect, then:
+
+1. Finds the App Store version record of that version, or creates it. App Store Connect keeps one version in preparation at a time, so a record being prepared under another version number becomes this one.
+2. Sets it to release automatically as soon as Apple approves it. An approved version can't be held back for a date.
+3. Sets What's New, in every language of the version, from `notes`. Without `notes` the version keeps the text it has; an update with no text at all is refused, because pull request titles are not written for the store. The app's first version has no What's New.
+4. Attaches the build and submits the version for App Review. The summary ends with the review state, `WAITING_FOR_REVIEW`.
+
+   **After a rejection.** Apple leaves the version `REJECTED` and its review submission `UNRESOLVED_ISSUES`. Fix what Apple named (a new build, notes, or the listing in App Store Connect) and run the lane again: it updates the rejected version, marks it resolved in that submission and submits the submission again, as Resubmit to App Review does in App Store Connect. A sent-back submission that also holds another rejected item, such as an in-app event, is refused; resolve or remove that item in App Store Connect first. So is one in which the version itself is removed or in any state but ready or rejected; cancel that submission in App Store Connect first.
+
+Unlike the TestFlight lanes, anything App Store Connect refuses fails the run, with Apple's reason and what to do: a version that is already live or with Apple (bump `version` in `native/app.json`), a submission Apple already has, an agreement to accept, or something missing from the listing. The lane does not write the listing itself (screenshots, description, App Privacy, age rating); those are filled in once in App Store Connect and carry over to later versions, and Apple names what is missing when it refuses a submission. A dry run can't tell whether the listing is complete, since Apple checks it only on submission. Every refusal that reading App Store Connect can settle (a version that is closed or with Apple, no What's New and no notes, a submission Apple has, a sent-back submission the lane can't resubmit) comes before the lane's first write, so it changes nothing. A failed run's summary first lists what the run did before it stopped (a version renamed or created, What's New set, the build attached), since those changes stay in App Store Connect, then the reason. After fixing a refusal, run the lane again with `build` set to the same number.
+
+**Pull requests.** A pull request that changes the workflow, `scripts/ci-asc-build-number.mjs`, `scripts/ci-asc-key-check.mjs`, `scripts/ci-asc-testflight.mjs`, `scripts/ci-asc-app-store.mjs` or `scripts/ci-ios-release-plan.mjs` runs the unsigned build, with no environment and no key.
+
+**Build numbers.** Each upload asks App Store Connect for the highest build number of the app, across versions, and uses one more, or one past `ios.buildNumber` in `app.json` if that is higher. A build uploaded by hand from Xcode before the run starts is counted. One uploaded while a run is building (about 20 minutes) can take the same number; Apple then rejects the run's upload, and running the workflow again picks a new number. The number is written into `app.json` on the runner only; the repository's `ios.buildNumber` is not bumped, and does not need to be. To ship a new version, change `version` in `app.json`, which also starts the `external` lane. Once a version is approved for the App Store, App Store Connect takes no more builds of it, so bump `version` before the next upload.
+
+**One at a time.** Uploads from `main` share one queue: a newer run waits for a running upload rather than cancelling it. GitHub keeps only the newest waiting run, and every upload checks out the tip of `main` when it starts, not the commit that queued it or the one it was approved at, so the last upload carries the newest code and an older commit is never uploaded after a newer one. A push whose build failed is not retried by later JavaScript-only pushes; run the `external` lane by hand on `main`. Reject or cancel a waiting run you don't mean to ship.
+
+**Secrets.** The App Store Connect key goes in the GitHub environments **`ios-testflight`** and **`ios-app-store`** (Settings › Environments), the same three secrets in each, never in repository secrets. Their deployment branches are limited to `main`, so a workflow edited on another branch can't read the key, and their required reviewer must approve each job that uses one (see Who can ship). Unsigned builds run without it. Secrets are read by name only and never printed.
 
 | Secret | Where | What it holds |
 | --- | --- | --- |
-| `ASC_KEY_ID` | `ios-testflight` environment | The App Store Connect API key's Key ID |
-| `ASC_ISSUER_ID` | `ios-testflight` environment | The Issuer ID shown above the keys in App Store Connect › Users and Access › Integrations |
-| `ASC_KEY_P8` | `ios-testflight` environment | The key's `.p8` file, base64-encoded |
+| `ASC_KEY_ID` | `ios-testflight` and `ios-app-store` environments | The App Store Connect API key's Key ID |
+| `ASC_ISSUER_ID` | `ios-testflight` and `ios-app-store` environments | The Issuer ID shown above the keys in App Store Connect › Users and Access › Integrations |
+| `ASC_KEY_P8` | `ios-testflight` and `ios-app-store` environments | The key's `.p8` file, base64-encoded |
 | `APPLE_TEAM_ID` | repository (already set for macOS signing) | The team that owns `com.dcouple.pane.mobile`, `FBM5YSF467` |
 
-Once, a maintainer creates the environment limited to `main`, the way `android-release` is, then adds the three secrets. Add no required reviewers: pushes to `main` upload without anyone present.
+Once, a maintainer creates each environment limited to `main` with its required reviewer, then adds the three secrets; the commands below are for `ios-testflight`, and `ios-app-store` takes the same ones under its own name. `91623162` is the id of the `parsakhaz` account (`gh api users/parsakhaz --jq .id`); `prevent_self_review` is off so they can approve a run they started, and `can_admins_bypass` is off so no administrator can skip the approval.
 
 ```bash
 repo=greenfield-inc/Pane
-echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' \
-  | gh api -X PUT "repos/$repo/environments/ios-testflight" --input -
+gh api -X PUT "repos/$repo/environments/ios-testflight" --input - <<'EOF'
+{"reviewers":[{"type":"User","id":91623162}],
+ "prevent_self_review":false,"can_admins_bypass":false,
+ "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+EOF
 gh api -X POST "repos/$repo/environments/ios-testflight/deployment-branch-policies" -f name=main -f type=branch
 gh secret set ASC_KEY_ID --env ios-testflight -R "$repo"       # prompts for the value
 gh secret set ASC_ISSUER_ID --env ios-testflight -R "$repo"
 base64 -i AuthKey_<KEY_ID>.p8 | gh secret set ASC_KEY_P8 --env ios-testflight -R "$repo"
 gh secret list --env ios-testflight -R "$repo"
+gh api "repos/$repo/environments/ios-testflight" --jq '{can_admins_bypass, reviewers: [.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer.login]}'
 ```
 
-If an upload runs before the environment exists, GitHub creates it with no branch limit; set the limit before adding the secrets.
+The key is also kept in Pane secrets (project `pane`), so the second environment can be filled without typing or printing a value:
 
-Create a **team** key (not an individual one) with the **Admin** role: automatic signing creates certificates, App IDs and provisioning profiles, including those of the widget extension, the Apple Watch app and its complications, and signs for distribution with Apple's cloud-managed certificate, which needs Admin. Missing secrets stop an upload in its first step with an error naming each one and where it goes, before the Mac builds anything. The key is decoded into the runner's temporary folder, outside the checkout, and deleted when the job ends.
+```bash
+for n in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+  runpane secrets exec --project pane --only "$n" -- \
+    sh -c "printf %s \"\$$n\" | gh secret set $n --env ios-app-store -R $repo"
+done
+```
 
-**When signing fails.** Every run is a new Mac, so Xcode may create a new Apple Development certificate for it. If a run fails with "already has an Apple Development signing certificate for this machine, but its private key is not installed" or reaches the team's certificate limit, revoke the stale Apple Development certificates Xcode created in Certificates, Identifiers & Profiles and run again. When the archive step fails, the run keeps `xcodebuild-archive.log` as the `xcodebuild-log` artifact; a failed signing or upload step logs in the step's own output.
+If a run names an environment before it exists, GitHub creates it with no branch limit and no reviewer; set both before adding the secrets.
+
+Create a **team** key (not an individual one) with the **Admin** role: automatic signing creates certificates, App IDs and provisioning profiles, including those of the widget extension, the Apple Watch app and its complications, and signs for distribution with Apple's cloud-managed certificate, which needs Admin. Missing secrets stop a run in the first step of the job that needs them, with an error naming each one and where it goes, before the Mac builds anything. Scripts read the key from their environment. xcodebuild takes it only as a file, so a step that only writes that file, into the runner's temporary folder outside the checkout, runs just before Archive, and a step right after the upload deletes it, whether the run failed or not: `expo prebuild` and `pod install` run with no key on disk. The archive's own build-phase scripts do run while the file exists, since cloud signing needs it there. No step that runs xcodebuild has the key's text in its environment, because xcodebuild turns its environment into build settings that Run Script phases print into the log; Archive also drops the key and issuer IDs once they are in its arguments. No step of a job that reads the key uploads an artifact, because artifacts of this public repository are public and never masked. `scripts/ci-asc-key-check.mjs` (run by `Type Check and Lint`) parses every workflow and fails CI when a step's own, job or workflow `env:` holds `ASC_KEY_P8` and its `run:` script calls xcodebuild, when a job that reads `ASC_KEY_P8` uploads an artifact, when a step writes an `ASC_*` value or the key file's path into `$GITHUB_ENV`, or when a job parses to no steps. It reads only what a step says directly, so it can't see xcodebuild started from a script file or a composite action, or the key under a secret of another name; keep the key out of those by hand.
+
+**When signing fails.** Every run is a new Mac, so Xcode may create a new Apple Development certificate for it. If a run fails with "already has an Apple Development signing certificate for this machine, but its private key is not installed" or reaches the team's certificate limit, revoke the stale Apple Development certificates Xcode created in Certificates, Identifiers & Profiles and run again. When the archive step fails, its errors and the last 200 lines of the log are printed in the step's output, where GitHub masks secrets; the full log is not kept as an artifact (see Secrets). A failed signing or upload step logs in the step's own output.

@@ -649,7 +649,8 @@ interface PanelOpenResult {
   ok: true;
   paneId: string;
   panelId: string;
-  type: 'browser' | 'editor';
+  /** `browser` or `editor` for a page or file; a pane:// link to a tab gives that tab's own type. */
+  type: string;
   title: string;
   url?: string;
   filePath?: string;
@@ -2057,7 +2058,7 @@ const panelOpenResultSchema: BoundarySchema<PanelOpenResult> = boundary.object({
   ok: boundary.literal(true),
   paneId: boundary.string,
   panelId: boundary.string,
-  type: boundary.enumeration('browser', 'editor'),
+  type: boundary.string,
   title: boundary.string,
   url: boundary.optional(boundary.string),
   filePath: boundary.optional(boundary.string),
@@ -3828,7 +3829,9 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
 }
 
 export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
-  const paneId = parsed.paneId || process.env.PANE_SESSION_ID;
+  // A pane:// link to a tab names its own Pane.
+  const linkedPane = parsed.url && /^pane:/i.test(parsed.url) ? new URLSearchParams(parsed.url.split('?')[1] ?? '').get('pane') : null;
+  const paneId = parsed.paneId || linkedPane || process.env.PANE_SESSION_ID;
   if (!paneId) {
     throw new Error('runpane panels open requires --pane (or PANE_SESSION_ID from a Pane terminal).');
   }
@@ -4194,7 +4197,7 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   const summaryPath = parsed.summaryFile !== undefined && parsed.summaryFile !== '-'
     ? path.resolve(parsed.summaryFile)
     : undefined;
-  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead });
+  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead }, parsed.reportActIn);
   const result = await invokeDaemon('runpane:report', [{
     ...identity,
     state: parsed.reportState,
@@ -4266,6 +4269,8 @@ interface InboxAnswer {
   panelId?: string;
   answeredAt: string;
   delivered?: 'call' | 'tab';
+  /** Why Pane can't type it into the worker's tab. */
+  undelivered?: string;
   decision?: string;
 }
 
@@ -4281,6 +4286,8 @@ interface InboxAckResult {
   ok: true;
   acknowledged: string[];
   unknown: string[];
+  /** Acknowledged items whose answer Pane could not type into the worker's tab, each with why (never one still queued). */
+  undelivered?: InboxAnswer[];
 }
 
 const inboxItemSchema: BoundarySchema<InboxItem> = boundary.object({
@@ -4322,7 +4329,13 @@ const inboxAckResultSchema: BoundarySchema<InboxAckResult> = boundary.object({
   ok: boundary.literal(true),
   acknowledged: boundary.array(boundary.string),
   unknown: boundary.array(boundary.string),
+  undelivered: boundary.optional(boundary.array(inboxAnswerSchema)),
 });
+
+/** One line per answer Pane could not type into its worker's tab, with the command that passes it on. */
+function undeliveredAnswerLines(answers: readonly InboxAnswer[] | undefined): string[] {
+  return (answers ?? []).map(answer => `Not delivered to ${answer.worker}: "${answer.answer}" (${answer.undelivered ?? 'not typed into its tab'}). Pass it on: runpane panels submit --panel ${answer.panelId ?? '<panel-id>'} --text "answer: ${answer.answer}" --yes`);
+}
 
 const MAX_INBOX_DETAIL_LENGTH = 300;
 const INBOX_DECISION = /^D-\d+$/;
@@ -4383,6 +4396,7 @@ export async function runInboxAck(parsed: ParsedArgs, env: NodeJS.ProcessEnv = p
   } else {
     console.log(`Acknowledged ${result.acknowledged.length} inbox item${result.acknowledged.length === 1 ? '' : 's'}${decision && result.acknowledged.length > 0 ? `, recorded as ${decision}` : ''}.`);
     if (result.unknown.length > 0) console.log(`Not found (already acknowledged?): ${result.unknown.join(', ')}`);
+    for (const line of undeliveredAnswerLines(result.undelivered)) console.log(line);
   }
   return 0;
 }
@@ -5558,7 +5572,7 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
     const left = result.remainingPath ? `its worktree folder was not removed: ${result.remainingPath} is still on disk` : 'its cleanup did not finish';
     console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but ${left}.`);
     if (result.cleanupError) console.error(result.cleanupError);
-    console.error("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.");
+    console.error("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.");
   } else {
     console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
   }
@@ -5784,7 +5798,7 @@ function printPanelListResult(result: PanelListResult): void {
   }
 }
 
-function isInteractiveShell(): boolean {
+export function isInteractiveShell(): boolean {
   return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 

@@ -761,8 +761,20 @@ export function normalizePaneRemoteConnectionImportPayload(
  * Names the host whose runtime is active: a saved remote profile id, or null for
  * this computer. Per-host state keys off this on both sides of the IPC boundary.
  */
+const activeRemoteHostHintSchema = boundary.object({
+  client: boundary.optional(boundary.object({
+    mode: boundary.optional(boundary.string),
+    activeProfileId: boundary.optional(boundary.nonEmptyString),
+  })),
+});
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary normalizes external data with its named schema before use.
 export function getActiveRemoteHostId(value: unknown): string | null {
+  // Fast path: local mode or missing activeProfileId always resolves to null without decoding host/push records.
+  const hint = decodeOptionalBoundary(value, activeRemoteHostHintSchema);
+  if (!hint?.client || hint.client.mode !== 'remote' || !hint.client.activeProfileId) {
+    return null;
+  }
   const { client } = normalizeRemoteDaemonConfig(value);
   return client.mode === 'remote' ? client.activeProfileId : null;
 }
@@ -1022,11 +1034,7 @@ function readRequiredString(value: JsonValue | undefined, fieldName: string): st
 }
 
 function readBoolean(value: JsonValue | undefined, fallback: boolean): boolean {
-  try {
-    return decodeBoundary(value, boundary.boolean);
-  } catch {
-    return fallback;
-  }
+  return decodeOptionalBoundary(value, boundary.boolean) ?? fallback;
 }
 
 function readString(value: JsonValue | undefined, fallback: string): string {
@@ -1034,37 +1042,23 @@ function readString(value: JsonValue | undefined, fallback: string): string {
 }
 
 function readPort(value: JsonValue | undefined, fallback: number): number {
-  try {
-    const decoded = decodeBoundary(value, boundary.number);
-    return Number.isInteger(decoded) && decoded > 0 && decoded <= 65535 ? decoded : fallback;
-  } catch {
-    return fallback;
-  }
+  const decoded = decodeOptionalBoundary(value, boundary.number);
+  return decoded !== undefined && Number.isInteger(decoded) && decoded > 0 && decoded <= 65535
+    ? decoded
+    : fallback;
 }
 
 function readOptionalString(value: JsonValue | undefined): string | undefined {
-  try {
-    return decodeBoundary(value, boundary.nonEmptyString);
-  } catch {
-    return undefined;
-  }
+  return decodeOptionalBoundary(value, boundary.nonEmptyString);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary validates external data with its named schema before use.
 function readJsonObject(value: unknown): JsonObject | undefined {
-  try {
-    return decodeBoundary(value, boundary.jsonObject);
-  } catch {
-    return undefined;
-  }
+  return decodeOptionalBoundary(value, boundary.jsonObject);
 }
 
 function readJsonArray(value: JsonValue | undefined): JsonValue[] {
-  try {
-    return decodeBoundary(value, boundary.array(boundary.json));
-  } catch {
-    return [];
-  }
+  return decodeOptionalBoundary(value, boundary.array(boundary.json)) ?? [];
 }
 
 function matchesSchema<Output>(
@@ -1072,12 +1066,7 @@ function matchesSchema<Output>(
   value: unknown,
   schema: BoundarySchema<Output>,
 ): boolean {
-  try {
-    decodeBoundary(value, schema);
-    return true;
-  } catch {
-    return false;
-  }
+  return decodeOptionalBoundary(value, schema) !== undefined;
 }
 
 export function base64UrlEncode(input: string): string {

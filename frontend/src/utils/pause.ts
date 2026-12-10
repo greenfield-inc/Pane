@@ -4,7 +4,7 @@ import { DEFAULT_AUTO_PAUSE_HOURS } from '../../../shared/types/autoPause';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { showActionError, useErrorStore } from '../stores/errorStore';
 import { useConfigStore } from '../stores/configStore';
-import { formatDistanceToNow } from './timestampUtils';
+import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 
 /** What Pause and Resume act on: one tab, a Pane (its terminal tabs), or a Session (the terminal tabs of its chat and Panes). */
 export type PauseTarget = { kind: 'panel' | 'pane' | 'session'; id: string };

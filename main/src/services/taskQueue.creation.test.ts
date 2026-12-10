@@ -75,7 +75,6 @@ beforeEach(async () => {
     gitDiffManager: partialMock({}),
     executionTracker: partialMock({}),
     worktreeNameGenerator: partialMock({}),
-    useSimpleQueue: true,
   };
   queue = new TaskQueue(queueOptions);
 });

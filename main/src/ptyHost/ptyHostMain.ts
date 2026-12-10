@@ -281,7 +281,7 @@ async function handleSpawn(id: number, opts: PtyHostSpawnOpts): Promise<void> {
   ptyProcess.onExit(({ exitCode, signal }) => {
     exited = true;
     // Forward `{exitCode, signal}` verbatim including undefined → null.
-    // `AbstractCliManager.ts:781-795` branches on the raw signal number so
+    // `setupProcessHandlers` in `claudeCodeManager.ts` branches on the raw signal number so
     // we must not normalize to a string name.
     post({
       type: 'exit',
@@ -375,7 +375,7 @@ function handleResume(id: number, ptyId: string): void {
 
 /**
  * Classify a spawn error into one of the four buckets main's Node-fallback
- * path at `AbstractCliManager.ts:604-717, 781-795` recognizes. Mirrors the
+ * path at `spawnPtyProcess` and `setupProcessHandlers` in `claudeCodeManager.ts` recognizes. Mirrors the
  * substring checks at lines 717-722.
  */
 function classifySpawnError(err: SpawnFailure): PtyHostSpawnError {
@@ -405,7 +405,7 @@ function classifySpawnError(err: SpawnFailure): PtyHostSpawnError {
   }
 
   // Shebang / posix_spawn interpreter failures. The message substrings here
-  // match the shebang case at `AbstractCliManager.ts:717-722` (`env: node:`
+  // match the shebang case at `spawnPtyProcess` in `claudeCodeManager.ts` (`env: node:`
   // etc.) plus the `posix_spawn` text surfaced by darwin when the kernel
   // can't read the interpreter line.
   if (

@@ -183,9 +183,9 @@ const FIXED_COMPOSER_READERS = new Map<string, ComposerReader>([
   ['agy', { composer: agyComposer, pasteMarker: AGY_PASTE_MARKER }],
 ]);
 
-function firstNonEmptyLine(text: string): string | undefined {
+export function firstNonEmptyLine(text: string | undefined): string | undefined {
   return text
-    .split(/\r?\n/u)
+    ?.split(/\r?\n/u)
     .map(line => line.trim())
     .find(line => line.length > 0);
 }

@@ -16,6 +16,8 @@ export const agentReportOptionFields = {
   }))),
   /** The question card's small text (--headline, --subhead), checked when the report is made. */
   compact: boundary.optional(boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) })),
+  /** The tab the person must act in (--act-in): its panel id, and its title when the report was made. */
+  actIn: boundary.optional(boundary.object({ panel: boundary.nonEmptyString, label: boundary.nonEmptyString })),
 };
 /** A `runpane report` as the journal and overviews carry it. */
 export const agentReportFields = {

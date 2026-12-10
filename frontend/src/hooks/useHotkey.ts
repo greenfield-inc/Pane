@@ -39,6 +39,6 @@ export function useHotkey(def: HotkeyDefinition): void {
       disabledReason: def.disabledReason ? () => disabledReasonRef.current?.() ?? null : undefined,
     });
     return () => unregister(def.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- def is a new object every render; its fields are listed and its callbacks are read through refs
   }, [def.id, def.keys, def.category, def.label, def.devOnly, register, unregister]);
 }

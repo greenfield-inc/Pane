@@ -157,7 +157,7 @@ function moveError(error: Error | string): MoveFailure {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout.trim();
 }
 
@@ -167,7 +167,7 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
 
 /** Git's output as it printed it (NUL-separated lists keep a name's leading spaces). */
 async function gitRaw(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout;
 }
 

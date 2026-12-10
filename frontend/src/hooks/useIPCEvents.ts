@@ -16,7 +16,8 @@ import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/
 import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
 import { claimCreatedPane, markAppReady } from '../utils/journeyTimings';
-import type { Session, SessionOutput, GitStatus } from '../types/session';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
 import { noteWindowHostReset } from '../stores/windowLink';
 
@@ -107,13 +108,24 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     }));
     loadSessions(sessionsWithJsonMessages);
 
-    // The list leaves out repository Panes, so keep the open repository view's own Pane.
-    const { activeSessionId, activeMainRepoSession } = useSessionStore.getState();
-    if (activeSessionId && activeSessionId !== activeMainRepoSession?.id
-      && !sessionsWithJsonMessages.some((session: Session) => session.id === activeSessionId)) {
-      await useSessionStore.getState().setActiveSession(null);
+    // The list leaves out repository Panes, so the open repository view's Pane is read on its own:
+    // what it showed before the resync may be out of date, or the Pane gone.
+    const { activeSessionId } = useSessionStore.getState();
+    let activeIsGone = Boolean(activeSessionId) && !sessionsWithJsonMessages.some((session: Session) => session.id === activeSessionId);
+    if (activeSessionId && useSessionStore.getState().getActiveSession()?.isMainRepo) {
+      const response = await API.sessions.get(activeSessionId);
       if (!ownsRuntime()) return;
-      usePanelStore.getState().setPanels(activeSessionId, []);
+      activeIsGone = !response.success || !response.data || response.data.archived === true;
+      if (!activeIsGone && response.data) useSessionStore.getState().updateSession(response.data);
+    }
+    if (activeSessionId && activeIsGone) {
+      const wasStillOpen = useSessionStore.getState().activeSessionId === activeSessionId;
+      if (wasStillOpen) await useSessionStore.getState().setActiveSession(null);
+      if (!ownsRuntime()) return;
+      // The new list kept the open repository Pane; one the host no longer has must leave it too,
+      // or the sidebar keeps showing it and selecting it again never asks the host.
+      useSessionStore.getState().deleteSession({ id: activeSessionId });
+      if (wasStillOpen) usePanelStore.getState().setPanels(activeSessionId, []);
     }
   }
 

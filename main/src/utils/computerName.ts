@@ -4,13 +4,18 @@ import os from 'os';
 /** The LocalHostName read for a host name, so it is read once per host name and a failed read is tried again. */
 let cached: { host: string; name: string } | null = null;
 
+/** This computer's host name without `.local`: the name other hosts show as the source of a secret or key. */
+export function localHostLabel(): string {
+  return os.hostname().replace(/\.local$/iu, '');
+}
+
 /**
  * This computer's name as people and Tailscale know it: the host name without `.local`. A Mac that
  * took a network-assigned host name (`Mac.localdomain`, `localhost`) is named by its LocalHostName
  * instead, the name Sharing settings show and Tailscale uses.
  */
 export function computerName(): string {
-  const host = os.hostname().replace(/\.local$/iu, '');
+  const host = localHostLabel();
   if (process.platform !== 'darwin' || (!host.includes('.') && host !== 'localhost')) return host;
   if (cached?.host === host) return cached.name;
   try {

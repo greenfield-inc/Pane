@@ -11,7 +11,7 @@ import {
 } from './utils/sessionValidation';
 import type { GitCommit } from './services/gitDiffManager';
 import type { Project } from './database/models';
-import type { GitStatus } from './types/session';
+import type { GitStatus } from '../../shared/types/session';
 import type { PaneEventArgument } from './core/eventSink';
 import type { AgentState } from '../../shared/types/agentStatus';
 import type { SessionActivity } from '../../shared/types/orchestrationSession';

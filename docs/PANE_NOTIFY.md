@@ -96,7 +96,28 @@ on why it matters (up to 240 characters), 2 to 4 choices each with what it does
 PRs and other approvals. Its links are what the person reviews (PRs, HTML
 pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
 status JSON, logs, handoff notes, review findings) unless the decision needs
-one. Every way of asking goes through one check
+one.
+
+A link can also be a Pane tab the person must act in, such as a browser tab
+stopped on a sign-in page or a terminal waiting at a prompt:
+`{"label":"Sign-in tab","panel":"<panel-id>"}`, with `pane` only for a tab that
+is not on this computer. Opening it in Approvals shows that tab itself, live,
+beside the card; "Open in Pane" goes to it in its own Pane. On a card from
+another machine it offers "View it live on <machine>", which opens that
+machine's Pane on that tab the way View live does. On the phone it picks the
+tab beside the approval, or opens its Pane. A worker names the tab with
+`runpane report --state blocked --act-in <panel-id>` (a tab of its own Pane):
+the card then shows "Open <tab title>" as its main action under the title, and
+keeps it when the orchestrator relays the card or updates its links. In a
+status file's `needs_you.files`, a tab is written as the link
+`runpane links create --pane <id> --panel <id>` prints
+(`pane://open?pane=…&panel=…`). A `url` that is a pane:// link is refused,
+naming the `panel` form. Pane stores a tab link with that pane:// address too
+(`shared/types/notify.ts`, `tabLink`), so a Pane or phone app from before tab
+links reads it as a page link it will not load, and the rest of the machine's
+cards still arrive.
+
+Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
 characters or with a line break, and two recommended options in one question,
 and returns a warning for each softer miss (among them no Summary page and no
@@ -520,7 +541,12 @@ yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
 the PTY host), or the tab closed, the answer is never typed: the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. The orchestrator passes on one Pane couldn't see to type; one
-whose tab closed has no one left to tell. An
+whose tab closed has no one left to tell. `runpane inbox ack` says so too: for
+each item it clears whose answer Pane could not type into the worker's tab, it prints
+the answer, why, and the `runpane panels submit` command that passes it on
+(`undelivered` in `--json`). An answer still queued for the tab is not
+listed: Pane types it at the tab's next prompt, and passing it on too would
+deliver it twice. An
 asker that posts the same question again from the same tab (same Q-n or title)
 joins the waiting card instead of adding one.
 

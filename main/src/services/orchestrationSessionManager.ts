@@ -5,7 +5,7 @@ import { findClaudeSessionTranscript } from './claudeSessionTranscript';
 import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } from './agents/agentIdentity';
 import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
-import { assertDirectOpenCodeLaunchCommand } from './agents/opencodeLaunch';
+import { assertDirectOpenCodeLaunchCommand, openCodeSessionLaunchError } from './agents/opencodeLaunch';
 import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
@@ -2796,14 +2796,6 @@ function isDirectOpenCodeCommand(command: string): boolean {
   } catch {
     return false;
   }
-}
-
-function openCodeSessionLaunchError(cause: unknown): PaneError {
-  return new PaneError(
-    'ERR_SESSION_OPENCODE_LAUNCH',
-    `OpenCode Session launch was refused: "${reasonOf(cause)}". No OpenCode terminal launch was started; saved conversation identity was kept.`,
-    'Set the Session launch command to `opencode --auto` and remove wrapped-launch/custom-resume settings, or choose the agent that matches the command.',
-  );
 }
 
 function validateCreateInput(input: OrchestrationSessionCreateInput): void {

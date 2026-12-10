@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GitStatus, Session, SessionOutput } from '../types/session';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { useSessionStore } from './sessionStore';
 import { groupSessionsByProject } from '../utils/sessionOrdering';
 
@@ -39,7 +40,6 @@ describe('session selection ordering', () => {
     useSessionStore.setState({
       sessions: [session({ id: 'a' }), session({ id: 'b' })],
       activeSessionId: null,
-      activeMainRepoSession: null,
     });
   });
 
@@ -47,12 +47,11 @@ describe('session selection ordering', () => {
 
   it('keeps main-repository updates when switching away and back', async () => {
     const main = session({ id: 'main', isMainRepo: true, name: 'Old name' });
-    useSessionStore.setState({ sessions: [main, session({ id: 'other' })], activeMainRepoSession: main, activeSessionId: 'main' });
+    useSessionStore.setState({ sessions: [main, session({ id: 'other' })], activeSessionId: 'main' });
     useSessionStore.getState().updateSession({ ...main, name: 'Updated name' });
     await useSessionStore.getState().setActiveSession('other');
     await useSessionStore.getState().setActiveSession('main');
-    expect(useSessionStore.getState().activeMainRepoSession?.name).toBe('Updated name');
-    expect(useSessionStore.getState().sessions.find(pane => pane.id === 'main')?.name).toBe('Updated name');
+    expect(useSessionStore.getState().getActiveSession()?.name).toBe('Updated name');
   });
 
   it('keeps the last selection when IPC replies arrive in reverse order', async () => {
@@ -89,7 +88,6 @@ describe('session selection ordering', () => {
     reply.resolve({ success: true, data: session({ id: 'missing', isMainRepo: true }) });
     await selecting;
     expect(useSessionStore.getState().activeSessionId).toBe(next);
-    expect(useSessionStore.getState().activeMainRepoSession).toBeNull();
     expect(useSessionStore.getState().sessions.map(item => item.id)).toEqual(['a', 'b']);
     expect(markViewed).not.toHaveBeenCalledWith('missing');
   });
@@ -156,12 +154,13 @@ describe('session selection ordering', () => {
 
   it('leaves an open main-repo Pane as it is when it is selected again', async () => {
     const main = session({ id: 'main', isMainRepo: true });
-    useSessionStore.setState({ sessions: [main], activeSessionId: null, activeMainRepoSession: null });
+    useSessionStore.setState({ sessions: [main], activeSessionId: null });
     await useSessionStore.getState().setActiveSession('main');
-    const { selectionRevision, activeMainRepoSession } = useSessionStore.getState();
+    const { selectionRevision } = useSessionStore.getState();
+    const opened = useSessionStore.getState().getActiveSession();
     await useSessionStore.getState().setActiveSession('main');
     expect(useSessionStore.getState().selectionRevision).toBe(selectionRevision);
-    expect(useSessionStore.getState().activeMainRepoSession).toBe(activeMainRepoSession);
+    expect(useSessionStore.getState().getActiveSession()).toBe(opened);
   });
 
   it('retries the open Pane when it is selected again after its fetch failed', async () => {
@@ -188,7 +187,7 @@ describe('session selection ordering', () => {
       await useSessionStore.getState().setActiveSession('missing');
       expect(useSessionStore.getState().activeSessionId).toBe('missing');
       expect(useSessionStore.getState().selectionError).toBeTruthy();
-      expect(useSessionStore.getState().activeMainRepoSession).toBeNull();
+      expect(useSessionStore.getState().getActiveSession()).toBeUndefined();
       expect(markViewed).not.toHaveBeenCalled();
     } finally {
       error.mockRestore();
@@ -202,7 +201,6 @@ describe('sessionStore', () => {
     useSessionStore.setState({
       sessions: [],
       activeSessionId: null,
-      activeMainRepoSession: null,
       isLoaded: false,
       terminalOutput: {},
       deletingSessionIds: new Set(),
@@ -252,7 +250,7 @@ describe('sessionStore', () => {
   it('retains the latest output and JSON messages independently in chronological order', () => {
     const target = session();
     const other = session({ id: 'other' });
-    useSessionStore.setState({ sessions: [target, other], activeMainRepoSession: target });
+    useSessionStore.setState({ sessions: [target, other] });
     const outputs: SessionOutput[] = [];
     for (let i = 0; i < 1000; i++) {
       outputs.push({ sessionId: target.id, type: i % 2 ? 'stderr' : 'stdout', data: `line-${i}`, timestamp: '' });
@@ -267,15 +265,13 @@ describe('sessionStore', () => {
     expect(updated.output).toEqual(Array.from({ length: 300 }, (_, i) => `line-${i + 700}`));
     expect(updated.jsonMessages.map(message => message.text)).toEqual(Array.from({ length: 100 }, (_, i) => `message-${i + 900}`));
     expect(updated.jsonMessages[99].timestamp).toBe('2026-09-06T00:00:00.000Z');
-    expect(state.activeMainRepoSession?.output).toEqual(updated.output);
-    expect(state.activeMainRepoSession?.jsonMessages).toEqual(updated.jsonMessages);
     expect(state.sessions[1]).toBe(other);
     expect(target.output).toEqual([]);
     expect(outputs).toEqual(original);
   });
 
   it('keeps sparse message categories even when the other category fills first', () => {
-    useSessionStore.setState({ activeMainRepoSession: session() });
+    useSessionStore.setState({ sessions: [session()] });
     const outputs: SessionOutput[] = [{
       sessionId: 'session-new', type: 'json', data: { type: 'user', text: 'initial prompt', timestamp: '' }, timestamp: '',
     }];
@@ -285,12 +281,12 @@ describe('sessionStore', () => {
 
     useSessionStore.getState().setSessionOutputs('session-new', outputs);
 
-    const updated = useSessionStore.getState().activeMainRepoSession;
+    const updated = useSessionStore.getState().sessions[0];
     expect(updated?.output).toEqual(Array.from({ length: 300 }, (_, i) => `line-${i + 700}`));
     expect(updated?.jsonMessages.map(message => message.text)).toEqual(['initial prompt']);
     useSessionStore.getState().setSessionOutputs('session-new', []);
-    expect(useSessionStore.getState().activeMainRepoSession?.output).toEqual([]);
-    expect(useSessionStore.getState().activeMainRepoSession?.jsonMessages).toEqual([]);
+    expect(useSessionStore.getState().sessions[0].output).toEqual([]);
+    expect(useSessionStore.getState().sessions[0].jsonMessages).toEqual([]);
   });
 
   it('ignores history that arrives after its session has been deleted', () => {
@@ -346,6 +342,94 @@ describe('sessionStore', () => {
     expect(flushedState.pendingGitStatusLoading).not.toBe(queuedSnapshot);
     expect(flushedState.pendingGitStatusLoading.size).toBe(0);
     expect(flushedState.gitStatusLoading.has('session-loading')).toBe(true);
+  });
+});
+
+describe('the open repository Pane across a new Pane list', () => {
+  // The host's list (sessions:get-all, sessions-loaded) leaves out repository Panes.
+  const main = session({ id: 'main', isMainRepo: true, name: 'Repository', output: ['kept line'] });
+  const listed = [session({ id: 'a' }), session({ id: 'b' })];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useSessionStore.setState({ sessions: [main, session({ id: 'a' })], activeSessionId: 'main', gitStatusLoading: new Set(),
+      pendingGitStatusLoading: new Map(), pendingGitStatusUpdates: new Map(), gitStatusBatchTimer: null });
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it.each(['loadSessions', 'setSessions'] as const)('keeps showing live status, git status and output after %s', (replaceList) => {
+    useSessionStore.getState()[replaceList](listed);
+    expect(useSessionStore.getState().sessions.map(pane => pane.id)).toEqual(['a', 'b', 'main']);
+
+    const gitStatus: GitStatus = { state: 'modified', filesChanged: 3 };
+    useSessionStore.getState().updateSession({ ...main, status: 'running', name: 'Renamed', output: [] });
+    useSessionStore.getState().updateSessionGitStatus('main', gitStatus);
+    vi.advanceTimersByTime(50);
+    useSessionStore.getState().addSessionOutput({ sessionId: 'main', type: 'stdout', data: 'new line', timestamp: '2026-01-01T00:00:00.000Z' });
+
+    expect(useSessionStore.getState().getActiveSession()).toMatchObject({
+      id: 'main', status: 'running', name: 'Renamed', gitStatus, output: ['kept line', 'new line'],
+    });
+  });
+
+  it.each(['loadSessions', 'setSessions'] as const)('takes the host\'s copy when %s lists the Pane', (replaceList) => {
+    useSessionStore.getState()[replaceList]([...listed, { ...main, name: 'From the host' }]);
+    expect(useSessionStore.getState().sessions.map(pane => pane.id)).toEqual(['a', 'b', 'main']);
+    expect(useSessionStore.getState().getActiveSession()?.name).toBe('From the host');
+  });
+
+  it('drops a repository Pane that is not open, and one deleted or archived while open', () => {
+    useSessionStore.setState({ activeSessionId: 'a' });
+    useSessionStore.getState().loadSessions(listed);
+    expect(useSessionStore.getState().sessions.map(pane => pane.id)).toEqual(['a', 'b']);
+
+    useSessionStore.setState({ sessions: [main, ...listed], activeSessionId: 'main' });
+    // An archive reaches the renderer as session:deleted.
+    useSessionStore.getState().deleteSession({ id: 'main' });
+    useSessionStore.getState().loadSessions(listed);
+    expect(useSessionStore.getState().activeSessionId).toBeNull();
+    expect(useSessionStore.getState().getActiveSession()).toBeUndefined();
+    expect(useSessionStore.getState().sessions.map(pane => pane.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('a kept repository Pane the host no longer has', () => {
+  const getSession = vi.fn();
+
+  beforeEach(() => {
+    getSession.mockReset();
+    vi.stubGlobal('window', {
+      dispatchEvent: vi.fn(),
+      electronAPI: { invoke: vi.fn().mockResolvedValue({ success: true }), sessions: { get: getSession, markViewed: vi.fn().mockResolvedValue({ success: true }) } },
+    });
+    useSessionStore.setState({
+      sessions: [session({ id: 'main', isMainRepo: true, projectId: 1 }), session({ id: 'a', projectId: 1 })],
+      activeSessionId: 'main', selectionError: null,
+    });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('leaves the list when the resync removes it, and selecting it again asks the host', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      // A resync: the new list keeps the open repository Pane, then the host says it is gone.
+      useSessionStore.getState().loadSessions([session({ id: 'a', projectId: 1 })]);
+      expect(groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(pane => pane.id)).toContain('main');
+      useSessionStore.getState().deleteSession({ id: 'main' });
+
+      expect(useSessionStore.getState().activeSessionId).toBeNull();
+      expect(groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(pane => pane.id)).toEqual(['a']);
+
+      getSession.mockResolvedValueOnce({ success: false, error: 'Session not found' });
+      await useSessionStore.getState().setActiveSession('main');
+      expect(getSession).toHaveBeenCalledExactlyOnceWith('main');
+      expect(useSessionStore.getState().selectionError).toBe('Session not found');
+      expect(useSessionStore.getState().getActiveSession()).toBeUndefined();
+    } finally {
+      error.mockRestore();
+    }
   });
 });
 

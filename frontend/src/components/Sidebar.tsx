@@ -6,9 +6,9 @@ import { onOpenNewDialogRequest } from '../utils/openNewDialog';
 import { onOpenNewPaneRequest, onOpenNewSessionRequest } from '../utils/openNewSession';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ProjectSessionList, ArchivedSessions } from './ProjectSessionList';
+import { ProjectSessionList } from './ProjectSessionList';
 import { confirmPaneArchive } from './archiveConfirm';
-import { ArchiveProgress } from './ArchiveProgress';
+import { ArchiveButton } from './ArchiveButton';
 import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
@@ -48,7 +48,7 @@ import { usePaneSort } from '../hooks/usePaneSort';
 import { isAllMachinesOn, startAllMachinesFeed, useAllMachinesStore } from '../stores/allMachinesStore';
 import { isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { usePanelStore } from '../stores/panelStore';
-import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../utils/agentStatus';
+import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
 import { DiscordIcon } from './DiscordIcon';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
@@ -152,7 +152,7 @@ interface SidebarProps {
 
 const REMOTE_DESKTOP_URL = 'https://remotedesktop.google.com/access';
 const REMOTE_DESKTOP_TOOLTIP = 'Use Remote Desktop to access the host device for Electron apps, native windows, and UI running on the remote machine.';
-type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived';
+type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions';
 const COMPACT_RAIL_BUTTON = 'relative flex h-9 min-h-9 w-9 min-w-9 shrink-0 items-center justify-center rounded transition-colors focus:outline-none focus:ring-2 focus:ring-interactive';
 const COMPACT_RAIL_IDLE = 'text-text-tertiary hover:bg-surface-hover hover:text-text-primary';
 const COMPACT_RAIL_ACTIVE = 'bg-surface-selected text-text-primary';
@@ -165,7 +165,9 @@ const HelpCircleIcon = ({ className }: { className?: string }) => (
 );
 
 export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRemoteSettingsClick, onMachinePasswordRequest, width, onResize, collapsed, onToggleCollapse, titleBarControlsSlot, onHelpClick, onShortcutsClick, onDocsClick, onFeedbackClick, onDiscordClick, onUpdateAvailableClick }: SidebarProps) {
-  const useCompactFooterActions = width < 260;
+  // Five icons and Home share the bottom row; below 240 px they shrink so Home keeps its icon.
+  const footerIconSize = width < 240 ? 'h-7 w-7' : 'h-8 w-8';
+  const footerIconClassName = `pane-press inline-flex ${footerIconSize} flex-shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle`;
   // Maximize spreads the sidebar over the main area; minimize collapses it to its rail (P4).
   const shellRef = useRef<HTMLDivElement>(null);
   const setMaximizedRegion = useNavigationStore((s) => s.setMaximizedRegion);
@@ -173,7 +175,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     toggleMaximize: () => setMaximizedRegion(maximized ? null : 'sidebar'),
     minimize: () => { if (!collapsed) onToggleCollapse?.(); },
   });
-  const showFooterHomeLabel = width >= 230;
+  const showFooterHomeLabel = width >= 260;
   const hotkeys = useHotkeyStore((s) => s.hotkeys);
   const hotkeyDisplay = useCallback((id: string) => {
     const keys = hotkeys.get(id)?.keys;
@@ -187,7 +189,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     repositories: true,
     sshHosts: true,
     sessions: true,
-    archived: false,
   });
   const { connectionState: remoteConnectionState, hostState: remoteHostState } = useRemoteRuntimeState();
   const { presence: remotePresence } = useConnectionPresence(remoteConnectionState);
@@ -211,7 +212,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             repositories: result.data.repositoriesSectionExpanded ?? true,
             sshHosts: result.data.sshHostsSectionExpanded ?? true,
             sessions: result.data.sessionsSectionExpanded ?? true,
-            archived: result.data.archivedSectionExpanded ?? false,
           });
         }
       } catch (error) {
@@ -254,9 +254,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     handleSidebarSectionExpandedChange('sessions', expanded);
   }, [handleSidebarSectionExpandedChange]);
 
-  const handleArchivedSectionExpandedChange = useCallback((expanded: boolean) => {
-    handleSidebarSectionExpandedChange('archived', expanded);
-  }, [handleSidebarSectionExpandedChange]);
 
 
 
@@ -266,7 +263,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const restartLabel = restartPillLabel(restartState);
   const restartDescription = restartPillDescription(restartState) ?? '';
   const openRestartToUpdate = restartState?.readyVersion ? toggleRestartToast : onUpdateAvailableClick;
-  const activeSessionId = useSessionStore((state) => state.activeSessionId);
+  const activeSessionId = useSessionStore((state) => (collapsed ? state.activeSessionId : null));
   const setActiveSession = useSessionStore((state) => state.setActiveSession);
   const remoteFooterStatus = useMemo(
     () => getRemoteFooterStatus(remoteConnectionState, remoteHostState, remotePresence),
@@ -1013,7 +1010,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           </div>
         </div>
 
-        {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+        {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
 
         <CompactSessionMenu
           menu={compactSessionMenu}
@@ -1101,11 +1098,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           />}
         </div>
 
-        {/* Archived sessions - pinned above bottom */}
-        <div className="flex-shrink-0">
-          <ArchivedSessions expanded={sidebarSectionExpansion.archived} onExpandedChange={handleArchivedSectionExpandedChange} />
-        </div>
-
         {restartLabel && (
           <div className="flex flex-shrink-0 px-2 pt-1">
             <button
@@ -1126,7 +1118,8 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             </button>
           </div>
         )}
-        <div className="flex h-12 flex-shrink-0 items-center gap-1 px-2">
+        {/* One icon row: Home, then archive, Discord, Feedback, Settings and More, each with a tooltip. */}
+        <div data-testid="sidebar-footer" className="flex h-12 flex-shrink-0 items-center gap-0.5 px-2">
           <button
             type="button"
             onClick={goHome}
@@ -1137,54 +1130,37 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             <Home className="h-3.5 w-3.5 shrink-0" />
             {showFooterHomeLabel && <span className="min-w-0 truncate">Home</span>}
           </button>
-          <button
-            type="button"
-            onClick={onFeedbackClick}
-            aria-label="Feedback"
-            className="flex h-8 flex-shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            {!useCompactFooterActions && <span>Feedback</span>}
-          </button>
-          <button
-            type="button"
-            onClick={onDiscordClick}
-            aria-label="Discord"
-            className="flex h-8 flex-shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
-          >
-            <DiscordIcon className="h-3.5 w-3.5" />
-            {!useCompactFooterActions && <span>Discord</span>}
-          </button>
-          <IconButton
-            aria-label="Settings"
-            onClick={onSettingsClick}
-            size="sm"
-            variant="ghost"
-            icon={<SettingsIcon className="h-4 w-4" />}
-          />
+          <ArchiveButton className={footerIconSize} />
+          <Tooltip content="Discord" side="top">
+            <button type="button" onClick={onDiscordClick} aria-label="Discord" className={footerIconClassName}>
+              <DiscordIcon className="h-4 w-4" />
+            </button>
+          </Tooltip>
+          <Tooltip content="Feedback" side="top">
+            <button type="button" onClick={onFeedbackClick} aria-label="Feedback" className={footerIconClassName}>
+              <MessageSquare className="h-4 w-4" />
+            </button>
+          </Tooltip>
+          <Tooltip content="Settings" side="top">
+            <button type="button" onClick={onSettingsClick} aria-label="Settings" className={footerIconClassName}>
+              <SettingsIcon className="h-4 w-4" />
+            </button>
+          </Tooltip>
           <Dropdown
             trigger={
-              <IconButton
-                aria-label="More"
-                size="sm"
-                variant="ghost"
-                icon={<MoreHorizontal className="h-4 w-4" />}
-              />
+              <Tooltip content="More" side="top">
+                <button type="button" aria-label="More" className={cn(footerIconClassName, 'aria-expanded:bg-surface-hover')}>
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </Tooltip>
             }
             items={moreMenuItems}
             position="top-right"
             width="sm"
           />
         </div>
-
-        {/* Bottom section - always visible */}
-        <div className="flex-shrink-0">
-          {/* Archive progress indicator above version */}
-          <ArchiveProgress />
-
-        </div>
     </div>
-    {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+    {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
     </>
   );
 }

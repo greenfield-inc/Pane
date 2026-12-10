@@ -1,7 +1,8 @@
 import { HOME_GIT_SCAN_WARNING, isHomeDirectory } from '../utils/gitScanSafety';
 import { EventEmitter } from 'events';
 import type { Logger } from '../utils/logger';
-import type { GitStatus, Session } from '../types/session';
+import type { Session } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import type { SessionManager } from './sessionManager';
 import type { WorktreeManager } from './worktreeManager';
 import type { GitDiffManager } from './gitDiffManager';

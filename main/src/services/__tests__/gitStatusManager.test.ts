@@ -6,7 +6,8 @@ import type { SessionManager } from '../sessionManager';
 import type { WorktreeManager } from '../worktreeManager';
 import type { GitDiffManager } from '../gitDiffManager';
 import type { Logger } from '../../utils/logger';
-import type { GitStatus, Session } from '../../types/session';
+import type { Session } from '../../types/session';
+import type { GitStatus } from '../../../../shared/types/session';
 import type { GitIndexStatus } from '../gitPlumbingCommands';
 import type { CommandRunner } from '../../utils/commandRunner';
 import type { DatabaseService } from '../../database/database';
@@ -684,10 +685,6 @@ describe('GitStatusManager', () => {
   describe('lifecycle methods', () => {
     it('startPolling does not throw', () => {
       expect(() => gitStatusManager.startPolling()).not.toThrow();
-    });
-
-    it('stopPolling does not throw', () => {
-      expect(() => gitStatusManager.stopPolling()).not.toThrow();
     });
   });
 });

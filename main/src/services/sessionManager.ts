@@ -16,7 +16,7 @@ import { TerminalSessionManager } from './terminalSessionManager';
 import { parseSessionTimestampMs } from './paneInactivity';
 import { pausedMarkSchema } from '../../../shared/types/autoPause';
 import { pausedMarkOf, type TerminalPausedMark, type TerminalPanelState, type ToolPanelState, type ResumableSession } from '../../../shared/types/panels';
-import { formatForDisplay } from '../utils/timestampUtils';
+import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdentity';
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
@@ -363,7 +363,7 @@ export class SessionManager extends EventEmitter {
       name: dbSession.name,
       worktreePath: dbSession.worktree_path,
       prompt: dbSession.initial_prompt,
-      status: this.mapDbStatusToSessionStatus(dbSession.status),
+      status: this.mapDbStatusToSessionStatus(dbSession.status, Boolean(dbSession.archived)),
       statusMessage: dbSession.worktree_ownership === 'external' && !existsSync(dbSession.worktree_path)
         ? 'External worktree directory is missing'
         : dbSession.status_message,
@@ -373,7 +373,6 @@ export class SessionManager extends EventEmitter {
       output: [], // Will be loaded separately by frontend when needed
       jsonMessages: [], // Will be loaded separately by frontend when needed
       error: dbSession.exit_code && dbSession.exit_code !== 0 ? `Exit code: ${dbSession.exit_code}` : undefined,
-      isRunning: false,
       lastViewedAt: dbSession.last_viewed_at,
       permissionMode: dbSession.permission_mode,
       runStartedAt: dbSession.run_started_at,
@@ -395,10 +394,11 @@ export class SessionManager extends EventEmitter {
     };
   }
 
-  private mapDbStatusToSessionStatus(dbStatus: string): Session['status'] {
+  /** Archiving stops a Pane's processes and leaves its row's status as it was, so an archived row never reads as live. */
+  private mapDbStatusToSessionStatus(dbStatus: string, archived: boolean): Session['status'] {
     switch (dbStatus) {
-      case 'pending': return 'initializing';
-      case 'running': return 'running';
+      case 'pending': return archived ? 'stopped' : 'initializing';
+      case 'running': return archived ? 'stopped' : 'running';
       case 'interrupted': return 'stopped'; // Map interrupted to stopped for frontend display (resume dialog handles these separately)
       case 'stopped':
       case 'completed': return 'stopped';

@@ -190,6 +190,20 @@ describe('port tunnel', () => {
     expect(await refuses(port)).toBe(true);
   });
 
+  it('opens one listener for a port two overlapping syncs both ask for', async () => {
+    const host = await startEchoHost();
+    const port = await freePort();
+    const tunnel = track(createPortTunnel(host.openStream));
+
+    const [first, second] = await Promise.all([tunnel.sync([port]), tunnel.sync([port])]);
+    expect(first).toEqual(new Map([[port, port]]));
+    expect(second).toEqual(new Map([[port, port]]));
+    // A second listener would have moved to the next port, and outlived the host's list.
+    await tunnel.sync([]);
+    expect(await refuses(port)).toBe(true);
+    expect(await refuses(port + 1)).toBe(true);
+  });
+
   it('closes every listener on close', async () => {
     const host = await startEchoHost();
     const port = await freePort();

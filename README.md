@@ -477,8 +477,8 @@ Pane even if the creation dialog has already closed.
 
 New native archive requests save cleanup intent alongside the archived state. Cleanup
 resumes after a restart, keeps Git branches, and never imports historical
-archives as deletion requests. The Archive Tasks area retains failure reasons
-and offers **Retry cleanup**. Restore waits until cleanup finishes so it cannot
+archives as deletion requests. The archive icon at the bottom of the sidebar turns
+red when a cleanup fails; open it to see the reason and **Retry cleanup**. Restore waits until cleanup finishes so it cannot
 reuse a path that is still being deleted. An interrupted archive script is not
 replayed; its retry button explicitly skips that script. Native worktrees are
 moved to a private quarantine before files are removed in small batches. Busy

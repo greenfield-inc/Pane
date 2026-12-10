@@ -8,7 +8,7 @@ import { useAllMachinesStore } from '../../frontend/src/stores/allMachinesStore'
 import { useOrchestrationSessionStore } from '../../frontend/src/stores/orchestrationSessionStore';
 import { MachineHealthSettings } from '../../frontend/src/components/settings/categories/MachineHealthSettings';
 import { useSettingsPersistence } from '../../frontend/src/components/settings/useSettingsPersistence';
-import type { AppConfig, UpdateConfigRequest } from '../../frontend/src/types/config';
+import type { AppConfig, UpdateConfigRequest } from '../../shared/types/config';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../../shared/types/machineConnections';
 import type { ToolPanel } from '../../shared/types/panels';
 import type { CleanupRun, MachineHealthSnapshot, OtherApp, StorageInventory } from '../../shared/types/machineHealth';

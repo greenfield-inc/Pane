@@ -1,7 +1,6 @@
 packages:
   - 'frontend'
   - 'main'
-  - 'mobile'
   - 'native'
   - 'glasses'
   - 'packages/runpane'
@@ -62,15 +61,6 @@ minimumReleaseAgeExclude:
   - 'assistant-stream@0.3.54'
   - 'safe-content-frame@0.0.34'
   - electron
-  # Capacitor's core/platform packages must stay in one tested release family.
-  - '@capacitor/android'
-  - '@capacitor/app'
-  - '@capacitor/browser'
-  - '@capacitor/cli'
-  - '@capacitor/core'
-  - '@capacitor/ios'
-  - '@capacitor/keyboard'
-  - '@capacitor/push-notifications'
 # The chat adapters run the person's installed claude and codex
 # (CLAUDE_CODE_EXECUTABLE, CODEX_PATH), never these bundled native binaries.
 ignoredOptionalDependencies:

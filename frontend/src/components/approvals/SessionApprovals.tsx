@@ -90,12 +90,12 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
       inChat={inChat}
       focused={focused}
       renderOrigin={(item) => <ApprovalOrigin item={item} />}
-      // Send moves on to the Session's next approval (T-88); after the last one the column goes,
-      // back to its "Back to …" place, and a toast says what was sent (T-156). The chat's status
-      // line still names who reads the reply (P7).
-      onSent={() => {
+      // Send or Close moves on to the Session's next approval (T-88, D-121); after the last one the
+      // column goes, back to its "Back to …" place, and after a Send a toast says what was sent
+      // (T-156). The chat's status line still names who reads the reply (P7).
+      onDone={(done) => {
         const fromId = open.itemId;
-        // The person opened another card while it was sending: leave their pick alone.
+        // The person opened another card while it was sending or closing: leave their pick alone.
         if (useApprovalColumnStore.getState().open[surface]?.itemId !== fromId) return;
         // The Session's list as it is now (review S-2), with this card's place from when it was sent.
         const items = selectNotifyItems(useNotifyStore.getState());
@@ -105,11 +105,11 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
           before: waiting.map((item) => item.id),
           fromId,
           items,
-          sent: true,
+          done,
           open: (id) => openSessionApproval(sessionId, id),
           nothingLeft: () => {
             onClose();
-            useApprovalSentToastStore.getState().show(fromId, () => openSessionApproval(sessionId, fromId));
+            if (done === 'sent') useApprovalSentToastStore.getState().show(fromId, () => openSessionApproval(sessionId, fromId));
           },
         });
       }}

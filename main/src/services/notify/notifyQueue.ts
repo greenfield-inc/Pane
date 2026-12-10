@@ -27,7 +27,7 @@ import type {
   NotifyStripView,
   NotifyVersion,
 } from '../../../../shared/types/notify';
-import { NOTIFY_CHANGED_CODE, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
+import { mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
@@ -93,6 +93,8 @@ type Timer = ReturnType<typeof setTimeout>;
 interface Waiter {
   resolve: (result: NotifyResult) => void;
   detach: () => void;
+  /** Its 15 minutes ended during an Undo hold: the held answer still reaches it, and an Undo ends it. */
+  pastCap?: boolean;
 }
 
 interface Entry {
@@ -837,6 +839,7 @@ export class NotifyQueue extends EventEmitter {
     if (!improved.asSent) delete entry.item.asSent;
     // A headline or subhead the relay gives replaces that part; the worker's other part stays.
     if (improved.compact) improved.compact = { ...entry.item.compact, ...improved.compact };
+    if (improved.links) improved.links = keepingMainTab(entry.item.links, improved.links);
     Object.assign(entry.item, improved, title.trim() ? { title } : {});
     // It reads a reply when the worker's tab can't (D-258).
     if (by?.panelId) entry.item.relayedBy = { panelId: by.panelId, name: by.session ? `the ${by.session.name} orchestrator` : by.name };
@@ -1191,7 +1194,7 @@ export class NotifyQueue extends EventEmitter {
       item.choices = update.choices;
       delete item.questions;
     }
-    if (update.links) item.links = update.links;
+    if (update.links) item.links = keepingMainTab(item.links, update.links);
     if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
@@ -2164,17 +2167,26 @@ export class NotifyQueue extends EventEmitter {
           const worker = entry.item.originKind === 'worker';
           if (remaining <= returnAfterMs && !uncapped) {
             // An answer in its Undo hold reaches this call when the hold ends.
-            if (entry.item.state === 'sent') return;
+            if (entry.item.state === 'sent') {
+              waiter.pastCap = true;
+              return;
+            }
             this.expire(entry.item.id, unavailable('Nobody answered within 15 minutes.'));
             return;
           }
           entry.resumeLoop = true;
           waiter.resolve(waitingResult(entry.item));
           // A relayed worker question keeps waiting for its worker even if the relay never resumes.
-          if (!worker) entry.graceTimer = setTimeout(() => this.callEnded(entry), NOTIFY_RESUME_GRACE_MS);
+          if (!worker) this.armGrace(entry);
         }, uncapped ? returnAfterMs : Math.min(returnAfterMs, Math.max(remaining, 0)));
       }
     });
+  }
+
+  /** A client on the resume loop has this long to call again before it counts as gone. */
+  private armGrace(entry: Entry): void {
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = setTimeout(() => this.callEnded(entry), NOTIFY_RESUME_GRACE_MS);
   }
 
   private answer(id: string, given: NotifyAnswer, device?: string): void | Promise<void> {
@@ -2212,6 +2224,9 @@ export class NotifyQueue extends EventEmitter {
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);
+    // The answer is kept for its asker's next resume, so the grace no longer ends the question.
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
     entry.holdTimer = setTimeout(() => this.deliver(entry, result), NOTIFY_UNDO_MS);
     this.setTransient({ kind: 'sent', itemId: id }, NOTIFY_UNDO_MS);
     this.changed();
@@ -2295,6 +2310,8 @@ export class NotifyQueue extends EventEmitter {
     entry.item.state = 'answered';
     entry.item.resolvedAt = Date.now();
     clearTimeout(entry.idleTimer);
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
     this.handOverAnswer(entry, result);
     this.trimHistory();
     this.changed();
@@ -2304,6 +2321,8 @@ export class NotifyQueue extends EventEmitter {
     const entry = this.entries.get(id);
     if (!entry || entry.item.state !== 'sent') return;
     this.reopen(entry);
+    // Its call already waited its 15 minutes: with the answer taken back, nobody answered in time.
+    if (entry.waiter?.pastCap) this.expire(id, unavailable('Nobody answered within 15 minutes.'));
     this.changed();
   }
 
@@ -2321,6 +2340,8 @@ export class NotifyQueue extends EventEmitter {
     this.queue = [id, ...this.queue];
     this.skipped.delete(id);
     if (this.transient?.view.itemId === id) this.clearTransient();
+    // Its asker is between resume calls: the grace the answer stopped starts over.
+    if (entry.resumeLoop && !entry.waiter && entry.item.originKind !== 'worker') this.armGrace(entry);
   }
 
   /**
@@ -2625,6 +2646,16 @@ function waitingResult(item: NotifyItem): NotifyResult {
     id: item.id,
     next: outlivesCall(item) ? `${resume}, or stop waiting: the card stays open, and its answer is typed into this tab as an answer: line.` : `${resume}.`,
   };
+}
+
+/**
+ * New links for a card that names the tab the person must act in (a worker's --act-in): that tab
+ * stays the card's main action unless the new links name one of their own.
+ */
+function keepingMainTab(stored: NotifyQuestion['links'], next: NonNullable<NotifyQuestion['links']>): NonNullable<NotifyQuestion['links']> {
+  const main = mainTabLink(stored);
+  if (!main || mainTabLink(next)) return next;
+  return [main, ...next.filter(link => !('panel' in link) || link.panel !== main.panel)].slice(0, NOTIFY_LINKS_MAX);
 }
 
 function isOpen(item: NotifyItem): boolean {

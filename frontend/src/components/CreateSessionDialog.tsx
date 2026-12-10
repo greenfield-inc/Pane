@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import { API } from '../utils/api';
-import type { CreateSessionRequest } from '../types/session';
+import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { Project } from '../types/project';
 import { useErrorStore } from '../stores/errorStore';
 import { GitBranch, ChevronRight, ChevronDown, X, Search, Check, GitFork, MessageSquare, Pin } from 'lucide-react';
@@ -14,7 +14,7 @@ import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
-import { generatePaneName, sanitizePaneName } from '../utils/paneName';
+import { generatePaneName, sanitizePaneName } from '../../../shared/utils/paneName';
 
 // Interface for branch information
 interface BranchInfo {

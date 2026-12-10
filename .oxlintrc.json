@@ -113,7 +113,6 @@
     "eslint/no-param-reassign": "off",
     "eslint/no-plusplus": "off",
     "eslint/no-promise-executor-return": "off",
-    "eslint/no-return-assign": "off",
     "eslint/no-script-url": "off",
     "eslint/no-shadow": "off",
     "eslint/no-template-curly-in-string": "off",
@@ -133,7 +132,6 @@
     "eslint/prefer-named-capture-group": "off",
     "eslint/prefer-object-has-own": "off",
     "eslint/prefer-promise-reject-errors": "off",
-    "eslint/prefer-regex-literals": "off",
     "eslint/prefer-template": "off",
     "eslint/preserve-caught-error": "off",
     "eslint/radix": "off",
@@ -366,6 +364,7 @@
     "anti-slop/no-unsafe-dictionary-type": "error",
     "anti-slop/no-widen-then-assert": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
+    "pane/lint-disable-hygiene": "error",
     "pane/no-bare-todo-number": "error"
   },
   "overrides": [
@@ -384,9 +383,7 @@
       "files": [
         "frontend/src/**/*.{ts,tsx}",
         "main/src/**/*.ts",
-        "packages/runpane/src/**/*.ts",
-        "mobile/src/**/*.ts",
-        "mobile/scripts/**/*.mjs"
+        "packages/runpane/src/**/*.ts"
       ],
       "rules": {
         "typescript/no-require-imports": "error"

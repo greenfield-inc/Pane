@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AnalyticsIdentity } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import {
   aliasInstallIdentity,
   aliasInstallIdentityDirect,

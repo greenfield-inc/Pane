@@ -11,7 +11,7 @@ const run = promisify(execFile);
 
 /** Where a moved Pane's ignored files wait in its repository until Restore here (`.git/pane-moved/<pane id>`). */
 async function keptFolder(worktreePath: string, paneId: string): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd: worktreePath, path: getShellPath() }), ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() } });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd: worktreePath, path: getShellPath() }), ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() }, windowsHide: true });
   return path.join(stdout.trim(), 'pane-moved', paneId);
 }
 

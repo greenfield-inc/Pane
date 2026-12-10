@@ -1,42 +1,83 @@
 name: Native iOS TestFlight
 
-# Builds the Expo app (native/) for iPhone on a GitHub-hosted Mac, signs it
-# with Xcode's automatic signing through an App Store Connect API key (held
-# in the ios-testflight environment, which only main may use), and uploads it
-# to TestFlight. Then the external-testers job hands the build to external
-# testers (D-38): once Apple has processed it, it sets What to Test to the
-# pull requests merged since the previous TestFlight build, adds it to every
-# external beta group (or those named in the TESTFLIGHT_EXTERNAL_GROUPS
-# repository variable) and submits it for Beta App Review
-# (scripts/ci-asc-testflight-external.mjs). Whatever Apple refuses there ends
-# as a warning naming what to do in App Store Connect, never a failed run. It
-# never submits for App Store review and never touches the App Store version.
-# See docs/NATIVE_MOBILE.md, "iOS releases".
+# Releases the Expo app (native/) for iPhone: builds it on a GitHub-hosted
+# Mac, signs it with Xcode's automatic signing through an App Store Connect
+# API key, uploads it to TestFlight and takes it to testers
+# (scripts/ci-asc-testflight.mjs) or to App Store review
+# (scripts/ci-asc-app-store.mjs). See docs/NATIVE_MOBILE.md, "iOS releases".
 #
-# - A push to main uploads a build when it changes what an installed app is
-#   built from: the Expo iOS fingerprint (native/fingerprint.config.js, the
-#   same one the Native Runtime PR check compares), runtimeVersion or the
-#   app's version in native/app.json. A JavaScript-only change ships over the
-#   air (native-updates.yml) and builds nothing here.
-# - A manual run on main uploads. A manual run with `upload` unchecked, on any
-#   branch, builds an unsigned archive and uploads nothing.
-# - A PR that changes this workflow or its build-number script runs the
-#   unsigned build, so the build is proven before it reaches main.
+# Lanes (the `lane` input of a manual run):
+# - build-only: an unsigned archive, on any branch, by anyone. No key.
+# - internal: upload, set What to Test, add the build to the internal beta
+#   groups that don't get every build by themselves.
+# - external: internal, then every external beta group (or those named in the
+#   TESTFLIGHT_EXTERNAL_GROUPS repository variable) and Beta App Review.
+# - app-store: upload, then the App Store version of the build: What's New,
+#   release as soon as Apple approves, the build attached, and submitted for
+#   App Review. It does not go through the tester groups. Unlike the
+#   TestFlight lanes, a refusal fails the run.
+# With `build` set, the lane takes that build, already in TestFlight, without
+# building. With `dry_run`, it reads from App Store Connect, says what it
+# would do and changes nothing.
+#
+# Who can ship: the key lives in the ios-testflight environment and, for the
+# app-store lane, in ios-app-store. Only main may use either, and each waits
+# for its required reviewer before a job can read a secret. Every job that
+# reads the key names one of them, and a run has one such job, so it asks
+# for approval once. The plan job refuses a
+# manual run of a shipping lane by anyone not in RELEASERS before anyone is
+# asked to approve it; that check is a courtesy, the environment is the lock.
+#
+# - A push to main runs the external lane when it changes what an installed
+#   app is built from: the Expo iOS fingerprint (native/fingerprint.config.js,
+#   the same one the Native Runtime PR check compares), runtimeVersion or the
+#   app's version in native/app.json. It waits for approval like any other
+#   run. A JavaScript-only change ships over the air (native-updates.yml) and
+#   builds nothing here.
+# - A PR that changes this workflow or its scripts runs the unsigned build,
+#   so the build is proven before it reaches main.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('iOS {0}{1} · {2} · started by {3}', inputs.lane, inputs.dry_run && ' (dry run)' || '',
+           inputs.build && format('build {0}', inputs.build) || (inputs.lane == 'build-only' && 'unsigned archive' || (inputs.dry_run && 'newest build' || 'new build from main')),
+           github.actor)
+      || (github.event_name == 'push' && format('iOS external · new build from main · pushed by {0}', github.actor)
+      || github.event.pull_request.title) }}
+
 on:
   push:
     branches: [ main ]
     paths: [ 'native/**', 'pnpm-lock.yaml', 'scripts/ci-native-fingerprint.sh' ]
   pull_request:
-    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs', 'scripts/ci-asc-testflight-external.mjs' ]
+    paths: [ '.github/workflows/native-testflight.yml', 'scripts/ci-asc-build-number.mjs', 'scripts/ci-asc-key-check.mjs', 'scripts/ci-asc-testflight.mjs', 'scripts/ci-asc-app-store.mjs', 'scripts/ci-ios-release-plan.mjs' ]
   workflow_dispatch:
     inputs:
-      upload:
-        description: 'Sign and upload to TestFlight (main only). Unchecked: build an unsigned archive only.'
+      lane:
+        description: 'How far the build goes. build-only: an unsigned archive, any branch. internal and external: TestFlight testers. app-store: App Store review, then released. All but build-only: main only.'
+        type: choice
+        options: [ build-only, internal, external, app-store ]
+        default: build-only
+      build:
+        description: 'A build number already in TestFlight, to send it on without building. Empty: build the tip of main.'
+        type: string
+        default: ''
+      notes:
+        description: 'What to Test, or on app-store the What''s New shown on the App Store. Empty: the pull requests merged since the previous TestFlight build; app-store keeps what the version says.'
+        type: string
+        default: ''
+      dry_run:
+        description: 'Read from App Store Connect and say what the lane would do. Builds and changes nothing.'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
+
+env:
+  # Who may start a lane that ships (comma-separated logins). A courtesy that
+  # stops a run before it asks for approval; the environment's required
+  # reviewer is what keeps the key.
+  RELEASERS: parsakhaz
 
 jobs:
   fingerprint:
@@ -99,39 +140,81 @@ jobs:
         echo "$reason" >> "$GITHUB_STEP_SUMMARY"
         echo "build=$build" >> "$GITHUB_OUTPUT"
 
+  # Decides the lane and refuses a run that may not ship, with no environment
+  # and so no key (scripts/ci-ios-release-plan.mjs). Its summary says what the
+  # approval is for.
+  plan:
+    name: Plan the run
+    needs: fingerprint
+    # Manual and PR runs skip the fingerprint job and always go on.
+    if: ${{ !cancelled() && (needs.fingerprint.result == 'skipped' || needs.fingerprint.outputs.build == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lane: ${{ steps.plan.outputs.lane }}
+      mode: ${{ steps.plan.outputs.mode }}
+      environment: ${{ steps.plan.outputs.environment }}
+      build: ${{ steps.plan.outputs.build }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          scripts/ci-ios-release-plan.mjs
+          native/app.json
+
+    - name: Decide the lane and check who started it
+      id: plan
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        SHA: ${{ github.sha }}
+        ACTOR: ${{ github.actor }}
+        TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        LANE: ${{ inputs.lane }}
+        BUILD: ${{ inputs.build }}
+        DRY_RUN: ${{ inputs.dry_run }}
+      run: node scripts/ci-ios-release-plan.mjs
+
+  # Builds, and for a lane that ships also signs, uploads and sends the build
+  # to testers or to App Store review, all in this one job: each job that names the environment asks
+  # for its own approval.
   build:
     # A fixed name: GitHub shows a skipped job's name unevaluated.
     name: Build for TestFlight
-    needs: fingerprint
-    # Manual and PR runs skip the fingerprint job and always build.
-    if: ${{ !cancelled() && (needs.fingerprint.result == 'skipped' || needs.fingerprint.outputs.build == 'true') }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'promote' }}
     runs-on: macos-26
-    timeout-minutes: 90
+    # The build takes about 20 minutes; waiting for Apple to process the
+    # upload can take 30 more.
+    timeout-minutes: 130
     outputs:
       uploaded: ${{ steps.upload.outputs.uploaded }}
       number: ${{ steps.build-number.outputs.number }}
       sha: ${{ steps.build-number.outputs.sha }}
-      bundle: ${{ steps.build-number.outputs.bundle }}
-    # An upload is requested by a push, or by a manual run with `upload`.
-    # Keep the four copies of that condition below in step: job-level
-    # `environment` and `concurrency` can't read `env`.
     env:
-      UPLOAD: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload) }}
+      UPLOAD: ${{ needs.plan.outputs.mode == 'upload' }}
+      LANE: ${{ needs.plan.outputs.lane }}
+      ENVIRONMENT: ${{ needs.plan.outputs.environment }}
       # The toolchain that compiles libpane_direct.a (native/modules/pane-direct).
       RUST_VERSION: '1.100.1'
-    # The App Store Connect key lives in the ios-testflight environment, which
-    # only main may use. An upload from main gets it; every other run gets no
-    # environment and so no key.
-    environment: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && 'ios-testflight' || '' }}
+    # The App Store Connect key lives in the ios-testflight and ios-app-store
+    # environments, which only main may use and which wait for their required
+    # reviewer. A lane that ships gets the key from its own once approved; every other run gets no environment and so
+    # no key.
+    environment: ${{ needs.plan.outputs.environment }}
     # One upload at a time, from main only. A newer push waits behind a running
     # upload instead of cancelling it (GitHub keeps only the newest waiting
     # run), and every upload builds the tip of main (see Checkout code), so the
-    # last one to run carries the newest code. Any other run, including a
-    # branch run that asks to upload and is then refused, gets its own group,
-    # where a newer run of the same branch replaces it.
+    # last one to run carries the newest code. An unsigned build gets its own
+    # group, where a newer run of the same branch replaces it.
     concurrency:
-      group: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload)) && 'native-testflight-upload' || format('native-testflight-{0}', github.ref) }}
-      cancel-in-progress: ${{ !(github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.upload))) }}
+      group: ${{ needs.plan.outputs.mode == 'upload' && 'native-testflight-upload' || format('native-testflight-{0}', github.ref) }}
+      cancel-in-progress: ${{ needs.plan.outputs.mode != 'upload' }}
 
     steps:
     # Fail before the long build, naming every problem at once.
@@ -145,13 +228,13 @@ jobs:
       run: |
         set -euo pipefail
         if [ "$GITHUB_REF" != refs/heads/main ]; then
-          echo "::error::TestFlight uploads run from main only. Run this workflow on main, or uncheck upload to build an unsigned archive."
+          echo "::error::TestFlight uploads run from main only. Run this workflow on main, or choose the build-only lane to build an unsigned archive."
           exit 1
         fi
         failed=false
         for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
           if [ -z "${!name}" ]; then
-            echo "::error::$name is not set in the ios-testflight environment (Settings › Environments › ios-testflight), so nothing can be signed or uploaded. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was uploaded."
+            echo "::error::$name is not set in the $ENVIRONMENT environment (Settings › Environments › $ENVIRONMENT), so nothing can be signed or uploaded. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was uploaded."
             failed=true
           fi
         done
@@ -160,17 +243,22 @@ jobs:
           failed=true
         fi
         if [ -n "$ASC_KEY_P8" ] && ! printf '%s' "$ASC_KEY_P8" | base64 --decode 2> /dev/null | grep -q 'BEGIN PRIVATE KEY'; then
-          echo "::error::ASC_KEY_P8 is not a base64-encoded App Store Connect .p8 key. Set it with: base64 -i AuthKey_<id>.p8 | gh secret set ASC_KEY_P8 --env ios-testflight. Nothing was uploaded."
+          echo "::error::ASC_KEY_P8 is not a base64-encoded App Store Connect .p8 key. Set it with: base64 -i AuthKey_<id>.p8 | gh secret set ASC_KEY_P8 --env $ENVIRONMENT. Nothing was uploaded."
           failed=true
         fi
         [ "$failed" = false ]
 
     # An upload builds the tip of main, not the commit that queued it, so a
-    # run that waited behind another can't upload older code last.
+    # run that waited behind another (or for approval) can't upload older code
+    # last. It takes main's full first-parent history and the testflight/<n>
+    # tags, to list the changes since the previous TestFlight build.
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ env.UPLOAD == 'true' && 'refs/heads/main' || '' }}
+        fetch-depth: ${{ env.UPLOAD == 'true' && '0' || '1' }}
+        fetch-tags: ${{ env.UPLOAD == 'true' }}
+        filter: ${{ env.UPLOAD == 'true' && 'blob:none' || '' }}
         persist-credentials: false
 
     - name: Setup Node.js and pnpm
@@ -190,29 +278,16 @@ jobs:
     - name: Install dependencies
       run: pnpm install --frozen-lockfile --ignore-scripts
 
-    # The key lives under the runner's temp folder, outside the checkout, and
-    # the last step deletes it.
-    - name: Write the App Store Connect key
-      if: env.UPLOAD == 'true'
-      env:
-        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      run: |
-        set -euo pipefail
-        umask 077
-        mkdir -p "$RUNNER_TEMP/asc"
-        key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
-        printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key"
-        echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
-
     # Asks App Store Connect for the highest build so far, so a build uploaded
     # by hand from Xcode still counts. The new number goes into app.json on
     # this runner only, so prebuild writes it into the app and its extensions.
+    # The script reads the key from its environment: no key file exists yet.
     - name: Choose the build number
       id: build-number
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       run: |
         set -euo pipefail
         bundle_id="$(jq -er .expo.ios.bundleIdentifier native/app.json)"
@@ -242,6 +317,25 @@ jobs:
         cd ios
         pod install
 
+    # xcodebuild takes the key only as a file. This step only writes it,
+    # under the runner's temp folder outside the checkout, so no step that
+    # runs xcodebuild has the key's text in its environment: xcodebuild turns
+    # its environment into build settings, which Run Script phases print.
+    # Cloud signing needs the file during the archive, so the archive's
+    # build-phase scripts run while it exists; expo prebuild and pod install
+    # ran before it did. `Remove the App Store Connect key` deletes it right
+    # after the upload. scripts/ci-asc-key-check.mjs holds these rules.
+    - name: Write the App Store Connect key
+      if: env.UPLOAD == 'true'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        mkdir -p "$RUNNER_TEMP/asc"
+        printf '%s' "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+
     - name: Archive
       working-directory: native/ios
       env:
@@ -256,20 +350,24 @@ jobs:
         args=(-workspace "$workspace" -scheme "$scheme" -configuration Release
           -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Pane.xcarchive")
         if [ "$UPLOAD" = true ]; then
-          args+=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH"
+          args+=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
             CODE_SIGN_STYLE=Automatic "DEVELOPMENT_TEAM=$APPLE_TEAM_ID")
         else
           args+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
         fi
-        # The full log runs to tens of thousands of lines; it is kept as an
-        # artifact when the build fails.
+        # The IDs are in the arguments now; build phases need neither.
+        unset ASC_KEY_ID ASC_ISSUER_ID
+        # The full log runs to tens of thousands of lines, so only its errors
+        # and its end are printed, here in the job log, where GitHub masks
+        # secrets. It is never uploaded as an artifact: artifacts are public
+        # in this repository and never masked.
         log="$RUNNER_TEMP/xcodebuild-archive.log"
         if ! xcodebuild archive "${args[@]}" > "$log" 2>&1; then
-          grep -E 'error:|\*\* ARCHIVE FAILED' "$log" | head -n 60 || true
-          echo '--- last 80 lines ---'
-          tail -n 80 "$log"
-          echo "::error::xcodebuild archive failed; the xcodebuild-log artifact has the full log."
+          grep -E 'error:|\*\* ARCHIVE FAILED' "$log" | head -n 100 || true
+          echo '--- last 200 lines ---'
+          tail -n 200 "$log"
+          echo "::error::xcodebuild archive failed; its errors and the end of its log are above."
           exit 1
         fi
         tail -n 5 "$log"
@@ -297,7 +395,7 @@ jobs:
 
     # xcodebuild uploads the export itself with the same key (destination
     # upload). Signing for distribution uses Apple's cloud-managed
-    # certificate. The external-testers job below takes it from there.
+    # certificate.
     - name: Sign and upload to TestFlight
       id: upload
       if: env.UPLOAD == 'true'
@@ -307,6 +405,10 @@ jobs:
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       run: |
         set -euo pipefail
+        key="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+        id="$ASC_KEY_ID"
+        issuer="$ASC_ISSUER_ID"
+        unset ASC_KEY_ID ASC_ISSUER_ID
         options="$RUNNER_TEMP/ExportOptions.plist"
         cat > "$options" <<EOF
         <?xml version="1.0" encoding="UTF-8"?>
@@ -324,22 +426,15 @@ jobs:
         EOF
         xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Pane.xcarchive" \
           -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export" \
-          -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
-          -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          -allowProvisioningUpdates -authenticationKeyPath "$key" \
+          -authenticationKeyID "$id" -authenticationKeyIssuerID "$issuer"
         echo "uploaded=true" >> "$GITHUB_OUTPUT"
 
+    # Right after the last step that needs the file, whatever happened; the
+    # steps after it read the key from their environment.
     - name: Remove the App Store Connect key
       if: always()
       run: rm -rf "$RUNNER_TEMP/asc"
-
-    - name: Keep the build log
-      if: failure()
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      with:
-        name: xcodebuild-log
-        path: ${{ runner.temp }}/xcodebuild-archive.log
-        if-no-files-found: ignore
-        retention-days: 14
 
     - name: Summarize
       env:
@@ -350,33 +445,111 @@ jobs:
       run: |
         if [ "$UPLOAD" = true ]; then
           echo "### Uploaded Pane $VERSION ($NUMBER), runtime $RUNTIME, built from $COMMIT, to TestFlight" >> "$GITHUB_STEP_SUMMARY"
-          echo 'App Store Connect processes it for a few minutes before TestFlight testers get it; the "Send to external testers" job sends it on to external testers.' >> "$GITHUB_STEP_SUMMARY"
+          echo "App Store Connect processes it for a few minutes; the next step waits for that and takes it on (lane: $LANE)." >> "$GITHUB_STEP_SUMMARY"
         else
           echo "### Built an unsigned archive of Pane $VERSION ($NUMBER), runtime $RUNTIME, from $COMMIT; nothing was uploaded" >> "$GITHUB_STEP_SUMMARY"
         fi
 
-  # Waiting for Apple to process the build takes up to half an hour, so it
-  # runs on Linux rather than holding the Mac. Every refusal ends green with a
-  # warning and a summary line (the upload already succeeded); a re-run of
-  # this job alone retries it.
-  external-testers:
-    name: Send to external testers
+    # Waits up to 30 minutes for Apple to process the build. Every refusal
+    # ends green with a warning and a summary line (the upload already
+    # succeeded); a run of the same lane with `build` set to this number
+    # retries it without building.
+    - name: Send the build to testers
+      if: steps.upload.outputs.uploaded == 'true' && env.LANE != 'app-store'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        NOTES: ${{ inputs.notes }}
+        TESTFLIGHT_INTERNAL_GROUPS: ${{ vars.TESTFLIGHT_INTERNAL_GROUPS }}
+        TESTFLIGHT_EXTERNAL_GROUPS: ${{ vars.TESTFLIGHT_EXTERNAL_GROUPS }}
+        BUNDLE_ID: ${{ steps.build-number.outputs.bundle }}
+        NUMBER: ${{ steps.build-number.outputs.number }}
+        SHA: ${{ steps.build-number.outputs.sha }}
+      run: node scripts/ci-asc-testflight.mjs "$BUNDLE_ID" "$NUMBER" "$SHA"
+
+    # Fails the run when App Store Connect refuses, naming the reason: a
+    # release that did not go to review must not end green. A run of the
+    # lane with `build` set to this number retries it without building.
+    - name: Submit the build for App Store review
+      if: steps.upload.outputs.uploaded == 'true' && env.LANE == 'app-store'
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        NOTES: ${{ inputs.notes }}
+        BUNDLE_ID: ${{ steps.build-number.outputs.bundle }}
+        NUMBER: ${{ steps.build-number.outputs.number }}
+      run: node scripts/ci-asc-app-store.mjs "$BUNDLE_ID" "$NUMBER" new
+
+  # Records which commit an uploaded build was made from, as the tag
+  # testflight/<build number>: the next build's What to Test lists the changes
+  # since it, and no commit hash has to sit in the notes testers read. Its own
+  # job, so only it may write to the repository, and it holds no key. A
+  # failure only warns: the build is uploaded.
+  tag:
+    name: Tag the build's commit
     needs: build
-    if: ${{ !cancelled() && needs.build.outputs.uploaded == 'true' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.build.outputs.uploaded == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+    - name: Create the tag
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NUMBER: ${{ needs.build.outputs.number }}
+        SHA: ${{ needs.build.outputs.sha }}
+      run: |
+        gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/testflight/$NUMBER" -f "sha=$SHA" --silent \
+          || echo "::warning::Could not create the tag testflight/$NUMBER on $SHA, so the next build's What to Test will list recent changes instead of the changes since this build. Create it by hand: git tag testflight/$NUMBER $SHA && git push origin testflight/$NUMBER"
+
+  # Takes a build that is already in TestFlight through the lane without
+  # building (`build` set), or shows what a lane would do (`dry_run`). On
+  # Linux: nothing here needs a Mac. On the TestFlight lanes every refusal
+  # ends green with a warning and a summary line; on app-store it fails the run.
+  promote:
+    name: Send an uploaded build on
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'promote' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: ios-testflight
+    environment: ${{ needs.plan.outputs.environment }}
+    concurrency:
+      group: native-testflight-promote
+      cancel-in-progress: false
     env:
-      NUMBER: ${{ needs.build.outputs.number }}
+      LANE: ${{ needs.plan.outputs.lane }}
+      BUILD: ${{ needs.plan.outputs.build }}
+      DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+      ENVIRONMENT: ${{ needs.plan.outputs.environment }}
 
     steps:
-    # The full first-parent history of main, to list the pull requests merged
-    # since the previous TestFlight build.
+    - name: Check the secrets
+      env:
+        ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      run: |
+        set -euo pipefail
+        failed=false
+        for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+          if [ -z "${!name}" ]; then
+            echo "::error::$name is not set in the $ENVIRONMENT environment (Settings › Environments › $ENVIRONMENT), so App Store Connect can't be reached. See docs/NATIVE_MOBILE.md, \"iOS releases\". Nothing was changed."
+            failed=true
+          fi
+        done
+        [ "$failed" = false ]
+
+    # The full first-parent history of main and the testflight/<n> tags, to
+    # list the changes since the previous TestFlight build.
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ needs.build.outputs.sha }}
+        ref: refs/heads/main
         fetch-depth: 0
+        fetch-tags: true
         filter: blob:none
         persist-credentials: false
 
@@ -385,12 +558,19 @@ jobs:
       with:
         node-version-file: .nvmrc
 
-    - name: Add the build to external groups and submit it for Beta App Review
+    - name: Send the build to testers or to App Store review
       env:
         ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        NOTES: ${{ inputs.notes }}
+        TESTFLIGHT_INTERNAL_GROUPS: ${{ vars.TESTFLIGHT_INTERNAL_GROUPS }}
         TESTFLIGHT_EXTERNAL_GROUPS: ${{ vars.TESTFLIGHT_EXTERNAL_GROUPS }}
-        BUNDLE_ID: ${{ needs.build.outputs.bundle }}
-        SHA: ${{ needs.build.outputs.sha }}
-      run: node scripts/ci-asc-testflight-external.mjs "$BUNDLE_ID" "$NUMBER" "$SHA"
+      run: |
+        set -euo pipefail
+        bundle_id="$(jq -er .expo.ios.bundleIdentifier native/app.json)"
+        if [ "$LANE" = app-store ]; then
+          node scripts/ci-asc-app-store.mjs "$bundle_id" "${BUILD:-latest}"
+        else
+          node scripts/ci-asc-testflight.mjs "$bundle_id" "${BUILD:-latest}"
+        fi

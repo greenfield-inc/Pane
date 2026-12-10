@@ -1,6 +1,6 @@
 import { MACHINE_COLOR_NAMES, assignMachineColorSlots, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
 import { assignMachineLetters, machineMarkKey, resolveMachineMark, type MachineColorName, type MachineMarkOverrides } from '../../../shared/utils/machineMarks';
-import { formatDistanceToNow } from './timestampUtils';
+import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 import {
   COMPUTER_ROUTE_LABELS,
   findComputer,

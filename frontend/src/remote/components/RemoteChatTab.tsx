@@ -51,7 +51,7 @@ export function RemoteChatTab({ adapter, panel, panels, worktreePath, connected,
     phase: panelId => devicePhaseOf(panels, panelId),
     frame: panelId => adapter.invoke<string>('devices:frame', [panelId]),
     open: onSelectPanel,
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- deviceTabsKey stands for the device tabs read from panels
+  // oxlint-disable-next-line react/exhaustive-deps -- deviceTabsKey stands for the device tabs read from panels
   }), [adapter, deviceTabsKey, onSelectPanel, panel.id]);
   const actions = useMemo<ChatTurnActions>(() => ({
     onOpenWorker: sessionId ? paneId => onOpenWorker(paneId, sessionId) : undefined,

@@ -36,7 +36,7 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   that module, and run `pnpm build:main` to check the bundle still loads.
 - **Renderer** (`frontend/src`) is React with Zustand stores
   (`frontend/src/stores`). `frontend/index.html` is the desktop app;
-  `frontend/remote.html` is the Remote PWA that `mobile/` also bundles. The
+  `frontend/remote.html` is the Remote PWA. The
   desktop window shows on its first frame, the launch outline that an inline
   script in `index.html` draws before any app code loads: the title bar,
   sidebar and, when launch reopens a chat, that chat's message box, which the
@@ -166,7 +166,8 @@ Preview components never enter the editable auto-save path, even on errors.
   upgrade, preserving ordering across table rebuilds. Verify fresh and older
   databases in isolated tests; a standalone SQL file does not run an upgrade.
 - `config.json` holds app settings (`main/src/services/configManager.ts`,
-  types in `main/src/types/config.ts`). It can be edited outside Pane while
+  types in `shared/types/config.ts`, main-only fields in
+  `main/src/types/config.ts`). It can be edited outside Pane while
   Pane runs: every save re-reads the file and writes only the keys it changes,
   a watcher reloads outside edits and emits `config-updated`, and a file that
   does not parse is never written over.
@@ -187,11 +188,14 @@ Preview components never enter the editable auto-save path, even on errors.
   those intents, validates physical directory/Git identity, and serializes work
   per repository with two global slots. Awaited, cooperative purge batches use
   Electron's `original-fs` and job-level busy retries. There are no detached
-  deletion helpers or timed-out deletions left running. Failed jobs remain
-  visible through ArchiveProgress; interrupted scripts require explicit skip
-  on retry. Completed rows can be dismissed one by one or cleared together
-  (`archive:dismiss-completed`); that deletes only finished job rows, never
-  failed or unfinished ones, and leaves the archived Pane and its branch alone. Create/remove and pool background mutations share FIFO repository
+  deletion helpers or timed-out deletions left running. Jobs show behind the
+  archive icon in the sidebar's bottom row (`ArchiveButton.tsx`): a count while
+  archiving, a red dot on failure, and a popover with the jobs and the archived
+  Sessions and Panes. It never opens by itself. Failed jobs stay until retried;
+  interrupted scripts require explicit skip on retry. A finished job shows for
+  a few seconds and then leaves the popover; its row stays in SQLite (the last
+  10) for diagnosis. `archive:dismiss-completed`, which deletes only finished
+  job rows, is kept for older clients. Create/remove and pool background mutations share FIFO repository
   admission with no waiter timeout; archive scripts and purge run outside it.
   Known process trees are captured before committing intent. Teardown preserves
   PTY retirement cleanup, escalates freshly matched process identities, and
@@ -293,7 +297,7 @@ Notes tab.
 | Autopilot (experimental agent above every Session) | `main/src/services/autopilot/`, `main/src/ipc/autopilot.ts`, `frontend/src/components/autopilot/` | [AUTOPILOT.md](AUTOPILOT.md) |
 | Game controllers | `shared/controller/` (profiles, interpreter, bindings, geometry), `frontend/src/controller/` (Gamepad API adapter, focus ring, overlays, dictation), `native/modules/pane-controller` and `native/src/features/controller/` (phone input, dispatcher, focus ring) | [CONTROLLERS.md](CONTROLLERS.md) |
 | Renderer updates | IPC events in `main/src/events.ts` | [STATE_MANAGEMENT.md](STATE_MANAGEMENT.md) |
-| Timestamps | `main/src/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |
+| Timestamps | `shared/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |
 | Pane Chat and orchestration sessions | `paneChatManager.ts`, `skillCacheManager.ts`, `paneChatBundle/` | [SESSIONS.md](SESSIONS.md) |
 | To-dos (the work list, its supervisor and load gate) | `main/src/services/todos/` (store, status, supervisor rules, load gate, the lines Pane types), `main/src/database/todosSchema.ts`, `main/src/ipc/todos.ts` (app channels and `runpane todos`), `shared/types/todos.ts`, `frontend/src/components/todos/` | [TODOS.md](TODOS.md) |
 | Agent-to-agent messages (M-n ids, `runpane reply`, `--await-reply` as a read-only watch) | `main/src/services/agentMessages/` (store, service, host, the lines Pane adds), `main/src/database/agentMessagesSchema.ts`, `main/src/ipc/agentMessages.ts`, the hook in `runpane:panels:submit` (`main/src/ipc/runpane.ts`), `shared/types/agentMessages.ts` | [AGENT_MESSAGES.md](AGENT_MESSAGES.md) |
@@ -309,7 +313,7 @@ Notes tab.
 | Background checks (pause while nobody looks) | `main/src/services/backgroundActivity.ts` decides when Pane is away: nobody looking (no phone, remote desktop or glasses stream open, which a saved machine's Notify stream does not count as, and the screen locked or the window off screen) while the Settings › General › Power profile's condition holds (Balanced: locked, asleep or Low Power Mode; Battery saver: also on battery; Performance: never). While away, port reads (`listeningPorts.ts`) and usage indexing (`main/src/services/usage/`) pause and catch up on return; nothing an agent, Approvals or a phone push needs depends on it | |
 | Ports list (listening ports and what they serve) | `main/src/services/listeningPorts.ts` reads the socket table (`ss`, `lsof`, `netstat`) and sends `HEAD /` to each new listener to label it `web` or `tcp`, skipping one-shot relays such as `nc`. Settings › General › Ports turns that probe off (`portProbesEnabled`) or keeps it off ports and ranges such as `5173, 9000-9100` (`portProbeExcludedPorts`, parsed by `shared/types/portProbes.ts`); an unprobed listener is still listed, as `tcp` with `unprobed`, and nothing connects to it. A list in config.json that does not parse turns every probe off and logs why | |
 | Usage and cost | `main/src/services/usage/` | [usage/README.md](../main/src/services/usage/README.md) |
-| Mobile companion | `mobile/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
+| Mobile companion | `native/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
 
 ## Rules that follow from this design
 

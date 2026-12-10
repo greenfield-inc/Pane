@@ -64,6 +64,8 @@ export interface TerminalAgentReport {
   questions?: NotifySubQuestion[];
   /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
   compact?: NotifyCompact;
+  /** A blocked report's `--act-in`: the tab of the worker's Pane the person must act in, and its title then. */
+  actIn?: { panel: string; label: string };
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
   todo?: string;
   /**
@@ -184,8 +186,8 @@ export interface TerminalPanelState {
   initialInputFile?: string;     // Prompt file an argument launch reads with "$(cat '<file>')" instead of inlining initialInput
   initialInputSubmitStrategy?: 'enter' | 'codex-ctrl-enter'; // How stdin initialInput should be submitted
   initialInputDeliveryVersion?: number; // Bumps when a feature changes delivery semantics
-  initialInputSentAt?: string;   // Set after initialInput has been written once
-  initialInputError?: string;    // Best-effort error if initialInput could not be written
+  initialInputSentAt?: string;   // Set once a delivery has claimed initialInput, so nothing sends it again
+  initialInputError?: string;    // Why initialInput is held or was not delivered. With initialInputSentAt, the claimed delivery failed and the message stays unsent
   
   // Terminal bytes. On the way to the database these three keys are split out
   // of the state JSON into the bounded panel_buffers table; they only appear

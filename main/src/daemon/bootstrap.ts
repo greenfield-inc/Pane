@@ -20,9 +20,7 @@ import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { SpotlightManager } from '../services/spotlightManager';
 import { PermissionIpcServer } from '../services/permissionIpcServer';
 import { WorktreeManager } from '../services/worktreeManager';
-import { CliManagerFactory } from '../services/cliManagerFactory';
-import { CliToolRegistry } from '../services/cliToolRegistry';
-import type { AbstractCliManager } from '../services/panels/cli/AbstractCliManager';
+import { ClaudeCodeManager } from '../services/panels/claude/claudeCodeManager';
 import { GitDiffManager } from '../services/gitDiffManager';
 import { GitStatusManager } from '../services/gitStatusManager';
 import { onFetch } from '../services/worktreeBaseRefresh';
@@ -113,7 +111,7 @@ import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
-import type { GitStatus } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
@@ -292,14 +290,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     if (context) void worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner);
   }
 
-  const cliManagerFactory = CliManagerFactory.getInstance(logger, configManager);
-  const defaultCliManager: AbstractCliManager = await cliManagerFactory.createManager('claude', {
-    sessionManager,
-    logger,
-    configManager,
-    additionalOptions: { permissionIpcPath },
-    skipValidation: true,
-  });
+  const claudeCodeManager = new ClaudeCodeManager(sessionManager, logger, configManager, permissionIpcPath);
   const gitDiffManager = new GitDiffManager(logger, analyticsManager);
   // Desktop only: a headless host has no window or person to wait for, so it keeps today's behaviour.
   const backgroundActivity = mode === 'desktop' ? new BackgroundActivity(configManager, { logger }) : null;
@@ -440,7 +431,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const taskQueue = new TaskQueue({
     sessionManager,
     worktreeManager,
-    claudeCodeManager: defaultCliManager,
+    claudeCodeManager,
     gitDiffManager,
     executionTracker,
     worktreeNameGenerator,
@@ -615,8 +606,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     databaseService,
     sessionManager,
     worktreeManager,
-    cliManagerFactory,
-    claudeCodeManager: defaultCliManager,
+    claudeCodeManager,
     gitDiffManager,
     gitStatusManager,
     executionTracker,
@@ -785,7 +775,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   configManager.on('config-updated', () => autoPauser.sync());
   // Terminal panels, agent CLIs (Claude, Codex) and chat tab agents all run processes inside a Pane.
   // Chat tab agents talk over stdio, not a PTY; their updates count as output too.
-  const paneProcessManagers = () => [terminalPanelManager, ...CliToolRegistry.getInstance().getAllManagers(), getChatTabManager()];
+  const paneProcessManagers = () => [terminalPanelManager, claudeCodeManager, getChatTabManager()];
   // Settings › General › Ports. A hand-edited list that does not parse turns probes off; say so once per list.
   let reportedProbeListError: string | undefined;
   const portProbes = () => {
@@ -1216,7 +1206,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       gitStatusManager.stopPolling();
       sessionPrMonitor.stop();
       configManager.stopWatching();
-      await cliManagerFactory.shutdown();
+      await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();

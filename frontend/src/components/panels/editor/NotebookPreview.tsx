@@ -96,7 +96,7 @@ function joinText(text: string | string[] | undefined): string {
 
 /** Strip ANSI escape codes from traceback strings */
 function stripAnsi(str: string): string {
-  // oxlint-disable-next-line eslint/no-control-regex
+  // oxlint-disable-next-line eslint/no-control-regex -- ESC starts the ANSI codes this strips
   return str.replace(/\x1b\[[0-9;]*m/g, '');
 }
 

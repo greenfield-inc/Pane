@@ -22,7 +22,8 @@ interface LeaseConfig {
   on(event: 'config-updated', listener: () => void): void;
 }
 import { onePassword } from '../services/onePassword';
-import { localHostLabel, loginUseLog, paneSecretStore, secretLeaseStore, secretNotFound, validatePaneSecretAddress, type PaneSecretStore } from '../services/paneSecrets';
+import { localHostLabel } from '../utils/computerName';
+import { loginUseLog, paneSecretStore, secretLeaseStore, secretNotFound, validatePaneSecretAddress, type PaneSecretStore } from '../services/paneSecrets';
 import { secretIsLogin, type LoginUseLog } from '../services/paneLogins';
 import { leaseEndedNext, type SecretLeaseStore } from '../services/secretLeases';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';

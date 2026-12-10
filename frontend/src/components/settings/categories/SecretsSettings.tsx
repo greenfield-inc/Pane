@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingsPage } from '../SettingRow';
 import { settingDomId } from '../catalog';
-import { formatDistanceToNow } from '../../../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
 import { useNow } from '../../notify/useNow';
 import { leaseEndLabel } from '../../notify/notifyFormat';
 import { formatDuration } from '../../loops/loopRunView';

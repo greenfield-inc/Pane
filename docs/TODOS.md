@@ -415,9 +415,8 @@ page loads the newest 500 rows of activity.
 
 ## On the phone
 
-To-dos come to the web app (the Remote PWA in a phone browser, and the
-Capacitor shell that bundles it) under **To-dos** in its drawer, with the
-waiting count. The iPhone app doesn't have them yet.
+To-dos come to the web app (the Remote PWA in a phone browser) under
+**To-dos** in its drawer, with the waiting count. The iPhone app doesn't have them yet.
 
 - The list is one column: filter pills that scroll sideways, rows of two
   lines (the title, then T-n and the reason) and **+** for a new to-do.

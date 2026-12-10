@@ -4,7 +4,6 @@ import { ChatReferencesContext } from './chatReferences';
 
 /** A span, not a button: a button is a box of its own and would not wrap with the text around it. */
 function FileMark({ text, path, open }: { text: string; path: string; open: (path: string) => void }) {
-  // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- See above.
   return <span role="button" tabIndex={0} className="chat-mark chat-mark-file" title={`Open ${path}`} onClick={() => open(path)}
     onKeyDown={event => {
       if (event.key !== 'Enter' && event.key !== ' ') return;

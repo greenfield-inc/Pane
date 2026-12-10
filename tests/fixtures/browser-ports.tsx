@@ -4,7 +4,7 @@ import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
-import type { AppConfig } from '../../frontend/src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 
 /** Requests wait for the test's answers; an answer given before its request waits for it. */
 function answeredByTest<T>() {

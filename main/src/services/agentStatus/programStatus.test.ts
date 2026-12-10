@@ -131,7 +131,7 @@ describe('programStatusQueryReply', () => {
   });
 
   it('for the ConPTY built into Windows, sends each character as a key press and release, which it hands to the program', () => {
-    // oxlint-disable-next-line eslint/no-control-regex
+    // oxlint-disable-next-line eslint/no-control-regex -- ESC starts the key sequences this reads
     const keys = [...programStatusQueryReply(true).matchAll(/\x1b\[0;0;(\d+);([01]);0;1_/g)];
     const pressed = keys.filter(key => key[2] === '1').map(key => String.fromCharCode(Number(key[1]))).join('');
     const released = keys.filter(key => key[2] === '0').map(key => String.fromCharCode(Number(key[1]))).join('');

@@ -165,7 +165,7 @@ export function PaneChatView() {
           <>
             <h2 className="text-base font-semibold text-text-primary">Choose a Session</h2>
             <p className="mt-2 text-sm text-text-secondary">
-              Create a new Session or restore one from Archived.
+              Create a new Session or restore one from the archive icon in the sidebar.
             </p>
             <Button
               type="button"

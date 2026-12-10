@@ -8,7 +8,7 @@
 // CI still does. Exits non-zero when any check fails.
 import { spawn, spawnSync } from 'node:child_process';
 
-const TEST_WORKSPACES = ['main', 'frontend', 'native', 'mobile', 'glasses'];
+const TEST_WORKSPACES = ['main', 'frontend', 'native', 'glasses'];
 // shared/ is imported by these, so a shared/ change runs their tests too.
 const SHARED_DEPENDENTS = ['main', 'frontend', 'native', 'glasses'];
 

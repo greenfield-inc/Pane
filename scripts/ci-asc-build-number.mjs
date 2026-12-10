@@ -5,8 +5,12 @@
 // a build uploaded by hand from Xcode in the count, so the workflow and
 // manual uploads can't collide (.github/workflows/native-testflight.yml).
 //
-//   ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=AuthKey.p8 \
+//   ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_P8=<base64 .p8> \
 //     node scripts/ci-asc-build-number.mjs <bundle-id> <app.json build number>
+//
+// ASC_KEY_PATH=AuthKey.p8 may stand in for ASC_KEY_P8. The workflow passes the
+// key in the environment, so no key file is on disk while the steps after
+// this one (expo prebuild, pod install) run.
 //
 // The key needs read access to the app's builds; any App Store Connect role
 // has it. The script prints the number and nothing else on stdout.
@@ -47,11 +51,12 @@ async function get(path, token) {
 
 async function main() {
   const [bundleId, floor] = process.argv.slice(2);
-  const { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuerId, ASC_KEY_PATH: keyPath } = process.env;
-  if (!bundleId || !keyId || !issuerId || !keyPath) {
-    throw new Error('Usage: ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_PATH=... node scripts/ci-asc-build-number.mjs <bundle-id> <app.json build number>');
+  const { ASC_KEY_ID: keyId, ASC_ISSUER_ID: issuerId, ASC_KEY_P8: keyBase64, ASC_KEY_PATH: keyPath } = process.env;
+  if (!bundleId || !keyId || !issuerId || !(keyBase64 || keyPath)) {
+    throw new Error('Usage: ASC_KEY_ID=... ASC_ISSUER_ID=... ASC_KEY_P8=<base64 .p8> (or ASC_KEY_PATH=<.p8 file>) node scripts/ci-asc-build-number.mjs <bundle-id> <app.json build number>');
   }
-  const token = appStoreConnectToken({ keyId, issuerId, privateKeyPem: readFileSync(keyPath, 'utf8') });
+  const privateKeyPem = keyBase64 ? Buffer.from(keyBase64, 'base64').toString('utf8') : readFileSync(keyPath, 'utf8');
+  const token = appStoreConnectToken({ keyId, issuerId, privateKeyPem });
   const apps = await get(`/apps?filter[bundleId]=${encodeURIComponent(bundleId)}&fields[apps]=bundleId&limit=1`, token);
   const appId = apps.data?.[0]?.id;
   if (!appId) throw new Error(`App Store Connect has no app with the bundle ID ${bundleId} that this key can see. Create the app record, or use a key of the team that owns it.`);

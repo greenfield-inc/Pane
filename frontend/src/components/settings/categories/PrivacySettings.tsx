@@ -16,7 +16,7 @@ import {
   flushPendingEvents,
   initPostHog,
 } from '../../../services/posthog';
-import type { AnalyticsIdentity } from '../../../types/config';
+import type { AnalyticsIdentity } from '../../../../../shared/types/config';
 
 export function PrivacySettings({ persistence }: { persistence: SettingsPersistence }) {
   const config = persistence.config!;

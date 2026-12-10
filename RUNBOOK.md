@@ -19,7 +19,7 @@ each computer its `runpane.net` address for QR pairing.
 | Native runtime check | `Native Runtime` (`native-runtime.yml`) | pull requests that touch `native/` or `pnpm-lock.yaml` | Fails when the phone app's native code changed without a `runtimeVersion` bump, and labels bumped PRs `native-change` |
 | Android build check | `Native Android Build` (`native-android.yml`) | pull requests and pushes to `main` whose Expo Android fingerprint changed, or that change the workflow; weekly; manual | Builds the Android dev client APK with the Firebase config. Pull requests build `arm64-v8a` only; pushes to `main`, the weekly run and manual runs build all four ABIs, one job per ABI |
 | Android APK | `Native Android APK` (`native-apk.yml`) | manual only, with `publish` | Builds the phone app's release APK as an artifact; with `publish`, on `main`, signs it with the upload key and uploads it to the `android-latest` pre-release. See [Android APK](#android-apk) |
-| iOS TestFlight | `Native iOS TestFlight` (`native-testflight.yml`) | push to `main` whose Expo iOS fingerprint, `runtimeVersion` or app `version` changed; manual on `main`; pull requests that change the workflow, `scripts/ci-asc-build-number.mjs` or `scripts/ci-asc-testflight-external.mjs` | Builds the phone app on a GitHub-hosted Mac, signs it with the App Store Connect API key and uploads it to TestFlight, then adds it to the external beta groups and submits it for Beta App Review. With `upload` unchecked, and on pull requests, it builds an unsigned archive only. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
+| iOS TestFlight | `Native iOS TestFlight` (`native-testflight.yml`) | manual, with a `lane`; push to `main` whose Expo iOS fingerprint, `runtimeVersion` or app `version` changed; pull requests that change the workflow, `scripts/ci-asc-build-number.mjs`, `scripts/ci-asc-key-check.mjs`, `scripts/ci-asc-testflight.mjs`, `scripts/ci-asc-app-store.mjs` or `scripts/ci-ios-release-plan.mjs` | Builds the phone app on a GitHub-hosted Mac. The `internal`, `external` and `app-store` lanes (and a push, which runs `external`) run on `main` only and wait for `parsakhaz` to approve the run in the `ios-testflight` environment (`ios-app-store` for `app-store`); then they sign the build with the App Store Connect API key and upload it to TestFlight. `internal` adds it to the internal beta groups, `external` also to the external groups and Beta App Review, and `app-store` submits it for App Review, to be released when Apple approves. With `build`, a lane takes a build already in TestFlight without building; with `dry_run`, it changes nothing. The `build-only` lane, and pull requests, build an unsigned archive only. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
 | Relays | `Deploy Pane relays` (`relay-deploy.yml`) | manual only | Builds `relay/`, pushes the image to Google Artifact Registry, and creates or updates the three relay VMs; see [relay/deploy/RUNBOOK.md](relay/deploy/RUNBOOK.md) |
 | Website notification | `Notify website on release` (`notify-website.yml`) | manual only | Re-sends the release event to the website repo; tag releases already do this from `Build & Release` |
 | PR checks | `Code Quality` (`quality.yml`) | pull requests and pushes to `main` | Typecheck, lint, markdown link check, runpane contract drift check, unit tests on Linux and Windows (plus the native, glasses and mobile apps), the runpane wrapper matrix, the Playwright browser and Electron suites, and a check that every test file runs in one of them |
@@ -352,6 +352,28 @@ test file runs in no lane and is not in its `NOT_IN_CI` list, or when a lane
 in its `LANES` list no longer matches the workflow. `node
 scripts/ci-test-inventory.mjs list` prints every test file with its lanes.
 
+Two budgets keep earlier wins from drifting back. `node
+scripts/check-repo-budgets.mjs` (`pnpm check:budgets`, run by Type Check and
+Lint and by `pnpm lint`) fails when the authored part of `AGENTS.md` grows
+past 55 lines or 3,000 bytes (about 750 tokens at four bytes each; the block
+Pane generates is not counted), when `CLAUDE.md` holds more than `@AGENTS.md`,
+or when `quality.yml` loses a setting that keeps CI fast: a job's shard count,
+`cancel-in-progress`, cache saves on pushes to main only, or the check steps
+themselves. `main/src/daemon/nbrWireBench.test.ts` (in Main Process Tests)
+fails when the bytes remote access sends for a session load, five pane
+switches or a streaming agent grow more than 20% past their baseline. Each
+failure names the number to change when the growth is intended.
+
+The browser smoke suite, the chat tab journeys and the Session switch benchmark
+each run in shards of about equal time. `scripts/playwright-shard.mjs` lists a
+config's tests, gives each the seconds per test its file has in
+`scripts/ci-test-durations.json` (a spec the file does not name gets its
+`default`), and puts every test in exactly one shard. A shard fails if
+Playwright ran fewer tests than its share. To change the number of shards,
+edit the job's matrix in `quality.yml`. When the shards drift apart, record the
+times again from a green `Code Quality` run on `main` and commit the file:
+`node scripts/playwright-shard.mjs record --run=<run id>`.
+
 `node scripts/ci-timings.mjs --since <date> --until <time>` writes
 `ci-timings.json`: the wall time (first job start to last job end, attempt 1)
 of every successful run of the CI, release and deploy workflows in that window,
@@ -387,7 +409,7 @@ requests only read: Playwright's Chromium (`playwright-*`, keyed on the
 image's OS family, arch and `playwright-core` version; saved by browser shard
 1) and SQLite built for Electron (`electron-sqlite-*`, keyed on the runner
 image, arch, Electron version, module folder and `@electron/rebuild` version;
-saved by Functional Smoke (Electron) after its tests pass). On a hit, pull
+saved by Functional Smoke (Electron journeys 1/4) after its tests pass). On a hit, pull
 requests skip `electron:rebuild`, so a change to that script runs on the next
 miss. A pull request that changes one
 of those inputs misses once and downloads or builds as before; the next push
@@ -485,7 +507,7 @@ Names only; values live in the GitHub repository settings.
 | `GITHUB_TOKEN` | all | Provided by Actions |
 | `NPM_TOKEN`, `PYPI_API_TOKEN` | `build.yml` | Fallback only. npm and PyPI publish through trusted publishing (repository `greenfield-inc/Pane`, workflow `build.yml`, PyPI environment `pypi`). Use a token only for manual recovery, never commit `.npmrc` or `.pypirc`, and revoke the token afterwards |
 | `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` | `build.yml` (and `APPLE_TEAM_ID` in `native-testflight.yml`) | macOS signing. It turns on only when all five are set and the `sign` input is not unchecked; otherwise builds are unsigned |
-| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | `native-testflight.yml` (`ios-testflight` environment, `main` only) | App Store Connect team API key (Admin role; the `.p8` base64-encoded) for TestFlight uploads; `APPLE_TEAM_ID` above names the team. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | `native-testflight.yml` (`ios-testflight` and `ios-app-store` environments: `main` only, and `parsakhaz` must approve each run) | App Store Connect team API key (Admin role; the `.p8` base64-encoded) for TestFlight uploads, sending builds to testers and submitting for App Review; `APPLE_TEAM_ID` above names the team. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
 | `HOMEBREW_TAP_TOKEN` | `build.yml` | Pushes the Homebrew cask. Needs contents write on `greenfield-inc/homebrew-tap`. See [Package-manager distribution](#package-manager-distribution) |
 | `SITE_REPO_DISPATCH_TOKEN` | `build.yml`, `notify-website.yml` | Sends the `pane-release` event to the website repo |
 | `TRAFFIC_TOKEN` | `traffic-snapshot.yml` | Reads repository traffic |

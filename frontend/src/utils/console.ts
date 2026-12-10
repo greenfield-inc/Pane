@@ -7,7 +7,7 @@ const isLoggingEnabled = () => process.env.NODE_ENV === 'development' || isVerbo
 export const devLog = {
   log: (...args: unknown[]) => {
     if (isLoggingEnabled()) {
-      // eslint-disable-next-line no-console -- this module is the centralized console adapter.
+      // oxlint-disable-next-line eslint/no-console -- this module is the centralized console adapter.
       console.log(...args);
     }
   },
@@ -25,14 +25,14 @@ export const devLog = {
   
   debug: (...args: unknown[]) => {
     if (isVerboseEnabled()) {
-      // eslint-disable-next-line no-console -- this module is the centralized console adapter.
+      // oxlint-disable-next-line eslint/no-console -- this module is the centralized console adapter.
       console.debug(...args);
     }
   },
   
   info: (...args: unknown[]) => {
     if (isLoggingEnabled()) {
-      // eslint-disable-next-line no-console -- this module is the centralized console adapter.
+      // oxlint-disable-next-line eslint/no-console -- this module is the centralized console adapter.
       console.info(...args);
     }
   }
@@ -44,7 +44,7 @@ export const devLog = {
  */
 export const renderLog = (...args: unknown[]) => {
   if (isVerboseEnabled()) {
-    // eslint-disable-next-line no-console -- this module is the centralized console adapter.
+    // oxlint-disable-next-line eslint/no-console -- this module is the centralized console adapter.
     console.log(...args);
   }
 };

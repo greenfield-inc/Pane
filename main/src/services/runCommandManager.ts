@@ -655,7 +655,7 @@ export class RunCommandManager extends EventEmitter {
    * Re-spawn every live run-command process after a ptyHost `UtilityProcess`
    * restart.
    *
-   * Order in the supervisor (see `ptyHostSupervisor.onProcExit`):
+   * Order in the supervisor (see `ptyHostSupervisor.onHostDown`):
    *   rejectPendingRpcs → keep manager maps → await nextReady → respawnAll
    *
    * The supervisor intentionally does not emit synthetic exits on host crash.

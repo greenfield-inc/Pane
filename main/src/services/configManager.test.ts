@@ -35,16 +35,23 @@ describe('ConfigManager appearance persistence', () => {
     });
   });
 
-  it('tells existing configs once about the moved keys, and never a fresh install (D-236)', async () => {
+  it('tells a config Pane saved before the VS Code keymap once about the moved keys, and never a fresh install (D-236, D-123)', async () => {
     const fresh = new ConfigManager();
     await fresh.initialize();
     expect(fresh.getConfig().keymapNotice).toBe('seen');
 
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
-    const existing = new ConfigManager();
-    await existing.initialize();
-    expect(existing.getConfig().keymapNotice).toBe('pending');
-    await existing.updateConfig({ keymapNotice: 'seen' });
+    // The runpane CLI writes its install id before Pane's first launch: still a fresh install.
+    await fs.writeFile(configPath, JSON.stringify({ analytics: { installId: 'cli-made' } }));
+    const cliFirst = new ConfigManager();
+    await cliFirst.initialize();
+    expect(cliFirst.getConfig().keymapNotice).toBe('seen');
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8')).analytics.installId).toBe('cli-made');
+
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionCreationPreferences: { sessionCount: 1 } }));
+    const upgraded = new ConfigManager();
+    await upgraded.initialize();
+    expect(upgraded.getConfig().keymapNotice).toBe('pending');
+    await upgraded.updateConfig({ keymapNotice: 'seen' });
     const relaunched = new ConfigManager();
     await relaunched.initialize();
     expect(relaunched.getConfig().keymapNotice).toBe('seen');

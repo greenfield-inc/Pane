@@ -3,92 +3,47 @@
 Electron desktop app for running coding agents in parallel git worktrees.
 Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 
-## Map
-
-- `main/` Electron main process · `frontend/` React + Vite renderer ·
-  `shared/` types · `tests/` Playwright · `packages/runpane{,-py}` the CLI ·
-  `packages/pane-cloud-contract` the Pane Cloud service and fleet APIs ·
-  `mobile/` Capacitor companion
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the pieces fit
-- [CONTRIBUTING.md](CONTRIBUTING.md): setup, tests, debugging, PRs
-- [RUNBOOK.md](RUNBOOK.md): releases, CI, preview deploy, secrets, migrations
-
 ## Commands
 
-- Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x); `.nvmrc` pins 22.23.4. Use pnpm 10. Setup `pnpm run setup`; run
-  `PANE_DIR=~/.pane_test pnpm dev` (not `electron-dev`: its watcher overwrites
-  the bundled preload). Build the local CLI with `pnpm --filter runpane build`.
-- `pnpm run setup` installs a pre-push hook (`scripts/pre-push.mjs`) that
-  lints the pushed files and runs `pnpm typecheck` in a few seconds;
-  `git push --no-verify` skips it.
-- Before a push: `pnpm check:fast` (type check, lint, offline links when
-  lychee is installed, and the unit tests your changes reach), plus any other
-  tests your change touches.
-  Agent facts (ids, executables, modes, versions, env var names) live in
-  `contracts/runpane/contract.json` `agents`; read them through
-  `shared/agents.ts`, never as literals. `pnpm lint` (and CI) fails on one;
-  `scripts/agent-names-allowlist.json` caps the files still exempt.
-- Tests: `pnpm --filter frontend test`. Main: `npm rebuild
-  better-sqlite3-multiple-ciphers` first (setup builds it for Electron), then
-  `pnpm --filter main exec vitest run` (plain `pnpm --filter main test` is watch
-  mode); run `pnpm electron:rebuild` before starting the app again.
-  Playwright: install the browser once with `pnpm exec playwright install
-  chromium`; `pnpm test:ci:minimal` serves the renderer from Vite alone, while
+- Run: `PANE_DIR=~/.pane_test pnpm dev`. Before a push: `pnpm check:fast`, plus
+  any other tests your change touches.
+- Main tests: `npm rebuild better-sqlite3-multiple-ciphers`, then
+  `pnpm --filter main exec vitest run` (plain `test` is watch mode), then
+  `pnpm electron:rebuild` before starting the app again.
+- Playwright: `pnpm test:ci:minimal` serves the renderer from Vite alone;
   `pnpm test` also launches the app, so set `PANE_DIR`.
 
 ## Rules
 
-- Never point a dev build, test run or script at your real `~/.pane`: set
-  `PANE_DIR`. Without one a dev build uses `~/.pane_dev`, which may hold old
-  data. `PANE_DIR` does not isolate Electron's browser profile; see
+- Never run `pnpm electron-dev` (its watcher overwrites the bundled preload).
+  Never point a dev build, test run or script at your real `~/.pane`, or `rm` a
+  `/tmp/pane-daemon-*` glob. Never release, publish, deploy or migrate real data
+  unless asked.
+- `PANE_DIR` does not isolate Electron's browser profile: see
   [Running a dev build safely](CONTRIBUTING.md#running-a-dev-build-safely).
-- Never release, publish, deploy or migrate real data unless asked.
-- Start programs through `CommandRunner`/`CommandExecutor`. Where you must
-  call `spawn`, `execFile` or a PTY yourself in a project folder, name the
-  program with `main/src/utils/windowsProgram.ts` (never a bare `git` or
-  `cmd.exe`): Windows would run a file of that name from the repository.
-- No explicit `any`; blocking lint is the floor, with no broad suppressions
-  ([docs/lint/anti-slop.md](docs/lint/anti-slop.md)).
+- Start programs through `CommandRunner`/`CommandExecutor`, or name the program
+  with `main/src/utils/windowsProgram.ts` (never a bare `git` or `cmd.exe`):
+  Windows would run a file of that name from the repository.
 - Dependencies changed: run `pnpm run generate-notices` and commit `NOTICES`.
-- Don't change build targets without discussion.
-- `runpane watch --follow` has one default cadence (READY 3m, BLOCKED 30s,
-  batch 10m, IDLE after 10m with backoff, 3h quiet expiry, heartbeats off).
-  Explicit duration flags override it; `--until-event` delivers immediately
-  without follow settling or batching. Cadence requires a named follow consumer;
-  `--follow --since <generation>` also bypasses it. Keep npm/Python,
-  contract/doctor docs, and the Liveness Contract in `skillCacheManager.ts` aligned.
+  Don't change build targets without discussion.
+- Keep the npm and Python `runpane`, `contracts/runpane/contract.json` and the
+  Liveness Contract in `skillCacheManager.ts` aligned.
 - The full terminal refresh on panel activation is load-bearing: read the
   comment above `TerminalPanel` (`frontend/src/components/panels/TerminalPanel.tsx`)
   first, and keep refits hidden behind its loading overlay (`isRefreshing`).
 - UI: theme tokens only; swapping indicators share a fixed-size box; animations
   on one surface share a period.
-- Unit test cleanup: Vitest runs many test files in one worker, in shuffled
-  file order. A test file leaves the process as it found it: real timers,
-  `process.env` (use `vi.stubEnv`), globals (use `vi.stubGlobal`),
-  `process.platform` and `process.arch`, and the working directory. The setup
-  files (`main/src/test/setup.ts`, `frontend/src/test/setup.ts`) reset modules
-  and `process` listeners between files and fail any file that leaves the rest
-  behind. To replay a run's order, pass the seed it prints:
-  `vitest run --sequence.seed=<seed>`.
-- Errors say what happened, why, what changed, and the next step: throw
-  `PaneError` (main) or `RunpaneError` (CLI) with a `code` and `next`. See
-  [How Pane reports errors](CONTRIBUTING.md#how-pane-reports-errors).
-- Commits: present tense, focused, reference issues.
+- Errors: throw `PaneError` (main) or `RunpaneError` (CLI) with a `code` and
+  `next`: see [How Pane reports errors](CONTRIBUTING.md#how-pane-reports-errors).
 - Merge on `CI result` only; stacks merge bottom-up with merge commits and no
   rebase, and only when the person asks: see [Merging](CONTRIBUTING.md#merging).
 
 ## Docs
 
-When a change makes any doc wrong (README.md, AGENTS.md, RUNBOOK.md,
-CONTRIBUTING.md, docs/), update or delete that doc in the same PR. A doc that
-describes code which no longer exists is deleted, not annotated. Plans, briefs
-and debug handoffs don't live in the repo: put them in the PR description or
-the tracker.
-
-The block below, between the `pane-agent-context` markers, is written by Pane
-itself for any repo it manages (`main/src/services/agentContextManager.ts`). It
-tells agents how to *use* Pane. To change it, change that code; don't edit it by
-hand here.
+When a change makes a doc wrong, update or delete it in the same PR. Plans,
+briefs and debug handoffs go in the PR description or the tracker, not the repo.
+Pane writes the `pane-agent-context` block below
+(`main/src/services/agentContextManager.ts`): change that code, never the block.
 
 <!-- pane-agent-context:start -->
 ## Pane

@@ -25,11 +25,11 @@ import { linkDestination, openLink } from '../utils/openLink';
 import { showActionError } from '../stores/errorStore';
 import { usePanelStore } from '../stores/panelStore';
 import type { PanelStore } from '../types/panelStore';
-import { rollupAgentState, toAgentDisplayStatus } from '../utils/agentStatus';
+import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { afterLeavingSettings } from '../utils/settingsExit';
 import type { AgentDisplayStatus, AgentState } from '../../../shared/types/agentStatus';
 import { formatKeyDisplay } from '../utils/hotkeyUtils';
-import { formatTimeAgo } from '../utils/timestampUtils';
+import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { API } from '../utils/api';
 import { cn } from '../utils/cn';
 import { MachineRowMark, machineMarkTitle } from './machines/MachineMark';
@@ -409,7 +409,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       todoSessions,
     })
     : [],
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- getAll reads the hotkeys registry
+  // oxlint-disable-next-line react/exhaustive-deps -- getAll reads the hotkeys registry
   [isOpen, panes, searchedSessions, projects, hotkeys, activePaneId, selectedSessionId, todoSessions]);
   const items = useMemo(() => isOpen && allMachines
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
