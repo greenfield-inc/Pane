@@ -7,8 +7,9 @@
 //     splits by test count in file order, so the slow specs landed together:
 //     the slowest of 16 browser shards took 3.4 times the fastest.
 //
-//   gh run view <run id> --log | node scripts/playwright-shard.mjs record
-//     rewrites scripts/ci-test-durations.json from a Code Quality run's log.
+//   node scripts/playwright-shard.mjs record --run=<run id>
+//     rewrites scripts/ci-test-durations.json from the logs of a Code Quality
+//     run's Functional Smoke jobs, read through `gh api` (needs `gh auth login`).
 //
 // Every listed test is in exactly one shard: each goes to the shard with the
 // least time so far, longest first. A test's time is its file's seconds per
@@ -88,7 +89,7 @@ export function durationsFromLog(log) {
   const round = (seconds) => Math.round(seconds * 10) / 10;
   const files = Object.fromEntries([...byFile].sort(([a], [b]) => (a < b ? -1 : 1)).map(([file, all]) => [file, round(all.reduce((sum, each) => sum + each, 0) / all.length)]));
   const sorted = Object.values(files).sort((a, b) => a - b);
-  if (sorted.length === 0) throw new Error('The log has no passed Playwright test lines, so there is nothing to record. Pipe in a Code Quality run\'s log: gh run view <run id> --log.');
+  if (sorted.length === 0) throw new Error('The log has no passed Playwright test lines, so there is nothing to record. Give a Code Quality run whose Functional Smoke jobs ran: --run=<run id>.');
   return { default: sorted[Math.floor(sorted.length / 2)], files, tests: Object.fromEntries(Object.entries(own).sort(([a], [b]) => (a < b ? -1 : 1))) };
 }
 
@@ -141,10 +142,19 @@ function runShard(options) {
   });
 }
 
+/** The logs of a run's Functional Smoke jobs (first attempt), one after another. */
+function smokeLogs(run) {
+  const gh = (endpoint, ...args) => execFileSync('gh', ['api', endpoint, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const jobs = gh(`repos/greenfield-inc/Pane/actions/runs/${run}/attempts/1/jobs?per_page=100`, '--paginate', '--jq', '.jobs[] | select(.name | startswith("Functional Smoke")) | .id');
+  return jobs.split('\n').filter(Boolean).map((id) => gh(`repos/greenfield-inc/Pane/actions/jobs/${id}/logs`)).join('\n');
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === 'record') {
-    const durations = durationsFromLog(readFileSync(0, 'utf8'));
+    const run = /^--run=(\d+)$/.exec(argv[1] ?? '');
+    if (!run) throw new Error('record needs the run to read: node scripts/playwright-shard.mjs record --run=<run id>.');
+    const durations = durationsFromLog(smokeLogs(run[1]));
     writeFileSync(DURATIONS, `${JSON.stringify(durations, null, 2)}\n`);
     console.log(`Wrote ${path.relative(ROOT, DURATIONS)}: ${Object.keys(durations.files).length} files, ${Object.keys(durations.tests).length} tests with their own time.`);
     return;

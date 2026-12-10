@@ -360,7 +360,7 @@ config's tests, gives each the seconds per test its file has in
 Playwright ran fewer tests than its share. To change the number of shards,
 edit the job's matrix in `quality.yml`. When the shards drift apart, record the
 times again from a green `Code Quality` run on `main` and commit the file:
-`gh run view <run id> --log | node scripts/playwright-shard.mjs record`.
+`node scripts/playwright-shard.mjs record --run=<run id>`.
 
 `node scripts/ci-timings.mjs --since <date> --until <time>` writes
 `ci-timings.json`: the wall time (first job start to last job end, attempt 1)
