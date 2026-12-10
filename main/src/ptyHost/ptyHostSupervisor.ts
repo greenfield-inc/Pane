@@ -56,6 +56,7 @@ import type {
   PtyHostSuccessResult,
 } from './types';
 import { boundary, decodeBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { PaneError } from '../../../shared/paneError';
 
 /** Max restart attempts before we give up and leave the host down. */
 const MAX_RESTART_ATTEMPTS = 5;
@@ -88,6 +89,18 @@ const rendererFrameSchema = boundary.union(
   boundary.object({ type: boundary.literal('ack'), ptyId: boundary.string, bytes: boundary.number }),
   boundary.object({ type: boundary.literal('write'), ptyId: boundary.string, data: boundary.string }),
 );
+
+function toError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+function stoppedError(): PaneError {
+  return new PaneError(
+    'PTY_HOST_STOPPED',
+    'Pane\'s terminal host is stopped because Pane is quitting, so this terminal request was not sent.',
+    'Restart Pane.',
+  );
+}
 
 function decodeFrame<Value>(frame: JsonValue, schema: BoundarySchema<Value>): Value | undefined {
   try {
@@ -299,7 +312,7 @@ export class PtyHostSupervisor extends EventEmitter {
         this.fork(phase.restarts, phase.ready);
         return phase.ready.promise;
       case 'stopped':
-        return Promise.reject(new Error('PTY_HOST_STOPPED'));
+        return Promise.reject(stoppedError());
       case 'idle':
       case 'failed': {
         const ready = createDeferred();
@@ -318,7 +331,7 @@ export class PtyHostSupervisor extends EventEmitter {
     const phase = this.phase;
     if (phase.kind === 'stopped') return;
     this.phase = { kind: 'stopped' };
-    const error = new Error('PTY_HOST_STOPPED');
+    const error = stoppedError();
     this.release(phase);
     this.dispatcher.rejectAll(error);
     this.liveHandles.clear();
@@ -358,14 +371,24 @@ export class PtyHostSupervisor extends EventEmitter {
     // `ptyHostMain.js` is its sibling. Do NOT hardcode `main/dist/ptyHost/...`.
     const entry = path.join(__dirname, 'ptyHostMain.js');
 
-    const { port1: rpcPort, port2 } = new MessageChannelMain();
-
-    const execArgv = process.env.PANE_PTY_HOST_DEBUG ? ['--inspect-brk=9230'] : [];
-    const proc = utilityProcess.fork(entry, [], {
-      serviceName: 'pane-pty-host',
-      stdio: 'pipe',
-      execArgv,
-    });
+    // Creating the channel or forking can throw. Nothing holds a process yet,
+    // so only the port needs closing before the start counts as failed.
+    let channel: MessageChannelMain | undefined;
+    let proc: UtilityProcess;
+    try {
+      channel = new MessageChannelMain();
+      const execArgv = process.env.PANE_PTY_HOST_DEBUG ? ['--inspect-brk=9230'] : [];
+      proc = utilityProcess.fork(entry, [], {
+        serviceName: 'pane-pty-host',
+        stdio: 'pipe',
+        execArgv,
+      });
+    } catch (cause) {
+      channel?.port1.close();
+      this.onStartFailed(restarts, ready, toError(cause));
+      return;
+    }
+    const { port1: rpcPort, port2 } = channel;
 
     const startupTimer = setTimeout(() => {
       console.error(`[ptyHost] host did not signal ready within ${STARTUP_READY_TIMEOUT_MS}ms; killing host`);
@@ -374,6 +397,16 @@ export class PtyHostSupervisor extends EventEmitter {
 
     this.phase = { kind: 'starting', proc, rpcPort, startupTimer, restarts, ready };
 
+    try {
+      this.wireHost(proc, rpcPort, port2);
+    } catch (cause) {
+      // The phase holds the process, so this kills it and releases the rest.
+      this.onHostDown(proc, toError(cause));
+    }
+  }
+
+  /** Send the host its RPC port and listen to both. */
+  private wireHost(proc: UtilityProcess, rpcPort: MessagePortMain, port2: MessagePortMain): void {
     // Pipe UtilityProcess stdout/stderr into main's console with a `[ptyHost]`
     // prefix so operators can correlate host logs with main (plan line 423).
     proc.stdout?.on('data', (chunk: Buffer) => {
@@ -478,8 +511,8 @@ export class PtyHostSupervisor extends EventEmitter {
    *    remain intact so `ready-after-restart` can snapshot and respawn them.
    * 4. A host that fails its first start is not retried: `failed`, and
    *    `start()` rejects so index.ts falls back to legacy `pty.spawn`.
-   * 5. Emit `'restart'` (log-only; no renderer banner per locked decision).
-   * 6. Over the cap: `failed`. Otherwise `backoff` with exponential delay.
+   * 5. Over the cap: `failed`. Otherwise `backoff` with exponential delay.
+   * 6. Emit `'restart'` (log-only; no renderer banner per locked decision).
    */
   private onHostDown(proc: UtilityProcess, startupError: Error): void {
     const phase = this.phase;
@@ -489,35 +522,50 @@ export class PtyHostSupervisor extends EventEmitter {
     this.dispatcher.rejectAll(new Error('PTY_HOST_RESTARTED'));
     this.liveHandles.clear();
 
-    if (phase.kind === 'starting' && phase.restarts === 0) {
-      this.phase = { kind: 'failed', error: startupError };
-      phase.ready.reject(startupError);
+    if (phase.kind === 'starting') {
+      this.onStartFailed(phase.restarts, phase.ready, startupError);
+    } else {
+      this.retryOrGiveUp(phase.restarts, createDeferred());
+    }
+  }
+
+  /**
+   * A start attempt failed: the host went down before it was ready, or
+   * forking it threw. The first start fails outright; a restart is retried.
+   */
+  private onStartFailed(restarts: number, ready: Deferred, error: Error): void {
+    if (restarts === 0) {
+      this.phase = { kind: 'failed', error };
+      ready.reject(error);
       return;
     }
+    console.error('[ptyHost] restart failed', error);
+    this.retryOrGiveUp(restarts, ready);
+  }
 
-    const ready = phase.kind === 'starting' ? phase.ready : createDeferred();
-    if (phase.kind === 'starting') {
-      console.error('[ptyHost] restart failed', startupError);
-    }
-
-    if (phase.restarts >= MAX_RESTART_ATTEMPTS) {
+  private retryOrGiveUp(restarts: number, ready: Deferred): void {
+    if (restarts >= MAX_RESTART_ATTEMPTS) {
       console.error(
         `[ptyHost] giving up after ${MAX_RESTART_ATTEMPTS} restart attempts; PTY operations will fail until app restart`,
       );
-      const error = new Error('PTY_HOST_GAVE_UP');
+      const error = new PaneError(
+        'PTY_HOST_GAVE_UP',
+        `Pane's terminal host kept crashing and did not come back after ${MAX_RESTART_ATTEMPTS} restarts, so this terminal request was not sent.`,
+        'Restart Pane.',
+      );
       this.phase = { kind: 'failed', error };
       ready.reject(error);
       this.emit('restart');
       return;
     }
 
-    const backoff = Math.min(2000, 200 * 2 ** phase.restarts);
-    const restarts = phase.restarts + 1;
-    console.log(`[ptyHost] scheduling restart #${restarts} in ${backoff}ms`);
+    const backoff = Math.min(2000, 200 * 2 ** restarts);
+    const attempt = restarts + 1;
+    console.log(`[ptyHost] scheduling restart #${attempt} in ${backoff}ms`);
     this.phase = {
       kind: 'backoff',
-      restartTimer: setTimeout(() => this.fork(restarts, ready), backoff),
-      restarts,
+      restartTimer: setTimeout(() => this.fork(attempt, ready), backoff),
+      restarts: attempt,
       ready,
     };
     this.emit('restart');
@@ -599,7 +647,7 @@ export class PtyHostSupervisor extends EventEmitter {
         case 'failed':
           throw phase.error;
         case 'stopped':
-          throw new Error('PTY_HOST_STOPPED');
+          throw stoppedError();
       }
     }
   }

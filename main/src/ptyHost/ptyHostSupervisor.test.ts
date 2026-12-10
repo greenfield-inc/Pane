@@ -101,10 +101,10 @@ describe('PtyHostSupervisor', () => {
     supervisor.stop();
     supervisor.stop();
 
-    await expect(waiting).rejects.toThrow('PTY_HOST_STOPPED');
+    await expect(waiting).rejects.toMatchObject({ code: 'PTY_HOST_STOPPED' });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(forkCount()).toBe(1);
-    await expect(supervisor.start()).rejects.toThrow('PTY_HOST_STOPPED');
+    await expect(supervisor.start()).rejects.toMatchObject({ code: 'PTY_HOST_STOPPED' });
     expect(forkCount()).toBe(1);
   });
 
@@ -154,6 +154,42 @@ describe('PtyHostSupervisor', () => {
     supervisor.stop();
   });
 
+  it('retries a restart whose fork or init message throws, and kills the half-started host', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    hostReady(0);
+    await started;
+    hostExits(0);
+    const write = supervisor.write('pty-1', 'ls\n');
+
+    const fork = vi.mocked(utilityProcess.fork);
+    const forkHost = fork.getMockImplementation();
+    if (!forkHost) throw new Error('the electron stand-in has no fork implementation');
+    fork.mockImplementationOnce(() => {
+      throw new Error('spawn EAGAIN');
+    });
+    fork.mockImplementationOnce((...args) => {
+      const proc = forkHost(...args);
+      vi.mocked(proc.postMessage).mockImplementation(() => {
+        throw new Error('init frame refused');
+      });
+      return proc;
+    });
+
+    await vi.advanceTimersByTimeAsync(200); // restart 1: fork throws
+    await vi.advanceTimersByTimeAsync(400); // restart 2: the init message throws
+    expect(fork.mock.results[2].value.kill).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(800); // restart 3: host 3 forks
+    expect(forkCount()).toBe(4);
+    hostReady(3);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(requests(3)).toMatchObject([{ method: 'write', args: { ptyId: 'pty-1', data: 'ls\n' } }]);
+    hostAnswers(3);
+    await write;
+    supervisor.stop();
+  });
+
   it('rejects a waiting RPC when the host gives up after five restarts', async () => {
     const supervisor = new PtyHostSupervisor();
     const started = supervisor.start();
@@ -161,7 +197,7 @@ describe('PtyHostSupervisor', () => {
     await started;
     hostExits(0);
     const write = supervisor.write('pty-1', 'ls\n');
-    const writeFailure = expect(write).rejects.toThrow('PTY_HOST_GAVE_UP');
+    const writeFailure = expect(write).rejects.toMatchObject({ code: 'PTY_HOST_GAVE_UP' });
 
     for (let restart = 1; restart <= 5; restart += 1) {
       await vi.advanceTimersByTimeAsync(2_000);
@@ -171,6 +207,6 @@ describe('PtyHostSupervisor', () => {
     await writeFailure;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(forkCount()).toBe(6);
-    await expect(supervisor.write('pty-1', 'ls\n')).rejects.toThrow('PTY_HOST_GAVE_UP');
+    await expect(supervisor.write('pty-1', 'ls\n')).rejects.toMatchObject({ code: 'PTY_HOST_GAVE_UP' });
   });
 });
