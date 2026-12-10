@@ -130,9 +130,17 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   // The mounted <webview>, as state so its listeners attach whenever it mounts:
   // SkeletonSwap can mount it from its own timer, without a render of this panel.
   const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
+  // The page's webContents id, for IPC about it. Also state, so docked DevTools follow a remounted webview.
+  // Null while no <webview> is mounted: the id of a page that unloaded names nothing in main.
+  const pageWcIdRef = useRef<number | null>(null);
+  const [pageWcId, setPageWcId] = useState<number | null>(null);
   const attachWebview = useCallback((element: Electron.WebviewTag | null) => {
     webviewRef.current = element;
     setWebview(element);
+    if (!element) {
+      pageWcIdRef.current = null;
+      setPageWcId(null);
+    }
   }, []);
   const devToolsPlaceholderRef = useRef<HTMLDivElement>(null);
   // Expand to fill the main content (T-161): BrowserLayer draws this tab's page element over it.
@@ -216,10 +224,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     );
     return () => { cancelled = true; };
   }, [panel.id, isFileUrl, isHostFileUrl]);
-
-  // The page's webContents id, for IPC about it. Also state, so docked DevTools follow a remounted webview.
-  const pageWcIdRef = useRef<number | null>(null);
-  const [pageWcId, setPageWcId] = useState<number | null>(null);
 
   // Pane find (Cmd/Ctrl+F). The root holds both the URL bar and the page, so
   // Cmd+F from either routes here. findInPage only works after dom-ready.
@@ -414,7 +418,14 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     if (devToolsPageRef.current !== pageWcId) {
       // First open, or the webview remounted as a new page: main removed the old page's view with it.
       devToolsPageRef.current = pageWcId;
-      window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el));
+      void window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el))
+        .then((result: { success?: boolean; error?: string } | undefined) => {
+          // Main drew nothing (the page went first): an open column over no view would stay empty.
+          if (result?.success !== false || devToolsPageRef.current !== pageWcId) return;
+          devToolsPageRef.current = null;
+          setDevToolsOpen(false);
+          setUrlError(result.error || 'Pane could not open DevTools for this page');
+        });
     } else {
       window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcId, devToolsBounds(el));
     }
@@ -769,6 +780,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             devToolsOpen && 'bg-surface-hover text-text-primary'
           )}
           title="Toggle DevTools"
+          aria-pressed={devToolsOpen}
         >
           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="16 18 22 12 16 6" />

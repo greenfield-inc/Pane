@@ -284,3 +284,52 @@ test('a sign-in Google refuses shows one line for its page, which opens that pag
   await guestEvent(page, 'did-navigate', 'https://accounts.google.com/v3/signin/identifier');
   await expect(line).toHaveCount(0);
 });
+
+test.describe('DevTools', () => {
+  /** The guest page finishes loading as the page main knows by `id`. */
+  async function pageLoads(page: Page, id: number): Promise<void> {
+    await page.locator('webview').evaluate((element, wcId) => { Object.assign(element, { getWebContentsId: () => wcId }); }, id);
+    await guestEvent(page, 'dom-ready', 'http://localhost:5173/app');
+  }
+  const devTools = (page: Page) => page.getByTitle('Toggle DevTools');
+  const openedFor = (page: Page) => page.evaluate(() => window.portsTest.devToolsOpenedFor);
+
+  test('says why they could not open, and opens them on the next press', async ({ page }) => {
+    await openBrowserPanel(page, 'http://localhost:5173/app');
+    await loadConfig(page, 'local');
+    await pageLoads(page, 7);
+    await page.evaluate(() => { window.portsTest.devToolsError = "This tab's page closed before its DevTools could open, so no DevTools opened."; });
+
+    await devTools(page).click();
+    await expect(page.getByText("This tab's page closed before its DevTools could open, so no DevTools opened.")).toBeVisible();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'false');
+
+    await page.evaluate(() => { window.portsTest.devToolsError = null; });
+    await devTools(page).click();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'true');
+    expect(await openedFor(page)).toEqual([7, 7]);
+  });
+
+  test('are not asked for a page the tab has unloaded, and follow the page that loads next', async ({ page }) => {
+    await openBrowserPanel(page, 'http://localhost:5173/app');
+    await loadConfig(page, 'remote');
+    const tunnelled = (localPort: number): ListeningPortsSnapshot => ({
+      host: 'devbox',
+      ports: [{ port: 5173, pid: 1, process: 'node', group: 'other', kind: 'web', localPort }],
+    });
+    await answerPortsList(page, tunnelled(5174));
+    await pageLoads(page, 7);
+
+    // The host stops listening: the page is gone, and its id with it.
+    await emitPorts(page, { host: 'devbox', ports: [] });
+    await expect(page.locator('webview')).toHaveCount(0);
+    await devTools(page).click();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'false');
+
+    await emitPorts(page, tunnelled(5175));
+    await pageLoads(page, 8);
+    await devTools(page).click();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'true');
+    expect(await openedFor(page)).toEqual([8]);
+  });
+});

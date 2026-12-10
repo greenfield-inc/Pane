@@ -41,6 +41,10 @@ export interface PortsTest {
   finishLocalOpen: (() => void) | null;
   /** Makes the next `openLocalPage` calls wait for `finishLocalOpen`. */
   holdLocalOpens(): void;
+  /** Why main cannot open DevTools for the page; null opens them. */
+  devToolsError: string | null;
+  /** The page ids main was asked to open DevTools for, in order. */
+  devToolsOpenedFor: number[];
   /** Whether the panel listens for this event on this `<webview>` now. */
   listensTo(webview: Element, type: string): boolean;
 }
@@ -90,6 +94,8 @@ const portsTest: PortsTest = {
   openExternalError: null,
   finishLocalOpen: null,
   holdLocalOpens: () => { localOpenHeld = true; },
+  devToolsError: null,
+  devToolsOpenedFor: [],
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
 
@@ -105,8 +111,12 @@ Object.assign(window, {
       if (localOpenHeld) await new Promise<void>(resolve => { portsTest.finishLocalOpen = resolve; });
       return { success: true };
     },
-    invoke: (channel: string) => {
+    invoke: (channel: string, ...args: unknown[]) => {
       if (channel === 'ports:list') return portLists.request();
+      if (channel === 'browser-panel:open-devtools-inline') {
+        if (typeof args[0] === 'number') portsTest.devToolsOpenedFor.push(args[0]);
+        return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
+      }
       // This computer is the host, so a file page reads its own disk.
       if (channel === 'browser-panel:prepare-file') return Promise.resolve({ partition: null });
       return Promise.resolve(undefined);
