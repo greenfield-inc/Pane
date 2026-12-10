@@ -84,7 +84,7 @@ if [[ $CMD =~ ${START}p?npm(\ --filter\ [^\ ]+|\ -[^\ ]+)*\ publish$END ]] && ! 
   block "'npm publish' publishes a package. Never publish unless asked; when asked, ask the person to run it ('--dry-run' is allowed)."
 fi
 
-if [[ $CMD =~ electron-builder[^\;\&\|]*\ (--publish|-p)[\ =]always ]]; then
+if [[ $CMD =~ ${START}electron-builder[^\;\&\|]*\ (--publish|-p)[\ =]always ]]; then
   block "'electron-builder --publish always' uploads a release. Build with '--publish never'."
 fi
 

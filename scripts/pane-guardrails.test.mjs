@@ -85,6 +85,7 @@ const ALLOWED = [
   'gh pr create --title "Add pnpm dev guard"',
   'git commit -m "never run pnpm electron-dev or rm -rf ~/.pane"',
   "echo 'npm publish and gh release create v1 are blocked'",
+  "cat > notes.md <<'EOF'\nRun `pnpm dev` with a test data folder; `electron-builder --mac --publish always` and `npm publish` are blocked.\nEOF",
   'ls -la',
 ];
 
