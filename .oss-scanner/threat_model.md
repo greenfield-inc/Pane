@@ -5,8 +5,7 @@ Cursor and others) in parallel git worktrees. Each agent runs in a real
 terminal with the user's shell access. Pane also runs a local daemon that the
 `runpane` CLI and the `pane` MCP server talk to, and it can optionally serve
 the Remote Pane web app (PWA) and other machines over Tailscale. Phones reach
-it through the PWA, its Capacitor shell (`mobile/`) and a React Native
-companion app (`native/`).
+it through the PWA and a React Native companion app (`native/`).
 [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) shows how the processes fit
 together.
 
@@ -35,8 +34,8 @@ device on the network, or another local process.
 ## In scope
 
 All of Pane's own code: `main/`, `frontend/`, `shared/`, `packages/runpane`
-and `packages/runpane-py`, the React Native companion in `native/`, and
-`mobile/` where it differs from `frontend/`. The parts that matter most:
+and `packages/runpane-py`, and the React Native companion in `native/`. The
+parts that matter most:
 
 1. **Main process and IPC.** The renderer is sandboxed with context isolation
    and reaches the main process only through `main/src/preload.ts`. The
@@ -181,7 +180,7 @@ together.
 - The Windows- and macOS-only paths (named pipes, WSL, `codesign`, the
   universal-binary checks) cannot run in this Linux image. Read them, but do not
   report "does not work on Linux". The same goes for the iOS and Android
-  builds of `native/` and `mobile/`: read their source and run the native
+  builds of `native/`: read their source and run the native
   Vitest suite, since the apps themselves cannot start in this image.
 - Test fixtures and `__fixtures__/` directories with deliberately hostile
   content.

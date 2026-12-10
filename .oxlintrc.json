@@ -383,9 +383,7 @@
       "files": [
         "frontend/src/**/*.{ts,tsx}",
         "main/src/**/*.ts",
-        "packages/runpane/src/**/*.ts",
-        "mobile/src/**/*.ts",
-        "mobile/scripts/**/*.mjs"
+        "packages/runpane/src/**/*.ts"
       ],
       "rules": {
         "typescript/no-require-imports": "error"

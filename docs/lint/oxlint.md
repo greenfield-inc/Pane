@@ -49,7 +49,7 @@ Rules with options or a narrower scope:
 | `eslint/no-unused-vars` | everywhere | names starting with `_` and rest-sibling omissions are allowed |
 | `eslint/prefer-const` | everywhere | a variable a closure reads before its one assignment may stay `let` |
 | `jsx-a11y/no-static-element-interactions` | everywhere | checks `onClick` only |
-| `typescript/no-require-imports` | `frontend/src`, `main/src`, `packages/runpane/src`, `mobile/src`, `mobile/scripts` | error |
+| `typescript/no-require-imports` | `frontend/src`, `main/src`, `packages/runpane/src` | error |
 | `eslint/no-console` | `frontend/src` | `console.warn` and `console.error` allowed |
 | `react/exhaustive-deps` | `frontend/src` | warning |
 | `react/only-export-components` | `frontend/src` | warning, constant exports allowed |
