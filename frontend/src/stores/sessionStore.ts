@@ -719,73 +719,110 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       clearTimeout(state.gitStatusBatchTimer);
     }
 
-    const loadingUpdates = Array.from(state.pendingGitStatusLoading, ([sessionId, loading]) => ({
-      sessionId,
-      loading,
-    }));
-    const statusUpdates = Array.from(state.pendingGitStatusUpdates, ([sessionId, status]) => ({
-      sessionId,
-      status,
-    }));
+    const loadingUpdates = state.pendingGitStatusLoading;
+    const statusUpdates = state.pendingGitStatusUpdates;
+    const hasLoading = loadingUpdates.size > 0;
+    const hasStatus = statusUpdates.size > 0;
 
-    // Reset the queues before publishing their snapshots so every observable
-    // collection gets a new identity and subsequent updates start a fresh batch.
-    set({
-      gitStatusBatchTimer: null,
-      pendingGitStatusLoading: new Map(),
-      pendingGitStatusUpdates: new Map(),
+    // Consolidate queue reset + loading + status updates into one atomic store update
+    // instead of three consecutive set() calls per batch tick.
+    set((current) => {
+      let nextLoadingSet = current.gitStatusLoading;
+      if (hasLoading || hasStatus) {
+        let loadingChanged = false;
+        const copy = new Set(current.gitStatusLoading);
+        loadingUpdates.forEach((loading, sessionId) => {
+          if (loading) {
+            if (!copy.has(sessionId)) { copy.add(sessionId); loadingChanged = true; }
+          } else if (copy.delete(sessionId)) {
+            loadingChanged = true;
+          }
+        });
+        statusUpdates.forEach((_status, sessionId) => {
+          if (copy.delete(sessionId)) loadingChanged = true;
+        });
+        if (loadingChanged) nextLoadingSet = copy;
+      }
+
+      let nextSessions = current.sessions;
+      if (hasStatus) {
+        let sessionsModified = false;
+        for (let i = 0; i < current.sessions.length; i++) {
+          const newStatus = statusUpdates.get(current.sessions[i].id);
+          if (newStatus) {
+            if (!sessionsModified) {
+              nextSessions = current.sessions.slice();
+              sessionsModified = true;
+            }
+            nextSessions[i] = { ...current.sessions[i], gitStatus: newStatus };
+          }
+        }
+      }
+
+      let nextActiveMainRepoSession = current.activeMainRepoSession;
+      if (hasStatus && nextActiveMainRepoSession) {
+        const mainRepoUpdate = statusUpdates.get(nextActiveMainRepoSession.id);
+        if (mainRepoUpdate) {
+          nextActiveMainRepoSession = { ...nextActiveMainRepoSession, gitStatus: mainRepoUpdate };
+        }
+      }
+
+      return {
+        gitStatusBatchTimer: null,
+        pendingGitStatusLoading: new Map(),
+        pendingGitStatusUpdates: new Map(),
+        gitStatusLoading: nextLoadingSet,
+        sessions: nextSessions,
+        activeMainRepoSession: nextActiveMainRepoSession,
+      };
     });
-
-    if (loadingUpdates.length > 0) {
-      get().setGitStatusLoadingBatch(loadingUpdates);
-    }
-
-    if (statusUpdates.length > 0) {
-      get().updateSessionGitStatusBatch(statusUpdates);
-    }
   },
   
   cleanupInactiveSessions: () => set((state) => {
-    // Performance: Clear output data for inactive sessions to free memory
+    // Performance: Clear output data for inactive sessions to free memory,
+    // returning the existing state untouched when nothing exceeds the cap.
     const activeId = state.activeSessionId;
     const MAX_INACTIVE_OUTPUTS = 50; // Even less for inactive sessions
-    
-    // Create new sessions array with trimmed outputs for inactive sessions
-    const cleanedSessions = state.sessions.map(session => {
-      if (session.id === activeId) {
-        // Don't touch active session
-        return session;
-      }
-      
-      // For inactive sessions, aggressively trim outputs
+
+    let sessionsChanged = false;
+    let cleanedSessions = state.sessions;
+    for (let i = 0; i < state.sessions.length; i++) {
+      const session = state.sessions[i];
+      if (session.id === activeId) continue;
       if (session.output && session.output.length > MAX_INACTIVE_OUTPUTS) {
-        return {
+        if (!sessionsChanged) {
+          cleanedSessions = state.sessions.slice();
+          sessionsChanged = true;
+        }
+        cleanedSessions[i] = {
           ...session,
           output: session.output.slice(-MAX_INACTIVE_OUTPUTS),
-          jsonMessages: session.jsonMessages ? session.jsonMessages.slice(-25) : []
+          jsonMessages: session.jsonMessages ? session.jsonMessages.slice(-25) : [],
         };
       }
-      
-      return session;
-    });
-    
-    // Also cleanup terminal outputs for inactive sessions
-    const cleanedTerminalOutput: Record<string, string[]> = {};
-    Object.keys(state.terminalOutput).forEach(sessionId => {
-      if (sessionId === activeId) {
-        // Keep active session's terminal output
-        cleanedTerminalOutput[sessionId] = state.terminalOutput[sessionId];
-      } else if (state.terminalOutput[sessionId].length > 50) {
-        // Trim inactive session's terminal output more aggressively
-        cleanedTerminalOutput[sessionId] = state.terminalOutput[sessionId].slice(-50);
-      } else {
-        cleanedTerminalOutput[sessionId] = state.terminalOutput[sessionId];
+    }
+
+    let terminalOutputChanged = false;
+    let cleanedTerminalOutput = state.terminalOutput;
+    for (const sessionId of Object.keys(state.terminalOutput)) {
+      if (sessionId === activeId) continue;
+      const lines = state.terminalOutput[sessionId];
+      if (lines.length > 50) {
+        if (!terminalOutputChanged) {
+          cleanedTerminalOutput = { ...state.terminalOutput };
+          terminalOutputChanged = true;
+        }
+        cleanedTerminalOutput[sessionId] = lines.slice(-50);
       }
-    });
-    
+    }
+
+    if (!sessionsChanged && !terminalOutputChanged) {
+      return state;
+    }
+
     return {
       sessions: cleanedSessions,
-      terminalOutput: cleanedTerminalOutput
+      terminalOutput: cleanedTerminalOutput,
     };
   }),
 

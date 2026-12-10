@@ -1,6 +1,19 @@
 import fs from 'fs';
 import path from 'path';
+import {
+  brotliCompress,
+  constants as zlibConstants,
+  gzip,
+  zstdCompress,
+} from 'zlib';
+import { promisify } from 'util';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+
+const gzipAsync = promisify(gzip);
+const brotliAsync = promisify(brotliCompress);
+const zstdAsync = promisify(zstdCompress);
+
+type StaticAssetEncoding = 'zstd' | 'br' | 'gzip' | 'identity';
 
 export interface RemotePwaAssetResponse {
   handled: boolean;
@@ -11,7 +24,29 @@ export interface RemotePwaAssetResponse {
 
 interface RemotePwaAssetOptions {
   distRoot?: string;
+  acceptEncoding?: string | null;
+  ifNoneMatch?: string | null;
 }
+
+interface CachedAssetEntry {
+  body: Buffer;
+  encoding: StaticAssetEncoding;
+  etag: string;
+}
+
+const MAX_ASSET_CACHE_ENTRIES = 128;
+const MIN_ASSET_COMPRESS_BYTES = 256;
+const assetCache = new Map<string, CachedAssetEntry>();
+
+const COMPRESSIBLE_EXTENSIONS = new Set([
+  '.css',
+  '.html',
+  '.js',
+  '.json',
+  '.map',
+  '.svg',
+  '.webmanifest',
+]);
 
 interface ContentTypeByExtension {
   [extension: string]: string;
@@ -79,7 +114,7 @@ export async function getRemotePwaAssetResponse(
 
   const relativePath = getRelativePwaPath(pathname);
   if (!relativePath) {
-    return readAsset(indexPath, 'no-cache');
+    return readAsset(indexPath, 'no-cache', options);
   }
 
   const requestedPath = path.resolve(distRoot, relativePath);
@@ -89,10 +124,10 @@ export async function getRemotePwaAssetResponse(
 
   const stat = await statFile(requestedPath);
   if (stat?.isFile()) {
-    return readAsset(requestedPath, 'public, max-age=31536000, immutable');
+    return readAsset(requestedPath, 'public, max-age=31536000, immutable', options, stat);
   }
 
-  return readAsset(indexPath, 'no-cache');
+  return readAsset(indexPath, 'no-cache', options);
 }
 
 function findRemotePwaDistRoot(): string | null {
@@ -161,18 +196,145 @@ async function statFile(filePath: string): Promise<fs.Stats | null> {
   }
 }
 
-async function readAsset(filePath: string, cacheControl: string): Promise<RemotePwaAssetResponse> {
-  const body = await fs.promises.readFile(filePath);
+function parseAcceptedStaticEncoding(acceptEncoding: string | null | undefined): StaticAssetEncoding {
+  if (!acceptEncoding) return 'identity';
+  const weights = new Map<string, number>();
+  for (const part of acceptEncoding.split(',')) {
+    const segments = part.trim().toLowerCase().split(';');
+    const coding = segments[0]?.trim();
+    if (!coding) continue;
+    let q = 1;
+    for (let i = 1; i < segments.length; i += 1) {
+      const match = /^q\s*=\s*(\d(?:\.\d{0,3})?)$/.exec(segments[i].trim());
+      if (match) q = Number.parseFloat(match[1]);
+    }
+    if (q > 0) weights.set(coding, Math.max(weights.get(coding) ?? 0, q));
+  }
+  const candidates: StaticAssetEncoding[] = ['br', 'zstd', 'gzip'];
+  let best: StaticAssetEncoding = 'identity';
+  let bestQ = 0;
+  for (const candidate of candidates) {
+    const q = weights.get(candidate) ?? 0;
+    if (q > bestQ) {
+      bestQ = q;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+function etagMatches(ifNoneMatch: string | null | undefined, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === '*') return true;
+  const normalizedTarget = etag.replace(/^W\//, '');
+  return trimmed.split(',').some((candidate) => candidate.trim().replace(/^W\//, '') === normalizedTarget);
+}
+
+async function compressStaticBuffer(raw: Buffer, encoding: StaticAssetEncoding): Promise<{ body: Buffer; encoding: StaticAssetEncoding }> {
+  if (encoding === 'identity' || raw.byteLength < MIN_ASSET_COMPRESS_BYTES) {
+    return { body: raw, encoding: 'identity' };
+  }
+  try {
+    let compressed: Buffer;
+    if (encoding === 'br') {
+      compressed = await brotliAsync(raw, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
+          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+        },
+      });
+    } else if (encoding === 'zstd') {
+      compressed = await zstdAsync(raw);
+    } else {
+      compressed = await gzipAsync(raw, { level: 6 });
+    }
+    if (compressed.byteLength < raw.byteLength) {
+      return { body: compressed, encoding };
+    }
+  } catch {
+    // Fall back to uncompressed asset on codec errors.
+  }
+  return { body: raw, encoding: 'identity' };
+}
+
+function setCachedAsset(key: string, entry: CachedAssetEntry): void {
+  assetCache.delete(key);
+  assetCache.set(key, entry);
+  while (assetCache.size > MAX_ASSET_CACHE_ENTRIES) {
+    const oldest = assetCache.keys().next().value;
+    if (oldest === undefined) break;
+    assetCache.delete(oldest);
+  }
+}
+
+async function readAsset(
+  filePath: string,
+  cacheControl: string,
+  options: RemotePwaAssetOptions = {},
+  precomputedStat?: fs.Stats,
+): Promise<RemotePwaAssetResponse> {
+  const stat = precomputedStat ?? await statFile(filePath);
+  const etag = stat ? `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"` : undefined;
+  const ext = path.extname(filePath).toLowerCase();
+  const compressible = COMPRESSIBLE_EXTENSIONS.has(ext);
+  const requestedEncoding: StaticAssetEncoding = compressible
+    ? parseAcceptedStaticEncoding(options.acceptEncoding)
+    : 'identity';
+
+  if (etag && etagMatches(options.ifNoneMatch, etag)) {
+    const headers: NonNullable<RemotePwaAssetResponse['headers']> = {
+      'Cache-Control': cacheControl,
+      ETag: etag,
+      ...APP_SECURITY_HEADERS,
+    };
+    if (compressible) {
+      headers.Vary = 'Accept-Encoding';
+    }
+    return {
+      handled: true,
+      statusCode: 304,
+      headers,
+      body: '',
+    };
+  }
+
+  const cacheKey = stat ? `${filePath}|${stat.size}|${Math.trunc(stat.mtimeMs)}|${requestedEncoding}` : null;
+  let cached = cacheKey ? assetCache.get(cacheKey) : undefined;
+  if (cached && cacheKey) {
+    // Refresh LRU order.
+    assetCache.delete(cacheKey);
+    assetCache.set(cacheKey, cached);
+  } else {
+    const raw = await fs.promises.readFile(filePath);
+    const result = await compressStaticBuffer(raw, requestedEncoding);
+    cached = {
+      body: result.body,
+      encoding: result.encoding,
+      etag: etag ?? `W/"${raw.byteLength.toString(16)}"`,
+    };
+    if (cacheKey) setCachedAsset(cacheKey, cached);
+  }
+
+  const headers: NonNullable<RemotePwaAssetResponse['headers']> = {
+    'Cache-Control': cacheControl,
+    'Content-Length': String(cached.body.byteLength),
+    'Content-Type': getContentType(filePath),
+    ETag: cached.etag,
+    ...APP_SECURITY_HEADERS,
+  };
+  if (compressible) {
+    headers.Vary = 'Accept-Encoding';
+  }
+  if (cached.encoding !== 'identity') {
+    headers['Content-Encoding'] = cached.encoding;
+  }
+
   return {
     handled: true,
     statusCode: 200,
-    headers: {
-      'Cache-Control': cacheControl,
-      'Content-Length': String(body.byteLength),
-      'Content-Type': getContentType(filePath),
-      ...APP_SECURITY_HEADERS,
-    },
-    body,
+    headers,
+    body: cached.body,
   };
 }
 

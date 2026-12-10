@@ -87,7 +87,11 @@ function remoteTodosApi(adapter: RemoteRuntimeAdapter): TodosApi {
     onChanged: (listener) => {
       const stopEvents = adapter.onEvent((event) => { if (event.channel === 'todos:changed') listener(); });
       // Events missed while the connection was down: read again once it is back.
-      const stopStatus = adapter.onStatus((state) => { if (state.status === 'connected') listener(); });
+      let previousStatus = adapter.getStatus().status;
+      const stopStatus = adapter.onStatus((state) => {
+        if (state.status === 'connected' && previousStatus !== 'connected') listener();
+        previousStatus = state.status;
+      });
       return () => { stopEvents(); stopStatus(); };
     },
     // Inline: an HTML page comes as its text, since the computer's file URL means nothing here.
@@ -126,7 +130,11 @@ function remoteNotifyApi(adapter: RemoteRuntimeAdapter): NotifyApi {
       // The event carries the state too; reading it back keeps one typed path, as the phone app does.
       const stopEvents = adapter.onEvent((event) => { if (event.channel === 'notify:shared-changed') reread(listener); });
       // Changes missed while the connection was down: read again once it is back.
-      const stopStatus = adapter.onStatus((state) => { if (state.status === 'connected') reread(listener); });
+      let previousStatus = adapter.getStatus().status;
+      const stopStatus = adapter.onStatus((state) => {
+        if (state.status === 'connected' && previousStatus !== 'connected') reread(listener);
+        previousStatus = state.status;
+      });
       return () => { stopEvents(); stopStatus(); publish = null; };
     },
     run: async (command) => {

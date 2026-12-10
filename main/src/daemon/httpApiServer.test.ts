@@ -1063,6 +1063,86 @@ describe('PaneRemoteHttpApiServer', () => {
     expect(JSON.parse(zlib.gunzipSync(compressed.raw).toString('utf8'))).toEqual({ ok: true, result: sessions });
   });
 
+  it('strips duplicate buffers from remote terminal:getState responses', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:getState', async (panelId: string) => (
+      panelId === 'alt'
+        ? {
+            isInitialized: true,
+            isAlternateScreen: true,
+            scrollbackBuffer: 'unused-raw-scrollback',
+            alternateScreenBuffer: 'unused-raw-alt',
+            serializedBuffer: '\x1b[?1049hLIVE_FRAME',
+          }
+        : {
+            isInitialized: true,
+            isAlternateScreen: false,
+            scrollbackBuffer: 'normal-scrollback',
+            alternateScreenBuffer: 'stale-alt',
+          }
+    ));
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    const altRes = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:getState', args: ['alt'] }, 'secret-token');
+    expect(altRes.statusCode).toBe(200);
+    expect(altRes.body).toEqual({
+      ok: true,
+      result: {
+        isInitialized: true,
+        isAlternateScreen: true,
+        scrollbackBuffer: '',
+        alternateScreenBuffer: '',
+        serializedBuffer: '\x1b[?1049hLIVE_FRAME',
+      },
+    });
+
+    const normalRes = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:getState', args: ['normal'] }, 'secret-token');
+    expect(normalRes.statusCode).toBe(200);
+    expect(normalRes.body).toEqual({
+      ok: true,
+      result: {
+        isInitialized: true,
+        isAlternateScreen: false,
+        scrollbackBuffer: 'normal-scrollback',
+        alternateScreenBuffer: '',
+      },
+    });
+  });
+
+  it('scopes SSE terminal:output to visible panels once a client reports terminal visibility', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:setVisibility', async () => true);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    const stream = await openEventStream(server, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'scoped-runtime' });
+    expect((await stream.nextEvent()).event).toBe('ready');
+    expect((await stream.nextEvent()).event).toBe('heartbeat');
+
+    // Mark only panel-visible as visible for this runtime.
+    const vis = await requestJson(
+      server,
+      'POST',
+      '/invoke',
+      { channel: 'terminal:setVisibility', args: ['panel-visible', true, 'v1'], runtimeId: 'scoped-runtime' },
+      'secret-token',
+    );
+    expect(vis.statusCode).toBe(200);
+
+    server.getEventSink().send('terminal:output', { sessionId: 's1', panelId: 'panel-hidden', output: 'should-not-arrive' });
+    server.getEventSink().send('terminal:output', { sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' });
+
+    const received = await stream.nextEvent();
+    expect(JSON.parse(received.data.join('\n'))).toMatchObject({
+      channel: 'terminal:output',
+      args: [{ sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' }],
+    });
+    stream.close();
+  });
+
   it('accepts browser SSE auth metadata from query params', async () => {
     const registry = new PaneCommandRegistry();
     const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));

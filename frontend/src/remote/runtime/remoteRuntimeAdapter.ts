@@ -185,7 +185,13 @@ export class RemoteRuntimeAdapter {
       }
       callback(view);
     }),
-    onReconnect: callback => this.onStatus(state => { if (state.status === 'connected') callback(); }),
+    onReconnect: callback => {
+      let previousStatus = this.getStatus().status;
+      return this.onStatus(state => {
+        if (state.status === 'connected' && previousStatus !== 'connected') callback();
+        previousStatus = state.status;
+      });
+    },
   };
 
   /** A Session's overview on the host, read again when its Panes, states or reports change or the connection returns. */
