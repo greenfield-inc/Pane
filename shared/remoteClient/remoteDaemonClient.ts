@@ -634,6 +634,8 @@ export class RemoteDaemonClient {
     const abortStream = () => stream.abort();
     signal.addEventListener('abort', abortStream, { once: true });
     const armStaleTimer = () => {
+      // A stream replaced while it waited (for the runtime id, say) leaves the timer to the newer one.
+      if (stream.signal.aborted) return;
       this.lifecycle.arm('heartbeat', () => {
         if (stream.signal.aborted) return;
         stream.abort();
