@@ -708,7 +708,7 @@ export function HeadlessFileTree({
         showSearch,
       });
     }
-  }, [expandedItems, searchQuery, showSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [expandedItems, searchQuery, showSearch]); // oxlint-disable-line react/exhaustive-deps -- reports tree state changes only; a new onTreeStateChange callback is not one
 
   // Keyboard shortcuts
   useEffect(() => {

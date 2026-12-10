@@ -84,13 +84,13 @@ for (const fullscreen of [false, true]) {
         for (const [key, expected] of [
           ['Control+a', '\x01'], ['Control+d', '\x04'], ['Control+q', '\x11'],
         ]) {
-          await page.evaluate(() => window.__terminalInputMessages.length = 0);
+          await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
           await page.keyboard.press(key);
           expect.soft(await inputMessages(page), key).toEqual([expected]);
         }
       }
       for (const { key, vt, win32: records } of cases) {
-        await page.evaluate(() => window.__terminalInputMessages.length = 0);
+        await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
         await page.keyboard.press(key);
         // Pane owns Shift+Up for scrollback outside a fullscreen TUI. Modifier
         // transitions still pass through; the arrow itself must stay consumed.
@@ -101,7 +101,7 @@ for (const fullscreen of [false, true]) {
         expect(await inputMessages(page), key).toEqual(expected);
       }
       // Pane's navigation keys leave the shell and full-screen programs alike.
-      await page.evaluate(() => window.__terminalInputMessages.length = 0);
+      await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
       await page.keyboard.press('F6');
       expect(await inputMessages(page), 'F6').toEqual([]);
     });

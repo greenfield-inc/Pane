@@ -28,7 +28,7 @@ export function ArchiveButton({ className }: { className?: string }) {
   const { hasLoadedArchived, load } = archived;
   useEffect(() => {
     if (hasLoadedArchived) load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change in running jobs reloads
+    // oxlint-disable-next-line react/exhaustive-deps -- only a change in running jobs reloads
   }, [jobs.activeCount]);
 
   return (

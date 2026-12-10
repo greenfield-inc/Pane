@@ -17,6 +17,6 @@ export function useAllMachinesTree() {
   return useMemo(() => {
     const views = machineViews({ machines, snapshots, entries });
     return { views, tree: buildAllMachinesTree(views, { sessions: sessionOrder, panes: paneOrder }, todoSessions), activeMachineId: entries.find((entry) => entry.active)?.id ?? null };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- clock only marks time passing
+    // oxlint-disable-next-line react/exhaustive-deps -- clock only marks time passing
   }, [machines, snapshots, entries, clock, sessionOrder, paneOrder, todoSessions]);
 }

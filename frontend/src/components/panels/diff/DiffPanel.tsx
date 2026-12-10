@@ -160,7 +160,7 @@ const DiffPanel: React.FC<DiffPanelProps> = ({
 
       return () => clearTimeout(timer);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- panel.state/diffState intentionally excluded: they are written inside this effect via IPC and must not re-trigger it
+  // oxlint-disable-next-line react/exhaustive-deps -- panel.state/diffState intentionally excluded: they are written inside this effect via IPC and must not re-trigger it
   }, [isActive, isStale, panel.id, sessionId]);
 
   const prLabel = session?.gitStatus?.prNumber
