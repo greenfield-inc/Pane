@@ -53,6 +53,9 @@ for (const group of groups('', files).sort((left, right) => right.size - left.si
   smallest.size += group.size;
 }
 
+// A suppression comment that no longer suppresses anything fails the run, so stale ones are deleted.
+const UNUSED_DIRECTIVES = '--report-unused-disable-directives-severity=error';
+
 const runs = shards
   .filter((shard) => shard.paths.length > 0)
   .map(
@@ -61,7 +64,7 @@ const runs = shards
         const child = spawn(
           process.execPath,
           // A shard may hold only ignored paths (native/), which is not an error.
-          [oxlintBin, '--config', '.oxlintrc.json', '--no-error-on-unmatched-pattern', ...process.argv.slice(2), ...shard.paths],
+          [oxlintBin, '--config', '.oxlintrc.json', '--no-error-on-unmatched-pattern', UNUSED_DIRECTIVES, ...process.argv.slice(2), ...shard.paths],
           { cwd: repoRoot },
         );
         let output = '';

@@ -124,7 +124,6 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   const option = (choice: SessionChoice) => {
     const selected = choice === active;
     return (
-      // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The combobox input owns the keys (↑↓, Return).
       <div
         key={choice.key}
         id={optionId(choice)}
@@ -239,7 +238,6 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   return (
     <div className={cn('relative min-w-0', chip ? 'flex-none' : 'flex-1')}>
       {/* A press on the picker outside its text (the photo, plugin or chevron) keeps focus in To and toggles the list (QA #1809). */}
-      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The combobox input owns the keys; this only routes pointer presses to it. */}
       <div ref={fieldRef} data-testid={chip ? 'to-chip' : undefined} onMouseDown={event => {
         if (!chip || disabled || event.target === inputRef.current) return;
         event.preventDefault();

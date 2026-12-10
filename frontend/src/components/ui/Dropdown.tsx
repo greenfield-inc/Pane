@@ -192,7 +192,7 @@ export function Dropdown({
         ? current
         : initialActiveIndex(items, selectedId),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- re-seeds on open and on item count, not on every new items array
   }, [isOpen, items.length]);
 
   // Roving tabindex: DOM focus follows the active item. If there are no regular

@@ -11,6 +11,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { decodeOscText, hasControlCharacter } from '../oscText';
 
 /** The environment variable that carries a terminal's token to its first process. */
 export const PROGRAM_RESUME_TOKEN_ENV = 'OSC7577_TOKEN';
@@ -63,10 +64,7 @@ const KEY = /^[a-z]+$/;
 const VALUE = /^[A-Za-z0-9_.,+/=-]*$/;
 const POSITIVE_INTEGER = /^[1-9][0-9]{0,15}$/;
 const NEED = /^[a-z]+(?:,[a-z]+)*$/;
-const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const IMPLEMENTED_KEYS = new Set(['pid', 'time', 'argv', 'cwd', 'clear', 'need', 'mac']);
-
-const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /** A new token: 32 characters of `[A-Za-z0-9_-]` from the system's random source (192 bits). */
 export function newProgramResumeToken(): string {
@@ -76,29 +74,6 @@ export function newProgramResumeToken(): string {
 /** The `mac` of a report body (everything before `:mac=`) under a token: plain SHA-256, as the spec defines. */
 export function programResumeMac(signedBody: string, token: string): string {
   return createHash('sha256').update(`${signedBody}:${token}`, 'utf8').digest('hex');
-}
-
-function hasControlCharacter(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-  }
-  return false;
-}
-
-/** Standard base64 of UTF-8 text with no control characters; padding is optional but must be right when present. */
-function decodeText(value: string): string | undefined {
-  if (!BASE64.test(value)) return undefined;
-  const unpadded = value.replace(/=+$/, '');
-  if (unpadded.length % 4 === 1) return undefined;
-  if (value.length !== unpadded.length && value.length % 4 !== 0) return undefined;
-  let text: string;
-  try {
-    text = utf8.decode(Buffer.from(unpadded, 'base64'));
-  } catch {
-    return undefined;
-  }
-  return hasControlCharacter(text) ? undefined : text;
 }
 
 /** Absolute on the reporting system: `/x` on POSIX; a drive letter path or a UNC share on Windows. */
@@ -185,7 +160,7 @@ export function readProgramResumeReport(
   if (elements.length > MAX_ARGV_ELEMENTS) return reject('too many arguments');
   const argv: string[] = [];
   for (const element of elements) {
-    const text = decodeText(element);
+    const text = decodeOscText(element);
     if (text === undefined) return reject('an argument is not base64 of plain UTF-8 text');
     argv.push(text);
   }
@@ -194,7 +169,7 @@ export function readProgramResumeReport(
   const record: ProgramResumeRecord = { pid, time, argv };
   const cwdValue = pairs.get('cwd');
   if (cwdValue !== undefined) {
-    const cwd = decodeText(cwdValue);
+    const cwd = decodeOscText(cwdValue);
     if (cwd === undefined || !isAbsoluteProgramResumePath(cwd, options.pathStyle)) return reject('cwd is not an absolute path');
     record.cwd = cwd;
   }

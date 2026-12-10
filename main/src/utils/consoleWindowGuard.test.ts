@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 // few seconds (#1621). This test reads the sources that run inside Pane and
 // fails on any child_process call that starts one of these programs without
 // saying `windowsHide`. A spawn meant to show a window says `windowsHide: false`.
-const CONSOLE_PROGRAM = /^(?:powershell|pwsh|cmd|wmic|tasklist|taskkill|where|netstat|wsl|whoami|schtasks)(?:\.exe)?$/iu;
+const CONSOLE_PROGRAM = /^(?:powershell|pwsh|cmd|wmic|tasklist|taskkill|where|netstat|wsl|whoami|schtasks|git|gh|tar)(?:\.exe)?$/iu;
 const CHILD_PROCESS_FUNCTIONS = new Set(['exec', 'execSync', 'execFile', 'execFileSync', 'spawn', 'spawnSync']);
 const ROOTS = ['main/src', 'packages/runpane/src'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', '__tests__', 'test', 'testing']);
@@ -218,7 +218,9 @@ describe('console windows on Windows', () => {
         execSync(\`wmic process where ProcessId=\${1} get Name\`, { encoding: 'utf8' });
         start('cmd.exe', ['/c', 'x']);
         childProcess.spawnSync('netstat', ['-ano']);
-      `)).toEqual(['exec:taskkill', 'execFile:powershell', 'execFile:powershell.exe', 'execSync:wmic', 'spawn:cmd.exe', 'spawnSync:netstat']);
+        execFile(windowsProgramToStart('git', { cwd }), ['status'], () => {});
+        execFileAsync('gh', ['auth', 'token'], { timeout: 1 });
+      `)).toEqual(['exec:taskkill', 'execFile:powershell', 'execFile:powershell.exe', 'execSync:wmic', 'spawn:cmd.exe', 'spawnSync:netstat', 'execFile:git', 'execFile:gh']);
     });
 
     it('accepts windowsHide inline, through a spread or a named options object, and windowsHide: false', () => {
@@ -251,7 +253,7 @@ describe('console windows on Windows', () => {
         const shells = ['powershell', 'pwsh', 'cmd'];
         quoteShellWord(word, 'cmd');
         if (shell === 'powershell') run('powershell', []);
-        execFile('git', ['status'], () => {});
+        execFile('lsof', ['-i'], () => {});
         execFile('ps', ['-Ao', 'pid='], () => {});
       `)).toEqual([]);
     });

@@ -14,7 +14,7 @@ function getElectronApp(): ElectronAppLike | null {
   try {
     // In a plain Node process, `require('electron')` resolves to the Electron
     // binary path string rather than the runtime module. Guard that case.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports -- a static import of electron fails in plain Node, where it is the binary's path
     const electronModule = require('electron');
     try {
       decodeBoundary(electronModule, boundary.string);

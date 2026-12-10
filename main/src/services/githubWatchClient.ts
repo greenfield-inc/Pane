@@ -139,7 +139,7 @@ export class GithubWatchClient {
     if (!credential || credential.expires <= this.now()) {
       try {
         const value = this.options.token ? await this.options.token(host)
-          : (await execFileAsync('gh', ['auth', 'token', '--hostname', host], { timeout: 10_000, maxBuffer: 65536 })).stdout.trim();
+          : (await execFileAsync('gh', ['auth', 'token', '--hostname', host], { timeout: 10_000, maxBuffer: 65536, windowsHide: true })).stdout.trim();
         if (!value) throw new Error('empty credential');
         credential = { value, expires: this.now() + TOKEN_TTL_MS };
         this.credentials.set(host, credential);

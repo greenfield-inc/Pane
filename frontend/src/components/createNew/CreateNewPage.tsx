@@ -853,7 +853,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   return (
     // Over the main area, which stays mounted beneath; the whole page takes a dropped image for the first message.
-    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Esc anywhere on the page leaves it; the fields own every other key.
     <div ref={pageRef} tabIndex={-1} className="absolute inset-0 z-20 flex bg-bg-primary focus:outline-none" data-testid="create-new-page" data-mode={mode} role="region" aria-label={title} onKeyDown={onPageKeyDown} {...dropProps}>
       <PortalContainerProvider value={layer}>
         {closeButton}

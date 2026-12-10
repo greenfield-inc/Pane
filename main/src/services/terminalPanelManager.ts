@@ -177,7 +177,7 @@ import {
 import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from './agents/agentScreenSignature';
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
-import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
+import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import {
   clearPanelSessionIdLog,
   extractExitSessionId,
@@ -209,14 +209,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 function isValidUuid(value: string | undefined): value is string {
   return value !== undefined && UUID_PATTERN.test(value);
-}
-
-function openCodeSessionLaunchError(cause: unknown): PaneError {
-  return new PaneError(
-    'ERR_SESSION_OPENCODE_LAUNCH',
-    `OpenCode Session launch was refused: "${reasonOf(cause)}". No OpenCode terminal launch was started; saved conversation identity was kept.`,
-    'Set the Session launch command to `opencode --auto` and remove wrapped-launch/custom-resume settings, or choose the agent that matches the command.',
-  );
 }
 
 const relaunchRollbackSchema = boundary.object({
@@ -1300,7 +1292,7 @@ export class TerminalPanelManager extends EventEmitter {
 
   private stripAnsiSequences(output: string): string {
     // OSC goes first: the two-byte range [@-Z\\-_] also matches its `]`.
-    // oxlint-disable-next-line eslint/no-control-regex
+    // oxlint-disable-next-line eslint/no-control-regex -- ESC and BEL delimit the sequences this strips
     return output.replace(/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, '');
   }
 
@@ -1321,7 +1313,7 @@ export class TerminalPanelManager extends EventEmitter {
   private scheduleAfterShellPrompt(ptyProcess: pty.IPty, callback: () => void): void {
     let callbackInvoked = false;
     // Match prompt symbol allowing trailing ANSI escapes and whitespace.
-    // oxlint-disable-next-line eslint/no-control-regex
+    // oxlint-disable-next-line eslint/no-control-regex -- ESC starts the ANSI codes a prompt may end with
     const promptPattern = /[$#%>]\s*(?:\x1b\[[0-9;]*[a-zA-Z])*\s*$/;
 
     const invokeOnce = () => {
@@ -1420,7 +1412,7 @@ export class TerminalPanelManager extends EventEmitter {
     // Hold back an unclosed ESC sequence at chunk end so OSC/CSI split across chunks strips cleanly.
     // Both are length-capped: output that opens a sequence and never closes it is released as text
     // instead of growing the held tail, and its rescan, with every chunk.
-    // oxlint-disable-next-line eslint/no-control-regex
+    // oxlint-disable-next-line eslint/no-control-regex -- ESC and BEL delimit the sequences this holds back
     const incomplete = combined.match(/\x1b(?:\][^\x07\x1b]{0,4096}\x1b?|\[[0-?]{0,256}[ -/]{0,16}|)$/u);
     const complete = incomplete ? combined.slice(0, incomplete.index) : combined;
     terminal.agentSessionAnsiTail = incomplete?.[0];

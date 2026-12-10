@@ -405,16 +405,16 @@ export function fileDoctorFailureReport(prepared: PreparedDoctorReport): void {
   const { title } = prepared;
   const fallbackUrl = `https://github.com/${PANE_REPO}/issues/new?title=${encodeURIComponent(title)}`;
   prepared.fallbackUrl = fallbackUrl;
-  const auth = childProcess.spawnSync('gh', ['auth', 'status'], { encoding: 'utf8', timeout: 10_000 });
+  const auth = childProcess.spawnSync('gh', ['auth', 'status'], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
   if (auth.error || auth.status !== 0) {
     prepared.ok = false;
     prepared.error = auth.error?.message || auth.stderr?.trim() || 'gh auth status failed';
     return;
   }
   const baseArgs = ['issue', 'create', '--repo', PANE_REPO, '--title', title, '--body-file', prepared.path];
-  let created = childProcess.spawnSync('gh', [...baseArgs, '--label', 'bug'], { encoding: 'utf8', timeout: 30_000 });
+  let created = childProcess.spawnSync('gh', [...baseArgs, '--label', 'bug'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   if (created.status !== 0 && !created.error && /label|could not add/iu.test(created.stderr ?? '')) {
-    created = childProcess.spawnSync('gh', baseArgs, { encoding: 'utf8', timeout: 30_000 });
+    created = childProcess.spawnSync('gh', baseArgs, { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   }
   const issueUrl = created.stdout?.trim().split(/\s+/u).find(value => ISSUE_URL_PATTERN.test(value));
   if (created.error || created.status !== 0 || !issueUrl) {

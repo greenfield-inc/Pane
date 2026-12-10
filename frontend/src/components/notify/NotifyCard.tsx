@@ -368,7 +368,7 @@ function TextField({ value, onChange, onSubmit, placeholder, onFieldFocusRequest
   useEffect(() => {
     if (autoFocus || focusKey > 0) focusAfterRequest(field(), onFieldFocusRequest);
     // Focus when the field appears (autoFocus) and whenever focusKey asks again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- focuses on mount and when focusKey asks again, not on every prop change
   }, [focusKey]);
   const hasText = value.trim().length > 0;
   const fieldProps = {

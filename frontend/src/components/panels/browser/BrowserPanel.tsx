@@ -277,7 +277,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         setInputUrl(savedState.currentUrl);
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
+  // oxlint-disable-next-line react/exhaustive-deps -- mount-only
   }, []);
 
   // Cleanup persist timeout on unmount

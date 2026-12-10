@@ -1033,7 +1033,7 @@ function SummaryTab({ item }: { item: NotifyItem }) {
     void readSummaryPage(item, dark ? 'dark' : 'light').then((read) => { if (current) setPage(read); });
     return () => { current = false; };
     // A new version rewrites the template; the item's other changes don't.
-  }, [item.id, item.version, item.state, item.reply?.state, dark, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item.id, item.version, item.state, item.reply?.state, dark, attempt]); // oxlint-disable-line react/exhaustive-deps -- a new version rewrites the page; the item's other changes don't
   const retry = () => {
     setPage(null);
     const machineId = item.machineId ?? LOCAL_MACHINE_ID;

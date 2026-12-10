@@ -143,7 +143,6 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, onBack, onPick 
   let lastGroup: ProfileSwitchChoice['group'] | null = null;
   return (
     <TerminalPopover visible submenu x={x} y={y} flipY={flipY} onClose={onBack} className="w-[300px]">
-      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The menu's keys (arrows, Esc, Return) are handled once here for its filter and items. */}
       <div data-testid="session-switch-profile-menu" onKeyDown={handleKeyDown}>
         <div className="px-1 pb-1.5 pt-1">
           <input

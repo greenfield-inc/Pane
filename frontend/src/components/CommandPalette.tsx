@@ -409,7 +409,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       todoSessions,
     })
     : [],
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- getAll reads the hotkeys registry
+  // oxlint-disable-next-line react/exhaustive-deps -- getAll reads the hotkeys registry
   [isOpen, panes, searchedSessions, projects, hotkeys, activePaneId, selectedSessionId, todoSessions]);
   const items = useMemo(() => isOpen && allMachines
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
