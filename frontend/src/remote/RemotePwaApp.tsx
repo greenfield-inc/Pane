@@ -243,6 +243,7 @@ export function RemotePwaApp() {
     sidebarOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSidebarOpen(true);
   }, []);
+  const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
   /** Without a repository, starts in desktop's default one: the active repository, else the first. */
   const openCreateSession = useCallback((project?: RemoteProjectWithSessions) => {
@@ -1316,6 +1317,13 @@ export function RemotePwaApp() {
           <Dialog.Overlay className="pane-scrim fixed inset-0 z-50 bg-black/60 md:hidden" />
           <Dialog.Content
             aria-describedby={undefined}
+            onOpenAutoFocus={(event) => {
+              // Focus the drawer container directly instead of letting FocusScope walk every row with getComputedStyle.
+              event.preventDefault();
+              if (event.currentTarget instanceof HTMLElement) {
+                event.currentTarget.focus({ preventScroll: true });
+              }
+            }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               requestAnimationFrame(() => {
@@ -1334,7 +1342,7 @@ export function RemotePwaApp() {
                 actions={sidebarActions}
                 selectedPane={selectedPaneScope}
                 todos={sidebarTodos}
-                onClose={() => setSidebarOpen(false)}
+                onClose={closeSidebar}
                 className="flex h-full w-full shadow-2xl"
               />
             </PortalContainerProvider>

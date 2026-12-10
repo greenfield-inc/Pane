@@ -263,7 +263,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const restartLabel = restartPillLabel(restartState);
   const restartDescription = restartPillDescription(restartState) ?? '';
   const openRestartToUpdate = restartState?.readyVersion ? toggleRestartToast : onUpdateAvailableClick;
-  const activeSessionId = useSessionStore((state) => state.activeSessionId);
+  const activeSessionId = useSessionStore((state) => (collapsed ? state.activeSessionId : null));
   const setActiveSession = useSessionStore((state) => state.setActiveSession);
   const remoteFooterStatus = useMemo(
     () => getRemoteFooterStatus(remoteConnectionState, remoteHostState, remotePresence),
@@ -1010,7 +1010,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           </div>
         </div>
 
-        {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+        {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
 
         <CompactSessionMenu
           menu={compactSessionMenu}
@@ -1160,7 +1160,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           />
         </div>
     </div>
-    {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+    {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
     </>
   );
 }

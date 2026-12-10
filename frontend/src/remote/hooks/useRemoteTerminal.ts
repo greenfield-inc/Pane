@@ -139,159 +139,184 @@ export function useRemoteTerminal({
     const container = containerRef.current;
     if (!container) return;
 
-    // The shared builder: the same keyboard options and key policy as the
-    // desktop terminal. This web app has no settings transport and no hotkey
-    // registry, so the keys and keyboard settings are the defaults, and no key
-    // is a Pane command.
-    const bindings = resolveTerminalActionBindings({}, rendererKeyboardPlatform());
-    const terminal: Terminal = createPaneTerminal({
-      convertEol: true,
-      disableStdin: isReadOnlyHost(),
-      cursorBlink: !caretRestingRef.current,
-      fontFamily: 'Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-      fontSize: 13,
-      scrollback: 10_000,
-      // Static AA floor: the remote PWA is browser-served with no AppConfig transport,
-      // so the desktop high-contrast setting cannot be plumbed here.
-      minimumContrastRatio: 4.5,
-      cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
-      theme: terminalTheme(isReadOnlyHost()),
-    }, terminalKeyboardSettings(undefined, rendererTerminalPlatform()), {
-      platform: rendererTerminalPlatform(),
-      registry: null,
-      bindings: () => bindings,
-      state: () => ({
-        shortcutsEnabled: true,
-        isTuiActive: terminal.buffer.active.type === 'alternate',
-        isCliPanel: isCliPanelRef.current,
-        findOpen: false,
-      }),
-      copySelection: text => {
-        copyTerminalSelectionInPage(text, {
-          clipboard: navigator.clipboard,
-          execCopy: () => document.execCommand('copy'),
-        });
-      },
-      // The browser's own paste event reaches xterm, which pastes the text
-      // (bracketed when the program asked): reading the clipboard from a web
-      // page would ask for permission, and is not offered over plain http.
-      paste: () => false,
-      clear: () => resetTerminalRef.current(),
-      sendInput: data => {
-        if (connectedRef.current) void sendInput(data).catch(() => {});
-      },
-    });
-    const fitAddon = new FitAddon();
-    terminal.loadAddon(fitAddon);
-    terminal.open(container);
-    fitAddon.fit();
+    let disposed = false;
+    let openRaf = 0;
+    let pendingFitRaf = 0;
+    let teardown: (() => void) | null = null;
 
-    terminalRef.current = terminal;
-    fitAddonRef.current = fitAddon;
     setStatus({ kind: 'loading' });
 
-    let lastSentCols = terminal.cols;
-    let lastSentRows = terminal.rows;
-    let pendingFitRaf = 0;
+    // Defer xterm creation + initial DOM mount by one animation frame so tapping
+    // a pane in the mobile drawer paints the closed drawer + skeleton first.
+    const mountTerminal = () => {
+      openRaf = 0;
+      if (disposed || !container.isConnected) return;
 
-    const fitTerminal = () => {
-      pendingFitRaf = 0;
-      if (!container.isConnected || container.clientWidth <= 0 || container.clientHeight <= 0) {
-        return;
-      }
-      if (isReadOnlyHost()) return;
-      fitAddon.fit();
-      if (terminal.cols !== lastSentCols || terminal.rows !== lastSentRows) {
-        lastSentCols = terminal.cols;
-        lastSentRows = terminal.rows;
-        void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
-      }
-    };
-
-    const scheduleFit = () => {
-      if (pendingFitRaf) return;
-      pendingFitRaf = window.requestAnimationFrame(fitTerminal);
-    };
-
-    const resizeObserver = new ResizeObserver(scheduleFit);
-    resizeObserver.observe(container);
-
-    const visualViewport = window.visualViewport;
-    window.addEventListener('resize', scheduleFit);
-    window.addEventListener('orientationchange', scheduleFit);
-    visualViewport?.addEventListener('resize', scheduleFit);
-    visualViewport?.addEventListener('scroll', scheduleFit);
-
-    const inputDisposable = terminal.onData(data => {
-      // Keys typed while the terminal is dimmed are dropped, as the input bar is disabled then.
-      if (!connectedRef.current) return;
-      void sendInput(data).catch(() => {});
-    });
-
-    const acknowledger = createTerminalOutputAcknowledger((bytes) => {
-      if (disposed) return;
-      void adapter.ackTerminalOutput(panel.id, bytes, TERMINAL_VIEWER_ID).catch(() => {});
-    });
-
-    const unsubscribe = adapter.onEvent(event => {
-      if (event.channel !== 'terminal:output') return;
-      const payload: TerminalOutputPayload | undefined = decodeOptionalBoundary(
-        event.args[0],
-        terminalOutputPayloadSchema,
-      );
-      if (!payload || payload.panelId !== panel.id) return;
-      if (notRunningRef.current) {
-        notRunningRef.current = false;
-        terminal.reset();
-      }
-      terminal.write(payload.output, () => {
-        if (disposed) return;
-        acknowledger.acknowledge(payload.output);
+      // The shared builder: the same keyboard options and key policy as the
+      // desktop terminal. This web app has no settings transport and no hotkey
+      // registry, so the keys and keyboard settings are the defaults, and no key
+      // is a Pane command.
+      const bindings = resolveTerminalActionBindings({}, rendererKeyboardPlatform());
+      const terminal: Terminal = createPaneTerminal({
+        convertEol: true,
+        disableStdin: isReadOnlyHost(),
+        cursorBlink: !caretRestingRef.current,
+        fontFamily: 'Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+        fontSize: 13,
+        scrollback: 10_000,
+        // Static AA floor: the remote PWA is browser-served with no AppConfig transport,
+        // so the desktop high-contrast setting cannot be plumbed here.
+        minimumContrastRatio: 4.5,
+        cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
+        theme: terminalTheme(isReadOnlyHost()),
+      }, terminalKeyboardSettings(undefined, rendererTerminalPlatform()), {
+        platform: rendererTerminalPlatform(),
+        registry: null,
+        bindings: () => bindings,
+        state: () => ({
+          shortcutsEnabled: true,
+          isTuiActive: terminal.buffer.active.type === 'alternate',
+          isCliPanel: isCliPanelRef.current,
+          findOpen: false,
+        }),
+        copySelection: text => {
+          copyTerminalSelectionInPage(text, {
+            clipboard: navigator.clipboard,
+            execCopy: () => document.execCommand('copy'),
+          });
+        },
+        // The browser's own paste event reaches xterm, which pastes the text
+        // (bracketed when the program asked): reading the clipboard from a web
+        // page would ask for permission, and is not offered over plain http.
+        paste: () => false,
+        clear: () => resetTerminalRef.current(),
+        sendInput: data => {
+          if (connectedRef.current) void sendInput(data).catch(() => {});
+        },
       });
-    });
+      const fitAddon = new FitAddon();
+      terminal.loadAddon(fitAddon);
+      terminal.open(container);
+      fitAddon.fit();
 
-    let disposed = false;
-    const visibilityTimer = window.setInterval(() => {
-      void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
-    }, VISIBILITY_REFRESH_MS);
+      terminalRef.current = terminal;
+      fitAddonRef.current = fitAddon;
 
-    const initialize = async () => {
-      const generation = ++snapshotGenerationRef.current;
-      const owns = () => !disposed && snapshotGenerationRef.current === generation;
-      try {
-        if (!await hydrateTerminal(terminal, owns)) return;
-        if (!owns()) return;
-        fitTerminal();
-        await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
-        if (owns()) {
-          setStatus({ kind: 'ready' });
+      let lastFittedWidth = container.clientWidth;
+      let lastFittedHeight = container.clientHeight;
+      let lastSentCols = terminal.cols;
+      let lastSentRows = terminal.rows;
+
+      const fitTerminal = () => {
+        pendingFitRaf = 0;
+        if (disposed || !container.isConnected) return;
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+        if (width <= 0 || height <= 0) return;
+        if (isReadOnlyHost()) return;
+        if (width !== lastFittedWidth || height !== lastFittedHeight) {
+          lastFittedWidth = width;
+          lastFittedHeight = height;
+          fitAddon.fit();
         }
-      } catch (error) {
-        if (owns()) {
-          setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal failed to initialize' });
+        if (terminal.cols !== lastSentCols || terminal.rows !== lastSentRows) {
+          lastSentCols = terminal.cols;
+          lastSentRows = terminal.rows;
+          void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
         }
-      }
+      };
+
+      const scheduleFit = () => {
+        if (pendingFitRaf) return;
+        pendingFitRaf = window.requestAnimationFrame(fitTerminal);
+      };
+
+      const resizeObserver = new ResizeObserver(scheduleFit);
+      resizeObserver.observe(container);
+
+      const visualViewport = window.visualViewport;
+      window.addEventListener('resize', scheduleFit);
+      window.addEventListener('orientationchange', scheduleFit);
+      visualViewport?.addEventListener('resize', scheduleFit);
+      visualViewport?.addEventListener('scroll', scheduleFit);
+
+      const inputDisposable = terminal.onData(data => {
+        // Keys typed while the terminal is dimmed are dropped, as the input bar is disabled then.
+        if (!connectedRef.current) return;
+        void sendInput(data).catch(() => {});
+      });
+
+      const acknowledger = createTerminalOutputAcknowledger((bytes) => {
+        if (disposed) return;
+        void adapter.ackTerminalOutput(panel.id, bytes, TERMINAL_VIEWER_ID).catch(() => {});
+      });
+
+      const unsubscribe = adapter.onEvent(event => {
+        if (event.channel !== 'terminal:output') return;
+        const payload: TerminalOutputPayload | undefined = decodeOptionalBoundary(
+          event.args[0],
+          terminalOutputPayloadSchema,
+        );
+        if (!payload || payload.panelId !== panel.id) return;
+        if (notRunningRef.current) {
+          notRunningRef.current = false;
+          terminal.reset();
+        }
+        terminal.write(payload.output, () => {
+          if (disposed) return;
+          acknowledger.acknowledge(payload.output);
+        });
+      });
+
+      const visibilityTimer = window.setInterval(() => {
+        void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
+      }, VISIBILITY_REFRESH_MS);
+
+      teardown = () => {
+        if (pendingFitRaf) window.cancelAnimationFrame(pendingFitRaf);
+        acknowledger.dispose();
+        window.clearInterval(visibilityTimer);
+        unsubscribe();
+        inputDisposable.dispose();
+        resizeObserver.disconnect();
+        window.removeEventListener('resize', scheduleFit);
+        window.removeEventListener('orientationchange', scheduleFit);
+        visualViewport?.removeEventListener('resize', scheduleFit);
+        visualViewport?.removeEventListener('scroll', scheduleFit);
+        void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
+        terminal.dispose();
+        terminalRef.current = null;
+        fitAddonRef.current = null;
+      };
+
+      const initialize = async () => {
+        const generation = ++snapshotGenerationRef.current;
+        const owns = () => !disposed && snapshotGenerationRef.current === generation;
+        try {
+          if (!await hydrateTerminal(terminal, owns)) return;
+          if (!owns()) return;
+          fitTerminal();
+          await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
+          if (owns()) {
+            setStatus({ kind: 'ready' });
+          }
+        } catch (error) {
+          if (owns()) {
+            setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal failed to initialize' });
+          }
+        }
+      };
+
+      void initialize();
     };
 
-    void initialize();
+    openRaf = window.requestAnimationFrame(mountTerminal);
 
     return () => {
       disposed = true;
       snapshotGenerationRef.current += 1;
-      if (pendingFitRaf) window.cancelAnimationFrame(pendingFitRaf);
-      acknowledger.dispose();
-      window.clearInterval(visibilityTimer);
-      unsubscribe();
-      inputDisposable.dispose();
-      resizeObserver.disconnect();
-      window.removeEventListener('resize', scheduleFit);
-      window.removeEventListener('orientationchange', scheduleFit);
-      visualViewport?.removeEventListener('resize', scheduleFit);
-      visualViewport?.removeEventListener('scroll', scheduleFit);
-      void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
-      terminal.dispose();
-      terminalRef.current = null;
-      fitAddonRef.current = null;
+      if (openRaf) window.cancelAnimationFrame(openRaf);
+      teardown?.();
     };
   }, [adapter, panel.id, sessionId, sendInput, hydrateTerminal]);
 
