@@ -46,6 +46,8 @@ interface DictationState {
   /** When the recording began listening, in epoch ms. */
   startedAt: number;
   problem: DictationProblem | null;
+  /** Send was pressed during this recording: its tab's message goes once the words are in. */
+  sending: boolean;
   /** What this machine can record with; null until it has been read. */
   host: DictationHost | null;
   /** This device's mode; null follows the host's default. */
@@ -54,6 +56,11 @@ interface DictationState {
   sendOnStop: boolean;
   /** Starts or stops dictation into `panelId`'s box, or into whatever has focus. */
   toggle: (panelId?: string) => void;
+  /**
+   * Send, pressed in `panelId`: ends the recording into that tab and sends once its words are in the box.
+   * False when the tab has no recording, so the caller sends now.
+   */
+  finishAndSend: (panelId: string) => boolean;
   /** Runs the problem's action. */
   act: () => void;
   dismiss: () => void;
@@ -67,10 +74,12 @@ export const useDictationStore = create<DictationState>(() => ({
   hearing: '',
   startedAt: 0,
   problem: null,
+  sending: false,
   host: null,
   mode: null,
   sendOnStop: false,
   toggle: () => undefined,
+  finishAndSend: () => false,
   act: () => undefined,
   dismiss: () => undefined,
 }));

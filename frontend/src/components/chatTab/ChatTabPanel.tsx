@@ -1,5 +1,5 @@
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, ThreadPrimitive,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
@@ -24,7 +24,7 @@ import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
-import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
+import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
@@ -92,6 +92,13 @@ function Attachment() {
 }
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
+
+/** Send, or Queue while the agent works. During a dictation it is on even with an empty box: the words are on their way. */
+function SendButton({ label, title, className, dictation, disabled, onSend }: { label: string; title: string; className: string; dictation: PanelDictation; disabled: boolean; onSend: (event: FormEvent | MouseEvent) => void }) {
+  if (dictation.phase === 'idle') return <ComposerPrimitive.Send aria-label={label} title={title} className={className} onClick={onSend}><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>;
+  if (dictation.sending) return <button type="submit" aria-label="Sending once your words are ready" title="Sending once your words are ready" aria-busy className={className}><i className="chat-dictation-spinner" aria-hidden /></button>;
+  return <button type="submit" aria-label={label} title={title} disabled={disabled} className={className}><ArrowUp className="h-4 w-4" /></button>;
+}
 
 /** A window scrolled back from the newest message reads the newest window again first. */
 /** `follow` is set to a function that makes the thread follow its live end again (used when sending). */
@@ -776,6 +783,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
   const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
   const dictatedWords = hasDictationWords(dictation);
+  /** True when the send waits for this chat's dictation, which then sends the box itself (the controller target above). */
+  const sendWaits = (now: boolean): boolean => {
+    if (dictation.sending) return true;
+    sendNowNext.current = now;
+    return !sendDisabled && dictation.finishAndSend();
+  };
+  const onSend = (event: FormEvent | MouseEvent) => { if (sendWaits(false)) event.preventDefault(); };
   // "…" (the status bar's menu) is on the composer's row when this window can use that row and it has room; otherwise on the status line.
   const menuOnRow = !readOnly && statusMenuFitsRow(rowWidth, { working, mic: !stopped && dictation.ready, dictating: dictation.phase !== 'idle' });
   const composerMenu = useComposerMenu({
@@ -876,13 +890,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
-        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
+        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer" onSubmit={onSend}>
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
             placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}
@@ -930,8 +944,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               // Cmd/Ctrl+Enter sends now (sendNowEffect) while a turn runs; otherwise it is a plain send.
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
                 event.preventDefault();
-                sendNowNext.current = true;
-                void runtime.thread.composer.send();
+                if (!sendWaits(true)) void runtime.thread.composer.send();
                 return;
               }
               if (composerMenu.keyDown(event)) return;
@@ -961,10 +974,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 : <ChatModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />}
               {working
                 ? <>
-                  <ComposerPrimitive.Send aria-label="Queue message" title={`Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(view?.sendNowSteers)}`} className="chat-icon"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>
+                  <SendButton label="Queue message" title={`Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(view?.sendNowSteers)}`} className="chat-icon" dictation={dictation} disabled={sendDisabled} onSend={onSend} />
                   <button type="button" aria-label="Stop agent turn" title="Stop" className="chat-send" onClick={() => void act(() => client.cancel(panelId))}><Square className="h-3.5 w-3.5 fill-current" /></button>
                 </>
-                : <ComposerPrimitive.Send aria-label="Send message" title="Send message" className="chat-send"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>}
+                : <SendButton label="Send message" title="Send message" className="chat-send" dictation={dictation} disabled={sendDisabled} onSend={onSend} />}
             </div>
           </div>
         </ComposerPrimitive.Root>}

@@ -31,6 +31,10 @@ export interface PanelDictation {
   /** The Dictate key as people read it, or '' when it has none. */
   shortcut: string;
   toggle: () => void;
+  /** Send was pressed during this tab's recording, and waits for its words. */
+  sending: boolean;
+  /** Ends this tab's recording, then sends; false when there is none, so the caller sends now. */
+  finishAndSend: () => boolean;
   /** Runs the problem's action: Settings, the system's settings, or another try. */
   act: () => void;
   dismiss: () => void;
@@ -47,6 +51,8 @@ export function usePanelDictation(panelId: string, blocked: boolean): PanelDicta
   const problem = useDictationStore(state => state.problem);
   const host = useDictationStore(state => state.host);
   const toggle = useDictationStore(state => state.toggle);
+  const sending = useDictationStore(state => state.sending);
+  const finishAndSend = useDictationStore(state => state.finishAndSend);
   const act = useDictationStore(state => state.act);
   const dismiss = useDictationStore(state => state.dismiss);
   const keys = useHotkeyStore(state => state.hotkeys.get('dictate-hold')?.keys ?? '');
@@ -68,6 +74,8 @@ export function usePanelDictation(panelId: string, blocked: boolean): PanelDicta
     problem: problem?.panelId === panelId ? problem : null,
     shortcut: keys ? formatKeyDisplay(keys) : '',
     toggle: () => toggle(panelId),
+    sending: mine && sending,
+    finishAndSend: () => finishAndSend(panelId),
     act,
     dismiss,
   };

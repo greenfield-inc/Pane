@@ -32,6 +32,8 @@ interface VoiceStub {
   settingsOpened: string[];
   /** What opening a system settings page does from now on: it opens, the OS refuses, or the call itself fails. */
   settings: 'opens' | 'refused' | 'fails';
+  /** What becomes of a recorded clip from now on. */
+  transcribe: 'works' | 'fails';
   /** What was asked of this computer's microphone, in order: "access:<ask>" for a read of what the OS allows, "open" for getUserMedia. */
   asked: string[];
 }
@@ -84,6 +86,9 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
       }
       // The host's cleanup pass: capitals and a full stop.
       if (channel === 'voice:finalize-streaming') return Promise.resolve({ mode: 'streaming', provider: 'deepgram/nova-3', text: cleaned, rawText: 'run the tests again and show me only the failures' });
+      if (channel === 'voice:transcribe') return window.__voice.transcribe === 'fails'
+        ? Promise.reject(new Error("Error invoking remote method 'voice:transcribe': Error: The voice service is unavailable."))
+        : Promise.resolve({ mode: 'recorded', provider: 'fal', text: cleaned, rawText: cleaned });
       // This computer's privacy settings refuse the microphone while it is 'denied'.
       if (channel === 'microphone:access') {
         window.__voice.asked.push(`access:${String(args[0])}`);
@@ -155,6 +160,7 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
       microphone: mic,
       settingsOpened: [],
       settings: 'opens',
+      transcribe: 'works',
       asked: [],
     };
   }, { availableModes: modes, mic: microphone, cleaned: text, os: platform });
@@ -663,7 +669,7 @@ async function openComposer(page: Page, query: string): Promise<void> {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(`/chat-tab-composer.html?theme=dark&labels=opus&mode=acceptEdits&conversation=1&${query}`);
-  await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Send|Queue) message$/ })).toBeVisible();
 }
 
 const calls = (page: Page) => page.evaluate(() => window.qaCalls);
@@ -812,10 +818,22 @@ test.describe('the chat composer\'s mic', () => {
 });
 
 /** The chat tab's composer with the desktop's own dictation layer over it: the mic records for real. */
-async function openRecordingComposer(page: Page, preferences: Record<string, string> = {}, microphone: Microphone = 'open'): Promise<void> {
-  await installElectronApiMock(page, { initialPreferences: { dictation_mode: '', dictation_send_on_stop: 'false', ...preferences } });
-  await installVoice(page, { modes: ['streaming'], microphone });
-  await openComposer(page, 'width=640&dictation=real');
+async function openRecordingComposer(page: Page, preferences: Record<string, string> = {}, { microphone = 'open', modes = ['streaming'], query = '' }: { microphone?: Microphone; modes?: string[]; query?: string } = {}): Promise<void> {
+  await installElectronApiMock(page, { initialPreferences: { dictation_mode: '', dictation_send_on_stop: 'false', controller_cheat_sheet_seen: 'true', ...preferences } });
+  await installVoice(page, { modes, microphone });
+  await openComposer(page, `width=640&dictation=real${query}`);
+}
+
+/** One pixel, pasted into the message box as a screenshot would be. */
+const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+async function pasteImage(page: Page): Promise<void> {
+  await page.getByRole('textbox', { name: /^Message / }).evaluate((input, data) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([Uint8Array.from(atob(data), character => character.charCodeAt(0))], 'screenshot.png', { type: 'image/png' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, PIXEL);
+  await expect(page.locator('.chat-attachment')).toContainText('screenshot.png');
 }
 
 const sentTexts = (page: Page) => page.evaluate(() => window.qaSent.map(request => request.text));
@@ -851,7 +869,7 @@ test.describe('recording into a chat', () => {
   });
 
   test('a blocked microphone leads to the system\'s settings and back: the note offers Try again, and it records', async ({ page }) => {
-    await openRecordingComposer(page, {}, 'denied');
+    await openRecordingComposer(page, {}, { microphone: 'denied' });
     const input = page.getByRole('textbox', { name: /^Message / });
     const mic = page.getByTestId('chat-mic');
     const note = page.getByTestId('chat-dictation-note');
@@ -882,5 +900,112 @@ test.describe('recording into a chat', () => {
     await expect(options).toHaveCount(0);
     await page.keyboard.type('still typing');
     await expect(input).toHaveValue('still typing');
+  });
+});
+
+test.describe('Send while dictating', () => {
+  const draft = 'Before you push:';
+  const pixel = [{ mimeType: 'image/png', data: PIXEL }];
+  const sent = (page: Page) => page.evaluate(() => window.qaSent.map(({ text, images, now: ahead }) => ({ text, images, ahead: !!ahead })));
+
+  /** Y on a controller, connected for this one press. */
+  const pressY = async (page: Page) => {
+    await page.evaluate(() => {
+      let down = false;
+      const pad = () => ({
+        id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', index: 0, connected: true, mapping: 'standard', timestamp: performance.now(),
+        buttons: Array.from({ length: 17 }, (_, index) => ({ pressed: down && index === 3, touched: down && index === 3, value: down && index === 3 ? 1 : 0 })), axes: [0, 0, 0, 0],
+      });
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad()] });
+      const event = new Event('gamepadconnected');
+      Object.defineProperty(event, 'gamepad', { value: pad() });
+      window.dispatchEvent(event);
+      setTimeout(() => { down = true; }, 60);
+      setTimeout(() => { down = false; }, 160);
+    });
+  };
+
+  const presses = [
+    { name: 'the Send button, transcribing', query: '', stopFirst: true, ahead: false, press: (page: Page) => page.getByRole('button', { name: 'Send message' }).click() },
+    { name: 'the Send button, still listening', query: '', stopFirst: false, ahead: false, press: (page: Page) => page.getByRole('button', { name: 'Send message' }).click() },
+    { name: 'Enter', query: '', stopFirst: true, ahead: false, press: (page: Page) => page.keyboard.press('Enter') },
+    { name: 'the Queue button, while the agent works', query: '&working=1', stopFirst: true, ahead: false, press: (page: Page) => page.getByRole('button', { name: 'Queue message' }).click() },
+    { name: 'Ctrl+Enter, while the agent works', query: '&working=1', stopFirst: true, ahead: true, press: (page: Page) => page.keyboard.press('Control+Enter') },
+    { name: 'Y on a controller', query: '', stopFirst: false, ahead: false, press: pressY },
+  ];
+  for (const { name, query, stopFirst, ahead, press } of presses) {
+    test(`${name}: the words, the typed text and the image go as one message`, async ({ page }) => {
+      await openRecordingComposer(page, {}, { query });
+      const input = page.getByRole('textbox', { name: /^Message / });
+      const mic = page.getByTestId('chat-mic');
+      await input.fill(draft);
+      await pasteImage(page);
+      await mic.click();
+      await expect(mic).toHaveAccessibleName('Stop dictation');
+      await page.evaluate(() => window.__voice.say('run the tests again', true));
+      if (stopFirst) await mic.click();
+      await press(page);
+      // The wait shows, and a second press adds nothing to it.
+      await expect(page.getByRole('button', { name: 'Sending once your words are ready' })).toBeVisible();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => sent(page)).toEqual([{ text: `${draft} ${CLEANED}`, images: pixel, ahead }]);
+      await expect(input).toHaveValue('');
+      await expect(page.locator('.chat-attachment')).toHaveCount(0);
+      await expect(mic).toHaveAccessibleName('Dictate');
+      expect(await sent(page)).toHaveLength(1);
+    });
+  }
+
+  test('with an empty box, Send works while the words are on their way', async ({ page }) => {
+    await openRecordingComposer(page);
+    const mic = page.getByTestId('chat-mic');
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect.poll(() => sentTexts(page)).toEqual([CLEANED]);
+  });
+
+  for (const { name, modes, transcribe, reason } of [
+    { name: 'transcription fails', modes: ['recorded'], transcribe: 'fails' as const, reason: 'The voice service is unavailable.' },
+    { name: 'no words are heard', modes: ['streaming'], transcribe: 'works' as const, reason: 'No words were heard, so nothing was sent.' },
+  ]) {
+    test(`${name}: nothing is sent, the box keeps the text and the image, and the reason shows`, async ({ page }) => {
+      await openRecordingComposer(page, {}, { modes });
+      await page.evaluate(next => { window.__voice.transcribe = next; }, transcribe);
+      const input = page.getByRole('textbox', { name: /^Message / });
+      const mic = page.getByTestId('chat-mic');
+      await input.fill(draft);
+      await pasteImage(page);
+      await mic.click();
+      await expect(mic).toHaveAccessibleName('Stop dictation');
+      await page.getByRole('button', { name: 'Send message' }).click();
+      await expect(page.getByTestId('chat-dictation-note')).toContainText(reason);
+      await expect(input).toHaveValue(draft);
+      await expect(page.locator('.chat-attachment')).toContainText('screenshot.png');
+      expect(await sent(page)).toEqual([]);
+      // The wait is over: Send works again, with what is in the box.
+      await page.getByRole('button', { name: 'Send message' }).click();
+      await expect.poll(() => sent(page)).toEqual([{ text: draft, images: pixel, ahead: false }]);
+    });
+  }
+
+  test('leaving the tab cancels the wait: the words stay in the box, unsent', async ({ page }) => {
+    await openRecordingComposer(page);
+    const input = page.getByRole('textbox', { name: /^Message / });
+    const mic = page.getByTestId('chat-mic');
+    await mic.click();
+    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await page.getByRole('button', { name: 'Send message' }).click();
+    const column = page.getByTestId('column');
+    // Behind another tab, then back before the words arrive.
+    await column.evaluate(element => { element.style.display = 'none'; });
+    await page.waitForTimeout(400);
+    await column.evaluate(element => { element.style.display = ''; });
+    await expect(input).toHaveValue(CLEANED);
+    await expect(page.getByTestId('chat-dictation-note')).toContainText('not sent');
+    await expect(mic).toHaveAccessibleName('Dictate');
+    expect(await sent(page)).toEqual([]);
   });
 });

@@ -451,7 +451,9 @@ composer marks it in amber like a mode that never asks.
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
   so far show dimmed after the draft, the mic is a red stop key with the elapsed time, and the mic,
   the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows and Linux) or Esc ends it; the cleaned-up
-  text then joins the draft, unsent. With no voice key the mic reads **Set up dictation** and opens
+  text then joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
+  ends the recording, and the message goes once its words are in the box; the button spins until then. When
+  no words come back, nothing is sent and the line above the box says why. With no voice key the mic reads **Set up dictation** and opens
   Settings › Integrations. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open

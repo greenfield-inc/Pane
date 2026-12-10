@@ -39,6 +39,7 @@ const SEND_AFTER_PASTE_MS = 150;
 /** How often a recording checks that its tab is still on screen. */
 const TAB_WATCH_MS = 250;
 const LEFT_TAB_NOTE = 'Dictation stopped when you left this tab. The words it heard are here, not sent.';
+const NO_WORDS_NOTE = 'No words were heard, so nothing was sent.';
 const TAB_CLOSED_NOTE = 'Dictation stopped because its tab closed. The words were not kept.';
 
 /** Where the words go, decided when dictation starts so a focus change mid-sentence doesn't move them. */
@@ -131,6 +132,13 @@ export function useControllerDictation(): ControllerDictation {
   const [stopOnceOpen, setStopOnceOpen] = useState(false);
   /** "Send when I stop": the tab whose text is sent once this recording has ended cleanly. */
   const sendWhenDone = useRef<ControllerTarget | null>(null);
+  /** Send was pressed during this recording: the text goes when it ends, whatever "Send when I stop" says. */
+  const sendAsked = useRef(false);
+  const [sending, setSending] = useState(false);
+  const askToSend = (asked: boolean) => {
+    sendAsked.current = asked;
+    setSending(asked);
+  };
   /** The recording was stopped because its tab went out of view: its words wait in the box, unsent. */
   const leftTab = useRef(false);
   const mode: VoiceTranscriptionMode = (affordance && pickDictationMode(chosenMode, affordance)) ?? 'streaming';
@@ -155,7 +163,7 @@ export function useControllerDictation(): ControllerDictation {
       const words = box.kind === 'terminal' ? dictationForTerminal(text) : text.trim();
       if (!words) return;
       box.insertText(words);
-      if (useDictationStore.getState().sendOnStop && !leftTab.current && box.sendsOnStop()) sendWhenDone.current = box;
+      if ((sendAsked.current || useDictationStore.getState().sendOnStop) && !leftTab.current && box.sendsOnStop()) sendWhenDone.current = box;
     },
     onTranscribeAudio: (request: VoiceTranscriptionRequest) => invoke<VoiceTranscriptionResult>('voice:transcribe', request),
     onCreateStreamingSocket: () => openDictationStream(window.electronAPI.dictationStream),
@@ -209,11 +217,14 @@ export function useControllerDictation(): ControllerDictation {
     return () => window.clearTimeout(timer);
   }, [problem]);
 
-  // The recording has ended: with "Send when I stop" on, its text goes now, unless something went wrong.
+  // The recording has ended: with Send pressed meanwhile or "Send when I stop" on, its text goes now, unless something went wrong.
   useEffect(() => {
     if (phase !== 'idle') return;
     const send = sendWhenDone.current;
     sendWhenDone.current = null;
+    const asked = sendAsked.current;
+    askToSend(false);
+    if (asked && !send && !voice.error) setProblem(shown => shown ?? { text: NO_WORDS_NOTE, action: null, panelId: targetPanelId(target.current) });
     // Only into the tab the words went to, and only while it is the one on screen.
     if (!send || voice.error || controllerTargetPresence(send.panelId) !== 'shown') return;
     if (send.kind === 'chat') {
@@ -229,18 +240,19 @@ export function useControllerDictation(): ControllerDictation {
   // A recording belongs to the tab it started in. Once that tab is behind another one or closed, its stop
   // key and timer are out of reach, so the recording stops there: the words so far go into its box, unsent.
   useEffect(() => {
-    if (phase !== 'listening' && phase !== 'starting') return;
+    if (phase === 'idle' || (phase === 'transcribing' && !sending)) return;
     const timer = window.setInterval(() => {
       const into = target.current;
       if (into?.kind !== 'target' || leftTab.current) return;
       const presence = controllerTargetPresence(into.target.panelId);
       if (presence === 'shown') return;
       leftTab.current = true;
+      askToSend(false);
       if (presence === 'hidden') setProblem({ text: LEFT_TAB_NOTE, action: null, panelId: into.target.panelId });
       actions.current.stop();
     }, TAB_WATCH_MS);
     return () => window.clearInterval(timer);
-  }, [phase]);
+  }, [phase, sending]);
 
   const begin = (forPanel?: string) => {
     target.current = pickTarget(forPanel);
@@ -251,6 +263,7 @@ export function useControllerDictation(): ControllerDictation {
     setProblem(null);
     setPanelId(targetPanelId(target.current));
     sendWhenDone.current = null;
+    askToSend(false);
     leftTab.current = false;
     starting.current = true;
     setOpening(true);
@@ -307,6 +320,13 @@ export function useControllerDictation(): ControllerDictation {
   };
 
   const toggle = (forPanel?: string) => (voiceRef.current.isRecording || starting.current ? stop() : start(forPanel));
+  const finishAndSend = (forPanel: string) => {
+    // The words have already joined the box when phase is idle: an ordinary send takes them.
+    if (phase === 'idle' || targetPanelId(target.current) !== forPanel) return false;
+    if (!leftTab.current) askToSend(true);
+    stop();
+    return true;
+  };
   const dismiss = () => { setProblem(null); voice.clearError(); };
   const act = () => {
     const shown = problem;
@@ -328,18 +348,19 @@ export function useControllerDictation(): ControllerDictation {
       reason => after({ text: ipcErrorMessage(reason, SETTINGS_DID_NOT_OPEN), action: TRY_AGAIN }),
     );
   };
-  const actions = useRef({ toggle, dismiss, stop, act });
-  useEffect(() => { actions.current = { toggle, dismiss, stop, act }; });
+  const actions = useRef({ toggle, dismiss, stop, act, finishAndSend });
+  useEffect(() => { actions.current = { toggle, dismiss, stop, act, finishAndSend }; });
 
   // The mics read the recording from the store.
   useEffect(() => {
     useDictationStore.setState({
       ready: true,
       toggle: forPanel => actions.current.toggle(forPanel),
+      finishAndSend: forPanel => actions.current.finishAndSend(forPanel),
       act: () => actions.current.act(),
       dismiss: () => actions.current.dismiss(),
     });
-    return () => useDictationStore.setState({ ready: false, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null });
+    return () => useDictationStore.setState({ ready: false, phase: 'idle', panelId: null, heard: '', hearing: '', problem: null, sending: false });
   }, []);
   useEffect(() => {
     useDictationStore.setState({
@@ -349,8 +370,9 @@ export function useControllerDictation(): ControllerDictation {
       hearing: voice.interimTranscript,
       startedAt,
       problem,
+      sending,
     });
-  }, [phase, panelId, voice.streamingTranscript, voice.interimTranscript, startedAt, problem]);
+  }, [phase, panelId, voice.streamingTranscript, voice.interimTranscript, startedAt, problem, sending]);
 
   return {
     start,
