@@ -5,7 +5,8 @@ import { nativeTheme, type IpcMain } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '../database/models';
 import type { AppServices } from './types';
-import type { AppConfig, UpdateConfigRequest } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { UpdateConfigRequest } from '../../../shared/types/config';
 import {
   ensureProjectAgentContext,
   PANE_AGENT_CONTEXT_START,

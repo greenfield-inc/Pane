@@ -21,7 +21,7 @@ import { useNotifyStore } from '../src/stores/notifyStore';
 import { useApprovalColumnStore } from '../src/stores/approvalColumnStore';
 import { useNavigationStore } from '../src/stores/navigationStore';
 import { useExpandedTabStore } from '../src/stores/expandedTabStore';
-import type { AppConfig } from '../src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // Expand a tab to fill the main content (T-161): a browser tab in a split, drawn by the real BrowserLayer

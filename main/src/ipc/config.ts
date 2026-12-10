@@ -1,7 +1,8 @@
 import { IpcMain } from 'electron';
 import { execFile } from 'child_process';
 import type { AppServices } from './types';
-import type { AppConfig, UpdateConfigRequest } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { UpdateConfigRequest } from '../../../shared/types/config';
 import { readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePwaAffordances, RemotePwaSessionAgents, RemoteSettingsPatch } from '../../../shared/types/remoteDaemon';
 import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';

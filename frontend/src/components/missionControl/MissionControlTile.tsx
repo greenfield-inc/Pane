@@ -3,7 +3,7 @@ import { GitBranch, Keyboard, Minimize2, Radio, TerminalSquare, Trash2, X } from
 import { AgentStatusDot } from '../ui/AgentStatusDot';
 import { useMissionControlTerminal } from '../../hooks/useMissionControlTerminal';
 import { useConfigStore } from '../../stores/configStore';
-import { toAgentDisplayStatus } from '../../utils/agentStatus';
+import { toAgentDisplayStatus } from '../../../../shared/utils/agentStatus';
 import { buildTerminalFontFamily, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
 import {
   charWidthRatio, fittedWidth, fitFontSize, MIN_TILE_FONT_SIZE, rowHeight, widestLine,
@@ -11,7 +11,7 @@ import {
 import { agentTypeLabel, describeMissionControlTile, STATE_LABEL } from '../../utils/missionControlGrouping';
 import type { AgentDisplayStatus } from '../../../../shared/types/agentStatus';
 import type { MissionControlTileModel } from '../../../../shared/types/missionControl';
-import { formatTimeAgo } from '../../utils/timestampUtils';
+import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 
 /**
  * Row heights the tile budgets its body against.

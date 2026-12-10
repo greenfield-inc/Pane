@@ -31,7 +31,8 @@ import type { SessionWorkerSource } from '../../components/chatTab/sessionWorker
 import { watchHostSessionChanges } from './hostSessionChanges';
 import { uploadFileToHost } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
-import type { CreateSessionRequest, Session } from '../../types/session';
+import type { Session } from '../../types/session';
+import type { CreateSessionRequest } from '../../../../shared/types/session';
 import type { HostTerminalSnapshot } from '../../../../shared/remoteClient/terminalSnapshot';
 import { RemoteDaemonBrowserClient, type RemoteBrowserConnectionState } from './remoteDaemonBrowserClient';
 

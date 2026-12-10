@@ -1,5 +1,5 @@
-import { formatForDisplay, isValidTimestamp } from './timestampUtils';
-import type { ClaudeJsonMessage, MessageContent } from '../types/session';
+import { formatForDisplay, isValidTimestamp } from '../../../shared/utils/timestampUtils';
+import type { ClaudeJsonMessage, MessageContent } from '../../../shared/types/session';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 function isStringContent(item: MessageContent | string): item is string {

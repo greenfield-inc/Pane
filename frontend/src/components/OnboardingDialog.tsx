@@ -7,7 +7,7 @@ import { Button } from './ui/Button';
 import { CloneFromGitHubDialog } from './CloneFromGitHubDialog';
 import { capture, type AnalyticsProperties } from '../services/posthog';
 import { useNavigationStore } from '../stores/navigationStore';
-import { formatTimeAgo } from '../utils/timestampUtils';
+import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { cn } from '../utils/cn';
 import type { FirstRunAgent, FoundRepo, HostRepos, WslRepos } from '../../../shared/types/onboarding';
 import { FIRST_RUN_MIGRATE_SESSION_OPENING, ONBOARDING_HANDOFF_PREFERENCE, firstRunMigratePrompt, type OnboardingHandoff, type PaneChatAgent } from '../../../shared/types/paneChat';

@@ -113,7 +113,7 @@ import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
-import type { GitStatus } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';

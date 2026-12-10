@@ -25,13 +25,13 @@
   "workspaces": {
     ".": {
       "entry": [
-        "scripts/**/*.{js,mjs}",
+        "scripts/**/*.{js,mjs}!",
         "tests/**/*.spec.ts",
         "tests/fixtures/agent-chat-lifecycle.tsx",
         "playwright*.ts"
       ],
       "project": [
-        "scripts/**/*.{js,mjs}",
+        "scripts/**/*.{js,mjs}!",
         "tests/**/*.ts",
         "playwright*.ts"
       ],
@@ -62,30 +62,30 @@
     },
     "frontend": {
       "entry": [
-        "src/main.tsx",
-        "src/remote/main.tsx",
-        "src/notifyWindow.tsx",
+        "src/main.tsx!",
+        "src/remote/main.tsx!",
+        "src/notifyWindow.tsx!",
         "src/**/*.test.{ts,tsx}",
-        "vite.config.ts"
+        "vite.config.ts!"
       ],
-      "project": ["src/**/*.{ts,tsx}", "vite.config.{ts,js}"],
+      "project": ["src/**/*.{ts,tsx}!", "vite.config.{ts,js}!"],
       "vite": {
         "config": ["vite.config.ts"]
       }
     },
     "main": {
       "entry": [
-        "src/index.ts",
-        "src/preload.ts",
-        "src/services/devices/frameScalerPreload.ts",
-        "src/daemon/headless.ts",
-        "src/ptyHost/ptyHostMain.ts",
-        "src/services/mcpPermissionBridge.ts",
+        "src/index.ts!",
+        "src/preload.ts!",
+        "src/services/devices/frameScalerPreload.ts!",
+        "src/daemon/headless.ts!",
+        "src/ptyHost/ptyHostMain.ts!",
+        "src/services/mcpPermissionBridge.ts!",
         "src/**/*.test.ts",
         "src/**/__tests__/**/*.ts",
-        "build-mcp-bridge.js"
+        "build-mcp-bridge.js!"
       ],
-      "project": ["src/**/*.ts", "build-mcp-bridge.js"],
+      "project": ["src/**/*.ts!", "build-mcp-bridge.js!"],
       "ignoreUnresolved": ["/bin/sh", "/bin/bash", "/usr/bin/security", "/usr/sbin/scutil"],
       "ignoreBinaries": [
         "plutil",
@@ -104,26 +104,26 @@
       ]
     },
     "packages/pane-cloud-contract": {
-      "entry": ["src/index.ts", "src/stubs/index.ts", "src/testing/index.ts", "src/**/*.test.ts"],
-      "project": ["src/**/*.ts"]
+      "entry": ["src/index.ts!", "src/stubs/index.ts!", "src/testing/index.ts!", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts!"]
     },
     "packages/runpane": {
       "entry": [
-        "src/cli.ts",
-        "src/doctor.ts",
-        "src/handoff.ts",
-        "src/installers.ts",
-        "src/releases.ts",
-        "src/telemetry.ts",
-        "scripts/mark-executable.js"
+        "src/cli.ts!",
+        "src/doctor.ts!",
+        "src/handoff.ts!",
+        "src/installers.ts!",
+        "src/releases.ts!",
+        "src/telemetry.ts!",
+        "scripts/mark-executable.js!"
       ],
-      "project": ["src/**/*.ts", "scripts/**/*.js"],
+      "project": ["src/**/*.ts!", "scripts/**/*.js!"],
       "ignoreBinaries": ["ditto"],
       "ignoreUnresolved": ["/usr/bin/codesign", "/usr/bin/ditto", "/usr/bin/open", "/usr/sbin/spctl", "/usr/libexec/PlistBuddy", "/usr/bin/otool", "/usr/sbin/scutil"]
     },
     "mobile": {
-      "entry": ["capacitor.config.ts", "src/**/*.test.ts", "scripts/**/*.mjs"],
-      "project": ["src/**/*.ts", "scripts/**/*.mjs", "capacitor.config.ts"],
+      "entry": ["capacitor.config.ts!", "src/**/*.test.ts", "scripts/**/*.mjs!"],
+      "project": ["src/**/*.ts!", "scripts/**/*.mjs!", "capacitor.config.ts!"],
       "ignoreDependencies": [
         "@capacitor/app",
         "@capacitor/browser",
@@ -132,18 +132,18 @@
       ]
     },
     "native": {
-      "entry": ["index.ts", "src/app/**/*.tsx", "src/**/*.test.ts", "metro.config.js", "vitest.config.ts", "terminal-web/page.ts", "pdf-web/page.ts", "src/features/widgets/extension/entry.ts", "scripts/*.mjs"],
-      "project": ["index.ts", "src/**/*.{ts,tsx}", "metro.config.js", "vitest.config.ts", "terminal-web/*.ts", "pdf-web/*.ts", "scripts/*.mjs"],
+      "entry": ["index.ts!", "src/app/**/*.tsx!", "src/**/*.test.ts", "metro.config.js!", "vitest.config.ts", "terminal-web/page.ts!", "pdf-web/page.ts!", "src/features/widgets/extension/entry.ts!", "scripts/*.mjs!"],
+      "project": ["index.ts!", "src/**/*.{ts,tsx}!", "metro.config.js!", "vitest.config.ts", "terminal-web/*.ts!", "pdf-web/*.ts!", "scripts/*.mjs!"],
       "ignoreDependencies": ["expo-updates", "react-native-keyboard-controller"]
     },
     "glasses": {
-      "entry": ["src/main.ts", "dev/gallery.ts", "dev/ambient.ts", "test/**/*.test.ts", "scripts/*.mjs", "vite.config.ts"],
-      "project": ["src/**/*.ts", "dev/*.ts", "test/**/*.ts", "scripts/*.mjs", "vite.config.ts"],
+      "entry": ["src/main.ts!", "dev/gallery.ts", "dev/ambient.ts", "test/**/*.test.ts", "scripts/*.mjs!", "vite.config.ts!"],
+      "project": ["src/**/*.ts!", "dev/*.ts", "test/**/*.ts", "scripts/*.mjs!", "vite.config.ts!"],
       "ignoreDependencies": ["@evenrealities/evenhub-cli", "@evenrealities/evenhub-simulator"]
     },
     "shared": {
-      "entry": ["types/*.ts", "remoteClient/index.ts"],
-      "project": ["types/*.ts", "remoteClient/*.ts"]
+      "entry": ["types/*.ts!", "remoteClient/index.ts!"],
+      "project": ["types/*.ts!", "remoteClient/*.ts!"]
     }
   }
 }

@@ -15,7 +15,7 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { PreferredShell, PreferredTerminalPowerMode } from '../../../types/config';
+import type { PreferredShell, PreferredTerminalPowerMode } from '../../../../../shared/types/config';
 import { isCopyOnSelectEnabled } from '../../../stores/configStore';
 import { useHostShellSettings } from '../../../hooks/useHostShellSettings';
 import { rendererTerminalPlatform } from '../../../utils/platformUtils';

@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { SessionWorkspaceLayout } from '../../../shared/types/sessionWorkspaceLayout';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 
 const HOSTS = ['host-a', 'host-b'] as const;
 

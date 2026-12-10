@@ -2,7 +2,7 @@ import type { ConfigManager } from '../services/configManager';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getAppSubdirectory } from './appDirectory';
-import { formatForDatabase } from './timestampUtils';
+import { formatForDatabase } from '../../../shared/utils/timestampUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 // Capture the ORIGINAL console methods immediately when this module loads

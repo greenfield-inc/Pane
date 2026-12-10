@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GitStatus, Session, SessionOutput } from '../types/session';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { useSessionStore } from './sessionStore';
 import { groupSessionsByProject } from '../utils/sessionOrdering';
 

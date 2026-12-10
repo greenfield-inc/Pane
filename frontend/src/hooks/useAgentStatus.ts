@@ -1,5 +1,5 @@
 import { usePanelStore } from '../stores/panelStore';
-import { rollupSessionAgentState, toAgentDisplayStatus } from '../utils/agentStatus';
+import { rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 
 /**

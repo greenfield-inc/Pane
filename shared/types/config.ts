@@ -1,21 +1,21 @@
-import type { DeviceSettings } from '../../../shared/types/devices';
-import type { TerminalOptionAsMeta } from '../../../shared/terminal/terminalKeyPolicy';
-import type { BrowserSettings } from '../../../shared/types/browser';
-import type { MachineHealthSettings } from '../../../shared/types/machineHealth';
-import type { NotifySettings } from '../../../shared/types/notify';
-import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
-import type { CustomLink } from '../../../shared/types/customLinks';
-import type { MachineMarkOverrides } from '../../../shared/utils/machineMarks';
-import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import type { PaneChatAgent } from '../../../shared/types/paneChat';
-import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
-import type { BackgroundActivityProfile } from '../../../shared/types/backgroundActivity';
-import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
-import type { ApnsCredentialConfig, SharedCredentialId, SharedCredentialMeta } from '../../../shared/types/sharedCredentials';
-import type { AppearanceMode, ThemeChoice } from '../../../shared/types/appearance';
-import type { AnalyticsEnvironment } from '../../../shared/types/analyticsEnvironment';
-import type { KeyboardShortcutOverrides } from '../../../shared/utils/keyboardBindings';
-import type { SessionRetention } from '../../../shared/types/orchestrationSession';
+import type { DeviceSettings } from './devices';
+import type { TerminalOptionAsMeta } from '../terminal/terminalKeyPolicy';
+import type { BrowserSettings } from './browser';
+import type { MachineHealthSettings } from './machineHealth';
+import type { NotifySettings } from './notify';
+import type { CustomCommandResume } from './customCommandResume';
+import type { CustomLink } from './customLinks';
+import type { MachineMarkOverrides } from '../utils/machineMarks';
+import type { RemoteDaemonConfig } from './remoteDaemon';
+import type { PaneChatAgent } from './paneChat';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from './voiceTranscription';
+import type { BackgroundActivityProfile } from './backgroundActivity';
+import type { WorktreeFileSyncEntry } from './worktreeFileSync';
+import type { ApnsCredentialConfig, SharedCredentialId, SharedCredentialMeta } from './sharedCredentials';
+import type { AppearanceMode, ThemeChoice } from './appearance';
+import type { AnalyticsEnvironment } from './analyticsEnvironment';
+import type { KeyboardShortcutOverrides } from '../utils/keyboardBindings';
+import type { SessionRetention } from './orchestrationSession';
 
 export interface TerminalShortcut {
   id: string;
@@ -55,25 +55,21 @@ export interface AnalyticsIdentity {
   gitUserName?: string;
 }
 
-interface AnalyticsConfig {
-  enabled: boolean;
-  // DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED turned analytics off; the Settings toggle can't change that.
-  disabledByEnvironment?: boolean;
-  posthogApiKey?: string;
-  posthogHost?: string;
-  installId?: string;
-  distinctId?: string;
-  identitySource?: AnalyticsIdentity['identitySource'];
-  githubUsername?: string;
-  githubEmail?: string;
-  gitEmail?: string;
-  gitEmailHash?: string;
-  gitUserName?: string;
-}
-
 export type HtmlFileOpenMode = 'preview' | 'source';
 
+/**
+ * The settings both processes read: the renderer's whole view of the config.
+ * Main adds the fields only it reads in main/src/types/config.ts.
+ */
 export interface AppConfig {
+  // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
+  chatTabsEnabled?: boolean;
+  /** Settings > Devices (docs/DEVICES.md). */
+  devices?: Partial<DeviceSettings>;
+  /** Settings > Browser. */
+  browser?: Partial<BrowserSettings>;
+  /** Experimental: Autopilot, one always-running agent above every Session (needs chat tabs). */
+  autopilotEnabled?: boolean;
   verbose?: boolean;
   anthropicApiKey?: string;
   openaiApiKey?: string;
@@ -81,6 +77,7 @@ export interface AppConfig {
   openRouterApiKey?: string;
   deepgramApiKey?: string;
   apns?: ApnsCredentialConfig;
+  /** When and where each shared key was last set or cleared. A record without a value means cleared. */
   sharedCredentials?: Partial<Record<SharedCredentialId, SharedCredentialMeta>>;
   voiceTranscriptionMode?: VoiceTranscriptionMode;
   /** Live dictation's language; absent means Multilingual. */
@@ -97,20 +94,19 @@ export interface AppConfig {
   defaultModel?: string;
   // Default agent used by the global Pane Chat orchestrator terminal
   defaultOrchestratorAgent?: PaneChatAgent;
-  // Chat tabs (Claude and Codex over ACP, no terminal).
-  chatTabsEnabled?: boolean;
-  /** Settings > Devices (docs/DEVICES.md). */
-  devices?: Partial<DeviceSettings>;
-  /** Settings > Browser. */
-  browser?: Partial<BrowserSettings>;
-  autopilotEnabled?: boolean;
+  // Open IDE command for every project without its own, e.g. `idea .`
+  defaultIdeCommand?: string;
+  defaultSessionCommand?: string;
+  defaultSessionResume?: CustomCommandResume | null;
+  defaultSessionProfile?: string;
+  defaultSessionPinned?: boolean;
   // Auto-check for updates
   autoCheckUpdates?: boolean;
   // Start Pane automatically when the user logs in
   autoStartOnBoot?: boolean;
-  // Master toggle: keep the computer awake while any session is active
+  // Master toggle: prevent idle sleep while Pane sessions are active
   keepAwakeWhileSessionsActive?: boolean;
-  // Under the master toggle: on AC power (default on) and on battery (default off)
+  // Under the master toggle: hold keep-awake on AC power (default on) and on battery (default off)
   keepAwakeWhilePluggedIn?: boolean;
   keepAwakeOnBattery?: boolean;
   // When Pane pauses its own background checks (ports, usage) while nobody is looking (default balanced)
@@ -126,6 +122,7 @@ export interface AppConfig {
   // Pause Panes nobody has used for autoPauseAfterHours (default on, 48 hours; whole hours 1 to 720)
   autoPauseEnabled?: boolean;
   autoPauseAfterHours?: number;
+  // Days Pane keeps archived Session folders and Pane-owned scratch before deleting them (default ARCHIVE_RETENTION_DAYS)
   archiveRetentionDays?: number;
   // Under the same switch: stop a chat tab's agent after this many idle minutes (default 30; whole minutes 5 to 1440)
   chatIdleReleaseMinutes?: number;
@@ -177,7 +174,7 @@ export interface AppConfig {
   gitAttributionEnabled?: boolean;
   // Agent-facing Pane context
   agentContext?: {
-    /** Write a marked Pane section into repository AGENTS.md files (off by default; edits the repo). */
+    /** Publish Pane instructions and scoped Notes into repository instruction files (off by default; edits the repo). */
     managedAgentsMd?: boolean;
     /** Register Pane's MCP server with the user-level Claude Code, Codex, and Cursor configs. */
     registerMcp?: boolean;
@@ -192,9 +189,8 @@ export interface AppConfig {
   };
   // Use interactive mode for Claude CLI (persistent process with stdin instead of spawn-per-message)
   useInteractiveMode?: boolean;
-  // Route PTY spawns through an isolated ptyHost UtilityProcess for crash
-  // isolation. On by default on Windows. Requires app restart; the supervisor is forked
-  // once at `app.whenReady`.
+  // Route PTY spawns through an isolated ptyHost UtilityProcess for crash isolation.
+  // On by default on Windows. Requires app restart; the supervisor is forked once at `app.whenReady`.
   usePtyHost?: boolean;
   // Experimental: show Mission Control, the grid of every agent pane (off by default).
   missionControlEnabled?: boolean;
@@ -213,17 +209,25 @@ export interface AppConfig {
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
   // PostHog analytics settings
-  analytics?: AnalyticsConfig;
+  analytics?: {
+    enabled: boolean;
+    // Set only on config sent to the renderer: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED turned analytics off. Never saved.
+    disabledByEnvironment?: boolean;
+    posthogApiKey?: string;
+    posthogHost?: string;
+    installId?: string;
+    distinctId?: string;
+    identitySource?: AnalyticsIdentity['identitySource'];
+    githubUsername?: string;
+    githubEmail?: string;
+    gitEmail?: string;
+    gitEmailHash?: string;
+    gitUserName?: string;
+  };
   // User-defined custom commands for the Add Tool picker
   customCommands?: CustomCommand[];
   // Terminal text matching a pattern opens a link, e.g. issue keys opening the issue tracker
   customLinks?: CustomLink[];
-  // Open IDE command for every project without its own, e.g. `idea .`
-  defaultIdeCommand?: string;
-  defaultSessionCommand?: string;
-  defaultSessionResume?: CustomCommandResume | null;
-  defaultSessionProfile?: string;
-  defaultSessionPinned?: boolean;
   // Terminal shortcuts — hotkey-triggered clipboard paste snippets
   terminalShortcuts?: TerminalShortcut[];
   // Whether Pane intercepts application keyboard shortcuts
@@ -264,6 +268,7 @@ export interface AppConfig {
 export type PreferredShell = NonNullable<AppConfig['preferredShell']>;
 export type PreferredTerminalPowerMode = NonNullable<AppConfig['terminalPowerMode']>;
 
+/** `config:update` as the renderer sends it. */
 export interface UpdateConfigRequest {
   browser?: Partial<BrowserSettings>;
   verbose?: boolean;
@@ -330,7 +335,7 @@ export interface UpdateConfigRequest {
   pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
-  analytics?: AnalyticsConfig;
+  analytics?: AppConfig['analytics'];
   customCommands?: CustomCommand[];
   customLinks?: CustomLink[];
   defaultIdeCommand?: string;
@@ -356,6 +361,8 @@ export interface UpdateConfigRequest {
   worktreeFileSync?: WorktreeFileSyncEntry[];
   preferredShell?: PreferredShell;
   terminalPowerMode?: PreferredTerminalPowerMode;
+  // Self-hosted remote daemon settings and saved client profiles
+  remoteDaemon?: RemoteDaemonConfig;
   terminalFontFamily?: string;
   terminalFontSize?: number;
   // How many entries each Session keeps before the oldest are dropped

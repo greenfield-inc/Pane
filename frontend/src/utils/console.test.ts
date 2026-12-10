@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { AppConfig, UpdateConfigRequest } from '../types/config';
+import type { AppConfig, UpdateConfigRequest } from '../../../shared/types/config';
 
 afterEach(() => {
   vi.restoreAllMocks();

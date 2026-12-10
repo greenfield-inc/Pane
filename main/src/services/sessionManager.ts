@@ -16,7 +16,7 @@ import { TerminalSessionManager } from './terminalSessionManager';
 import { parseSessionTimestampMs } from './paneInactivity';
 import { pausedMarkSchema } from '../../../shared/types/autoPause';
 import { pausedMarkOf, type TerminalPausedMark, type TerminalPanelState, type ToolPanelState, type ResumableSession } from '../../../shared/types/panels';
-import { formatForDisplay } from '../utils/timestampUtils';
+import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdentity';
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';

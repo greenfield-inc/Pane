@@ -5,7 +5,7 @@ import { useConfigStore } from '../../stores/configStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
-import type { AppConfig } from '../../types/config';
+import type { AppConfig } from '../../../../shared/types/config';
 import type { Session } from '../../types/session';
 import { openSubagentTab as openWith, tabActionLabel, tabCommand, tabPane } from './subagentTab';
 

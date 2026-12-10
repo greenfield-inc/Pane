@@ -14,7 +14,7 @@ import { useHotkeyStore } from '../src/stores/hotkeyStore';
 import { openSessionApproval, useApprovalColumnStore } from '../src/stores/approvalColumnStore';
 import { KeySequenceHint } from '../src/components/KeySequenceHint';
 import { sessionApprovals } from '../src/components/approvals/approvalCard';
-import type { AppConfig } from '../src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // Approvals keys (D-381): the real column, Approvals screen and catalog commands. Only the

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { RefreshCw, GitBranch, AlertCircle, CheckCircle, GitPullRequest, Loader2, XCircle, Filter } from 'lucide-react';
 import { API } from '../utils/api';
 import type { ProjectDashboardData, SessionBranchInfo } from '../types/projectDashboard';
-import { formatDistanceToNow } from '../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 import { dashboardCache } from '../utils/dashboardCache';
 import { debounce } from '../utils/debounce';
 import { ProjectDashboardSkeleton } from './ProjectDashboardSkeleton';

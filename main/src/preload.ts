@@ -20,7 +20,8 @@ import {
   type WindowControlsOverlayColors,
 } from './utils/windowControlsOverlay';
 import type { CreateSessionRequest, Session } from './types/session';
-import type { AppConfig, UpdateConfigRequest } from './types/config';
+import type { AppConfig } from './types/config';
+import type { UpdateConfigRequest } from '../../shared/types/config';
 import type { CreateProjectRequest, UpdateProjectRequest, Project } from '../../frontend/src/types/project';
 import type {
   RemoteDaemonClientRecord,

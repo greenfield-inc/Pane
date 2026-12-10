@@ -3,6 +3,8 @@ import { CHAT_PROJECTS } from './playwright.agent-chat.config';
 import { getPlaywrightBaseURL, getPlaywrightPort, getPlaywrightServerEnv } from './playwright.shared';
 
 const devServerPort = getPlaywrightPort();
+// No GPU on CI runners.
+const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'];
 
 // Every spec that runs against the renderer from Vite with a mocked Electron API.
 // scripts/ci-test-inventory.mjs fails CI when a spec in tests/ runs in no lane, so a
@@ -161,10 +163,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     // Reduce viewport for faster rendering
     viewport: { width: 1280, height: 720 },
-    // Disable animations for faster tests
-    launchOptions: {
-      args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'],
-    },
+    launchOptions: { args: CI_CHROMIUM_ARGS },
   },
 
   // Configure projects for major browsers. The chat composer specs run at the
@@ -173,17 +172,11 @@ export default defineConfig({
     {
       name: 'chromium',
       testMatch: BROWSER_SPECS,
-      use: { 
-        ...devices['Desktop Chrome'],
-        // Disable GPU for CI
-        launchOptions: {
-          args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'],
-        },
-      },
+      use: { ...devices['Desktop Chrome'], launchOptions: { args: CI_CHROMIUM_ARGS } },
     },
     ...CHAT_PROJECTS.map((project) => ({
       ...project,
-      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'] } },
+      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: CI_CHROMIUM_ARGS } },
     })),
   ],
 
