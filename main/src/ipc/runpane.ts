@@ -49,7 +49,7 @@ import { syncPaneHomeSkill } from '../services/paneHomeSkill';
 import { fastCheckWorkingDirectory, hasUntrackedWork, listCommitsAhead } from '../services/gitPlumbingCommands';
 import { assertNewBranchName } from '../services/worktreeManager';
 import { queuedSetupMessage, type TaskQueue } from '../services/taskQueue';
-import { assessComposerEvidence, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
+import { assessComposerEvidence, firstNonEmptyLine, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
 import { presentStoppedPanel, projectWorkspaceEntry } from '../services/workspaceJournal';
 import { importSessionInboxFile, SessionInbox } from '../services/sessionInbox';
 import { ApprovalStore, thisMachineName } from '../services/approvals/approvalStore';
@@ -7737,13 +7737,6 @@ function agentCommandExecutable(command: string): string {
     throw new Error(`Unsupported agent command executable: ${command}`);
   }
   return executable;
-}
-
-function firstNonEmptyLine(value: string | undefined): string | undefined {
-  return value
-    ?.split(/\r?\n/)
-    .map(line => line.trim())
-    .find(line => line.length > 0);
 }
 
 function commandErrorMessage(cause: unknown, fallback: string): string {

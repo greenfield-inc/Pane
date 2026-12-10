@@ -1,7 +1,6 @@
 import { safeStorage as electronSafeStorage } from 'electron';
 import { randomBytes } from 'crypto';
 import fs from 'fs/promises';
-import os from 'os';
 import path from 'path';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -23,6 +22,7 @@ import type { AppConfig } from '../types/config';
 import type { ConfigManager } from './configManager';
 import { getPaneEventSink, getRuntimeConfigManager } from '../core/runtime';
 import { getAppDirectory } from '../utils/appDirectory';
+import { localHostLabel } from '../utils/computerName';
 import { decodeLogin, encodeLogin, LoginUseLog, secretIsLogin, type StoredLogin } from './paneLogins';
 import { KeychainItemMissing, paneKeychainService, systemKeychain, type Keychain } from './keychain';
 
@@ -66,10 +66,6 @@ export interface SecretEncryption {
 const MAX_VALUE_BYTES = 64 * 1024;
 /** How far ahead of this host's clock a synced reference's time may be. */
 const MAX_CLOCK_AHEAD_MS = 5 * 60_000;
-
-function localHostLabel(): string {
-  return os.hostname().replace(/\.local$/i, '');
-}
 
 /** UTF-8 bytes per keychain item: `security -i` splits a command line at about 4 KB, and the value goes as hex. */
 const KEYCHAIN_PART_BYTES = 1024;
@@ -859,4 +855,3 @@ export function paneSecretStore(): PaneSecretStore {
   return shared;
 }
 
-export { localHostLabel };

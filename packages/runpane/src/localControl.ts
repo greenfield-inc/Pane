@@ -5798,7 +5798,7 @@ function printPanelListResult(result: PanelListResult): void {
   }
 }
 
-function isInteractiveShell(): boolean {
+export function isInteractiveShell(): boolean {
   return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 

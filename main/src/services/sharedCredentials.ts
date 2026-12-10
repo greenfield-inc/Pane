@@ -1,8 +1,8 @@
 import { createHash } from 'crypto';
-import os from 'os';
 import type { AppConfig } from '../types/config';
 import type { NotifySettings } from '../../../shared/types/notify';
 import type { ConfigManager } from './configManager';
+import { localHostLabel } from '../utils/computerName';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import {
   mergeNotifySwitch,
@@ -15,11 +15,6 @@ import {
   type SharedCredentials,
   type SharedNotifySwitch,
 } from '../../../shared/types/sharedCredentials';
-
-/** The name other hosts show as a key's source. */
-function localHostLabel(): string {
-  return os.hostname().replace(/\.local$/i, '');
-}
 
 const apnsSchema = boundary.object({
   teamId: boundary.nonEmptyString,

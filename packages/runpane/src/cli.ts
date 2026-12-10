@@ -93,7 +93,8 @@ import {
   runReposUpdate,
   runWatch,
   runPrWatchCommand,
-  runWorkspaceState
+  runWorkspaceState,
+  isInteractiveShell
 } from './localControl';
 import { detectPlatform } from './platform';
 import { resolveRelease } from './releases';
@@ -620,10 +621,6 @@ async function runNoArgsEntrypoint(telemetryContext: WrapperTelemetryContext): P
   }
 
   return runInteractiveWizard(telemetryContext);
-}
-
-function isInteractiveShell(): boolean {
-  return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 
 async function runInteractiveWizard(telemetryContext: WrapperTelemetryContext): Promise<number> {
