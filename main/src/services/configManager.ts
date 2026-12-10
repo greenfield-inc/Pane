@@ -174,7 +174,6 @@ export class ConfigManager extends EventEmitter {
       deepgramApiKey: undefined,
       voiceTranscriptionMode: 'streaming',
       systemPromptAppend: undefined,
-      runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
       reduceTransparency: false,
@@ -817,10 +816,6 @@ export class ConfigManager extends EventEmitter {
 
   getSystemPromptAppend(): string | undefined {
     return this.config.systemPromptAppend;
-  }
-
-  getRunScript(): string[] | undefined {
-    return this.config.runScript;
   }
 
   getDefaultModel(): string {
