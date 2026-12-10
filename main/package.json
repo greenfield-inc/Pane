@@ -31,7 +31,6 @@
     "@xterm/headless": "^6.0.0",
     "acme-client": "5.4.0",
     "better-sqlite3-multiple-ciphers": "12.11.1",
-    "bull": "^4.16.3",
     "chokidar": "^5.0.0",
     "croner": "10.0.1",
     "electron-updater": "^6.6.8",

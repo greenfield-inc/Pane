@@ -82,11 +82,6 @@ Version: 4.1.0
 Author: Sindre Sorhus
 Repository: sindresorhus/find-up
 
-Package: get-port
-Version: 5.1.1
-Author: Sindre Sorhus
-Repository: sindresorhus/get-port
-
 Package: get-stream
 Version: 4.1.0
 Author: Sindre Sorhus
@@ -441,31 +436,6 @@ Package: @jsamr/react-native-li
 Version: 2.3.1
 Author: Jules Sam. Randolph <jules.sam.randolph@gmail.com> (https://github.com/jsamr)
 Homepage: https://github.com/jsamr/react-native-li/tree/master/packages/react-native-li#readme
-
-Package: @msgpackr-extract/msgpackr-extract-darwin-arm64
-Version: 3.0.3
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr-extract
-
-Package: @msgpackr-extract/msgpackr-extract-darwin-x64
-Version: 3.0.3
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr-extract
-
-Package: @msgpackr-extract/msgpackr-extract-linux-arm64
-Version: 3.0.3
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr-extract
-
-Package: @msgpackr-extract/msgpackr-extract-linux-x64
-Version: 3.0.3
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr-extract
-
-Package: @msgpackr-extract/msgpackr-extract-win32-x64
-Version: 3.0.3
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr-extract
 
 Package: @napi-rs/canvas-darwin-arm64
 Version: 1.2.1
@@ -3027,11 +2997,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-
-Package: @ioredis/commands
-Version: 1.2.0
-Author: Zihua Li <i@zihua.li> (http://zihua.li)
-Homepage: https://github.com/ioredis/commands
 
 The MIT License (MIT)
 
@@ -7683,11 +7648,6 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: bull
-Version: 4.16.5
-Author: OptimalBits
-Repository: git://github.com/OptimalBits/bull.git
-
 License
 -------
 
@@ -9174,11 +9134,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-
-Package: cron-parser
-Version: 4.9.0
-Author: Harri Siirak
-Repository: https://github.com/harrisiirak/cron-parser.git
 
 The MIT License (MIT)
 
@@ -12729,11 +12684,6 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: ioredis
-Version: 5.6.1
-Author: Zihua Li <i@zihua.li> (http://zihua.li)
-Repository: git://github.com/luin/ioredis.git
-
 The MIT License (MIT)
 
 Copyright (c) 2015-2022 Zihua Li
@@ -13637,18 +13587,8 @@ Version: 4.0.8
 Author: John-David Dalton <john.david.dalton@gmail.com> (http://allyoucanleet.com/)
 Homepage: https://lodash.com/
 
-Package: lodash.defaults
-Version: 4.2.0
-Author: John-David Dalton <john.david.dalton@gmail.com> (http://allyoucanleet.com/)
-Homepage: https://lodash.com/
-
 Package: lodash.escaperegexp
 Version: 4.1.2
-Author: John-David Dalton <john.david.dalton@gmail.com> (http://allyoucanleet.com/)
-Homepage: https://lodash.com/
-
-Package: lodash.isarguments
-Version: 3.1.0
 Author: John-David Dalton <john.david.dalton@gmail.com> (http://allyoucanleet.com/)
 Homepage: https://lodash.com/
 
@@ -13847,11 +13787,6 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-
-Package: luxon
-Version: 3.7.1
-Author: Isaac Cambron
-Repository: https://github.com/moment/luxon
 
 Copyright 2019 JS Foundation and other contributors
 
@@ -14452,16 +14387,6 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: msgpackr
-Version: 1.11.5
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr
-
-Package: msgpackr-extract
-Version: 3.0.3
-Author: Kris Zyp
-Repository: http://github.com/kriszyp/msgpackr-extract
-
 MIT License
 
 Copyright (c) 2020 Kris Zyp
@@ -14824,11 +14749,6 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
-
-Package: node-gyp-build-optional-packages
-Version: 5.2.2
-Author: Mathias Buus (@mafintosh)
-Homepage: https://github.com/prebuild/node-gyp-build
 
 The MIT License (MIT)
 
@@ -17320,11 +17240,6 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: redis-errors
-Version: 1.2.0
-Author: Ruben Bridgewater
-Homepage: https://github.com/NodeRedis/redis-errors#readme
-
 The MIT License (MIT)
 
 Copyright (c) 2017 Ruben Bridgewater
@@ -17348,11 +17263,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-
-Package: redis-parser
-Version: 3.0.0
-Author: Ruben Bridgewater
-Homepage: https://github.com/NodeRedis/node-redis-parser#readme
 
 The MIT License (MIT)
 
@@ -20641,11 +20551,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 --------------------------------------------------------------------------------
-
-Package: standard-as-callback
-Version: 2.1.0
-Author: luin <i@zihua.li>
-Homepage: https://github.com/luin/asCallback#readme
 
 MIT License
 
@@ -26084,11 +25989,6 @@ Apache License
 
 --------------------------------------------------------------------------------
 
-Package: cluster-key-slot
-Version: 1.1.2
-Author: Mike Diarmid
-Homepage: https://github.com/Salakar/cluster-key-slot#readme
-
 Copyright (c) 2018 Mike Diarmid (Salakar) <mike.diarmid@gmail.com>
 
 Licensed under the Apache License, Version 2.0 (the "License");
@@ -26125,11 +26025,6 @@ Copyright (C) 2014  SheetJS
    limitations under the License.
 
 --------------------------------------------------------------------------------
-
-Package: denque
-Version: 2.1.0
-Author: Invertase
-Homepage: https://docs.page/invertase/denque
 
 Apache License
                            Version 2.0, January 2004
