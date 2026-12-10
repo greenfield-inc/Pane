@@ -1,40 +1,14 @@
 # Native Pane mobile companion
 
-To use Pane on an iPhone, get [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038) on the App Store, built from `native/`. This page is for developing the mobile apps.
-
-`mobile/` is a Capacitor companion that bundles `frontend/remote.html`; it never navigates a WebView to a remote host. Remote hosts are ordinary authenticated HTTP/SSE endpoints, so an arbitrary host never receives a privileged native bridge.
+To use Pane on an iPhone, get [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038) on the App Store, built from `native/`. To develop the app, see [native/README.md](../native/README.md). This page covers what the host and its operator set up: push delivery and iOS releases.
 
 Even G2 glasses pair from the native app's **Settings › Glasses**; see [Use Pane from Even G2 glasses](EVEN_G2_GLASSES.md).
 
-## Development
-
-Use patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), and pnpm:
-
-```bash
-pnpm mobile:sync
-pnpm mobile:build:ios
-pnpm mobile:build:android
-```
-
-The first command builds the Remote Pane entrypoint and copies it to `mobile/www/` before syncing checked-in iOS and Android projects. iOS Simulator builds need Xcode. Android builds need `ANDROID_HOME` plus a JDK (Android Studio's bundled JBR is suitable).
-
-For a first local Android build on macOS:
-
-```bash
-export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-# Install the complete API 36 platform (including android.jar), build tools,
-# and accept its licenses in Android Studio's SDK Manager before this command.
-# Equivalent command-line setup when cmdline-tools is installed:
-# "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-pnpm mobile:build:android
-```
-
-`mobile:build:ios` is a non-signing Simulator build. To run it, select a booted simulator in Xcode or use `xcrun simctl boot <device-udid>` first. It is not a substitute for a signed-device push test.
+## The app on the phone
 
 Saved connections and bearer tokens are in Keychain on iOS and EncryptedSharedPreferences on Android. On iPhone, while a Pane widget is placed, each saved computer's address and token are also kept as a second copy in the keychain group the widget extension shares, so the widgets can read the computers while Pane is closed; the copy is removed when the last widget or the computer is removed (`native/README.md`, The iPhone widgets refresh themselves). Removing a saved connection in the native app makes a best-effort authenticated per-installation revoke before deleting the local bearer token; if the host is unreachable, rotate that host's pairing credential to revoke it server-side. Browser PWA storage remains browser `localStorage`.
 
-Voice dictation uses the transcription provider configured on the host. In the Expo app (`native/`), tapping the mic on a host without voice keys opens a sheet that asks for the one key the mode needs (live: Deepgram; recorded: fal), with OpenRouter as an optional key that cleans up the transcript. It saves them to the host through `remote:settings:update`, then starts recording. Saved keys show only as "Set", and Settings › Voice replaces them; see `native/README.md` (The composer). iOS declares its microphone purpose in `Info.plist`; Android declares `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`, which Capacitor requests when recording starts. Test both allowing and denying microphone access on a device before distributing a mobile build. The launcher icons reuse the existing opaque 1024px Pane artwork in `main/assets/icon.png`.
+Voice dictation uses the transcription provider configured on the host. In the Expo app (`native/`), tapping the mic on a host without voice keys opens a sheet that asks for the one key the mode needs (live: Deepgram; recorded: fal), with OpenRouter as an optional key that cleans up the transcript. It saves them to the host through `remote:settings:update`, then starts recording. Saved keys show only as "Set", and Settings › Voice replaces them; see `native/README.md` (The composer). Both platforms declare the microphone permission (`microphonePermission` in `native/app.json`), and the app requests it when recording starts. Test both allowing and denying microphone access on a device before distributing a mobile build. The launcher icons reuse the existing opaque 1024px Pane artwork in `main/assets/icon.png`.
 
 ## Push delivery operator setup
 
@@ -65,7 +39,7 @@ These are the provider credentials Dcouple uses for `com.dcouple.pane.mobile`. O
   ```
 
   A host launched as a service reads these from its service environment (systemd unit, launchd plist, or the shell that runs `pnpm daemon:headless`). `mobile:push-status` reports `APNs delivery is configured.` once they're valid.
-For Android, create a Firebase Android app with the same application ID and download its real `google-services.json` (to `native/google-services.json` for the Expo app, or `mobile/android/app/google-services.json` for Capacitor; the checked-in `.example` is only a shape guide). The host then needs a way to call FCM as a sender service account. It supports two ways to do that:
+For Android, create a Firebase Android app with the same application ID and download its real `google-services.json` to `native/google-services.json`. The host then needs a way to call FCM as a sender service account. It supports two ways to do that:
 
 **Keyless (recommended).** The host impersonates a sender service account with the operator's own gcloud login, so no key file exists anywhere. This is the only option where the organization policy `iam.disableServiceAccountKeyCreation` is on. For the Pane project (`pane-pwa-preview`) the sender account already exists and has the Firebase Cloud Messaging API Admin role. Each operator needs two things:
 
@@ -104,9 +78,9 @@ Agent panels send alerts. A plain shell sends one only when a program in it repo
 
 **Notify questions.** A Notify question still waiting about 90 seconds after it arrives sends one alert to each phone with Needs Input on; answering it, closing it or turning Approvals off first cancels the alert ([Alerts](PANE_NOTIFY.md#alerts)). The alert reads the card's headline as its title, who asked (the Pane's name, the folder's outside Pane) as the subtitle, and the subhead as its text, from `compactText` (`shared/approvalCompact.ts`); a card with no buttons ends its text with the Open label. APNs alerts carry `notifyId`, `notifyUi` and a category: `pane.notify.approve`, `pane.notify.ask`, or `pane.notify.options` with `notifyChoices` (the choices' button words, recommended first) and `mutable-content: 1` for 1 to 3 choices. Android data messages carry who asked as `notifySubtitle`; through a relay too old for it, the alert goes again without that line. A registration from Pane app 1.1+ (`notifyButtons: true`) gets Android data-only messages instead, and the app draws the alert with its buttons. An alert's `eventId` ends with the question's version when it was raised (`notify:<id>:ask:<n>:v<version>`), which a button's answer sends back, so the host refuses a press on an alert whose question its asker has since updated; the version rides in `eventId` because the relay passes only the fields it lists. When the question is answered elsewhere, the host sends a silent clear (`notifyClear`); older Android builds get the system alert and no clear. The phone answers from the alert's buttons through `notify:remote-command`, with the token from its secure storage, also from the lock screen and while the app isn't running. The app side, its iPhone notification service extension and how to test them are in `native/README.md` (Notify questions). Phones get this only from a new app build: the change is native, so it does not reach installed builds over the air.
 
-The Expo app in `native/` also shows Autopilot when it is on for the computer: a bar under home's tiles (one per computer with it on when All is selected), its chat with decision cards, and full-screen approvals and documents, over the same host connection ([Autopilot on the phone](AUTOPILOT.md#on-the-phone-d-75-to-d-77), `native/README.md` (Autopilot)). The Capacitor shell does not.
+The Expo app in `native/` also shows Autopilot when it is on for the computer: a bar under home's tiles (one per computer with it on when All is selected), its chat with decision cards, and full-screen approvals and documents, over the same host connection ([Autopilot on the phone](AUTOPILOT.md#on-the-phone-d-75-to-d-77), `native/README.md` (Autopilot)).
 
-The Expo app in `native/` uses the same host commands and payload. It registers the raw APNs/FCM device token, not an Expo push token, and routes taps and `pane-remote://` / `pane://pane/…` links as described in `native/README.md` (Notifications and links).
+The Expo app in `native/` registers the raw APNs/FCM device token, not an Expo push token, and routes taps and `pane-remote://` / `pane://pane/…` links as described in `native/README.md` (Notifications and links).
 
 **Home-screen widgets.** The Expo app has three widgets on Android and iPhone (Recent Panes, Needs you, Status board), drawn from one snapshot the app saves on the phone; see `native/README.md` (Home-screen widgets). The host's part is `mobile:status-history`: Pane records its own status in five-minute slots (`main/src/services/statusHistory.ts`, saved as `status-history.json` in the data folder) and the channel returns the last two hours as 24 letters (`shared/types/statusHistory.ts`): `b` an agent needed the person, `w` working, `d` an agent finished, `i` idle, `o` Pane was not running or the computer slept. It is a read that carries no names, so a device paired Read only may call it. Phones get the widgets only from a build with runtime 1.8 or newer. From runtime 1.10 the iPhone widget extension reads the computers itself while Pane is closed, with the same reads the app makes and no change on the host; see `native/README.md` (The iPhone widgets refresh themselves).
 

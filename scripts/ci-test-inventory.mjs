@@ -29,16 +29,15 @@ export const TEST_FILE_PATTERNS = [
 // Each lane: the workflow and job that run it, the text in that job's steps
 // (after expanding `pnpm <script>` from package.json) that runs it, and how to
 // list its files.
-const NATIVE_GLASSES_MOBILE = 'pnpm --filter native --filter glasses --filter mobile run test';
+const NATIVE_GLASSES = 'pnpm --filter native --filter glasses run test';
 
 // A lane with `stabilizing` runs and reports, but CI result does not wait for it; the value is why.
 const STABILIZING = 'stabilizing: tab-popover.spec.ts:85 failed once in CI (run 44485044464) and passed 200 of 200 on parsa-devbox, cause not yet known; returns to the required lane once it is found';
 
 export const LANES = [
   { workflow: 'quality.yml', job: 'quality-checks', run: 'pnpm --filter frontend exec vitest run', list: { vitest: 'frontend' } },
-  { workflow: 'quality.yml', job: 'quality-checks', run: NATIVE_GLASSES_MOBILE, list: { vitest: 'native' } },
-  { workflow: 'quality.yml', job: 'quality-checks', run: NATIVE_GLASSES_MOBILE, list: { vitest: 'glasses' } },
-  { workflow: 'quality.yml', job: 'quality-checks', run: NATIVE_GLASSES_MOBILE, list: { vitest: 'mobile' } },
+  { workflow: 'quality.yml', job: 'quality-checks', run: NATIVE_GLASSES, list: { vitest: 'native' } },
+  { workflow: 'quality.yml', job: 'quality-checks', run: NATIVE_GLASSES, list: { vitest: 'glasses' } },
   { workflow: 'quality.yml', job: 'quality-checks', run: 'pnpm --filter pane-cloud-contract test', list: { vitest: 'packages/pane-cloud-contract' } },
   { workflow: 'quality.yml', job: 'quality-checks', list: { named: [
     'scripts/test-publish-github-release.sh',
