@@ -127,6 +127,8 @@ const BROWSER_SPECS = [
 
 export default defineConfig({
   testDir: './tests',
+  // Loads the renderer's entry pages once, so no test waits on Vite's first transform.
+  globalSetup: './tests/warmRenderer.ts',
   // Allow enough time for cold CI startup while keeping failures bounded.
   timeout: 30 * 1000,
   expect: {
