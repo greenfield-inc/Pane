@@ -591,8 +591,7 @@ beside the conversation in the calling Pane (or Session) unless you pass
 `--pane`, and reopening the same URL reloads its tab.
 
 In a Session, keep one status document at `session/index.html` in the Session
-folder: the person opens it with Open status page in the Session's ⋯ menu, so
-don't open it. Link plans, PRs,
+folder: the Session's Overview tab shows it, so don't open it. Link plans, PRs,
 mock-ups and reports from it rather than opening each one. Open another page only when the person
 needs to look at it now, and close it once that's done (see Keep the Session
 tidy below).

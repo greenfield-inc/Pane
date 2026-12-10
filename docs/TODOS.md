@@ -277,8 +277,8 @@ with its **plan beside it** in a split at half the width.
   one shared module (`frontend/src/utils/mainSplits.ts`); Session panel splits
   will adopt it in a follow-up.
 - **The Session's Overview** is a tab in the split, after the plan, when the
-  to-do (or its parent) has a Session on this machine: its status
-  page when it has one, else its goal, next step, decisions, Panes and activity.
+  to-do (or its parent) has a Session on this machine: the same goal, next
+  step, decisions, Panes and activity as the Session's own Overview tab.
 - **To the Session and back.** The agents chip (or Session in the details)
   opens the to-do's Session chat. A bar above the Session's tabs reads
   "← T-12 · Invoice PDFs" with the to-do's status; one click returns to the
@@ -307,9 +307,7 @@ with its **plan beside it** in a split at half the width.
 
 ## In a Session
 
-A Session has a **To-dos** tab, which opens beside the chat when you choose
-**To-dos** in the tab strip's **+** menu or click a to-do in the right sidebar,
-and closes like any tab: the top-level
+Every Session's split has a **To-dos** tab after Overview: the top-level
 to-dos its orchestrator asked for (and, in a to-do's own Session, that to-do),
 with live status. Its label shows an amber count while their approvals wait
 on you, each counted once, the same approvals as the sidebar row's count and
@@ -342,7 +340,7 @@ The Session's right sidebar (the details button at the top right) has a
 **To-dos** tab after Files and Changes with the same to-dos, compact: each
 row's status, T-n and title, its sub-to-do progress (2/5) and an amber count
 of the approvals waiting on you. The tab's label carries the same count. A
-click opens the to-do in the To-dos tab beside the chat, opening it if needed. With
+click opens the to-do in the split's To-dos tab, bringing that tab forward. With
 none open or closed this week it says so in one quiet line, as Changes does for
 a Session with no Panes. On All machines, a Session on another machine shows
 that machine's to-dos: switching rereads them, and only that machine's

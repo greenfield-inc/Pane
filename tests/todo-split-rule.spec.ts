@@ -142,12 +142,7 @@ async function boot(page: Page, dark: boolean, width = 1500) {
 async function openInSession(page: Page) {
   await page.getByRole('button', { name: 'Open Session Billing rewrite' }).click({ timeout: 15_000 });
   await expect(page.locator(`[data-session-content-id="${BILLING}"]`)).toBeVisible({ timeout: 15_000 });
-  const todosTab = page.locator('[data-panel-group-id]').getByRole('tab', { name: /^To-dos/ });
-  if (await todosTab.count()) await todosTab.click();
-  else {
-    await page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).first().click();
-    await page.getByRole('menu').getByRole('menuitem', { name: 'To-dos' }).click();
-  }
+  await page.getByRole('tab', { name: /^To-dos/ }).click();
   await page.locator('[data-testid="session-todo-row"][data-todo="14"]').click();
   await expect(page.getByTestId('todo-page')).toHaveAttribute('data-todo', '14');
 }
@@ -335,17 +330,14 @@ test('⌘W in a Session’s To-dos tab closes the to-do’s selected tab while f
   await page.getByTestId('todo-tab-approval').focus();
   await page.keyboard.press('ControlOrMeta+KeyW');
   await expect(page.getByTestId('todo-tab-approval')).toHaveCount(0);
-  // The To-do tab itself never closes: the key goes on to the Session, which closes its To-dos tab.
+  // The To-do tab never closes: the key goes on to the Session.
   await stripTab(page, /^To-do$/).focus();
   await page.keyboard.press('ControlOrMeta+KeyW');
-  await expect(page.getByTestId('todo-page')).toHaveCount(0);
-  // Opened again, the to-do still has its tabs.
-  await page.locator('.pane-chat-shell').getByRole('button', { name: 'Add tool', exact: true }).first().click();
-  await page.getByRole('menu').getByRole('menuitem', { name: 'To-dos' }).click();
+  expect(await lastKeyPrevented()).toBe(false);
   await expect(strip(page)).toHaveText([/^To-do$/, /^Plan/, /^p5-p8\.html/]);
   // A file selected but focus in the Session's chat: the key is the Session's and the tab stays.
   await stripTab(page, /^p5-p8/).click();
-  await page.locator('.panel-group-tab-bar').first().getByRole('tab').first().focus();
+  await page.getByRole('tab', { name: 'Overview', exact: true }).first().focus();
   await page.keyboard.press('ControlOrMeta+KeyW');
   expect(await lastKeyPrevented()).toBe(false);
   await expect(stripTab(page, /^p5-p8/)).toHaveCount(1);

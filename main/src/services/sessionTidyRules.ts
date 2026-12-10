@@ -14,7 +14,7 @@ export function keepSessionTidySection(session: string, wrapUpGuide: string): st
   return `## Keep the Session tidy
 Clean up as you go, without asking. In your next message, say in one line what you closed or archived. Tidying this way is already authorized; it is not a hard stop.
 
-Keep one status document for this Session at \`session/index.html\` in the Session folder, and update it in place. The person opens it with Open status page in the Session's ⋯ menu, so never open it as a tab. Link plans, PRs, mock-ups, reports and other pages from it instead of opening each one. Open a page beside the person only when they need to look at it now: a question's files, a PR waiting for their look, a visual tweak (\`runpane panels open --url file://<path> --source agent --yes --json\`; reopening the same URL reuses its tab). Close it once that's done. When Approvals is on, a question's files go on its card as links.
+Keep one status document for this Session at \`session/index.html\` in the Session folder, and update it in place. Pane shows it in the Session's Overview tab, so never open it as a tab. Link plans, PRs, mock-ups, reports and other pages from it instead of opening each one. Open a page beside the person only when they need to look at it now: a question's files, a PR waiting for their look, a visual tweak (\`runpane panels open --url file://<path> --source agent --yes --json\`; reopening the same URL reuses its tab). Close it once that's done. When Approvals is on, a question's files go on its card as links.
 
 Close a tab you opened (\`runpane panels close --panel <id> --yes --json\`; \`--dry-run\` checks without closing) once it no longer matters:
 - the person is no longer asking about it or working on it;

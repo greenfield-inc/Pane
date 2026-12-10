@@ -163,7 +163,7 @@ export function useSessionOverview(sessionId: string): SessionOverviewState {
 
 /**
  * A Session's Overview on its own, outside the Session: a to-do's split shows it (round 8, T-4).
- * It reads this machine's Sessions; renaming saves there too.
+ * It is the Session's Overview tab, read from this machine's Sessions; renaming saves there too.
  */
 export function SessionOverviewOf({ sessionId }: { sessionId: string }) {
   const record = useOrchestrationSessionStore(state => state.sessions.find(session => session.id === sessionId));
@@ -190,7 +190,7 @@ const AGENT_STATE_ACTIVITY_KINDS = new Set<OrchestrationActivityKind>(['working'
 
 const OVERVIEW_HEADING = 'mb-1 text-[11px] font-semibold uppercase tracking-wide text-text-tertiary';
 
-interface SessionOverviewPanelProps {
+export interface SessionOverviewPanelProps {
   /** A list summary has no activity log (T-127); the overview's is shown once it loads. */
   record: OrchestrationSessionSummary & Partial<Pick<OrchestrationSessionRecord, 'activity'>>;
   /** The Pane session whose worktree is the Session folder, where the status page lives. */
@@ -205,10 +205,10 @@ interface SessionOverviewPanelProps {
 const OVERVIEW_ACTION = 'rounded p-1 text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive';
 
 /**
- * A Session's Overview, in its to-do's split. With a status page in the Session folder it shows the page under this
+ * The Overview tab, first in the Session's right split. With a status page in the Session folder it shows the page under this
  * header, and Show Session details brings back the record below; without one it is the record alone.
  */
-function SessionOverviewPanel({ record, folderSessionId, overview, error, onRefresh, onUpdate, onRetry }: SessionOverviewPanelProps) {
+export function SessionOverviewPanel({ record, folderSessionId, overview, error, onRefresh, onUpdate, onRetry }: SessionOverviewPanelProps) {
   const statusPage = useSessionStatusPage(folderSessionId, overview);
   const [showDetails, setShowDetails] = useState(false);
   const [editing, setEditing] = useState(false);

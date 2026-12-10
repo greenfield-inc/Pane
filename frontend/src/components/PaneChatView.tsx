@@ -31,7 +31,7 @@ import { Button } from './ui/Button';
 import { SessionWorkspaceSkeleton } from './SessionWorkspaceSkeleton';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from './ui/Modal';
 import { SessionLaunchFields } from './SessionLaunchFields';
-import { SessionChangesPanel, useSessionOverview } from './SessionOverviewPanel';
+import { SessionChangesPanel, SessionOverviewPanel, useSessionOverview } from './SessionOverviewPanel';
 import { newestFullRecord, SessionSettingsForm, withNewerSummary } from '../utils/sessionRecords';
 import { useConfigStore } from '../stores/configStore';
 import { cn } from '../utils/cn';
@@ -443,7 +443,7 @@ const QUIET_SHOW: SessionShow = { peeking: false, startsAgents: false };
  * approval): it counts as opened when it shows and each time the window comes back to it (a phone's
  * Recent lists Sessions by when they were opened), and a reply that lands while the window has focus
  * is read at once only while the person can see it: the window has native focus and the Session's
- * agent tab is in front (not To-dos or another tab), so the sidebar never bolds the
+ * agent tab is in front (not the Overview, To-dos or another tab), so the sidebar never bolds the
  * Session on screen and never clears a reply nobody saw (review #1764 F-1). A hover preview never calls it.
  */
 function useReadWhileShown(session: OrchestrationSessionSummary | undefined): void {
@@ -1042,6 +1042,19 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
             hidden={chrome.hidden}
             tileMaximized={chrome.maximized}
             onToggleTileMaximize={chrome.onToggleMaximize}
+            overviewContent={<SessionOverviewPanel
+            record={view.session}
+            folderSessionId={view.panel.sessionId}
+            overview={overview}
+            error={overviewError}
+            onRefresh={refreshOverview}
+            onUpdate={async input => {
+              const record = await saveOverview(input);
+              await refreshOverview();
+              return record;
+            }}
+            onRetry={onRetry}
+          />}
             todosContent={<SessionTodosTab sessionId={view.session.id} inChat={view.panel.id} />}
             todosWaiting={todosWaiting}
             sidebarTodosContent={showTodosTab => <SessionTodosSidebar sessionId={view.session.id} onOpen={number => { showSessionTodo(view.session.id, number); showTodosTab(); }} />}
