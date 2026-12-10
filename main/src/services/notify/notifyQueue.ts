@@ -93,6 +93,8 @@ type Timer = ReturnType<typeof setTimeout>;
 interface Waiter {
   resolve: (result: NotifyResult) => void;
   detach: () => void;
+  /** Its 15 minutes ended during an Undo hold: the held answer still reaches it, and an Undo ends it. */
+  pastCap?: boolean;
 }
 
 interface Entry {
@@ -2165,17 +2167,26 @@ export class NotifyQueue extends EventEmitter {
           const worker = entry.item.originKind === 'worker';
           if (remaining <= returnAfterMs && !uncapped) {
             // An answer in its Undo hold reaches this call when the hold ends.
-            if (entry.item.state === 'sent') return;
+            if (entry.item.state === 'sent') {
+              waiter.pastCap = true;
+              return;
+            }
             this.expire(entry.item.id, unavailable('Nobody answered within 15 minutes.'));
             return;
           }
           entry.resumeLoop = true;
           waiter.resolve(waitingResult(entry.item));
           // A relayed worker question keeps waiting for its worker even if the relay never resumes.
-          if (!worker) entry.graceTimer = setTimeout(() => this.callEnded(entry), NOTIFY_RESUME_GRACE_MS);
+          if (!worker) this.armGrace(entry);
         }, uncapped ? returnAfterMs : Math.min(returnAfterMs, Math.max(remaining, 0)));
       }
     });
+  }
+
+  /** A client on the resume loop has this long to call again before it counts as gone. */
+  private armGrace(entry: Entry): void {
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = setTimeout(() => this.callEnded(entry), NOTIFY_RESUME_GRACE_MS);
   }
 
   private answer(id: string, given: NotifyAnswer, device?: string): void | Promise<void> {
@@ -2213,6 +2224,9 @@ export class NotifyQueue extends EventEmitter {
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);
+    // The answer is kept for its asker's next resume, so the grace no longer ends the question.
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
     entry.holdTimer = setTimeout(() => this.deliver(entry, result), NOTIFY_UNDO_MS);
     this.setTransient({ kind: 'sent', itemId: id }, NOTIFY_UNDO_MS);
     this.changed();
@@ -2296,6 +2310,8 @@ export class NotifyQueue extends EventEmitter {
     entry.item.state = 'answered';
     entry.item.resolvedAt = Date.now();
     clearTimeout(entry.idleTimer);
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
     this.handOverAnswer(entry, result);
     this.trimHistory();
     this.changed();
@@ -2305,6 +2321,8 @@ export class NotifyQueue extends EventEmitter {
     const entry = this.entries.get(id);
     if (!entry || entry.item.state !== 'sent') return;
     this.reopen(entry);
+    // Its call already waited its 15 minutes: with the answer taken back, nobody answered in time.
+    if (entry.waiter?.pastCap) this.expire(id, unavailable('Nobody answered within 15 minutes.'));
     this.changed();
   }
 
@@ -2322,6 +2340,8 @@ export class NotifyQueue extends EventEmitter {
     this.queue = [id, ...this.queue];
     this.skipped.delete(id);
     if (this.transient?.view.itemId === id) this.clearTransient();
+    // Its asker is between resume calls: the grace the answer stopped starts over.
+    if (entry.resumeLoop && !entry.waiter && entry.item.originKind !== 'worker') this.armGrace(entry);
   }
 
   /**
