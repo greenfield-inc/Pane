@@ -104,8 +104,6 @@ export const NOT_IN_CI = {
   'tests/session-activity-real.spec.ts': 'Spends real Claude Code and Codex model turns; runs only by hand with SESSION_ACTIVITY_REAL=1.',
   'tests/sidebar-compact.known-bug.spec.ts': 'Fails on product bug #1561 (the compact rail toggle is covered in a short window); back in CI once fixed.',
   'tests/command-palette.speed.spec.ts': 'Speed budgets (16 ms ranking, 100 ms repaint) that a 4-vCPU CI runner misses; run by hand.',
-  'mobile/android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java': 'Capacitor template placeholder (asserts 2 + 2 = 4); proposed for removal.',
-  'mobile/android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java': 'Capacitor template placeholder (checks the package name on a device); proposed for removal.',
 };
 
 /** A job's text in a workflow, with every `pnpm [run] <script>` it calls expanded once. */

@@ -3,7 +3,6 @@ import path from 'node:path';
 
 // Machine health cards (Notify cards Pane raises itself): each kind's body, and what its buttons send.
 const fixture = path.resolve('tests/fixtures/machine-health-cards.tsx');
-const shots = process.env.MACHINE_HEALTH_SHOTS;
 
 async function open(page: Page, query: string) {
   await page.route('**/machine-health-cards.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -111,23 +110,5 @@ test.describe('Machine health cards', () => {
     await open(page, 'popup=critical');
     await page.getByRole('alert', { name: 'Disk is almost full' }).getByRole('button', { name: 'Open Resources' }).click();
     await expect.poll(() => page.evaluate(() => window.qaView())).toBe('resources');
-  });
-
-  test('screenshots of every card, light and dark', async ({ page }) => {
-    test.skip(!shots, 'Set MACHINE_HEALTH_SHOTS to a folder to capture screenshots.');
-    for (const kind of ['memory', 'disk', 'disk&review=1', 'leak', 'finished', 'leftovers', 'memory&remote=1']) {
-      for (const theme of ['light', 'dark']) {
-        await open(page, `kind=${kind}&theme=${theme}`);
-        await page.locator('#root > div > div').screenshot({ path: `${shots}/card-${kind.replace('&remote=1', '-remote').replace('&review=1', '-review')}-${theme}.png` });
-      }
-    }
-    for (const level of ['warning', 'critical']) {
-      for (const theme of ['light', 'dark']) {
-        await open(page, `popup=${level}&theme=${theme}`);
-        await page.getByTestId('health-popup').first().waitFor();
-        await page.getByTestId('health-popups').hover();
-        await page.screenshot({ path: `${shots}/popup-${level}-${theme}.png`, clip: { x: 0, y: 500, width: 460, height: 400 } });
-      }
-    }
   });
 });
