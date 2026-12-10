@@ -14,7 +14,7 @@ import { isIP, type LookupFunction } from 'net';
 import { hostname as getOsHostname, networkInterfaces } from 'os';
 import WebSocket, { type ClientOptions } from 'ws';
 import { Readable } from 'stream';
-import { createGunzip } from 'zlib';
+import { createBrotliDecompress, createGunzip, createZstdDecompress } from 'zlib';
 import { noopPaneEventSink, type PaneEventSink } from '../../core/eventSink';
 import type { ConfigManager } from '../../services/configManager';
 import type { AnalyticsManager } from '../../services/analyticsManager';
@@ -2809,8 +2809,8 @@ async function requestJson(
       ...options,
       headers: {
         ...options.headers,
-        // The host gzips answers of 1 KB or more when asked (T-127): a long Session list crosses a slow link in a tenth of the bytes.
-        'Accept-Encoding': 'gzip',
+        // The host compresses answers of 256 B or more when asked: zstd/br/gzip cut slow-link wire bytes sharply.
+        'Accept-Encoding': typeof createZstdDecompress === 'function' ? 'zstd, br, gzip' : 'br, gzip',
         'Content-Length': Buffer.byteLength(body),
       },
     }, (response) => {
@@ -2834,11 +2834,17 @@ async function requestJson(
   });
 }
 
-/** The answer's text, unzipped when the host compressed it. */
+/** The answer's text, decompressed when the host compressed it. */
 async function readResponseBody(response: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   const encoding = String(response.headers['content-encoding'] ?? '').trim().toLowerCase();
-  const body = encoding === 'gzip' ? response.pipe(createGunzip()) : response;
+  const body = encoding === 'zstd' && typeof createZstdDecompress === 'function'
+    ? response.pipe(createZstdDecompress())
+    : encoding === 'br'
+      ? response.pipe(createBrotliDecompress())
+      : encoding === 'gzip'
+        ? response.pipe(createGunzip())
+        : response;
   if (body !== response) response.on('error', error => body.destroy(error));
   for await (const chunk of body) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));

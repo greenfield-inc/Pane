@@ -3,7 +3,13 @@ import http, { type IncomingMessage, type ServerResponse } from 'http';
 import { pipeline as pipelineCallback, Readable, type Duplex, type Writable } from 'stream';
 import type { ReadableStream as NodeReadableStream } from 'stream/web';
 import { pipeline } from 'stream/promises';
-import { constants as zlibConstants, createGzip, gzip } from 'zlib';
+import {
+  brotliCompress,
+  constants as zlibConstants,
+  createGzip,
+  gzip,
+  zstdCompress,
+} from 'zlib';
 import net, { type AddressInfo } from 'net';
 import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws';
 import { createFanoutEventSink, noopPaneEventSink, type PaneEventSink } from '../core/eventSink';
@@ -205,8 +211,9 @@ const DEFAULT_REMOTE_DAEMON_HEARTBEAT_INTERVAL_MS = 5_000;
 /** How long stop() lets requests already running answer before it closes their connections. */
 const DEFAULT_STOP_GRACE_MS = 1_000;
 const REMOTE_VISIBILITY_VIEWER_STALE_MS = 15 * 60 * 1000;
-const MIN_GZIP_BODY_BYTES = 1024;
+const MIN_COMPRESS_BODY_BYTES = 256;
 const GZIP_HEADERS = { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } as const;
+const HAS_ZSTD = typeof zstdCompress === 'function';
 const VOICE_DEEPGRAM_STREAM_PATH = '/voice/deepgram-stream';
 /** `/ports/<port>`: a WebSocket that carries raw TCP bytes to that host loopback port. */
 const PORT_STREAM_PATH = /^\/ports\/(\d{1,5})$/;
@@ -403,29 +410,30 @@ export class PaneRemoteHttpApiServer {
             timestamp: new Date().toISOString(),
           };
 
-          // Worked out once, for the first read-only stream that carries the event.
-          let readPayload: RemoteDaemonEventEnvelope | null | undefined;
+          // Pre-serialize once per broadcast instead of once per connected client.
+          const fullFrame = formatSseEvent('daemon-event', payload);
+          let readFrame: string | null | undefined;
 
           for (const [clientConnectionId, client] of this.eventClients) {
             if (!mayReceive(client.access, channel)) {
               continue;
             }
-            let shown: RemoteDaemonEventEnvelope | null = payload;
+            let frame: string | null = fullFrame;
             if (client.access === 'read') {
-              if (readPayload === undefined) {
+              if (readFrame === undefined) {
                 const readArgs = readableEvent(channel, eventArgs);
-                readPayload = readArgs && { ...payload, args: readArgs };
+                readFrame = readArgs ? formatSseEvent('daemon-event', { ...payload, args: readArgs }) : null;
               }
-              shown = readPayload;
+              frame = readFrame;
             }
-            if (!shown) continue;
+            if (!frame) continue;
             if (!this.isStillAdmitted(client)) {
               this.dropEventClient(clientConnectionId);
               continue;
             }
 
             try {
-              writeSseEvent(client.stream, 'daemon-event', shown);
+              writeRawSseFrame(client.stream, frame);
             } catch {
               this.dropEventClient(clientConnectionId);
             }
@@ -830,7 +838,10 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
-    const remotePwaResponse = await getRemotePwaAssetResponse(url.pathname);
+    const remotePwaResponse = await getRemotePwaAssetResponse(url.pathname, {
+      acceptEncoding: getSingleHeaderValue(request.headers['accept-encoding']),
+      ifNoneMatch: getSingleHeaderValue(request.headers['if-none-match']),
+    });
     if (remotePwaResponse.handled) {
       response.writeHead(remotePwaResponse.statusCode ?? 200, withCorsHeaders(remotePwaResponse.headers ?? {}));
       response.end(remotePwaResponse.body ?? '');
@@ -1612,24 +1623,44 @@ export class PaneRemoteHttpApiServer {
     request?: IncomingMessage,
   ): void {
     const body = JSON.stringify(payload);
+    const rawByteLength = Buffer.byteLength(body, 'utf8');
     const headers = withCorsHeaders({
       'Content-Type': 'application/json; charset=utf-8',
     });
-    if (!request || body.length < MIN_GZIP_BODY_BYTES || !acceptsGzip(request)) {
+    const encoding = request && rawByteLength >= MIN_COMPRESS_BODY_BYTES ? selectJsonEncoding(request) : null;
+    if (!encoding) {
       response.writeHead(statusCode, headers);
       response.end(body);
       return;
     }
 
-    gzip(body, (error, compressed) => {
-      if (error) {
+    const finish = (error: Error | null, compressed: Buffer) => {
+      if (error || compressed.byteLength >= rawByteLength) {
         response.writeHead(statusCode, headers);
         response.end(body);
         return;
       }
-      response.writeHead(statusCode, { ...headers, ...GZIP_HEADERS });
+      response.writeHead(statusCode, {
+        ...headers,
+        'Content-Encoding': encoding,
+        'Content-Length': String(compressed.byteLength),
+        Vary: 'Accept-Encoding',
+      });
       response.end(compressed);
-    });
+    };
+
+    if (encoding === 'zstd' && HAS_ZSTD) {
+      zstdCompress(body, finish);
+    } else if (encoding === 'br') {
+      brotliCompress(body, {
+        params: {
+          [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+          [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+        },
+      }, finish);
+    } else {
+      gzip(body, finish);
+    }
   }
 
   private writeMethodNotAllowed(response: ServerResponse, method: 'GET' | 'POST'): void {
@@ -2008,23 +2039,79 @@ function invokeFailureStatus(code: string): number {
   return NOTIFY_REFUSAL_CODES.has(code) ? 409 : 500;
 }
 
+interface FlushableSseStream extends Writable {
+  scheduleSseFlush?: () => void;
+}
+
+function formatSseEvent(
+  eventName: string,
+  payload: RemoteReadyEventPayload | RemoteDaemonEventEnvelope | RemoteDaemonHeartbeatPayload,
+): string {
+  return `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+function writeRawSseFrame(stream: FlushableSseStream, frame: string): void {
+  stream.write(frame);
+  stream.scheduleSseFlush?.();
+}
+
 function writeSseEvent(
-  stream: Writable,
+  stream: FlushableSseStream,
   eventName: string,
   payload: RemoteReadyEventPayload | RemoteDaemonEventEnvelope | RemoteDaemonHeartbeatPayload,
 ): void {
-  stream.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+  writeRawSseFrame(stream, formatSseEvent(eventName, payload));
+}
+
+function parseAcceptedEncodings(request: IncomingMessage): Map<string, number> {
+  const acceptEncoding = getSingleHeaderValue(request.headers['accept-encoding']) ?? '';
+  const weights = new Map<string, number>();
+  for (const part of acceptEncoding.split(',')) {
+    const segments = part.trim().toLowerCase().split(';');
+    const coding = segments[0]?.trim();
+    if (!coding) continue;
+    let q = 1;
+    for (let i = 1; i < segments.length; i += 1) {
+      const match = /^q\s*=\s*(\d(?:\.\d{0,3})?)$/.exec(segments[i].trim());
+      if (match) q = Number.parseFloat(match[1]);
+    }
+    if (q > 0) weights.set(coding, Math.max(weights.get(coding) ?? 0, q));
+  }
+  return weights;
 }
 
 function acceptsGzip(request: IncomingMessage): boolean {
-  const acceptEncoding = getSingleHeaderValue(request.headers['accept-encoding']) ?? '';
-  return acceptEncoding.split(',').some((encoding) => encoding.trim().toLowerCase() === 'gzip');
+  return (parseAcceptedEncodings(request).get('gzip') ?? 0) > 0;
 }
 
-// One shared gzip context per stream keeps the ratio high; a sync flush on
-// every write still delivers each SSE event immediately.
-function createSseGzipStream(response: ServerResponse): Writable {
-  const gzipStream = createGzip({ flush: zlibConstants.Z_SYNC_FLUSH });
+function selectJsonEncoding(request: IncomingMessage): 'zstd' | 'br' | 'gzip' | null {
+  const weights = parseAcceptedEncodings(request);
+  const zstdQ = HAS_ZSTD ? (weights.get('zstd') ?? 0) : 0;
+  const brQ = weights.get('br') ?? 0;
+  const gzipQ = weights.get('gzip') ?? 0;
+  const maxQ = Math.max(zstdQ, brQ, gzipQ);
+  if (maxQ <= 0) return null;
+  if (zstdQ === maxQ) return 'zstd';
+  if (gzipQ === maxQ) return 'gzip';
+  return 'br';
+}
+
+// One shared gzip context per stream keeps the ratio high; coalescing Z_SYNC_FLUSH
+// to a microtask delivers single events immediately while packing same-tick bursts
+// into one deflate block instead of flushing per write.
+function createSseGzipStream(response: ServerResponse): FlushableSseStream {
+  const gzipStream = createGzip({ flush: zlibConstants.Z_NO_FLUSH, level: 6 }) as FlushableSseStream & ReturnType<typeof createGzip>;
+  let flushScheduled = false;
+  gzipStream.scheduleSseFlush = () => {
+    if (flushScheduled) return;
+    flushScheduled = true;
+    queueMicrotask(() => {
+      flushScheduled = false;
+      if (!gzipStream.destroyed && !gzipStream.writableEnded) {
+        gzipStream.flush(zlibConstants.Z_SYNC_FLUSH);
+      }
+    });
+  };
   pipelineCallback(gzipStream, response, () => {});
   return gzipStream;
 }
