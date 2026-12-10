@@ -9,10 +9,9 @@ export {
   type RemoteDaemonTransport,
   type RemoteFetch,
   type RemoteRequestContext,
-  type RemoteSchedule,
-  type RemoteTimer,
   type RemoteWakeTiming,
 } from './remoteDaemonClient';
+export type { RemoteSchedule, RemoteTimer } from './connectionLifecycle';
 export {
   CONNECTION_GRACE_MS,
   connectionNotice,

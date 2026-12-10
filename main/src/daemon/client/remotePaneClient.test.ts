@@ -28,6 +28,9 @@ interface TestRemoteServer {
   proxyMissInvoke(count: number): void;
   /** Answer each invoke after `ms`. */
   delayInvoke(ms: number): void;
+  /** Answer every invoke that arrives from now on with a 401, at once. */
+  rejectCredentials(): void;
+  acceptCredentials(): void;
   /** Say in the ready event that this host runs a write once per request id, as P1 hosts do. */
   deduplicateRequestIds(): void;
   /** Every invoke received, in order, with its request id. */
@@ -559,6 +562,68 @@ describe('RemotePaneClient', () => {
     expect(server.getEventRequestCount()).toBe(2);
     expect(connectionStates.at(-1)).toBe('connected');
 
+    await client.disconnect();
+  });
+
+  it('connects again after a suspend, and reconnects when the host then goes silent', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-connect-asleep',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      heartbeatStaleTimeoutMs: 40,
+      reconnectMaxDelayMs: 20,
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+    client.suspend();
+
+    await client.connect({ retryOnInitialFailure: false });
+    await waitFor(() => server.getEventRequestCount() === 2 && connectionStates.at(-1) === 'connected');
+    // The test host sends no heartbeat: the silent stream is replaced.
+    await waitFor(() => server.getEventRequestCount() >= 3);
+    expect(connectionStates.slice(-3)).toContain('reconnecting');
+
+    await client.disconnect();
+  });
+
+  it('fails terminal input in flight at once when the host rejects the credentials, and Retry now connects again', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-credentials-rejected',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+    // The host is still working on the input when it starts refusing this client.
+    server.delayInvoke(1_500);
+    const input = client.invoke('terminal:input', ['panel-1', 'ls']).then(() => 'answered', (error: Error) => error);
+    await waitFor(() => server.getInvokeCount() === 1);
+    server.rejectCredentials();
+
+    await expect(client.invoke('ports:list', [])).rejects.toMatchObject({ code: 'ERR_REMOTE_AUTH' });
+    expect(connectionStates.at(-1)).toBe('error');
+    await expect(Promise.race([input, sleep(300).then(() => 'still waiting')])).resolves.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+
+    server.acceptCredentials();
+    await client.retryNow();
+    await waitFor(() => connectionStates.at(-1) === 'connected');
+    expect(server.getEventRequestCount()).toBe(2);
     await client.disconnect();
   });
 });
@@ -1627,6 +1692,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
   let truncateInvokes = 0;
   let proxyMisses = 0;
   let invokeDelayMs = 0;
+  let rejectsCredentials = false;
   let invokeCount = 0;
   let deduplicates = false;
   const invokes: Array<{ channel: string; args: JsonValue[]; requestId?: string }> = [];
@@ -1642,6 +1708,11 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
       lastInvokeAuth = request.headers.authorization;
       invokeCount += 1;
       lastInvokeBody = await readRequestBody(request);
+      if (rejectsCredentials) {
+        response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ ok: false, error: { message: 'Unauthorized' } }));
+        return;
+      }
       if (invokeDelayMs) await sleep(invokeDelayMs);
       if (response.destroyed) return;
       lastInvokeHost = request.headers.host;
@@ -1734,6 +1805,8 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
     truncateInvoke(count = Infinity) { truncateInvokes = count; },
     proxyMissInvoke(count) { proxyMisses = count; },
     delayInvoke(ms: number) { invokeDelayMs = ms; },
+    rejectCredentials() { rejectsCredentials = true; },
+    acceptCredentials() { rejectsCredentials = false; },
     deduplicateRequestIds() { deduplicates = true; },
     getInvokes() { return invokes; },
     getApplied() { return applied; },
@@ -2266,6 +2339,49 @@ describe('a switch from a window on another machine keeps that machine until the
     controller.commitActivation();
     expect(controller.getActiveRemoteClient()?.profile.id).toBe('build-box');
     expect(controller.cancelActivation('build-box')).toBe(false);
+    await controller.switchToLocalMode();
+  });
+
+  it('a switch that a newer one replaced mid-dial does not take the newer switch\'s place when it commits', async () => {
+    const studioServer = await createTestRemoteServer();
+    const buildServer = await createTestRemoteServer();
+    activeServers.push(studioServer, buildServer);
+    const config = createDefaultRemoteDaemonConfig();
+    const studio = { id: 'studio-mac', label: 'Studio Mac', routes: [{ id: `public:${studioServer.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: studioServer.baseUrl, token: 'test-token' }] };
+    const build = { id: 'build-box', label: 'Build Box', routes: [{ id: `public:${buildServer.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: buildServer.baseUrl, token: 'test-token' }] };
+    const slow = { id: 'slow-box', label: 'Slow Box', routes: [{ id: 'ssh:http://127.0.0.1:1', kind: 'ssh' as const, source: 'ssh' as const, baseUrl: 'http://127.0.0.1:1', token: 'test-token', ssh: { host: 'slow-box', remotePort: 42137 } }] };
+    config.client = { ...config.client, mode: 'remote', activeProfileId: 'studio-mac', computers: [studio, build, slow] };
+    // The older switch's SSH tunnel takes until the test opens it.
+    let openTunnel: (baseUrl: string) => void = () => undefined;
+    let tunnelAsked = false;
+    const tunnel = new Promise<string>(resolve => { openTunnel = resolve; });
+    const controller = createController();
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [1],
+      rendererEventSink: { send(channel, payload) {
+        const restore = decodeOptionalBoundary(payload, boundary.object({ restoreId: boundary.number }));
+        if (channel === 'remote-daemon:resync-required' && restore) queueMicrotask(() => controller.acknowledgeRestore(1, restore.restoreId));
+      } },
+      prepareSshRoute: () => { tunnelAsked = true; return tunnel; },
+    });
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    controller.setRecentAnswers((profileId) => {
+      const route = (profileId === 'slow-box' ? slow : build).routes[0];
+      return { routeId: route.id, baseUrl: route.baseUrl };
+    });
+
+    const older = controller.activateProfile(primaryProfile(slow));
+    older.catch(() => undefined);
+    await waitFor(() => tunnelAsked);
+    await controller.activateProfile(primaryProfile(build));
+    // The older dial ends only now, after the newer one is ready and waits for its commit.
+    openTunnel('http://127.0.0.1:1');
+    await expect(older).rejects.toMatchObject({ code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+
+    controller.commitActivation();
+    await waitFor(() => controller.getConnectionState().status === 'connected' && controller.getConnectionState().activeProfileId === 'build-box');
+    expect(controller.getActiveRemoteClient()?.profile.id).toBe('build-box');
     await controller.switchToLocalMode();
   });
 

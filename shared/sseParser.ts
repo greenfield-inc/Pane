@@ -3,13 +3,19 @@ export interface ParsedSseEvent {
   data: string;
 }
 
-/** Parses decoded SSE text; each transport owns its streaming UTF-8 decoder. */
+/** Parses an SSE stream, from text or from bytes. */
 export class PaneSseParser {
+  private decoder = new TextDecoder();
   private line = '';
   private eventName = 'message';
   private dataLines: string[] = [];
   private skipLineFeed = false;
   private atStart = true;
+
+  /** Takes the stream as bytes, keeping a UTF-8 character split across chunks whole. */
+  pushBytes(bytes: Uint8Array): ParsedSseEvent[] {
+    return this.push(this.decoder.decode(bytes, { stream: true }));
+  }
 
   push(chunk: string): ParsedSseEvent[] {
     if (!chunk) return [];
@@ -36,6 +42,7 @@ export class PaneSseParser {
   }
 
   reset(): void {
+    this.decoder = new TextDecoder();
     this.line = '';
     this.eventName = 'message';
     this.dataLines = [];

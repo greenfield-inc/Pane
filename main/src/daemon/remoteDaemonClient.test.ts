@@ -1076,3 +1076,21 @@ describe('remote client storage', () => {
     expect(await loadRemoteProfiles(storage)).toEqual([]);
   });
 });
+
+describe('RemoteDaemonClient disconnected while the device sleeps', () => {
+  it('stays disconnected when the device wakes', async () => {
+    const host = createFakeHost();
+    const client = createClient(host);
+    await client.connect();
+    await flush();
+    client.suspend();
+    client.disconnect();
+    const requests = host.requests.length;
+
+    client.resume();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(host.requests.length).toBe(requests);
+    expect(client.getState().status).toBe('local');
+  });
+});
