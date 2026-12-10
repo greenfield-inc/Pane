@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { bleedSides, columnSides, NO_SIDES, routeSides } from './sideInsets';
+import { bleedSides, columnSides, NO_SIDES, routeSides, hasStatusColumn } from './sideInsets';
 
 // The iPhone Duo: a status column down the top right, reported as a right inset with no top inset.
 const duo = { left: 0, right: 84 };
@@ -45,5 +45,17 @@ describe('bleedSides', () => {
 
   it('changes nothing where no side is kept clear', () => {
     expect(bleedSides(NO_SIDES, 8)).toEqual({ marginLeft: 0, marginRight: 0, paddingLeft: 8, paddingRight: 8 });
+  });
+});
+
+describe('hasStatusColumn', () => {
+  it('is the iPhone Duo: a right inset with no top or left one', () => {
+    expect(hasStatusColumn({ top: 0, left: 0, right: 84 })).toBe(true);
+  });
+
+  it('is not a phone held upright or on its side, nor a tablet', () => {
+    expect(hasStatusColumn({ top: 62, left: 0, right: 0 })).toBe(false);
+    expect(hasStatusColumn({ top: 0, left: 62, right: 62 })).toBe(false);
+    expect(hasStatusColumn({ top: 24, left: 0, right: 0 })).toBe(false);
   });
 });

@@ -21,6 +21,7 @@ import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
 import { ScreenMotion } from '@/features/layout/ScreenMotion';
+import { StatusColumnHeader } from '@/features/layout/StatusColumnHeader';
 import { LandingWidth, useShowsBack, useWideLayout } from '@/features/layout/wideLayout';
 import { isOverlayRoute } from '@/features/app/reopenScreen';
 import { RelayComputerSync } from '@/features/hosts/RelayComputerSync';
@@ -33,7 +34,7 @@ import { HoldMenuRouter } from '@/features/widgets/HoldMenuRouter';
 import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
 import { ActionMenuHost, SafeAreaSides, ToastHost, useGlass } from '@/ui';
-import { routeSides } from '@/ui/sideInsets';
+import { hasStatusColumn, routeSides } from '@/ui/sideInsets';
 import { ColumnActive } from '@/features/controller/focusContext';
 
 void SplashScreen.preventAutoHideAsync();
@@ -148,9 +149,12 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
   // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
   const wide = useWideLayout(state => state.wide);
+  // iOS moves a native header's back button to the right, under the iPhone Duo's status column, once the
+  // header runs under it. There the app draws the header itself: back button at the top left, background to the edge.
+  const statusColumn = hasStatusColumn(useSafeAreaInsets());
   return (
     // Swipe back from anywhere on the screen, not only the left edge.
-    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
+    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null), ...(statusColumn ? { header: StatusColumnHeader } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="connect" options={{ headerShown: false }} />
       </Stack.Protected>

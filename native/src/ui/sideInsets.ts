@@ -32,3 +32,12 @@ export function columnSides(sides: Sides, column: 'left' | 'right' | 'only'): Si
 export function bleedSides(sides: Sides, padding = 0): { marginLeft: number; marginRight: number; paddingLeft: number; paddingRight: number } {
   return { marginLeft: 0 - sides.left, marginRight: 0 - sides.right, paddingLeft: sides.left + padding, paddingRight: sides.right + padding };
 }
+
+/**
+ * Whether the window has a status column: the iPhone Duo draws its clock and signal down the top
+ * right and reports them as a right inset with no top inset. A phone on its side has no top inset
+ * either, but keeps a left inset as wide as the right one.
+ */
+export function hasStatusColumn(insets: Sides & { top: number }): boolean {
+  return insets.top === 0 && insets.left === 0 && insets.right > 0;
+}
