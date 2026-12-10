@@ -459,3 +459,19 @@ describe('terminal references switch', () => {
       .toEqual({ config: { terminalReferencesEnabled: false } });
   });
 });
+
+describe('Claude permission mode', () => {
+  it('carries auto mode to another computer in Agent presets', async () => {
+    const { file } = await exportSetup(sources({ config: { defaultPermissionMode: 'auto' } }), ['agentPresets'], NOW);
+    expect(file.sections.agentPresets).toEqual({ defaultPermissionMode: 'auto' });
+
+    const preview = await previewSetupImport(readSetupFile(JSON.stringify(file), 'f.json'), 'f.json', sources({}));
+    expect(preview.sections.find(section => section.id === 'agentPresets')?.apply)
+      .toEqual({ config: { defaultPermissionMode: 'auto' } });
+  });
+
+  it('refuses a mode Pane does not know', async () => {
+    const { file } = await exportSetup(sources({ config: { defaultPermissionMode: 'auto' } }), ['agentPresets'], NOW);
+    expect(() => readSetupFile(JSON.stringify(file).replace('"auto"', '"yolo"'), 'f.json')).toThrow();
+  });
+});

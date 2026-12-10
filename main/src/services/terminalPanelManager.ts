@@ -19,7 +19,8 @@ import { filterSyncBlockClears, SYNC_END } from './syncBlockClearFilter';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
 import { ToolPanel, TerminalPanelState, pausedMarkOf, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
-import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
+import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, getRuntimeConfigManagerIfReady, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
+import { agentHasAutoMode, withAgentPermissionMode } from './agents/agentPermissionMode';
 import { panelManager } from './panelManager';
 import { resolveTerminalPanelKind } from './terminalPanelKind';
 import * as path from 'path';
@@ -682,6 +683,7 @@ export class TerminalPanelManager extends EventEmitter {
     shellType?: string,
     isWSL = false,
   ): CliLaunchResolution {
+    initialCommand = this.withDefaultPermissionMode(initialCommand, customState, isWSL);
     const resolution = this.resolveSavedCliLaunchCommand(panelId, initialCommand, customState, shellType, isWSL);
     // From here until it settles, this launch is the relaunch's: a new request waits for it (review #1886).
     if (resolution.relaunch) this.relaunchLaunching.set(panelId, { requestedAt: resolution.relaunch.requestedAt, at: Date.now() });
@@ -710,6 +712,20 @@ export class TerminalPanelManager extends EventEmitter {
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
     return resolution;
+  }
+
+  /**
+   * A tab Pane launches itself takes Settings' Claude permission mode on every
+   * start, so `auto` reaches tabs saved before it was chosen: the saved command
+   * keeps its full-access flag and only the launch changes. A command Pane runs
+   * as given (wrapped, preserved, or a custom command with its own resume) is
+   * the person's own and stays as it is.
+   */
+  private withDefaultPermissionMode(command: string, state: TerminalPanelState, isWSL: boolean): string {
+    const agent = state.agentType ?? resolveAgentTypeFromCommand(command);
+    if (!agentHasAutoMode(agent) || state.launchMode === 'wrapped' || state.preserveLaunchCommand || effectiveCustomResume({ initialCommand: command, customResume: state.customResume })) return command;
+    const mode = getRuntimeConfigManagerIfReady()?.getConfig().defaultPermissionMode;
+    return withAgentPermissionMode(command, agent, mode, isWSL ? 'linux' : process.platform);
   }
 
   private resolveSavedCliLaunchCommand(

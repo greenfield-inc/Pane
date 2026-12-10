@@ -25,6 +25,8 @@ import { escapeForBash } from '../../../utils/wslUtils';
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from '../../../../../shared/validation/boundaryDecoder';
 import { PaneError, reasonOf } from '../../../../../shared/paneError';
 import { logValidationFailure, validatePanelSessionOwnership } from '../../../utils/sessionValidation';
+import { agentPermissionArgs } from '../../agents/agentPermissionMode';
+import type { DefaultPermissionMode } from '../../../../../shared/types/config';
 
 const loadClaudeDependency = createRequire(__filename);
 
@@ -63,7 +65,10 @@ interface PtyLike {
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };
 }
 
-type PermissionMode = 'approve' | 'ignore';
+type PermissionMode = DefaultPermissionMode;
+
+/** The agent this panel runs: its executable, and its entry in the agents config. */
+const CLAUDE_AGENT = 'claude';
 
 /** Environment variables for a spawned process. */
 interface ProcessEnvironment {
@@ -575,9 +580,9 @@ export class ClaudeCodeManager extends EventEmitter {
 
     const approves = this.usesPermissionApproval(permissionMode);
     if (!approves) {
-      args.push('--dangerously-skip-permissions');
-      const defaultMode = this.configManager?.getConfig()?.defaultPermissionMode || 'ignore';
-      if ((permissionMode || defaultMode) === 'approve') {
+      const mode = permissionMode || this.configManager?.getConfig()?.defaultPermissionMode || 'ignore';
+      args.push(...agentPermissionArgs(CLAUDE_AGENT, mode));
+      if (mode === 'approve') {
         this.logger?.warn(`Permission approval mode requested but IPC server not available. Using skip permissions mode.`);
       }
     }
@@ -634,7 +639,7 @@ export class ClaudeCodeManager extends EventEmitter {
       return claudeCommand;
     }
     this.logger?.verbose(`[ClaudeManager] No custom Claude path configured, searching in PATH...`);
-    const foundPath = findExecutableInPath('claude');
+    const foundPath = findExecutableInPath(CLAUDE_AGENT);
     if (!foundPath) {
       throw new PaneError(
         'CLAUDE_NOT_FOUND',

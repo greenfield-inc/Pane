@@ -1046,6 +1046,31 @@ anything similar) into Pane tabs:
   again lists what is already in Pane and creates nothing twice. Archiving an
   adopted Pane keeps your checkout.
 
+## Claude permission mode
+
+Pane starts Claude Code tabs (Session tabs, Pane Chat, tabs from the + menu,
+`runpane panels create` and `panes create`) with their permission prompts
+off. **Settings → AI & Agents → Claude permission mode** (`defaultPermissionMode`
+in `config.json`) chooses how:
+
+| Value | Shown as | Claude gets | What happens |
+|-------|----------|-------------|--------------|
+| `ignore` (default) | Skip prompts | `--dangerously-skip-permissions` | No prompts. Claude Code asks you to accept bypass-permissions mode first. |
+| `auto` | Auto mode | `--permission-mode auto` | Claude Code's auto mode: routine steps run without asking, and Claude checks riskier ones before running them. No bypass warning. |
+
+Pane applies the setting each time a Claude tab starts, restarts or resumes,
+so a change reaches tabs that are already open the next time they start. The
+saved launch command keeps `--dangerously-skip-permissions`; Pane swaps that
+one word as it launches, and the rest of its launch (`--session-id`, MCP
+config, settings and hooks) is unchanged, so a restart still resumes the same
+conversation. A command Pane runs as written is left alone: a custom command
+with its own resume setting, a wrapped launch (a shell's `-c` string, Agent
+Farm), or a command that already names a `--permission-mode`. Other agents
+(Codex, Cursor, OpenCode, Antigravity) are unaffected by `auto` and keep their
+full-access flags. Chat tabs keep their own mode picker. The legacy `approve`
+value applies only to the headless Claude panel; terminal tabs treat it as
+`ignore`.
+
 ## Session startup
 
 Creating, opening, restoring, restarting, or switching the agent in a Session

@@ -16,6 +16,7 @@ import { createFlowControlRecord, disposeFlowControlRecord, type FlowControlReco
 import type { RemoteTerminalEmulator } from './terminalEmulatorClient';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import type { AppConfig } from '../../../shared/types/config';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import * as openCodeLaunch from './agents/opencodeLaunch';
 import * as claudePrompts from './claudePrompts';
@@ -1757,6 +1758,47 @@ describe('TerminalPanelManager hidden output delivery', () => {
       "claude --dangerously-skip-permissions --session-id 11111111-1111-4111-8111-111111111111 'First line\nSecond line with $value'",
     );
     expect(result.customState.initialInputSentAt).toEqual(expect.any(String));
+  });
+
+  describe('with defaultPermissionMode', () => {
+    const panelId = '11111111-1111-4111-8111-111111111111';
+    function withPermissionMode(defaultPermissionMode: AppConfig['defaultPermissionMode']) {
+      setPaneRuntime({
+        eventSink: { send: vi.fn() },
+        getConfigManager: () => partialMock<ConfigManager>({ getConfig: () => partialMock<AppConfig>({ defaultPermissionMode }) }),
+        getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map(),
+      });
+      return testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+    }
+
+    it('auto launches and resumes Pane\'s Claude tab in Claude Code\'s auto mode', () => {
+      const manager = withPermissionMode('auto');
+      const fresh = manager.resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', { agentType: 'claude' });
+      expect(fresh.commandToRun).toBe(`claude --permission-mode auto --session-id ${panelId}`);
+
+      const resumed = manager.resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', {
+        agentType: 'claude', hasClaudeSessionId: true, agentSessionId: '22222222-2222-4222-8222-222222222222',
+      }, undefined, true);
+      expect(resumed.commandToRun).toBe('claude --permission-mode auto --resume "22222222-2222-4222-8222-222222222222"');
+      expect(resumed.commandToRun).not.toContain('--dangerously-skip-permissions');
+    });
+
+    it.each(['ignore', 'approve', undefined] as const)('%s keeps skipping permission prompts', (mode) => {
+      const manager = withPermissionMode(mode);
+      expect(manager.resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', { agentType: 'claude' }).commandToRun)
+        .toBe(`claude --dangerously-skip-permissions --session-id ${panelId}`);
+    });
+
+    it('auto leaves commands Pane runs as given alone', () => {
+      const manager = withPermissionMode('auto');
+      expect(manager.resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', { agentType: 'claude', preserveLaunchCommand: true }).commandToRun)
+        .toBe('claude --dangerously-skip-permissions');
+      expect(manager.resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', { agentType: 'claude', launchMode: 'wrapped' }).commandToRun)
+        .toBe('claude --dangerously-skip-permissions');
+      expect(manager.resolveCliLaunchCommand(panelId, 'claude --dangerously-skip-permissions', {
+        agentType: 'claude', customResume: { mode: 'reported', initialTemplate: '', resumeTemplate: '{command} --resume {sessionId}' },
+      }).commandToRun).toBe('claude --dangerously-skip-permissions');
+    });
   });
 
   it('preserves custom native arguments on resume without submitting input', () => {

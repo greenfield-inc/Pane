@@ -61,6 +61,14 @@ export type HtmlFileOpenMode = 'preview' | 'source';
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
  */
+
+/**
+ * How Pane launches Claude Code. `ignore` (the default) passes
+ * `--dangerously-skip-permissions`; `auto` passes `--permission-mode auto`
+ * instead, Claude Code's auto mode; `approve` routes the headless Claude
+ * panel's permission requests through Pane (terminal tabs treat it as `ignore`).
+ */
+export type DefaultPermissionMode = 'approve' | 'ignore' | 'auto';
 export interface AppConfig {
   // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
   chatTabsEnabled?: boolean;
@@ -88,8 +96,8 @@ export interface AppConfig {
   runScript?: string[];
   // Custom claude executable path (for when it's not in PATH)
   claudeExecutablePath?: string;
-  // Permission mode for all sessions
-  defaultPermissionMode?: 'approve' | 'ignore';
+  // How Pane launches Claude: see DefaultPermissionMode
+  defaultPermissionMode?: DefaultPermissionMode;
   // Default model for new sessions
   defaultModel?: string;
   // Default agent used by the global Pane Chat orchestrator terminal
@@ -283,7 +291,7 @@ export interface UpdateConfigRequest {
   voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: DefaultPermissionMode;
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;

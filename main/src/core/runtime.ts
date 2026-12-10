@@ -84,6 +84,11 @@ export function getRuntimeConfigManager(): ConfigManager {
   return getPaneRuntime().getConfigManager();
 }
 
+/** The config manager, or undefined before the runtime starts (Pane's defaults apply then). */
+export function getRuntimeConfigManagerIfReady(): ConfigManager | undefined {
+  return paneRuntime?.getConfigManager();
+}
+
 export function getPtyHostRuntime(): PtyHostRuntime | null {
   return getPaneRuntime().getPtyHostRuntime();
 }

@@ -266,7 +266,10 @@ runpane loops create --session new --name morning-standup --cron "0 9 * * 1-5" \
 - **Pause.** A paused loop starts no scheduled runs. Resuming picks up at the
   next scheduled time.
 - **Permissions.** Runs are unattended, so Claude, Codex and Cursor runs skip
-  their permission prompts. A `--tool-command` runs as written.
+  their permission prompts. With the Claude permission mode set to Auto mode
+  ([Sessions](SESSIONS.md#claude-permission-mode)), Claude runs start in
+  Claude Code's auto mode instead, which may stop a risky step rather than
+  run it. A `--tool-command` runs as written.
 - **Commands on Windows.** A `--tool-command` runs in Pane's terminal shell,
   which is Git Bash by default. Write it in bash, or call cmd with `//c`:
   `cmd //c echo hi > loop.txt` works. With `cmd /c`, Git Bash turns `/c` into a
