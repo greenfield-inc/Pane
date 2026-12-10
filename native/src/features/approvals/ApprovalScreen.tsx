@@ -61,7 +61,7 @@ function leaveApprovals() {
 /**
  * One approval at a time, drawn as tabs under a bar with Back alone, and over a pager bar with
  * Previous, "1 of N" and Next (D-36; a sideways flick on the card flips too): the
- * approval itself first, then the Summary and each related file or page opened from it, then the
+ * approval itself first, then the Explainer and each related file or page opened from it, then the
  * tabs of the Session it belongs to (its orchestrator's chat, where you can ask about it) or of
  * the Pane that asked. An item answered elsewhere steps to the next, or back home when it was the
  * last. `hintPaneId` is the Pane a push alert named, shown when the item can't be read. `list` is
@@ -107,7 +107,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     return card && snapshot ? <ApprovalCard key={id} item={card} shared={snapshot} onOpenTab={tab => latest.current.openTab(tab)} onRefresh={() => latest.current.refetch()} /> : null;
   };
 
-  // The Summary and links opened on this item, in the order they were opened. Next starts over.
+  // The Explainer and links opened on this item, in the order they were opened. Next starts over.
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
   const [opened, setOpened] = useState<{ itemId: string; ids: readonly string[] }>({ itemId: '', ids: [] });
   const openIds = item && opened.itemId === item.id ? opened.ids : [];
@@ -167,7 +167,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   return <Workspace workspace={workspace} topBar={topBar} leading={leading} />;
 }
 
-/** What one of the approval's tabs past its own shows: its Summary, or one of its links that isn't another approval. */
+/** What one of the approval's tabs past its own shows: its Explainer, or one of its links that isn't another approval. */
 type Reference =
   | { kind: 'summary'; title: string; icon: LeadingTab['icon']; notifyId: string }
   | { kind: 'link'; title: string; icon: LeadingTab['icon']; link: Exclude<NotifyLink, { approval: string } | NotifyTabLink> };
@@ -175,14 +175,14 @@ type Reference =
 function referenceOf(item: NotifyItem, id: string): Reference | null {
   if (id === SUMMARY_TAB) {
     const notifyId = summaryItemId(item);
-    return notifyId ? { kind: 'summary', title: 'Summary', icon: { ios: 'doc.richtext', android: 'article' }, notifyId } : null;
+    return notifyId ? { kind: 'summary', title: 'Explainer', icon: { ios: 'doc.richtext', android: 'article' }, notifyId } : null;
   }
   const link = item.links?.find((_link, at) => linkTab(at) === id);
   return link && !('approval' in link) && !isTabLink(link) ? { kind: 'link', title: link.label, icon: linkIcon(link), link } : null;
 }
 
 /**
- * A Summary or link tab. A file is read through the phone's connection (`autopilot:read-doc`, as
+ * An Explainer or link tab. A file is read through the phone's connection (`autopilot:read-doc`, as
  * the desktop's Approvals tabs read it) and an html file draws as its page with scripts off. Only
  * the machine the phone is on serves its own approvals' files.
  */
@@ -220,7 +220,7 @@ function CardHeading({ item }: { item: NotifyItem }) {
   );
 }
 
-/** Opens the approval's Summary tab; only an approval of the machine the phone is on has one here. */
+/** Opens the approval's Explainer tab; only an approval of the machine the phone is on has one here. */
 function SummaryRow({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
   const theme = useTheme();
   const id = summaryItemId(item);
@@ -229,12 +229,12 @@ function SummaryRow({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) 
     <Pressable
       testID="approval-summary"
       accessibilityRole="button"
-      accessibilityLabel="Open the Summary"
+      accessibilityLabel="Open the Explainer"
       onPress={onOpen}
       style={({ pressed }) => [styles.chip, styles.summary, { borderRadius: theme.radius.md, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
     >
       <Icon ios="doc.richtext" android="article" size={14} color={theme.colors.textSecondary} />
-      <Text variant="subhead" numberOfLines={1} style={styles.chipLabel}>Summary</Text>
+      <Text variant="subhead" numberOfLines={1} style={styles.chipLabel}>Explainer</Text>
     </Pressable>
   );
 }

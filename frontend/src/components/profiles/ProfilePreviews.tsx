@@ -34,7 +34,7 @@ function themeCss(): string {
 
 /**
  * An HTML file as a page: no scripts (the frame's sandbox), nothing from the network (its policy).
- * Like an approval's Summary frame, Pane may read it (same origin, still no scripts), so ⌘F finds in it.
+ * Like an approval's Explainer frame, Pane may read it (same origin, still no scripts), so ⌘F finds in it.
  * A linked agent's custom cover shows how it runs above the page, as a generated cover does (F-8).
  */
 export function HtmlPage({ html, title, subagent }: { html: string; title: string; subagent?: ProfileSubagentNode }) {

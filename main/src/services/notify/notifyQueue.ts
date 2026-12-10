@@ -181,7 +181,7 @@ export interface WorkerQuestion {
   compact?: NotifyItem['compact'];
   /** Set when Pane tidied its question by rule: the question and context as sent. */
   asSent?: NotifyItem['asSent'];
-  /** Its own Summary page, and its status file (read for where it stands). */
+  /** Its own Explainer page, and its status file (read for where it stands). */
   summaryPage?: string;
   statusFile?: string;
   /** To-dos (D-408): the to-do the worker's question is about. */

@@ -4308,7 +4308,7 @@ for (const keys of JOURNEY_KEYS) {
     expect(outline.ring).not.toBe(outline.accent);
     // 6. The tab keys walk the column's tabs while it has focus.
     await page.keyboard.press(keys.nextTab);
-    await expect(columnTab).toHaveText('Summary');
+    await expect(columnTab).toHaveText('Explainer');
     await step('column-next-tab', 'column');
     await page.keyboard.press(keys.prevTab);
     await expect(columnTab).toHaveText('Decide');

@@ -137,7 +137,7 @@ export function syncFindMode(panelId: string): void {
 }
 
 /**
- * The tab's content was replaced wholesale (a Summary frame reloaded, a
+ * The tab's content was replaced wholesale (an Explainer frame reloaded, a
  * reference page finished loading): run the open query again from scratch.
  */
 export function refreshFind(panelId: string): void {

@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { NOTIFY_PAGE_LIMIT_BYTES, NOTIFY_SUMMARY_CSP, type NotifyItem } from '../../../../shared/types/notify';
+import { APPROVAL_PAGE_STYLE } from './approvalPageStyle';
 import { summaryPage } from './summaryPage';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { summaryFiles } from './notifyService';
@@ -21,7 +22,7 @@ const q80: NotifyItem = {
   statusFile,
 };
 
-describe("an approval's Summary page", () => {
+describe("an approval's Explainer page", () => {
   it("is Pane's template when no page was sent: subtitle first, each option and its consequence, where it stands, references with real paths", async () => {
     const page = await summaryPage(q80);
     expect(page.kind).toBe('template');
@@ -36,6 +37,33 @@ describe("an approval's Summary page", () => {
     expect(text).toContain('worker’s status file');
     expect(html).toContain(`content="${NOTIFY_SUMMARY_CSP}"`);
     expect(html).not.toMatch(/<script/iu);
+  });
+
+  it("styles Pane's page with the example page's own style sheet", () => {
+    const example = fs.readFileSync(path.join(__dirname, '../../../../docs/approval-page.html'), 'utf8');
+    expect(/<style>\n([\s\S]*?)<\/style>/u.exec(example)?.[1], 'Copy the style between docs/approval-page.html and approvalPageStyle.ts').toBe(APPROVAL_PAGE_STYLE);
+  });
+
+  it('gives each question a numbered box, and a pick only where one was recommended', async () => {
+    const page = await summaryPage({ ...q80, questions: [
+      { title: 'Keep the old receipt link?', why: 'Old emails use it.', choices: [{ label: 'Remove it', detail: 'Breaks old emails.' }, { label: 'Keep it', detail: 'Nothing changes.', recommended: true }] },
+      { title: 'Who gets it first?', choices: [{ label: 'Everyone' }, { label: 'One in ten' }] },
+    ] });
+    const boxes = (page.kind === 'template' ? page.html : '').split('<section class="d">').slice(1, 3).map(box => box.replace(/<[^>]+>/gu, ' ').replace(/\s+/gu, ' '));
+    expect(boxes[0]).toContain('1 Keep the old receipt link? Old emails use it. Pick: Keep it Nothing changes. Remove it : Breaks old emails.');
+    expect(boxes[1]).toContain('2 Who gets it first? No recommendation was sent. Everyone No consequence was sent. One in ten No consequence was sent.');
+    expect(boxes[1]).not.toContain('Pick:');
+  });
+
+  it("settles a page's light and dark rules for the theme Pane shows it in, and leaves its text alone", async () => {
+    const file = path.join(dir, 'themed.html');
+    fs.writeFileSync(file, '<style>@media (prefers-color-scheme: dark){p{color:#fff}}</style><picture><source srcset="data:," media="(prefers-color-scheme:light)"></picture><p>(prefers-color-scheme: dark)</p>');
+    const shown = async (theme: 'light' | 'dark') => {
+      const page = await summaryPage({ ...q80, summaryPage: file }, theme);
+      return page.kind === 'page' ? page.html : '';
+    };
+    expect(await shown('dark')).toContain('<style>@media (min-width:0){p{color:#fff}}</style><picture><source srcset="data:," media="(max-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
+    expect(await shown('light')).toContain('<style>@media (max-width:0){p{color:#fff}}</style><picture><source srcset="data:," media="(min-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
   });
 
   it('shows a to-do question and its escalation in full, escaped, paragraph by paragraph, after the choices (T-147)', async () => {
@@ -93,8 +121,8 @@ describe("an approval's Summary page", () => {
     expect(page.kind === 'template' && page.html).toContain('wasn’t found at');
   });
 
-  // T-76: a worker's Summary is often its review page, screenshots inlined (2.4 to 6.6 MB on the person's Mac mini).
-  it("shows an asker's Summary page of several MiB, with its screenshots inlined", async () => {
+  // T-76: a worker's Explainer is often its review page, screenshots inlined (2.4 to 6.6 MB on the person's Mac mini).
+  it("shows an asker's Explainer page of several MiB, with its screenshots inlined", async () => {
     const file = path.join(dir, 'review-summary.html');
     const html = `<!doctype html><html><head></head><body><h1>PR 4</h1>${`<img src="data:image/png;base64,${'A'.repeat(1024 * 1024)}">`.repeat(6)}</body></html>`;
     fs.writeFileSync(file, html);
@@ -103,8 +131,8 @@ describe("an approval's Summary page", () => {
     expect(page.kind === 'page' && page.html).toBe(withSummaryPolicy(html));
   });
 
-  // T-181: the Summary's policy loads data: images only, so a page's own screenshots go inline.
-  it("shows an asker's Summary page with the screenshots beside it inline, under the Summary policy", async () => {
+  // T-181: the Explainer's policy loads data: images only, so a page's own screenshots go inline.
+  it("shows an asker's Explainer page with the screenshots beside it inline, under the Explainer policy", async () => {
     const folder = path.join(dir, 'with-shots');
     fs.mkdirSync(path.join(folder, 'shots'), { recursive: true });
     fs.writeFileSync(path.join(folder, 'shots', 'a.png'), 'PNG');
@@ -114,13 +142,13 @@ describe("an approval's Summary page", () => {
     expect(page.kind === 'page' && page.html).toBe(withSummaryPolicy(`<h1>Mock-ups</h1><img src="data:image/png;base64,${Buffer.from('PNG').toString('base64')}"><img src="https://example.com/x.png">`));
   });
 
-  it("says a Summary page past the limit is too large, not that it wasn't found", async () => {
+  it("says an Explainer page past the limit is too large, not that it wasn't found", async () => {
     const file = path.join(dir, 'huge-summary.html');
     fs.writeFileSync(file, Buffer.alloc(NOTIFY_PAGE_LIMIT_BYTES + 1, 'a'));
     const page = await summaryPage({ ...q80, summaryPage: file });
     expect(page.kind).toBe('template');
     const html = page.kind === 'template' ? page.html : '';
-    expect(html).toContain('the Summary page it sent, huge-summary.html, is larger than 16 MiB, too large to show here');
+    expect(html).toContain('the Explainer page it sent, huge-summary.html, is larger than 16 MiB, too large to show here');
     expect(html).not.toContain('wasn’t found');
   });
 

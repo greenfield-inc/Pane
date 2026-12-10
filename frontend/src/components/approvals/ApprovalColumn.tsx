@@ -58,7 +58,7 @@ import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './
 
 /**
  * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
- * Approvals screen. Decide first, with the pager and one reply box; then Summary,
+ * Approvals screen. Decide first, with the pager and one reply box; then Explainer,
  * each reference, and the chat where it was asked.
  */
 export interface ApprovalColumnProps {
@@ -224,7 +224,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
     if (event.target instanceof Element && event.target.closest(DECIDE_ROOT)) return;
     sendRecommendedFromCard.current?.(event);
   };
-  // A page, file or the Summary can expand to fill the main content (T-161); the Decide tab and a link to another approval can't.
+  // A page, file or the Explainer can expand to fill the main content (T-161); the Decide tab and a link to another approval can't.
   const expandId = tab && canExpand(tab) ? approvalExpandId(surface, item?.id ?? itemId, tab.key) : undefined;
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
@@ -263,7 +263,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
             // A new version starts afresh: its options may have changed under the picks.
             : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
         )}
-        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Summary: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
+        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
         {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
         {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} /></ExpandableRegion>}
@@ -364,7 +364,7 @@ function tabIcon(tab: CardTab) {
   return null;
 }
 
-/** A page, file or the Summary: what can expand to fill the main content (T-161). A Pane tab expands from its own Pane. */
+/** A page, file or the Explainer: what can expand to fill the main content (T-161). A Pane tab expands from its own Pane. */
 function canExpand(tab: CardTab): boolean {
   return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link) && !isTabLink(tab.link));
 }
@@ -758,7 +758,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
               </div>
             )}
             <button type="button" onClick={() => onOpenTab('summary')} className="mt-3 inline-flex items-center gap-0.5 text-left text-[13.5px] text-interactive hover:underline" data-testid="approval-read-summary">
-              Read the Summary: what’s being decided, the trade-offs and where things stand <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              Read the Explainer: what’s being decided, the trade-offs and where things stand <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
             {before && earlier.length > 0 && (
               <section className="mt-4 rounded-xl border border-border-secondary" data-testid="approval-earlier">
@@ -1019,7 +1019,7 @@ function otherMachine(item: NotifyItem): string | undefined {
 }
 
 /**
- * Summary (P4): one HTML page, the asker's own or the one Pane writes from the card, read from the
+ * Explainer (P4): one HTML page, the asker's own or the one Pane writes from the card, read from the
  * machine that holds the approval and shown with scripts and network off, as on the phone.
  */
 function SummaryTab({ item }: { item: NotifyItem }) {
@@ -1043,7 +1043,7 @@ function SummaryTab({ item }: { item: NotifyItem }) {
   return <SummaryView item={item} page={page} onRetry={retry} />;
 }
 
-/** What the Summary tab shows for a read: loading, the sandboxed page, or why not with Retry. */
+/** What the Explainer tab shows for a read: loading, the sandboxed page, or why not with Retry. */
 export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: SummaryRead | null; onRetry: () => void }) {
   const label = page?.kind === 'page' ? baseName(page.path) : 'Written by Pane';
   const machine = otherMachine(item);
@@ -1062,8 +1062,8 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
             <button type="button" onClick={onRetry} className="mt-2 font-medium text-interactive hover:underline" data-testid="approval-summary-retry">Retry</button>
           </div>
         ) : <SkeletonSwap loading={page === null} skeleton={<>
-          <LoadingStatus label="Loading the Summary" />
-          {/* A Summary page: its title, a lead paragraph, then a section. */}
+          <LoadingStatus label="Loading the Explainer" />
+          {/* An Explainer page: its title, a lead paragraph, then a section. */}
           <Skeleton className="flex min-h-0 w-full flex-1 flex-col gap-3 bg-surface-primary p-6">
             <Bone className="mb-2 h-6 w-1/2" />
             <Bone className="h-3.5 w-full" /><Bone className="h-3.5 w-11/12" /><Bone className="h-3.5 w-3/5" />
@@ -1074,7 +1074,7 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
         {(page?.kind === 'page' || page?.kind === 'template') && (
           // Sandboxed: no scripts, no forms, no navigation; the page's own policy blocks the network. Same origin (never
           // with scripts) only so Pane's find can read and highlight its text.
-          <iframe title={`Summary: ${item.title}`} sandbox={SUMMARY_FRAME_SANDBOX} srcDoc={withSummaryPolicy(page.html)} data-find-frame="" className="min-h-0 w-full flex-1 border-0 bg-surface-primary" data-testid="approval-summary-frame" />
+          <iframe title={`Explainer: ${item.title}`} sandbox={SUMMARY_FRAME_SANDBOX} srcDoc={withSummaryPolicy(page.html)} data-find-frame="" className="min-h-0 w-full flex-1 border-0 bg-surface-primary" data-testid="approval-summary-frame" />
         )}
         </SkeletonSwap>}
       </div>
