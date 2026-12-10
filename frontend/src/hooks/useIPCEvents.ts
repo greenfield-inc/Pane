@@ -17,7 +17,8 @@ import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/
 import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
 import { claimCreatedPane, markAppReady } from '../utils/journeyTimings';
-import type { Session, SessionOutput, GitStatus } from '../types/session';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
 import { noteWindowHostReset } from '../stores/windowLink';
 

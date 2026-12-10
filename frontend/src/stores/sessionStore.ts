@@ -5,7 +5,8 @@
  */
 
 import { create } from 'zustand';
-import type { Session, SessionOutput, GitStatus, ClaudeJsonMessage } from '../types/session';
+import type { Session, SessionOutput } from '../types/session';
+import type { GitStatus, ClaudeJsonMessage } from '../../../shared/types/session';
 import { API } from '../utils/api';
 import { startSwitchPane } from '../utils/journeyTimings';
 import { normalizeSession, normalizeSessionOutput, normalizeSessions } from '../utils/sessionNormalization';

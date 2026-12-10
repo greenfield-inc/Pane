@@ -1,5 +1,5 @@
 import posthog from 'posthog-js/dist/module.no-external';
-import type { AnalyticsIdentity } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 const DEFAULT_API_KEY = 'phc_wir25CCsjr2NsZGEdlWNdvwcNG1XDjhxc9RyL5KDCf1';

@@ -1,7 +1,7 @@
 import { CustomResumeFields } from './CustomResumeFields';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import { useId, useRef, useState } from 'react';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import { Input } from './ui/Input';
 import { Textarea } from './ui/Textarea';
 import { Button } from './ui/Button';

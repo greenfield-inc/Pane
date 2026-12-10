@@ -1,5 +1,5 @@
 import type { IPCResponse } from '../../utils/api';
-import type { AppConfig, UpdateConfigRequest } from '../../types/config';
+import type { AppConfig, UpdateConfigRequest } from '../../../../shared/types/config';
 import type { AnalyticsProperties } from '../../services/posthog';
 import {
   SETUP_PREFERENCE_KEYS,

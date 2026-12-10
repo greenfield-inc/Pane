@@ -27,7 +27,7 @@ import {
 import { bindingSteps, parseChord, type KeyPlatform } from '../../../shared/utils/keyboardChords';
 import { boundary, decodeOptionalBoundary, BoundaryDecodeError, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
-import type { CustomCommand, TerminalShortcut } from '../types/config';
+import type { CustomCommand, TerminalShortcut } from '../../../shared/types/config';
 
 type ShortcutRowOrigin = 'catalog' | 'snippet';
 type ShortcutRowState = 'default' | 'customized' | 'unassigned' | 'invalid';

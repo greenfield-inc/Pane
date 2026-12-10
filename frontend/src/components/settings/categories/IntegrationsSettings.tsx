@@ -6,11 +6,11 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { SecretField } from '../SecretField';
 import { SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../../../shared/types/voiceTranscription';
 import { dictationLanguageOf } from '../../../../../shared/voice/deepgramLive';
 import type { ApnsCredentialConfig, SharedCredentialId } from '../../../../../shared/types/sharedCredentials';
-import { formatDistanceToNow } from '../../../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
 import { VOICE_KEY_FIELDS, voiceKeyProblem, type VoiceKeyCheck, type VoiceKeyField } from '../../../../../shared/voice/voiceKeys';
 
 const SHARING_DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/SHARED_CREDENTIALS.md';

@@ -40,7 +40,7 @@ import { PanelTabBar } from './panels/PanelTabBar';
 import { TabStripSkeleton } from './panels/TabStripSkeleton';
 import { TerminalSkeleton } from './panels/TerminalSkeleton';
 import { PanelContainer } from './panels/PanelContainer';
-import { getDockTerminalPanel } from '../utils/terminalDock';
+import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { SplitLayout } from './panels/SplitLayout';
 import { SessionProvider } from '../contexts/SessionContext';
 import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest, type TerminalPanelState } from '../../../shared/types/panels';

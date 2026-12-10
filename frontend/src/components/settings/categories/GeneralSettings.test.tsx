@@ -4,7 +4,7 @@ import { GeneralSettings } from './GeneralSettings';
 import { SETTINGS_CATEGORIES, settingDomId } from '../catalog';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 
 function createPersistence(config: AppConfig = {}): SettingsPersistence {
   return {

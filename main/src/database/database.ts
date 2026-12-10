@@ -24,7 +24,7 @@ import type {
   ToolPanelState,
   ToolPanelMetadata,
 } from "../../../shared/types/panels";
-import type { GitStatus } from "../types/session";
+import type { GitStatus } from "../../../shared/types/session";
 import {
   boundary,
   decodeBoundary,

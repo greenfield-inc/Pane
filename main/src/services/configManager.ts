@@ -1,6 +1,7 @@
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
-import type { AnalyticsIdentity, AppConfig } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';

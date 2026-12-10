@@ -4,7 +4,7 @@
 // cropped to the surface that moves, and written as both an inline GIF and an
 // MP4. Run it after each capture phase:
 //
-//   PANE_ANIM_PHASE=before pnpm exec playwright test -c playwright.anim.config.ts
+//   PANE_ANIM_PHASE=before pnpm anim:evidence
 //   node scripts/render-anim-evidence.mjs before
 //
 // Requires ffmpeg on PATH.
@@ -25,7 +25,7 @@ const outDir = path.join(root, 'clips');
 const LEAD_S = 0.7;
 const TAIL_S = {
   'sidebar-collapse': 5.4, 'command-palette-arrow': 4.5, 'menu-row-highlight': 4.5, 'dialog-button-press': 3.8,
-  // Remote PWA moments (playwright.anim.remote.config.ts). Several of these are
+  // Remote PWA moments (playwright.evidence.config.ts, project anim-remote). Several of these are
   // deliberately round trips — press and release, open and dismiss, drop and
   // recover — so they run longer than a one-way entrance.
   'pwa-key-press': 5.4, 'pwa-nav-drawer': 6.0, 'pwa-reconnect': 7.5,

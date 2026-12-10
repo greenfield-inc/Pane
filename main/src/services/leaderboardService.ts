@@ -5,7 +5,7 @@ import { usageManager } from './usage/usageManager';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { ShellDetector } from '../utils/shellDetector';
 import type { ConfigManager } from './configManager';
-import type { AnalyticsIdentity } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import type {
   LeaderboardSubmission,
   LeaderboardSubmitResult,

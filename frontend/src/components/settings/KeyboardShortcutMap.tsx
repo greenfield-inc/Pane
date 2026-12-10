@@ -7,7 +7,7 @@ import { Kbd } from '../ui/Kbd';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { KeyRecorder } from './KeyRecorder';
 import type { KeyboardShortcutOverrides } from '../../../../shared/utils/keyboardBindings';
-import type { CustomCommand, TerminalShortcut } from '../../types/config';
+import type { CustomCommand, TerminalShortcut } from '../../../../shared/types/config';
 import { CATEGORY_LABELS, CATEGORY_ORDER, formatKeyDisplay } from '../../utils/hotkeyUtils';
 import {
   filterShortcutRows,

@@ -166,7 +166,8 @@ Preview components never enter the editable auto-save path, even on errors.
   upgrade, preserving ordering across table rebuilds. Verify fresh and older
   databases in isolated tests; a standalone SQL file does not run an upgrade.
 - `config.json` holds app settings (`main/src/services/configManager.ts`,
-  types in `main/src/types/config.ts`). It can be edited outside Pane while
+  types in `shared/types/config.ts`, main-only fields in
+  `main/src/types/config.ts`). It can be edited outside Pane while
   Pane runs: every save re-reads the file and writes only the keys it changes,
   a watcher reloads outside edits and emits `config-updated`, and a file that
   does not parse is never written over.
@@ -296,7 +297,7 @@ Notes tab.
 | Autopilot (experimental agent above every Session) | `main/src/services/autopilot/`, `main/src/ipc/autopilot.ts`, `frontend/src/components/autopilot/` | [AUTOPILOT.md](AUTOPILOT.md) |
 | Game controllers | `shared/controller/` (profiles, interpreter, bindings, geometry), `frontend/src/controller/` (Gamepad API adapter, focus ring, overlays, dictation), `native/modules/pane-controller` and `native/src/features/controller/` (phone input, dispatcher, focus ring) | [CONTROLLERS.md](CONTROLLERS.md) |
 | Renderer updates | IPC events in `main/src/events.ts` | [STATE_MANAGEMENT.md](STATE_MANAGEMENT.md) |
-| Timestamps | `main/src/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |
+| Timestamps | `shared/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |
 | Pane Chat and orchestration sessions | `paneChatManager.ts`, `skillCacheManager.ts`, `paneChatBundle/` | [SESSIONS.md](SESSIONS.md) |
 | To-dos (the work list, its supervisor and load gate) | `main/src/services/todos/` (store, status, supervisor rules, load gate, the lines Pane types), `main/src/database/todosSchema.ts`, `main/src/ipc/todos.ts` (app channels and `runpane todos`), `shared/types/todos.ts`, `frontend/src/components/todos/` | [TODOS.md](TODOS.md) |
 | Agent-to-agent messages (M-n ids, `runpane reply`, `--await-reply` as a read-only watch) | `main/src/services/agentMessages/` (store, service, host, the lines Pane adds), `main/src/database/agentMessagesSchema.ts`, `main/src/ipc/agentMessages.ts`, the hook in `runpane:panels:submit` (`main/src/ipc/runpane.ts`), `shared/types/agentMessages.ts` | [AGENT_MESSAGES.md](AGENT_MESSAGES.md) |

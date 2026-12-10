@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
 
-// Evidence for the approval switch motion, Deck (not a CI spec; playwright.approval-switch.config.ts).
+// Evidence for the approval switch motion, Deck (not a CI spec; playwright.evidence.config.ts, project approval-switch).
 // The real Approvals screen, from a fixture snapshot. Every Web Animation is created paused and
 // driven by a virtual clock stepped 1/60 s per frame, so each saved frame is an exact frame of
 // the motion at that instant: slow motion is real frames, not a slowed video.

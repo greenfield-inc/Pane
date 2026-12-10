@@ -1,7 +1,8 @@
 // Utility for making API calls using Electron IPC
-import type { CreateSessionRequest, Session } from '../types/session';
+import type { Session } from '../types/session';
+import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { Project } from '../types/project';
-import type { UpdateConfigRequest } from '../types/config';
+import type { UpdateConfigRequest } from '../../../shared/types/config';
 import type { SessionCreationPreferences } from '../stores/sessionPreferencesStore';
 import type { PaneChatAgent, PaneChatState } from '../../../shared/types/paneChat';
 import type { LoopInput } from '../../../shared/types/loop';

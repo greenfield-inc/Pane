@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { HostNavigationMemory } from '../../../shared/types/hostNavigation';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';

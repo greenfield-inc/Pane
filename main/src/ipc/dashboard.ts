@@ -1,5 +1,5 @@
 import { IpcMain } from 'electron';
-import { formatForDatabase } from '../utils/timestampUtils';
+import { formatForDatabase } from '../../../shared/utils/timestampUtils';
 import type { AppServices } from './types';
 import fs from 'fs';
 import type { CommandRunner } from '../utils/commandRunner';

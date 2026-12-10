@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, LayoutGrid, Loader2, RefreshCw } from 'lucide-react';
 import { API } from '../../utils/api';
 import { cn } from '../../utils/cn';
-import { formatDistanceToNow } from '../../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../../shared/utils/timestampUtils';
 import { Button } from '../ui/Button';
 import { ClaudeIcon, OpenAIIcon } from '../ui/BrandIcons';
 import type {

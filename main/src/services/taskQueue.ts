@@ -7,7 +7,7 @@ import { WorktreeNameGenerator } from './worktreeNameGenerator';
 import type { ClaudeCodeManager } from './panels/claude/claudeCodeManager';
 import type { GitDiffManager } from './gitDiffManager';
 import type { ExecutionTracker } from './executionTracker';
-import { formatForDisplay } from '../utils/timestampUtils';
+import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import * as os from 'os';
 import * as fs from 'fs';
 import { panelManager } from './panelManager';
