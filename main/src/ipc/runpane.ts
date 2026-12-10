@@ -920,7 +920,9 @@ export function registerRunpaneHandlers(
       const manager = requireOrchestrationSessionManager(services);
       const overview = await manager.overview(parseOrchestrationSessionSelector(request));
       const locks = namedLocks.list(sessionLockFilter(overview.session));
-      return { ok: true, ...overview, locks };
+      // `pr` is the live board's; this command reports a Pane's pull request as `git` and `report`.
+      const panes = overview.panes.map(pane => ({ ...pane, pr: undefined }));
+      return { ok: true, ...overview, panes, locks };
     }, result => ({ resultCount: result.panes.length }));
   });
 

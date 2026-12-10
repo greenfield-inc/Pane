@@ -26,6 +26,8 @@ export const TAB_TYPES: Record<ToolPanelType, { ios: SFSymbol; android: AndroidS
   'setup-tasks': { ios: 'checklist', android: 'checklist', label: 'setup tasks' },
   device: { ios: 'iphone', android: 'smartphone', label: 'device' },
 };
+/** A Session's Overview, which Pane draws itself. */
+const OVERVIEW = { ios: 'square.grid.2x2', android: 'dashboard', label: 'live board' } as const;
 const CHAT = { ios: 'bubble.left', android: 'chat_bubble', label: 'chat' } as const;
 
 /** A long press's menu for tab `title`: View live (a page tab an agent used), Close or Cancel. */
@@ -142,8 +144,9 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         ))}
         {panels.map(panel => {
           const paused = Boolean(pausedMarkOf(panel));
-          const dimmed = tabView(panel) === 'placeholder' || paused;
-          const type = panel.id === chatId ? CHAT : TAB_TYPES[panel.type];
+          const view = tabView(panel);
+          const dimmed = view === 'placeholder' || paused;
+          const type = panel.id === chatId ? CHAT : view === 'overview' ? OVERVIEW : TAB_TYPES[panel.type];
           return (
             <StripTab
               key={panel.id}
@@ -151,13 +154,13 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
               title={panel.title}
               icon={type}
               accessibilityLabel={`${panel.title}, ${type.label}${paused ? ', paused' : ''}`}
-              accessibilityHint={tabView(panel) === 'placeholder' ? `Opens on ${profile.label}` : undefined}
+              accessibilityHint={view === 'placeholder' ? `Opens on ${profile.label}` : undefined}
               selected={panel.id === selectedId}
               dimmed={dimmed}
               paused={paused}
               onLayout={onTabLayout}
               onSelect={() => onSelect?.(panel)}
-              onClose={onClose ? () => onClose(panel) : undefined}
+              onClose={onClose && view !== 'overview' ? () => onClose(panel) : undefined}
             />
           );
         })}

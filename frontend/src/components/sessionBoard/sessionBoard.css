@@ -1,0 +1,38 @@
+/* The live board's steps: one table, so every piece's dots line up under the step names. */
+.session-board { container-type: inline-size; }
+.session-board-work { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.session-board-work col.name { width: 32%; }
+.session-board-work col.since { width: 92px; }
+.session-board-work td { height: 52px; border-top: 1px solid var(--color-border-primary); padding: 0; }
+
+/* Done, the step it is on, then the steps ahead. The line into the current step is done, the line out of it isn't. */
+.session-board-step { position: relative; text-align: center; }
+.session-board-step::before { content: ''; position: absolute; inset-inline: 0; top: calc(50% - 1px); height: 2px; background: var(--color-border-secondary); }
+.session-board-step[data-at='done']::before { background: var(--color-status-success); }
+.session-board-step[data-at='now']::before { background: linear-gradient(90deg, var(--color-status-success) 50%, var(--color-border-secondary) 50%); }
+.session-board-step[data-end='first']::before { inset-inline-start: 50%; background: var(--color-border-secondary); }
+.session-board-step[data-end='first'][data-at='done']::before { background: var(--color-status-success); }
+.session-board-step[data-end='last']::before { inset-inline-end: 50%; }
+.session-board-step[data-end='last'][data-at='now']::before { background: var(--color-status-success); }
+
+.session-board-dot { position: relative; display: inline-block; vertical-align: middle; border-radius: 9999px; box-sizing: border-box; width: 10px; height: 10px; border: 2px solid var(--color-border-secondary); background: var(--color-surface-primary); }
+[data-at='done'] > .session-board-dot { border-color: var(--color-status-success); background: var(--color-status-success); }
+[data-at='now'] > .session-board-dot { width: 16px; height: 16px; border: 0; }
+.session-board-dot[data-waits='done'] { border-color: var(--color-status-success); background: var(--color-status-success); }
+.session-board-dot[data-waits='agent'] { border-color: var(--color-status-info); background: var(--color-status-info); }
+.session-board-dot[data-waits='you'] { border-color: var(--color-status-warning); background: var(--color-status-warning); }
+.session-board-dot[data-waits='stuck'] { border-color: var(--color-status-error); background: var(--color-status-error); }
+.session-board-dot[data-waits='github'] { border-color: var(--color-status-neutral); background: var(--color-status-neutral); }
+[data-at='now'] > .session-board-dot[data-waits='idle'],
+.session-board-dot[data-waits='idle'] { border: 2px solid var(--color-status-neutral); background: var(--color-surface-primary); }
+
+/* Narrow, the step names don't fit over their dots: each row names its step instead. */
+.session-board-step-name { display: none; }
+@container (max-width: 520px) {
+  /* The time goes over its button, so the question keeps the width. */
+  .session-board-attention-end { flex-direction: column; align-items: flex-end; }
+  .session-board-work col.name { width: 38%; }
+  .session-board-work col.since { width: 80px; }
+  .session-board-work th.step { visibility: hidden; }
+  .session-board-step-name { display: inline; }
+}

@@ -741,18 +741,48 @@ it on this computer, but it has no close button. **To-dos** comes right after
 it, the same kind of permanent tab: the to-dos this Session asked for, with an
 amber count while one of their approvals waits on you (see
 [In a Session](TODOS.md#in-a-session)). A `pane://open?session=` link
-opens the Session with Overview selected. When the Session
-folder holds a status page at `session/index.html` (an orchestrator renders it
-there from a status JSON with the `orchestrate-sessions` skill's bundled
-renderer), Overview shows that page under a header with the Session name, Rename,
-**Open as a browser tab** (the page in a browser tab beside chat, in the tab
-already showing it) and **Show Session details** (the record described next). Pane checks for
-the page each time the Session refreshes. Links in the page to
+opens the Session with Overview selected.
+
+Overview is a live board that Pane draws, the same on every machine and on the
+phone (`shared/sessionBoard.ts` holds its rules). From top to bottom:
+
+- The header: the Session name, "Live, X of Y done", Refresh and Rename.
+- **Blockers**, when the Session has any.
+- **Waiting on you**: each open approval of the Session, with how long it has
+  waited. **Open** shows its card.
+- **Stuck**: work whose agent reported a failure or a blocker, or exited.
+  **Look** opens its tab.
+- **Work**: one row per piece of work, with a dot at each of five steps: Plan,
+  Build, Test, Review, Merge. The big dot is the step it is on, and its color
+  says who it waits on: an agent, you, GitHub, nobody because it is stuck, or
+  nobody because its agent is idle. The last column says how long it has been
+  that way.
+- **Since you last looked**: what happened since your last visit, on any
+  device. A new visit starts once the Session has gone 5 minutes unopened.
+- Lines that open in place: **Done**, **Pages**, **Decisions**, **Panes**, and
+  **Goal and activity**.
+
+Pane works out the rows from the Session's Panes, their agents' state and
+reports, their pull requests (as the [PR watcher](#watching-a-pr-from-any-pane) last
+read them) and open approvals, so the board is right even when the agent writes
+nothing. The Session folder's `.agent/status.json`, which an orchestrator keeps
+with the `orchestrate-sessions` skill, adds names, an item's `step`, finished
+work, decisions and pages. Pane treats that file as untrusted text: it drops
+what it can't read and opens only `http`, `https`, `file` and `pane` links. The
+board updates when an agent, an approval or a pull request changes, and reads
+the file again every minute while it is shown.
+
+When the Session folder holds a status page at `session/index.html` (the same
+skill renders it from that file), the header also has **Show status page**,
+which swaps the board for the page and back, and **Open as a browser tab** (the
+page in a browser tab beside chat, in the tab already showing it). Links on the
+board and in the page to
 `pane://open?pane=<id>&panel=<id>` open that tab and show its oldest waiting
-question in Approvals, as Open in Pane does; other links open as a browser tab beside chat. A client connected to
-a remote host shows the record only. Without a page, Overview shows the
-Session's blockers, goal, next step, and decisions when they are set, then its
-Panes and recent activity. Each Pane card lists the Session's tabs in that Pane
+question in Approvals, as Open in Pane does; other links open as a browser tab
+beside chat. A client connected to a remote host shows the board without the
+page.
+
+Under **Panes**, each Pane card lists the Session's tabs in that Pane
 with their type icons: every tab when the Pane is linked whole, with Files and
 Changes last, or exactly the tabs a link names. Click a tab to open the Pane on
 it; Files and Changes open in the Pane's inspector. A Pane on another saved

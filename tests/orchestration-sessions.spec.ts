@@ -87,6 +87,11 @@ for (const theme of ['light', 'night-owl']) {
   }
 }
 
+/** Opens one of the live board's folds: the Session's Panes, or its goal and activity. */
+async function openOverviewFold(page: Page, title: string): Promise<void> {
+  await page.getByTestId('session-overview').locator('summary').filter({ hasText: title }).click();
+}
+
 test('empty and folded sidebar sections keep their actions beside the headings', async ({ page }) => {
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -204,7 +209,8 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   const roadmapOverview = page.getByTestId('session-overview');
   await expect(roadmapOverview.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByRole('heading', { name: 'Associated Panes', exact: true })).toBeVisible();
+  await expect(roadmapOverview.getByText('No work yet. Each Pane that joins this Session shows up here.', { exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Goal and activity');
   await expect(roadmapOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
   await expect(roadmapOverview.getByText('Created Session “Roadmap”.', { exact: true })).toBeVisible();
   await expect(roadmapOverview.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();
@@ -257,6 +263,7 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('heading', { level: 1, name: 'Onboarding', exact: true })).toBeAttached();
   const onboardingOverview = page.getByTestId('session-overview');
   await expect(onboardingOverview.getByRole('heading', { name: 'Onboarding', exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Goal and activity');
   await expect(onboardingOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
   await expect(onboardingOverview.getByText('Onboarding context stays here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Checklist context stays here.', { exact: true })).toHaveCount(0);
@@ -579,6 +586,8 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
 
   await expect(page.getByRole('heading', { level: 1, name: 'Pane evolution', exact: true })).toBeAttached();
   const evolutionOverview = page.getByTestId('session-overview');
+  await openOverviewFold(page, 'Panes');
+  await openOverviewFold(page, 'Goal and activity');
   await expect(evolutionOverview.getByText('Unstarted terminal', { exact: true })).toBeVisible();
   await expect(evolutionOverview.getByText('Initialized terminal', { exact: true })).toBeVisible();
   await expect(evolutionOverview.getByText('Working', { exact: true })).toBeVisible();
@@ -1332,7 +1341,9 @@ test('Session overview refreshes for associated Pane activity without reacting t
   await trackedSessionRow.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Tracked Session', exact: true })).toBeAttached({ timeout: 10_000 });
   const overview = page.getByTestId('session-overview');
-  await expect(overview.getByText('Tracked Pane', { exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Panes');
+  const panes = overview.locator('details').filter({ has: page.locator('summary', { hasText: 'Panes' }) });
+  await expect(panes.getByText('Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('feature/tracked', { exact: true })).toBeVisible();
   await expect(overview.getByText('Tracked terminal', { exact: true })).toBeVisible();
   const initialOverviewCalls = await page.evaluate(() => {
@@ -1380,7 +1391,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(initialOverviewCalls + 1);
-  await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
+  await expect(panes.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('feature/renamed · archived', { exact: true })).toBeVisible();
   await expect(overview.getByText('Renamed terminal', { exact: true })).toBeVisible();
   await expect(overview.getByText('Uncommitted changes', { exact: true })).toBeVisible();
@@ -1426,7 +1437,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(callsAfterAssociatedEvents);
-  await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
+  await expect(panes.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('Should stay visible', { exact: true })).toHaveCount(0);
 });
 
@@ -1841,7 +1852,7 @@ test('the Overview is the first tab of every Session\'s right split, beside the 
   await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
   await expect(groupStrips.nth(1).getByRole('button', { name: 'Close Overview' })).toHaveCount(0);
   const overviewPanel = page.locator(`[data-panel-group-id] [role="tabpanel"]`).filter({ has: page.getByRole('heading', { level: 2, name: 'Roadmap', exact: true }) });
-  await expect(overviewPanel.getByText('Plan the next release.', { exact: true })).toBeVisible();
+  await expect(overviewPanel.getByTestId('session-board')).toBeVisible();
   // The right sidebar keeps Files and Changes only.
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(page.getByRole('tablist', { name: 'Session inspector' }).getByRole('tab')).toHaveText(['Files', 'Changes', 'To-dos']);

@@ -59,7 +59,7 @@ export function setupEventListeners(services: AppServices): void {
   orchestrationSessionManager?.liveActivity.on('changed', (activity: SessionActivity) => {
     sendRendererEvent('orchestration-sessions:activity', activity);
   });
-  orchestrationSessionManager?.on('overview-updated', (change: { panelId: string; state: string }) => {
+  orchestrationSessionManager?.on('overview-updated', (change: { sessionId: string; panelId?: string; state?: string }) => {
     sendRendererEvent('orchestration-sessions:overview-updated', change);
   });
   // A chat tab's idle carries whether its turn ended with text; a terminal tab's transcript is read on the host.

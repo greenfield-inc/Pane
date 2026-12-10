@@ -9,9 +9,9 @@ node <this skill's directory>/assets/status-page/render.mjs <Session folder>/.ag
 ```
 
 - When `node` is not on PATH, run the same command with `pane-node` in place of `node`: Pane's own runtime, on PATH beside `runpane` (the runtime context file says where).
-- Write the page to `<Session folder>/session/index.html`. Pane shows that file in the Session's Overview tab, so never open it with `runpane panels open`. Outside a Pane Session, open it once with `runpane panels open --url file://<absolute path>` and reopen the same URL after each rewrite.
+- Write the page to `<Session folder>/session/index.html`. In Pane, the Session's Overview tab is a live board that reads `.agent/status.json` itself, and **Show status page** there shows this page, so never open it with `runpane panels open`. Outside a Pane Session, open it once with `runpane panels open --url file://<absolute path>` and reopen the same URL after each rewrite.
 - Write it at the first dispatch, again at each material change (a worker report, a decision, a PR opened, reviewed or merged) and when the person asks. Each rewrite replaces the same file.
-- The page carries `<meta http-equiv="refresh" content="60">`, so the Overview tab reloads it every minute.
+- The page carries `<meta http-equiv="refresh" content="60">`, so an open page reloads every minute. The live board reads the JSON again every minute too.
 - The page is self-contained: no script, no network, diagrams drawn at render time, and Inter embedded as a font subset, the one exception to `page`'s system fonts. One item in flight renders at about 90 KB and each further one adds about 12 KB, so the page passes `page`'s 200 KB at about 10 items in flight. Keep finished items in `done`, where each takes one line.
 - The renderer needs only Node: rough.js and the font are vendored beside it, with their licenses. `assets/status-page/example-status.json` is a filled example showing every state.
 
@@ -42,6 +42,7 @@ Every fact comes from the Session's real state: the ledger, the workers' reports
   "items": [
     { "name": "item name", "link": "its front page", "pr": "#1234", "prLink": "https://github.com/…",
       "pane": "Pane name", "paneLink": "pane://open?pane=<pane id>",
+      "step": "optional: plan | build | test | review | merge",
       "state": "now | need | blocked | failed | done", "stateLabel": "short",
       "next": "one sentence: who does what next; <b> and <code> allowed",
       "rail": [ { "label": "1-2 words", "state": "done | retried | now | need | blocked | failed | todo | skipped" } ] }
@@ -68,6 +69,8 @@ Keep the JSON at `<Session folder>/.agent/status.json` and update it in place, s
 - Review findings waiting on the person: the F-n, with no `link`.
 
 **Items.** One per work item still in flight, in the order of work. `link` is its front page: its brief when it has a bundle, otherwise its hub ([item-hub.md](item-hub.md)). `paneLink` opens its Pane. `state` is `need` when it waits on the person, `blocked` or `failed` when a worker is stuck; the state bar counts those, and `next` says what is missing or the failure in one line.
+
+`step` is where the item is on Pane's live board. Pane works it out from the item's agent and pull request, so set it only when they can't show it: `plan` while a plan is being written or waits for approval, `review` once a review has started, `merge` when only the merge is left. Pane matches an item to its work by `paneLink`, then by `pr`, so give every item both as soon as they exist.
 
 The rail is the path the work actually took, then what is still ahead: one dot per real step (Plan, Plan rev 2, Approved, Build, CI, Fix 1, CI again, QA, Review, Fix F-1–F-3, Follow-up review, Merge). A past failure that was retried is `retried`; the current step is `now`, `need`, `blocked` or `failed`; steps still ahead are `todo`. Keep labels to 1 or 2 words and rails to about 10 dots.
 

@@ -16,7 +16,9 @@ function setup(filePath?: string) {
   let now = 1000;
   let archived = false;
   const journal = new WorkspaceJournal({ filePath });
+  const changes: string[] = [];
   const monitor = new SessionPrMonitor({
+    onPullRequest: paneId => changes.push(paneId),
     sessions: { activeMemberPaneIds: () => [] },
     // SAFETY: The monitor needs only existence/archive state for explicit registrations.
     panes: { getSession: () => ({ archived }) as never },
@@ -28,7 +30,7 @@ function setup(filePath?: string) {
       details: async () => { reads++; return pr; },
     },
   });
-  return { monitor, journal, advance: () => { now += 3600001; }, archive: () => { archived = true; }, set: (value: Partial<GithubPrDetails>) => { pr = { ...pr, ...value }; }, fail: (value?: GithubWatchError) => { error = value; }, reads: () => reads };
+  return { monitor, journal, changes, advance: () => { now += 3600001; }, archive: () => { archived = true; }, set: (value: Partial<GithubPrDetails>) => { pr = { ...pr, ...value }; }, fail: (value?: GithubWatchError) => { error = value; }, reads: () => reads };
 }
 
 describe('PR monitoring through the journal', () => {
@@ -289,6 +291,22 @@ describe('watch lifecycle limits', () => {
     s.monitor.watch('worker', 'https://github.com/acme/other/pull/7');
     s.monitor.watch('worker', 'https://github.example.com/acme/app/pull/7');
     expect(s.monitor.list()).toHaveLength(3);
+  });
+
+  it("reports a Pane's pull request for the live board, a draft's checks included", async () => {
+    const s = setup(); s.monitor.watch('worker', url);
+    expect(s.monitor.pullRequestOf('worker')).toEqual({ number: 7, url, state: 'open' });
+    s.set({ createdAt: '2026-03-02T11:51:00Z', mergeStateStatus: 'DRAFT', checks: [check('build', 'IN_PROGRESS', ''), check('lint')] });
+    await s.monitor.pollOnce();
+    expect(s.monitor.pullRequestOf('worker')).toEqual({ number: 7, url, state: 'open', checks: 'pending', openedAt: '2026-03-02T11:51:00Z' });
+    s.set({ checks: [check('build'), check('lint')] }); await s.monitor.pollOnce();
+    expect(s.monitor.pullRequestOf('worker')).toMatchObject({ checks: 'passed' });
+    s.set({ checks: [check('build', 'COMPLETED', 'FAILURE'), check('lint')] }); await s.monitor.pollOnce();
+    expect(s.monitor.pullRequestOf('worker')).toMatchObject({ checks: 'failed' });
+    s.set({ state: 'MERGED', closedAt: '2026-03-02T12:30:00Z' }); await s.monitor.pollOnce();
+    expect(s.monitor.pullRequestOf('worker')).toMatchObject({ state: 'merged', endedAt: '2026-03-02T12:30:00Z' });
+    expect(s.changes).toEqual(['worker', 'worker', 'worker', 'worker']);
+    expect(s.monitor.pullRequestOf('another')).toBeUndefined();
   });
 
   it('performs a full backstop read even when fingerprints stay unchanged', async () => {

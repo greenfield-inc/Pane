@@ -277,8 +277,8 @@ with its **plan beside it** in a split at half the width.
   one shared module (`frontend/src/utils/mainSplits.ts`); Session panel splits
   will adopt it in a follow-up.
 - **The Session's Overview** is a tab in the split, after the plan, when the
-  to-do (or its parent) has a Session on this machine: the same goal, next
-  step, decisions, Panes and activity as the Session's own Overview tab.
+  to-do (or its parent) has a Session on this machine: the same live board as
+  the Session's own [Overview tab](SESSIONS.md#session-sidebar-and-archive).
 - **To the Session and back.** The agents chip (or Session in the details)
   opens the to-do's Session chat. A bar above the Session's tabs reads
   "← T-12 · Invoice PDFs" with the to-do's status; one click returns to the
