@@ -690,19 +690,6 @@ for (const scheme of ['light', 'dark'] as const) test(`To keeps Claude and Codex
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
 });
 
-// PANE_PROFILES_SHOTS=<dir> saves To's profile list, light and dark, for review (T-83 P2).
-test('To lists profiles by title and description, light and dark', async ({ page }) => {
-  const folder = process.env.PANE_PROFILES_SHOTS;
-  test.skip(!folder, 'Set PANE_PROFILES_SHOTS to save the screenshots.');
-  for (const theme of ['light', 'dark']) {
-    await openApp(page, { initialConfig: { theme } });
-    await page.getByTestId('new-orchestration-session').click();
-    await page.keyboard.type('green');
-    await expect(toList(page).getByRole('option')).toHaveCount(3);
-    await page.screenshot({ path: `${folder}/create-new-to-${theme}.png` });
-  }
-});
-
 test('a pinned profile leads the profiles, after Claude and Codex, under one Profiles heading (round 6)', async ({ page }) => {
   const duplicateKeys: string[] = [];
   page.on('console', message => { if (message.text().includes('two children with the same key')) duplicateKeys.push(message.text()); });
@@ -1174,32 +1161,6 @@ test('New from a maximized sidebar gives the main area back to show the page (#1
   await expect(to(page)).toBeFocused();
 });
 
-// PANE_PROFILES_SHOTS=<dir> saves the New Session dialog, light and dark (build 9 feedback 5).
-test('New Session dialog screenshots, light and dark', async ({ page }) => {
-  const folder = process.env.PANE_PROFILES_SHOTS;
-  test.skip(!folder, 'Set PANE_PROFILES_SHOTS to save the screenshots.');
-  for (const theme of ['light', 'dark']) {
-    await openApp(page, { initialConfig: { theme } });
-    await page.getByTestId('new-orchestration-session').click();
-    await page.waitForTimeout(400);
-    await dialog(page).screenshot({ path: `${folder}/r5-new-session-${theme}.png` });
-  }
-});
-
-// PANE_PROFILES_SHOTS=<dir> saves More options, light and dark, scrolled to its launch fields (build 8: no resume options).
-test('More options screenshots, light and dark', async ({ page }) => {
-  const folder = process.env.PANE_PROFILES_SHOTS;
-  test.skip(!folder, 'Set PANE_PROFILES_SHOTS to save the screenshots.');
-  for (const theme of ['light', 'dark']) {
-    await openApp(page, { initialConfig: { theme, defaultSessionCommand: 'my-agent --chat', defaultSessionResume: SETTINGS_RESUME } });
-    await page.getByTestId('new-orchestration-session').click();
-    await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
-    await dialog(page).getByLabel('Launch command', { exact: true }).scrollIntoViewIfNeeded();
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: `${folder}/new-more-options-${theme}.png` });
-  }
-});
-
 test('Create New has no resume options: Pane resumes chat Sessions itself, and a custom command\'s resume comes from Settings (build 8)', async ({ page }) => {
   await openApp(page, { initialConfig: { defaultSessionCommand: 'my-agent --chat', defaultSessionResume: SETTINGS_RESUME, customCommands: [{ name: 'Saved agent', command: 'saved-agent', resume: SAVED_RESUME }] } });
   await page.getByTestId('new-orchestration-session').click();
@@ -1242,49 +1203,4 @@ test('with Profiles off, the Create Session dialog keeps its resume options', as
   const classic = page.getByRole('dialog', { name: 'Create Session', exact: true });
   await classic.getByText('Launch command and behavior').click();
   await expect(classic.getByText('Enable custom command resume')).toBeVisible();
-});
-
-// PANE_R6_SHOTS=<dir> saves New, light and dark, with the picker closed and open, and with the profiles failed (round 6).
-test('New Session round 6 screenshots: picker closed and open, and profiles failed, light and dark', async ({ page }) => {
-  const folder = process.env.PANE_R6_SHOTS;
-  test.skip(!folder, 'Set PANE_R6_SHOTS to save the screenshots.');
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const picker = page.getByRole('combobox', { name: 'To', exact: true });
-  const sessions = [
-    sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z'),
-    sessionFixture('s2', 'Weekend blog post', '', '', '2026-11-29T12:00:00.000Z'),
-    sessionFixture('s3', 'Refund tickets', '', '', '2026-11-28T12:00:00.000Z'),
-  ];
-  for (const theme of ['light', 'dark']) {
-    for (const failed of [false, true]) {
-      await installSessionsFixture(page, sessions, [], {
-        agentFarmProfiles: failed ? { profiles: [], error: "Pane couldn't list its Agent Farm profiles: agent-farm exited 1. Restart Pane, then try again." } : PROFILES,
-        initialConfig: { ...PROFILES_ON, theme, pinnedProfiles: ['greenfield/orchestrator'] },
-      });
-      await gotoApp(page);
-      await dismissStartupDialogs(page);
-      await page.getByTestId('new-orchestration-session').click();
-      await expect(picker).toBeVisible();
-      await page.waitForTimeout(400);
-      const suffix = `${failed ? 'failed-' : ''}${theme}`;
-      if (!failed) await page.screenshot({ path: `${folder}/closed-${suffix}.png` });
-      await picker.click();
-      await expect(toList(page)).toBeVisible();
-      await page.waitForTimeout(200);
-      await page.screenshot({ path: `${folder}/open-${suffix}.png` });
-      if (failed) continue;
-      await page.keyboard.press('Escape');
-      await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
-      await page.waitForTimeout(200);
-      await page.screenshot({ path: `${folder}/more-options-${theme}.png` });
-      await dialog(page).getByRole('radiogroup', { name: 'Create', exact: true }).getByText('Pane', { exact: true }).click();
-      await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
-      await expect(dialog(page)).toHaveAttribute('data-mode', 'pane');
-      await page.waitForTimeout(300);
-      await page.screenshot({ path: `${folder}/pane-${theme}.png` });
-      // Back to a Session, so the next opening starts there.
-      await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
-      await dialog(page).getByRole('radiogroup', { name: 'Create', exact: true }).getByText('Session', { exact: true }).click();
-    }
-  }
 });

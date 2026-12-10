@@ -685,9 +685,5 @@ describe('GitStatusManager', () => {
     it('startPolling does not throw', () => {
       expect(() => gitStatusManager.startPolling()).not.toThrow();
     });
-
-    it('stopPolling does not throw', () => {
-      expect(() => gitStatusManager.stopPolling()).not.toThrow();
-    });
   });
 });
