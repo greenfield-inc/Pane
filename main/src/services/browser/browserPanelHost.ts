@@ -1,5 +1,6 @@
 import { webContents, WebContentsView, type BrowserWindow, type Rectangle, type WebContents } from 'electron';
 import { getPaneWebviewContextMap, type PaneWebviewContext } from '../../core/runtime';
+import { PaneError } from '../../../../shared/paneError';
 
 /**
  * What main keeps for a browser tab's page, keyed by the page's webContents id: the tab it
@@ -50,7 +51,9 @@ export function registerWebview(pageId: number, panelId: string, sessionId: stri
  */
 export function openInlineDevTools(window: BrowserWindow, pageId: number, bounds: Rectangle): void {
   const page = webContents.fromId(pageId);
-  if (!page || page.isDestroyed()) throw new Error('WebContents not found');
+  if (!page || page.isDestroyed()) {
+    throw new PaneError('ERR_BROWSER_PAGE_GONE', 'This tab\'s page closed before its DevTools could open, so no DevTools opened.', 'Wait for the page to load, then press Toggle DevTools again.');
+  }
   removeDevToolsView(pageId);
   const view = new WebContentsView();
   window.contentView.addChildView(view);

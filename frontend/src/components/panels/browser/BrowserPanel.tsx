@@ -6,7 +6,7 @@ import { panelApi } from '../../../services/panelApi';
 import { usePanelStore } from '../../../stores/panelStore';
 import { useResizable } from '../../../hooks/useResizable';
 import { normalizeUrl, WEBVIEW_ALLOW_POPUPS, webviewPartition } from './browserUrl';
-import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageReducer, forgetAnsweredSaves, isSavedUrlRequest, navigateRequestAction, worktreeFileOf, type BrowserNavigateRequest, type PendingSaves } from './browserNavigation';
+import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageReducer, isSavedUrlRequest, navigateRequestAction, saveAnswered, worktreeFileOf, type BrowserNavigateRequest, type PendingSaves } from './browserNavigation';
 import { useSessionStore } from '../../../stores/sessionStore';
 import { openFileInEditor } from '../../../services/openFileInEditor';
 import { hasFileProtocol, localTargetOf, loopbackPortOf, remapLoopbackPort, type LocalTarget } from '../../../../../shared/utils/browserUrl';
@@ -191,9 +191,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   // Pages this tab saved whose panel update hasn't come back yet.
   const pendingSavesRef = useRef<PendingSaves>(new Map());
   const savesSentRef = useRef(0);
-  // The last save main answered, as state: the saves up to it are forgotten after the render
-  // that follows the answer, which shows any panel update they caused.
-  const [answeredSave, setAnsweredSave] = useState(0);
   const savedUrlRef = useRef(currentUrlFromPanelState);
   useEffect(() => {
     savedUrlRef.current = currentUrlFromPanelState;
@@ -310,9 +307,11 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       });
       if (!changesSavedUrl) return;
       const sent = ++savesSentRef.current;
-      pendingSavesRef.current.set(sent, newUrl);
-      const answered = () => setAnsweredSave(current => Math.max(current, sent));
-      void Promise.resolve(save).then(answered, answered);
+      pendingSavesRef.current.set(sent, { url: newUrl });
+      void Promise.resolve(save).then(
+        (result: { success?: boolean } | undefined) => saveAnswered(pendingSavesRef.current, sent, result?.success === true, Date.now()),
+        () => saveAnswered(pendingSavesRef.current, sent, false, Date.now()),
+      );
     }, 2000);
   }, []);
 
@@ -359,14 +358,11 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     const requested = isSavedUrlRequest(currentUrlFromPanelState, {
       shownUrl: lastNavigationUrlRef.current,
       pendingSaves: pendingSavesRef.current,
+      now: Date.now(),
     });
     if (!currentUrlFromPanelState || (!requested && !endsRemoteFileSession)) return;
     navigateTo(currentUrlFromPanelState);
   }, [currentUrlFromPanelState, isHostFileUrl, fileSession?.partition, navigateTo]);
-  // Declared after the effect above, which reads this render's panel update first.
-  useEffect(() => {
-    forgetAnsweredSaves(pendingSavesRef.current, answeredSave);
-  }, [answeredSave]);
 
   // An agent reopened this page after rewriting it; show the new content.
   const lastReopenedAt = useRef(reopenedAt);

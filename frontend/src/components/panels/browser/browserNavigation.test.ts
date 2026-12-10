@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { browserPageFor, browserPagePhase, browserPageReducer, forgetAnsweredSaves, isSavedUrlRequest, navigateRequestAction, webviewSrcFor, worktreeFileOf, type PendingSaves } from './browserNavigation';
+import { browserPageFor, browserPagePhase, browserPageReducer, isSavedUrlRequest, navigateRequestAction, saveAnswered, webviewSrcFor, worktreeFileOf, type PendingSaves } from './browserNavigation';
 
 describe('navigateRequestAction', () => {
   const tab = { panelId: 'tab-2', sessionId: 'session', shownUrl: 'http://localhost:5173/about' };
@@ -20,43 +20,58 @@ describe('navigateRequestAction', () => {
 
 describe('isSavedUrlRequest', () => {
   it('treats a saved page the tab is showing as no request', () => {
-    expect(isSavedUrlRequest('file:///site/about.html', { shownUrl: 'file:///site/about.html', pendingSaves: new Map() })).toBe(false);
+    expect(isSavedUrlRequest('file:///site/about.html', { shownUrl: 'file:///site/about.html', pendingSaves: new Map(), now: 0 })).toBe(false);
   });
 
   it('ignores the late echo of an earlier save after the person followed another link', () => {
-    const pendingSaves: PendingSaves = new Map([[1, 'file:///site/about.html']]);
-    const tab = { shownUrl: 'file:///site/contact.html', pendingSaves };
+    const pendingSaves: PendingSaves = new Map([[1, { url: 'file:///site/about.html' }]]);
+    const tab = { shownUrl: 'file:///site/contact.html', pendingSaves, now: 0 };
     expect(isSavedUrlRequest('file:///site/about.html', tab)).toBe(false);
     expect(pendingSaves.size).toBe(0);
   });
 
   it('navigates for a saved URL someone else set', () => {
-    expect(isSavedUrlRequest('http://localhost:3000/', { shownUrl: 'file:///site/about.html', pendingSaves: new Map() })).toBe(true);
+    expect(isSavedUrlRequest('http://localhost:3000/', { shownUrl: 'file:///site/about.html', pendingSaves: new Map(), now: 0 })).toBe(true);
   });
 });
 
-describe('a save whose panel update never comes back', () => {
+describe('a save and the panel update it causes', () => {
   const about = 'http://localhost:5173/about';
   const docs = 'http://localhost:5173/docs';
+  const answeredAt = 10_000;
 
-  it('does not hide a later request for the same page once main has answered it (a failed or refused save)', () => {
-    const pendingSaves: PendingSaves = new Map([[1, about]]);
-    forgetAnsweredSaves(pendingSaves, 1);
-    // The person is on another page when an agent opens the first one again.
-    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves })).toBe(true);
+  it('does not send the person back when the update arrives after the save was answered (a desktop showing another computer)', () => {
+    const pendingSaves: PendingSaves = new Map([[1, { url: about }]]);
+    saveAnswered(pendingSaves, 1, true, answeredAt);
+    // The person has moved on to another page when the update for the first one lands.
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves, now: answeredAt + 300 })).toBe(false);
+    // That update is spent: the next change to the page is a request.
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves, now: answeredAt + 400 })).toBe(true);
+  });
+
+  it('does not hide a later request for the page when the save failed', () => {
+    const pendingSaves: PendingSaves = new Map([[1, { url: about }]]);
+    saveAnswered(pendingSaves, 1, false, answeredAt);
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves, now: answeredAt + 1 })).toBe(true);
+  });
+
+  it('does not hide a later request once a save that caused no update has expired', () => {
+    const pendingSaves: PendingSaves = new Map([[1, { url: about }]]);
+    saveAnswered(pendingSaves, 1, true, answeredAt);
+    // 5 s is the grace an update gets after its save is answered.
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves, now: answeredAt + 5001 })).toBe(true);
   });
 
   it('does not hide a later request when a newer save replaced its update', () => {
-    const pendingSaves: PendingSaves = new Map([[1, about], [2, docs]]);
+    const pendingSaves: PendingSaves = new Map([[1, { url: about }], [2, { url: docs }]]);
     // Only the second save's update reaches the tab.
-    expect(isSavedUrlRequest(docs, { shownUrl: docs, pendingSaves })).toBe(false);
-    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves })).toBe(true);
+    expect(isSavedUrlRequest(docs, { shownUrl: docs, pendingSaves, now: answeredAt })).toBe(false);
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves, now: answeredAt })).toBe(true);
   });
 
-  it('still expects the update of a save main has not answered', () => {
-    const pendingSaves: PendingSaves = new Map([[1, about], [2, docs]]);
-    forgetAnsweredSaves(pendingSaves, 1);
-    expect(isSavedUrlRequest(docs, { shownUrl: about, pendingSaves })).toBe(false);
+  it('still expects the update of a save the host has not answered', () => {
+    const pendingSaves: PendingSaves = new Map([[1, { url: about }]]);
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves, now: answeredAt + 60_000 })).toBe(false);
   });
 });
 

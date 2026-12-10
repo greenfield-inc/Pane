@@ -27,37 +27,52 @@ export function navigateRequestAction(
   return tab.shownUrl !== undefined && normalizeUrl(request.url) === tab.shownUrl ? 'reload' : 'navigate';
 }
 
-/** This tab's saves of its page that main has not answered yet, by the order they were sent. */
-export type PendingSaves = Map<number, string>;
+/**
+ * How long a saved page's panel update may follow the answer to its save. On a desktop showing
+ * another computer the answer and the update travel apart, so the update can come second.
+ */
+const SAVE_ECHO_GRACE_MS = 5000;
+
+/**
+ * This tab's saves of its page whose panel update may still come back, by the order they were
+ * sent. `expiresAt` is set once the host has answered the save.
+ */
+export type PendingSaves = Map<number, { url: string; expiresAt?: number }>;
 
 /**
  * Whether a changed saved URL is a new request for this tab. The tab saves the
  * pages it reaches; those saves come back as panel updates and must not send the
  * person back to a page they have since left. Consumes the save it matches and
- * every earlier one: main applies saves in order, so their updates are not coming.
+ * every earlier one: the host applies saves in order, so their updates are not coming.
  */
 export function isSavedUrlRequest(
   savedUrl: string | undefined,
-  tab: { shownUrl: string | undefined; pendingSaves: PendingSaves },
+  tab: { shownUrl: string | undefined; pendingSaves: PendingSaves; now: number },
 ): savedUrl is string {
   if (!savedUrl) return false;
-  for (const [sent, url] of tab.pendingSaves) {
-    if (url !== savedUrl) continue;
-    forgetAnsweredSaves(tab.pendingSaves, sent);
+  for (const [sent, save] of tab.pendingSaves) {
+    // Its update never showed (the write was refused, or a later update replaced it before a render).
+    if (save.expiresAt !== undefined && save.expiresAt < tab.now) tab.pendingSaves.delete(sent);
+  }
+  for (const [sent, save] of tab.pendingSaves) {
+    if (save.url !== savedUrl) continue;
+    for (const earlier of tab.pendingSaves.keys()) {
+      if (earlier <= sent) tab.pendingSaves.delete(earlier);
+    }
     return false;
   }
   return savedUrl !== tab.shownUrl;
 }
 
 /**
- * Forgets every save up to the last one main answered. Main sends a save's panel update
- * before its answer, so a save whose update has not shown by then (refused, failed, or
- * replaced by a later one) is never coming back, and a later request for that page is real.
+ * The host answered a save. A failed save changed nothing, so no update is coming and a later
+ * request for that page is real. A save that worked keeps waiting for its update, for a bounded time.
  */
-export function forgetAnsweredSaves(pendingSaves: PendingSaves, answered: number): void {
-  for (const sent of pendingSaves.keys()) {
-    if (sent <= answered) pendingSaves.delete(sent);
-  }
+export function saveAnswered(pendingSaves: PendingSaves, sent: number, saved: boolean, now: number): void {
+  const save = pendingSaves.get(sent);
+  if (!save) return;
+  if (saved) save.expiresAt = now + SAVE_ECHO_GRACE_MS;
+  else pendingSaves.delete(sent);
 }
 
 /**

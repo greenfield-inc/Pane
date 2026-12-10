@@ -841,7 +841,7 @@ async function createWindow() {
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to open inline devtools:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
     }
   });
 
