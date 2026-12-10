@@ -1,14 +1,10 @@
-// Performance utilities for Pane
-
-/**
- * Checks if the document is visible (not minimized or in background tab)
- */
 const isDocumentVisible = () => {
   return document.visibilityState === 'visible';
 };
 
 /**
- * Reduces animation frame rate when document is not visible
+ * An interval that slows to `inactiveInterval` (default: 10 times
+ * `activeInterval`) while the document is hidden. Returns its cleanup.
  */
 export const createVisibilityAwareInterval = (
   callback: () => void,
@@ -26,14 +22,11 @@ export const createVisibilityAwareInterval = (
     intervalId = setInterval(callback, interval);
   };
 
-  // Initial setup
   updateInterval();
 
-  // Listen for visibility changes
   const handleVisibilityChange = () => updateInterval();
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
-  // Return cleanup function
   return () => {
     if (intervalId) {
       clearInterval(intervalId);

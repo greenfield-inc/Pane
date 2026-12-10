@@ -13,15 +13,12 @@ class Mutex {
   private defaultTimeout = 30000; // 30 seconds
 
   /**
-   * Acquire a lock for the given resource name
-   * @param resourceName - Unique name for the resource to lock
-   * @param timeout - Optional timeout in milliseconds (default: 30 seconds)
-   * @returns Promise<() => void> - Release function to unlock the resource
+   * Waits for the named lock and resolves with the function that releases it.
+   * Throws when `timeout` ms pass before the lock is free.
    */
   async acquire(resourceName: string, timeout: number = this.defaultTimeout): Promise<() => void> {
     const startTime = Date.now();
     
-    // If there's already a lock for this resource, wait for it
     while (this.locks.has(resourceName)) {
       if (Date.now() - startTime > timeout) {
         throw new Error(`Mutex timeout after ${timeout}ms waiting for lock: ${resourceName}`);
@@ -30,15 +27,12 @@ class Mutex {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
 
-    // Create a new lock promise
     let releaseLock: (() => void) | null = null;
     const lockPromise = new Promise<void>(resolve => {
       releaseLock = resolve;
     });
 
-    // Store the lock
     this.locks.set(resourceName, lockPromise);
-    // Return the release function
     return () => {
       if (this.locks.get(resourceName) === lockPromise) {
         this.locks.delete(resourceName);
@@ -52,10 +46,6 @@ class Mutex {
 
   /**
    * Execute a function with a mutex lock
-   * @param resourceName - Unique name for the resource to lock
-   * @param fn - Function to execute while holding the lock
-   * @param timeout - Optional timeout in milliseconds
-   * @returns Promise<T> - Result of the function execution
    */
   async withLock<T>(
     resourceName: string, 
@@ -71,27 +61,14 @@ class Mutex {
     }
   }
 
-  /**
-   * Check if a resource is currently locked
-   * @param resourceName - Name of the resource to check
-   * @returns boolean - True if the resource is locked
-   */
   isLocked(resourceName: string): boolean {
     return this.locks.has(resourceName);
   }
 
-  /**
-   * Get the current number of active locks
-   * @returns number - Number of active locks
-   */
   getActiveLockCount(): number {
     return this.locks.size;
   }
 
-  /**
-   * Get all currently locked resource names
-   * @returns string[] - Array of locked resource names
-   */
   getLockedResources(): string[] {
     return Array.from(this.locks.keys());
   }
@@ -110,10 +87,6 @@ const mutex = new Mutex();
 
 /**
  * Convenience function to execute code with a named lock
- * @param resourceName - Unique name for the resource to lock
- * @param fn - Function to execute while holding the lock
- * @param timeout - Optional timeout in milliseconds
- * @returns Promise<T> - Result of the function execution
  */
 export async function withLock<T>(
   resourceName: string, 

@@ -44,7 +44,6 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
     void openLink(url, paneId);
   }, [onClose]);
 
-  // Wire webview events when mounted
   useEffect(() => {
     if (!isOpen) return;
 
@@ -114,9 +113,7 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
       closeOnOverlayClick={false}
       className="h-[90vh]"
     >
-      {/* Chrome bar */}
       <div className="pane-glass-divider flex items-center gap-1.5 px-3 py-2 border-b border-border-primary bg-surface-secondary flex-shrink-0">
-        {/* Navigation buttons */}
         <button
           onClick={handleBack}
           disabled={!canGoBack}
@@ -164,12 +161,10 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
           )}
         </button>
 
-        {/* Title */}
         <span className="flex-1 text-sm text-text-secondary text-center truncate px-2">
           {currentTitle}
         </span>
 
-        {/* Close button */}
         <button
           onClick={onClose}
           className="p-1 rounded hover:bg-surface-hover transition-colors text-text-tertiary hover:text-text-primary"
@@ -182,7 +177,6 @@ export function DocsDialog({ isOpen, onClose }: DocsDialogProps) {
         </button>
       </div>
 
-      {/* Webview */}
       <div className="flex-1 min-h-0">
         <webview
           ref={webviewRef}
