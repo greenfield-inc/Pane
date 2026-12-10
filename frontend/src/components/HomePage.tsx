@@ -276,7 +276,7 @@ export function HomePage() {
 
   const recentSessions = useMemo(() => {
     return sessions
-      .filter((s): s is Session & { lastActivity: string } => !s.archived && isValidTimestamp(s.lastActivity))
+      .filter((s): s is Session & { lastActivity: string } => !s.archived && !s.isHidden && !s.isMainRepo && isValidTimestamp(s.lastActivity))
       .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime())
       .slice(0, 8);
   }, [sessions]);
