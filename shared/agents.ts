@@ -56,6 +56,8 @@ interface AgentConfigBase {
   terminal: {
     args: readonly string[];
     fullAccessArgs: readonly string[];
+    /** Flags for the agent's own auto mode, launched in place of fullAccessArgs when defaultPermissionMode is `auto`. */
+    autoModeArgs?: readonly string[];
     hotkey: string;
     reportsConversation?: boolean;
     /** Set to one launch's config whose `pane` MCP server reads the tab's Pane endpoint from its environment (OpenCode). */

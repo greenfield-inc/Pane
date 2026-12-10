@@ -17,6 +17,10 @@ export const AGENTS_CONFIG = {
         "fullAccessArgs": [
           "--dangerously-skip-permissions"
         ],
+        "autoModeArgs": [
+          "--permission-mode",
+          "auto"
+        ],
         "hotkey": "mod+alt+3",
         "promptArgument": true,
         "configDir": ".claude",

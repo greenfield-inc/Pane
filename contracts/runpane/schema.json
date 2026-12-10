@@ -696,6 +696,15 @@
                 "minLength": 1
               }
             },
+            "autoModeArgs": {
+              "description": "Flags that start the agent in its own auto mode, which Pane launches in place of fullAccessArgs when the Claude permission mode setting (defaultPermissionMode) is auto. Absent: the agent keeps fullAccessArgs.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
             "hotkey": {
               "type": "string",
               "minLength": 1
