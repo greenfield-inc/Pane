@@ -4365,7 +4365,7 @@ export class TerminalPanelManager extends EventEmitter {
   /**
    * Re-spawn every live terminal panel after a ptyHost `UtilityProcess` restart.
    *
-   * Order in the supervisor (see `ptyHostSupervisor.onProcExit`):
+   * Order in the supervisor (see `ptyHostSupervisor.onHostDown`):
    *   rejectPendingRpcs → keep manager maps → await nextReady → respawnAll
    *
    * The supervisor intentionally does not emit synthetic exits on host crash:

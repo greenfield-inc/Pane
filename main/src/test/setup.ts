@@ -6,6 +6,7 @@ import { join } from 'path';
 import { afterAll, vi } from 'vitest';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { guardFileState } from '../../../shared/testing/fileStateGuard';
+import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 // Isolation is off (vitest.config.ts), so one worker runs many test files and
 // this file runs at the start of each. Do the module reset isolation would have
@@ -87,6 +88,30 @@ export const powerSaveBlocker = {
 export const powerMonitor = Object.assign(new EventEmitter(), {
   isOnBatteryPower: vi.fn(() => false),
 });
+
+/** One end of a `MessageChannelMain`: a posted frame reaches the other end's `message` listeners. */
+class MessagePortMain extends EventEmitter {
+  peer: MessagePortMain | null = null;
+  start = vi.fn();
+  close = vi.fn();
+  postMessage(data: JsonValue): void {
+    this.peer?.emit('message', { data, ports: [] });
+  }
+}
+
+export class MessageChannelMain {
+  port1 = new MessagePortMain();
+  port2 = new MessagePortMain();
+  constructor() {
+    this.port1.peer = this.port2;
+    this.port2.peer = this.port1;
+  }
+}
+
+/** A forked process the test drives: emit `message` and `exit` on it, read its `postMessage` calls. */
+export const utilityProcess = {
+  fork: vi.fn(() => Object.assign(new EventEmitter(), { pid: 4242, kill: vi.fn(() => true), postMessage: vi.fn() })),
+};
 
 export const BrowserWindow = Object.assign(vi.fn(), { getAllWindows: vi.fn(() => []), fromWebContents: vi.fn(() => null) });
 

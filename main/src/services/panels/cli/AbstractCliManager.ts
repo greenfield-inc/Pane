@@ -913,7 +913,7 @@ export abstract class AbstractCliManager extends EventEmitter {
   /**
    * Re-spawn every live CLI process after a ptyHost `UtilityProcess` restart.
    *
-   * Order inside the supervisor (see `ptyHostSupervisor.onProcExit`):
+   * Order inside the supervisor (see `ptyHostSupervisor.onHostDown`):
    *   rejectPendingRpcs → keep manager maps → await nextReady → respawnAll
    *
    * The supervisor intentionally does not emit synthetic exits on host crash.

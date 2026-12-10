@@ -18,8 +18,9 @@
  * - heartbeat + restart with manager-state-preserving respawn + exponential backoff
  *
  * Wire constraints enforced here (see plan gotchas lines 320-340, 734-743):
- * - Every `MessagePortMain` is stored as a class field; closure locals would
- *   let GC close the channel.
+ * - Every `MessagePortMain` is held by the supervisor (the RPC port on the
+ *   lifecycle phase, window ports in a map); closure locals would let GC
+ *   close the channel.
  * - `.start()` is called on every port before `.on('message', ...)` or
  *   `.postMessage(...)`.
  * - The init frame is exactly `{ type: 'init' }` with the RPC port in the
@@ -27,6 +28,7 @@
  * - The host sends `{ type: 'host-ready' }` on UtilityProcess `parentPort`
  *   after it attaches the transferred RPC port. `start()` does not resolve
  *   before this handshake lands.
+ * - The lifecycle is one `PtyHostPhase` value; see that type.
  * - Heartbeat frames are raw `{ type: 'heartbeat-ping' | 'heartbeat-pong' }`;
  *   NOT RPC-framed.
  * - No renderer-facing reconnect banner; log-only per locked decision.
@@ -51,8 +53,10 @@ import type {
   PtyHostRequest,
   PtyHostSpawnOpts,
   PtyHostSpawnResult,
+  PtyHostSuccessResult,
 } from './types';
 import { boundary, decodeBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { PaneError } from '../../../shared/paneError';
 
 /** Max restart attempts before we give up and leave the host down. */
 const MAX_RESTART_ATTEMPTS = 5;
@@ -85,6 +89,18 @@ const rendererFrameSchema = boundary.union(
   boundary.object({ type: boundary.literal('ack'), ptyId: boundary.string, bytes: boundary.number }),
   boundary.object({ type: boundary.literal('write'), ptyId: boundary.string, data: boundary.string }),
 );
+
+function toError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+function stoppedError(): PaneError {
+  return new PaneError(
+    'PTY_HOST_STOPPED',
+    'Pane\'s terminal host is stopped because Pane is quitting, so this terminal request was not sent.',
+    'Restart Pane.',
+  );
+}
 
 function decodeFrame<Value>(frame: JsonValue, schema: BoundarySchema<Value>): Value | undefined {
   try {
@@ -214,93 +230,201 @@ interface WindowPortPair {
   rendererPort: MessagePortMain;
 }
 
+interface Deferred {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (err: Error) => void;
+}
+
+function createDeferred(): Deferred {
+  let resolve: () => void = () => undefined;
+  let reject: (err: Error) => void = () => undefined;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  // Waiters get the rejection; an outage nobody waited on must not surface as
+  // an unhandled rejection in main.
+  promise.catch(() => undefined);
+  return { promise, resolve, reject };
+}
+
+/**
+ * The supervisor's whole lifecycle. Each timer and handle lives on the one
+ * phase where it is valid, so leaving a phase (`release`) is the only place
+ * they are cleared.
+ *
+ * `restarts` counts restarts since the host was last stable. `ready` settles
+ * once per outage: it is created when the host goes down (or on the first
+ * `start()`), carried across every `starting`/`backoff` retry, resolved on
+ * `running` and rejected on `failed`/`stopped`.
+ *
+ * `rpcPort` is main's end of the RPC channel to `ptyHostMain.ts`. The phase
+ * keeps it referenced: port GC would close the channel.
+ */
+type PtyHostPhase =
+  | { kind: 'idle' }
+  | {
+    kind: 'starting';
+    proc: UtilityProcess;
+    rpcPort: MessagePortMain;
+    startupTimer: NodeJS.Timeout;
+    restarts: number;
+    ready: Deferred;
+  }
+  | {
+    kind: 'running';
+    proc: UtilityProcess;
+    rpcPort: MessagePortMain;
+    heartbeatTimer: NodeJS.Timeout;
+    pongTimer: NodeJS.Timeout | null;
+    stableTimer: NodeJS.Timeout | null;
+    restarts: number;
+  }
+  | { kind: 'backoff'; restartTimer: NodeJS.Timeout; restarts: number; ready: Deferred }
+  | { kind: 'failed'; error: Error }
+  | { kind: 'stopped' };
+
 export class PtyHostSupervisor extends EventEmitter {
-  private proc: UtilityProcess | null = null;
-  /** Main-side end of the RPC channel to `ptyHostMain.ts`. Field, not local. */
-  private rpcPort: MessagePortMain | null = null;
+  private phase: PtyHostPhase = { kind: 'idle' };
   /** Per-BrowserWindow data port pairs keyed by `webContents.id`. */
   private readonly windowPorts = new Map<number, WindowPortPair>();
   /** Live PTY shims keyed by host-allocated `ptyId`. */
   private readonly liveHandles = new Map<string, PtyHandle>();
   private readonly dispatcher = new RpcDispatcher();
-  private restartCount = 0;
-  private heartbeatTimer: NodeJS.Timeout | null = null;
-  private pongTimer: NodeJS.Timeout | null = null;
-  private stableTimer: NodeJS.Timeout | null = null;
-  /** Resolves on the first successful `start()`. Replaced on every restart. */
-  private readyResolved = false;
-  private readyPromise: Promise<void>;
-  private readyResolve: (() => void) | null = null;
-  private readyReject: ((err: Error) => void) | null = null;
-  private hostReadyResolve: (() => void) | null = null;
-  private hostReadyReject: ((err: Error) => void) | null = null;
 
-  constructor() {
-    super();
-    // Seed the first ready promise; `start()` replaces these on restart.
-    this.readyPromise = new Promise<void>((resolve, reject) => {
-      this.readyResolve = resolve;
-      this.readyReject = reject;
-    });
+  /**
+   * Bring the host up. Resolves once the host confirmed the RPC port, rejects
+   * when startup fails. Idempotent: a call while the host is starting or
+   * running joins it, and a call during backoff retries now instead of forking
+   * a second host. A failed supervisor can be started again; a stopped one
+   * cannot.
+   */
+  start(): Promise<void> {
+    const phase = this.phase;
+    switch (phase.kind) {
+      case 'running':
+        return Promise.resolve();
+      case 'starting':
+        return phase.ready.promise;
+      case 'backoff':
+        clearTimeout(phase.restartTimer);
+        this.fork(phase.restarts, phase.ready);
+        return phase.ready.promise;
+      case 'stopped':
+        return Promise.reject(stoppedError());
+      case 'idle':
+      case 'failed': {
+        const ready = createDeferred();
+        this.fork(0, ready);
+        return ready.promise;
+      }
+    }
   }
 
   /**
-   * Promise that resolves on the first successful `start()`. Managers await
-   * this before posting their first RPC so the port is guaranteed live.
+   * Shut the host down for good: kill the UtilityProcess, cancel every timer
+   * (a pending restart included) and reject everything waiting on the host.
+   * Idempotent. Called on app quit so nothing forks after it.
    */
-  ready(): Promise<void> {
-    return this.readyPromise;
+  stop(): void {
+    const phase = this.phase;
+    if (phase.kind === 'stopped') return;
+    this.phase = { kind: 'stopped' };
+    const error = stoppedError();
+    this.release(phase);
+    this.dispatcher.rejectAll(error);
+    this.liveHandles.clear();
+    if (phase.kind === 'starting' || phase.kind === 'backoff') {
+      phase.ready.reject(error);
+    }
   }
 
-  /**
-   * Fork the UtilityProcess and wire the RPC channel. On restart this is
-   * called again from `onProcExit`; we reset `proc`/`rpcPort` and rebuild.
-   */
-  async start(): Promise<void> {
+  /** Clear the timers and handles a phase owns. The caller sets the next phase. */
+  private release(phase: PtyHostPhase): void {
+    switch (phase.kind) {
+      case 'starting':
+        clearTimeout(phase.startupTimer);
+        break;
+      case 'running':
+        clearInterval(phase.heartbeatTimer);
+        if (phase.pongTimer) clearTimeout(phase.pongTimer);
+        if (phase.stableTimer) clearTimeout(phase.stableTimer);
+        break;
+      case 'backoff':
+        clearTimeout(phase.restartTimer);
+        return;
+      default:
+        return;
+    }
+    phase.rpcPort.close();
+    // No-op when the process already exited. Its `exit` event is ignored
+    // because the phase no longer holds this process.
+    phase.proc.kill();
+  }
+
+  /** Fork the UtilityProcess, wire the RPC channel and enter `starting`. */
+  private fork(restarts: number, ready: Deferred): void {
     // After TypeScript build, supervisor lives at
     //   main/dist/main/src/ptyHost/ptyHostSupervisor.js
     // (per `main/tsconfig.json` preserved-source layout + `main/package.json:5`).
     // `ptyHostMain.js` is its sibling. Do NOT hardcode `main/dist/ptyHost/...`.
     const entry = path.join(__dirname, 'ptyHostMain.js');
 
-    const { port1, port2 } = new MessageChannelMain();
-    this.rpcPort = port1;
+    // Creating the channel or forking can throw. Nothing holds a process yet,
+    // so only the port needs closing before the start counts as failed.
+    let channel: MessageChannelMain | undefined;
+    let proc: UtilityProcess;
+    try {
+      channel = new MessageChannelMain();
+      const execArgv = process.env.PANE_PTY_HOST_DEBUG ? ['--inspect-brk=9230'] : [];
+      proc = utilityProcess.fork(entry, [], {
+        serviceName: 'pane-pty-host',
+        stdio: 'pipe',
+        execArgv,
+      });
+    } catch (cause) {
+      channel?.port1.close();
+      this.onStartFailed(restarts, ready, toError(cause));
+      return;
+    }
+    const { port1: rpcPort, port2 } = channel;
 
-    const execArgv = process.env.PANE_PTY_HOST_DEBUG ? ['--inspect-brk=9230'] : [];
-    this.proc = utilityProcess.fork(entry, [], {
-      serviceName: 'pane-pty-host',
-      stdio: 'pipe',
-      execArgv,
-    });
-
-    const hostReadyPromise = new Promise<void>((resolve, reject) => {
-      this.hostReadyResolve = resolve;
-      this.hostReadyReject = reject;
-    });
-    const startupTimeout = setTimeout(() => {
+    const startupTimer = setTimeout(() => {
       console.error(`[ptyHost] host did not signal ready within ${STARTUP_READY_TIMEOUT_MS}ms; killing host`);
-      this.hostReadyReject?.(new Error('PTY_HOST_READY_TIMEOUT'));
-      this.proc?.kill();
+      this.onHostDown(proc, new Error('PTY_HOST_READY_TIMEOUT'));
     }, STARTUP_READY_TIMEOUT_MS);
 
+    this.phase = { kind: 'starting', proc, rpcPort, startupTimer, restarts, ready };
+
+    try {
+      this.wireHost(proc, rpcPort, port2);
+    } catch (cause) {
+      // The phase holds the process, so this kills it and releases the rest.
+      this.onHostDown(proc, toError(cause));
+    }
+  }
+
+  /** Send the host its RPC port and listen to both. */
+  private wireHost(proc: UtilityProcess, rpcPort: MessagePortMain, port2: MessagePortMain): void {
     // Pipe UtilityProcess stdout/stderr into main's console with a `[ptyHost]`
     // prefix so operators can correlate host logs with main (plan line 423).
-    this.proc.stdout?.on('data', (chunk: Buffer) => {
+    proc.stdout?.on('data', (chunk: Buffer) => {
       process.stdout.write(`[ptyHost] ${chunk.toString()}`);
     });
-    this.proc.stderr?.on('data', (chunk: Buffer) => {
+    proc.stderr?.on('data', (chunk: Buffer) => {
       process.stderr.write(`[ptyHost] ${chunk.toString()}`);
     });
 
     // Post the init frame with port2 in the transfer array. Shape is fixed by
     // `ptyHostMain.ts:67-69, 110-132`: `{ type: 'init' }` + `[port2]`.
-    this.proc.postMessage({ type: 'init' }, [port2]);
+    proc.postMessage({ type: 'init' }, [port2]);
 
     // `.start()` must be called before adding the listener, otherwise any
     // frame that arrives before start() is silently queued until start and
     // can interleave with the listener install (plan gotchas line 322, 738).
-    this.rpcPort.start();
-    this.rpcPort.on('message', (event: Electron.MessageEvent) => {
+    rpcPort.start();
+    rpcPort.on('message', (event: Electron.MessageEvent) => {
       try {
         this.onRpcMessage(decodeBoundary(event.data, boundary.json));
       } catch {
@@ -308,64 +432,143 @@ export class PtyHostSupervisor extends EventEmitter {
       }
     });
 
-    this.proc.on('message', (message) => {
+    proc.on('message', (message) => {
       try {
-        const ready = decodeFrame(decodeBoundary(message, boundary.json), hostReadySchema);
-        if (ready) {
-          this.hostReadyResolve?.();
-          this.hostReadyResolve = null;
-          this.hostReadyReject = null;
+        if (decodeFrame(decodeBoundary(message, boundary.json), hostReadySchema)) {
+          this.onHostReady(proc);
         }
       } catch { /* Ignore non-JSON utility-process control messages. */ }
     });
 
-    this.proc.on('exit', (code: number | null) => {
-      this.onProcExit(code);
+    proc.on('exit', (code: number | null) => {
+      console.warn(`[ptyHost] UtilityProcess exited (code=${code ?? 'null'})`);
+      this.onHostDown(proc, new Error('PTY_HOST_EXITED_BEFORE_READY'));
     });
+  }
 
-    try {
-      await hostReadyPromise;
-    } finally {
-      clearTimeout(startupTimeout);
-    }
+  /** The host attached the RPC port: `starting` becomes `running`. */
+  private onHostReady(proc: UtilityProcess): void {
+    const starting = this.phase;
+    if (starting.kind !== 'starting' || starting.proc !== proc) return;
+    clearTimeout(starting.startupTimer);
 
-    this.startHeartbeat();
+    const { rpcPort, restarts, ready } = starting;
+    const running: Extract<PtyHostPhase, { kind: 'running' }> = {
+      kind: 'running',
+      proc,
+      rpcPort,
+      // Every `HEARTBEAT_INTERVAL_MS` we post a ping and (if not already
+      // armed) set a pong timer. Any pong clears the pong timer; no pong
+      // within `HEARTBEAT_DEAD_MS` kills the host, whose exit restarts it.
+      heartbeatTimer: setInterval(() => {
+        rpcPort.postMessage({ type: 'heartbeat-ping' });
+        running.pongTimer ??= setTimeout(() => {
+          console.warn(`[ptyHost] no pong within ${HEARTBEAT_DEAD_MS}ms; killing host`);
+          running.pongTimer = null;
+          proc.kill();
+        }, HEARTBEAT_DEAD_MS);
+      }, HEARTBEAT_INTERVAL_MS),
+      pongTimer: null,
+      // Reset the restart counter only after the host stays healthy. Resetting
+      // immediately on fork lets a fast crash loop restart forever.
+      stableTimer: setTimeout(() => {
+        if (running.restarts > 0) {
+          console.log('[ptyHost] host stayed up; resetting restart counter');
+        }
+        running.restarts = 0;
+        running.stableTimer = null;
+      }, RESTART_STABLE_MS),
+      restarts,
+    };
+    this.phase = running;
 
     console.log(
-      `[ptyHost] started (flag=${process.env.PANE_USE_PTY_HOST ?? 'unset'}, pid=${this.proc.pid})`,
+      `[ptyHost] started (flag=${process.env.PANE_USE_PTY_HOST ?? 'unset'}, pid=${proc.pid})`,
     );
-
-    if (!this.readyResolved) {
-      this.readyResolved = true;
-      this.readyResolve?.();
-    }
-
-    // Capture whether this was a restart before arming the stability timer. The
-    // `ready-after-restart` event is the hook the index.ts listener uses to
-    // drive per-manager `respawnAll()` — firing it on the initial boot would
-    // re-enter empty maps and waste work.
-    const wasRestart = this.restartCount > 0;
-
-    // Reset the restart counter only after the host stays healthy. Resetting
-    // immediately on fork lets a fast crash loop restart forever.
-    if (this.stableTimer) {
-      clearTimeout(this.stableTimer);
-    }
-    this.stableTimer = setTimeout(() => {
-      if (this.restartCount > 0) {
-        console.log('[ptyHost] host stayed up; resetting restart counter');
-      }
-      this.restartCount = 0;
-      this.stableTimer = null;
-    }, RESTART_STABLE_MS);
+    ready.resolve();
 
     // `ready` fires on every successful start (initial + restart) for
     // diagnostic listeners. `ready-after-restart` fires only when we're
-    // recovering from a crash; that's what Task 6b's respawn wiring binds to.
+    // recovering from a crash: the index.ts listener drives per-manager
+    // `respawnAll()` from it, and firing it on the initial boot would re-enter
+    // empty maps and waste work.
     this.emit('ready');
-    if (wasRestart) {
+    if (restarts > 0) {
       this.emit('ready-after-restart');
     }
+  }
+
+  /**
+   * The one path for a host that is gone: it exited (crash, kill, graceful
+   * exit) or never signalled ready in time. Ignored unless `proc` is the
+   * process the current phase holds, so a late `exit` from a host we already
+   * replaced or stopped changes nothing.
+   *
+   * Order:
+   * 1. Release the phase's timers and handles.
+   * 2. Reject every pending RPC so `withLock` callers release.
+   * 3. Drop dead handles but do NOT emit synthetic exits. Manager maps must
+   *    remain intact so `ready-after-restart` can snapshot and respawn them.
+   * 4. A host that fails its first start is not retried: `failed`, and
+   *    `start()` rejects so index.ts falls back to legacy `pty.spawn`.
+   * 5. Over the cap: `failed`. Otherwise `backoff` with exponential delay.
+   * 6. Emit `'restart'` (log-only; no renderer banner per locked decision).
+   */
+  private onHostDown(proc: UtilityProcess, startupError: Error): void {
+    const phase = this.phase;
+    if ((phase.kind !== 'starting' && phase.kind !== 'running') || phase.proc !== proc) return;
+
+    this.release(phase);
+    this.dispatcher.rejectAll(new Error('PTY_HOST_RESTARTED'));
+    this.liveHandles.clear();
+
+    if (phase.kind === 'starting') {
+      this.onStartFailed(phase.restarts, phase.ready, startupError);
+    } else {
+      this.retryOrGiveUp(phase.restarts, createDeferred());
+    }
+  }
+
+  /**
+   * A start attempt failed: the host went down before it was ready, or
+   * forking it threw. The first start fails outright; a restart is retried.
+   */
+  private onStartFailed(restarts: number, ready: Deferred, error: Error): void {
+    if (restarts === 0) {
+      this.phase = { kind: 'failed', error };
+      ready.reject(error);
+      return;
+    }
+    console.error('[ptyHost] restart failed', error);
+    this.retryOrGiveUp(restarts, ready);
+  }
+
+  private retryOrGiveUp(restarts: number, ready: Deferred): void {
+    if (restarts >= MAX_RESTART_ATTEMPTS) {
+      console.error(
+        `[ptyHost] giving up after ${MAX_RESTART_ATTEMPTS} restart attempts; PTY operations will fail until app restart`,
+      );
+      const error = new PaneError(
+        'PTY_HOST_GAVE_UP',
+        `Pane's terminal host kept crashing and did not come back after ${MAX_RESTART_ATTEMPTS} restarts, so this terminal request was not sent.`,
+        'Restart Pane.',
+      );
+      this.phase = { kind: 'failed', error };
+      ready.reject(error);
+      this.emit('restart');
+      return;
+    }
+
+    const backoff = Math.min(2000, 200 * 2 ** restarts);
+    const attempt = restarts + 1;
+    console.log(`[ptyHost] scheduling restart #${attempt} in ${backoff}ms`);
+    this.phase = {
+      kind: 'backoff',
+      restartTimer: setTimeout(() => this.fork(attempt, ready), backoff),
+      restarts: attempt,
+      ready,
+    };
+    this.emit('restart');
   }
 
   /**
@@ -379,9 +582,9 @@ export class PtyHostSupervisor extends EventEmitter {
    */
   private onRpcMessage(data: JsonValue): void {
     if (decodeFrame(data, heartbeatPongSchema)) {
-      if (this.pongTimer) {
-        clearTimeout(this.pongTimer);
-        this.pongTimer = null;
+      if (this.phase.kind === 'running' && this.phase.pongTimer) {
+        clearTimeout(this.phase.pongTimer);
+        this.phase.pongTimer = null;
       }
       return;
     }
@@ -424,111 +627,37 @@ export class PtyHostSupervisor extends EventEmitter {
   }
 
   /**
-   * UtilityProcess exited (crash, kill, or graceful exit). Clean up every
-   * piece of state that referenced the dead process, then schedule a restart
-   * unless we've exceeded `MAX_RESTART_ATTEMPTS`.
-   *
-   * Order:
-   * 1. Reject every pending RPC so `withLock` callers release.
-   * 2. Drop dead handles but do NOT emit synthetic exits. Manager maps must
-   *    remain intact so `ready-after-restart` can snapshot and respawn them.
-   * 3. Tear down heartbeat timers.
-   * 4. Emit `'restart'` (log-only; no renderer banner per locked decision).
-   * 5. If over the cap, log and give up.
-   * 6. Otherwise schedule `start()` with exponential backoff.
+   * Send one RPC on the live port. While the host is starting or backing off
+   * the call waits for that outage to end, then re-reads the phase; the port
+   * is read and posted to in the same tick, so it is always the running
+   * host's port. Rejects when the host is not started, failed or stopped.
    */
-  private onProcExit(code: number | null): void {
-    console.warn(`[ptyHost] UtilityProcess exited (code=${code ?? 'null'})`);
-
-    this.dispatcher.rejectAll(new Error('PTY_HOST_RESTARTED'));
-
-    this.liveHandles.clear();
-
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-    if (this.pongTimer) {
-      clearTimeout(this.pongTimer);
-      this.pongTimer = null;
-    }
-    if (this.stableTimer) {
-      clearTimeout(this.stableTimer);
-      this.stableTimer = null;
-    }
-
-    this.proc = null;
-    this.rpcPort = null;
-    this.hostReadyReject?.(new Error('PTY_HOST_EXITED_BEFORE_READY'));
-    this.hostReadyResolve = null;
-    this.hostReadyReject = null;
-
-    if (!this.readyResolved && this.restartCount === 0) {
-      this.readyReject?.(new Error('PTY_HOST_EXITED_BEFORE_READY'));
-      return;
-    }
-
-    this.emit('restart');
-
-    if (this.restartCount >= MAX_RESTART_ATTEMPTS) {
-      console.error(
-        `[ptyHost] giving up after ${MAX_RESTART_ATTEMPTS} restart attempts; PTY operations will fail until app restart`,
-      );
-      if (!this.readyResolved) {
-        this.readyReject?.(new Error('PTY_HOST_GAVE_UP'));
+  private async callRpc(request: Omit<PtyHostRequest, 'id'>): Promise<PtyHostSuccessResult> {
+    for (;;) {
+      const phase = this.phase;
+      switch (phase.kind) {
+        case 'running':
+          return this.dispatcher.send(phase.rpcPort, request);
+        case 'starting':
+        case 'backoff':
+          await phase.ready.promise;
+          break;
+        case 'idle':
+          throw new Error('PTY_HOST_NOT_READY');
+        case 'failed':
+          throw phase.error;
+        case 'stopped':
+          throw stoppedError();
       }
-      return;
     }
-
-    const backoff = Math.min(2000, 200 * 2 ** this.restartCount);
-    this.restartCount += 1;
-    console.log(`[ptyHost] scheduling restart #${this.restartCount} in ${backoff}ms`);
-
-    // Reset the ready promise so awaiters block until the new start succeeds.
-    this.readyResolved = false;
-    this.readyPromise = new Promise<void>((resolve, reject) => {
-      this.readyResolve = resolve;
-      this.readyReject = reject;
-    });
-
-    setTimeout(() => {
-      this.start().catch((err) => {
-        console.error('[ptyHost] restart failed', err);
-      });
-    }, backoff);
   }
 
   /**
-   * Arm the heartbeat loop. Every `HEARTBEAT_INTERVAL_MS` we post a ping and
-   * (if not already armed) set a pong timer. Arrival of any pong clears the
-   * pong timer; failure to pong within `HEARTBEAT_DEAD_MS` kills the host,
-   * which triggers `onProcExit` and the restart path.
-   */
-  private startHeartbeat(): void {
-    this.heartbeatTimer = setInterval(() => {
-      this.rpcPort?.postMessage({ type: 'heartbeat-ping' });
-      if (!this.pongTimer) {
-        this.pongTimer = setTimeout(() => {
-          console.warn(`[ptyHost] no pong within ${HEARTBEAT_DEAD_MS}ms; killing host`);
-          this.pongTimer = null;
-          this.proc?.kill();
-        }, HEARTBEAT_DEAD_MS);
-      }
-    }, HEARTBEAT_INTERVAL_MS);
-  }
-
-  /**
-   * Spawn a PTY. Awaits `ready()` so callers don't have to worry about
-   * posting before the host is attached. Registers a `PtyHandle` on success
-   * so subsequent `data` / `exit` events can route by `ptyId`.
+   * Spawn a PTY. Registers a `PtyHandle` on success so subsequent `data` /
+   * `exit` events can route by `ptyId`.
    */
   async spawn(opts: PtyHostSpawnOpts): Promise<PtyHostSpawnResult> {
-    await this.readyPromise;
-    if (!this.rpcPort) {
-      throw new Error('PTY_HOST_NOT_READY');
-    }
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'spawn', args: opts };
-    const result = await this.dispatcher.send(this.rpcPort, req);
+    const result = await this.callRpc({ method: 'spawn', args: opts });
     const spawned = decodeBoundary(result, boundary.object({ ptyId: boundary.string, pid: boundary.number, bundledConpty: boundary.optional(boundary.boolean) }));
     const handle = new PtyHandle(spawned.ptyId, spawned.pid, this);
     this.liveHandles.set(spawned.ptyId, handle);
@@ -536,45 +665,27 @@ export class PtyHostSupervisor extends EventEmitter {
   }
 
   async write(ptyId: string, data: string): Promise<void> {
-    await this.readyPromise;
-    if (!this.rpcPort) throw new Error('PTY_HOST_NOT_READY');
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'write', args: { ptyId, data } };
-    await this.dispatcher.send(this.rpcPort, req);
+    await this.callRpc({ method: 'write', args: { ptyId, data } });
   }
 
   async resize(ptyId: string, cols: number, rows: number): Promise<void> {
-    await this.readyPromise;
-    if (!this.rpcPort) throw new Error('PTY_HOST_NOT_READY');
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'resize', args: { ptyId, cols, rows } };
-    await this.dispatcher.send(this.rpcPort, req);
+    await this.callRpc({ method: 'resize', args: { ptyId, cols, rows } });
   }
 
   async kill(ptyId: string, signal?: NodeJS.Signals): Promise<void> {
-    await this.readyPromise;
-    if (!this.rpcPort) throw new Error('PTY_HOST_NOT_READY');
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'kill', args: { ptyId, signal } };
-    await this.dispatcher.send(this.rpcPort, req);
+    await this.callRpc({ method: 'kill', args: { ptyId, signal } });
   }
 
   async pause(ptyId: string): Promise<void> {
-    await this.readyPromise;
-    if (!this.rpcPort) throw new Error('PTY_HOST_NOT_READY');
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'pause', args: { ptyId } };
-    await this.dispatcher.send(this.rpcPort, req);
+    await this.callRpc({ method: 'pause', args: { ptyId } });
   }
 
   async resume(ptyId: string): Promise<void> {
-    await this.readyPromise;
-    if (!this.rpcPort) throw new Error('PTY_HOST_NOT_READY');
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'resume', args: { ptyId } };
-    await this.dispatcher.send(this.rpcPort, req);
+    await this.callRpc({ method: 'resume', args: { ptyId } });
   }
 
   async ack(ptyId: string, bytes: number): Promise<void> {
-    await this.readyPromise;
-    if (!this.rpcPort) throw new Error('PTY_HOST_NOT_READY');
-    const req: Omit<PtyHostRequest, 'id'> = { method: 'ack', args: { ptyId, bytes } };
-    await this.dispatcher.send(this.rpcPort, req);
+    await this.callRpc({ method: 'ack', args: { ptyId, bytes } });
   }
 
   /**
