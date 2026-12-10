@@ -13,7 +13,7 @@ import { useCurrentMachine } from '@/features/home/useHomeData';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useTheme } from '@/theme';
-import { SkeletonSwap } from '@/ui';
+import { SkeletonSwap, useBleedSides } from '@/ui';
 
 import { useArchivedProjects } from './hooks';
 import { LoadingRows, Notice } from './PaneKit';
@@ -81,8 +81,10 @@ export function SidebarSectionScreen() {
   const [initialScroll] = useState(() => takeScroll(scrollKey));
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
+  // Its background runs to the screen's edges; the list stays clear of them.
+  const bleed = useBleedSides();
   return (
-    <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+    <View style={[styles.fill, { backgroundColor: theme.colors.background }, bleed]}>
       <Stack.Screen options={{ title: TITLES[section] }} />
       <ConnectionBar notice={notice} onRetry={retry} />
       <Dimmed dimmed={!live} style={styles.fill}>

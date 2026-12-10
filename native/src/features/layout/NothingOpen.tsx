@@ -2,13 +2,14 @@ import { StyleSheet, View } from 'react-native';
 
 import { PaneLogo } from '@/features/machines/PaneLogo';
 import { useTheme } from '@/theme';
-import { EmptyState } from '@/ui';
+import { EmptyState, useBleedSides } from '@/ui';
 
 /** The stack's root beside the docked Home, before anything is open. */
 export function NothingOpen() {
   const theme = useTheme();
+  const bleed = useBleedSides();
   return (
-    <View style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
+    <View style={[styles.fill, { backgroundColor: theme.colors.surface }, bleed]}>
       <EmptyState
         testID="nothing-open"
         icon={<View style={styles.logo}><PaneLogo size={36} /></View>}

@@ -16,7 +16,7 @@ import { MachineMark } from '@/features/machines/MachineMark';
 import { Notice } from '@/features/panes/PaneKit';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { scaleBox, useTheme } from '@/theme';
-import { GroupedRow, Icon, SkeletonSwap, Text } from '@/ui';
+import { GroupedRow, Icon, SkeletonSwap, Text, useBleedSides } from '@/ui';
 
 import { Card, CardSkeleton, EmptyCard, STALE_OPACITY } from './BoardRows';
 import { historyTabLabel } from './historyLabel';
@@ -59,9 +59,11 @@ export function HistoryScreen() {
     : staleQuestions.length > 0 ? [{ label: '', rows: staleQuestions }] : [];
   const [initialScroll] = useState(() => takeScroll(scrollKey(tab)));
   const machineOf = (key: string) => (all ? chipMachines.find(machine => machine.key === key) : undefined);
+  // Its background runs to the screen's edges; the list stays clear of them.
+  const bleed = useBleedSides();
 
   return (
-    <View style={styles.fill}>
+    <View style={[styles.fill, { backgroundColor: theme.colors.background }, bleed]}>
     <LegendList
       testID="history-list"
       // Back at its row when a fold's restart reopened this screen; the top otherwise.
