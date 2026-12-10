@@ -11,7 +11,7 @@
  *   `terminalPanelManager.ts:194-198` where `wsl.exe` ignores cwd and the `cd`
  *   is baked into the bash command.
  * - `exit` events MUST carry `exitCode: number | null` and `signal: number | null`
- *   verbatim; SIGSEGV/SIGABRT/SIGBUS detection at `AbstractCliManager.ts:781-795`
+ *   verbatim; SIGSEGV/SIGABRT/SIGBUS detection at `setupProcessHandlers` in `claudeCodeManager.ts`
  *   depends on the raw signal number surviving RPC serialization.
  */
 
@@ -62,7 +62,7 @@ export type PtyHostSuccessResult = PtyHostSpawnResult | void;
 /**
  * Classified spawn error.
  *
- * Main's Node-fallback loop at `AbstractCliManager.ts:604-717` branches on
+ * Main's Node-fallback loop at `spawnPtyProcess` in `claudeCodeManager.ts` branches on
  * `code` to decide whether to retry with the Node-executable path:
  * - `ENOENT`: binary not found on PATH.
  * - `E193`: Windows error 193; npm-bin-stub (non-PE-exec) case.
@@ -92,7 +92,7 @@ export type PtyHostResponse =
  *
  * `exit.signal` is intentionally typed as `number | null` rather than a
  * `NodeJS.Signals` name; preserving the raw numeric form is required for
- * SIGSEGV/SIGABRT/SIGBUS detection at `AbstractCliManager.ts:781-795`.
+ * SIGSEGV/SIGABRT/SIGBUS detection at `setupProcessHandlers` in `claudeCodeManager.ts`.
  */
 export type PtyHostEvent =
   | { type: 'data'; ptyId: string; data: string }

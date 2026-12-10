@@ -17,7 +17,7 @@ store — can no longer occur.
 globally installed `claude`:
 
 - npm/pnpm bin stubs are shell scripts on Windows, so `node-pty` cannot execute them
-  directly (error code 193). The proactive Node.js fallback in `AbstractCliManager.ts`
+  directly (error code 193). The proactive Node.js fallback in `claudeCodeManager.ts`
   handles this.
 - Those stubs resolve their target through `$basedir`-relative paths, which break when the
   process is spawned with a worktree as `cwd`. `findCliNodeScript()` in `nodeFinder.ts`
@@ -38,9 +38,9 @@ Claude Code was failing to spawn properly on Windows when Pane runs it in a work
 
 **Cause:** Error code 193 on Windows means "not a valid Win32 application". This occurs when trying to execute a shell script (like npm bin stubs) directly via `node-pty` instead of through a shell or Node.js.
 
-**Fix Applied:** The PTY host classifies the spawn failure as `E193` (`classifySpawnError()` in `main/src/ptyHost/ptyHostMain.ts`). `AbstractCliManager.ts` matches the error message (`error code: 193` or `not a valid Win32 application`) and retries with the Node.js fallback.
+**Fix Applied:** The PTY host classifies the spawn failure as `E193` (`classifySpawnError()` in `main/src/ptyHost/ptyHostMain.ts`). `claudeCodeManager.ts` matches the error message (`error code: 193` or `not a valid Win32 application`) and retries with the Node.js fallback.
 
-**Location:** `main/src/ptyHost/ptyHostMain.ts` and `main/src/services/panels/cli/AbstractCliManager.ts`
+**Location:** `main/src/ptyHost/ptyHostMain.ts` and `main/src/services/panels/claude/claudeCodeManager.ts`
 
 ### Issue 2: Module Not Found (Fixed)
 
@@ -63,10 +63,10 @@ When the `cwd` is set to the worktree directory, the relative path resolves inco
 On Windows, we now proactively use the Node.js fallback instead of waiting for failures:
 
 ```typescript
-// In spawnPtyProcess() at main/src/services/panels/cli/AbstractCliManager.ts
+// In spawnPtyProcess() at main/src/services/panels/claude/claudeCodeManager.ts
 if (os.platform() === 'win32') {
-  this.logger?.verbose(`[${this.getCliToolName()}] Windows detected, using Node.js fallback proactively`);
-  nodeFallbackTools.add(needsNodeFallbackKey);
+  this.logger?.verbose(`[Claude Code] Windows detected, using Node.js fallback proactively`);
+  claudeNeedsNodeFallback = true;
 }
 ```
 
@@ -105,7 +105,7 @@ By proactively using Node.js on Windows, we avoid the shell script entirely and 
 
 ## Files Modified
 
-1. `main/src/services/panels/cli/AbstractCliManager.ts` - Added:
+1. `main/src/services/panels/claude/claudeCodeManager.ts` - Added:
    - Proactive Windows Node.js fallback detection
    - Error code 193 message matching (reactive fallback)
 2. `main/src/ptyHost/ptyHostMain.ts` - `classifySpawnError()` reports error 193 as `E193`

@@ -314,7 +314,6 @@ function createServicesStub(overrides: Partial<AppServices> = {}): AppServices {
     gitDiffManager: {},
     analyticsManager: {},
     taskQueue: {},
-    cliManagerFactory: {},
     claudeCodeManager: {},
     worktreeNameGenerator: {},
     archiveProgressManager: {},

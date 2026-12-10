@@ -1034,6 +1034,7 @@ export function registerSessionHandlers(
           session.worktreePath,
           continuePrompt,
           conversationHistory,
+          undefined,
           model
         );
       }
