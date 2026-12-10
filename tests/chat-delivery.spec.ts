@@ -16,28 +16,30 @@ const warning = (page: Page) => page.getByText('Delivery is unconfirmed.');
 const bubbles = (page: Page, text: string) => page.getByRole('region', { name: 'Conversation messages' }).locator('.chat-user').filter({ hasText: text });
 const shoot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}-${test.info().project.name}.png` }); };
 
-interface SendProbe { keydown: number; bubble: number; cleared: number; tops: number[]; docks: number[] }
+interface SendProbe { keydown: number; frames: number; bubble: number; cleared: number; tops: number[]; docks: number[] }
 declare global { interface Window { qaProbe?: SendProbe } }
 
 /**
- * From the next Enter, each frame: when the bubble first shows and the box first reads empty, where
+ * From the next Enter, each painted frame (counted, so a slow machine's long frames still count as one): in
+ * which the bubble first shows and the box first reads empty, where
  * the bubble sits (it must never move), and the dock's height (it must never change).
  */
 async function watchSend(page: Page, text: string) {
   await page.evaluate(sent => {
-    const probe: SendProbe = { keydown: 0, bubble: 0, cleared: 0, tops: [], docks: [] };
+    const probe: SendProbe = { keydown: 0, frames: 0, bubble: 0, cleared: 0, tops: [], docks: [] };
     window.qaProbe = probe;
     window.addEventListener('keydown', event => { if (event.key === 'Enter') probe.keydown ||= event.timeStamp; }, { capture: true, once: true });
     const tick = () => {
       if (probe.keydown) {
-        const now = performance.now();
+        probe.frames += 1;
+        const frame = probe.frames;
         const bubble = [...document.querySelectorAll('.chat-viewport .chat-user')].find(element => element.textContent?.includes(sent));
         if (bubble) {
-          probe.bubble ||= now;
+          probe.bubble ||= frame;
           const top = Math.round(bubble.getBoundingClientRect().top);
           if (probe.tops.at(-1) !== top) probe.tops.push(top);
         }
-        if (!probe.cleared && document.querySelector<HTMLTextAreaElement>('textarea[data-chat-composer]')?.value === '') probe.cleared = now;
+        if (!probe.cleared && document.querySelector<HTMLTextAreaElement>('textarea[data-chat-composer]')?.value === '') probe.cleared = frame;
         const dock = document.querySelector<HTMLElement>('.chat-composer-footer')?.offsetHeight;
         if (dock !== undefined && probe.docks.at(-1) !== dock) probe.docks.push(dock);
       }
@@ -49,7 +51,7 @@ async function watchSend(page: Page, text: string) {
 const probe = (page: Page) => page.evaluate(() => {
   const seen = window.qaProbe;
   if (!seen) throw new Error('watchSend was not armed.');
-  return { tops: seen.tops, docks: seen.docks, bubbleFrames: Math.round((seen.bubble - seen.keydown) / 16.7), clearedWithBubble: seen.cleared <= seen.bubble };
+  return { tops: seen.tops, docks: seen.docks, bubbleFrames: seen.bubble, clearedWithBubble: seen.cleared <= seen.bubble };
 });
 
 test('a send shows at once, before the host answers, and the host copy takes its place', async ({ page }) => {
