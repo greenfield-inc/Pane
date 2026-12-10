@@ -330,6 +330,12 @@ describe('previewSetupImport', () => {
     ]);
   });
 
+  it('reads a file whose Pane Chat agent is one other than Claude, Codex or Cursor', () => {
+    const file = readSetupFile(JSON.stringify(setupFile({ agentPresets: { defaultOrchestratorAgent: 'opencode' } })), 'f.json');
+
+    expect(file.sections.agentPresets).toEqual({ defaultOrchestratorAgent: 'opencode' });
+  });
+
   it('replaces single values that differ and dims a section with no changes', async () => {
     const preview = await previewSetupImport(setupFile({
       agentPresets: { defaultOrchestratorAgent: 'codex', defaultModel: 'opus' },
