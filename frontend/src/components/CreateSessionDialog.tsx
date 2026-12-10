@@ -16,7 +16,6 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
 import { generatePaneName, sanitizePaneName } from '../../../shared/utils/paneName';
 
-// Interface for branch information
 interface BranchInfo {
   name: string;
   isCurrent: boolean;
@@ -138,11 +137,9 @@ export function CreatePaneForm({
   // With Profiles on (T-63), New Pane shows no hotkey hint, like Create New.
   const profiles = useConfigStore((state) => isProfilesEnabled(state.config));
 
-  // Load session creation preferences when dialog opens
   useEffect(() => {
     if (isOpen) {
       loadPreferences();
-      // Only clear session name if there's no initialSessionName
       if (!initialSessionName) {
         setSessionName('');
       } else {
@@ -154,7 +151,6 @@ export function CreatePaneForm({
     }
   }, [isOpen, loadPreferences, initialSessionName, initialBaseBranch]);
 
-  // Apply loaded preferences to state
   useEffect(() => {
     if (preferences) {
       setShowAdvanced(preferences.showAdvanced);
@@ -163,7 +159,6 @@ export function CreatePaneForm({
     }
   }, [preferences]);
 
-  // Save preferences when certain settings change
   const savePreferences = useCallback(async (updates: Partial<SessionCreationPreferences>) => {
     await updatePreferences(updates);
   }, [updatePreferences]);
@@ -220,7 +215,6 @@ export function CreatePaneForm({
     setFormData((current) => ({ ...current, baseBranch: defaultBranch.name }));
   }, [branches, branchesProjectId, formData.baseBranch, isOpen, projectId]);
 
-  // Filtered branches based on search term
   const filteredBranches = useMemo(() => {
     if (!branchSearch.trim()) return branches;
     const search = branchSearch.toLowerCase();
@@ -234,7 +228,6 @@ export function CreatePaneForm({
     return [...remote, ...local];
   }, [filteredBranches]);
 
-  // Click outside handler for branch dropdown
   useEffect(() => {
     if (!isBranchDropdownOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
@@ -248,7 +241,6 @@ export function CreatePaneForm({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isBranchDropdownOpen, setBranchDropdownOpen]);
 
-  // Reset branch search state when dialog closes
   useEffect(() => {
     if (!isOpen) {
       setBranchDropdownOpen(false);
@@ -257,7 +249,6 @@ export function CreatePaneForm({
     }
   }, [isOpen, setBranchDropdownOpen]);
 
-  // Scroll highlighted item into view
   useEffect(() => {
     if (!isBranchDropdownOpen || !branchListRef.current) return;
     const items = branchListRef.current.querySelectorAll('[data-branch-item]');
@@ -320,7 +311,6 @@ export function CreatePaneForm({
     }
   }, [isBranchDropdownOpen, flatFilteredBranches, highlightedBranchIndex, selectBranch, setBranchDropdownOpen]);
 
-  // Add keyboard shortcut handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isOpen) return;
@@ -369,7 +359,6 @@ export function CreatePaneForm({
       return;
     }
 
-    // Sanitize the session name before submission
     const cleanedName = sanitizePaneName(nameToSubmit);
     if (!cleanedName.trim()) {
       showError({
@@ -551,7 +540,6 @@ export function CreatePaneForm({
                           </div>
                         ) : (
                           <>
-                            {/* Remote branches group */}
                             {filteredBranches.some(b => b.isRemote) && (
                               <>
                                 <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
@@ -588,7 +576,6 @@ export function CreatePaneForm({
                               </>
                             )}
 
-                            {/* Local branches group */}
                             {filteredBranches.some(b => !b.isRemote) && (
                               <>
                                 <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
@@ -707,7 +694,6 @@ export function CreatePaneForm({
             {(split ? optionsScreen : showAdvanced) && (
               <div id={advancedOptionsId} className={split ? 'px-6 py-5' : 'px-6 pb-6 border-t border-border-primary pt-5'}>
                 <div className="rounded-lg border border-border-primary overflow-hidden divide-y divide-border-primary">
-                  {/* Start Pinned Toggle */}
                   <div className="flex items-center gap-4 px-5 py-4">
                     <Pin className="w-4 h-4 text-text-tertiary shrink-0" />
                     <div className="flex-1 min-w-0">
@@ -728,7 +714,6 @@ export function CreatePaneForm({
                     />
                   </div>
 
-                  {/* Worktree Toggle */}
                   <div className="flex items-center gap-4 px-5 py-4">
                     <GitFork className="w-4 h-4 text-text-tertiary shrink-0" />
                     <div className="flex-1 min-w-0">
@@ -750,7 +735,6 @@ export function CreatePaneForm({
                     />
                   </div>
 
-                  {/* Number of Panes */}
                   {useWorktree && (
                     <div className="flex items-center gap-4 px-5 py-4">
                       <div className="flex-1 min-w-0">
