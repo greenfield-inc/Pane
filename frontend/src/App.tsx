@@ -51,6 +51,7 @@ import { openLink } from './utils/openLink';
 import { LinkPopoverHost } from './components/links/LinkPopover';
 import { subscribePanelStatus } from './services/panelStatusSync';
 import { subscribeSessionActivity } from './services/sessionActivitySync';
+import { subscribeTabMoves } from './services/tabMoveSync';
 import { subscribeAttentionInbox, useAttentionInboxStore } from './stores/attentionInboxStore';
 import { subscribeNotify, useNotifyStore } from './stores/notifyStore';
 import { subscribeAutopilot } from './stores/autopilotStore';
@@ -226,6 +227,7 @@ function App() {
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
   useEffect(() => subscribePanelStatus(), []);
   useEffect(() => subscribeSessionActivity(), []);
+  useEffect(() => subscribeTabMoves(), []);
   useEffect(() => {
     void useAttentionInboxStore.getState().loadEnabled();
     return subscribeAttentionInbox();

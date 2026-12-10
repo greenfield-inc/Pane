@@ -47,6 +47,7 @@ import type { VoiceKeyCheck } from '../../shared/voice/voiceKeys';
 import type { HostNavigationMemory } from '../../shared/types/hostNavigation';
 import type { SessionWorkspaceLayout } from '../../shared/types/sessionWorkspaceLayout';
 import type { PanelActivationRequest, SessionPanelLayout, ToolPanel } from '../../shared/types/panels';
+import type { TabMoved } from '../../shared/panelOrder';
 import type { PaneChatAgent } from '../../shared/types/paneChat';
 import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
@@ -1011,6 +1012,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPanelCreated: on<[panel: ToolPanel]>('panel:created'),
     onPanelUpdated: on<[panel: ToolPanel]>('panel:updated'),
     onPanelDeleted: on<[data: { panelId: string; sessionId: string }]>('panel:deleted'),
+    // A phone or the web app moved a tab beside another (`panels:move`); desktops move it in their own layouts.
+    onPanelMoved: on<[moved: TabMoved]>('panel:moved'),
     onPanelActivityStatus: on<[data: { panelId: string; sessionId: string; status: 'active' | 'idle'; lastActivityAt?: string }]>('panel:activityStatus'),
     onPanelAgentStatus: on<[data: PanelAgentStatusEvent]>('panel:agentStatus'),
     

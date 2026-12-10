@@ -147,6 +147,7 @@ const PANEL_CHANNELS = [
   'panels:create',
   'panels:delete',
   'panels:update',
+  'panels:move',
   'panels:list',
   'panels:set-active',
   'panels:getActive',
@@ -404,6 +405,7 @@ describe('daemon registry IPC bindings', () => {
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
+      moveTabs: true,
     });
   });
 
