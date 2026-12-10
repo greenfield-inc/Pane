@@ -31,7 +31,7 @@ describe("an approval's Explainer page", () => {
     expect(text).toContain('Q-80: Sign in to gcloud so staging can continue');
     expect(text.indexOf('gcloud’s sign-in expired')).toBeLessThan(text.indexOf('Done, signed in'));
     expect(text).toContain('Applies the staging schema, then QA on staging.');
-    expect(text).toContain('Skip staging for now No consequence was sent.');
+    expect(text).toContain('Skip staging for now : No consequence was sent.');
     expect(text).toContain('Where it stands. P-16 built, make verify re-running. Checks: 2 passed, 1 undetermined.');
     expect(text).toContain('wire-contract.md : /work/p16/wire-contract.md');
     expect(text).toContain('worker’s status file');
@@ -51,7 +51,7 @@ describe("an approval's Explainer page", () => {
     ] });
     const boxes = (page.kind === 'template' ? page.html : '').split('<section class="d">').slice(1, 3).map(box => box.replace(/<[^>]+>/gu, ' ').replace(/\s+/gu, ' '));
     expect(boxes[0]).toContain('1 Keep the old receipt link? Old emails use it. Pick: Keep it Nothing changes. Remove it : Breaks old emails.');
-    expect(boxes[1]).toContain('2 Who gets it first? No recommendation was sent. Everyone No consequence was sent. One in ten No consequence was sent.');
+    expect(boxes[1]).toContain('2 Who gets it first? No recommendation was sent. Everyone : No consequence was sent. One in ten : No consequence was sent.');
     expect(boxes[1]).not.toContain('Pick:');
   });
 

@@ -91,7 +91,7 @@ function questionBox(question: NotifySubQuestion, heading: string): string {
   const others = question.choices.filter(choice => choice !== pick);
   return `<section class="d">${heading}${question.why ? `<p class="why">${escape(question.why)}</p>` : ''}${
     pick ? `<div class="pick"><b>Pick: ${escape(pick.label)}</b><div class="why">${pick.detail ? escape(pick.detail) : NO_CONSEQUENCE}</div></div>` : '<p class="noshot">No recommendation was sent.</p>'
-  }${others.length ? `<ul class="alt">${others.map(choice => `<li><b>${escape(choice.label)}</b>${choice.detail ? `: ${escape(choice.detail)}` : ` <span>${NO_CONSEQUENCE}</span>`}</li>`).join('')}</ul>` : ''}</section>`;
+  }${others.length ? `<ul class="alt">${others.map(choice => `<li><b>${escape(choice.label)}</b>: ${choice.detail ? escape(choice.detail) : NO_CONSEQUENCE}</li>`).join('')}</ul>` : ''}</section>`;
 }
 
 /** The page Pane writes when the asker sent none: the card, each option and its consequence, where it stands, references. */
