@@ -48,12 +48,12 @@ describe('tabCommand', () => {
 
 describe('tabPane and the label', () => {
   it('is the Pane you came from, a main-repo Pane included, but never an archived or unknown one', () => {
-    const sessions = [pane('a'), pane('b', { archived: true })];
-    expect(tabPane('a', sessions, null)?.name).toBe('Pane a');
-    expect(tabPane('m', sessions, pane('m'))?.name).toBe('Pane m');
-    expect(tabPane('b', sessions, null)).toBeUndefined();
-    expect(tabPane('z', sessions, null)).toBeUndefined();
-    expect(tabPane(null, sessions, null)).toBeUndefined();
+    const sessions = [pane('a'), pane('b', { archived: true }), pane('m', { isMainRepo: true })];
+    expect(tabPane('a', sessions)?.name).toBe('Pane a');
+    expect(tabPane('m', sessions)?.name).toBe('Pane m');
+    expect(tabPane('b', sessions)).toBeUndefined();
+    expect(tabPane('z', sessions)).toBeUndefined();
+    expect(tabPane(null, sessions)).toBeUndefined();
   });
 
   it('names the Pane when there is one', () => {

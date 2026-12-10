@@ -13,12 +13,12 @@ export interface SessionBase {
   name: string;
   worktreePath: string;
   prompt: string;
+  /** Whether the Pane is running is read from here alone. An archived Pane is never starting or running. */
   status: SessionStatus;
   statusMessage?: string;
   pid?: number;
   output: string[];
   error?: string;
-  isRunning?: boolean;
   lastViewedAt?: string;
   projectId?: number;
   folderId?: string;

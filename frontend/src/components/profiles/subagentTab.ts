@@ -28,9 +28,9 @@ export function tabCommand(node: ProfileSubagentNode): string | undefined {
 }
 
 /** The Pane a tab opens in: the one you came to Profiles from, which Esc returns to. */
-export function tabPane(paneId: string | null | undefined, sessions: readonly Session[], mainRepo: Session | null): Session | undefined {
+export function tabPane(paneId: string | null | undefined, sessions: readonly Session[]): Session | undefined {
   if (!paneId) return undefined;
-  const pane = mainRepo?.id === paneId ? mainRepo : sessions.find(session => session.id === paneId);
+  const pane = sessions.find(session => session.id === paneId);
   return pane && !pane.archived ? pane : undefined;
 }
 
@@ -38,8 +38,7 @@ export function tabPane(paneId: string | null | undefined, sessions: readonly Se
 export function useTabPane(): Session | undefined {
   const paneId = useNavigationStore(state => state.profilesReturn?.paneId);
   const sessions = useSessionStore(state => state.sessions);
-  const mainRepo = useSessionStore(state => state.activeMainRepoSession);
-  return tabPane(paneId, sessions, mainRepo);
+  return tabPane(paneId, sessions);
 }
 
 /** The action's tooltip and accessible name. */
@@ -71,8 +70,7 @@ export async function openSubagentTab(node: ProfileSubagentNode, effects: Subage
   const command = tabCommand(node);
   if (!command) return `${label} runs inside its parent, so it has no tab of its own.`;
   if (!isProfilesEnabled(useConfigStore.getState().config)) return 'Turn on Profiles in Settings › Advanced › Experimental to open agents in tabs.';
-  const sessions = useSessionStore.getState();
-  const pane = tabPane(useNavigationStore.getState().profilesReturn?.paneId, sessions.sessions, sessions.activeMainRepoSession);
+  const pane = tabPane(useNavigationStore.getState().profilesReturn?.paneId, useSessionStore.getState().sessions);
   if (!pane) return `Pane didn’t open ${label}: no Pane is open to put its tab in. Open a Pane, then come back to Profiles and try again.`;
   // A late reply must not undo navigation made while it was pending (F-3): the visit and host it was asked from.
   const visit = useNavigationStore.getState().profilesReturn;
