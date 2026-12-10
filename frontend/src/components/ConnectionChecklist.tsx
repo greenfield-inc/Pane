@@ -9,6 +9,7 @@ import type {
   RemoteConnectionCheckRowStatus,
 } from '../../../shared/types/remoteDaemon';
 import type { SettingsTarget } from '../types/settings';
+import { reportActionFailure } from '../stores/errorStore';
 
 const COPIED_MS = 1500;
 
@@ -94,7 +95,7 @@ export function ConnectionChecklist({ check, onOpenSettings }: ConnectionCheckli
         });
         return;
       case 'download-tailscale':
-        void window.electronAPI.openExternal('https://tailscale.com/download');
+        void reportActionFailure('Could not open the link', window.electronAPI.openExternal('https://tailscale.com/download'));
         return;
       case 'open-tailscale':
       case 'enter-password':
