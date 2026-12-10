@@ -9,6 +9,7 @@ import type { BrowserPanelState } from '../../../../shared/types/panels';
 import { getPaneWebviewContextMap } from '../../core/runtime';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { BrowserHost } from '../../ipc/browser';
+import { registerPage } from './browserPanelHost';
 import os from 'os';
 import { mkdtemp, rm } from 'fs/promises';
 import { paneScratchDirectory } from '../paneScratch';
@@ -334,7 +335,7 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
     }
     popupPages.set(panel.id, window);
     popupOpeners.set(panel.id, opener.panelId);
-    getPaneWebviewContextMap().set(page.id, { panelId: panel.id, sessionId: opener.sessionId });
+    registerPage(page, { panelId: panel.id, sessionId: opener.sessionId });
     rememberUrl(page, panel.id);
   }).catch(error => {
     console.warn('[browser] A sign-in popup could not open as a tab:', error);
@@ -425,10 +426,8 @@ function hostPage(panelId: string): WebContents | undefined {
   const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: true, webPreferences });
   guardHeadlessPage(window.webContents);
   hostedPages.set(panelId, window);
-  const pageId = window.webContents.id;
-  getPaneWebviewContextMap().set(pageId, { panelId, sessionId: panel.sessionId });
+  registerPage(window.webContents, { panelId, sessionId: panel.sessionId });
   window.webContents.once('destroyed', () => {
-    getPaneWebviewContextMap().delete(pageId);
     if (hostedPages.get(panelId) !== window) return;
     hostedPages.delete(panelId);
     // The window may mount the tab's own view again.

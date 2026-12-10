@@ -27,18 +27,37 @@ export function navigateRequestAction(
   return tab.shownUrl !== undefined && normalizeUrl(request.url) === tab.shownUrl ? 'reload' : 'navigate';
 }
 
+/** This tab's saves of its page that main has not answered yet, by the order they were sent. */
+export type PendingSaves = Map<number, string>;
+
 /**
  * Whether a changed saved URL is a new request for this tab. The tab saves the
  * pages it reaches; those saves come back as panel updates and must not send the
- * person back to a page they have since left. Consumes the echo it matches.
+ * person back to a page they have since left. Consumes the save it matches and
+ * every earlier one: main applies saves in order, so their updates are not coming.
  */
 export function isSavedUrlRequest(
   savedUrl: string | undefined,
-  tab: { shownUrl: string | undefined; pendingEchoes: Set<string> },
+  tab: { shownUrl: string | undefined; pendingSaves: PendingSaves },
 ): savedUrl is string {
   if (!savedUrl) return false;
-  if (tab.pendingEchoes.delete(savedUrl)) return false;
+  for (const [sent, url] of tab.pendingSaves) {
+    if (url !== savedUrl) continue;
+    forgetAnsweredSaves(tab.pendingSaves, sent);
+    return false;
+  }
   return savedUrl !== tab.shownUrl;
+}
+
+/**
+ * Forgets every save up to the last one main answered. Main sends a save's panel update
+ * before its answer, so a save whose update has not shown by then (refused, failed, or
+ * replaced by a later one) is never coming back, and a later request for that page is real.
+ */
+export function forgetAnsweredSaves(pendingSaves: PendingSaves, answered: number): void {
+  for (const sent of pendingSaves.keys()) {
+    if (sent <= answered) pendingSaves.delete(sent);
+  }
 }
 
 /**
@@ -48,6 +67,42 @@ export function isSavedUrlRequest(
 export function webviewSrcFor(url: string, target: LocalTarget, previous: { url: string; src: string } | null): { url: string; src: string } | null {
   if (target.kind !== 'load') return null;
   return previous?.url === url ? previous : { url, src: target.url };
+}
+
+/** The page a tab is asked to show, in the host's form, and the src its webview loads it from. */
+export interface BrowserPage {
+  url: string;
+  webviewSrc: { url: string; src: string } | null;
+}
+
+/** The tab is asked for a page, or where this computer reaches the tab's page changed. */
+export type BrowserPageAction =
+  | { type: 'navigate'; url: string; target: LocalTarget }
+  | { type: 'target'; target: LocalTarget };
+
+export function browserPageFor(url: string, target: LocalTarget): BrowserPage {
+  return { url, webviewSrc: webviewSrcFor(url, target, null) };
+}
+
+export function browserPageReducer(page: BrowserPage, action: BrowserPageAction): BrowserPage {
+  const url = action.type === 'navigate' ? action.url : page.url;
+  const webviewSrc = webviewSrcFor(url, action.target, page.webviewSrc);
+  return url === page.url && webviewSrc === page.webviewSrc ? page : { url, webviewSrc };
+}
+
+/** What a tab's page area shows. */
+export type BrowserPagePhase = 'empty' | 'waiting_for_tunnel' | 'unreachable' | 'preparing_file' | 'ready';
+
+/**
+ * `file.needed` is a file page, whose webview waits until main says which store it loads in
+ * (`file.prepared`): a remote host's files must never load from this computer.
+ */
+export function browserPagePhase(page: BrowserPage, target: LocalTarget, file: { needed: boolean; prepared: boolean }): BrowserPagePhase {
+  if (!page.url) return 'empty';
+  if (target.kind === 'unreachable') return 'unreachable';
+  // The src follows a target that became loadable one render later.
+  if (target.kind === 'waiting' || !page.webviewSrc) return 'waiting_for_tunnel';
+  return file.needed && !file.prepared ? 'preparing_file' : 'ready';
 }
 
 /**

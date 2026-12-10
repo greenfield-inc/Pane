@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSavedUrlRequest, navigateRequestAction, webviewSrcFor, worktreeFileOf } from './browserNavigation';
+import { browserPageFor, browserPagePhase, browserPageReducer, forgetAnsweredSaves, isSavedUrlRequest, navigateRequestAction, webviewSrcFor, worktreeFileOf, type PendingSaves } from './browserNavigation';
 
 describe('navigateRequestAction', () => {
   const tab = { panelId: 'tab-2', sessionId: 'session', shownUrl: 'http://localhost:5173/about' };
@@ -20,18 +20,43 @@ describe('navigateRequestAction', () => {
 
 describe('isSavedUrlRequest', () => {
   it('treats a saved page the tab is showing as no request', () => {
-    expect(isSavedUrlRequest('file:///site/about.html', { shownUrl: 'file:///site/about.html', pendingEchoes: new Set() })).toBe(false);
+    expect(isSavedUrlRequest('file:///site/about.html', { shownUrl: 'file:///site/about.html', pendingSaves: new Map() })).toBe(false);
   });
 
   it('ignores the late echo of an earlier save after the person followed another link', () => {
-    const pendingEchoes = new Set(['file:///site/about.html']);
-    const tab = { shownUrl: 'file:///site/contact.html', pendingEchoes };
+    const pendingSaves: PendingSaves = new Map([[1, 'file:///site/about.html']]);
+    const tab = { shownUrl: 'file:///site/contact.html', pendingSaves };
     expect(isSavedUrlRequest('file:///site/about.html', tab)).toBe(false);
-    expect(pendingEchoes.size).toBe(0);
+    expect(pendingSaves.size).toBe(0);
   });
 
   it('navigates for a saved URL someone else set', () => {
-    expect(isSavedUrlRequest('http://localhost:3000/', { shownUrl: 'file:///site/about.html', pendingEchoes: new Set() })).toBe(true);
+    expect(isSavedUrlRequest('http://localhost:3000/', { shownUrl: 'file:///site/about.html', pendingSaves: new Map() })).toBe(true);
+  });
+});
+
+describe('a save whose panel update never comes back', () => {
+  const about = 'http://localhost:5173/about';
+  const docs = 'http://localhost:5173/docs';
+
+  it('does not hide a later request for the same page once main has answered it (a failed or refused save)', () => {
+    const pendingSaves: PendingSaves = new Map([[1, about]]);
+    forgetAnsweredSaves(pendingSaves, 1);
+    // The person is on another page when an agent opens the first one again.
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves })).toBe(true);
+  });
+
+  it('does not hide a later request when a newer save replaced its update', () => {
+    const pendingSaves: PendingSaves = new Map([[1, about], [2, docs]]);
+    // Only the second save's update reaches the tab.
+    expect(isSavedUrlRequest(docs, { shownUrl: docs, pendingSaves })).toBe(false);
+    expect(isSavedUrlRequest(about, { shownUrl: docs, pendingSaves })).toBe(true);
+  });
+
+  it('still expects the update of a save main has not answered', () => {
+    const pendingSaves: PendingSaves = new Map([[1, about], [2, docs]]);
+    forgetAnsweredSaves(pendingSaves, 1);
+    expect(isSavedUrlRequest(docs, { shownUrl: about, pendingSaves })).toBe(false);
   });
 });
 
@@ -50,6 +75,52 @@ describe('webviewSrcFor', () => {
 
   it('has no src while the address is unreachable', () => {
     expect(webviewSrcFor('http://localhost:5173/', { kind: 'waiting' }, null)).toBeNull();
+  });
+});
+
+describe('what a tab\'s page area shows', () => {
+  const app = 'http://localhost:5173/';
+  const noFile = { needed: false, prepared: false };
+
+  it('is empty until the tab is asked for a page', () => {
+    expect(browserPagePhase(browserPageFor('', { kind: 'load', url: '' }), { kind: 'load', url: '' }, noFile)).toBe('empty');
+  });
+
+  it('waits for the host\'s ports, then loads the page where this computer reaches it', () => {
+    const waiting = browserPageFor(app, { kind: 'waiting' });
+    expect(browserPagePhase(waiting, { kind: 'waiting' }, noFile)).toBe('waiting_for_tunnel');
+
+    const tunnel = { kind: 'load', url: 'http://localhost:61000/' } as const;
+    // The ports arrive: the page keeps waiting for the render that gives it a src.
+    expect(browserPagePhase(waiting, tunnel, noFile)).toBe('waiting_for_tunnel');
+    const loaded = browserPageReducer(waiting, { type: 'target', target: tunnel });
+    expect(browserPagePhase(loaded, tunnel, noFile)).toBe('ready');
+    expect(loaded.webviewSrc?.src).toBe('http://localhost:61000/');
+  });
+
+  it('says a host port with no tunnel is unreachable, and loads it again when the tunnel is back', () => {
+    const loaded = browserPageFor(app, { kind: 'load', url: 'http://localhost:61000/' });
+    const gone = { kind: 'unreachable', port: 5173, listed: false } as const;
+    expect(browserPagePhase(loaded, gone, noFile)).toBe('unreachable');
+    const dropped = browserPageReducer(loaded, { type: 'target', target: gone });
+    expect(dropped.webviewSrc).toBeNull();
+    const back = browserPageReducer(dropped, { type: 'target', target: { kind: 'load', url: 'http://localhost:62000/' } });
+    expect(back.webviewSrc?.src).toBe('http://localhost:62000/');
+  });
+
+  it('holds a file page back until main has prepared where it loads', () => {
+    const file = 'file:///repo/site/index.html';
+    const target = { kind: 'load', url: file } as const;
+    const page = browserPageFor(file, target);
+    expect(browserPagePhase(page, target, { needed: true, prepared: false })).toBe('preparing_file');
+    expect(browserPagePhase(page, target, { needed: true, prepared: true })).toBe('ready');
+  });
+
+  it('gives a new page its src in the same step, and keeps the state when nothing changed', () => {
+    const page = browserPageFor(app, { kind: 'load', url: app });
+    const docs = browserPageReducer(page, { type: 'navigate', url: `${app}docs`, target: { kind: 'load', url: `${app}docs` } });
+    expect(docs).toEqual({ url: `${app}docs`, webviewSrc: { url: `${app}docs`, src: `${app}docs` } });
+    expect(browserPageReducer(page, { type: 'target', target: { kind: 'load', url: 'http://localhost:61000/' } })).toBe(page);
   });
 });
 

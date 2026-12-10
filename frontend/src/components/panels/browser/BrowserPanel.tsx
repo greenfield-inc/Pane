@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
 import { ArrowLeft, ArrowRight, RotateCw, Loader2, ChevronDown, Copy, Check, FileCode, ExternalLink, Radio } from 'lucide-react';
 import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
 import { cn } from '../../../utils/cn';
@@ -6,7 +6,7 @@ import { panelApi } from '../../../services/panelApi';
 import { usePanelStore } from '../../../stores/panelStore';
 import { useResizable } from '../../../hooks/useResizable';
 import { normalizeUrl, WEBVIEW_ALLOW_POPUPS, webviewPartition } from './browserUrl';
-import { BROWSER_NAVIGATE_EVENT, isSavedUrlRequest, navigateRequestAction, webviewSrcFor, worktreeFileOf, type BrowserNavigateRequest } from './browserNavigation';
+import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageReducer, forgetAnsweredSaves, isSavedUrlRequest, navigateRequestAction, worktreeFileOf, type BrowserNavigateRequest, type PendingSaves } from './browserNavigation';
 import { useSessionStore } from '../../../stores/sessionStore';
 import { openFileInEditor } from '../../../services/openFileInEditor';
 import { hasFileProtocol, localTargetOf, loopbackPortOf, remapLoopbackPort, type LocalTarget } from '../../../../../shared/utils/browserUrl';
@@ -30,6 +30,18 @@ import { useGuestEscape } from '../../expand/guestEscape';
 import { browserExpandId } from '../../../stores/expandedTabStore';
 
 const COPIED_FEEDBACK_MS = 1500;
+
+/** Where main draws the DevTools view: the placeholder's box in device pixels. */
+function devToolsBounds(placeholder: HTMLElement) {
+  const rect = placeholder.getBoundingClientRect();
+  const scaleFactor = window.devicePixelRatio || 1;
+  return {
+    x: Math.round(rect.x * scaleFactor),
+    y: Math.round(rect.y * scaleFactor),
+    width: Math.round(rect.width * scaleFactor),
+    height: Math.round(rect.height * scaleFactor),
+  };
+}
 /** The most notices a tab shows at once; older ones drop off. */
 const MAX_NOTICES = 3;
 
@@ -41,9 +53,9 @@ interface BrowserPanelProps {
 }
 
 const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive }) => {
-  const initRef = useRef(false);
-  const [url, setUrl] = useState('');
-  const [inputUrl, setInputUrl] = useState('');
+  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+  const currentUrlFromPanelState = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl;
+  const [inputUrl, setInputUrl] = useState(currentUrlFromPanelState ?? '');
   const [isLoading, setIsLoading] = useState(false);
   // A host's file page is copied over the relay first, so a click can take seconds; further clicks wait for it.
   const [openingExternally, setOpeningExternally] = useState(false);
@@ -93,17 +105,19 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     toHostUrlRef.current = toHostUrl;
     targetOfRef.current = targetOf;
   }, [toHostUrl, targetOf]);
+  // The tab starts on its saved page.
+  const [page, dispatchPage] = useReducer(browserPageReducer, undefined, () => browserPageFor(currentUrlFromPanelState ?? '', targetOf(currentUrlFromPanelState ?? '')));
+  const url = page.url;
   const target = targetOf(url);
-  const [webviewSrc, setWebviewSrc] = useState<{ url: string; src: string } | null>(null);
-  const nextWebviewSrc = webviewSrcFor(url, target, webviewSrc);
-  if (nextWebviewSrc !== webviewSrc) setWebviewSrc(nextWebviewSrc);
+  useEffect(() => {
+    dispatchPage({ type: 'target', target: targetOf(url) });
+  }, [url, targetOf]);
   const tunnelHost = isRemoteMode && target.kind === 'load' && loopbackPortOf(url) !== null && !ports?.unsupportedHost
     ? ports?.host
     : undefined;
   const isFileUrl = hasFileProtocol(url);
-  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
-  const currentUrlFromPanelState = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl;
   const isHostFileUrl = hasFileProtocol(currentUrlFromPanelState);
+  const phase = browserPagePhase(page, target, { needed: isFileUrl || isHostFileUrl, prepared: fileSession?.panelId === panel.id });
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const reopenedAt = (panel.state.customState as BrowserPanelState | undefined)?.reopenedAt;
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
@@ -171,11 +185,15 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     ?? (state.activeMainRepoSession?.id === panel.sessionId ? state.activeMainRepoSession : undefined)
   )?.worktreePath);
   const sourceFile = worktreeFileOf(shownUrl, worktreePath);
-  const sourceUrlRef = useRef('');
+  const sourceUrlRef = useRef(currentUrlFromPanelState ?? '');
   // A URL this tab asked the guest to load whose navigation hasn't landed yet.
   const pendingLoadRef = useRef<string | null>(null);
   // Pages this tab saved whose panel update hasn't come back yet.
-  const pendingEchoesRef = useRef(new Set<string>());
+  const pendingSavesRef = useRef<PendingSaves>(new Map());
+  const savesSentRef = useRef(0);
+  // The last save main answered, as state: the saves up to it are forgotten after the render
+  // that follows the answer, which shows any panel update they caused.
+  const [answeredSave, setAnsweredSave] = useState(0);
   const savedUrlRef = useRef(currentUrlFromPanelState);
   useEffect(() => {
     savedUrlRef.current = currentUrlFromPanelState;
@@ -205,8 +223,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     return () => { cancelled = true; };
   }, [panel.id, isFileUrl, isHostFileUrl]);
 
-  // Track the page webContentsId for DevTools IPC calls
+  // The page's webContents id, for IPC about it. Also state, so docked DevTools follow a remounted webview.
   const pageWcIdRef = useRef<number | null>(null);
+  const [pageWcId, setPageWcId] = useState<number | null>(null);
 
   // Pane find (Cmd/Ctrl+F). The root holds both the URL bar and the page, so
   // Cmd+F from either routes here. findInPage only works after dom-ready.
@@ -250,8 +269,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     window.addEventListener('browser-panel:find-escape', handler);
     return () => window.removeEventListener('browser-panel:find-escape', handler);
   }, [panel.id]);
-  // Track whether we've already created the WebContentsView for the current open session
-  const devToolsInitializedRef = useRef(false);
+  // The page whose DevTools view main draws for this tab, if any.
+  const devToolsPageRef = useRef<number | null>(null);
 
   const addPanel = usePanelStore((state) => state.addPanel);
   const setActivePanelInStore = usePanelStore((state) => state.setActivePanel);
@@ -265,21 +284,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     side: 'right',
   });
 
-  // Initialize from persisted state only on mount
-  useEffect(() => {
-    if (!initRef.current) {
-      initRef.current = true;
-      // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
-      const savedState = panel.state.customState as BrowserPanelState | undefined;
-      if (savedState?.currentUrl) {
-        sourceUrlRef.current = savedState.currentUrl;
-        setUrl(savedState.currentUrl);
-        setInputUrl(savedState.currentUrl);
-      }
-    }
-  // oxlint-disable-next-line react/exhaustive-deps -- mount-only
-  }, []);
-
   // Cleanup persist timeout on unmount
   useEffect(() => {
     return () => clearTimeout(persistTimeoutRef.current);
@@ -288,8 +292,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   // Close DevTools WebContentsView when component unmounts
   useEffect(() => {
     return () => {
-      if (pageWcIdRef.current) {
-        window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
+      if (devToolsPageRef.current !== null) {
+        window.electronAPI?.invoke('browser-panel:close-devtools', devToolsPageRef.current);
       }
     };
   }, []);
@@ -300,10 +304,15 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     // the access boundary instead of replacing it with a link/directory URL.
     if (remoteFileRef.current !== false) return;
     persistTimeoutRef.current = setTimeout(() => {
-      if (newUrl !== savedUrlRef.current) pendingEchoesRef.current.add(newUrl);
-      window.electron?.invoke('panels:update', panelIdRef.current, {
+      const changesSavedUrl = newUrl !== savedUrlRef.current;
+      const save = window.electron?.invoke('panels:update', panelIdRef.current, {
         state: { customState: { currentUrl: newUrl } }
       });
+      if (!changesSavedUrl) return;
+      const sent = ++savesSentRef.current;
+      pendingSavesRef.current.set(sent, newUrl);
+      const answered = () => setAnsweredSave(current => Math.max(current, sent));
+      void Promise.resolve(save).then(answered, answered);
     }, 2000);
   }, []);
 
@@ -336,7 +345,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     }
     if (lastNavigationUrlRef.current !== normalized) pendingLoadRef.current = normalized;
     sourceUrlRef.current = normalized;
-    setUrl(normalized);
+    dispatchPage({ type: 'navigate', url: normalized, target: targetOfRef.current(normalized) });
     setInputUrl(normalized);
     persistState(normalized);
   }, [persistState]);
@@ -349,11 +358,15 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     const endsRemoteFileSession = Boolean(fileSession?.partition) && !isHostFileUrl;
     const requested = isSavedUrlRequest(currentUrlFromPanelState, {
       shownUrl: lastNavigationUrlRef.current,
-      pendingEchoes: pendingEchoesRef.current,
+      pendingSaves: pendingSavesRef.current,
     });
     if (!currentUrlFromPanelState || (!requested && !endsRemoteFileSession)) return;
     navigateTo(currentUrlFromPanelState);
   }, [currentUrlFromPanelState, isHostFileUrl, fileSession?.partition, navigateTo]);
+  // Declared after the effect above, which reads this render's panel update first.
+  useEffect(() => {
+    forgetAnsweredSaves(pendingSavesRef.current, answeredSave);
+  }, [answeredSave]);
 
   // An agent reopened this page after rewriting it; show the new content.
   const lastReopenedAt = useRef(reopenedAt);
@@ -383,62 +396,48 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     if (!pageWcIdRef.current) return;
     if (devToolsOpen) {
       await window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
-      devToolsInitializedRef.current = false;
+      devToolsPageRef.current = null;
       setDevToolsOpen(false);
     } else {
       setDevToolsOpen(true);
-      // Bounds will be sent in the useEffect below after the placeholder renders
+      // The effect below opens the view once the placeholder renders
     }
   }, [devToolsOpen]);
 
-  // Send devtools placeholder bounds to main process when DevTools opens or the column resizes
+  // Keeps main's DevTools view over the placeholder: opened for the page this tab shows, moved
+  // when the column resizes, and removed while another tab is in front, where it would cover that tab.
   useEffect(() => {
     if (!devToolsOpen) {
-      devToolsInitializedRef.current = false;
+      devToolsPageRef.current = null;
       return;
     }
-
-    const el = devToolsPlaceholderRef.current;
-    if (!el || !pageWcIdRef.current) return;
-
-    const rect = el.getBoundingClientRect();
-    const scaleFactor = window.devicePixelRatio || 1;
-    const bounds = {
-      x: Math.round(rect.x * scaleFactor),
-      y: Math.round(rect.y * scaleFactor),
-      width: Math.round(rect.width * scaleFactor),
-      height: Math.round(rect.height * scaleFactor),
-    };
-
-    if (!devToolsInitializedRef.current) {
-      // First open — create the WebContentsView
-      devToolsInitializedRef.current = true;
-      window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcIdRef.current, bounds);
-    } else {
-      // Resize — just reposition the existing view
-      window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcIdRef.current, bounds);
+    if (!isActive) {
+      if (devToolsPageRef.current !== null) window.electronAPI?.invoke('browser-panel:close-devtools', devToolsPageRef.current);
+      devToolsPageRef.current = null;
+      return;
     }
-  }, [devToolsOpen, devToolsWidth]);
+    const el = devToolsPlaceholderRef.current;
+    if (!el || pageWcId === null) return;
+    if (devToolsPageRef.current !== pageWcId) {
+      // First open, or the webview remounted as a new page: main removed the old page's view with it.
+      devToolsPageRef.current = pageWcId;
+      window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el));
+    } else {
+      window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcId, devToolsBounds(el));
+    }
+  }, [devToolsOpen, devToolsWidth, pageWcId, isActive]);
 
   // Update DevTools overlay bounds whenever the placeholder div changes size.
   // ResizeObserver catches ALL layout changes — window resize, bottom pane expanding,
   // sidebar toggling, etc. — not just window resize events.
   useEffect(() => {
-    if (!devToolsOpen || !devToolsInitializedRef.current) return;
+    if (!devToolsOpen) return;
     const el = devToolsPlaceholderRef.current;
     if (!el) return;
 
     const observer = new ResizeObserver(() => {
-      if (!pageWcIdRef.current) return;
-      const rect = el.getBoundingClientRect();
-      const scaleFactor = window.devicePixelRatio || 1;
-      const bounds = {
-        x: Math.round(rect.x * scaleFactor),
-        y: Math.round(rect.y * scaleFactor),
-        width: Math.round(rect.width * scaleFactor),
-        height: Math.round(rect.height * scaleFactor),
-      };
-      window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcIdRef.current, bounds);
+      if (devToolsPageRef.current === null) return;
+      window.electronAPI?.invoke('browser-panel:resize-devtools', devToolsPageRef.current, devToolsBounds(el));
     });
     observer.observe(el);
     // Also observe the parent container — when the detail panel collapses/expands,
@@ -512,6 +511,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     const register = () => {
       const wcId = webview.getWebContentsId();
       pageWcIdRef.current = wcId;
+      setPageWcId(wcId);
       window.electronAPI?.invoke('browser-panel:register-webview', wcId, panel.id, panel.sessionId);
     };
     const onDomReady = () => {
@@ -726,33 +726,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     return () => window.removeEventListener(BROWSER_NAVIGATE_EVENT, handler);
   }, [panel.sessionId, panel.id, setActivePanelInStore, navigateTo]);
 
-  // Hide/show DevTools overlay when switching between panel tabs.
-  // Close the WebContentsView when inactive so it doesn't cover other panels,
-  // and re-open it when this panel becomes active again.
-  useEffect(() => {
-    if (!devToolsOpen || !pageWcIdRef.current) return;
-    if (!isActive) {
-      // Panel became inactive — hide the overlay
-      window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
-      devToolsInitializedRef.current = false;
-    } else if (!devToolsInitializedRef.current) {
-      // Panel became active again — re-open devtools
-      const el = devToolsPlaceholderRef.current;
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        const scaleFactor = window.devicePixelRatio || 1;
-        const bounds = {
-          x: Math.round(rect.x * scaleFactor),
-          y: Math.round(rect.y * scaleFactor),
-          width: Math.round(rect.width * scaleFactor),
-          height: Math.round(rect.height * scaleFactor),
-        };
-        devToolsInitializedRef.current = true;
-        window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcIdRef.current, bounds);
-      }
-    }
-  }, [isActive, devToolsOpen]);
-
   return (
     <div ref={findRootRef} className="flex flex-col h-full bg-bg-primary">
       {/* Browser chrome */}
@@ -963,7 +936,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             <FindBar panelId={panel.id} className="pointer-events-auto" />
           </div>
           {/* Page webview */}
-          <SkeletonSwap loading={target.kind === 'waiting'} skeleton={
+          <SkeletonSwap loading={phase === 'waiting_for_tunnel'} skeleton={
             <>
               <LoadingStatus label="Connecting to the host's ports…" />
               {/* The page it loads is unknown: a generic page, a top bar over a heading and text. */}
@@ -988,10 +961,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
               </p>
             </div>
           )}
-          {nextWebviewSrc && ((!isFileUrl && !isHostFileUrl) || fileSession?.panelId === panel.id) && <webview
+          {phase === 'ready' && <webview
             key={fileSession?.partition ?? 'local'}
             ref={attachWebview}
-            src={nextWebviewSrc.src}
+            src={page.webviewSrc?.src}
             partition={webviewPartition(fileSession)}
             {...WEBVIEW_ALLOW_POPUPS}
             className={pageSize ? 'border-0' : 'flex-1 border-0'}
