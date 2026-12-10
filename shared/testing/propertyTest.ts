@@ -129,6 +129,6 @@ export async function forAll<T>(options: PropertyOptions<T>, property: (value: T
     }
     const shown = (options.show ?? (failing => JSON.stringify(failing)))(value);
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Property failed at seed ${seed} (case ${run + 1} of ${options.runs}).\nSmallest failing case: ${shown}\n${reason}`, { cause: error });
+    throw new Error(`Property failed at seed ${seed} (case ${run + 1} of ${options.runs}).\nSmallest failing case: ${shown}\n${reason}`);
   }
 }
