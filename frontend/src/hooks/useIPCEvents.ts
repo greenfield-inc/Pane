@@ -109,10 +109,17 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     }));
     loadSessions(sessionsWithJsonMessages);
 
-    // The list leaves out repository Panes, so keep the open repository view's own Pane.
-    const { activeSessionId, activeMainRepoSession } = useSessionStore.getState();
-    if (activeSessionId && activeSessionId !== activeMainRepoSession?.id
-      && !sessionsWithJsonMessages.some((session: Session) => session.id === activeSessionId)) {
+    // The list leaves out repository Panes, so the open repository view's Pane is read on its own:
+    // what it showed before the resync may be out of date, or the Pane gone.
+    const { activeSessionId } = useSessionStore.getState();
+    let activeIsGone = Boolean(activeSessionId) && !sessionsWithJsonMessages.some((session: Session) => session.id === activeSessionId);
+    if (activeSessionId && useSessionStore.getState().getActiveSession()?.isMainRepo) {
+      const response = await API.sessions.get(activeSessionId);
+      if (!ownsRuntime()) return;
+      activeIsGone = !response.success || !response.data || response.data.archived === true;
+      if (!activeIsGone && response.data) useSessionStore.getState().updateSession(response.data);
+    }
+    if (activeSessionId && activeIsGone && useSessionStore.getState().activeSessionId === activeSessionId) {
       await useSessionStore.getState().setActiveSession(null);
       if (!ownsRuntime()) return;
       usePanelStore.getState().setPanels(activeSessionId, []);

@@ -382,6 +382,24 @@ class PtyHandleShim implements pty.IPty {
   }
 }
 
+/** One teardown of a terminal, and what it learns on the way. Only a terminal being destroyed has one. */
+interface TerminalTeardown {
+  /** Settles when the terminal is destroyed. Every `destroyTerminal` caller gets this one. */
+  finished: Promise<void>;
+  /** Settles once what the destroyed terminal left running is gone or given up on. Never rejects. */
+  reaped?: Promise<void>;
+  /** The PTY's exit, when it came while the teardown was still saving. */
+  exit?: { exitCode: number; signal?: number };
+}
+
+/** A typed starting message waiting for the agent's input box. Only a terminal still holding one has it. */
+interface HeldInitialInput {
+  /** When the hold last had a reason to keep waiting. */
+  since: number;
+  /** The panel already says why the message is waiting. */
+  noted?: boolean;
+}
+
 interface TerminalProcess {
   launchCwd: string;
   pty: pty.IPty;
@@ -402,10 +420,7 @@ interface TerminalProcess {
    */
   answersConsoleQueries?: boolean;
   /** Coalesces teardown callers and prevents callbacks from reviving a closing terminal. */
-  destroying?: Promise<void>;
-  /** Settles once what the destroyed terminal left running is gone or given up on. Never rejects. */
-  reaped?: Promise<void>;
-  exitDuringDestroy?: { exitCode: number; signal?: number };
+  destroying?: TerminalTeardown;
   lastActivity: Date;
   lastOutputAt?: Date;
   outputGeneration: number;
@@ -472,15 +487,11 @@ interface TerminalProcess {
   /** The screen Pane last answered the trust menu on, so one frame gets one key. */
   claudeTrustAnsweredScreen?: ScreenState;
   /** The CLI came up with typed initial input still to send; the status poll sends it. */
-  initialInputHeld?: boolean;
+  heldInitialInput?: HeldInitialInput;
   /** When Pane wrote the panel's launch command to its shell. */
   launchCommandWrittenAt?: number;
   /** The command line Pane last wrote to launch the panel's program, after resume rewriting. */
   launchedCommand?: string;
-  /** While no agent is identified: when the held starting message last had a reason to keep waiting. */
-  initialInputHeldSince?: number;
-  /** The panel already says why its held starting message is waiting. */
-  initialInputHoldNoted?: boolean;
   /** Set only for direct OpenCode launches; status detection calls it on the idle composer frame. */
   onOpenCodeReady?: () => void;
   /**
@@ -622,6 +633,12 @@ export class TerminalPanelManager extends EventEmitter {
     const fileWord = customState.initialInputFile ? promptFileShellWord(customState.initialInputFile) : undefined;
     if (fileWord) return fileWord;
     return isPosixShell(shellType) ? quoteShellWord(promptForAgent(customState.initialInput ?? ''), shellType) : undefined;
+  }
+
+  /** Claim the starting message for one delivery. A new claim never carries an earlier attempt's error. */
+  private claimInitialInput(state: TerminalPanelState): void {
+    state.initialInputSentAt = new Date().toISOString();
+    state.initialInputError = undefined;
   }
 
   private hasUnsentArgumentPrompt(customState: TerminalPanelState): boolean {
@@ -908,8 +925,7 @@ export class TerminalPanelManager extends EventEmitter {
       nextState.agentSessionId = claudeSessionId;
       nextState.wasInterrupted = undefined;
       if (initialPromptArg && !canResumeClaudeSession) {
-        nextState.initialInputSentAt = new Date().toISOString();
-        nextState.initialInputError = undefined;
+        this.claimInitialInput(nextState);
       } else if (!promptWord && !canResumeClaudeSession && this.hasUnsentArgumentPrompt(customState)) {
         this.dropUnplaceablePrompt(nextState, shellType);
       }
@@ -969,8 +985,7 @@ export class TerminalPanelManager extends EventEmitter {
       ? this.initialPromptWord(customState, shellType)
       : undefined;
     if (promptWord) {
-      nextState.initialInputSentAt = new Date().toISOString();
-      nextState.initialInputError = undefined;
+      this.claimInitialInput(nextState);
       return {
         commandToRun: `${initialCommand} ${promptWord}`,
         customState: nextState,
@@ -1014,8 +1029,7 @@ export class TerminalPanelManager extends EventEmitter {
           ? promptForAgent(customState.initialInput)
           : undefined;
       if (promptArgument) {
-        nextState.initialInputSentAt = new Date().toISOString();
-        nextState.initialInputError = undefined;
+        this.claimInitialInput(nextState);
       }
       const promptWord = promptArgument ? this.initialPromptWord(customState, shellType) : undefined;
       return {
@@ -1045,8 +1059,7 @@ export class TerminalPanelManager extends EventEmitter {
 
     const input = promptForAgent(customState.initialInput);
     const submitStrategy = customState.initialInputSubmitStrategy ?? 'enter';
-    customState.initialInputSentAt = new Date().toISOString();
-    customState.initialInputError = undefined;
+    this.claimInitialInput(customState);
     state.customState = customState;
     await panelManager.updatePanel(panelId, { state });
     return { input, submitStrategy };
@@ -1109,9 +1122,7 @@ export class TerminalPanelManager extends EventEmitter {
   private holdInitialInput(panelId: string): void {
     const terminal = this.terminals.get(panelId);
     if (!terminal) return;
-    terminal.initialInputHeld = true;
-    terminal.initialInputHeldSince = Date.now();
-    terminal.initialInputHoldNoted = undefined;
+    terminal.heldInitialInput = { since: Date.now() };
   }
 
   /**
@@ -1123,13 +1134,14 @@ export class TerminalPanelManager extends EventEmitter {
    * blocks, and gives up without typing after HELD_INPUT_AGENT_WINDOW_MS.
    */
   private releaseHeldInitialInput(terminal: TerminalProcess): void {
-    if (!terminal.initialInputHeld) return;
+    const held = terminal.heldInitialInput;
+    if (!held) return;
     const status = this.agentStatusMonitor.getState(terminal.panelId);
     if (!terminal.agentType) {
       const now = Date.now();
-      if (status === 'blocked' || terminal.initialInputHeldSince === undefined) terminal.initialInputHeldSince = now;
-      if (now - terminal.initialInputHeldSince < HELD_INPUT_AGENT_WINDOW_MS) return;
-      terminal.initialInputHeld = false;
+      if (status === 'blocked') held.since = now;
+      if (now - held.since < HELD_INPUT_AGENT_WINDOW_MS) return;
+      terminal.heldInitialInput = undefined;
       // A create that waits for readiness has claimed the message and reports it itself.
       const panel = panelManager.getPanel(terminal.panelId);
       if (!panel || terminalCustomState(panel.state).initialInputSentAt) return;
@@ -1139,12 +1151,12 @@ export class TerminalPanelManager extends EventEmitter {
       this.markInitialInputError(terminal.panelId, message).catch(() => {});
       return;
     }
-    if (status === 'blocked') terminal.initialInputHeldSince = Date.now();
+    if (status === 'blocked') held.since = Date.now();
     if (status !== 'idle' || !this.showsInputBox(terminal)) {
-      this.noteHeldInitialInput(terminal);
+      this.noteHeldInitialInput(terminal, held);
       return;
     }
-    terminal.initialInputHeld = false;
+    terminal.heldInitialInput = undefined;
     this.sendInitialInputOnce(terminal.panelId);
   }
 
@@ -1162,10 +1174,9 @@ export class TerminalPanelManager extends EventEmitter {
    * showing its input box, record why on the panel so `runpane` reports it. The
    * message still goes once the input box appears.
    */
-  private noteHeldInitialInput(terminal: TerminalProcess): void {
-    if (terminal.initialInputHoldNoted || terminal.initialInputHeldSince === undefined) return;
-    if (Date.now() - terminal.initialInputHeldSince < HELD_INPUT_AGENT_WINDOW_MS) return;
-    terminal.initialInputHoldNoted = true;
+  private noteHeldInitialInput(terminal: TerminalProcess, held: HeldInitialInput): void {
+    if (held.noted || Date.now() - held.since < HELD_INPUT_AGENT_WINDOW_MS) return;
+    held.noted = true;
     // A tab with no starting message has nothing held; a create that waits for readiness has
     // claimed the message and reports it itself.
     const panel = panelManager.getPanel(terminal.panelId);
@@ -2773,7 +2784,7 @@ export class TerminalPanelManager extends EventEmitter {
       if (this.terminals.get(terminal.panelId) !== terminal) return;
       if (terminal.destroying) {
         // The save still owns the emulator; retain exit details until it drains.
-        terminal.exitDuringDestroy ??= exitCode;
+        terminal.destroying.exit ??= exitCode;
         return;
       }
       let retired = false;
@@ -3890,7 +3901,7 @@ export class TerminalPanelManager extends EventEmitter {
     await Promise.all(terminals.map(terminal => this.destroyTerminal(terminal.panelId).catch(error => {
       console.error(`[TerminalPanelManager] Destroy failed for ${terminal.panelId}:`, error);
     })));
-    await Promise.all(terminals.map(terminal => terminal.reaped));
+    await Promise.all(terminals.map(terminal => terminal.destroying?.reaped));
   }
 
   /** Preserve normal terminal resource retirement. ArchiveProcessTracker
@@ -3935,8 +3946,8 @@ export class TerminalPanelManager extends EventEmitter {
   destroyTerminal(panelId: string, options: { saveState?: boolean } = {}): Promise<void> {
     const terminal = this.terminals.get(panelId);
     if (!terminal) return Promise.resolve();
-    terminal.destroying ??= this.finishDestroyTerminal(terminal, options.saveState !== false);
-    return terminal.destroying;
+    terminal.destroying ??= { finished: this.finishDestroyTerminal(terminal, options.saveState !== false) };
+    return terminal.destroying.finished;
   }
 
   private async finishDestroyTerminal(terminal: TerminalProcess, saveState: boolean): Promise<void> {
@@ -3960,12 +3971,14 @@ export class TerminalPanelManager extends EventEmitter {
       console.error(`[TerminalPanelManager] Failed to save state for ${panelId}:`, error);
     }
     await captured;
-    if (this.terminals.get(panelId) !== terminal) return;
+    // `destroyTerminal` recorded this teardown before the first await above returned.
+    const teardown = terminal.destroying;
+    if (!teardown || this.terminals.get(panelId) !== terminal) return;
     this.stoppingProcesses.set(panelId, tracker);
-    terminal.reaped = this.reapStoppedProcesses(panelId, tracker);
+    teardown.reaped = this.reapStoppedProcesses(panelId, tracker);
 
     try {
-      this.retireTerminal(terminal, terminal.exitDuringDestroy);
+      this.retireTerminal(terminal, teardown.exit);
     } finally {
       // Event subscribers can throw; cleanup must still reclaim this lifetime.
       try {
@@ -3973,7 +3986,7 @@ export class TerminalPanelManager extends EventEmitter {
       } catch (error) {
         console.warn(`[TerminalPanelManager] Emulator dispose failed for ${panelId}:`, error);
       }
-      if (!terminal.exitDuringDestroy) {
+      if (!teardown.exit) {
         try {
           if (terminal.isWSL) {
             try {
@@ -4136,7 +4149,9 @@ export class TerminalPanelManager extends EventEmitter {
     }
     const wslContext = terminal.wslContext;
     await this.destroyTerminal(panelId);
-    await terminal.reaped;
+    // The guard above narrowed `terminal.destroying` away; the destroy has set it since.
+    const destroyed: TerminalProcess = terminal;
+    await destroyed.destroying?.reaped;
     const panel = panelManager.getPanel(panelId);
     if (!panel || this.terminals.has(panelId)) return;
     await this.initializeTerminal(panel, terminalCustomState(panel.state).cwd || process.cwd(), wslContext);
@@ -4301,7 +4316,7 @@ export class TerminalPanelManager extends EventEmitter {
         await new Promise(resolve => setTimeout(resolve, PAUSE_EXIT_WAIT_MS));
       }
       await Promise.all(targets.map(panel => this.destroyTerminal(panel.id).catch(error => fail(panel.id, reasonOf(error)))));
-      await Promise.all(live.map(terminal => terminal.reaped));
+      await Promise.all(live.map(terminal => terminal.destroying?.reaped));
       for (const [panelId, screen] of lastScreens) {
         const saved = panelManager.getPanel(panelId);
         if (saved) await panelManager.updatePanel(panelId, { state: { ...saved.state, customState: { ...terminalCustomState(saved.state), ...screen } } });
