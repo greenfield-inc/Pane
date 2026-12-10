@@ -109,8 +109,8 @@ interface Tab {
   starting?: Promise<void>;
   loading: boolean;
   delivering: boolean;
-  /** drain is handing the agent its prompt, and has published the view that shows it (T-210). */
-  handingOver?: boolean;
+  /** The runtime's synchronous state changes publish nothing: the caller publishes one view for them (T-210). */
+  publishHeld?: boolean;
   /** The queued message Send now is delivering into the running turn. */
   steering?: string;
   /** When the agent began a turn of its own. */
@@ -758,7 +758,12 @@ export class ChatTabManager {
     if (!runtime?.isAlive()) return false;
     if (!runtime.isRunning() && !runtime.isWorkingAlone() && !tab.delivering) return this.drain(panelId);
     if (runtime.isRunning() && runtime.canSteer()) { void this.steerFirst(panelId, tab, runtime); return false; }
-    void runtime.cancel().catch(error => {
+    // Cancelling withdraws an open approval or question at once; the caller's one view shows that with the new queue.
+    tab.publishHeld = true;
+    let cancelling: Promise<void>;
+    try { cancelling = runtime.cancel(); }
+    finally { tab.publishHeld = false; }
+    void cancelling.catch(error => {
       console.warn(`[ChatTabs] Send now could not interrupt ${panelId}'s turn: ${reasonOf(error)}. The message is sent when the turn ends.`);
     });
     return false;
@@ -1016,7 +1021,7 @@ export class ChatTabManager {
         }
         if (event && !tab.loading && tab.run === generation) this.options.send('chat-tab:event', event);
       },
-      onState: () => { if (tab.run === generation && !tab.loading && !tab.handingOver) this.publish(panelId); },
+      onState: () => { if (tab.run === generation && !tab.loading && !tab.publishHeld) this.publish(panelId); },
       onOwnTurn: outcome => { if (tab.run === generation) this.ownTurn(panelId, tab, outcome); },
       onExit: exit => this.exited(panelId, generation, exit),
       approveOnce: () => tab.approveOnce === true,
@@ -1264,10 +1269,10 @@ export class ChatTabManager {
     // One view, right behind the user's message (T-210). It already reads working (delivering),
     // so the runtime's own "running" change as the prompt goes out publishes nothing new.
     this.publish(panelId);
-    tab.handingOver = true;
+    tab.publishHeld = true;
     let turn: Promise<PromptResponse>;
     try { turn = runtime.prompt(sent); }
-    finally { tab.handingOver = false; }
+    finally { tab.publishHeld = false; }
     void turn.then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
     return true;
   }

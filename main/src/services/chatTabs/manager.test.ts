@@ -871,6 +871,22 @@ describe('chat tab manager', () => {
     expect(() => manager.sendNow('p1', 'op-3')).toThrow(expect.objectContaining({ code: 'CHAT_NOT_QUEUED' }));
   });
 
+  it('Send now on an agent without steering that waits for an approval publishes one view: the new queue, the approval withdrawn (T-210)', async () => {
+    const { manager, store, directory, sent } = harness(new MemoryStore(), { SCRIPTED_AGENT_NO_STEERING: '1' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'op-1', text: 'permission' });
+    await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
+    const from = sent.length;
+    manager.send('p1', { operationId: 'op-2', text: 'second', now: true });
+    // SAFETY: chat-tab:view carries ChatTabViews.
+    const views = sent.slice(from).filter(entry => entry.channel === 'chat-tab:view').map(entry => entry.payload as ChatTabView);
+    expect(views).toHaveLength(1);
+    expect(views[0].queue.map(item => item.operationId)).toEqual(['op-2']);
+    expect(views[0].permissions).toEqual([]);
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 5000 }).toBe('completed');
+  });
+
   it('editQueued changes what is delivered and keeps the message\'s images', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));

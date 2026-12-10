@@ -16,6 +16,8 @@ const THINK_MS = 400;
 interface SendProbe {
   keydown?: number;
   replyAt?: number;
+  /** Set once the layout entries for Enter to the first token have all been read. */
+  done: boolean;
   queuedRowSeen: boolean;
   docks: number[];
   bubbleTops: number[];
@@ -31,7 +33,7 @@ interface LayoutShiftEntry extends PerformanceEntry {
 /** Watches every frame from Enter until the reply's first chunk is on screen. */
 async function arm(page: Page, token: string): Promise<void> {
   await page.evaluate(token => {
-    const probe: SendProbe = { queuedRowSeen: false, docks: [], bubbleTops: [], shifts: [] };
+    const probe: SendProbe = { done: false, queuedRowSeen: false, docks: [], bubbleTops: [], shifts: [] };
     globalThis.__sendProbe = probe;
     const region = () => document.querySelector('[aria-label="Conversation messages"]');
     const replies = () => (region()?.textContent ?? '').split('You said:').length;
@@ -48,17 +50,28 @@ async function arm(page: Page, token: string): Promise<void> {
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
     // LayoutShift isn't in TypeScript's DOM types: its sources are the nodes that moved.
     const isLayoutShift = (entry: PerformanceEntry): entry is LayoutShiftEntry => entry.entryType === 'layout-shift' && 'sources' in entry;
-    const shifts = new PerformanceObserver(list => {
-      for (const entry of list.getEntries()) {
-        if (probe.keydown === undefined || probe.replyAt !== undefined || entry.startTime < probe.keydown) continue;
+    // Entries arrive after the frame they happened in, so each is kept with its time and judged
+    // against Enter and the first token only once both are known and the pending ones are read.
+    const seen: Array<{ at: number; node: string }> = [];
+    const record = (entries: PerformanceEntryList) => {
+      for (const entry of entries) {
         if (!isLayoutShift(entry)) continue;
         for (const source of entry.sources) {
           const node = source.node instanceof Element ? source.node : source.node?.parentElement;
-          if (node && region()?.contains(node)) probe.shifts.push(`${node.tagName}.${String(node.className)}`);
+          if (node && region()?.contains(node)) seen.push({ at: entry.startTime, node: `${node.tagName}.${String(node.className)}` });
         }
       }
-    });
+    };
+    const shifts = new PerformanceObserver(list => record(list.getEntries()));
     shifts.observe({ type: 'layout-shift', buffered: false });
+    const finish = () => {
+      record(shifts.takeRecords());
+      shifts.disconnect();
+      const { keydown, replyAt } = probe;
+      if (keydown !== undefined && replyAt !== undefined) probe.shifts = seen.filter(shift => shift.at >= keydown && shift.at < replyAt).map(shift => `${Math.round(shift.at - keydown)}ms ${shift.node}`);
+      probe.done = true;
+    };
+    let framesAfterReply = 0;
     const frame = () => {
       watch();
       if (probe.keydown !== undefined && probe.replyAt === undefined) {
@@ -67,7 +80,11 @@ async function arm(page: Page, token: string): Promise<void> {
         const bubble = [...(region()?.querySelectorAll<HTMLElement>('*') ?? [])].filter(element => element.childElementCount === 0 && element.textContent?.includes(token)).at(-1);
         if (bubble) probe.bubbleTops.push(Math.round(bubble.getBoundingClientRect().top));
       }
-      if (probe.replyAt !== undefined) { observer.disconnect(); shifts.disconnect(); return; }
+      if (probe.replyAt !== undefined) {
+        observer.disconnect();
+        // Two more frames, so the reply frame's own layout entries have been queued; then read them all.
+        if (++framesAfterReply > 2) { finish(); return; }
+      }
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -95,7 +112,7 @@ test('a send to an idle chat never shows a queued row, and the dock and bubble d
       await box.fill(`think ${THINK_MS} ${token}`);
       await arm(page, token);
       await box.press('Enter');
-      await page.waitForFunction(() => globalThis.__sendProbe?.replyAt !== undefined, undefined, { timeout: 15_000, polling: 50 });
+      await page.waitForFunction(() => globalThis.__sendProbe?.done === true, undefined, { timeout: 15_000, polling: 50 });
       const probe = await page.evaluate(() => globalThis.__sendProbe!);
       if (process.env.CHAT_SEND_LAYOUT_DEBUG) console.log(JSON.stringify({ index, ...probe }));
       expect(probe.queuedRowSeen, `send ${index}: the message showed as a queued row`).toBe(false);
