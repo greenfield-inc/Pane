@@ -26,7 +26,8 @@ function RenamePanelSheet() {
     : rename.error instanceof RemoteUnconfirmedResultError ? 'The connection dropped before the computer answered. Check the tab: it may have been renamed.'
       : `The tab wasn’t renamed: ${rename.error instanceof Error ? rename.error.message : String(rename.error)}`;
   return (
-    <Sheet title="Rename tab" testID="rename-panel-sheet" footer={<Button testID="rename-panel-save" title="Save" onPress={save} loading={rename.isPending} />}>
+    // Save sits under the field, not in the footer: the keyboard is up the whole time and would cover it there.
+    <Sheet title="Rename tab" testID="rename-panel-sheet">
       <TextField
         testID="rename-panel-name"
         label="Tab name"
@@ -42,6 +43,7 @@ function RenamePanelSheet() {
         onSubmitEditing={save}
         maxLength={120}
       />
+      <Button testID="rename-panel-save" title="Save" onPress={save} loading={rename.isPending} />
     </Sheet>
   );
 }
