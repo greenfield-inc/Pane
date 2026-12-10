@@ -240,6 +240,7 @@ export function RemotePwaApp() {
   const selectedPanelId = useRemoteSessionStore(state => state.selectedPanelId);
   const panelsBySessionId = useRemoteSessionStore(state => state.panelsBySessionId);
   const setProjects = useRemoteSessionStore(state => state.setProjects);
+  const upsertSession = useRemoteSessionStore(state => state.upsertSession);
   const selectSession = useRemoteSessionStore(state => state.selectSession);
   const setPanels = useRemoteSessionStore(state => state.setPanels);
   const setSelectedPanel = useRemoteSessionStore(state => state.setSelectedPanel);
@@ -372,9 +373,14 @@ export function RemotePwaApp() {
     if (!runtime) return;
     const request = ++panelLoadRequestRef.current;
     try {
+      // Read before awaiting: skip the extra panels:getActive round-trip when this client already knows which tab to show.
+      const before = useRemoteSessionStore.getState();
+      const preRemembered = before.hostId ? readRemoteView(before.hostId).panelIdByPaneId[sessionId] : undefined;
+      const preRouted = pushRoutePanelRef.current?.sessionId === sessionId ? pushRoutePanelRef.current.panelId : null;
+      const needsHostActive = !before.selectedPanelId && !preRemembered && !preRouted;
       const [panels, activePanel] = await Promise.all([
         runtime.getPanels(sessionId),
-        runtime.getActivePanel(sessionId).catch(() => null),
+        needsHostActive ? runtime.getActivePanel(sessionId).catch(() => null) : Promise.resolve(null),
       ]);
       if (runtime !== activeRuntimeRef.current || request !== panelLoadRequestRef.current || useRemoteSessionStore.getState().selectedSessionId !== sessionId) return;
       // Read before setPanels, which fills an empty selection with the first panel.
@@ -386,10 +392,11 @@ export function RemotePwaApp() {
       if (routedPanel?.sessionId === sessionId) pushRoutePanelRef.current = null;
       const strip = visibleTabs(openView, sessionId, panels);
       const shown = (panelId: string | null | undefined) => strip.some(panel => panel.id === panelId && phoneShows(panel)) ? panelId : null;
+      const fallbackActiveId = activePanel?.id ?? panels.find(panel => panel.state?.isActive)?.id;
       // This client's own tab first; the host's last-used tab only for a Pane this client has not opened;
       // else the first tab it can show. A tab the phone cannot show is never restored.
       setSelectedPanel(
-        routeMatches ? routedPanel.panelId : shown(currentPanelId) ?? shown(rememberedPanelId) ?? shown(activePanel?.id) ?? firstSupportedPanel(strip)?.id ?? null,
+        routeMatches ? routedPanel.panelId : shown(currentPanelId) ?? shown(rememberedPanelId) ?? shown(fallbackActiveId) ?? firstSupportedPanel(strip)?.id ?? null,
         { restore: !routeMatches },
       );
       if (routedPanel?.sessionId === sessionId && !routeMatches) {
@@ -622,19 +629,27 @@ export function RemotePwaApp() {
     resetHostState(profile.id);
     updateConnection({ adapter: runtime, activeProfile: profile });
     runtime.onRestore(async signal => {
-      // Required reads reject on failure; the normal refresh helpers also serve
-      // optional UI actions and intentionally catch their own errors.
-      const projects = await runtime.getProjectsWithSessions();
+      // Required reads reject on failure; run one clean pass instead of refetching everything twice via resyncHost.
+      const [nextProjects] = await Promise.all([
+        runtime.getProjectsWithSessions(),
+        refreshOrchestrationSessions(runtime, true),
+        loadArchivedIfShown(runtime),
+      ]);
       if (signal.aborted || runtime !== activeRuntimeRef.current) return;
-      setProjects(projects);
-      const paneId = useRemoteSessionStore.getState().selectedSessionId;
-      if (paneId) {
+      setProjects(nextProjects);
+      const { selectedSessionId: currentSessionId, openOrchestrationSession: openView, pendingSessionId } = useRemoteSessionStore.getState();
+      const hasSelectedSession = Boolean(pendingSessionId) || Boolean(currentSessionId && (
+        openView?.internalSession.id === currentSessionId
+        || nextProjects.some(project => project.sessions?.some(session => session.id === currentSessionId))
+      ));
+      const paneId = hasSelectedSession ? currentSessionId : findFirstSessionId(nextProjects);
+      if (!hasSelectedSession) selectSession(paneId);
+      if (paneId && !signal.aborted && runtime === activeRuntimeRef.current) {
         const panels = await runtime.getPanels(paneId);
         if (signal.aborted || runtime !== activeRuntimeRef.current) return;
         setPanels(paneId, panels);
       }
-      await refreshOrchestrationSessions(runtime, true);
-      await resyncHost(runtime);
+      setLastError(null);
     });
 
     try {
@@ -1156,6 +1171,16 @@ export function RemotePwaApp() {
         return;
       }
 
+      if (event.channel === 'session:updated') {
+        // SAFETY: `session:updated` emits a full Session snapshot; patch it in place to avoid refetching all projects.
+        const updated = event.args[0] as Session | undefined;
+        if (updated?.id && !updated.archived && upsertSession(updated)) {
+          return;
+        }
+        void refreshProjects(adapter);
+        return;
+      }
+
       if (event.channel.startsWith('session:') || event.channel.startsWith('project:')) {
         if (event.channel === 'session:created' || event.channel === 'session:deleted') void loadArchivedIfShown(adapter);
         void refreshProjects(adapter);
@@ -1166,7 +1191,7 @@ export function RemotePwaApp() {
         void refreshOrchestrationSessions(adapter);
       }
     });
-  }, [adapter, loadArchivedIfShown, refreshOrchestrationSessions, refreshProjects, removePanel, selectedSessionId, setSelectedPanel, upsertPanel]);
+  }, [adapter, loadArchivedIfShown, refreshOrchestrationSessions, refreshProjects, removePanel, selectedSessionId, setSelectedPanel, upsertPanel, upsertSession]);
 
   useEffect(() => {
     if (!selectedSessionId || !adapter) return;

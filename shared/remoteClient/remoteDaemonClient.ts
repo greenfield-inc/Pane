@@ -238,6 +238,7 @@ export class RemoteDaemonClient {
     lastError: null,
     lastSeenAt: null,
   };
+  private lastNotifiedSeenAtMs = 0;
 
   constructor(options: RemoteDaemonClientOptions) {
     this.profile = options.profile;
@@ -861,10 +862,31 @@ export class RemoteDaemonClient {
   }
 
   private setState(update: Partial<RemoteDaemonConnectionState>): void {
-    const previous = this.state.status;
-    this.state = { ...this.state, ...update };
-    if (this.state.status !== previous) {
-      console.info(`[remote] ${new Date().toISOString()} ${previous} -> ${this.state.status}${this.state.lastError ? ` (${this.state.lastError})` : ''}`);
+    const previous = this.state;
+    const next: RemoteDaemonConnectionState = { ...previous, ...update };
+    this.state = next;
+    if (next.status !== previous.status) {
+      console.info(`[remote] ${new Date().toISOString()} ${previous.status} -> ${next.status}${next.lastError ? ` (${next.lastError})` : ''}`);
+    }
+    const nonSeenChanged = next.status !== previous.status
+      || next.lastError !== previous.lastError
+      || next.updateIntent !== previous.updateIntent
+      || next.lastWake !== previous.lastWake;
+    if (!nonSeenChanged) {
+      if (next.lastSeenAt === previous.lastSeenAt) return;
+      if (previous.lastSeenAt !== null && next.lastSeenAt !== null) {
+        const nextMs = Date.parse(next.lastSeenAt);
+        if (!Number.isNaN(nextMs) && Math.abs(nextMs - this.lastNotifiedSeenAtMs) < 5_000) {
+          return;
+        }
+        if (!Number.isNaN(nextMs)) this.lastNotifiedSeenAtMs = nextMs;
+      } else if (next.lastSeenAt !== null) {
+        const nextMs = Date.parse(next.lastSeenAt);
+        if (!Number.isNaN(nextMs)) this.lastNotifiedSeenAtMs = nextMs;
+      }
+    } else if (next.lastSeenAt !== null) {
+      const nextMs = Date.parse(next.lastSeenAt);
+      if (!Number.isNaN(nextMs)) this.lastNotifiedSeenAtMs = nextMs;
     }
     for (const listener of this.statusListeners) {
       listener(this.getState());

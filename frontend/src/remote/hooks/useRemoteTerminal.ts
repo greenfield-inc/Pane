@@ -9,7 +9,7 @@ import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hydrateRemoteTerminalSnapshot } from '../runtime/terminalSnapshot';
 import { terminalSnapshotText } from '../../../../shared/remoteClient/terminalSnapshot';
-import { terminalOutputByteLength } from '../../utils/terminalRestore';
+import { createTerminalOutputAcknowledger } from '../../utils/terminalRestore';
 import { useCaretResting } from '../../services/caretRest';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
 import { createPaneTerminal } from '../../utils/paneTerminal';
@@ -190,33 +190,47 @@ export function useRemoteTerminal({
     fitAddonRef.current = fitAddon;
     setStatus({ kind: 'loading' });
 
+    let lastSentCols = terminal.cols;
+    let lastSentRows = terminal.rows;
+    let pendingFitRaf = 0;
+
     const fitTerminal = () => {
+      pendingFitRaf = 0;
       if (!container.isConnected || container.clientWidth <= 0 || container.clientHeight <= 0) {
         return;
       }
       if (isReadOnlyHost()) return;
       fitAddon.fit();
-      void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
+      if (terminal.cols !== lastSentCols || terminal.rows !== lastSentRows) {
+        lastSentCols = terminal.cols;
+        lastSentRows = terminal.rows;
+        void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
+      }
     };
 
-    const resizeObserver = new ResizeObserver(() => {
-      window.requestAnimationFrame(fitTerminal);
-    });
+    const scheduleFit = () => {
+      if (pendingFitRaf) return;
+      pendingFitRaf = window.requestAnimationFrame(fitTerminal);
+    };
+
+    const resizeObserver = new ResizeObserver(scheduleFit);
     resizeObserver.observe(container);
 
     const visualViewport = window.visualViewport;
-    const handleViewportChange = () => {
-      window.requestAnimationFrame(fitTerminal);
-    };
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('orientationchange', handleViewportChange);
-    visualViewport?.addEventListener('resize', handleViewportChange);
-    visualViewport?.addEventListener('scroll', handleViewportChange);
+    window.addEventListener('resize', scheduleFit);
+    window.addEventListener('orientationchange', scheduleFit);
+    visualViewport?.addEventListener('resize', scheduleFit);
+    visualViewport?.addEventListener('scroll', scheduleFit);
 
     const inputDisposable = terminal.onData(data => {
       // Keys typed while the terminal is dimmed are dropped, as the input bar is disabled then.
       if (!connectedRef.current) return;
       void sendInput(data).catch(() => {});
+    });
+
+    const acknowledger = createTerminalOutputAcknowledger((bytes) => {
+      if (disposed) return;
+      void adapter.ackTerminalOutput(panel.id, bytes, TERMINAL_VIEWER_ID).catch(() => {});
     });
 
     const unsubscribe = adapter.onEvent(event => {
@@ -232,11 +246,7 @@ export function useRemoteTerminal({
       }
       terminal.write(payload.output, () => {
         if (disposed) return;
-        void adapter.ackTerminalOutput(
-          panel.id,
-          terminalOutputByteLength(payload.output),
-          TERMINAL_VIEWER_ID,
-        ).catch(() => {});
+        acknowledger.acknowledge(payload.output);
       });
     });
 
@@ -268,14 +278,16 @@ export function useRemoteTerminal({
     return () => {
       disposed = true;
       snapshotGenerationRef.current += 1;
+      if (pendingFitRaf) window.cancelAnimationFrame(pendingFitRaf);
+      acknowledger.dispose();
       window.clearInterval(visibilityTimer);
       unsubscribe();
       inputDisposable.dispose();
       resizeObserver.disconnect();
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('orientationchange', handleViewportChange);
-      visualViewport?.removeEventListener('resize', handleViewportChange);
-      visualViewport?.removeEventListener('scroll', handleViewportChange);
+      window.removeEventListener('resize', scheduleFit);
+      window.removeEventListener('orientationchange', scheduleFit);
+      visualViewport?.removeEventListener('resize', scheduleFit);
+      visualViewport?.removeEventListener('scroll', scheduleFit);
       void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
       terminal.dispose();
       terminalRef.current = null;
@@ -314,8 +326,11 @@ export function useRemoteTerminal({
     }
   }), [adapter, panel.id, hydrateTerminal]);
 
+  const previousConnectionStatusRef = useRef<RemotePaneConnectionStatus>(connectionStatus);
   useEffect(() => {
-    if (connectionStatus !== 'connected'  || !terminalRef.current) return;
+    const prev = previousConnectionStatusRef.current;
+    previousConnectionStatusRef.current = connectionStatus;
+    if (connectionStatus !== 'connected' || prev === 'connected' || !terminalRef.current) return;
     void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
   }, [adapter, connectionStatus, panel.id]);
 
