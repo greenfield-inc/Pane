@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { mkdir, rename, writeFile } from 'fs/promises';
 import path from 'path';
-import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, PromptResponse, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AgentState, PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import type { AgentChatMessage, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/panels';
@@ -51,8 +51,9 @@ export interface ResolvedLaunch {
  * `chat-tab:view` carries every tab's view to clients that read the agent catalog. `chat-tab:state`
  * is the same view for clients from before it, sent only for agents their decoder accepts
  * (`chat.legacyClients`): one they reject would throw out of their event stream and drop the connection.
+ * It goes only to remote clients (`sendRemote`): this desktop's own renderer reads `chat-tab:view`.
  */
-type ChatTabChannel = 'chat-tab:event' | 'chat-tab:view' | 'chat-tab:state' | 'panel:agentStatus';
+type ChatTabChannel = 'chat-tab:event' | 'chat-tab:view' | 'panel:agentStatus';
 
 export interface ChatTabLauncher {
   /** Throws a PaneError; `CHAT_NOT_SIGNED_IN`, `CHAT_AGENT_NOT_INSTALLED`, `CHAT_AGENT_OUTDATED`, `CHAT_ADAPTER_MISSING` and `CHAT_UNSUPPORTED_HOST` become their stopped states. */
@@ -70,6 +71,8 @@ export interface ChatTabManagerOptions {
   store: ChatTabStore;
   launcher: ChatTabLauncher;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
+  /** Remote clients only (phones, other desktops), never this desktop's renderer: older clients' `chat-tab:state`. */
+  sendRemote?: (channel: 'chat-tab:state', view: ChatTabView) => void;
   spoolDirectory: string;
   onStatus?: (event: PanelAgentStatusEvent) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
@@ -106,6 +109,8 @@ interface Tab {
   starting?: Promise<void>;
   loading: boolean;
   delivering: boolean;
+  /** drain is handing the agent its prompt, and has published the view that shows it (T-210). */
+  handingOver?: boolean;
   /** The queued message Send now is delivering into the running turn. */
   steering?: string;
   /** When the agent began a turn of its own. */
@@ -641,10 +646,12 @@ export class ChatTabManager {
     const queue = (current: ChatPanelState) => request.now ? [queued, ...(current.queue ?? [])] : [...(current.queue ?? []), queued];
     try { this.update(panelId, current => ({ ...current, receipts: [...(current.receipts ?? []), receipt].slice(-RECEIPT_LIMIT), queue: queue(current) })); }
     catch (error) { this.bodies.remove(panelId, request.operationId); throw error; }
-    this.publish(panelId);
-    if (!tab.runtime?.isAlive()) void this.ensure(panelId).catch(() => undefined);
-    else if (request.now) this.sendFirstNow(panelId);
-    else this.drain(panelId);
+    // One view per send: a prompt the idle agent takes at once is published by drain, already out of
+    // the queue, so viewers never draw it as a queued row for a frame and then move it (T-210).
+    if (!tab.runtime?.isAlive()) {
+      this.publish(panelId);
+      void this.ensure(panelId).catch(() => undefined);
+    } else if (!(request.now ? this.sendFirstNow(panelId) : this.drain(panelId))) this.publish(panelId);
     return structuredClone(receipt);
   }
 
@@ -652,8 +659,7 @@ export class ChatTabManager {
   sendNow(panelId: string, operationId: string): void {
     const item = this.queued(panelId, operationId);
     this.update(panelId, current => ({ ...current, queue: [item, ...(current.queue ?? []).filter(entry => entry.operationId !== operationId)] }));
-    this.publish(panelId);
-    if (this.tabs.get(panelId)?.runtime?.isAlive()) this.sendFirstNow(panelId);
+    if (!(this.tabs.get(panelId)?.runtime?.isAlive() && this.sendFirstNow(panelId))) this.publish(panelId);
   }
 
   /** Replaces a queued message's text and keeps its images. Its receipt is unchanged, so a retried send of the original still finds it. */
@@ -745,15 +751,17 @@ export class ChatTabManager {
    * steering, or a turn the agent started on its own) the turn is cancelled, which also withdraws
    * an open approval or question, and drain delivers the message next.
    */
-  private sendFirstNow(panelId: string): void {
+  /** True when it published the tab's view (drain delivered the message). */
+  private sendFirstNow(panelId: string): boolean {
     const tab = this.tab(panelId);
     const runtime = tab.runtime;
-    if (!runtime?.isAlive()) return;
-    if (!runtime.isRunning() && !runtime.isWorkingAlone() && !tab.delivering) { this.drain(panelId); return; }
-    if (runtime.isRunning() && runtime.canSteer()) { void this.steerFirst(panelId, tab, runtime); return; }
+    if (!runtime?.isAlive()) return false;
+    if (!runtime.isRunning() && !runtime.isWorkingAlone() && !tab.delivering) return this.drain(panelId);
+    if (runtime.isRunning() && runtime.canSteer()) { void this.steerFirst(panelId, tab, runtime); return false; }
     void runtime.cancel().catch(error => {
       console.warn(`[ChatTabs] Send now could not interrupt ${panelId}'s turn: ${reasonOf(error)}. The message is sent when the turn ends.`);
     });
+    return false;
   }
 
   /** Delivers the first queued message into the running turn; when the turn already ended, drain sends it. */
@@ -1008,7 +1016,7 @@ export class ChatTabManager {
         }
         if (event && !tab.loading && tab.run === generation) this.options.send('chat-tab:event', event);
       },
-      onState: () => { if (tab.run === generation && !tab.loading) this.publish(panelId); },
+      onState: () => { if (tab.run === generation && !tab.loading && !tab.handingOver) this.publish(panelId); },
       onOwnTurn: outcome => { if (tab.run === generation) this.ownTurn(panelId, tab, outcome); },
       onExit: exit => this.exited(panelId, generation, exit),
       approveOnce: () => tab.approveOnce === true,
@@ -1201,16 +1209,16 @@ export class ChatTabManager {
     this.update(panelId, current => ({ ...current, initialInputSentAt: new Date().toISOString() }));
   }
 
-  /** Delivers the next queued prompt when the agent is free. */
-  private drain(panelId: string): void {
+  /** Delivers the next queued prompt when the agent is free. True when it published the tab's view. */
+  private drain(panelId: string): boolean {
     const tab = this.tab(panelId);
     const runtime = tab.runtime;
     const state = this.required(panelId);
     // A Reload or Switch goes before the next queued message, which then reaches the new profile.
-    if (state.relaunch) { this.relaunchWhenFree(panelId); return; }
-    if (!runtime?.isAlive() || runtime.isRunning() || runtime.isWorkingAlone() || tab.delivering || tab.steering || tab.loading || state.status === 'starting' || state.status === 'stopped') return;
+    if (state.relaunch) { this.relaunchWhenFree(panelId); return false; }
+    if (!runtime?.isAlive() || runtime.isRunning() || runtime.isWorkingAlone() || tab.delivering || tab.steering || tab.loading || state.status === 'starting' || state.status === 'stopped') return false;
     const next = state.queue?.[0];
-    if (!next) return;
+    if (!next) return false;
     const body = next.stored ? this.bodies.read(panelId, next.operationId) : { text: next.text, images: next.images };
     if (!body) {
       this.update(panelId, current => ({
@@ -1219,7 +1227,7 @@ export class ChatTabManager {
       }));
       this.publish(panelId);
       this.drain(panelId);
-      return;
+      return true;
     }
     tab.delivering = true;
     tab.activeAt = Date.now();
@@ -1253,8 +1261,15 @@ export class ChatTabManager {
       this.publish(panelId);
       this.drain(panelId);
     };
+    // One view, right behind the user's message (T-210). It already reads working (delivering),
+    // so the runtime's own "running" change as the prompt goes out publishes nothing new.
     this.publish(panelId);
-    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
+    tab.handingOver = true;
+    let turn: Promise<PromptResponse>;
+    try { turn = runtime.prompt(sent); }
+    finally { tab.handingOver = false; }
+    void turn.then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
+    return true;
   }
 
   /**
@@ -1483,7 +1498,7 @@ export class ChatTabManager {
     const tab = this.tab(panelId);
     const view = this.snapshot(panelId, state, tab, 0);
     this.options.send('chat-tab:view', view);
-    if (agentConfig(view.agent)?.chat?.legacyClients) this.options.send('chat-tab:state', view);
+    if (agentConfig(view.agent)?.chat?.legacyClients) this.options.sendRemote?.('chat-tab:state', view);
     this.options.onView?.(view);
     const agentState = publishedState(view, tab);
     if (tab.published === agentState) return;

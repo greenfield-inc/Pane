@@ -902,6 +902,40 @@ describe('RemotePaneClientController', () => {
     await controller.switchToLocalMode();
   });
 
+  it('passes on a host\'s chat-tab:state only until it sends chat-tab:view, so a current host\'s view reaches the window once (T-210)', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    config.client = { mode: 'remote', activeProfileId: 'views', profiles: [
+      { id: 'views', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' },
+    ] };
+    const controller = createController();
+    let restoreId = 0;
+    const chat: Array<{ channel: string; panelId: unknown }> = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') restoreId = decodeBoundary(payload, boundary.object({ restoreId: boundary.number })).restoreId;
+        if (channel.startsWith('chat-tab:')) chat.push({ channel, panelId: decodeBoundary(payload, boundary.object({ panelId: boundary.string })).panelId });
+      } },
+    });
+    await waitFor(() => restoreId > 0);
+    controller.acknowledgeRestore(10, restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    const emit = (channel: string, panelId: string) => server.emitDaemonEvent({ channel, args: [{ panelId }], timestamp: new Date().toISOString() });
+    // A host from before chat-tab:view sends only chat-tab:state: the window still gets it.
+    emit('chat-tab:state', 'old');
+    await waitFor(() => chat.length === 1);
+    // A current host sends both for older agents; the window reads one.
+    emit('chat-tab:view', 'new');
+    emit('chat-tab:state', 'new');
+    emit('chat-tab:view', 'last');
+    await waitFor(() => chat.length >= 3);
+    expect(chat).toEqual([{ channel: 'chat-tab:state', panelId: 'old' }, { channel: 'chat-tab:view', panelId: 'new' }, { channel: 'chat-tab:view', panelId: 'last' }]);
+    await controller.switchToLocalMode();
+  });
+
   it('sends the reads a restoring window makes, and still refuses a write until the workspace is restored', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);

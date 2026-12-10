@@ -548,8 +548,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     removeAgent: (id: string) => invokeIpc('chat-tab:remove-agent', id),
     onEvent: on<[event: ChatTabEvent]>('chat-tab:event'),
     onState: (callback: (view: ChatTabView) => void) => {
-      // chat-tab:view carries every agent's view; a host from before it (remote mode) sends only
-      // chat-tab:state. A view seen on both is harmless: the viewer keeps the newest.
+      // chat-tab:view carries every agent's view. This computer's host never sends chat-tab:state here;
+      // in remote mode a host from before chat-tab:view sends only that (remotePaneClient passes it on).
       const listener = (_event: Electron.IpcRendererEvent, view: ChatTabView) => callback(view);
       ipcRenderer.on('chat-tab:view', listener);
       ipcRenderer.on('chat-tab:state', listener);
