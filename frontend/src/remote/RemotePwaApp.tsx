@@ -400,14 +400,9 @@ export function RemotePwaApp() {
     if (!runtime) return;
     const request = ++panelLoadRequestRef.current;
     try {
-      // Read before awaiting: skip the extra panels:getActive round-trip when this client already knows which tab to show.
-      const before = useRemoteSessionStore.getState();
-      const preRemembered = before.hostId ? readRemoteView(before.hostId).panelIdByPaneId[sessionId] : undefined;
-      const preRouted = pushRoutePanelRef.current?.sessionId === sessionId ? pushRoutePanelRef.current.panelId : null;
-      const needsHostActive = !before.selectedPanelId && !preRemembered && !preRouted;
       const [panels, activePanel] = await Promise.all([
         runtime.getPanels(sessionId),
-        needsHostActive ? runtime.getActivePanel(sessionId).catch(() => null) : Promise.resolve(null),
+        runtime.getActivePanel(sessionId).catch(() => null),
       ]);
       if (runtime !== activeRuntimeRef.current || request !== panelLoadRequestRef.current || useRemoteSessionStore.getState().selectedSessionId !== sessionId) return;
       // Read before setPanels, which fills an empty selection with the first panel.
@@ -678,9 +673,7 @@ export function RemotePwaApp() {
       const paneId = hasSelectedSession ? currentSessionId : findFirstSessionId(nextProjects);
       if (!hasSelectedSession) selectSession(paneId);
       if (paneId && !signal.aborted && runtime === activeRuntimeRef.current) {
-        const panels = await runtime.getPanels(paneId);
-        if (signal.aborted || runtime !== activeRuntimeRef.current) return;
-        setPanels(paneId, panels);
+        await loadPanels(paneId, runtime);
       }
       setLastError(null);
     });
@@ -711,7 +704,7 @@ export function RemotePwaApp() {
       // alive through an initial network failure; auth errors stop immediately.
       return runtime;
     }
-  }, [loadAffordances, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, resetHostState, resyncHost, setPanels, setProjects]);
+  }, [loadAffordances, loadArchivedIfShown, loadPanels, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, resetHostState, selectSession, setLastError, setProjects]);
 
   useEffect(() => {
     if (!pendingPushRoute || profilesLoading) return;

@@ -101,6 +101,7 @@ export const NOT_IN_CI = {
   'tests/panel-status-render-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',
   'tests/session-output-perf.spec.ts': 'Render-count measurement; needs PANE_REACT_SCAN=1 on the runner and the dev server.',
   'tests/terminal-frames.perf.spec.ts': '120 Hz frame harness; needs PANE_FRAME_HARNESS=1 and a running dev server, and measures rather than checks.',
+  'tests/nbr-ui-bench.spec.ts': 'Wire-byte and frame-latency benchmark harness (playwright -c playwright.nbr.config.ts); measures performance metrics rather than CI functional assertions.',
   'tests/session-activity-real.spec.ts': 'Spends real Claude Code and Codex model turns; runs only by hand with SESSION_ACTIVITY_REAL=1.',
   'tests/sidebar-compact.known-bug.spec.ts': 'Fails on product bug #1561 (the compact rail toggle is covered in a short window); back in CI once fixed.',
   'tests/command-palette.speed.spec.ts': 'Speed budgets (16 ms ranking, 100 ms repaint) that a 4-vCPU CI runner misses; run by hand.',
