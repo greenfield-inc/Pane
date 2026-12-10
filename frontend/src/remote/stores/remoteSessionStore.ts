@@ -108,12 +108,12 @@ export const useRemoteSessionStore = create<RemoteSessionState>((set, get) => ({
       const openMatches = openView?.internalSession.id === updated.id;
       if (openMatches) matched = true;
       if (!projectsChanged && !openMatches) return state;
-      return {
-        ...(projectsChanged ? { projects: nextProjects } : {}),
-        ...(openMatches && openView
-          ? { openOrchestrationSession: { ...openView, internalSession: { ...openView.internalSession, ...updated } } }
-          : {}),
-      };
+      const patch: Partial<RemoteSessionState> = {};
+      if (projectsChanged) patch.projects = nextProjects;
+      if (openMatches && openView) {
+        patch.openOrchestrationSession = { ...openView, internalSession: { ...openView.internalSession, ...updated } };
+      }
+      return patch;
     });
     return matched;
   },

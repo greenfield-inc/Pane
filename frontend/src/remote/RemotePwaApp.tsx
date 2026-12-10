@@ -123,6 +123,7 @@ const INITIAL_CONNECTION: ConnectionState = {
   connectionErrorKind: null, lastSeenAt: null,
 };
 function connectionReducer(state: ConnectionState, update: Partial<ConnectionState>): ConnectionState {
+  // SAFETY: `update` is `Partial<ConnectionState>`, so every own key is a `keyof ConnectionState`.
   for (const key of Object.keys(update) as Array<keyof ConnectionState>) {
     if (!Object.is(state[key], update[key])) {
       return { ...state, ...update };
@@ -134,13 +135,11 @@ function connectionReducer(state: ConnectionState, update: Partial<ConnectionSta
 const DESKTOP_SIDEBAR_QUERY = '(min-width: 768px)';
 function useIsDesktopSidebar(): boolean {
   const [matches, setMatches] = useState(() => (
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(DESKTOP_SIDEBAR_QUERY).matches
-      : false
+    globalThis.window?.matchMedia?.(DESKTOP_SIDEBAR_QUERY).matches ?? false
   ));
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(DESKTOP_SIDEBAR_QUERY);
+    const mql = globalThis.window?.matchMedia?.(DESKTOP_SIDEBAR_QUERY);
+    if (!mql) return;
     setMatches(mql.matches);
     const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
     mql.addEventListener('change', onChange);

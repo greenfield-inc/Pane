@@ -215,7 +215,7 @@ const DEFAULT_STOP_GRACE_MS = 1_000;
 const REMOTE_VISIBILITY_VIEWER_STALE_MS = 15 * 60 * 1000;
 const MIN_COMPRESS_BODY_BYTES = 256;
 const GZIP_HEADERS = { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } as const;
-const HAS_ZSTD = typeof zstdCompress === 'function';
+const HAS_ZSTD = Boolean(zstdCompress);
 const VOICE_DEEPGRAM_STREAM_PATH = '/voice/deepgram-stream';
 /** `/ports/<port>`: a WebSocket that carries raw TCP bytes to that host loopback port. */
 const PORT_STREAM_PATH = /^\/ports\/(\d{1,5})$/;
@@ -1945,8 +1945,12 @@ export class PaneRemoteHttpApiServer {
       getRemoteRuntimeIdFromRequest(request, invokeRequest.runtimeId),
     );
     const viewerKey = sanitizeVisibilityViewerPart(rawViewerId);
-    if (invokeRequest.channel === 'terminal:setVisibility' && typeof args[0] === 'string' && typeof args[1] === 'boolean') {
-      this.recordClientTerminalVisibility(clientPrefix, viewerKey, args[0], args[1]);
+    if (invokeRequest.channel === 'terminal:setVisibility') {
+      const panelId = decodeOptionalBoundary(args[0], boundary.nonEmptyString);
+      const isVisible = decodeOptionalBoundary(args[1], boundary.boolean);
+      if (panelId !== undefined && isVisible !== undefined) {
+        this.recordClientTerminalVisibility(clientPrefix, viewerKey, panelId, isVisible);
+      }
     }
     args[2] = `${clientPrefix}:viewer:${viewerKey}`;
     return args;
@@ -2029,11 +2033,20 @@ export class PaneRemoteHttpApiServer {
   }
 }
 
+const terminalOutputPanelIdSchema = boundary.object({
+  panelId: boundary.nonEmptyString,
+});
+
 function extractTerminalOutputPanelId(arg: JsonValue | undefined): string | null {
-  if (!arg || typeof arg !== 'object' || Array.isArray(arg)) return null;
-  const panelId = (arg as Record<string, JsonValue>).panelId;
-  return typeof panelId === 'string' && panelId.length > 0 ? panelId : null;
+  return decodeOptionalBoundary(arg, terminalOutputPanelIdSchema)?.panelId ?? null;
 }
+
+const terminalStateCompactionSchema = boundary.object({
+  isAlternateScreen: boundary.optional(boundary.boolean),
+  serializedBuffer: boundary.optional(boundary.string),
+  scrollbackBuffer: boundary.optional(boundary.union(boundary.string, boundary.array(boundary.string))),
+  alternateScreenBuffer: boundary.optional(boundary.string),
+});
 
 /**
  * Strips unused duplicate buffers from remote `terminal:getState` responses:
@@ -2041,25 +2054,31 @@ function extractTerminalOutputPanelId(arg: JsonValue | undefined): string | null
  *   so sending the raw `scrollbackBuffer` and `alternateScreenBuffer` alongside it doubles/triples wire bytes.
  * - Normal-buffer restore never reads `alternateScreenBuffer`.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Remote invoke boundary handles heterogeneous channel payloads.
-function compactRemoteInvokeResult(channel: string, result: unknown): unknown {
-  if (channel !== 'terminal:getState' || !result || typeof result !== 'object' || Array.isArray(result)) {
+type RemoteInvokeResult = Awaited<ReturnType<PaneCommandRegistry['invokeRemote']>>;
+
+function compactRemoteInvokeResult(channel: string, result: RemoteInvokeResult): RemoteInvokeResult {
+  if (channel !== 'terminal:getState') {
     return result;
   }
-  const state = result as Record<string, unknown>;
+  const state = decodeOptionalBoundary(result, terminalStateCompactionSchema);
+  if (!state) {
+    return result;
+  }
+  // SAFETY: `terminalStateCompactionSchema` decoded `result` as a non-null plain object.
+  const source = result as Record<string, RemoteInvokeResult>;
   const isAlternateScreen = state.isAlternateScreen === true;
-  const hasSerialized = typeof state.serializedBuffer === 'string' && state.serializedBuffer.length > 0;
+  const hasSerialized = Boolean(state.serializedBuffer && state.serializedBuffer.length > 0);
   if (isAlternateScreen && hasSerialized) {
     if (!state.scrollbackBuffer && !state.alternateScreenBuffer) return result;
     return {
-      ...state,
+      ...source,
       scrollbackBuffer: '',
       alternateScreenBuffer: '',
     };
   }
   if (!isAlternateScreen && state.alternateScreenBuffer) {
     return {
-      ...state,
+      ...source,
       alternateScreenBuffer: '',
     };
   }
@@ -2194,6 +2213,7 @@ function selectJsonEncoding(request: IncomingMessage): 'zstd' | 'br' | 'gzip' | 
 // to a microtask delivers single events immediately while packing same-tick bursts
 // into one deflate block instead of flushing per write.
 function createSseGzipStream(response: ServerResponse): FlushableSseStream {
+  // SAFETY: We attach `scheduleSseFlush` immediately below before returning this gzip stream.
   const gzipStream = createGzip({ flush: zlibConstants.Z_NO_FLUSH, level: 6 }) as FlushableSseStream & ReturnType<typeof createGzip>;
   let flushScheduled = false;
   gzipStream.scheduleSseFlush = () => {

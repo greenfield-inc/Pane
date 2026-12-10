@@ -11,9 +11,9 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 
 const gzipAsync = promisify(gzip);
 const brotliAsync = promisify(brotliCompress);
-const zstdAsync = typeof zstdCompress === 'function' ? promisify(zstdCompress) : null;
+const zstdAsync = promisify(zstdCompress);
 
-export type StaticAssetEncoding = 'zstd' | 'br' | 'gzip' | 'identity';
+type StaticAssetEncoding = 'zstd' | 'br' | 'gzip' | 'identity';
 
 export interface RemotePwaAssetResponse {
   handled: boolean;
@@ -210,7 +210,7 @@ function parseAcceptedStaticEncoding(acceptEncoding: string | null | undefined):
     }
     if (q > 0) weights.set(coding, Math.max(weights.get(coding) ?? 0, q));
   }
-  const candidates: StaticAssetEncoding[] = zstdAsync ? ['br', 'zstd', 'gzip'] : ['br', 'gzip'];
+  const candidates: StaticAssetEncoding[] = ['br', 'zstd', 'gzip'];
   let best: StaticAssetEncoding = 'identity';
   let bestQ = 0;
   for (const candidate of candidates) {
@@ -244,7 +244,7 @@ async function compressStaticBuffer(raw: Buffer, encoding: StaticAssetEncoding):
           [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
         },
       });
-    } else if (encoding === 'zstd' && zstdAsync) {
+    } else if (encoding === 'zstd') {
       compressed = await zstdAsync(raw);
     } else {
       compressed = await gzipAsync(raw, { level: 6 });
@@ -283,12 +283,14 @@ async function readAsset(
     : 'identity';
 
   if (etag && etagMatches(options.ifNoneMatch, etag)) {
-    const headers: Record<string, string> = {
+    const headers: NonNullable<RemotePwaAssetResponse['headers']> = {
       'Cache-Control': cacheControl,
       ETag: etag,
-      ...(compressible ? { Vary: 'Accept-Encoding' } : {}),
       ...APP_SECURITY_HEADERS,
     };
+    if (compressible) {
+      headers.Vary = 'Accept-Encoding';
+    }
     return {
       handled: true,
       statusCode: 304,
@@ -314,15 +316,19 @@ async function readAsset(
     if (cacheKey) setCachedAsset(cacheKey, cached);
   }
 
-  const headers: Record<string, string> = {
+  const headers: NonNullable<RemotePwaAssetResponse['headers']> = {
     'Cache-Control': cacheControl,
     'Content-Length': String(cached.body.byteLength),
     'Content-Type': getContentType(filePath),
     ETag: cached.etag,
-    ...(compressible ? { Vary: 'Accept-Encoding' } : {}),
-    ...(cached.encoding !== 'identity' ? { 'Content-Encoding': cached.encoding } : {}),
     ...APP_SECURITY_HEADERS,
   };
+  if (compressible) {
+    headers.Vary = 'Accept-Encoding';
+  }
+  if (cached.encoding !== 'identity') {
+    headers['Content-Encoding'] = cached.encoding;
+  }
 
   return {
     handled: true,

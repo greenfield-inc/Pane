@@ -2810,7 +2810,7 @@ async function requestJson(
       headers: {
         ...options.headers,
         // The host compresses answers of 256 B or more when asked: zstd/br/gzip cut slow-link wire bytes sharply.
-        'Accept-Encoding': typeof createZstdDecompress === 'function' ? 'zstd, br, gzip' : 'br, gzip',
+        'Accept-Encoding': 'zstd, br, gzip',
         'Content-Length': Buffer.byteLength(body),
       },
     }, (response) => {
@@ -2838,7 +2838,7 @@ async function requestJson(
 async function readResponseBody(response: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   const encoding = String(response.headers['content-encoding'] ?? '').trim().toLowerCase();
-  const body = encoding === 'zstd' && typeof createZstdDecompress === 'function'
+  const body = encoding === 'zstd'
     ? response.pipe(createZstdDecompress())
     : encoding === 'br'
       ? response.pipe(createBrotliDecompress())

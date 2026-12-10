@@ -16,13 +16,32 @@ interface FrameMetrics {
   domMutations: number;
 }
 
+interface InvokeStats {
+  count: number;
+  txBytes: number;
+  rxBytes: number;
+  byChannel: Record<string, number>;
+}
+
+interface BenchGitStatus {
+  state: string;
+  ahead: number;
+  behind: number;
+  hasUncommittedChanges: boolean;
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+}
+
 const FRAME_SAMPLER_INIT = () => {
+  const deltas: number[] = [];
+  const longTasks: number[] = [];
   const state = {
     active: false,
     rafId: 0,
     lastTs: 0,
-    deltas: [] as number[],
-    longTasks: [] as number[],
+    deltas,
+    longTasks,
     mutations: 0,
   };
 
@@ -89,14 +108,16 @@ const FRAME_SAMPLER_INIT = () => {
 
 async function measureFrames<T>(page: Page, action: () => Promise<T>): Promise<{ result: T; metrics: FrameMetrics }> {
   await page.evaluate(() => {
+    // SAFETY: `FRAME_SAMPLER_INIT` installs `__nbrStartFrameSample` via `addInitScript` before navigation.
     (window as typeof window & { __nbrStartFrameSample: () => void }).__nbrStartFrameSample();
   });
   const result = await action();
   // Let pending paints/callbacks flush for 120ms so stalls caused by the action are captured
   await page.waitForTimeout(120);
-  const metrics = await page.evaluate(() =>
-    (window as typeof window & { __nbrStopFrameSample: () => FrameMetrics }).__nbrStopFrameSample(),
-  );
+  const metrics = await page.evaluate(() => (
+    // SAFETY: `FRAME_SAMPLER_INIT` installs `__nbrStopFrameSample` via `addInitScript` before navigation.
+    (window as typeof window & { __nbrStopFrameSample: () => FrameMetrics }).__nbrStopFrameSample()
+  ));
   return { result, metrics };
 }
 
@@ -113,7 +134,7 @@ test.describe('NBR UI & Mobile Latency Benchmark', () => {
     await page.addInitScript(FRAME_SAMPLER_INIT);
 
     // Track every remote /invoke call, channel count, and raw JSON bytes
-    const invokeStats: { count: number; txBytes: number; rxBytes: number; byChannel: Record<string, number> } = {
+    const invokeStats: InvokeStats = {
       count: 0,
       txBytes: 0,
       rxBytes: 0,
@@ -139,6 +160,7 @@ test.describe('NBR UI & Mobile Latency Benchmark', () => {
       invokeStats.count += 1;
       invokeStats.txBytes += Buffer.byteLength(body, 'utf8');
       try {
+        // SAFETY: `/invoke` POST requests always serialize a JSON envelope with an optional `channel` string.
         const parsed = JSON.parse(body) as { channel?: string };
         const ch = parsed.channel ?? 'unknown';
         invokeStats.byChannel[ch] = (invokeStats.byChannel[ch] ?? 0) + 1;
@@ -160,6 +182,7 @@ test.describe('NBR UI & Mobile Latency Benchmark', () => {
     resetInvokeStats();
     const { metrics: streamingFrames } = await measureFrames(page, async () => {
       await page.evaluate(async () => {
+        // SAFETY: `openConnectedRemotePwa` installs `__paneRemoteEmit` on `window`.
         const emit = (window as typeof window & {
           __paneRemoteEmit?: (channel: string, args: unknown[]) => void;
         }).__paneRemoteEmit;
@@ -302,9 +325,10 @@ test.describe('NBR UI & Mobile Latency Benchmark', () => {
 
     const { metrics: desktopBurstFrames } = await measureFrames(page, async () => {
       await page.evaluate(async () => {
+        // SAFETY: `installElectronApiMock` installs `__paneTestElectronMock` on `window`.
         const mock = (window as typeof window & {
           __paneTestElectronMock: {
-            emitGitStatusUpdated: (sessionId: string, gitStatus: Record<string, unknown>) => void;
+            emitGitStatusUpdated: (sessionId: string, gitStatus: BenchGitStatus) => void;
           };
         }).__paneTestElectronMock;
         for (let i = 0; i < 30; i += 1) {

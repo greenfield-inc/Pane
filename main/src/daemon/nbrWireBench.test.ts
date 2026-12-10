@@ -64,12 +64,14 @@ async function startByteCountingProxy(targetHost: string, targetPort: number): P
   });
 
   const addr = server.address();
-  if (!addr || typeof addr === 'string') {
+  if (!addr || !('port' in Object(addr))) {
     throw new Error('Byte counting proxy did not bind a TCP port');
   }
+  // SAFETY: Checked `'port' in Object(addr)` above, so `addr` is `net.AddressInfo`.
+  const tcpAddr = addr as net.AddressInfo;
 
   return {
-    port: addr.port,
+    port: tcpAddr.port,
     reset() {
       txBytes = 0;
       rxBytes = 0;
@@ -89,7 +91,7 @@ async function startByteCountingProxy(targetHost: string, targetPort: number): P
 function decompressBuffer(encoding: string | undefined, raw: Buffer): Buffer {
   const normalized = (encoding ?? '').trim().toLowerCase();
   if (normalized === 'br') return zlib.brotliDecompressSync(raw);
-  if (normalized === 'zstd' && typeof zlib.zstdDecompressSync === 'function') return zlib.zstdDecompressSync(raw);
+  if (normalized === 'zstd') return zlib.zstdDecompressSync(raw);
   if (normalized === 'gzip') return zlib.gunzipSync(raw);
   if (normalized === 'deflate') return zlib.inflateSync(raw);
   return raw;
@@ -270,16 +272,33 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
     const registry = new PaneCommandRegistry();
 
     // Register synthetic live terminals on real terminalPanelManager so getTerminalState executes the real code path.
-    const internalTerminals = (terminalPanelManager as unknown as {
-      terminals: Map<string, Record<string, unknown>>;
-    }).terminals;
+    interface BenchTerminalRecord {
+      panelId: string;
+      sessionId: string;
+      isVisible: boolean;
+      isAlternateScreen: boolean;
+      scrollbackBuffer: string;
+      alternateScreenBuffer: string;
+      outputBuffer: string;
+      outputFlushTimer: NodeJS.Timeout | null;
+      lastActivity: Date;
+      screenEmulator: { restoreSnapshot: () => Promise<{ isAlternateScreen: boolean; serialized: string }> };
+    }
+    interface BenchTerminalStore {
+      terminals: Map<string, BenchTerminalRecord>;
+    }
+    const readTerminalStore = <Access,>(manager: typeof terminalPanelManager): Access => {
+      // SAFETY: Mirrors the private `terminals` map on `TerminalPanelManager` for this benchmark fixture.
+      return manager as Access;
+    };
+    const terminalStore = readTerminalStore<BenchTerminalStore>(terminalPanelManager).terminals;
     const benchPanelIds: string[] = [];
     for (let i = 0; i < 5; i += 1) {
       const panelId = `pane-0-${i}-term-0`;
       const isAlt = i < 3; // 3 TUI alternate-screen (Claude Code), 2 normal shells
       const bufs = buildRealisticTerminalBuffers(i);
       benchPanelIds.push(panelId);
-      internalTerminals.set(panelId, {
+      terminalStore.set(panelId, {
         panelId,
         sessionId: `pane-0-${i}`,
         isVisible: true,
@@ -298,7 +317,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
       });
     }
     cleanups.push(async () => {
-      for (const id of benchPanelIds) internalTerminals.delete(id);
+      for (const id of benchPanelIds) terminalStore.delete(id);
     });
 
     registry.register('sessions:get-all-with-projects', async () => ({ success: true, data: projects }));
@@ -346,6 +365,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
         JSON.stringify({ channel, args, runtimeId: 'nbr-runtime-1', clientLabel: 'Pane PWA on iPhone' }),
       );
       expect(res.statusCode).toBe(200);
+      // SAFETY: HTTP 200 `/invoke` always returns `{ ok, result }` JSON payload.
       return JSON.parse(res.body.toString('utf8')) as { ok: boolean; result: unknown };
     };
 
@@ -364,14 +384,15 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
     for (const assetPath of assetPaths) {
       const res = await rawRequest(proxy.port, 'GET', assetPath, { 'Accept-Encoding': browserAcceptEncoding });
       expect(res.statusCode).toBe(200);
-      if (assetPath === '/app/' && typeof res.headers.etag === 'string') {
+      if (assetPath === '/app/' && res.headers.etag && !Array.isArray(res.headers.etag)) {
         htmlEtag = res.headers.etag;
       }
     }
     // Warm reload of /app/ using ETag if supported
     if (assetPaths.length > 0) {
-      const warmHeaders: Record<string, string> = { 'Accept-Encoding': browserAcceptEncoding };
-      if (htmlEtag) warmHeaders['If-None-Match'] = htmlEtag;
+      const warmHeaders = htmlEtag
+        ? { 'Accept-Encoding': browserAcceptEncoding, 'If-None-Match': htmlEtag }
+        : { 'Accept-Encoding': browserAcceptEncoding };
       const warmRes = await rawRequest(proxy.port, 'GET', '/app/', warmHeaders);
       expect([200, 304]).toContain(warmRes.statusCode);
     }
