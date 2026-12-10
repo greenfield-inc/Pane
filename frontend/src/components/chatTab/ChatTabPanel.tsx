@@ -11,6 +11,7 @@ import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, 
 import { rejectOption } from '../../../../shared/chatTabPermissions';
 import { chatTabViewer, firstPaintWindow, type ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { switchMark } from '../../../../shared/switchMarks';
+import { outgoing, outgoingWorks, queueWithOutgoing, withOutgoing } from '../../../../shared/chatTabOutgoing';
 import { useSessionShow } from '../../contexts/SessionShowContext';
 import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
@@ -41,7 +42,7 @@ import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile
 import { describeUpload } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
-import { draftAttachments, shownComposers } from './chatDrafts';
+import { addAttachmentsInOrder, draftAttachments, restoreDraft, shownComposers, unsentParts } from './chatDrafts';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
@@ -347,13 +348,14 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [picking, setPicking] = useState(false);
   const loadConversations = useCallback(() => client.conversations(panelId), [client, panelId]);
   const resumeConversation = useCallback((sessionId: string) => client.resume(panelId, sessionId), [client, panelId]);
-  const messages = useMemo(() => snapshot.transcript?.messages ?? [], [snapshot.transcript?.messages]);
+  // A message sent from here shows at once, until the host's copy (same ID) takes its place (T-209).
+  const messages = useMemo(() => withOutgoing(snapshot.transcript?.messages ?? [], snapshot.outgoing, snapshot.hasNewer), [snapshot.transcript?.messages, snapshot.outgoing, snapshot.hasNewer]);
   useEffect(() => { switchMark('chat:mount', { panelId }); }, [panelId]);
   useLayoutEffect(() => { switchMark('chat:commit', { panelId, n: messages.length }); }, [panelId, messages.length]);
   const followLiveEnd = useRef<(() => void) | undefined>(undefined);
-  /** The sent message's transcript ID: when the host's copy of it renders, the chat follows the live end once more. */
+  /** The sent message's ID: once it renders (drawn here at once, then the host's copy), the chat follows the live end, before that frame paints. */
   const followSent = useRef<string | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const sent = followSent.current;
     if (!sent || !messages.some(message => message.id === `user:${sent}` || message.id === steeredMessageId(sent))) return;
     followSent.current = undefined;
@@ -369,7 +371,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const element = viewportRef.current;
     if (paged && element && !snapshot.hasNewer && element.scrollHeight - element.scrollTop - element.clientHeight < 2) setPaged(false);
   };
-  const working = view?.status === 'working' || view?.status === 'blocked';
+  // From Enter, until the host's view says so itself (T-209).
+  const working = view?.status === 'working' || view?.status === 'blocked' || outgoingWorks(snapshot.outgoing, snapshot.confirmingDelivery);
+  const queue = useMemo(() => queueWithOutgoing(view?.queue ?? [], snapshot.outgoing), [view?.queue, snapshot.outgoing]);
+  const unsentIds = useMemo(() => new Set(snapshot.outgoing?.queued && !snapshot.outgoing.copied ? [snapshot.outgoing.operationId] : []), [snapshot.outgoing]);
   const turns = useMemo(() => chatTurns(messages, { running: working }), [messages, working]);
   // The tab's profile names the newest replies only when the window shows the live end of the conversation
   // the view describes, and it is the profile this run of the agent started with: a Switch publishes its
@@ -459,14 +464,26 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     queue?.querySelector<HTMLElement>('button')?.focus();
   };
 
+  /**
+   * The host refused a message it has no record of: its bubble goes and it is back in the box, its
+   * text, picks and attachments ahead of anything added since (T-209). Through the viewer, so it lands
+   * in the composer shown now even when this mount has since gone.
+   */
+  const restoreUnsent = (operationId: string) => {
+    const parts = unsentParts.get(operationId);
+    unsentParts.delete(operationId);
+    const sent = viewer.snapshot().outgoing;
+    if (sent?.operationId !== operationId) return;
+    viewer.setOutgoing(undefined);
+    void restoreDraft(viewer, { text: sent.typed, parts });
+  };
   /** True when the host took the message. */
   const settle = (receipt: AgentChatReceipt): boolean => {
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-    if (receipt.state === 'failed') return false;
-    composerMenu.clearPicks();
-    viewer.setDraft('');
-    runtime.thread.composer.setText('');
+    if (receipt.state === 'failed') { restoreUnsent(receipt.operationId); return false; }
+    unsentParts.delete(receipt.operationId);
+    viewer.acceptOutgoing(receipt.operationId);
     noteSendConfirmed(panelId);
     return true;
   };
@@ -480,7 +497,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // Pane refused it (too large, the chat stopped): with no record of it, nothing was sent, so the
       // composer is free again with the message still in it. Unreachable, it may have gone through.
       const known = await client.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
-      if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); return false; }
+      if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); restoreUnsent(request.operationId); return false; }
       if (known?.receipt) return settle(known.receipt);
       viewer.setError(`${reason} Check delivery before sending again.`);
       return false;
@@ -513,20 +530,30 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         if (!match) throw new Error('This image could not be read. Attach it again.');
         return [{ mimeType: match[1], data: match[2] }];
       });
-      viewer.setDraft(text);
-      // The composer clears before onNew; keep the text until the host confirms it.
-      runtime.thread.composer.setText(text);
       const waitingPermissions = view?.permissions ?? [];
-      // Sending returns to the live end, wherever the reader had paged to.
-      setPaged(false);
-      if (viewer.snapshot().hasNewer) await viewer.jumpToLatest();
-      requestAnimationFrame(() => followLiveEnd.current?.());
       const operationId = crypto.randomUUID();
       const request: ChatTabSend = { operationId, text: composerMenu.prompt(text), images: imageParts };
+      // What goes back into the box if the host refuses it: the box's own text (not an attached file's), its picks and attachments.
+      const typed = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+      unsentParts.set(operationId, { attachments: message.attachments ?? [], picks: composerMenu.takePicks() });
       // Send now only means something while a turn runs; otherwise it is a plain send.
       if (now && working) request.now = true;
+      // The message shows in this frame (T-209): the composer cleared itself before onNew, the bubble
+      // goes at the end of the conversation and the chat reads as working. While the agent is busy the
+      // host queues it (D-193), so it shows as a queued row instead. A refusal puts the text back.
+      const queued = !!request.now || working || view?.status === 'starting' || !!view?.queue.length;
+      viewer.setDraft('');
+      viewer.setOutgoing(outgoing(request, { queued, typed }));
       followSent.current = operationId;
-      if (!await deliver(request, true)) return;
+      // Delivery starts now, holding the send slot, whatever the read below takes.
+      const delivered = deliver(request, true);
+      // Sending returns to the live end, wherever the reader had paged to: the bubble shows once it is read.
+      setPaged(false);
+      if (viewer.snapshot().hasNewer) {
+        await viewer.jumpToLatest();
+        requestAnimationFrame(() => followLiveEnd.current?.());
+      }
+      if (!await delivered) return;
       // Typing while an approval waits tells the agent what to do instead (round 2): once the message is in.
       await Promise.all(waitingPermissions.map(permission => {
         const reject = rejectOption(permission);
@@ -553,18 +580,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // image (or a file still copying) is added again from the file itself. One the chat now
       // refuses says why through attachmentAddError, below.
       void (async () => {
-        for (const { id, type, name, contentType, content, file } of saved) {
-          const restored = content ? { id, type, name, contentType, content } : file;
-          if (!restored) continue;
-          // On to the next once this one shows, without waiting for a file to copy again.
-          const count = composer.getState().attachments.length;
-          let stopWatching = () => {};
-          const shown = new Promise<void>(resolve => {
-            stopWatching = composer.subscribe(() => { if (composer.getState().attachments.length > count) resolve(); });
-          });
-          await Promise.race([composer.addAttachment(restored).catch(() => undefined), shown]);
-          stopWatching();
-        }
+        await addAttachmentsInOrder(composer, saved);
         restoring.done = true;
         // Left before every attachment was back: the saved list stays whole for next time.
         if (restoring.mounted > 0) save();
@@ -786,7 +802,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const menuOpen = !!composerMenu.menu;
 
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
-    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
+    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={working && view?.status === 'idle' ? 'working' : view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
       <FindBar panelId={panelId} />
       {dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
@@ -867,12 +883,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <button type="button" className="chat-button chat-button-outline" onClick={() => setConfirmClear(false)}>Cancel</button>
           <button type="button" className="chat-button chat-button-primary" disabled={disabled} onClick={clearConversation}>Clear</button>
         </dialog>}
-        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} label={rendering.queued}
+        <ChatQueue queue={queue} unsent={unsentIds} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} label={rendering.queued}
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
         {view && <ChatStatusBar context={view.context} tasks={view.tasks}
-          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={!menuOnRow} onClear={clearable && !disabled ? requestClear : undefined}
+          queued={queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={!menuOnRow} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
@@ -882,7 +898,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
             placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}

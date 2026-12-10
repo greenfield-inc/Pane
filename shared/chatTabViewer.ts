@@ -1,5 +1,6 @@
 import { STREAM_FRAME_MS } from './constants/streamCadence';
 import { switchMark } from './switchMarks';
+import { inTranscript, reconcileOutgoing, type ChatTabOutgoing } from './chatTabOutgoing';
 import type { AgentChatMessage } from './types/agentChat';
 import { applyChatTabEvent, type ChatTabClient, type ChatTabEvent, type ChatTabSend, type ChatTabTranscript, type ChatTabView } from './types/chatTab';
 
@@ -10,6 +11,8 @@ export interface ChatTabViewerState {
   draft: string;
   /** A send whose receipt has not come back; kept so it can be checked or retried with the same ID. */
   pendingDelivery?: ChatTabSend;
+  /** A message sent from this screen, drawn until the host's copy replaces it (chatTabOutgoing.ts). */
+  outgoing?: ChatTabOutgoing;
   /**
    * The pending send's first request is out and its answer is not overdue. The composer
    * calls delivery unconfirmed only for a pending send with this off.
@@ -72,14 +75,24 @@ export class ChatTabViewer {
   /** When the window prime() last painted was read (performance.now()); a fresh one moves the attach's read after the paint. */
   private primedAt = 0;
   private keepOnClose = true;
+  /** Reads started so far, and how many had started when the outgoing send's receipt came: only a later read can say the host has no copy of it. */
+  private reads = 0;
+  private readsAtAccept = 0;
 
   constructor(private chatClient: ChatTabClient, readonly panelId: string) {}
 
   snapshot = (): ChatTabViewerState => this.state;
 
   private publish(patch: Partial<ChatTabViewerState>): void {
-    this.state = { ...this.state, ...patch };
+    this.apply(patch);
     this.notify();
+  }
+
+  /** Takes a change in, and lets go of an outgoing send the host's copy has replaced. */
+  private apply(patch: Partial<ChatTabViewerState>): void {
+    const next = { ...this.state, ...patch };
+    if (next.outgoing) next.outgoing = reconcileOutgoing(next.outgoing, next.transcript, next.view);
+    this.state = next;
   }
 
   /**
@@ -87,7 +100,7 @@ export class ChatTabViewer {
    * first event of a burst redraws immediately, the rest together at the frame's end.
    */
   private publishLive(patch: Partial<ChatTabViewerState>): void {
-    this.state = { ...this.state, ...patch };
+    this.apply(patch);
     if (this.frame) return;
     const wait = this.notifiedAt + STREAM_FRAME_MS - performance.now();
     if (wait <= 0) this.notify();
@@ -132,6 +145,17 @@ export class ChatTabViewer {
   setDraft(draft: string): void { this.publish({ draft }); }
   setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); }
   setError(error?: string): void { this.publish({ error }); }
+
+  /** Draws a message sent from this screen at once (or stops drawing it: undefined, as when the host refused it). */
+  setOutgoing(outgoing?: ChatTabOutgoing): void { this.publish({ outgoing }); }
+
+  /** The host took the outgoing message: its copy, or its queue entry, is on the way. */
+  acceptOutgoing(operationId: string): void {
+    const sent = this.state.outgoing;
+    if (sent?.operationId !== operationId || sent.accepted) return;
+    this.readsAtAccept = this.reads;
+    this.publish({ outgoing: { ...sent, accepted: true } });
+  }
 
   /**
    * Runs one send or delivery check for `request` and keeps it as the pending send; `attempt`
@@ -227,7 +251,21 @@ export class ChatTabViewer {
       // History replays while a tab starts; the window is only complete once it has.
       const finishedStarting = this.state.view?.status === 'starting' && view.status !== 'starting';
       if (finishedStarting) switchMark('chat:ready', { panelId: this.panelId });
-      this.publish({ view: { ...view, transcript: undefined } });
+      const patch: Partial<ChatTabViewerState> = { view: { ...view, transcript: undefined } };
+      // A view after the host took the outgoing message and moved it on from its queue: once its copy is in, the
+      // host's status is the one shown. (An idle view still listing it comes before the host delivers it.)
+      // And one after its copy is in says how the turn is going, receipt or not (see viewAfterCopy).
+      const sent = this.state.outgoing;
+      if (sent && !view.queue.some(item => item.operationId === sent.operationId)) {
+        const afterCopy = inTranscript(this.state.transcript, sent.operationId);
+        if ((sent.accepted && !sent.viewSinceAccepted) || (afterCopy && !sent.viewAfterCopy)) {
+          const next: ChatTabOutgoing = { ...sent };
+          if (sent.accepted) next.viewSinceAccepted = true;
+          if (afterCopy) next.viewAfterCopy = true;
+          patch.outgoing = next;
+        }
+      }
+      this.publish(patch);
       if ((newGeneration || finishedStarting) && view.status !== 'starting') void this.resync();
     });
     const reconnect = client.onReconnect?.(() => { void this.refresh(); });
@@ -252,6 +290,7 @@ export class ChatTabViewer {
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
     const transport = this.transport;
+    const readNumber = ++this.reads;
     switchMark('chat:get:start', { panelId: this.panelId });
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
     // meanwhile queue and apply onto its answer, so one fetch closes a gap even while the chat streams.
@@ -261,6 +300,8 @@ export class ChatTabViewer {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
       if (transport !== this.transport) return;
       let transcript = view.transcript;
+      // The read's own window and view come from one moment on the host (before the events heard meanwhile).
+      const readCopy = !!this.state.outgoing && inTranscript(transcript, this.state.outgoing.operationId);
       // A copy older than the window shown (a held copy behind the live events, T-116 PR 6) never
       // replaces it: the conversation would jump backwards. The events that arrived meanwhile apply to
       // the newer window, so they are neither lost nor taken for a gap. A host's own read is never older.
@@ -283,7 +324,16 @@ export class ChatTabViewer {
       // Closed before this read landed: it keeps what a close keeps, and counts toward the five.
       const closed = this.listeners.size === 0;
       if (closed && transcript) transcript = this.keepOnClose ? newest(transcript) : undefined;
-      this.publish({ view: { ...view, transcript: undefined }, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
+      // A read begun after the host took the outgoing message that holds no copy of it in the window
+      // or the queue: it went (removed from the queue, or the conversation was cleared), so the bubble does too.
+      const sent = this.state.outgoing;
+      const gone = !!sent?.accepted && readNumber > this.readsAtAccept && !reconcileOutgoing(sent, transcript, view)?.copied
+        && !view.queue.some(item => item.operationId === sent.operationId);
+      const patch: Partial<ChatTabViewerState> = { view: { ...view, transcript: undefined }, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined };
+      if (gone) patch.outgoing = undefined;
+      // A read holding the copy, whose view no longer lists it as waiting, says how the turn is going.
+      else if (sent && readCopy && !sent.viewAfterCopy && !view.queue.some(item => item.operationId === sent.operationId)) patch.outgoing = { ...sent, viewAfterCopy: true };
+      this.publish(patch);
       if (closed && transcript) keepClosed(this);
     }).catch(error => {
       if (transport !== this.transport) return;

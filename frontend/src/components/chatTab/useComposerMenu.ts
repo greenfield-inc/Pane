@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObje
 import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchedParts, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
 import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
+import type { ChatTabViewer } from '../../../../shared/chatTabViewer';
 import type { ChatMenuCommand } from './chatCommands';
 import { rowId, type ComposerMenu, type ComposerRow } from './composerRows';
 import { useComposerTrigger } from './useComposerTrigger';
@@ -10,12 +11,24 @@ import { useFileSearch, type FileSearch } from './useFileSearch';
 import { useSessionMentionRows } from './useSessionMentionRows';
 
 type PickedMark = ComposerMark & { session?: SessionMention };
-type PickedReferences = { text: string; marks: PickedMark[] };
+export type PickedReferences = { text: string; marks: PickedMark[] };
 const savedPicks = new WeakMap<object, PickedReferences>();
 const NO_SKILLS = new Set<string>();
 const EMPTY_PICKS: PickedReferences = { text: '', marks: [] };
 
 /** Dialogs give the open composer's menu first use of Escape. */
+/**
+ * A refused message's picks back with its owner's draft (T-209): `text` is the box's new text, the
+ * refused text first, then what was typed since, whose picks move along with it.
+ */
+export function restorePicks(owner: ChatTabViewer, refused: PickedReferences, text: string): void {
+  const since = savedPicks.get(owner) ?? EMPTY_PICKS;
+  const offset = text.length - since.text.length;
+  const moved = since.text && text.endsWith(since.text) ? since.marks.map(mark => ({ ...mark, start: mark.start + offset, end: mark.end + offset })) : [];
+  const kept = refused.text && text.startsWith(refused.text) ? refused.marks : [];
+  savedPicks.set(owner, { text, marks: [...kept, ...moved] });
+}
+
 export function preventComposerMenuEscape(event: KeyboardEvent): void {
   if (event.target instanceof HTMLTextAreaElement && event.target.hasAttribute('data-composer-menu-open')) event.preventDefault();
 }
@@ -102,6 +115,14 @@ export function useComposerMenu({ client, panelId, view, draft, commands = [], s
   return {
     menu, active, pick, dismiss: state.dismiss,
     clearPicks: () => rememberPicks(EMPTY_PICKS),
+    /** The draft's picks, for a message being sent: they go with it, and what is typed next starts with none. */
+    takePicks: (): PickedReferences => {
+      const taken = { text: draft, marks: marksOf(draft) };
+      // Only the saved picks when there are some (what the box reads): no render of its own in the Enter frame.
+      if (draftOwner) savedPicks.set(draftOwner, EMPTY_PICKS);
+      else setPicked(EMPTY_PICKS);
+      return taken;
+    },
     hover: (row: ComposerRow) => { if (!midMessage && row !== active) choose(row); },
     marks: marksOf(draft),
     prompt: (text: string) => sessionMentionPrompt(text, marksOf(draft).flatMap(mark => (

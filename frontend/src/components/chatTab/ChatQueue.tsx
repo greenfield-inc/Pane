@@ -9,6 +9,7 @@ import { sendNowEffect } from './chatKeys';
 const PREVIEW_LIMIT = 500;
 
 const NO_SKILLS: ReadonlySet<string> = new Set();
+const NONE: ReadonlySet<string> = new Set();
 
 export interface ChatQueueProps {
   queue: readonly ChatTabQueuedPrompt[];
@@ -17,6 +18,8 @@ export interface ChatQueueProps {
   /** Send now delivers into the running turn instead of stopping it. */
   steers?: boolean;
   disabled: boolean;
+  /** Rows for messages just sent from here that the host has not taken yet: shown, with nothing to press until it has. */
+  unsent?: ReadonlySet<string>;
   /** The tab's skills, marked in the edit box as in a sent message. */
   skills?: ReadonlySet<string>;
   /** Shown instead of the text, such as Autopilot's own lines; such a line is not editable. */
@@ -30,7 +33,7 @@ export interface ChatQueueProps {
  * Messages waiting for the agent, in the order they will be sent (D-211): each can be
  * edited, removed, or sent now (see sendNowEffect).
  */
-export function ChatQueue({ queue, working, steers, disabled, skills = NO_SKILLS, label, onRemove, onSendNow, onEdit }: ChatQueueProps) {
+export function ChatQueue({ queue, working, steers, disabled, unsent = NONE, skills = NO_SKILLS, label, onRemove, onSendNow, onEdit }: ChatQueueProps) {
   const [editing, setEditing] = useState<{ operationId: string; text: string }>();
   const input = useRef<HTMLTextAreaElement>(null);
   if (!queue.length) return null;
@@ -62,17 +65,18 @@ export function ChatQueue({ queue, working, steers, disabled, skills = NO_SKILLS
           </div>
         </li>;
       }
-      return <li key={item.operationId}>
+      const locked = disabled || unsent.has(item.operationId);
+      return <li key={item.operationId} aria-busy={unsent.has(item.operationId) || undefined}>
         <span className="chat-queue-text">{shown ?? (item.text ? `${item.text}${cut ? '…' : ''}` : 'Image')}</span>
         {!!item.imageCount && shown === undefined && !!item.text && <span className="chat-queue-label">+{item.imageCount} image{item.imageCount === 1 ? '' : 's'}</span>}
         <span className="chat-queue-label">{order}</span>
-        {working && <button type="button" className="chat-queue-now" disabled={disabled} aria-label="Send now"
+        {working && <button type="button" className="chat-queue-now" disabled={locked} aria-label="Send now"
           title={`Send now: ${sendNowEffect(steers)}`} onClick={() => onSendNow(item.operationId)}>
           <Zap className="h-3.5 w-3.5" aria-hidden /><span className="chat-queue-now-label">Send now</span>
         </button>}
-        {editable && <button type="button" className="chat-icon" aria-label="Edit queued message" title="Edit" disabled={disabled}
+        {editable && <button type="button" className="chat-icon" aria-label="Edit queued message" title="Edit" disabled={locked}
           onClick={() => setEditing({ operationId: item.operationId, text: item.text })}><Pencil className="h-3.5 w-3.5" /></button>}
-        <button type="button" className="chat-icon" aria-label="Remove from queue" title="Remove from queue" disabled={disabled} onClick={() => onRemove(item.operationId)}><X className="h-3.5 w-3.5" /></button>
+        <button type="button" className="chat-icon" aria-label="Remove from queue" title="Remove from queue" disabled={locked} onClick={() => onRemove(item.operationId)}><X className="h-3.5 w-3.5" /></button>
       </li>;
     })}
   </ol>;
