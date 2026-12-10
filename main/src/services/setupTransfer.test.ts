@@ -52,7 +52,6 @@ describe('exportSetup', () => {
       additionalPaths: ['/Users/ana/bin'],
       preferredShell: 'pwsh',
       autoStartOnBoot: true,
-      devMode: true,
       analytics: { enabled: true, distinctId: 'fake-distinct-id' },
       agentContext: { managedAgentsMd: true, registerMcp: true, homeSkill: false, mcpToolsets: ['core', 'git'], defaultsVersion: 3 },
       defaultOrchestratorAgent: 'codex',

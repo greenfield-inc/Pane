@@ -1,4 +1,5 @@
 // Answer --version before any import below logs or touches the database.
+import { getViteDevPort, isOsIntegrationDisabled } from './utils/env';
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
@@ -893,7 +894,7 @@ async function createWindow() {
   });
 
   if (isDevelopment) {
-    const devPort = process.env.VITE_PORT || process.env.PORT || '4521';
+    const devPort = getViteDevPort();
     await mainWindow.loadURL(`http://localhost:${devPort}`);
     // DevTools stay closed unless asked for: PANE_OPEN_DEVTOOLS=1 pnpm dev.
     if (process.env.PANE_OPEN_DEVTOOLS === '1') {
@@ -1524,7 +1525,7 @@ if (launchRemoteSetup) {
       app.exit(0);
       return;
     }
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1' && app.isPackaged) {
+    if (!isOsIntegrationDisabled() && app.isPackaged) {
       if (!app.isDefaultProtocolClient(PANE_LINK_SCHEME)) app.setAsDefaultProtocolClient(PANE_LINK_SCHEME);
       registerAppImageLinkHandler();
     }
@@ -1539,7 +1540,7 @@ if (launchRemoteSetup) {
     configManager.customTheme.on('changed', () => installMenu(configManager.getConfig()));
     syncAutoStartOnBoot(app, configManager.getConfig().autoStartOnBoot !== false);
     void addRunpaneToUserPathBestEffort();
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1') setTimeout(() => syncPaneMcpForApp({
+    if (!isOsIntegrationDisabled()) setTimeout(() => syncPaneMcpForApp({
       isPackaged: app.isPackaged,
       config: configManager.getConfig(),
       getProjects: () => databaseService.getAllProjects(),

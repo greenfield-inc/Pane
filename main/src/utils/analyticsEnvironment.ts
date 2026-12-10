@@ -1,3 +1,4 @@
+import { hasPaneDirEnvOverride } from './env';
 import { readFileSync } from 'fs';
 import * as os from 'os';
 import type { AnalyticsEnvironment } from '../../../shared/types/analyticsEnvironment';
@@ -109,7 +110,7 @@ export function analyticsEnvironment(isPackaged: boolean): AnalyticsEnvironment 
       }
     },
     isPackaged,
-    customPaneDir: Boolean(getAppDirectoryOverrideFromArgs() || process.env.PANE_DIR || process.env.FOOZOL_DIR),
+    customPaneDir: Boolean(getAppDirectoryOverrideFromArgs() || hasPaneDirEnvOverride()),
   });
   return cached;
 }
