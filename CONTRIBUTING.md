@@ -197,12 +197,12 @@ To test approvals' timers without waiting, start a dev build with
   runs and reports but `CI result` does not wait for, each with the reason in
   its comment. A spec moves back to its required config once that is fixed.
   A failed Electron run uploads its traces and screenshots as the
-  `electron-test-results-<shard>` artifact.
+  `electron-test-results-<suite>-<shard>` artifact.
 - `pnpm test:chat-tabs` runs the chat tab journeys and the loop Session journey
   (`tests/loop-sessions.spec.ts`): it launches Electron from
   `main/dist` (run `pnpm build:main` first) with the scripted ACP agent, each
   test in its own temporary `PANE_DIR`, and serves the renderer from plain Vite.
-  CI runs the specs `playwright.chat-tabs.config.ts` lists, in two shards, with
+  CI runs the specs `playwright.chat-tabs.config.ts` lists, in four shards, with
   `PANE_ELECTRON_E2E=1` so the remote browser and browser auth specs run too.
 - A new spec runs only once a CI config lists it: CI fails until it is in
   `playwright.ci.minimal.config.ts`, `playwright.chat-tabs.config.ts`, or the
