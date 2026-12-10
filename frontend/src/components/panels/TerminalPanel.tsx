@@ -1166,13 +1166,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         if (!initialized && !isReadOnlyHost()) {
           // Initialize backend PTY process
           devLog.debug('[TerminalPanel] Initializing backend PTY process...');
-          // Use workingDirectory and sessionId if available, but don't require them
+          // Use workingDirectory and sessionId if available, but don't require them: main
+          // starts the shell in the Pane's folder when none is sent.
           // Use actual container dimensions for PTY spawn (falls back to 80x30 on backend)
           const containerRect = terminalRef.current?.getBoundingClientRect();
           const estimatedCols = containerRect ? Math.floor(containerRect.width / 8) : undefined; // rough char width estimate
           const estimatedRows = containerRect ? Math.floor(containerRect.height / 17) : undefined; // rough char height estimate
           await window.electronAPI.invoke('panels:initialize', panel.id, {
-            cwd: terminalRuntimeRef.current.workingDirectory || process.cwd(),
+            cwd: terminalRuntimeRef.current.workingDirectory || undefined,
             sessionId: terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId,
             cols: estimatedCols && estimatedCols >= 20 ? estimatedCols : undefined,
             rows: estimatedRows && estimatedRows >= 5 ? estimatedRows : undefined,
