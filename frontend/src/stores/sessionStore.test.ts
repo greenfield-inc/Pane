@@ -394,6 +394,45 @@ describe('the open repository Pane across a new Pane list', () => {
   });
 });
 
+describe('a kept repository Pane the host no longer has', () => {
+  const getSession = vi.fn();
+
+  beforeEach(() => {
+    getSession.mockReset();
+    vi.stubGlobal('window', {
+      dispatchEvent: vi.fn(),
+      electronAPI: { invoke: vi.fn().mockResolvedValue({ success: true }), sessions: { get: getSession, markViewed: vi.fn().mockResolvedValue({ success: true }) } },
+    });
+    useSessionStore.setState({
+      sessions: [session({ id: 'main', isMainRepo: true, projectId: 1 }), session({ id: 'a', projectId: 1 })],
+      activeSessionId: 'main', selectionError: null,
+    });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('leaves the list when the resync removes it, and selecting it again asks the host', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      // A resync: the new list keeps the open repository Pane, then the host says it is gone.
+      useSessionStore.getState().loadSessions([session({ id: 'a', projectId: 1 })]);
+      expect(groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(pane => pane.id)).toContain('main');
+      useSessionStore.getState().deleteSession({ id: 'main' });
+
+      expect(useSessionStore.getState().activeSessionId).toBeNull();
+      expect(groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(pane => pane.id)).toEqual(['a']);
+
+      getSession.mockResolvedValueOnce({ success: false, error: 'Session not found' });
+      await useSessionStore.getState().setActiveSession('main');
+      expect(getSession).toHaveBeenCalledExactlyOnceWith('main');
+      expect(useSessionStore.getState().selectionError).toBe('Session not found');
+      expect(useSessionStore.getState().getActiveSession()).toBeUndefined();
+    } finally {
+      error.mockRestore();
+    }
+  });
+});
+
 describe('moving a Pane within its project', () => {
   const reorderInProject = vi.fn();
   const ids = () => groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(item => item.id);

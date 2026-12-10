@@ -119,10 +119,14 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
       activeIsGone = !response.success || !response.data || response.data.archived === true;
       if (!activeIsGone && response.data) useSessionStore.getState().updateSession(response.data);
     }
-    if (activeSessionId && activeIsGone && useSessionStore.getState().activeSessionId === activeSessionId) {
-      await useSessionStore.getState().setActiveSession(null);
+    if (activeSessionId && activeIsGone) {
+      const wasStillOpen = useSessionStore.getState().activeSessionId === activeSessionId;
+      if (wasStillOpen) await useSessionStore.getState().setActiveSession(null);
       if (!ownsRuntime()) return;
-      usePanelStore.getState().setPanels(activeSessionId, []);
+      // The new list kept the open repository Pane; one the host no longer has must leave it too,
+      // or the sidebar keeps showing it and selecting it again never asks the host.
+      useSessionStore.getState().deleteSession({ id: activeSessionId });
+      if (wasStillOpen) usePanelStore.getState().setPanels(activeSessionId, []);
     }
   }
 
