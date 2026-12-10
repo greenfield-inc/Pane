@@ -3,7 +3,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useIsFocused } from 'exp
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { use, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,8 +21,9 @@ import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
 import { ScreenMotion } from '@/features/layout/ScreenMotion';
+import { columnWidth } from '@/features/layout/statusColumn';
 import { StatusColumnHeader } from '@/features/layout/StatusColumnHeader';
-import { LandingWidth, useShowsBack, useWideLayout } from '@/features/layout/wideLayout';
+import { useShowsBack, useWideLayout } from '@/features/layout/wideLayout';
 import { isOverlayRoute } from '@/features/app/reopenScreen';
 import { RelayComputerSync } from '@/features/hosts/RelayComputerSync';
 import { SharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
@@ -33,8 +34,7 @@ import { TerminalPrewarm } from '@/features/terminal/TerminalPrewarm';
 import { HoldMenuRouter } from '@/features/widgets/HoldMenuRouter';
 import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
-import { ActionMenuHost, SafeAreaSides, ToastHost, useGlass } from '@/ui';
-import { hasStatusColumn, routeSides } from '@/ui/sideInsets';
+import { ActionMenuHost, ToastHost, useGlass } from '@/ui';
 import { ColumnActive } from '@/features/controller/focusContext';
 
 void SplashScreen.preventAutoHideAsync();
@@ -149,12 +149,12 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
   // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
   const wide = useWideLayout(state => state.wide);
-  // iOS moves a native header's back button to the right, under the iPhone Duo's status column, once the
-  // header runs under it. There the app draws the header itself: back button at the top left, background to the edge.
-  const statusColumn = hasStatusColumn(useSafeAreaInsets());
+  // On the folded iPhone Duo a native header runs under the status column, and iOS then moves its back
+  // button to the right, below the column. There the app draws the header itself, back button at the top left.
+  const underColumn = columnWidth(useSafeAreaInsets(), wide) > 0;
   return (
     // Swipe back from anywhere on the screen, not only the left edge.
-    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null), ...(statusColumn ? { header: StatusColumnHeader } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
+    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null), ...(underColumn ? { header: StatusColumnHeader } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="connect" options={{ headerShown: false }} />
       </Stack.Protected>
@@ -233,27 +233,10 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   );
 }
 
-/** Routes that draw under the display's sides and pad all four edges themselves: the welcome screen and the camera. */
-const FULL_BLEED = new Set(['connect', 'scan']);
-
 /**
  * A screen under the one in view (or under a sheet) keeps its controls out of the controller's reach.
- * Screens (not sheets or modals) move with round 2's motion. Every route stays clear of the display's
- * sides (the iPhone Duo's status column): the stack fills the window, so a bar or panel with its own
- * background can run to the edges (`useBleedSides`).
+ * Screens (not sheets or modals) move with round 2's motion.
  */
 function OnScreen({ routeKey, name, children }: { routeKey: string; name: string; children: ReactNode }) {
-  const overlay = isOverlayRoute(name);
-  const insets = useSafeAreaInsets();
-  const wide = useWideLayout(state => state.wide);
-  // Home is docked beside the stack (WideFrame), and keeps clear of the left side itself.
-  const docked = use(LandingWidth) !== null;
-  const sides = routeSides(insets, { overlay, fullBleed: FULL_BLEED.has(name), wide, docked });
-  return (
-    <ColumnActive value={useIsFocused()}>
-      <SafeAreaSides sides={sides} page={!overlay}>
-        {overlay ? children : <ScreenMotion routeKey={routeKey}>{children}</ScreenMotion>}
-      </SafeAreaSides>
-    </ColumnActive>
-  );
+  return <ColumnActive value={useIsFocused()}>{isOverlayRoute(name) ? children : <ScreenMotion routeKey={routeKey}>{children}</ScreenMotion>}</ColumnActive>;
 }

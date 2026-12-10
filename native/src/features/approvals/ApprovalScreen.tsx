@@ -9,6 +9,7 @@ import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyItem, type Noti
 import { viewLive } from '@shared/utils/streamChoice';
 
 import { useDaemon } from '@/daemon';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
@@ -27,7 +28,7 @@ import { StateScreen } from '@/features/tabs/StateScreen';
 import { perfMark } from '@/features/perf/perfMarks';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { BottomGap, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure, useBleedSides } from '@/ui';
+import { BottomGap, Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { ApprovalActions, ConnectedRow, QuestionActions } from './ApprovalActions';
@@ -261,10 +262,8 @@ function Bare({ topBar, leading }: { topBar: ReactNode; leading: LeadingTabs }) 
   const theme = useTheme();
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
   const tab = leading.tabs.find(candidate => candidate.id === panelId) ?? leading.tabs[0];
-  // Its color runs to the screen's edges, over the strips the stack keeps clear.
-  const bleed = useBleedSides();
   return (
-    <KeyboardAvoider testID="approval-bare" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: theme.colors.surface }, bleed]}>
+    <KeyboardAvoider testID="approval-bare" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
       {/* The card takes sideways flicks, so the iPhone's swipe-back starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
       {topBar}
@@ -287,7 +286,7 @@ function ApprovalTopBar({ title }: { title: string }) {
   return (
     <>
       {/* On the page's wash, with no line under it. */}
-      <View style={{ paddingTop: insets.top }}>
+      <BesideColumn style={{ paddingTop: insets.top }}>
         <View style={styles.bar}>
           {showsBack ? (
           <Pressable
@@ -306,7 +305,7 @@ function ApprovalTopBar({ title }: { title: string }) {
           </View>
           {current ? <MachineBadge machine={current} /> : null}
         </View>
-      </View>
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
@@ -423,12 +422,13 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
   return (
     <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={styles.fill} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.textMuted} colors={[theme.colors.accent]} progressBackgroundColor={theme.colors.surfaceRaised} />}>
-      <View style={styles.metaRow}>
+      {/* At the top of the card, so beside the iPhone Duo's status column: the time keeps clear of it. */}
+      <BesideColumn style={styles.metaRow}>
         <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={[styles.fill, styles.bold]}>{approvalKindLabel(item)}</Text>
         <Text variant="footnote" tone="muted">{sinceLabel(item.createdAt, Date.now())}</Text>
-      </View>
-      <Text testID="approval-origin" variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, profile.label)}</Text>
+      </BesideColumn>
+      <BesideColumn><Text testID="approval-origin" variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, profile.label)}</Text></BesideColumn>
       <CardHeading item={item} />
       <RevisionLines item={item} />
       <ConnectedRow link={connectedLink(item, profile.label)} />

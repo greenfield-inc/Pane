@@ -13,11 +13,12 @@ import { useDaemon } from '@/daemon';
 import { ChatTabScreen } from '@/features/chatTab/ChatTabScreen';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
-import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure, useBleedSides } from '@/ui';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
 
 import { composerPlaceholder, startBlocked, walkBar, autopilotItems } from './autopilot';
@@ -39,8 +40,6 @@ export function AutopilotScreen() {
   const avoidsKeyboard = useAvoidsKeyboard();
   const theme = useTheme();
   const { colors } = theme;
-  // Its color and the rule under its bar run to the screen's edges; what they hold stays clear of them.
-  const bleed = useBleedSides();
   const autopilot = useAutopilot();
   const notify = useNotifyShared();
   const { profile } = useDaemon();
@@ -81,7 +80,7 @@ export function AutopilotScreen() {
   }
 
   return (
-    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }, bleed]}>
+    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <Header snapshot={snapshot} />
       {snapshot?.enabled && snapshot.state !== 'stopped' ? <WalkBar snapshot={snapshot} /> : null}
       <View style={styles.fill}>
@@ -96,13 +95,12 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
-  const bleed = useBleedSides();
   const { notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
   const showsBack = useShowsBack();
   return (
     <>
-      <View style={[{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }, bleed]}>
+      <BesideColumn style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           {showsBack ? (
           <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={6}
@@ -117,7 +115,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           {/* r4/J24: turning Sentinel on starts Autopilot, so it is here before Start too. */}
           {snapshot?.enabled && snapshot.state === 'stopped' ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
-      </View>
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );

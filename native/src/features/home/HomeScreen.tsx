@@ -26,6 +26,7 @@ import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { MachineChips } from '@/features/machines/MachineChips';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
@@ -583,6 +584,7 @@ export function HomeScreen() {
 
   return (
     <View style={[styles.fill, pageStyle(theme.colors, true)]}>
+      <BesideColumn>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <View
           // Flows wait on the connection through this id.
@@ -622,6 +624,7 @@ export function HomeScreen() {
         </Pressable>
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (
         <>

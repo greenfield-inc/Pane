@@ -10,7 +10,7 @@ import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, showActionMenu, Skeleton, SkeletonSwap, Text, useBleedSides } from '@/ui';
+import { Button, ErrorState, Icon, showActionMenu, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 import { shareText } from '../share/share';
@@ -36,8 +36,6 @@ export interface FileViewerProps {
  */
 export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }: FileViewerProps) {
   const theme = useTheme();
-  // Its background runs to the screen's edges; what it holds stays clear of them.
-  const bleed = useBleedSides();
   const { colors } = theme;
   const { profile } = useDaemon();
   const path = posixPath(givenPath);
@@ -157,7 +155,7 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   }
 
   return (
-    <View testID="file-viewer" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
+    <View testID="file-viewer" style={[styles.fill, { backgroundColor: colors.background }]}>
       {header}
       <View style={styles.fill}>
         <SkeletonSwap loading={loading} skeleton={<FileSkeleton viewer={viewer} />} style={styles.fill}>{body}</SkeletonSwap>

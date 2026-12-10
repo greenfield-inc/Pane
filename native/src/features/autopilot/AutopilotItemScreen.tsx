@@ -12,9 +12,10 @@ import { approvalOrder, connectedLink } from '@/features/approvals/approvals';
 import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { scaleType, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, useBleedSides } from '@/ui';
+import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
 import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 
 import { answerBar, cardState, contextSource, itemPosition, relatedDocs, stackEntryFor, type CardState, type RelatedDoc, autopilotItems } from './autopilot';
@@ -42,8 +43,6 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
-  // Its color and the rule under its bar run to the screen's edges; what they hold stays clear of them.
-  const bleed = useBleedSides();
   const { profile } = useDaemon();
   const notify = useNotifyShared();
   const autopilot = useAutopilot();
@@ -74,8 +73,8 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   }
 
   return (
-    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }, bleed]}>
-      <View style={[{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }, bleed]}>
+    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
+      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
@@ -85,7 +84,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
             {[position, model?.session ?? (model?.byAutopilot ? 'Autopilot' : undefined)].filter(Boolean).join(' · ')}
           </Text>
         </View>
-      </View>
+      </BesideColumn>
       <PresenceBar />
       <View style={styles.fill}>
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>

@@ -6,8 +6,7 @@ import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 /**
- * A screen's header where the window has a status column (the iPhone Duo: `hasStatusColumn`), drawn
- * here and not by iOS. A native header that runs under the column has its back button moved by iOS
+ * A screen's header on the folded iPhone Duo (`columnWidth`), drawn here and not by iOS. A native header that runs under the column has its back button moved by iOS
  * to the right, below the column; this one keeps it at the top left, runs its background to both
  * edges and keeps what it holds clear of the column. It reads the screen's own header options.
  */

@@ -13,7 +13,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
-import { Button, Icon, Text, useBleedSides } from '@/ui';
+import { Button, Icon, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 import { isDemoProfile } from '../demo/demoHost';
@@ -81,9 +81,6 @@ function HandBackRow({ panelId, agent }: { panelId: string; agent: string | unde
 
 function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBack: (() => void) | undefined; onInput(): void }) {
   const theme = useTheme();
-  // Its background runs to the screen's edges; what it holds stays clear of them.
-  const bleed = useBleedSides();
-  const barBleed = useBleedSides(styles.bar.paddingHorizontal);
   const { colors } = theme;
   const { client, profile } = useDaemon();
   const focused = useIsFocused();
@@ -324,7 +321,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
 
   if (stop === 'older') {
     return (
-      <View style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
+      <View style={[styles.fill, { backgroundColor: colors.background }]}>
         <Text testID="browser-older-host" variant="footnote" tone="secondary" style={[styles.olderLine, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>{stopLine('older', profile.label)}</Text>
         <OwnCopyBrowserTab panel={panel} />
       </View>
@@ -335,7 +332,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
   const line = stop ? stopLine(stop, host) : notice;
 
   return (
-    <View testID="browser-tab" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
+    <View testID="browser-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
       <View style={[styles.top, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
         <View style={[styles.address, { borderRadius: theme.radius.md, backgroundColor: colors.surfaceRaised }]}>
           {draft === null ? (
@@ -447,7 +444,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
           />
         </View>
       </GestureDetector>
-      <View testID="browser-bar" style={[styles.bar, { borderTopColor: colors.border, backgroundColor: colors.surface }, barBleed]}>
+      <View testID="browser-bar" style={[styles.bar, { borderTopColor: colors.border, backgroundColor: colors.surface }]}>
         <ToolButton testID="browser-back" label="Back" ios="chevron.left" android="arrow_back" disabled={!view?.canGoBack} onPress={() => history('back')} />
         <ToolButton testID="browser-forward" label="Forward" ios="chevron.right" android="arrow_forward" disabled={!view?.canGoForward} onPress={() => history('forward')} />
         <ToolButton testID="browser-reload" label="Reload" ios="arrow.clockwise" android="refresh" disabled={!view?.url} onPress={() => history('reload')} />

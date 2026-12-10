@@ -8,7 +8,6 @@ import { ColumnActive } from '@/features/controller/focusContext';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle } from '@/ui';
-import type { Sides } from '@/ui/sideInsets';
 
 import { OverPane, useWideLayout } from './wideLayout';
 
@@ -22,15 +21,13 @@ const MOUNT_AFTER_MS = 800;
  * the Pane (`useOpenFromHome`). `over` runs from 0 (closed) to 1 (open). With Reduce Motion on,
  * Home fades in over 120 ms instead of sliding.
  */
-export function HomeOver({ over, width, sides, reduced }: { over: SharedValue<number>; width: number; sides: Sides; reduced: boolean }) {
+export function HomeOver({ over, width, reduced }: { over: SharedValue<number>; width: number; reduced: boolean }) {
   const theme = useTheme();
   const open = useWideLayout(state => state.homeOver);
   const setHomeOver = useWideLayout(state => state.setHomeOver);
   const paneOpen = useWideLayout(state => state.open !== null);
   const mounted = useMountedSoonAfter(paneOpen);
-  // `width` leaves out the sides the system keeps (a cutout, the iPhone Duo's status column): Home's
-  // color runs to the left edge with its content clear of it, and the Pane's edge shows left of the right one.
-  const homeWidth = Math.max(0, width - GLASS_MOTION.homeOver.peek) + sides.left;
+  const homeWidth = Math.max(0, width - GLASS_MOTION.homeOver.peek);
 
   useOwnsBack(open);
   useEffect(() => {
@@ -54,7 +51,7 @@ export function HomeOver({ over, width, sides, reduced }: { over: SharedValue<nu
         pointerEvents={open ? 'auto' : 'none'}
         importantForAccessibility={open ? 'auto' : 'no-hide-descendants'}
         accessibilityElementsHidden={!open}
-        style={[styles.home, { width: homeWidth, paddingLeft: sides.left, borderTopRightRadius: theme.radius.hero, borderBottomRightRadius: theme.radius.hero, shadowColor: theme.colors.shadow }, pageStyle(theme.colors, true), slide]}
+        style={[styles.home, { width: homeWidth, borderTopRightRadius: theme.radius.hero, borderBottomRightRadius: theme.radius.hero, shadowColor: theme.colors.shadow }, pageStyle(theme.colors, true), slide]}
       >
         <OverPane value>
           <ColumnActive value={open}>
@@ -70,7 +67,7 @@ export function HomeOver({ over, width, sides, reduced }: { over: SharedValue<nu
           accessibilityRole="button"
           accessibilityLabel="Back to the Pane"
           onPress={() => setHomeOver(false)}
-          style={[styles.edge, { width: GLASS_MOTION.homeOver.peek + sides.right }]}
+          style={[styles.edge, { width: GLASS_MOTION.homeOver.peek }]}
         />
       ) : null}
     </>

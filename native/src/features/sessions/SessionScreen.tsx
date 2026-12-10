@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { ErrorState, SkeletonSwap, useBleedSides } from '@/ui';
+import { ErrorState, SkeletonSwap } from '@/ui';
 
 import { TerminalScreen } from '../terminal/TerminalScreen';
 import { ChatRowsSkeleton } from '../chatTab/ChatTabRows';
@@ -19,9 +19,6 @@ export function SessionScreen() {
   const view = useSessionView(sessionId);
   useJourneyMark('session', 'data', view.data !== undefined);
 
-  // The blocks under the top bar run to the screen's edges, as the open Session's do.
-  const bleed = useBleedSides();
-
   return (
     // The skeleton draws the top bar and tab strip, so the Session doesn't fade them in again.
     <SkeletonSwap
@@ -32,10 +29,8 @@ export function SessionScreen() {
           <TerminalTopBar paneName="" />
           <PanelTabsSkeleton />
           {/* A Session opens on its agent chat. */}
-          <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, { backgroundColor: theme.chat.background }, bleed]}>
-            <View style={[styles.fill, styles.rows]}>
+          <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background }]}>
             <ChatRowsSkeleton />
-            </View>
           </View>
         </View>
       )}
@@ -44,7 +39,7 @@ export function SessionScreen() {
       {view.data ? <TerminalScreen paneId={view.data.internalSession.id} session={view.data} /> : (
         <View testID="session-error-screen" style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
           <TerminalTopBar paneName="" />
-          <View style={[styles.fill, { backgroundColor: theme.terminal.background }, bleed]}>
+          <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
             <ErrorState title="Couldn’t open the Session" error={view.error} onRetry={() => void view.refetch()} />
           </View>
         </View>

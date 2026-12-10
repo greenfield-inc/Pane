@@ -6,7 +6,7 @@ import type { RunpanePanelScreenResult } from '@shared/types/runpaneOrchestratio
 
 import { useInvokeQuery } from '@/daemon';
 import { useTheme, monoFontFamily } from '@/theme';
-import { Icon, SkeletonSwap, Text, useBleedSides } from '@/ui';
+import { Icon, SkeletonSwap, Text } from '@/ui';
 
 import { pausedLabel } from '../panes/paused';
 import { PausedBadge } from '../panes/StatusBadge';
@@ -27,13 +27,11 @@ export function PausedTerminal({ panelId, mark, resuming, onResume }: {
   onResume?: () => void;
 }) {
   const theme = useTheme();
-  // Its background runs to the screen's edges; what it holds stays clear of them.
-  const bleed = useBleedSides();
   const scroll = useRef<ScrollView>(null);
   const screen = useInvokeQuery<RunpanePanelScreenResult>('runpane:panels:screen', [{ panelId, limit: SCREEN_LINES }]);
 
   return (
-    <View testID="paused-terminal" style={[styles.fill, { backgroundColor: theme.terminal.background }, bleed]}>
+    <View testID="paused-terminal" style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
       <View
         testID="paused-bar"
         // Its raised fill sets it apart from the terminal, with no line under it.

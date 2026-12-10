@@ -12,8 +12,10 @@ import { HomeScreen } from '@/features/home/HomeScreen';
 import { useReducedTransparency, useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle, SPRING } from '@/ui';
 
+import { StatusColumnWidth } from './BesideColumn';
 import { ColumnHandle } from './ColumnHandle';
 import { HomeOver } from './HomeOver';
+import { columnWidth } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
 import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
@@ -128,14 +130,16 @@ export function WideFrame({ children }: { children: ReactNode }) {
     ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, borderRadius: 0, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }, { scale: 1 }] }
     : { left: 0, opacity: 1, borderRadius: over.value * recede * hero, transform: [{ translateX: 0 }, { scale: 1 - (1 - GLASS_MOTION.homeOver.scale) * over.value * recede }] }));
 
-  // What the open screen and Home share: the window less the sides the system keeps (a cutout, the
-  // iPhone Duo's status column). The stack itself runs to the window's edges and each screen pads those
-  // sides (`SafeAreaSides` in the root layout), so a bar or panel's own background reaches the edge.
-  // Docked, Home's column keeps clear of the left side here and the stack pads the right alone.
-  const frameWidth = width - insets.left - insets.right;
+  // On the folded iPhone Duo the right inset is the status column alone: screens run the full width,
+  // as before the sides were padded for a phone on its side, and what rests beside the column keeps
+  // clear of it itself (`BesideColumn`).
+  const beside = columnWidth(insets, wide);
+  const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
+  const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
   return (
+    <StatusColumnWidth value={beside}>
     <ArchiveHoldProvider>
-      <View style={[styles.row, wide && { paddingLeft: insets.left }, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
@@ -150,13 +154,13 @@ export function WideFrame({ children }: { children: ReactNode }) {
         <Animated.View
           key="stack"
           style={wide
-            ? [styles.stack, { width: Math.max(0, frameWidth - basis) + insets.right, borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
+            ? [styles.stack, { width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
             : [styles.fill, stackStyle]}
         >
           <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
           {wide ? null : <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: solid ? theme.colors.scrimSolid : theme.colors.scrim }, dimStyle]} />}
         </Animated.View>
-        {wide ? null : <HomeOver over={over} width={frameWidth} sides={insets} reduced={reduced} />}
+        {wide ? null : <HomeOver over={over} width={frameWidth} reduced={reduced} />}
         {wide && !rail ? (
           <ColumnHandle
             inset={insets.left}
@@ -174,6 +178,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
         ) : null}
       </View>
     </ArchiveHoldProvider>
+    </StatusColumnWidth>
   );
 }
 

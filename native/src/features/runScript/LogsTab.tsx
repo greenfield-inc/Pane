@@ -7,7 +7,7 @@ import type { LogsPanelState, ToolPanel } from '@shared/types/panels';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeQuery } from '@/daemon';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
-import { ErrorState, LatestButton, SkeletonSwap, Text, useBleedSides } from '@/ui';
+import { ErrorState, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { TabFooter } from '../tabs/TabFooter';
 import { TerminalSkeleton } from '../terminal/TerminalSkeletons';
@@ -22,8 +22,6 @@ const AT_END_SLOP = 24;
  */
 export function LogsTab({ panel }: { panel: ToolPanel }) {
   const theme = useTheme();
-  // Its background runs to the screen's edges; what it holds stays clear of them.
-  const bleed = useBleedSides();
   const { terminal } = theme;
   const { profile } = useDaemon();
   const queryClient = useQueryClient();
@@ -82,7 +80,7 @@ export function LogsTab({ panel }: { panel: ToolPanel }) {
   }
 
   return (
-    <View testID="logs-tab" style={[styles.fill, { backgroundColor: terminal.background }, bleed]}>
+    <View testID="logs-tab" style={[styles.fill, { backgroundColor: terminal.background }]}>
       <View style={[styles.header, { borderBottomColor: withAlpha(terminal.foreground, 0.1) }]}>
         {state?.command ? (
           <View style={[styles.chip, styles.command, { borderRadius: theme.radius.sm, backgroundColor: withAlpha(terminal.foreground, 0.08) }]}>

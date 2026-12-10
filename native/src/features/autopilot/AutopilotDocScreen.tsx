@@ -7,10 +7,11 @@ import { decisionModel } from '@shared/autopilotDecision';
 
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
-import { Icon, Text, useBleedSides } from '@/ui';
+import { Icon, Text } from '@/ui';
 
 import { docBackLabel, fileName, autopilotItems } from './autopilot';
 import { useAutopilot } from './hooks';
@@ -29,8 +30,6 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
-  // Its color and the rule under its bar run to the screen's edges; what they hold stays clear of them.
-  const bleed = useBleedSides();
   const { notice, retry } = useConnectionPresence();
   const notify = useNotifyShared();
   const autopilot = useAutopilot();
@@ -40,8 +39,8 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
   const footer = notifyId ? `Back to ${back} to answer` : 'Back to the chat';
   const name = path ? fileName(path) : label ?? url ?? '';
   return (
-    <View testID="autopilot-doc-screen" style={[styles.fill, { backgroundColor: colors.surface }, bleed]}>
-      <View style={[{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }, bleed]}>
+    <View testID="autopilot-doc-screen" style={[styles.fill, { backgroundColor: colors.surface }]}>
+      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           <Pressable testID="autopilot-doc-back" accessibilityRole="button" accessibilityLabel={`Back to ${back}`} hitSlop={6} onPress={backToItem} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
@@ -54,7 +53,7 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
       <View style={styles.fill}>{path ? <FileDoc path={path} /> : url ? <UrlDoc url={url} /> : null}</View>
       <Pressable testID="autopilot-doc-return" accessibilityRole="button" accessibilityLabel={footer} onPress={backToItem}

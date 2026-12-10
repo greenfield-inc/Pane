@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
-import { Icon, Text, useBleedSides } from '@/ui';
+import { Icon, Text } from '@/ui';
 
 import { MachineMark } from '../machines/MachineMark';
 import { useMachines } from '../machines/useMachines';
@@ -19,15 +19,13 @@ const ABOUT: Partial<Record<ToolPanelType, { title: string; message: string }>> 
 /** A tab whose content stays on the computer: what it is, and where it opens. */
 export function PlaceholderTab({ panel }: { panel: ToolPanel }) {
   const theme = useTheme();
-  // Its background runs to the screen's edges; what it holds stays clear of them.
-  const bleed = useBleedSides();
   const { colors } = theme;
   const { profile } = useDaemon();
   const current = useMachines().find(machine => machine.current);
   const about = ABOUT[panel.type] ?? { title: panel.title, message: 'This tab shows on the computer.' };
   const type = TAB_TYPES[panel.type];
   return (
-    <View testID="tab-placeholder" style={[styles.fill, { backgroundColor: colors.background }, bleed]}>
+    <View testID="tab-placeholder" style={[styles.fill, { backgroundColor: colors.background }]}>
       <View style={[styles.card, { borderRadius: theme.radius.hero, backgroundColor: colors.surfaceRaised }]}>
         <View style={[styles.glyph, { borderRadius: theme.radius.lg, backgroundColor: colors.background }]}>
           <Icon ios={type.ios} android={type.android} size={26} color={colors.textSecondary} />
