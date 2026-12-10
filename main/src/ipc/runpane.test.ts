@@ -2105,6 +2105,21 @@ describe('runpane IPC handlers', () => {
       expect(raw.entries.map((entry: { gen: number }) => entry.gen)).toEqual([1, 2]);
     });
 
+    it('keeps the durable cursor behind a READY still settling when the same watcher reads on', async () => {
+      const { workspaceJournal, workspaceCursorStore, registry } = cadenceRegistry();
+      await registry.invoke('runpane:workspace:wait', [cadenceRequest]);
+      workspaceJournal.append(readyEntry);
+      expect((await registry.invoke('runpane:workspace:wait', [cadenceRequest])).entries).toEqual([]);
+      workspaceJournal.append({ ...readyEntry, panelId: 'panel-other' });
+      expect((await registry.invoke('runpane:workspace:wait', [cadenceRequest])).entries).toEqual([]);
+      const cursor = workspaceCursorStore.get('cadence');
+      expect(cursor?.pendingGen ?? cursor?.gen).toBe(0);
+
+      // A call without cadence flags discards the watcher's memory, as a restart does.
+      const raw = await registry.invoke('runpane:workspace:wait', [{ as: 'cadence', timeoutMs: 0, idleAfterMs: 0, kinds: ['agent.ready'] }]);
+      expect(raw.entries.map((entry: { gen: number }) => entry.gen)).toEqual([1, 2]);
+    });
+
     it('discards held entries when the consumer changes its filter', async () => {
       const { workspaceJournal, registry } = cadenceRegistry();
       const scoped = { ...cadenceRequest, paneIds: [session.id] };

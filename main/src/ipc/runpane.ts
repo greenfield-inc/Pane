@@ -2445,7 +2445,6 @@ export function registerRunpaneHandlers(
         }
 
         const deadlineAt = requestStartedAt + timeoutMs;
-        const startCursor = cursor;
         let readAny = false;
         let waited: Awaited<ReturnType<WorkspaceJournal['waitAfter']>>;
         let entries: RunpaneWorkspaceEntry[];
@@ -2521,11 +2520,10 @@ export function registerRunpaneHandlers(
           // cadence flags) the re-read from the durable cursor re-delivers the held entries under
           // the new filter, and later entries already delivered may repeat: that is the accepted
           // at-least-once contract.
+          // A reused instance starts at its read cursor, which may already be past an entry it
+          // still holds; the store never moves a cursor back, so the hold alone bounds the save.
           const lowestUnflushed = cadence.lowestUnflushedGen();
-          const durableGen = Math.max(
-            startCursor,
-            Math.min(cursor, lowestUnflushed === undefined ? cursor : lowestUnflushed - 1),
-          );
+          const durableGen = Math.min(cursor, lowestUnflushed === undefined ? cursor : lowestUnflushed - 1);
           workspaceCursorStore.advance(normalized.as ?? '', durableGen, workspaceJournal.epoch, !normalized.ackNow);
         }
         // A reset drops the cadence; the idle window still moves forward.

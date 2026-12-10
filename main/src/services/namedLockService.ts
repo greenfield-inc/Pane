@@ -130,11 +130,13 @@ export class NamedLockService implements PaneEventSink {
     const scopedKey = namedLockKey(input.name, input.sessionId);
     const scoped = this.locks.get(scopedKey);
     // A lock taken before its Pane joined a Session keeps its original scope;
-    // let the owner release it without naming that scope.
-    const ownedElsewhere = scoped || input.force
+    // let the owner release it without naming that scope, also when someone
+    // else has since taken the name in the scope the owner moved to.
+    const scopedIsTheirs = scoped !== undefined && sameOwner(scoped.owner, input.owner);
+    const ownedElsewhere = scopedIsTheirs || input.force
       ? undefined
       : [...this.locks.entries()].find(([, lock]) => lock.name === input.name && sameOwner(lock.owner, input.owner));
-    const [key, lock] = scoped ? [scopedKey, scoped] : ownedElsewhere ?? [scopedKey, undefined];
+    const [key, lock] = ownedElsewhere ?? [scopedKey, scoped];
     if (!lock) return { ok: true, released: false, forced: false };
     const owned = sameOwner(lock.owner, input.owner);
     if (!owned && !input.force) {
