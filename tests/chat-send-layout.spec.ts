@@ -24,6 +24,10 @@ interface SendProbe {
 }
 declare global { var __sendProbe: SendProbe | undefined; }
 
+interface LayoutShiftEntry extends PerformanceEntry {
+  sources: ReadonlyArray<{ node: Node | null }>;
+}
+
 /** Watches every frame from Enter until the reply's first chunk is on screen. */
 async function arm(page: Page, token: string): Promise<void> {
   await page.evaluate(token => {
@@ -42,10 +46,13 @@ async function arm(page: Page, token: string): Promise<void> {
     // A queued row that lives for less than a frame is still a mutation.
     const observer = new MutationObserver(watch);
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    // LayoutShift isn't in TypeScript's DOM types: its sources are the nodes that moved.
+    const isLayoutShift = (entry: PerformanceEntry): entry is LayoutShiftEntry => entry.entryType === 'layout-shift' && 'sources' in entry;
     const shifts = new PerformanceObserver(list => {
       for (const entry of list.getEntries()) {
         if (probe.keydown === undefined || probe.replyAt !== undefined || entry.startTime < probe.keydown) continue;
-        for (const source of (entry as unknown as { sources?: Array<{ node?: Node | null }> }).sources ?? []) {
+        if (!isLayoutShift(entry)) continue;
+        for (const source of entry.sources) {
           const node = source.node instanceof Element ? source.node : source.node?.parentElement;
           if (node && region()?.contains(node)) probe.shifts.push(`${node.tagName}.${String(node.className)}`);
         }
