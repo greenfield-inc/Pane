@@ -679,6 +679,8 @@ export class NotifyService {
     if (!target.online) {
       // The person typed an answer: say it went nowhere, rather than let the card fold away (F-2).
       if (command.type === 'answer') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} is offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`);
+      // An Undo that went nowhere must say so too: the answer is still on its way to the agent.
+      if (command.type === 'undo') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} is offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`);
       return;
     }
     if (command.type === 'answer') {
@@ -712,6 +714,11 @@ export class NotifyService {
         throw UNREACHABLE_CODES.has(code)
           ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} went offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`)
           : error;
+      }
+      if (command.type === 'undo') {
+        // Its reply may be all that was lost: the machine's state says whether the answer came back.
+        await this.deps.refreshMachine(target.machineId);
+        if (this.queue.snapshot().items.find(item => item.id === command.id)?.state === 'sent') throw error;
       }
     }
   }

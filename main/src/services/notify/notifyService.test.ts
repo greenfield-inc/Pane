@@ -153,6 +153,26 @@ describe('NotifyService answering another machine\'s question when the reply is 
     await expect(service.run({ type: 'answer', id: key, answer: { approved: true } })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
     expect(sends).toBe(2);
   });
+
+  it('takes an Undo as done when the machine took it and only its reply was lost', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    await service.run({ type: 'undo', id: key });
+    expect(card()).toMatchObject({ state: 'waiting' });
+  });
+
+  it('says so when an Undo never reached the machine, and leaves the card sent', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    lands = false;
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(card()).toMatchObject({ state: 'sent' });
+  });
+
+  it('says so when an Undo is pressed for a machine that went offline', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    service.queue.setRemote('studio', { machine: 'mac-studio', online: false, state: host.sharedState() });
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_APPROVALS_MACHINE_OFFLINE' });
+    expect(sends).toBe(1);
+  });
 });
 
 describe('NotifyService in the background', () => {
