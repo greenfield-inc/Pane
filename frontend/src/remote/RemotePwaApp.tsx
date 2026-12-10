@@ -123,11 +123,35 @@ const INITIAL_CONNECTION: ConnectionState = {
   connectionErrorKind: null, lastSeenAt: null,
 };
 function connectionReducer(state: ConnectionState, update: Partial<ConnectionState>): ConnectionState {
-  return { ...state, ...update };
+  for (const key of Object.keys(update) as Array<keyof ConnectionState>) {
+    if (!Object.is(state[key], update[key])) {
+      return { ...state, ...update };
+    }
+  }
+  return state;
+}
+
+const DESKTOP_SIDEBAR_QUERY = '(min-width: 768px)';
+function useIsDesktopSidebar(): boolean {
+  const [matches, setMatches] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(DESKTOP_SIDEBAR_QUERY).matches
+      : false
+  ));
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(DESKTOP_SIDEBAR_QUERY);
+    setMatches(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+  return matches;
 }
 
 export function RemotePwaApp() {
   const [savedProfiles, setSavedProfiles] = useState<RemotePaneConnectionProfile[]>([]);
+  const isDesktopSidebar = useIsDesktopSidebar();
   const [profilesLoading, setProfilesLoading] = useState(true);
   const readOnly = useReadOnlyHost();
   const [pendingPushRoute, setPendingPushRoute] = useState<NativePushRoute | null>(null);
@@ -170,6 +194,7 @@ export function RemotePwaApp() {
   /** Bumped by each Pane or Session open, so a slow Session open cannot replace a later choice. */
   const navigationRequestRef = useRef(0);
   const archivedLoadRequestRef = useRef(0);
+  const archivedLoadingForRuntimeRef = useRef<RemoteRuntimeAdapter | null>(null);
   const pushRoutePanelRef = useRef<{ sessionId: string; panelId: string } | null>(null);
   /** To-dos on screen (P7): its screen, or null while a Pane or Session shows. */
   const [todosRoute, setTodosRoute] = useState<PhoneTodosRoute | null>(null);
@@ -238,7 +263,9 @@ export function RemotePwaApp() {
   const projects = useRemoteSessionStore(state => state.projects);
   const selectedSessionId = useRemoteSessionStore(state => state.selectedSessionId);
   const selectedPanelId = useRemoteSessionStore(state => state.selectedPanelId);
-  const panelsBySessionId = useRemoteSessionStore(state => state.panelsBySessionId);
+  const selectedSessionPanels = useRemoteSessionStore(state => (
+    state.selectedSessionId ? state.panelsBySessionId[state.selectedSessionId] : undefined
+  ));
   const setProjects = useRemoteSessionStore(state => state.setProjects);
   const upsertSession = useRemoteSessionStore(state => state.upsertSession);
   const selectSession = useRemoteSessionStore(state => state.selectSession);
@@ -316,8 +343,8 @@ export function RemotePwaApp() {
   }, [openOrchestrationSession, projects, selectedSessionId]);
 
   const selectedPanels = useMemo(
-    () => selectedSessionId ? visibleTabs(openOrchestrationSession, selectedSessionId, panelsBySessionId[selectedSessionId] ?? []) : [],
-    [openOrchestrationSession, panelsBySessionId, selectedSessionId],
+    () => selectedSessionId ? visibleTabs(openOrchestrationSession, selectedSessionId, selectedSessionPanels ?? []) : [],
+    [openOrchestrationSession, selectedSessionId, selectedSessionPanels],
   );
   const terminalPanels = useMemo(
     () => selectedPanels.filter(panel => panel.type === 'terminal'),
@@ -422,8 +449,10 @@ export function RemotePwaApp() {
     }
   }, [adapter]);
 
-  const loadArchived = useCallback(async (runtime: RemoteRuntimeAdapter | null = adapter) => {
+  const loadArchived = useCallback(async (runtime: RemoteRuntimeAdapter | null = adapter, options?: { force?: boolean }) => {
     if (!runtime) return;
+    if (!options?.force && archivedLoadingForRuntimeRef.current === runtime) return;
+    archivedLoadingForRuntimeRef.current = runtime;
     // Only the newest request applies, so an older snapshot never overwrites a later archive or restore.
     const request = ++archivedLoadRequestRef.current;
     try {
@@ -433,6 +462,10 @@ export function RemotePwaApp() {
       if (runtime !== activeRuntimeRef.current || request !== archivedLoadRequestRef.current) return;
       setArchivedProjects([]);
       setLastError(error instanceof Error ? error.message : 'Failed to load archived panes');
+    } finally {
+      if (archivedLoadingForRuntimeRef.current === runtime && request === archivedLoadRequestRef.current) {
+        archivedLoadingForRuntimeRef.current = null;
+      }
     }
   }, [adapter, setArchivedProjects, setLastError]);
 
@@ -587,7 +620,7 @@ export function RemotePwaApp() {
   }, [adapter, openSession, setOrchestrationFailure, setOrchestrationSessions]);
 
   const loadArchivedIfShown = useCallback(async (runtime: RemoteRuntimeAdapter) => {
-    if (useRemoteSessionStore.getState().archivedProjects !== null) await loadArchived(runtime);
+    if (useRemoteSessionStore.getState().archivedProjects !== null) await loadArchived(runtime, { force: true });
   }, [loadArchived]);
 
   /** Refetches the host's state, e.g. after the event stream was down and events were missed. */
@@ -978,7 +1011,7 @@ export function RemotePwaApp() {
     }),
     restorePane: (paneId) => void runSidebarAction(paneId, 'Failed to restore pane', async (runtime) => {
       await runtime.restoreSession(paneId);
-      await Promise.all([refreshProjects(runtime), loadArchived(runtime)]);
+      await Promise.all([refreshProjects(runtime), loadArchived(runtime, { force: true })]);
     }),
     createPane: openCreateSession,
     openSession: (sessionId) => {
@@ -1277,6 +1310,7 @@ export function RemotePwaApp() {
         error={creationFailure?.error ?? ''}
         details={creationFailure ? `Pane: ${creationFailure.name}` : undefined}
       />
+      {!isDesktopSidebar && (
       <Dialog.Root open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="pane-scrim fixed inset-0 z-50 bg-black/60 md:hidden" />
@@ -1309,17 +1343,20 @@ export function RemotePwaApp() {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      )}
       {/* Once for the whole app, outside the drawer: links in chats need it whether or not the drawer is open. */}
       {linkActions && <LinkPopoverHost actions={linkActions} />}
 
-      <RemoteSidebar
-        loading={loading}
-        actionId={sidebarActionId}
-        actions={sidebarActions}
-        selectedPane={selectedPaneScope}
-        todos={sidebarTodos}
-        className="hidden w-80 shrink-0 md:flex"
-      />
+      {isDesktopSidebar && (
+        <RemoteSidebar
+          loading={loading}
+          actionId={sidebarActionId}
+          actions={sidebarActions}
+          selectedPane={selectedPaneScope}
+          todos={sidebarTodos}
+          className="hidden w-80 shrink-0 md:flex"
+        />
+      )}
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {todosRoute && (
           <RemoteTodos

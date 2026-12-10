@@ -178,7 +178,8 @@ function App() {
   const sessions = useSessionStore(state => state.sessions);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
-  const { fetchConfig, config: appConfig } = useConfigStore();
+  const fetchConfig = useConfigStore((state) => state.fetchConfig);
+  const appConfig = useConfigStore((state) => state.config);
   const terminalShortcuts = appConfig?.terminalShortcuts ?? EMPTY_TERMINAL_SHORTCUTS;
   const { isVisible: shortcutHintsVisible } = useShortcutHintsOverlay();
   useFocusedSurfaceScrolling(activeSessionId);
@@ -650,11 +651,19 @@ function App() {
 
     const cleanupDispose = createVisibilityAwareInterval(runCleanup, 60 * 1000);
 
-    // Immediate cleanup when switching sessions
-    const handleSessionSwitch = () => runCleanup();
+    // Defer cleanup out of the click frame so pane switches never block paint
+    let switchCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSessionSwitch = () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
+      switchCleanupTimer = setTimeout(() => {
+        switchCleanupTimer = null;
+        runCleanup();
+      }, 0);
+    };
     window.addEventListener('session-switched', handleSessionSwitch);
 
     return () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
       cleanupDispose();
       window.removeEventListener('session-switched', handleSessionSwitch);
     };

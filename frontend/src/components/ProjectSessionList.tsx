@@ -1,6 +1,6 @@
 import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CompactSessionMenu, type CompactSessionMenuState } from './CompactSessionMenu';
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { memo, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Check, ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Archive, Trash2, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, Settings, LayoutGrid, Server, Repeat, Inbox } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { useSessionStore } from '../stores/sessionStore';
@@ -689,11 +689,15 @@ export function ProjectSessionList({
                 </button>
               </div>
 
-              {isExpanded && projectSessions.length > 0 && (
+              {isExpanded && projectSessions.length > 0 && (() => {
+                const list = readOnly ? null : paneList(project.id, projectSessions);
+                const reorderSignature = list ? list.keys.join('\0') : undefined;
+                return (
                 <div id={`project-sessions-${project.id}`}>
                   {projectSessions.map((session) => (
                     <SessionRow
-                      reorder={readOnly ? undefined : reorderPane(paneList(project.id, projectSessions), session.id, session.name || 'Untitled')}
+                      reorder={list ? reorderPane(list, session.id, session.name || 'Untitled') : undefined}
+                      reorderSignature={reorderSignature}
                       key={session.id}
                       session={session}
                       isActive={activeView === 'sessions' && sidebarNavigationScope === 'repositories' && session.id === activeSessionId}
@@ -705,7 +709,8 @@ export function ProjectSessionList({
                     />
                   ))}
                 </div>
-              )}
+                );
+              })()}
             </div>
           );
         })}
@@ -950,7 +955,7 @@ function NotifyWaitingLabel() {
   return <span className="ml-auto shrink-0 pl-1 text-[11px] text-status-warning-on-tint">Waiting</span>;
 }
 
-export function SessionRowContent({
+export const SessionRowContent = memo(function SessionRowContent({
   session,
   gs,
   iconColor,
@@ -1070,7 +1075,7 @@ export function SessionRowContent({
       </div>
     </div>
   );
-}
+});
 
 // --- Session row sub-component ---
 
@@ -1088,6 +1093,8 @@ interface SessionRowProps {
   nested?: boolean;
   /** Drag and Alt+Up/Down within the row's project. */
   reorder?: RowReorder;
+  /** Stable key sequence for the row's reorder list so memoized rows update when sibling order changes. */
+  reorderSignature?: string;
 }
 
 interface GitStatusIPCResponse {
@@ -1095,7 +1102,7 @@ interface GitStatusIPCResponse {
   gitStatus?: GitStatus;
 }
 
-function SessionRow({
+const SessionRow = memo(function SessionRow({
   session, isActive, globalIndex, onClick,
   onTogglePinned, onDismiss, displayName, repositoryName, rowLayout, nested = false, reorder,
 }: SessionRowProps) {
@@ -1247,9 +1254,23 @@ function SessionRow({
         </div>}
       </div>
     </div>
-    <CompactSessionMenu menu={contextMenu} onClose={() => setContextMenu(null)}
-      onArchive={() => { setContextMenu(null); archive(); }}
-      // A loop's run Pane is never pinned.
-      onTogglePinned={loopName === undefined ? () => { setContextMenu(null); onTogglePinned(); } : undefined} />
+    {contextMenu && (
+      <CompactSessionMenu menu={contextMenu} onClose={() => setContextMenu(null)}
+        onArchive={() => { setContextMenu(null); archive(); }}
+        // A loop's run Pane is never pinned.
+        onTogglePinned={loopName === undefined ? () => { setContextMenu(null); onTogglePinned(); } : undefined} />
+    )}
   </>);
-}
+}, (prev, next) => (
+  prev.session === next.session
+  && prev.isActive === next.isActive
+  && prev.globalIndex === next.globalIndex
+  && prev.displayName === next.displayName
+  && prev.repositoryName === next.repositoryName
+  && prev.rowLayout === next.rowLayout
+  && prev.nested === next.nested
+  && Boolean(prev.onDismiss) === Boolean(next.onDismiss)
+  && Boolean(prev.reorder) === Boolean(next.reorder)
+  && (prev.reorder?.indicator ?? null) === (next.reorder?.indicator ?? null)
+  && prev.reorderSignature === next.reorderSignature
+));
