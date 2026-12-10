@@ -71,6 +71,7 @@ import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
 import { followsHost, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
+import { useTabMenu } from './useTabMenu';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
@@ -354,7 +355,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   };
 
 
-  // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
+  // A long press on a tab offers Rename, Move left and right, Close other tabs and Close (and View live on a page tab an agent used);
+  // a tab whose agent is still at work asks once more.
+  const tabMenu = useTabMenu({ paneId, strip: panels, chatId: session?.panel.id, agentStatus: statuses.data?.agentStatus ?? {}, show: tab => selectPanel(tab) });
   const closePanel = (tab: ToolPanel) => {
     const close = () => deletePanel.mutate([tab.id], { onError: error => toastFailure('Couldn’t close the tab', error) });
     const state = statuses.data?.agentStatus[tab.id];
@@ -367,7 +370,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
     const page = tab.type === 'browser' ? tab.state.customState as BrowserPanelState | undefined : undefined;
     const live = tab.type === 'browser' && offersViewLive(streamChoices.all().get(tab.id), page) ? () => { viewLive(tab.id, page); selectPanel(tab); } : undefined;
-    offerClose(tab.title, confirm, live, besideAction(tab));
+    offerClose(tab.title, confirm, live, besideAction(tab), tabMenu(tab));
   };
   // L1 and R1 step through the strip in order, a screen's own tabs (an approval) first; L1+R1 moves to the other column.
   const stepTab = (by: 1 | -1) => {

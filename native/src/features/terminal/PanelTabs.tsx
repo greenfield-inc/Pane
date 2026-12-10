@@ -6,7 +6,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
-import { Icon, showActionMenu, Text } from '@/ui';
+import { Icon, showActionMenu, Text, type MenuAction } from '@/ui';
 
 import { PausedBadge } from '../panes/StatusBadge';
 import { tabView } from './panels';
@@ -28,13 +28,18 @@ export const TAB_TYPES: Record<ToolPanelType, { ios: SFSymbol; android: AndroidS
 };
 const CHAT = { ios: 'bubble.left', android: 'chat_bubble', label: 'chat' } as const;
 
-/** A long press's menu for tab `title`: View live (a page tab an agent used), Close or Cancel. */
-export function offerClose(title: string, close: () => void, viewLive?: () => void, extra?: TabMenuAction) {
+/**
+ * A long press's menu for tab `title`: View live (a page tab an agent used), what `manage` adds
+ * (Rename, Move left, Move right, Close other tabs: `useTabMenu`), Close or Cancel.
+ */
+export function offerClose(title: string, close: () => void, viewLive?: () => void, extra?: TabMenuAction, manage?: { actions: readonly MenuAction[]; message?: string }) {
   showActionMenu({
     title,
+    message: manage?.message,
     actions: [
       ...(extra ? [{ ...extra, icon: { ios: 'rectangle.split.2x1', android: 'vertical_split' } as const }] : []),
       ...(viewLive ? [{ label: 'View live', icon: { ios: 'play.circle', android: 'play_circle' } as const, onPress: viewLive }] : []),
+      ...(manage?.actions ?? []),
       { label: 'Close', icon: { ios: 'xmark', android: 'close' } as const, destructive: true, onPress: close },
     ],
   });
@@ -64,7 +69,7 @@ export interface PanelTabsProps {
   onSelect?: (panel: ToolPanel) => void;
   /** No + without it. */
   onAdd?: () => void;
-  /** A long press on a tab, or the VoiceOver and TalkBack action, offers to close it. */
+  /** A long press on a tab, or the VoiceOver and TalkBack action, opens its menu: Close, and what else the screen offers. */
   onClose?: (panel: ToolPanel) => void;
   /** A Session's agent chat, drawn with a chat icon. */
   chatId?: string;
@@ -208,7 +213,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
   );
 }
 
-/** One bordered tab: its icon and title; a long press, or the VoiceOver and TalkBack action, offers Close when it can close. */
+/** One bordered tab: its icon and title; a long press, or the VoiceOver and TalkBack action, opens its menu when it has one. */
 function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, selected, dimmed = false, paused = false, onLayout, onSelect, onClose }: {
   id: string;
   title: string;
@@ -237,7 +242,7 @@ function StripTab({ id, title, icon, accessibilityLabel, accessibilityHint, sele
       accessibilityState={{ selected }}
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={accessibilityHint}
-      accessibilityActions={onClose ? [{ name: 'close', label: 'Close' }] : undefined}
+      accessibilityActions={onClose ? [{ name: 'close', label: 'Tab actions' }] : undefined}
       onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'close') onClose?.(); }}
       onPress={() => {
         if (selected) return;

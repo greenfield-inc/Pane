@@ -121,6 +121,21 @@ describe('demo host', () => {
     client.disconnect();
   });
 
+  it('renames a tab and moves it beside another, so the tab menu can be tried', async () => {
+    const { client, events } = connectDemo();
+    await connected(client);
+    const tabs = async () => (await invokeChannel<ToolPanel[]>(client, 'panels:list', ['demo-dark-mode'])).map(panel => panel.title);
+    const [first, second] = await invokeChannel<ToolPanel[]>(client, 'panels:list', ['demo-dark-mode']);
+    const before = await tabs();
+    await invokeChannel(client, 'panels:update', [second.id, { title: 'scratch' }]);
+    expect(await tabs()).toEqual([before[0], 'scratch', ...before.slice(2)]);
+    await invokeChannel(client, 'panels:move', [{ panelId: second.id, anchorId: first.id, side: 'before' }]);
+    expect(await tabs()).toEqual(['scratch', before[0], ...before.slice(2)]);
+    expect(channelEvents(events, 'panel:updated').length).toBeGreaterThanOrEqual(3);
+    expect((await invokeChannel<{ moveTabs?: boolean }>(client, 'remote:pwa-affordances')).moveTabs).toBe(true);
+    client.disconnect();
+  });
+
   it('echoes what you type into a terminal and the agent answers', async () => {
     const { client, events } = connectDemo();
     await connected(client);
