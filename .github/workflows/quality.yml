@@ -54,7 +54,6 @@ jobs:
             - 'packages/runpane-py/**'
             - 'contracts/runpane/**'
             - 'shared/types/runpaneOrchestration.ts'
-            - 'shared/types/generatedRunpaneContract.ts'
             - 'scripts/generate-runpane-contract.js'
             - 'scripts/sync-runpane-package-versions.js'
             - 'scripts/test-runpane-contract.js'
