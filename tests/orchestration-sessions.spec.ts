@@ -4564,6 +4564,51 @@ for (const theme of ['light', 'night-owl']) {
   });
 }
 
+// PR #1991 review: a note appearing or clearing must not remount the row's button, or keyboard focus drops to <body>.
+// The notes are in the row's name, so the tooltip doesn't describe the row too (read once, not twice).
+test('a Session row keeps keyboard focus when its profile note appears and clears, and says the note once (T-204)', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
+  ], [], {
+    initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: true },
+    agentFarmProfiles: { profiles: [{ ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '1.0.0', harness: 'claude', hidden: false }] },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-plan');
+  const setChanged = (value: boolean) => page.evaluate((changed) => {
+    // SAFETY: installSessionsFixture adds this control before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { setOrchestrationProfileChanged: (sessionId: string, value: boolean) => void } };
+    mockWindow.__paneTestElectronMock.setOrchestrationProfileChanged('plan', changed);
+  }, value);
+
+  await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
+  await row.focus();
+  await expect(row).toBeFocused();
+  // Tags this button, so a remounted one (which wouldn't carry the tag) fails the checks below.
+  await row.evaluate(node => { node.dataset.sameNode = 'yes'; });
+
+  await setChanged(true);
+  await expect(row).toHaveAccessibleName(/Profile changed since this Session took it/);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-same-node', 'yes');
+
+  // Keyboard focus opens the tooltip; the note is in the name, so the tooltip isn't also the description.
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(row).toBeFocused();
+  await expect(page.getByTestId('session-row-note-profile-changed')).toBeVisible();
+  await expect(row).not.toHaveAttribute('aria-describedby', /.+/);
+  await expect(row).toHaveAccessibleDescription('');
+
+  await setChanged(false);
+  await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-same-node', 'yes');
+  await expect(page.getByTestId('session-row-note-profile-changed')).toHaveCount(0);
+});
+
 // Review F-10: another window turns Profiles off while a confirmation or an Undo waits.
 test('a waiting Switch confirmation and Undo go away when Profiles turns off (T-63 PR 4)', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });

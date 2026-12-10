@@ -556,6 +556,15 @@ export async function installSessionsFixture(
         record.updatedAt = new Date().toISOString();
         window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'updated' } }));
       },
+      // Stands in for the host's profile check: the Session's profile changed since it took it, or a Reload cleared that.
+      setOrchestrationProfileChanged: (sessionId: string, value: boolean) => {
+        const record = find({ sessionId });
+        if (value) record.agentProfileChanged = true;
+        else delete record.agentProfileChanged;
+        record.revision += 1;
+        persistState();
+        window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'updated' } }));
+      },
       emitOrchestrationChanged: (kind = 'updated') => window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId: selectedSessionId, kind } })),
       getOrchestrationSelectedSessionId: () => selectedSessionId,
       getOrchestrationRecord: (sessionId: string) => clone(sessions.find(session => session.id === sessionId) ?? null),
