@@ -191,6 +191,43 @@ declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
 // ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+// ?send=refused: the host refuses it (a stopped chat). ?send=held: the host takes it but its copy waits for window.qaReleaseCopy().
+declare global { interface Window { qaReleaseCopy?: () => void } }
+/**
+ * As the host does (ChatTabManager.send): a message sent while the agent is busy waits in the queue;
+ * otherwise its copy goes into the conversation at once, and this agent's turn is over at once.
+ */
+function hostTakes(request: ChatTabSend) {
+  const publish = () => stateListeners.forEach(listener => listener(structuredClone(view)));
+  if (view.status !== 'idle' || view.queue.length || request.now) {
+    const row = { operationId: request.operationId, text: request.text.slice(0, 500), queuedAt: new Date().toISOString(), stored: true as const };
+    view.queue = request.now ? [row, ...view.queue] : [...view.queue, row];
+    setTimeout(publish, 0);
+    return;
+  }
+  const copy = () => {
+    const transcript = view.transcript!;
+    const id = `user:${request.operationId}`;
+    const parts: ChatTabEvent['change'][] = [];
+    if (request.text) parts.push({ type: 'append', id, role: 'user', part: { type: 'text', text: request.text } });
+    for (const image of request.images ?? []) parts.push({ type: 'append', id, role: 'user', part: { type: 'content', content: { type: 'image', mimeType: image.mimeType, data: image.data } } });
+    const message: AgentChatMessage = { id, role: 'user', parts: [] };
+    const index = transcript.start + transcript.messages.length;
+    transcript.messages = [...transcript.messages, message];
+    // A long conversation pages its history from everyMessage, which the copy joins too.
+    if (turnCount) everyMessage.push(message);
+    for (const change of parts) {
+      if (change.type === 'append') message.parts = [...message.parts, change.part];
+      transcript.revision += 1;
+      revision = transcript.revision;
+      eventListeners.forEach(listener => listener({ panelId: 'composer', generation: 1, revision: transcript.revision, index, change }));
+    }
+    view.messageCount = index + 1;
+    setTimeout(publish, 0);
+  };
+  if (sendParam === 'held') window.qaReleaseCopy = copy;
+  else copy();
+}
 const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
@@ -199,6 +236,8 @@ const client: ChatTabClient = {
     window.qaSent.push(request);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+    if (sendParam === 'refused') return { operationId: request.operationId, state: 'failed', error: 'This chat is stopped. Nothing was sent.' };
+    hostTakes(request);
     return { operationId: request.operationId, state: 'accepted' };
   },
   receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
