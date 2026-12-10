@@ -1067,9 +1067,17 @@ conversation. A command Pane runs as written is left alone: a custom command
 with its own resume setting, a wrapped launch (a shell's `-c` string, Agent
 Farm), or a command that already names a `--permission-mode`. Other agents
 (Codex, Cursor, OpenCode, Antigravity) are unaffected by `auto` and keep their
-full-access flags. Chat tabs keep their own mode picker. The legacy `approve`
-value applies only to the headless Claude panel; terminal tabs treat it as
-`ignore`.
+full-access flags. Chat tabs keep their own mode picker, and Switch to chat
+reads the saved command, so the chat opens in `bypassPermissions`. The headless
+Claude panel is unaffected: it takes each Pane's own permission mode, which is
+`ignore` or `approve`. The legacy `approve` value applies only to that panel;
+terminal tabs treat it as `ignore`.
+
+Auto mode needs a Claude Code version, and an account and plan, that offer
+`--permission-mode auto`. Run `claude --help` and check that `--permission-mode`
+lists `auto`. Otherwise Claude tabs can stop at start-up with an error, or ask
+before each step. To go back, choose **Skip prompts** in the same setting and
+restart the tab.
 
 ## Session startup
 

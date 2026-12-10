@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { agentPermissionArgs, withAgentPermissionMode } from './agentPermissionMode';
+import { withAgentPermissionMode } from './agentPermissionMode';
 
 describe('withAgentPermissionMode', () => {
   it('launches Claude Code in auto mode instead of skipping permissions', () => {
     expect(withAgentPermissionMode('claude --dangerously-skip-permissions', 'claude', 'auto', 'linux')).toBe('claude --permission-mode auto');
     expect(withAgentPermissionMode('claude --dangerously-skip-permissions --model opus', 'claude', 'auto', 'linux')).toBe('claude --permission-mode auto --model opus');
     expect(withAgentPermissionMode('/home/dev/.local/bin/claude --dangerously-skip-permissions', 'claude', 'auto', 'linux')).toBe('/home/dev/.local/bin/claude --permission-mode auto');
+  });
+
+  it('reads a Windows command with the Windows tokenizer', () => {
+    expect(withAgentPermissionMode('"C:\\Program Files\\Claude\\claude.exe" --dangerously-skip-permissions --model opus', 'claude', 'auto', 'win32'))
+      .toBe('"C:\\Program Files\\Claude\\claude.exe" --permission-mode auto --model opus');
+    expect(withAgentPermissionMode('claude.cmd --dangerously-skip-permissions', 'claude', 'auto', 'win32')).toBe('claude.cmd --permission-mode auto');
+  });
+
+  it('keeps --allow-dangerously-skip-permissions, which only lets Shift+Tab reach bypass mode', () => {
+    expect(withAgentPermissionMode('claude --dangerously-skip-permissions --allow-dangerously-skip-permissions', 'claude', 'auto', 'linux'))
+      .toBe('claude --permission-mode auto --allow-dangerously-skip-permissions');
   });
 
   it('leaves the command unchanged for ignore, approve and an unset mode', () => {
@@ -36,17 +47,5 @@ describe('withAgentPermissionMode', () => {
     ] as const) {
       expect(withAgentPermissionMode(command, agent, 'auto', 'linux')).toBe(command);
     }
-  });
-});
-
-describe('agentPermissionArgs', () => {
-  it('gives Claude its auto-mode flags only under auto', () => {
-    expect(agentPermissionArgs('claude', 'ignore')).toEqual(['--dangerously-skip-permissions']);
-    expect(agentPermissionArgs('claude', undefined)).toEqual(['--dangerously-skip-permissions']);
-    expect(agentPermissionArgs('claude', 'auto')).toEqual(['--permission-mode', 'auto']);
-  });
-
-  it('keeps full access for an agent with no auto mode', () => {
-    expect(agentPermissionArgs('codex', 'auto')).toEqual(['--yolo']);
   });
 });

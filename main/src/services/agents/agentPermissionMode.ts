@@ -2,17 +2,6 @@ import { agentConfig } from '../../../../shared/agents';
 import type { DefaultPermissionMode } from '../../../../shared/types/config';
 import { tokenizeShellCommand } from './agentIdentity';
 
-/**
- * The flags an agent launches with so it acts without Pane asking: its
- * `autoModeArgs` under `auto` when the agents config gives it some, otherwise
- * its `fullAccessArgs` (`ignore`, `approve`, and agents with no auto mode).
- */
-export function agentPermissionArgs(agent: string, mode: DefaultPermissionMode | undefined): readonly string[] {
-  const terminal = agentConfig(agent)?.terminal;
-  if (!terminal) return [];
-  return mode === 'auto' && terminal.autoModeArgs ? terminal.autoModeArgs : terminal.fullAccessArgs;
-}
-
 /** Whether the agents config gives `agent` an auto mode (`autoModeArgs`). */
 export function agentHasAutoMode(agent: string | undefined): boolean {
   return Boolean(agent && agentConfig(agent)?.terminal.autoModeArgs);
@@ -25,7 +14,8 @@ export function agentHasAutoMode(agent: string | undefined): boolean {
  * (`--permission-mode auto`), and the rest of the command is unchanged. Any
  * other mode, an agent with no auto mode, a wrapper (a shell's `-c` string,
  * Agent Farm) or a command that already names the auto-mode flag is returned
- * as it is.
+ * as it is. Other permission flags stay: `--allow-dangerously-skip-permissions`
+ * only lets Shift+Tab reach bypass mode, so an auto launch keeps it on purpose.
  */
 export function withAgentPermissionMode(command: string, agent: string | undefined, mode: DefaultPermissionMode | undefined, platform: NodeJS.Platform = process.platform): string {
   const config = agent ? agentConfig(agent) : undefined;

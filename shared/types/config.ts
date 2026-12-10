@@ -58,17 +58,20 @@ export interface AnalyticsIdentity {
 export type HtmlFileOpenMode = 'preview' | 'source';
 
 /**
+ * How Pane launches Claude Code. `ignore` (the default) passes
+ * `--dangerously-skip-permissions`; `auto` makes the Claude terminal tabs Pane
+ * launches pass `--permission-mode auto` instead, Claude Code's auto mode;
+ * `approve` routes the headless Claude panel's permission requests through Pane
+ * (terminal tabs treat it as `ignore`). The per-Pane and per-session
+ * `permissionMode` values stay `'approve' | 'ignore'`: they set the headless
+ * panel, which has no auto mode.
+ */
+export type DefaultPermissionMode = 'approve' | 'ignore' | 'auto';
+
+/**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
  */
-
-/**
- * How Pane launches Claude Code. `ignore` (the default) passes
- * `--dangerously-skip-permissions`; `auto` passes `--permission-mode auto`
- * instead, Claude Code's auto mode; `approve` routes the headless Claude
- * panel's permission requests through Pane (terminal tabs treat it as `ignore`).
- */
-export type DefaultPermissionMode = 'approve' | 'ignore' | 'auto';
 export interface AppConfig {
   // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
   chatTabsEnabled?: boolean;

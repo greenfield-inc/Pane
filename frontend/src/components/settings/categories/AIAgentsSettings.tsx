@@ -202,7 +202,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="claude-permission-mode"
           label="Claude permission mode"
-          description="How Pane starts Claude Code in its tabs, including Session tabs. Skip prompts passes --dangerously-skip-permissions, which Claude Code asks you to accept before it starts. Auto mode passes --permission-mode auto: Claude works on routine steps without asking and checks riskier ones first. Applies the next time each Claude tab starts or restarts. A custom command you wrote runs as you wrote it."
+          description="How Pane starts Claude Code in its tabs, including Session tabs. Skip prompts passes --dangerously-skip-permissions, which Claude Code asks you to accept before it starts. Auto mode passes --permission-mode auto: Claude works on routine steps without asking and checks riskier ones first. Auto mode needs a Claude Code version and plan that offer it (claude --help lists auto under --permission-mode); if tabs fail to start, choose Skip prompts and restart them. Applies the next time each Claude tab starts or restarts. A custom command you wrote runs as you wrote it."
           saveState={persistence.saveStates['claude-permission-mode']}
         >
           <SegmentedControl<ClaudePermissionChoice>
