@@ -4,7 +4,7 @@ import type { Session } from '../types/session';
 import { SessionManager } from './sessionManager';
 import type { WorktreeManager } from './worktreeManager';
 import { WorktreeNameGenerator } from './worktreeNameGenerator';
-import type { AbstractCliManager } from './panels/cli/AbstractCliManager';
+import type { ClaudeCodeManager } from './panels/claude/claudeCodeManager';
 import type { GitDiffManager } from './gitDiffManager';
 import type { ExecutionTracker } from './executionTracker';
 import { formatForDisplay } from '../utils/timestampUtils';
@@ -37,7 +37,7 @@ function fitWorktreeName(name: string): string {
 interface TaskQueueOptions {
   sessionManager: SessionManager;
   worktreeManager: WorktreeManager;
-  claudeCodeManager: AbstractCliManager;
+  claudeCodeManager: ClaudeCodeManager;
   gitDiffManager: GitDiffManager;
   executionTracker: ExecutionTracker;
   worktreeNameGenerator: WorktreeNameGenerator;

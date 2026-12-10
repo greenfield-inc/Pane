@@ -121,7 +121,7 @@ interface DisposableListener {
 /**
  * Thin `IPty`-compatible shim.
  *
- * The managers (`terminalPanelManager`, `AbstractCliManager`, ...) treat this
+ * The managers (`terminalPanelManager`, `ClaudeCodeManager`, ...) treat this
  * as a stand-in for `pty.IPty` so their existing `onData` / `onExit` wiring
  * continues to work across the async seam. `pid` is cached from the spawn
  * response so synchronous `.pid` reads in the three `killProcessTree`
@@ -161,7 +161,7 @@ export class PtyHandle {
   /**
    * Subscribe to PTY exit. Callback receives `{exitCode, signal}` verbatim
    * from the host; `signal` is the raw number so SIGSEGV/SIGABRT/SIGBUS
-   * detection at `AbstractCliManager.ts:781-795` keeps working.
+   * detection at `setupProcessHandlers` in `claudeCodeManager.ts` keeps working.
    */
   onExit(listener: ExitListener): DisposableListener {
     this.exitListeners.add(listener);

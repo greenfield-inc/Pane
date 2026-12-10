@@ -51,10 +51,6 @@
     "reason": "Mission Control reads Claude and Codex transcripts (vendor file formats).",
     "count": 2
   },
-  "main/src/daemon/bootstrap.ts": {
-    "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
-    "count": 1
-  },
   "main/src/database/database.ts": {
     "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
     "count": 5
@@ -118,10 +114,6 @@
   "main/src/services/claudePrompts/claudePromptQuestion.ts": {
     "reason": "Deferred terminal status: wording for Claude Code's own terminal permission prompts.",
     "count": 2
-  },
-  "main/src/services/cliManagerFactory.ts": {
-    "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
-    "count": 4
   },
   "main/src/services/leaderboardService.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
