@@ -109,8 +109,11 @@ const runtimesSchema = boundary.object({
 });
 const sessionNamesSchema = boundary.object({ sessions: boundary.array(boundary.object({ name: boundary.string })) });
 const createdPaneSchema = boundary.object({ id: boundary.nonEmptyString, clientRequestId: boundary.optional(boundary.string) });
-/** `orchestration-sessions:create` answers with the Session's view; its record is `session`. */
-const createdSessionSchema = boundary.object({ session: boundary.object({ id: boundary.nonEmptyString }) });
+/** `orchestration-sessions:create` answers with the Session's view: its record is `session`, its tab `panel`. */
+const createdSessionSchema = boundary.object({
+  session: boundary.object({ id: boundary.nonEmptyString }),
+  panel: boundary.optional(boundary.nullable(boundary.object({ id: boundary.nonEmptyString, type: boundary.string }))),
+});
 
 function machinesApi() {
   const api = window.electronAPI?.machines;
@@ -200,9 +203,16 @@ export async function createPaneOn(machine: Pick<NewMachine, 'id'>, request: Cre
   }
 }
 
-/** Creates a Session on the machine and returns its id. */
-export async function createSessionOn(machine: Pick<NewMachine, 'id' | 'name'>, input: OrchestrationSessionCreateInput): Promise<string> {
+/** A Session created on another machine: its id, and its tab there (a chat or a terminal), when the host says. */
+export interface CreatedSession {
+  sessionId: string;
+  panel?: { id: string; type: string };
+}
+
+/** Creates a Session on the machine and returns its id and tab. */
+export async function createSessionOn(machine: Pick<NewMachine, 'id' | 'name'>, input: OrchestrationSessionCreateInput): Promise<CreatedSession> {
   const reply = await run(machine.id, { type: 'create-session', input });
   if (!reply.success) throw new Error(reply.error ?? `${machine.name} did not create the Session and gave no reason. Try again.`);
-  return decodeBoundary(reply.data, createdSessionSchema).session.id;
+  const created = decodeBoundary(reply.data, createdSessionSchema);
+  return { sessionId: created.session.id, panel: created.panel ?? undefined };
 }

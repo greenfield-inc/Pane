@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { Profiler, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import ChatTabPanel from '../../frontend/src/components/chatTab/ChatTabPanel';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from '../../frontend/src/components/CreateOrchestrationSessionDialog';
@@ -13,6 +13,7 @@ import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
 import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
+import { handOverChatDraft } from '../../frontend/src/utils/chatDraftHandover';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
@@ -160,6 +161,8 @@ if (params.has('cleared')) view.clearedAt = '2026-11-08T14:04:00.000Z';
 declare global { interface Window { qaCopied: string[]; qaSent: ChatTabSend[]; qaCalls: string[]; qaAnswers: ChatTabAnswer[]; qaReleaseCopies?: () => void; qaReleaseSend?: () => void } }
 window.qaCopied = [];
 window.qaSent = [];
+declare global { interface Window { qaSentTo: string[] } }
+window.qaSentTo = [];
 window.qaCalls = [];
 window.qaAnswers = [];
 const holdCopies = params.has('holdCopies');
@@ -187,6 +190,13 @@ const changed = (path: string): ChatTabFile => ({ path, isDirectory: false, chan
 const FILES: ChatTabFile[] = [file('frontend/src/components/chatTab/ChatComposerControls.tsx'), file('native/src/features/chatTab/ChatTabComposer.tsx'), file('native/src/features/chatTab/chatComposer.ts'), file('shared/chatComposerControls.ts'), folder('native/src/features/composer'), file('frontend/src/components/chatTab/composerControls.test.ts'), file('tests/chat-composer-layout.spec.ts'), file('docs/my notes.md')];
 const EMPTY_FILES: ChatTabFile[] = params.get('placeholder') === 'session' ? [folder('plans'), folder('reports'), file('decisions.md'), file('AGENTS.md')]
   : [changed('frontend/src/components/chatTab/ChatTabPanel.tsx'), changed('frontend/src/components/chatTab/chatTab.css'), folder('docs'), folder('frontend'), folder('main'), folder('native'), file('README.md')];
+// A first message handed over with files, as New Session hands it to a new Session's chat (T-200).
+declare global { interface Window { qaHandOver: (text: string, files: Array<{ name: string; type: string }>, sendBy?: number) => void; qaCommits: number } }
+window.qaCommits = 0;
+window.qaHandOver = (text, files, sendBy = Date.now() + 60_000) => handOverChatDraft('composer', {
+  text, selectionStart: text.length, selectionEnd: text.length, focused: true, send: true, sendBy,
+  files: files.map(({ name, type }) => new File([new Uint8Array(16)], name, { type })),
+});
 declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
@@ -195,8 +205,9 @@ const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
+  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (panel, request) => {
     window.qaSent.push(request);
+    window.qaSentTo.push(panel);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
     return { operationId: request.operationId, state: 'accepted' };
@@ -316,10 +327,12 @@ const watchOnly = watchParam === 'note' ? { note: 'Build box is offline. This is
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
+let redraws = 0;
+let panelShown = 'composer';
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
+      {mounted && <Profiler id="chat" onRender={() => { window.qaCommits += 1; }}><ChatTabPanel key={redraws} rendering={rendering} panelId={panelShown} client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} /></Profiler>}
     </div>
   </div>
   <LinkPopoverHost />
@@ -329,6 +342,26 @@ declare global { interface Window { qaSwitchAway: () => Promise<void> } }
 window.qaSwitchAway = async () => {
   render(false);
   await new Promise(resolve => setTimeout(resolve, 50));
+  render(true);
+};
+// window.qaRedraw(): replaces the panel with a new one in the same render, as a reconnect redraws the chat.
+declare global { interface Window { qaRedraw: () => void } }
+window.qaRedraw = () => {
+  redraws += 1;
+  render(true);
+};
+// window.qaShowPanel(id): the same chat shows another tab, without a remount (a host with no key).
+declare global { interface Window { qaShowPanel: (id: string) => void } }
+window.qaShowPanel = id => {
+  panelShown = id;
+  render(true);
+};
+// window.qaHandOverAway(text, files): the handover waits while the chat isn't shown, then the chat mounts (T-200).
+declare global { interface Window { qaHandOverAway: (text: string, files: Array<{ name: string; type: string }>) => Promise<void> } }
+window.qaHandOverAway = async (text, files) => {
+  render(false);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  window.qaHandOver(text, files);
   render(true);
 };
 if (params.has('newSession')) {

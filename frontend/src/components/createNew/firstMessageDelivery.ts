@@ -4,7 +4,7 @@ import type { SessionRuntimes } from '../../../../shared/types/orchestrationSess
 
 /**
  * Whether Create New (T-63) can deliver a Session's first message before it creates the Session:
- * text rides on the create as an opening prompt, images go through the new Session's chat. When it
+ * text rides on the create as an opening prompt; a message with files goes through the new Session's chat. When it
  * can't, Create stays off and the draft stays as it is, with the reason on screen.
  */
 export interface FirstMessageTarget {
@@ -39,14 +39,19 @@ export function opensInChat(target: FirstMessageTarget): boolean {
   return !command || (isConfiguredAgent(target.agent) && command === agentTerminalCommand(target.agent));
 }
 
-/** Why images can't go with the first message there, or undefined when they can. */
-export function imagesBlocked(target: FirstMessageTarget): string | undefined {
-  if (!target.here) return 'Images can be attached when the Session runs on this computer. Pick it in Run on, or attach them in the Session\'s chat.';
-  if (!target.chatTabsHere) return 'Images go to a chat tab. Turn on Chat tabs in Settings › AI & Agents to attach them.';
-  if (target.wsl) return 'A Session in WSL runs in a terminal, which takes no images. Set Run agent in to Windows in More options, or remove them.';
+/**
+ * Why files can't go with the first message there, or undefined when they can. They go through the
+ * new Session's chat, on whichever machine runs it, which copies them there (T-200); a terminal takes none.
+ */
+export function attachmentsBlocked(target: FirstMessageTarget): string | undefined {
+  const where = target.here ? 'On this computer' : `On ${target.machineName}`;
+  if (!target.here && target.runtimes === null) return `Checking how ${target.machineName} starts a Session's agent…`;
+  if (target.wsl) return 'A Session in WSL runs in a terminal, which takes no files. Set Run agent in to Windows in More options, or remove them.';
+  const chatTabs = target.here ? target.chatTabsHere : target.runtimes?.chatTabs === true;
+  if (!chatTabs) return `${where} this Session starts in a terminal, which takes no files. Turn on Chat tabs in Settings › AI & Agents${target.here ? '' : ` on ${target.machineName}`}, or remove them.`;
   if (!opensInChat(target)) {
     const why = !agentConfig(target.agent)?.chat ? `${agentLabel(target.agent)} runs in a terminal` : 'its launch settings run it in a terminal';
-    return `This Session can't take images: ${why}, which takes no images. Pick an agent that runs in a chat, or remove them.`;
+    return `This Session can't take files: ${why}, which takes no files. Pick an agent that runs in a chat, or remove them.`;
   }
   return undefined;
 }

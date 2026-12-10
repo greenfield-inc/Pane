@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PendingAttachment } from '@assistant-ui/react';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
-import { cancelChatCopies, ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES } from './chatAttachments';
+import { cancelChatCopies, ChatAttachmentAdapter, copyFailure, dragHasFiles, MAX_IMAGE_BYTES } from './chatAttachments';
+import { UPLOAD_NO_ROOM_MESSAGE } from '../../../../shared/chunkedUpload';
 
 const file = (name: string, type: string, size = 10) => new File([new Uint8Array(size)], name, { type });
 const readDataUrl = async (input: File) => `data:${input.type || 'application/octet-stream'};base64,AAAA`;
@@ -137,5 +138,23 @@ describe('chat attachments (D-139)', () => {
     expect(ChatAttachmentAdapter.available({ images: false })).toBe(false);
     expect(dragHasFiles(['text/plain', 'Files'])).toBe(true);
     expect(dragHasFiles(['text/plain'])).toBe(false);
+  });
+});
+
+describe('a failed copy names the machine it was going to (T-200)', () => {
+  it('names the machine, and says a remote host\'s "this computer" is that machine', () => {
+    expect(copyFailure('a.zip', 'the host is offline')).toBe("a.zip was not attached: it could not be copied to the chat's machine (the host is offline).");
+    expect(copyFailure('a.zip', 'the host is offline', 'Tylers-Mac-mini')).toBe('a.zip was not attached: it could not be copied to Tylers-Mac-mini (the host is offline).');
+    const noRoom = `${UPLOAD_NO_ROOM_MESSAGE}: a.zip needs 3 GB, 2 GB is free, and Pane keeps 10 GB free (Settings > Machine health). Nothing was saved.`;
+    expect(copyFailure('a.zip', noRoom, 'Tylers-Mac-mini')).toBe("a.zip was not attached: Tylers-Mac-mini doesn't have the free space for it (a.zip needs 3 GB, 2 GB is free, and Pane keeps 10 GB free (Settings > Machine health). Nothing was saved.)");
+    // On this computer, the host's own words are right as they are.
+    expect(copyFailure('a.zip', noRoom, 'this computer')).toBe(`a.zip was not attached: it could not be copied to this computer (${noRoom})`);
+  });
+
+  it('says so when a copy to a named machine fails', async () => {
+    const adapter = new ChatAttachmentAdapter({ images: true, machine: 'build-box', saveFile: async () => { throw new Error('the host is offline'); } });
+    const steps = adapter.add({ file: new File(['x'], 'notes.pdf', { type: 'application/pdf' }) });
+    await steps.next();
+    await expect(steps.next()).rejects.toThrow('notes.pdf was not attached: it could not be copied to build-box (the host is offline).');
   });
 });

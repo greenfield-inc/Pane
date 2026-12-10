@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PANE_ONE_TIME_PROMPT_OPENING, newSessionFirstMessagePrompt, promptForAgent } from '../../../../shared/types/paneChat';
-import { formatSize, isAttachableImage, readImageAttachment, rememberMode, rememberTo, rememberedMode, rememberedTo } from './createNewMemory';
+import { formatSize, rememberMode, rememberTo, rememberedMode, rememberedTo } from './createNewMemory';
 
 beforeEach(() => {
   const storage = new Map<string, string>();
@@ -39,13 +39,6 @@ describe('the first message', () => {
     // Pane's other one-time prompts are written for the agent and reach it whole.
     const todoStart = `${PANE_ONE_TIME_PROMPT_OPENING}, to start a to-do. Plan T-12.`;
     expect(promptForAgent(todoStart)).toBe(todoStart);
-  });
-
-  it('takes the images a chat takes, read as base64', async () => {
-    expect(isAttachableImage({ type: 'image/png' })).toBe(true);
-    expect(isAttachableImage({ type: 'application/pdf' })).toBe(false);
-    const image = await readImageAttachment(new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' }));
-    expect(image).toMatchObject({ name: 'shot.png', size: 3, mimeType: 'image/png', data: 'AQID' });
   });
 
   it('sizes attachments as people read them', () => {

@@ -22,6 +22,12 @@ export interface LaunchDraft {
   note?: string;
   /** Shown instead of the chat's own reason if the Enter's deadline passes before it can send (D-22). */
   expiredNote?: string;
+  /**
+   * Files that go with the text (New Session's first message, T-200): the chat attaches them as
+   * dropped ones, copying them to its machine, and an Enter waits for every copy to land, however
+   * long that takes, then sends once. One that can't be attached leaves the message unsent.
+   */
+  files?: readonly File[];
 }
 
 /** How long the outline waits, from the app's start, for the app's first render and the launch chat. */

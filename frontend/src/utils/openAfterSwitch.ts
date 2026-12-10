@@ -9,10 +9,11 @@ import type { MachineSelectOutcome } from '../hooks/useMachines';
 const SWITCH_RESTORE_TIMEOUT_MS = 60_000;
 
 /** Switches the app to the machine something was just created on, then opens it there. */
-export async function openAfterSwitch(machineName: string, select: (() => Promise<MachineSelectOutcome>) | null, open: () => Promise<void>): Promise<void> {
+export async function openAfterSwitch(machineName: string, select: (() => Promise<MachineSelectOutcome>) | null, open: () => Promise<void>, { kept }: { kept?: string } = {}): Promise<void> {
+  // `kept`: what waits for the created item to open (a first message and its files), said with the failure.
   const failed = (why: string) => useErrorStore.getState().showError({
     title: `Created on ${machineName}`,
-    error: `It was created on ${machineName}, but Pane could not switch there: ${why} Pick ${machineName} in the machine menu to open it.`,
+    error: `It was created on ${machineName}, but Pane could not switch there: ${why} Pick ${machineName} in the machine menu to open it.${kept ? ` ${kept}` : ''}`,
   });
   if (!select) return failed('the machine menu does not list it yet.');
   try {
