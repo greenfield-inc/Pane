@@ -1182,6 +1182,8 @@ function App() {
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
+            // A host switch brings another host's list: its selection starts over.
+            key={resumableSessions.map(session => session.sessionId).join('\n')}
             isOpen={isResumeDialogOpen}
             onClose={() => setIsResumeDialogOpen(false)}
             sessions={resumableSessions}
