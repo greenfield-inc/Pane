@@ -1465,8 +1465,6 @@ export class RemotePaneClientController extends EventEmitter {
   private connectionGeneration = 0;
   /** Mirrors the active host's forwarded ports onto this machine's loopback. */
   private portTunnel: PortTunnel | null = null;
-  /** Tunnel syncs run one at a time, in the order the host's lists arrived. */
-  private portTunnelSync: Promise<unknown> = Promise.resolve();
   /** The host's last Ports list, with where this desktop reaches each port. */
   private tunnelledSnapshot: ListeningPortsSnapshot | null = null;
   /** One pending re-read after the host failed to list its ports. */
@@ -2314,6 +2312,11 @@ export class RemotePaneClientController extends EventEmitter {
       if (!options.retryOnInitialFailure || this.activeClient !== client) {
         if (this.activeClient === client) {
           this.activeClient = null;
+          // Its tunnel was made for this connection: without it, nothing would ever close it.
+          const tunnel = this.portTunnel;
+          this.portTunnel = null;
+          this.tunnelledSnapshot = null;
+          await tunnel?.close();
         }
         await client.disconnect();
       }
@@ -2354,9 +2357,7 @@ export class RemotePaneClientController extends EventEmitter {
     const hostPorts = snapshot.ports
       .filter(port => !(snapshot.host === getOsHostname() && port.pid === process.pid))
       .map(port => port.port);
-    const sync = this.portTunnelSync.then(() => tunnel.sync(hostPorts));
-    this.portTunnelSync = sync.catch(error => console.warn('[Pane port tunnel] sync_failed:', error));
-    const localPorts = await sync;
+    const localPorts = await tunnel.sync(hostPorts);
     const tunnelled: ListeningPortsSnapshot = {
       ...snapshot,
       ports: snapshot.ports.map(port => {
