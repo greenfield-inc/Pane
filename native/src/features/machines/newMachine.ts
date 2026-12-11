@@ -32,3 +32,14 @@ export function startingNewMachine({ saved, all, lastNew, named, fromRepository 
   if (last && reachable(last)) return { key: last.key, fromLastPick: true };
   return { key: (current ?? saved[0])?.key, fromLastPick: false };
 }
+
+/**
+ * How New's main form shows the machine. With one machine picked in home's chips it is one line
+ * ("On Mac mini · Change") and the picker waits under Advanced; Change puts the picker in its
+ * place. Under All nothing was picked, so the picker is in the form. `machines` counts the
+ * machines New can create on: with one there is nothing to choose and no row.
+ */
+export function newMachineRow({ machines, all, changing }: { machines: number; all: boolean; changing: boolean }): 'none' | 'line' | 'picker' {
+  if (machines < 2) return 'none';
+  return all || changing ? 'picker' : 'line';
+}

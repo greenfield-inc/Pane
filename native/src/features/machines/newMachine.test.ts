@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Machine } from './machines';
-import { startingNewMachine } from './newMachine';
+import { newMachineRow, startingNewMachine } from './newMachine';
 
 function machine(key: string, extra: Partial<Machine> = {}): Machine {
   return { key, name: key, os: 'macOS', slot: 0, state: 'solid', status: 'Ready', current: false, selectable: true, readOnly: false, ...extra };
@@ -54,5 +54,24 @@ describe('startingNewMachine', () => {
     const offline = machine('build', { state: 'dimmed', selectable: false });
     expect(startingNewMachine({ saved: [macbook, miniCurrent, offline], all: false, lastNew: 'macbook', named: 'build' })).toEqual({ key: 'mini', fromLastPick: false });
     expect(startingNewMachine({ saved: [macbook, miniCurrent], all: true, lastNew: 'macbook', named: 'gone' })).toEqual({ key: 'macbook', fromLastPick: true });
+  });
+});
+
+describe('newMachineRow', () => {
+  it('shows no machine row when New can create on only one machine', () => {
+    expect(newMachineRow({ machines: 1, all: false, changing: false })).toBe('none');
+    expect(newMachineRow({ machines: 1, all: true, changing: true })).toBe('none');
+  });
+
+  it('shows one line naming the machine when one machine is picked in home\'s chips', () => {
+    expect(newMachineRow({ machines: 2, all: false, changing: false })).toBe('line');
+  });
+
+  it('shows the picker under All, where no one machine was picked', () => {
+    expect(newMachineRow({ machines: 2, all: true, changing: false })).toBe('picker');
+  });
+
+  it('shows the picker in place of the line once the person presses Change', () => {
+    expect(newMachineRow({ machines: 3, all: false, changing: true })).toBe('picker');
   });
 });
