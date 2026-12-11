@@ -44,6 +44,7 @@ import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
 import { workerCard } from './workerContext';
+import { leadingQn } from '../../../../shared/autopilotDecision';
 import { agentConfig } from '../../../../shared/agents';
 import { todosEnabled } from '../todos/todosFeature';
 
@@ -383,7 +384,7 @@ export class NotifyService {
     const reports = new Map((this.deps.inbox?.all() ?? []).map(report => [report.id, report]));
     return this.queue.snapshot().items.filter(item => wanted.has(item.id) && item.state === 'waiting' && (item.machineId ?? 'local') === 'local').map(item => {
       const approval: MovedApproval = { item: JSON.parse(JSON.stringify(item)) };
-      const report = item.originKind === 'worker' ? reports.get(item.id) : undefined;
+      const report = item.originKind === 'worker' ? reports.get(workerReportId(item)) : undefined;
       if (report) approval.report = report;
       return approval;
     });
@@ -395,10 +396,10 @@ export class NotifyService {
    */
   takeMovingApprovals(moveId: string, ids: readonly string[], target: string): MovedApprovalsTaken {
     const { carried, stayed } = this.queue.takeForMove(moveId, ids, target);
-    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(item => item.id)) ?? []).map(report => [report.id, report]));
+    const reports = new Map((this.deps.inbox?.release?.(carried.filter(item => item.originKind === 'worker').map(workerReportId)) ?? []).map(report => [report.id, report]));
     const approvals = carried.map(item => {
       const approval: MovedApproval = { item };
-      const report = reports.get(item.id);
+      const report = item.originKind === 'worker' ? reports.get(workerReportId(item)) : undefined;
       if (report) approval.report = report;
       return approval;
     });
@@ -412,11 +413,22 @@ export class NotifyService {
     if (reports.length) this.deps.inbox?.takeIn?.(reports);
   }
 
-  private workerQuestionEnded({ id, how, decision }: SessionInboxEnded): void {
+  private workerQuestionEnded({ id, how, decision, question, next }: SessionInboxEnded): void {
     if (decision) this.queue.recordDecision(id, decision);
-    if (how === 'moved-on') this.queue.endWorkerQuestion(id, 'the worker moved on');
-    // An ack records what the relay returned; a card the worker since reopened stays open.
-    else this.queue.endWorkerQuestion(id, 'its orchestrator dealt with it', true);
+    if (how === 'acked') {
+      // An ack records what the relay returned; a card the worker since reopened stays open.
+      this.queue.endWorkerQuestion(id, 'its orchestrator dealt with it', { keepReopened: true });
+      return;
+    }
+    const nextQuestion = next?.kind === 'report' && next.report?.state === 'blocked' ? next.report.question?.trim() : undefined;
+    // The same question again (#1353): its card, and the call relaying it, carry over to the newer report.
+    if (next && question && nextQuestion && sameWorkerQuestion(question, nextQuestion) && this.queue.carryWorkerQuestion(id, next.id)) return;
+    if (next && nextQuestion) {
+      // A different question gets its own card, which the relaying call can take up.
+      this.queue.endWorkerQuestion(id, 'the worker asked a new question', { next: `Relay its new question with \`runpane notify --relays ${next.id}\`.` });
+      return;
+    }
+    this.queue.endWorkerQuestion(id, 'the worker moved on');
   }
 
   /** The liveness rule (D-147): connected Session first, then the Pane and the tab that asked. */
@@ -1139,4 +1151,17 @@ function besideStatusFile(statusFile: string, page: string): string {
   const folderName = path.basename(path.dirname(statusFile));
   const first = page.split(/[\\/]/u)[0];
   return path.resolve(first === folderName ? path.dirname(path.dirname(statusFile)) : path.dirname(statusFile), page);
+}
+
+/** The inbox item a worker's card answers now: the newer report it carried over to (#1353), or the one it was made from. */
+function workerReportId(item: NotifyItem): string {
+  return item.reportId ?? item.id;
+}
+
+/** A worker re-asking its question: the same Q-n, or the same words. */
+export function sameWorkerQuestion(before: string, after: string): boolean {
+  const qn = leadingQn(before);
+  if (qn) return leadingQn(after) === qn;
+  const words = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+  return words(before) === words(after);
 }
