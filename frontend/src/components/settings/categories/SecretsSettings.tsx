@@ -825,6 +825,22 @@ export function SecretsSettings() {
           {error && <p className="text-sm text-status-error" role="alert">{error}</p>}
         </div>
 
+        {projects.length > 0 && (
+          <div className="space-y-2">
+            <label className="flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-field px-2 text-sm text-text-tertiary focus-within:border-border-focus pane-field-edge">
+              <Search className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search secrets"
+                placeholder="Search by name or website"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent text-text-primary outline-none placeholder:text-text-tertiary"
+              />
+            </label>
+            {shownProjects.length === 0 && <p className="text-sm text-text-tertiary">No secrets match “{search.trim()}”.</p>}
+          </div>
+        )}
         {adding === 'typed' && <AddSecretForm onAdd={set} onCancel={() => setAdding(null)} />}
         {adding === 'reference' && <AddReferenceForm typed={overview?.secrets ?? []} onAdd={setReference} onCancel={() => setAdding(null)} />}
         {!adding && (
@@ -841,22 +857,6 @@ export function SecretsSettings() {
 
         {overview && projects.length === 0 && (
           <p className="text-sm text-text-tertiary">No secrets yet. When an agent asks you for one, or you add one, it shows here.</p>
-        )}
-        {projects.length > 0 && (
-          <div className="space-y-2">
-            <label className="flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-field px-2 text-sm text-text-tertiary focus-within:border-border-focus pane-field-edge">
-              <Search className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Search secrets"
-                placeholder="Search by name or website"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-text-primary outline-none placeholder:text-text-tertiary"
-              />
-            </label>
-            {shownProjects.length === 0 && <p className="text-sm text-text-tertiary">No secrets match “{search.trim()}”.</p>}
-          </div>
         )}
         {overview && shownProjects.map((project) => (
           <ProjectSection key={project} project={project} overview={overview} query={query} now={now} run={run} edit={edit} remove={remove} />
