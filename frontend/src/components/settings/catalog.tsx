@@ -192,7 +192,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'secrets',
     label: 'Secrets',
-    description: 'Values agents use through runpane secrets exec, on every machine.',
+    description: 'Values agents use in commands and on websites, on every machine.',
     icon: KeyRound,
     settingIds: ['pane-secrets'],
     aliases: ['secret', 'secrets', 'api key', 'token', 'password', 'credentials', 'keychain', 'env', 'environment', 'runpane secrets'],

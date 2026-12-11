@@ -1,7 +1,7 @@
 # Pane secrets
 
-Pane secrets are named values, such as API keys, that any agent on your machines can
-use without the value showing up in chat. A secret is addressed as
+Pane secrets are named values, such as API keys and passwords, that any agent on your
+machines can use, in a command or on a website, without the value showing up in chat. A secret is addressed as
 `<project>/<NAME>`: the agent picks the project (`stripe`, `qa`, a repo's name) and
 the name follows environment-variable rules, so it can be injected as-is.
 
@@ -12,20 +12,19 @@ A secret is one of two kinds:
 | Typed | Saved in Pane on every host it syncs to, until you replace or delete it. | You in Settings → Secrets, an agent with `runpane secrets set`, or you on a `secrets request` card. |
 | From 1Password | 1Password. Pane keeps only the reference, `op://vault/item/field`, and holds the value only during a [lease](#leases) you approve. | Only you, in Settings → Secrets. |
 
-Either kind can be a [login](#logins): the person gives it sites, and agents then
-only fill it on those sites in a Pane browser tab.
+Either kind can have a [website](#websites), the page agents open first to use it. You
+can also keep a secret to its website, and then it works there and nowhere else.
 
 Values stay in the OS store, never in `config.json`, the database, logs, chat or MCP
 output.
 
 ## Use a secret
 
-Agents and scripts use a secret that is not a login through `runpane secrets exec`,
-which starts a command with the values in its environment ([logins](#logins) are
-filled in browser tabs instead):
+In a command, agents and scripts use secrets through `runpane secrets exec`, which
+starts the command with the values in its environment:
 
 ```sh
-runpane secrets exec --project stripe -- npm test            # every stripe/* secret but logins, under its own name
+runpane secrets exec --project stripe -- npm test            # every stripe/* secret, under its own name
 runpane secrets exec --project stripe --only STRIPE_KEY -- npm test
 runpane secrets exec --project stripe --env API_KEY=STRIPE_KEY -- ./deploy.sh
 runpane secrets exec --project gcp --file SERVICE_ACCOUNT -- ./upload.sh   # env var holds a path to a 0600 temp file
@@ -34,7 +33,12 @@ runpane secrets exec --project gcp --file SERVICE_ACCOUNT -- ./upload.sh   # env
 The values are read at call time, so a secret set a moment ago works in a running
 agent without a restart. Injected names override the caller's environment. `PATH`,
 `WORKTREE_PATH` and `PANE_*` are refused. A `--file` secret is written to a private
-temp file that is deleted when the command exits.
+temp file that is deleted when the command exits. A secret
+[kept to its website](#only-on-this-website) is left out.
+
+On a website, agents put a secret in a field of a Pane browser tab with
+`runpane browser fill` (MCP: `browser_fill`), and never see it: see
+[Filling secrets](BROWSER_AGENTS.md#filling-secrets).
 
 A secret from 1Password works the same way while it has a live lease on that
 machine. Without one, `exec` runs nothing and fails with `SECRET_LEASE_ENDED`; its
@@ -80,49 +84,64 @@ name and the reference. To get the reference, open the item in 1Password and cho
 Pane refuses a reference that contains `$`, braces or a line break.
 
 Agents can't add or change a reference. `runpane secrets set` on a name that comes
-from 1Password fails with `SECRET_IS_REFERENCE`.
+from 1Password fails with `SECRET_IS_REFERENCE` when it carries a value. With `--site`
+and no value it saves the [website](#websites), as for any secret.
 
 ### Move a typed secret to 1Password
 
 **Move to 1Password** on a typed secret writes its value into 1Password, turns the
 secret into a reference to that new item, and deletes the typed copies on every
-host. The first move asks which vault to use; later moves use the same vault.
+host. The first move asks which vault to use; later moves use the same vault. If the
+move fails after 1Password saved the item, the secret stays as it was and the error names
+the item.
 
-## Logins
+## Websites
 
-A login is a site's password or PIN that agents may sign in with and never see. Agents
-type a username or email themselves, with `browser_type`: sites pass those on in
-addresses, where Pane stops a login.
+Every secret works on websites. Saving one with a secret tells agents where to start:
+**Save a website** in Settings → Secrets, or `--site` on `runpane secrets set`, which
+agents can use too. The secret still works on other websites and in commands.
 
-- **Make one** in Settings → Secrets: fill in **Sign-in site** when you add a
-  secret or a 1Password reference, or press **Use as a login** on one you have. A
-  site is an exact origin: `https://bank.example` covers that host on the usual
-  port, and no subdomain. Write a port to allow it (`https://bank.example:8443`).
-  `http` works only for this computer (`http://localhost:3000`). Several sites are
-  separated by spaces.
-- **Agents use it** with `runpane browser fill` (MCP: `browser_fill`); see
-  [Saved logins](BROWSER_AGENTS.md#saved-logins).
-- **Only you change it.** Sites are set and edited only in Settings → Secrets on a
-  desktop. `secrets exec`, `set` and `delete`, project environment variables and
-  **Move to 1Password** refuse a login (`SECRET_IS_LOGIN`). When an agent asks for a
-  secret of that name with `secrets request`, what you type replaces the value and
-  the sites stay.
-- **Turning a secret into a login** deletes its plain copies on every machine:
-  commands that used it stop getting it.
-- **From 1Password**, a login needs a live lease like any reference. The lease card
-  names its sites, and the lease fixes them: a site you add works from the next lease,
-  one you remove stops at once, and removing or replacing the login stops it at once.
-  If the reference or sites change after the card showed them, nothing is leased
-  (`SECRET_LEASE_CHANGED`).
-- **The sites are stored with the value**, in the OS store. Editing `config.json` adds
-  no site and makes no login. A 1Password login's sites are in `config.json` until its
-  lease stores them with the value, so check them on the card.
-- **Uses**: Settings → Secrets lists recent fills under each login, from the newest 50
-  on this desktop and on each machine that answers. Every machine keeps all of its own in
-  `login-uses.log`, without values. Pane records a fill before it starts, so a page that
-  then refused or left is listed too; a fill that can't be recorded doesn't happen.
-- **Machines from before logins** hold no login and take none in a lease. One that
-  had the plain secret deletes it when it syncs; one that had a plain 1Password
+When an agent fills a secret on a site it isn't saved for, or on a page that is not
+encrypted, Pane fills nothing and shows the agent both addresses. The agent runs the
+fill again with `--confirm-site` if the page is the right one.
+
+A website is an exact origin: `https://bank.example` covers that host on its usual
+port (443), and no subdomain. Write a port to save it (`https://bank.example:8443`). `http`
+works only for this computer (`http://localhost:3000`). Separate several with spaces.
+
+If a secret's website changes on another machine while you edit it in Settings → Secrets,
+Pane saves nothing and shows the new one. Typing only a new value never changes the website.
+
+Agents type a username or email with `browser_type`, not `browser_fill`. Sites often put
+those in a page address, and Pane stops a filled secret from going into one.
+
+Settings → Secrets lists recent fills under each secret. It reads the newest 50 on this
+desktop and the newest 50 on each machine that answers. Every machine keeps all of its own in
+`login-uses.log`, without values. Pane records a fill before it starts, so a page that
+then refused or left is listed too; a fill that can't be recorded doesn't happen.
+
+### Only on this website
+
+Turn on **Only on this website** for a password or PIN agents should use in one place.
+
+- **Agents fill it there and nowhere else.** Confirming doesn't help on another site.
+  `secrets exec`, `set` and `delete`, project environment variables and **Move to
+  1Password** refuse it (`SECRET_IS_LOGIN`).
+- **Only you change it**, in Settings → Secrets on a desktop. When an agent asks for a
+  secret of that name with `secrets request`, what you type replaces the value and the
+  websites stay. One gap: an agent on a machine that hasn't synced yet can still
+  [delete a 1Password secret's entry](#manage-secrets).
+- **Turning it on** deletes the copies commands used, on every machine. **Turning it
+  off** keeps the value and the website, and the secret works everywhere again.
+- **From 1Password**, the lease card names the websites, and the lease fixes them: one
+  you add works from the next lease, one you remove stops at once, and a secret you let
+  go again stays kept to its website until the next lease. If the reference or websites
+  change after the card showed them, nothing is leased (`SECRET_LEASE_CHANGED`).
+- **The websites are stored with the value**, in the OS store, so editing `config.json`
+  adds none. For 1Password they are in `config.json` until the lease stores them with the
+  value, so check them on the card.
+- **Machines from before this setting** hold no such secret and take none in a lease. One
+  that had the normal secret deletes it when it syncs; one that had a normal 1Password
   reference keeps that until you update it.
 
 ## Leases
@@ -230,9 +249,10 @@ machine only when you start it.
 
 | Where | What |
 | --- | --- |
-| Settings → Secrets | Typed secrets, references and logins by project, with when and where each was set, and each login's sites and latest uses; Add, Use as a login, Edit sites, Add from 1Password, Replace, Move to 1Password and Delete; live leases per machine with End now and End all; lease length per project. Values are never shown again. |
-| `runpane secrets list [--project P] [--json]` | Typed secrets with their updated time and machine, then references with when their lease ends, such as `stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until <time>` or `no lease`. MCP: `secrets_list` in the `secrets` toolset. |
+| Settings → Secrets | Typed secrets and references by project, with when and where each was set, where each works, and its latest fills; Add, Add from 1Password, Edit (the value and the website), Move to 1Password and Delete; live leases per machine with End now and End all; lease length per project. Values are never shown again. |
+| `runpane secrets list [--project P] [--json]` | Typed secrets with their updated time, machine and website (`starts at …`, or `only on …`), then references with when their lease ends, such as `stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until <time>` or `no lease`. MCP: `secrets_list` in the `secrets` toolset. |
 | `runpane secrets set --project P --name N --yes` | Reads the value from stdin only, so it never lands in your shell history or a process list. There is no MCP tool for it. |
+| `runpane secrets set --project P --name N --site URL --yes < /dev/null` | Saves the website agents start at, and keeps the value. Pipe a value in to save both; `--site ''` (or `'*'`) means any website. |
 | `runpane secrets delete --project P --name N --yes` | MCP: `secrets_delete` in the `secrets` toolset. |
 | `runpane secrets lease --project P NAME...` | Asks for a lease on a card. MCP: `secrets_lease`, in the default toolset. |
 | `runpane secrets lease end --id ID --yes` | Ends a lease on this machine. MCP: `secrets_lease_end` in the `secrets` toolset. |
@@ -241,23 +261,35 @@ Secrets are managed on the machine itself: `runpane workspace <machine> secrets 
 is refused. From your own devices, run `runpane workspace <machine> exec -- runpane secrets …`
 instead.
 
+Deleting a secret in Settings → Secrets deletes it on every machine, also on one that was
+offline and had kept it to its website, let it go or moved it to 1Password before the delete.
+A change made after the delete wins, and the secret stays.
+`runpane secrets delete` deletes the secret as that machine lists it. A typed secret you have
+since kept to its website on another machine stays. A 1Password secret doesn't: until the
+machine syncs, an agent there can still delete its entry in Pane. The 1Password item stays, so
+add it again with **Add from 1Password**. A delete made on a machine with an older Pane covers
+only the kinds that Pane knows.
+
 A project's environment variables can point at a Pane secret instead of holding
 their own copy: see [Project environment variables](PROJECT_ENV_VARS.md).
 
 ## Errors
 
+The other `ERR_BROWSER_*` codes of a fill are in [Filling secrets](BROWSER_AGENTS.md#filling-secrets).
+
 | Code | What happened | Next step |
 | --- | --- | --- |
 | `SECRET_NOT_FOUND` | No secret by that name on this machine. | Request it, or open Pane on a desktop connected to that machine so it syncs. |
-| `SECRET_IS_LOGIN` | The secret is a login, and the command would have put it in an environment, changed it or deleted it. Nothing was run or changed. | Fill it with `runpane browser fill`. Only the person changes a login, in Settings → Secrets. |
-| `SECRET_NOT_LOGIN` | `browser fill` named a secret the person has not made a login. Nothing was filled. | Ask the person to press **Use as a login** on it in Settings → Secrets. |
+| `SECRET_IS_LOGIN` | The person keeps the secret to its website, and the command would have put it in an environment, changed it or deleted it. Nothing was run or changed. | Fill it with `runpane browser fill`. Only the person changes it, in Settings → Secrets. |
+| `ERR_BROWSER_CONFIRM_SITE` | `browser fill` was about to put a secret on a site it isn't saved for, or on a page that is not encrypted. Nothing was filled. | Check the two addresses in the message. If the page is the right one, run it again with `--confirm-site`. |
 | `SECRET_UNREADABLE` | Pane could not read a stored value (a typed secret or a leased one), for example because the keychain is locked. | Unlock the login keychain (macOS). Otherwise set a typed secret again with `runpane secrets set`, or end the lease in Settings → Secrets and run `runpane secrets lease --project <p> <NAME>`. |
+| `CONFIG_INVALID` | Pane can't read its settings file, `config.json`, so it can't save a change to a secret. Nothing was changed. | Fix the file so it is valid JSON, then try again. |
 | `SECRET_LEASE_ENDED` | The secret comes from 1Password and has no live lease on this machine. Nothing was run. | Run `runpane secrets lease --project <p> <NAME...>`, and the person approves it on the card, or run with `--only` and the typed names you need. |
-| `SECRET_IS_REFERENCE` | `secrets set` named a secret that comes from 1Password. Nothing was changed. | Run `runpane secrets lease --project <p> <NAME>` to use it, or remove the reference in Settings → Secrets first. |
+| `SECRET_IS_REFERENCE` | `secrets set` had a value for a secret that comes from 1Password. Nothing was changed. | Run `runpane secrets lease --project <p> <NAME>` to use it, or remove the reference in Settings → Secrets first. |
 | `SECRET_NOT_REFERENCE` | A lease named a secret that is not a 1Password reference on this computer. Nothing was leased. | Add it in Settings → Secrets with **Add from 1Password**, then start the lease again. |
 | `SECRET_LEASE_NEEDS_DESKTOP` | A lease was started somewhere other than Pane on a computer, such as the phone or a headless host. Nothing was leased. | Press **Start lease** on the card in Pane on your Mac or PC. |
 | `SECRET_LEASE_REFUSED` | A machine on the lease refused it or could not be reached, for example because it is shared with "Everyone on tailnet". Nothing was stored there, and a lease the asking machine could not take ends everywhere. | Set that machine to "Only me" in Settings → Workspaces, or lease without it. |
-| `SECRET_LEASE_CHANGED` | A 1Password reference or a login's sites changed after the lease card or form showed them. Nothing was read or leased. | Check the sites in Settings → Secrets, decline a card that shows the old ones, and start a new lease. |
+| `SECRET_LEASE_CHANGED` | A 1Password reference, or the sites a secret is kept to, changed after the lease card or form showed them. Nothing was read or leased. | Check the sites in Settings → Secrets, decline a card that shows the old ones, and start a new lease. |
 | `SECRET_LEASE_STARTING` | **Start lease** was pressed again while 1Password was still asking. Nothing else was sent. | Approve or dismiss the 1Password prompt. |
 | `SECRET_REMOTE_ONLY` | A program on the machine itself called a channel only a paired desktop may use (pushing leases, key sharing). Nothing was changed. | Start or end leases from Settings → Secrets on your desktop, or run `runpane secrets lease`. |
 | `ONEPASSWORD_CLI_MISSING` | Pane could not find the 1Password CLI (`op`), or it has no account to use. Nothing was read. | Install the 1Password CLI, and in the 1Password app turn on Settings › Developer › Integrate with 1Password CLI. |
@@ -275,7 +307,8 @@ their own copy: see [Project environment variables](PROJECT_ENV_VARS.md).
 | Linux without a keyring (a headless server) | The same 0600 file, as plain text. `runpane secrets list` on that host says so. | Memory only, never on disk. |
 
 The index of names, times and machines lives in `config.json` under `paneSecrets`,
-references under `paneSecretReferences` and typed logins under `paneLogins`. A delete removes the stored value first. If the keychain refuses, the
+references under `paneSecretReferences`, websites under `paneSecretSites` and typed
+secrets kept to their website under `paneLogins`. A delete removes the stored value first. If the keychain refuses, the
 secret stays saved and listed, and the delete can be run again once the keychain is
 unlocked.
 
@@ -289,6 +322,9 @@ secret changes and when a saved host reconnects. A host that was offline keeps i
 copy until a device that carries keys reaches it. Hosts from before secrets ignore
 them.
 
+A secret's website travels the same way. A host from before websites ignores it and
+keeps the secret.
+
 A reference syncs, but its value never does: only a lease you start sends values,
 and only to the machines on its card. An older host or phone ignores references and
 never receives a lease value.
@@ -296,7 +332,7 @@ never receives a lease value.
 ## Who can read a secret
 
 Any agent, and any program running as you, on any of your hosts, can use every typed
-Pane secret that is not a login, and every secret from 1Password while its lease is live on that host.
+Pane secret, except those [kept to their website](#only-on-this-website), and every secret from 1Password while its lease is live on that host.
 That is the point: agents keep and share their own secrets across projects. The
 safeguards stop accidental exposure; they don't sandbox anything. Setting "Everyone
 on tailnet" on any host gives everyone on the tailnet the same access to typed
@@ -308,7 +344,7 @@ secrets.
 | Every host Pane syncs to | Typed secrets: yes, holds a copy. From 1Password: only during a lease that names that host. | Each saved host keeps a copy of typed secrets for offline use. |
 | Your paired phone, with full access | Relays, never stores | The same rule as shared keys: a paired device can already open terminals on the host. It never receives a lease value. |
 | A device or computer paired [Read only](QR_PAIRING.md#full-access-or-read-only) | Only what appears on screen | The host refuses it every secret request, shared key sync, file and command. It sees your agents' transcripts and terminal output, so a value an agent or terminal prints reaches it. Launch commands, repository scripts and prompts, Session and loop settings, waiting approvals and unsent prompts are left out of what it sees. |
-| A login | Agents fill it on its sites, and no `runpane` command returns it. A program running as you can still read the OS store directly, and on macOS so can a Keychain project variable pointed at Pane's own item. | The rows above describe the store, not `runpane`. |
+| A secret kept to its website | Agents fill it there, and no `runpane` command returns it. A program running as you can still read the OS store directly, and on macOS so can a Keychain project variable pointed at Pane's own item. | The rows above describe the store, not `runpane`. |
 | Teammates (other Tailscale logins on your tailnet), when any one of your hosts is set to "Everyone on tailnet" | Typed secrets: yes. From 1Password: no, since that host can't receive a lease. | Their `workspace exec` commands and the terminals they open there run as you, so they can read the keychain or `secrets.json`, run `runpane`, and reach every typed secret. Each synced host keeps a copy of your typed secrets, so that setting on any one host exposes them all. Pane refuses only their direct secret requests: secret and lease cards, secret variables, chat tab keys, chat tab sign-in and [shared key sync](SHARED_CREDENTIALS.md), and their terminals and chat tabs start without secret variables or chat tab keys, including after the owner switches one of their terminals to chat. Keep "Only me" on every host unless you trust everyone on the tailnet with all your typed secrets. |
 | A Linux host without a keyring | Typed secrets at rest in a 0600 file, unencrypted. Lease values in memory only. | `runpane secrets list` on that host says so. |
 | Chat, MCP output, Notify history and broadcasts, push payloads, Pane logs (including the lease log), analytics, `sessions.db`, `config.json` | No | Pane never writes or returns a value to any of them. |

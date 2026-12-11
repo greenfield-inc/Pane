@@ -30,7 +30,7 @@ export interface VerbOutcome {
   snapshot?: string;
   truncated?: boolean;
   value?: JsonValue;
-  /** The site a saved login was filled on. */
+  /** The site a secret was filled on. */
   filledSite?: string;
   /** Where a click landed, for the agent's cursor on the tab. */
   cursor?: { x: number; y: number };
