@@ -1,7 +1,8 @@
-// Pane's MCP registration runs `Pane <cli.js> mcp` with ELECTRON_RUN_AS_NODE=1. A client that
-// drops that variable reaches the app instead: it opened a window over the person's work and, when
-// Pane was already open, raised it through second-instance. Run the script as Node, as the
-// registration meant, and exit before the app takes the single-instance lock or opens a window.
+// Pane's MCP registration on Windows and WSL, and on macOS and Linux before it moved to the runpane
+// shim, runs `Pane <cli.js> mcp` with ELECTRON_RUN_AS_NODE=1. A client that drops that variable
+// reaches the app instead: it opened a window over the person's work and, when Pane was already
+// open, raised it through second-instance. Run the script as Node, as the registration meant, and
+// exit before the app takes the single-instance lock or opens a window.
 import { spawnSync } from 'child_process';
 import { app } from 'electron';
 import { scriptLaunchArgs } from './utils/runtimeMode';

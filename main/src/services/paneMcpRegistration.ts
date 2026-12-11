@@ -16,6 +16,7 @@ import { PANE_MCP_SERVER_NAME } from './paneMcpNames';
 import { isPanePluginEnabled } from './claudePanePlugin';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { windowsCommandShell } from '../utils/windowsProgram';
+import { getRunpaneShimState } from './runpaneShim';
 
 const execFileAsync = promisify(execFile);
 
@@ -38,6 +39,11 @@ export interface PaneMcpServerEntry {
 export interface McpRegistrationTarget {
   label: string;
   server: PaneMcpServerEntry;
+  /**
+   * Paths that mark a `pane` entry as Pane's own: its command or first argument is one of them.
+   * Pane rewrites those entries and leaves any other `pane` entry alone.
+   */
+  ownedPaths: string[];
   /**
    * Present when Claude Code is installed. Writes go through its CLI, which owns ~/.claude.json.
    * `settingsPath` is its user settings.json: while Pane's Claude plugin is on there, the plugin
@@ -66,13 +72,13 @@ export async function syncMcpRegistration(target: McpRegistrationTarget, enabled
   const outcomes: RegistrationOutcome[] = [];
   const { claude, codex, cursor } = target;
   if (claude) {
-    outcomes.push(await settle('Claude Code', () => syncClaude(claude, target.server, enabled)));
+    outcomes.push(await settle('Claude Code', () => syncClaude(claude, target, enabled)));
   }
   if (codex) {
     outcomes.push(await settle('Codex', () => syncCodex(codex.configPath, target.server, enabled)));
   }
   if (cursor) {
-    outcomes.push(await settle('Cursor', () => syncCursor(cursor.configPath, target.server, enabled)));
+    outcomes.push(await settle('Cursor', () => syncCursor(cursor.configPath, target, enabled)));
   }
   return outcomes;
 }
@@ -88,14 +94,19 @@ async function settle(
   }
 }
 
+function isPaneEntry(entry: ClaudeEntry, target: McpRegistrationTarget): boolean {
+  return [entry.command, entry.args?.[0]].some((value) => value !== undefined && target.ownedPaths.includes(value));
+}
+
 async function syncClaude(
   claude: NonNullable<McpRegistrationTarget['claude']>,
-  server: PaneMcpServerEntry,
+  target: McpRegistrationTarget,
   enabled: boolean,
 ): Promise<Omit<RegistrationOutcome, 'client'>> {
+  const { server } = target;
   const current = await readClaudeEntry(claude.configPath);
-  // Pane owns only an entry that runs its own copy of runpane; anything else was added by hand.
-  if (current && current.args?.[0] !== server.args[0]) {
+  // Pane owns only an entry that runs its own runpane; anything else was added by hand.
+  if (current && !isPaneEntry(current, target)) {
     return { action: 'skipped', detail: `${claude.configPath} has a "pane" MCP server that Pane did not add; left it unchanged` };
   }
   const remove = ['mcp', 'remove', PANE_MCP_SERVER_NAME, '--scope', 'user'];
@@ -164,7 +175,8 @@ function sameClaudeEntry(entry: ClaudeEntry, server: PaneMcpServerEntry): boolea
     && sortedEnv(entry.env ?? {}) === sortedEnv(server.env);
 }
 
-async function syncCursor(configPath: string, server: PaneMcpServerEntry, enabled: boolean): Promise<Omit<RegistrationOutcome, 'client'>> {
+async function syncCursor(configPath: string, target: McpRegistrationTarget, enabled: boolean): Promise<Omit<RegistrationOutcome, 'client'>> {
+  const { server } = target;
   // Cursor expands ${env:NAME} from the agent's environment when it starts the server.
   const cursorServer: PaneMcpServerEntry = {
     ...server,
@@ -184,7 +196,7 @@ async function syncCursor(configPath: string, server: PaneMcpServerEntry, enable
   const existing = servers[PANE_MCP_SERVER_NAME];
   if (existing !== undefined) {
     const entry = decodeOptionalBoundary(existing, claudeEntrySchema);
-    if (!entry || entry.args?.[0] !== server.args[0]) {
+    if (!entry || !isPaneEntry(entry, target)) {
       return { action: 'skipped', detail: `${configPath} has a "pane" MCP server that Pane did not add; left it unchanged` };
     }
     if (enabled && sameClaudeEntry(entry, cursorServer) && entry.type === 'stdio') return { action: 'unchanged' };
@@ -278,7 +290,7 @@ function renderCodexTable(server: PaneMcpServerEntry): string[] {
     CODEX_MANAGED_MARKER,
     `command = ${JSON.stringify(entry.command)}`,
     `args = [${entry.args.map((arg) => JSON.stringify(arg)).join(', ')}]`,
-    `env = { ${env} }`,
+    `env = ${env ? `{ ${env} }` : '{}'}`,
     `env_vars = [${entry.env_vars.map((name) => JSON.stringify(name)).join(', ')}]`,
     `tool_timeout_sec = ${entry.tool_timeout_sec}`,
   ];
@@ -331,10 +343,16 @@ async function readIfExists(filePath: string): Promise<string | undefined> {
 // Targets for this machine
 
 interface PaneMcpHost {
-  /** Executable that runs the MCP script as Node (the Pane binary with ELECTRON_RUN_AS_NODE). */
+  /** The Pane binary, which runs the MCP script as Node with ELECTRON_RUN_AS_NODE. */
   executable: string;
-  /** Stable path of the runpane entrypoint Pane copied out of the app bundle. */
+  /** Stable path of the runpane entrypoint Pane copies out of the app bundle for that command. */
   scriptPath: string;
+  /**
+   * `<PANE_DIR>/bin/runpane`, which sets Node mode itself, so a client that drops the entry's env
+   * still gets a Node process and never a Pane app process. Absent on Windows and when Pane could
+   * not install it this launch.
+   */
+  shimPath?: string;
   /** Pane data directory; passed as PANE_DIR when it is not the default. */
   paneDir: string;
   /** `runpane mcp --toolsets`; the server's default (core) when absent. */
@@ -342,17 +360,24 @@ interface PaneMcpHost {
   claudeExecutablePath?: string;
 }
 
-function serverArgs(host: PaneMcpHost): string[] {
-  const args = [host.scriptPath, 'mcp'];
-  if (host.toolsets && host.toolsets.length > 0) args.push('--toolsets', host.toolsets.join(','));
-  return args;
+function mcpArgs(host: PaneMcpHost): string[] {
+  return host.toolsets && host.toolsets.length > 0 ? ['mcp', '--toolsets', host.toolsets.join(',')] : ['mcp'];
+}
+
+/** The Pane binary in Node mode running Pane's runpane copy: for Windows, WSL, and a host without the shim. */
+function binaryServer(host: PaneMcpHost, executable: string, forWsl: boolean): PaneMcpServerEntry {
+  return { command: executable, args: [host.scriptPath, ...mcpArgs(host)], env: serverEnv(host.paneDir, { runAsNode: true, forWsl }) };
 }
 
 /** The host's own agent configs. */
 async function buildHostTarget(host: PaneMcpHost): Promise<McpRegistrationTarget> {
   const target: McpRegistrationTarget = {
     label: 'this machine',
-    server: { command: host.executable, args: serverArgs(host), env: serverEnv(host.paneDir, false) },
+    server: host.shimPath
+      ? { command: host.shimPath, args: mcpArgs(host), env: serverEnv(host.paneDir, { runAsNode: false, forWsl: false }) }
+      : binaryServer(host, host.executable, false),
+    // Entries in either form are Pane's, so each launch moves the registration to the current form.
+    ownedPaths: [host.scriptPath, path.join(host.paneDir, 'bin', 'runpane')],
     userSkills: [],
   };
 
@@ -404,7 +429,8 @@ async function buildWslTarget(host: PaneMcpHost, distro: string): Promise<McpReg
   const target: McpRegistrationTarget = {
     label: `WSL (${distro})`,
     // wslpath honors a custom automount root; /mnt/<drive> is the default if it is unavailable.
-    server: { command: values.exe?.startsWith('/') ? values.exe : windowsPathToWSLMount(host.executable), args: serverArgs(host), env: serverEnv(host.paneDir, true) },
+    server: binaryServer(host, values.exe?.startsWith('/') ? values.exe : windowsPathToWSLMount(host.executable), true),
+    ownedPaths: [host.scriptPath],
     userSkills: [],
   };
   if (values.claude === '1' && values.claudeHome?.startsWith('/')) {
@@ -428,13 +454,13 @@ async function buildWslTarget(host: PaneMcpHost, distro: string): Promise<McpReg
 }
 
 /**
- * Runs the Pane binary as Node; WSLENV carries the variables across WSL interop to Pane.exe.
+ * ELECTRON_RUN_AS_NODE runs the Pane binary as Node; WSLENV carries the variables across WSL interop to Pane.exe.
  * This relies on Electron's RunAsNode fuse staying enabled: flipping it off breaks every registration.
  */
-function serverEnv(paneDir: string, forWsl: boolean): PaneMcpServerEntry['env'] {
-  const entries: [string, string][] = [['ELECTRON_RUN_AS_NODE', '1']];
+function serverEnv(paneDir: string, options: { runAsNode: boolean; forWsl: boolean }): PaneMcpServerEntry['env'] {
+  const entries: [string, string][] = options.runAsNode ? [['ELECTRON_RUN_AS_NODE', '1']] : [];
   if (!isDefaultPaneDir(paneDir)) entries.push(['PANE_DIR', paneDir]);
-  if (forWsl) entries.push(['WSLENV', [...entries.map(([name]) => name), ...PANEL_ENV_VARS].join(':')]);
+  if (options.forWsl) entries.push(['WSLENV', [...entries.map(([name]) => name), ...PANEL_ENV_VARS].join(':')]);
   return Object.fromEntries(entries);
 }
 
@@ -507,11 +533,12 @@ export function syncPaneMcpForApp(options: {
   config: Pick<AppConfig, 'agentContext' | 'claudeExecutablePath'>;
   /** Saved repositories; their WSL distros get registrations on Windows. */
   getProjects: () => Pick<Project, 'wsl_enabled' | 'wsl_distribution'>[];
-}): void {
-  if (!options.isPackaged) return;
+}): Promise<void> {
+  if (!options.isPackaged) return syncQueue;
   syncQueue = syncQueue
     .then(() => syncRegistrations(options.config.agentContext?.registerMcp !== false, options))
     .catch((error) => console.warn('[PaneMcp] Registration sync failed:', error));
+  return syncQueue;
 }
 
 async function syncRegistrations(
@@ -521,11 +548,15 @@ async function syncRegistrations(
   const paneDir = getAppDirectory();
   // A stable copy outside the app bundle survives app updates and AppImage remounts.
   const scriptPath = path.join(paneDir, 'mcp', 'runpane', 'dist', 'cli.js');
-  if (enabled) await installRunpaneCopy(path.join(paneDir, 'mcp', 'runpane'));
+  // Startup installs the shim before this first runs. Windows keeps the binary: Claude Code there
+  // would need `cmd /c` to start runpane.cmd, and WSL agents need the Windows binary anyway.
+  const shim = process.platform === 'win32' ? null : getRunpaneShimState();
+  if (enabled && !shim) await installRunpaneCopy(path.join(paneDir, 'mcp', 'runpane'));
   const host: PaneMcpHost = {
     // An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file.
     executable: getAppExecutablePath(),
     scriptPath,
+    shimPath: shim?.shimPath,
     paneDir,
     toolsets: options.config.agentContext?.mcpToolsets,
     claudeExecutablePath: options.config.claudeExecutablePath,
