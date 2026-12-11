@@ -14,6 +14,7 @@ import os from 'os';
 import { mkdtemp, rm } from 'fs/promises';
 import { paneScratchDirectory } from '../paneScratch';
 import { panelManager } from '../panelManager';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { routeWebviewPopups, type PopupTabRequest } from '../webviewPopups';
 
 /** The renderer hears where an agent clicked, to draw its cursor on the tab. */
@@ -121,7 +122,7 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     },
     close: async (tab) => {
       const deleted = decodeBoundary(await commandRegistry.invoke('panels:delete', [tab.id]), boundary.object({ success: boundary.boolean, error: boundary.optional(boundary.string) }));
-      if (!deleted.success) throw new Error(deleted.error ?? 'Pane could not close the tab.');
+      if (!deleted.success) throw new PaneError('ERR_BROWSER_TAB_CLOSE_FAILED', `Pane could not close the browser tab${deleted.error ? `: ${reasonOf(deleted.error)}` : ''}. The tab was kept.`, 'Close the tab in Pane, then try again.');
     },
     update: async (tab, state) => {
       const current = panelManager.getPanel(tab.id) ?? tab;

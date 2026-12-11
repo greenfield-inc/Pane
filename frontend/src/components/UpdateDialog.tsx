@@ -8,6 +8,7 @@ import { isMac } from '../utils/platformUtils';
 import { LiveRegion } from './ui/LiveRegion';
 import { DiscordIcon, DISCORD_INVITE_URL } from './DiscordIcon';
 import type { UpdateCapabilities } from '../../../shared/types/updater';
+import { reportActionFailure } from '../stores/errorStore';
 
 interface UpdateDialogProps {
   isOpen: boolean;
@@ -152,7 +153,6 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
   useEffect(() => {
     if (!isOpen || !window.electronAPI?.events) return;
 
-    // Set up auto-updater event listeners
     const cleanupFns: Array<() => void> = [];
 
     cleanupFns.push(
@@ -365,7 +365,7 @@ export function UpdateDialogContent({
 }: UpdateDialogContentProps) {
   const openDmgDownload = () => {
     if (versionInfo?.downloadUrl) {
-      window.electronAPI.openExternal(versionInfo.downloadUrl);
+      void reportActionFailure('Could not open the download', window.electronAPI.openExternal(versionInfo.downloadUrl));
     }
   };
 
@@ -464,7 +464,6 @@ export function UpdateDialogContent({
             </div>
           )}
 
-          {/* Update State UI */}
           <div className="space-y-4">
             {updateState === 'idle' && versionInfo?.hasUpdate && (
               <div className="bg-surface-secondary rounded-lg p-4">
@@ -603,7 +602,6 @@ export function UpdateDialogContent({
 
             {updateState === 'error' && error && (
               <div className="space-y-4">
-                {/* Manual Download Box */}
                 {isMac() ? (
                   <div className="bg-interactive/10 border border-interactive/30 rounded-lg p-4">
                     <h3 className="text-lg font-medium text-text-primary mb-3">Manual Update Available</h3>
@@ -629,7 +627,6 @@ export function UpdateDialogContent({
                   </div>
                 )}
 
-                {/* Error Details */}
               <div role="alert" className="bg-status-error/10 border border-status-error/30 rounded-lg p-4">
                   <div className="flex items-start gap-3">
                     <AlertCircle className="w-5 h-5 text-status-error mt-0.5" />
@@ -694,7 +691,6 @@ export function UpdateDialogContent({
             )}
           </div>
 
-          {/* Release Notes */}
           {versionInfo?.releaseNotes && (
             <div className="mt-6">
               <h3 className="text-lg font-medium text-text-primary mb-3">Release Notes</h3>

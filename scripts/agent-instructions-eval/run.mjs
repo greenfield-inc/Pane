@@ -15,7 +15,7 @@ const repoRoot = path.resolve(here, '..', '..');
 const require = createRequire(import.meta.url);
 const esbuild = require(path.join(repoRoot, 'node_modules', 'esbuild'));
 // The validator the MCP SDK client checks a tool's structuredContent with.
-const Ajv = require(require.resolve('ajv', { paths: [path.dirname(require.resolve('@modelcontextprotocol/sdk/package.json', { paths: [path.join(repoRoot, 'packages', 'runpane')] }))] }));
+const { AjvJsonSchemaValidator } = require(require.resolve('@modelcontextprotocol/sdk/validation/ajv', { paths: [repoRoot] }));
 
 const options = parseArgs(process.argv.slice(2));
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -122,7 +122,7 @@ function prepareVariant(label, ref) {
 
 function validator(schema) {
   const { $schema: _ignored, ...rest } = schema;
-  return new Ajv({ allErrors: true, unknownFormats: 'ignore', schemaId: 'auto' }).compile(rest);
+  return new AjvJsonSchemaValidator().getValidator(rest);
 }
 
 /** A minimal valid result for every tool, the stub's answer when a scenario scripts none. */
@@ -142,7 +142,7 @@ function examples(tools) {
   };
   return Object.fromEntries(tools.flatMap((tool) => {
     const example = exampleOf(tool.outputSchema, tool.outputSchema, 'value');
-    return validator(tool.outputSchema)(example) ? [[tool.command, example]] : [];
+    return validator(tool.outputSchema)(example).valid ? [[tool.command, example]] : [];
   }));
 }
 
@@ -154,8 +154,8 @@ function checkScripts(tools, label, commands) {
       const tool = tools.find((candidate) => candidate.command === command);
       if (!tool) return commands.has(command) || command === 'gh' ? [] : [`${scenario.id}: "${command}" names no runpane command, so the stub would never serve it`];
       const validate = validator(tool.outputSchema);
-      return [answer].flat().filter((one) => !validate(one))
-        .map((one) => `${scenario.id}: ${command} answer ${JSON.stringify(one).slice(0, 120)} fails ${tool.name}'s output schema (${validate.errors?.map((e) => `${e.dataPath} ${e.message}`).join('; ')})`);
+      return [answer].flat().map((one) => [one, validate(one)]).filter(([, result]) => !result.valid)
+        .map(([one, result]) => `${scenario.id}: ${command} answer ${JSON.stringify(one).slice(0, 120)} fails ${tool.name}'s output schema (${result.errorMessage})`);
     });
   });
   if (problems.length > 0) {

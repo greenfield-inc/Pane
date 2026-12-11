@@ -6,6 +6,7 @@ import type { ReplyAttachments } from './replyAttachments';
 import { APPROVAL_COLUMN, APPROVAL_REPLY_BOX_ID } from './approvalDom';
 import '../agentChat/agentChat.css';
 import '../chatTab/chatTab.css';
+import { isImeComposing } from '../../utils/ime';
 
 /**
  * An approval's reply box (T-152): the chat composer's own look and keys, so replying to a card
@@ -87,7 +88,7 @@ export function ApprovalReplyComposer({ boxRef, text, onText, placeholder, attac
             }}
             onKeyDown={(event) => {
               // Keys that pick an IME candidate are the input method's.
-              if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+              if (isImeComposing(event) || event.altKey || event.metaKey || event.ctrlKey) return;
               // Bullet lists, as in the chat (#1786): Enter continues one and Tab indents it; off a bullet both keep their meaning.
               const box = event.currentTarget;
               const bullet = bulletKey(box.value, box.selectionStart, box.selectionEnd, event.key, event.shiftKey);

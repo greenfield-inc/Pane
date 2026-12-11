@@ -1,5 +1,5 @@
+import { resolvePaneDir } from './env';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
@@ -51,7 +51,7 @@ export function loadDocs(paneDir: string | undefined, todos = todosOn(paneDir)):
     ].join('\n');
     entries.push({ path: `command/${command.name}`, title: `runpane ${command.name}`, kind: 'command', text });
   }
-  const skillsDir = path.join(paneDir ?? process.env.PANE_DIR ?? path.join(os.homedir(), '.pane'), 'skills', 'pane-chat');
+  const skillsDir = path.join(resolvePaneDir(paneDir), 'skills', 'pane-chat');
   for (const [dir, prefix] of [[path.join(skillsDir, 'skills'), 'skills'], [skillsDir, 'skills']] as const) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir).sort()) {

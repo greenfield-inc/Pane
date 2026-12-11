@@ -5,6 +5,7 @@ import type { AppConfig } from '../types/config';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import { PaneError } from '../../../shared/paneError';
 import { TERMINAL_OPTION_AS_META_VALUES } from '../../../shared/terminal/terminalKeyPolicy';
+import { configuredAgentSchema } from '../../../shared/agents';
 import { AGENT_LAUNCH_PRESETS } from '../../../shared/constants/agentLaunchPresets';
 import { normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_APPEARANCE, isTheme, normalizeAppearance, type Theme, type ThemeChoice } from '../../../shared/types/appearance';
@@ -446,7 +447,7 @@ const resumeField = boundary.optional(boundary.nullable(customCommandResumeSchem
 
 const sectionSchemas = {
   agentPresets: boundary.object({
-    defaultOrchestratorAgent: boundary.optional(boundary.enumeration('claude', 'codex', 'cursor')),
+    defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
     defaultSessionCommand: stringField,
     defaultSessionResume: resumeField,
     defaultSessionProfile: stringField,

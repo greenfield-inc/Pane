@@ -8,6 +8,7 @@ import type { BrowserStream, StreamStop } from './useBrowserStream';
 import type { BrowserStreamClient } from './streamClient';
 import { SignInLine } from '../TabNotices';
 import { browserLoginLine } from '../../../../../../shared/types/browser';
+import { isImeComposing } from '../../../../utils/ime';
 
 /** How long the agent's cursor stays at a click before it fades (as on the host's own tab). */
 const CURSOR_SHOWN_MS = 1_200;
@@ -302,7 +303,7 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   }, [page, send]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isImeComposing(event)) return;
     const chord = event.metaKey || event.ctrlKey;
     if (chord) {
       // Editing chords and chords on named keys (Cmd+Left, Cmd+Backspace, Cmd+Enter) go to the page;

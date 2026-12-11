@@ -38,7 +38,7 @@ export interface HostLeaseList {
   memoryOnly: boolean;
   /** Why this machine refuses leases, or null. */
   refusal: string | null;
-  /** The newest uses of saved logins there; absent on a machine from before logins. */
+  /** The newest fills of secrets there; absent on a machine from before browser fill. */
   loginUses?: PaneLoginUse[];
 }
 

@@ -1,3 +1,4 @@
+import { hasPaneDirEnvOverride, resolvePaneDirEnv } from './env';
 import { homedir } from 'os';
 import { join, resolve } from 'path';
 import { createHash } from 'crypto';
@@ -78,7 +79,7 @@ export function applyAppDirectoryOverrideFromArgs(args = getLaunchArgs()): strin
  * builds and --pane-dir/PANE_DIR instances run beside it.
  */
 export function isPackagedOnDefaultDirectory(): boolean {
-  return Boolean(getElectronApp()?.isPackaged) && !getAppDirectoryOverrideFromArgs() && !process.env.PANE_DIR && !process.env.FOOZOL_DIR;
+  return Boolean(getElectronApp()?.isPackaged) && !getAppDirectoryOverrideFromArgs() && !hasPaneDirEnvOverride();
 }
 
 /**
@@ -129,7 +130,7 @@ export function getAppDirectory(): string {
   }
 
   // 3. Check environment variable (with legacy FOOZOL_DIR fallback)
-  const envDir = process.env.PANE_DIR || process.env.FOOZOL_DIR;
+  const envDir = resolvePaneDirEnv();
   if (envDir) {
     return envDir;
   }
@@ -163,7 +164,7 @@ export function paneInstanceTag(): string {
 export function migrateDataDirectory(): void {
   // Skip migration if a custom directory is set (via --pane-dir, --foozol-dir, or env vars)
   // to avoid moving ~/.foozol out from under a running app that explicitly configured its path
-  if (customAppDir || getAppDirectoryOverrideFromArgs() || process.env.PANE_DIR || process.env.FOOZOL_DIR) {
+  if (customAppDir || getAppDirectoryOverrideFromArgs() || hasPaneDirEnvOverride()) {
     return;
   }
 

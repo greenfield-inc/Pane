@@ -48,6 +48,8 @@ async function openDesktop(
   page: Page,
   platform: 'darwin' | 'win32' = 'darwin',
   windowControlsOverlay = false,
+  /** The repository view's own Pane never finishes loading. */
+  holdRepositoryPane = false,
 ): Promise<void> {
   // macOS is detected from navigator.platform (isMac), so pin it here instead of
   // skipping the test everywhere else. Windows and Linux instead ask the preload
@@ -60,6 +62,7 @@ async function openDesktop(
     windowControlsOverlayEnabled: windowControlsOverlay,
     initialProjects: [project],
     initialSessions: [worktreeSession, mainRepoSession],
+    holdMainRepoSessionProjectIds: holdRepositoryPane ? [project.id] : [],
     initialUiState: { expandedProjects: [project.id] },
     activeProjectId: project.id,
   });
@@ -94,10 +97,21 @@ test.describe('window title bar', () => {
     );
   });
 
+  test('names the project, not the Pane that was open, while the repository view loads', async ({ page }) => {
+    await openDesktop(page, 'darwin', false, true);
+    await page.getByRole('button', { name: worktreeSession.name, exact: true }).click();
+    await expect(titleBarLabel(page)).toHaveText(`${project.name}·${worktreeSession.name}`);
+
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
+    await expect(titleBarLabel(page)).toHaveText(project.name);
+  });
+
   test('shows only the project for the main-repo pane', async ({ page }) => {
     await openDesktop(page);
 
-    await page.getByRole('button', { name: mainRepoSession.name, exact: true }).click();
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
     await expect(titleBarLabel(page)).toHaveText(project.name);
   });
 
@@ -218,7 +232,8 @@ test.describe('window title bar', () => {
     await expect.poll(() => page.title())
       .toBe(`${project.name} · ${worktreeSession.name}`);
 
-    await page.getByRole('button', { name: mainRepoSession.name, exact: true }).click();
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
     await expect.poll(() => page.title()).toBe(project.name);
 
     // Leaving the pane for Pane Chat releases the name again.

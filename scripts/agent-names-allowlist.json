@@ -189,7 +189,7 @@
   },
   "main/src/services/setupTransfer.ts": {
     "reason": "Persisted record shape: the setup export format names agents.",
-    "count": 4
+    "count": 1
   },
   "main/src/services/skillCacheManager.ts": {
     "reason": "Deferred terminal launch: one agent's subagent flags.",

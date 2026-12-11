@@ -55,6 +55,7 @@ import { endsTextSelection, notePress } from '../../utils/textSelection';
 import { ApprovalReplyComposer } from './ApprovalReplyComposer';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
+import { isImeComposing } from '../../utils/ime';
 
 /**
  * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
@@ -602,7 +603,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
       event.stopPropagation();
       return;
     }
-    if (event.nativeEvent.isComposing || !sendable || item.relay || closing || isTypingTarget(event.target)) return;
+    if (isImeComposing(event) || !sendable || item.relay || closing || isTypingTarget(event.target)) return;
     // Taken even when it sends nothing, so a focused option or button isn't clicked by it.
     event.preventDefault();
     event.stopPropagation();

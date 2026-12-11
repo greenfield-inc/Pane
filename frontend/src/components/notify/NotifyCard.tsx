@@ -14,6 +14,7 @@ import { ClampedText } from './ClampedText';
 import { HealthCardBody } from '../machineHealth/HealthCardBody';
 import { isHealthCard, remoteMachineName, reviewHealthCard, type HealthNotifyItem } from '../machineHealth/healthCardActions';
 import { endsTextSelection, notePress } from '../../utils/textSelection';
+import { isImeComposing } from '../../utils/ime';
 
 /** The compact strip shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
@@ -399,7 +400,7 @@ function TextField({ value, onChange, onSubmit, placeholder, onFieldFocusRequest
           {...fieldProps}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !isImeComposing(event)) {
               event.preventDefault();
               onSubmit();
             }

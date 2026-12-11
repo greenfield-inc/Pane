@@ -18,7 +18,7 @@ import { workingAgents } from '../../../../shared/chatTabPresentation';
 import { AutopilotItemRows } from './AutopilotItemRows';
 import { AutopilotDecisionCard } from './AutopilotDecisionCard';
 import { SentinelAwayCard, SentinelLogRows } from './AutopilotSentinelLog';
-import { showActionError } from '../../stores/errorStore';
+import { showActionError, reportActionFailure } from '../../stores/errorStore';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { offlineRows, offlineRowText } from '../approvals/approvalGroups';
 import { withMachineLabels } from '../notify/notifyFormat';
@@ -197,7 +197,8 @@ function RunMenu({ snapshot, pending }: { snapshot: AutopilotSnapshot; pending: 
         <div role="menu" className="pane-glass absolute right-0 top-full z-dropdown mt-1 w-72 p-1.5">
           {folder && (
             <button type="button" role="menuitem" className={item} title={folder} data-testid="autopilot-folder"
-              onClick={() => { setOpen(false); void window.electronAPI.openExternal(`file://${folder}`); }}>
+              // oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a folder; the refusal now shows
+              onClick={() => { setOpen(false); void reportActionFailure('Could not open the folder', window.electronAPI.openExternal(`file://${folder}`)); }}>
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
               <span className="min-w-0 flex-1"><span className="block">Open its folder</span><span className="block truncate text-[11.5px] text-text-tertiary">{snapshot.run?.id}</span></span>
             </button>

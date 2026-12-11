@@ -10,6 +10,7 @@ import type { WorkspaceSecretVerifier } from './workspacePassword';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { RecentWrites } from './recentWrites';
 import { PairingExchange } from './relay/pairingExchange';
 import { GlassesAccess } from './glassesAccess';
@@ -1141,6 +1142,31 @@ describe('PaneRemoteHttpApiServer', () => {
       args: [{ sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' }],
     });
     stream.close();
+  });
+
+  it('keeps a runtime\'s terminal viewers when its stale stream closes after it reconnected', async () => {
+    const clearViewers = vi.spyOn(terminalPanelManager, 'clearVisibilityViewersByPrefix').mockImplementation(() => undefined);
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+    const runtime = { 'X-Pane-Remote-Runtime-Id': 'phone-runtime' };
+
+    try {
+      // A half-open stream the phone gave up on, and the stream it reconnected with.
+      const stale = await openEventStream(server, 'secret-token', runtime);
+      const live = await openEventStream(server, 'secret-token', runtime);
+      await waitFor(() => server.getConnectedClients().length === 2);
+
+      stale.close();
+      await waitFor(() => server.getConnectedClients().length === 1);
+      expect(clearViewers).not.toHaveBeenCalled();
+
+      live.close();
+      await waitFor(() => server.getConnectedClients().length === 0);
+      expect(clearViewers.mock.calls).toEqual([['remote:client-1:phone-runtime']]);
+    } finally {
+      clearViewers.mockRestore();
+    }
   });
 
   it('accepts browser SSE auth metadata from query params', async () => {

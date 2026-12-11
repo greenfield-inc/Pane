@@ -1,9 +1,9 @@
+import { getPanePanelId, getPaneSessionId, resolvePaneDir } from './env';
 import { createHash, X509Certificate } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import tls, { type PeerCertificate } from 'node:tls';
@@ -23,8 +23,8 @@ interface PaneDaemonRequestFrame {
  * only to refuse what an agent may not do (Autopilot answering an approval), never to grant.
  */
 function daemonCaller(env: NodeJS.ProcessEnv = process.env): PaneDaemonRequestFrame['caller'] {
-  const paneId = env.PANE_SESSION_ID?.trim();
-  const panelId = env.PANE_PANEL_ID?.trim();
+  const paneId = getPaneSessionId(env);
+  const panelId = getPanePanelId(env);
   if (!paneId && !panelId) return undefined;
   const caller: NonNullable<PaneDaemonRequestFrame['caller']> = {};
   if (paneId) caller.paneId = paneId;
@@ -190,7 +190,7 @@ function connectError(endpoint: PaneDaemonEndpoint, appDirectory: string, error:
 }
 
 export function resolvePaneDirectory(paneDir?: string): string {
-  return paneDir ?? process.env.PANE_DIR ?? process.env.FOOZOL_DIR ?? path.join(os.homedir(), '.pane');
+  return resolvePaneDir(paneDir);
 }
 
 export function getPaneDaemonEndpoint(appDirectory: string, platform: NodeJS.Platform = process.platform): PaneDaemonEndpoint {

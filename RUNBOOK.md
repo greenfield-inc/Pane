@@ -352,6 +352,18 @@ test file runs in no lane and is not in its `NOT_IN_CI` list, or when a lane
 in its `LANES` list no longer matches the workflow. `node
 scripts/ci-test-inventory.mjs list` prints every test file with its lanes.
 
+Two budgets keep earlier wins from drifting back. `node
+scripts/check-repo-budgets.mjs` (`pnpm check:budgets`, run by Type Check and
+Lint and by `pnpm lint`) fails when the authored part of `AGENTS.md` grows
+past 55 lines or 3,000 bytes (about 750 tokens at four bytes each; the block
+Pane generates is not counted), when `CLAUDE.md` holds more than `@AGENTS.md`,
+or when `quality.yml` loses a setting that keeps CI fast: a job's shard count,
+`cancel-in-progress`, cache saves on pushes to main only, or the check steps
+themselves. `main/src/daemon/nbrWireBench.test.ts` (in Main Process Tests)
+fails when the bytes remote access sends for a session load, five pane
+switches or a streaming agent grow more than 20% past their baseline. Each
+failure names the number to change when the growth is intended.
+
 The browser smoke suite, the chat tab journeys and the Session switch benchmark
 each run in shards of about equal time. `scripts/playwright-shard.mjs` lists a
 config's tests, gives each the seconds per test its file has in

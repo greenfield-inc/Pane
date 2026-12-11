@@ -218,10 +218,6 @@ function globMatchesAny(patterns: string[], relativePath: string): boolean {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
 /**
  * How this file runs programs: a program name and a list of arguments, never a line of shell
  * text. On Linux, macOS and Windows no shell reads the arguments, so a file or folder name from
@@ -455,7 +451,7 @@ async function hasLockFile(run: SyncRun, directory: string): Promise<boolean> {
 
 /**
  * Ensures the parent directory of `destPath` exists.
- * Must be called BEFORE every copy to prevent `cp -al` from copying INTO an
+ * Must be called BEFORE every copy to prevent a recursive `cp` from copying INTO an
  * existing directory and causing double-nesting (e.g. dest/node_modules/node_modules).
  *
  * @param cwd - A known-existing directory to use as the working directory for
@@ -540,7 +536,7 @@ async function isFilePath(
  *   - `node_modules`  → directories named "node_modules", skipping nested ones
  *   - `.env*`         → files matching the .env* glob, skipping node_modules subtrees
  *
- * Windows native uses `dir /s /b`; all other environments (linux/macos/wsl) use `find`.
+ * Windows native lists with the `glob` package; all other environments (linux/macos/wsl) use `find`.
  */
 async function findRecursiveMatches(
   repoPath: string,

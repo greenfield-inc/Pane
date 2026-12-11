@@ -18,7 +18,7 @@ overrides:
   prebuild-install>node-abi: ^4.33.0
   d3-sankey>d3-array: ^3.2.0
   # Security floors for transitive packages, each kept inside its current major.
-  dompurify: ^3.4.17
+  dompurify: ^3.5.0
   protobufjs@7: ^7.6.1
   shell-quote: ^1.9.0
   '@xmldom/xmldom@0.8': ^0.8.15
@@ -30,6 +30,18 @@ overrides:
   minimatch@5: ^5.1.8
   minimatch@9: ^9.0.7
   minimatch@10: ^10.2.3
+  cross-spawn@7: ^7.1.1
+  follow-redirects: ^1.16.2
+  joi@18: ^18.3.1
+  lodash-es: ^4.18.0
+  nanoid@3: ^3.3.18
+  node-forge@1: ^1.4.1
+  picomatch@2: ^2.3.2
+  rollup@4: ^4.59.0
+  tar@7: ^7.5.24
+  tar-fs@2: ^2.1.4
+  undici@6: ^6.29.1
+  undici@7: ^7.30.1
 packageExtensions:
   # langium (under mermaid) imports vscode-jsonrpc without declaring it, so it
   # took whichever version hoisting chose. codex-acp brings 9.x, whose exports

@@ -36,8 +36,7 @@
   },
   "devDependencies": {
     "@clack/prompts": "0.11.0",
-    "@modelcontextprotocol/sdk": "1.16.0",
-    "@modelcontextprotocol/server": "2.0.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@types/node": "^22.10.2",
     "esbuild": "0.25.7",
     "typescript": "^5.7.2"
