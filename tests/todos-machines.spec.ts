@@ -67,3 +67,19 @@ test('T-6: at 700 px with the sidebar open, the list header and footer stay insi
   });
   expect(inside).toEqual([true, true, true]);
 });
+
+test('a watched computer offers no New to-do, by its button or by C', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('[data-testid="todo-row"]').first()).toBeVisible();
+  await page.evaluate(() => window.__paneTestElectronMock.setConnectionState({
+    mode: 'remote', status: 'connected', activeProfileId: 'devbox', activeProfileLabel: 'devbox', access: 'read',
+  }));
+  await expect(page.getByTestId('todos-new')).toBeHidden();
+  await page.getByTestId('todos-view').focus();
+
+  // J still moves the selection, so the keys reach the list; C alone does nothing.
+  await page.keyboard.press('c');
+  await page.keyboard.press('j');
+  await expect(page.locator('[data-testid="todo-row"]').nth(1)).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByRole('dialog', { name: /New to-do/ })).toHaveCount(0);
+});
