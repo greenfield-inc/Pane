@@ -10,6 +10,7 @@ import { CREATE_ON_MACHINE } from '@/daemon/machines';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
+import { reachable, startingNewMachine } from '@/features/machines/newMachine';
 import { useMachines } from '@/features/machines/useMachines';
 import { CreatePaneForm } from '@/features/panes/CreatePaneSheet';
 import { CreateSessionForm } from '@/features/sessions/CreateSessionSheet';
@@ -21,8 +22,9 @@ type Kind = 'session' | 'pane';
 
 /**
  * Home's + (and a repository's own +): one sheet for a Session or a Pane. The toggle picks which,
- * the machine row picks where (starting on the machine a link names as `host`, else the last
- * machine New created on), and the form below is that machine's. Create goes straight to the picked machine; then the phone switches there and
+ * the machine row picks where (starting on the machine a link names as `host`, else the machine
+ * picked in home's chips, or under All the last machine New created on), and the form below
+ * is that machine's. Create goes straight to the picked machine; then the phone switches there and
  * opens what it made.
  */
 function NewSheet() {
@@ -31,21 +33,23 @@ function NewSheet() {
   const params = useLocalSearchParams<{ kind?: Kind; projectId?: string; host?: string }>();
   const machines = useMachines();
   const lastNew = useMachinePrefs(state => state.lastNew);
+  const allPref = useMachinePrefs(state => state.all);
   const setLastNew = useMachinePrefs(state => state.setLastNew);
   // A machine this phone only watches takes no new Session or Pane.
   const saved = machines.filter(machine => machine.profile && !machine.readOnly);
   const current = saved.find(machine => machine.current);
   // A repository's own + names a repository on the machine the phone is on.
   const projectId = params.projectId ? Number(params.projectId) : undefined;
-  const last = saved.find(machine => machine.key === lastNew);
-  // The hold menu's New Pane names a computer; one this phone can't create on (unknown, read only, offline) leaves the usual pick.
-  const named = saved.find(machine => machine.key === params.host);
-  const [pickedKey, setPickedKey] = useState(() => {
-    if (named && reachable(named)) return named.key;
-    return projectId === undefined && last && reachable(last) ? last.key : (current ?? saved[0])?.key;
-  });
+  // Home's All, as home reads it: shown only with two or more saved machines.
+  const all = allPref && machines.filter(candidate => candidate.profile).length >= 2;
+  // Worked out on every render until the person picks, so a last pick read from storage after the
+  // sheet opened still applies. The hold menu's New Pane names a computer as `host`.
+  const start = startingNewMachine({ saved, all, lastNew, named: params.host, fromRepository: projectId !== undefined });
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind>(params.kind ?? 'session');
-  const machine = saved.find(candidate => candidate.key === pickedKey) ?? current ?? saved[0];
+  const machine = saved.find(candidate => candidate.key === (pickedKey ?? start.key)) ?? current ?? saved[0];
+  // The hint explains the selection only while the last pick made it.
+  const lastPick = pickedKey === null && start.fromLastPick ? machine : undefined;
   // While a create is in flight the sheet stays open (no Cancel, no swipe down) and the form stays
   // mounted, so its answer still opens what it made.
   const creating = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0;
@@ -116,7 +120,7 @@ function NewSheet() {
             />
           )}
         />
-        {last ? <Text variant="footnote" tone="muted">{`${last.name} was your last pick.`}</Text> : null}
+        {lastPick ? <Text variant="footnote" tone="muted">{`${lastPick.name} was your last pick.`}</Text> : null}
       </View>
 
       {/* Keyed by machine: another machine's form starts over with its own repositories and agents. */}
@@ -135,11 +139,6 @@ function NewSheet() {
       <ScopeRing />
     </ScrollView>
   );
-}
-
-/** A machine New can create on: saved, and not known to be offline. */
-function reachable(machine: Machine): boolean {
-  return machine.current || machine.state !== 'dimmed';
 }
 
 function Segment({ title, ios, android, selected, disabled, onPress, testID }: {
