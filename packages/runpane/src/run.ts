@@ -133,7 +133,7 @@ async function waitForEnd(parsed: ParsedArgs, panelId: string, started: PanelCom
       }
       lostSince ??= Date.now();
       if (Date.now() - lostSince >= LOST_PANE_MS) {
-        return { command: { ...command, state: 'unknown', reason: `Pane quit or stopped answering, so how it ended is unknown. ${failure.message}` }, timedOut: false };
+        return { command: { ...command, state: 'unknown', reason: 'Pane quit or stopped answering, so how it ended is unknown.' }, timedOut: false };
       }
       await new Promise(resolve => setTimeout(resolve, RETRY_MS));
       continue;

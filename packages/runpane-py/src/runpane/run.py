@@ -91,7 +91,7 @@ def wait_for_end(parsed: Any, panel_id: str, command: Dict[str, Any]) -> Tuple[D
                 return {**command, "state": "stopped", "reason": "Pane stopped it when its tab was closed."}, False
             lost_since = lost_since or time.monotonic()
             if time.monotonic() - lost_since >= LOST_PANE_SECONDS:
-                return {**command, "state": "unknown", "reason": f"Pane quit or stopped answering, so how it ended is unknown. {error}"}, False
+                return {**command, "state": "unknown", "reason": "Pane quit or stopped answering, so how it ended is unknown."}, False
             time.sleep(RETRY_SECONDS)
             continue
         lost_since = None

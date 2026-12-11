@@ -495,7 +495,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                 isPaused && !isActive && "opacity-60",
               )}>
                 {(panel.type === 'terminal' || panel.type === 'chat') && (
-                  <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} paused={tabShowsPaused(panel)} />
+                  <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} paused={tabShowsPaused(panel)} ended={Boolean(commandOf(panel)?.finishedAt)} />
                 )}
                 {presentation?.icon ?? (panel.type === 'chat'
                   ? <ChatTabIcon panel={panel} size={compact ? 14 : 16} fallback={getPanelIcon(panel.type, panel, compact ? 'w-3.5 h-3.5 flex-shrink-0' : 'w-4 h-4 flex-shrink-0')} />

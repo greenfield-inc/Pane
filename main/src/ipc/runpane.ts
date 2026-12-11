@@ -3984,6 +3984,8 @@ async function pauseTabs(services: AppServices, scope: RunpanePauseScope, panelI
   }
   const { paused, failed } = await pause({ at: new Date().toISOString(), by: 'manual' });
   const label = pauseScopeLabel(scope);
+  const panel = scope.kind === 'panel' ? panelManager.getPanel(scope.panelId) : undefined;
+  const commandTab = panel && commandOf(panel);
   return {
     ok: failed.length === 0,
     action: 'paused',
@@ -3994,8 +3996,9 @@ async function pauseTabs(services: AppServices, scope: RunpanePauseScope, panelI
     chatTabsNotPaused,
     message: `${failed.length > 0 ? `${label}: ${paused.length} tab(s) paused, ${failed.length} could not be paused.`
       : panelIds.length === 0 ? `${label} has no terminal tabs, so nothing was paused.`
+      : commandTab ? `${label}'s command ${paused.length > 0 ? 'was stopped' : 'had already ended'}. It does not run again by itself; Run again in the tab starts it.`
       : paused.length === 0 ? `${label} was already paused.` : `${label} is paused: ${paused.length} tab(s) stopped. Resume keeps their conversations.`}${chatTabsNotPausedNote(chatTabsNotPaused)}`,
-    nextCommand: `runpane ${pauseScopeArgument(scope)}`,
+    nextCommand: commandTab && panel ? panelOutputCommand(panel.id) : `runpane ${pauseScopeArgument(scope)}`,
   };
 }
 

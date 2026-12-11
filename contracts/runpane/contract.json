@@ -27631,7 +27631,10 @@
           {
             "name": "--wait",
             "required": false,
-            "description": "Wait for the command to end, then print its output and exit with its status. Without it, return as soon as the command has started."
+            "description": "Wait for the command to end, then print its output and exit with its status. Without it, return as soon as the command has started.",
+            "schema": {
+              "type": "boolean"
+            }
           },
           {
             "name": "--timeout",
