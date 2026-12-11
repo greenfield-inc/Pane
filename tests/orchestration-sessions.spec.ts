@@ -3936,7 +3936,7 @@ test('T-117: a reply that lands behind the Overview or in a blurred window stays
   await expect.poll(marks).toBeGreaterThan(before);
 });
 
-test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves on to the next', async ({ page }) => {
+test('T-88: ⇧↩ in a Session\'s column picks the recommended option, and ↩ sends it and moves on to the next', async ({ page }) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -3955,9 +3955,12 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   await page.getByTestId('session-approvals-button').click();
   const split = page.getByTestId('session-approval-split');
   await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
-  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
+  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
   await split.getByRole('radio', { name: /Rename it/ }).focus();
   await page.keyboard.press('Shift+Enter');
+  await expect(split.getByRole('radio', { name: /Rename it/ })).toHaveAttribute('aria-checked', 'true');
+  expect(await answers()).toEqual([]);
+  await page.keyboard.press('Enter');
   await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
