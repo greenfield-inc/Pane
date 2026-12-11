@@ -37,13 +37,13 @@ describe('ChunkedUploadStore', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  const startHello = () => store.start({
+  const startHello = (md5 = HELLO_WORLD_MD5) => store.start({
     uploadId: ID,
     sessionId: 's1',
     fileName: 'hello.txt',
     mimeType: 'text/plain',
     size: 11,
-    md5: HELLO_WORLD_MD5,
+    md5,
   });
 
   it('assembles chunks in order and commits the whole file once', async () => {
@@ -60,6 +60,27 @@ describe('ChunkedUploadStore', () => {
     await store.append(ID, 0, b64('hello '));
 
     expect(await startHello()).toEqual({ receivedBytes: 6 });
+  });
+
+  it('resumes concurrent requests with equivalent hexadecimal checksums', async () => {
+    const checksums = [HELLO_WORLD_MD5.toUpperCase(), HELLO_WORLD_MD5.replace('eb', 'Eb')];
+    expect(await Promise.all(checksums.map(startHello))).toEqual([{ receivedBytes: 0 }, { receivedBytes: 0 }]);
+    await store.append(ID, 0, b64('hello world'));
+    expect(await store.commit(ID, save)).toEqual({ filePath: '/host/files/hello.txt' });
+  });
+
+  it('keeps fresh commit metadata when a sweep runs during the save', async () => {
+    await startHello();
+    await store.append(ID, 0, b64('hello world'));
+    let sweep: Promise<void> | undefined;
+    await store.commit(ID, async (record, file) => {
+      now += 25 * 60 * 60 * 1000;
+      sweep = store.sweep();
+      return save(record, file);
+    });
+    await sweep;
+    expect(await store.commit(ID, save)).toEqual({ filePath: '/host/files/hello.txt' });
+    expect(saved).toHaveLength(1);
   });
 
   it('ignores a chunk it already has, so a retried chunk is harmless', async () => {
