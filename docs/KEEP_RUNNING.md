@@ -17,13 +17,13 @@ The first time you quit while something runs, Pane asks:
 On Windows and Linux, closing the window asks the same question. On macOS,
 closing the window hides it and leaves Pane in the Dock, as it always did.
 
-Three things count as running: an open agent, even an idle one, a run script or
-dev server, and a command still going in a terminal. An empty shell doesn't
+Three things count as running: an open agent, even an idle one; a run script or
+dev server; and a command still going in a terminal. An empty shell doesn't
 count. With nothing running, Pane quits without asking.
 
-The question also offers to keep the computer awake while agents work and it's
-plugged in, when that setting is off. You can change it later in **Settings →
-General → Keep awake while sessions are active**.
+If it's off, the question also offers to turn on **While plugged in**, which keeps
+a plugged-in computer awake while agents work. You can change it later in
+**Settings → General → Keep awake while sessions are active**.
 
 ## While Pane is in the background
 
@@ -36,9 +36,9 @@ Some Linux desktops, GNOME among them, show no tray icons unless you add an
 extension. There, a notification says Pane is still running, and you open Pane
 again to come back.
 
-A downloaded update waits for a quiet hour between 2:00 and 5:00, then restarts
-Pane without opening its window. To install it sooner, choose **Restart to
-update** in the menu bar or tray menu. An update still stops agents and resumes
+A downloaded update waits for a quiet moment between 2:00 and 5:00 at night, then
+restarts Pane without opening its window. To install it sooner, choose **Restart
+to update** in the menu bar or tray menu. An update still stops agents and resumes
 their conversations: see [Built-in updater](UPDATE_RECOVERY.md#built-in-updater).
 
 ## Change what quitting does
@@ -51,7 +51,7 @@ their conversations: see [Built-in updater](UPDATE_RECOVERY.md#built-in-updater)
 | **Keep running** | Always leaves Pane in the background, so loops and your phone keep working too. |
 | **Stop agents** | Always ends Pane and everything it started. |
 
-To end Pane whatever this setting says, choose **Quit and stop agents**. It is
+To end Pane regardless of this setting, choose **Quit and stop agents**. It is
 in the menu bar or tray menu, in the Pane menu on macOS, and in the **More**
 menu at the bottom of the sidebar on Windows and Linux.
 
