@@ -129,7 +129,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
       onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}
       selection={caret === undefined || previewing ? undefined : { start: caret, end: caret }}
-      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
+      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: 2 * styles.input.lineHeight * theme.uiScale + 2 * styles.input.paddingVertical, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
       {...shown} />
     <View style={styles.actions}>
       {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
@@ -172,7 +172,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
 
 const styles = StyleSheet.create({
   composer: { borderWidth: 1, borderRadius: 24, padding: 8, gap: 4 },
-  input: { minHeight: 40, maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
+  input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },

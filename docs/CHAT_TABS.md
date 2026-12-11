@@ -428,13 +428,13 @@ composer marks it in amber like a mode that never asks.
   AskUserQuestion off. Agents use it only for a quick question in this chat;
   anything else goes to an approval card
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
-- The composer is one line: **+** (attach), the text, the mic, then send. It
-  grows upward as the text grows, with attachments on top, and the buttons stay
-  at the bottom. The last button is the one thing to do next, always in the same
+- The composer is the text, two lines tall, over a row of buttons: **+** (attach)
+  on the left, the mic and send on the right. It stays that size until a third
+  line of text, then grows upward, with attachments on top. The row never moves. The last button is the one thing to do next, always in the same
   place: **Send**; **Stop** while a turn runs and the box is empty; **Queue**
   (a list with a plus, what Enter does then) once there is a draft or an
   attachment, its tooltip naming the send-now keys. In a window dragged very
-  narrow the line drops the mic, then **+**, and keeps that button.
+  narrow the row drops a recording's time, then **+**, and keeps the rest.
 - The row under the composer ends with a menu showing model and effort together
   ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
   are left off the button, never from the menu) with a chevron, the permission

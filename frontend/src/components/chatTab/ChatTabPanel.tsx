@@ -487,7 +487,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
   const settingsLocked = disabled || view?.status !== 'idle';
   const footerRef = useRef<HTMLDivElement>(null);
-  // The footer, not the composer's line: the phone layout changes the line's own width, which would flip it back.
+  // The footer, not the composer's row: the phone layout changes the row's own width, which would flip it back.
   const phone = usePhoneWidth(footerRef);
   useDockSize(findRootRef, footerRef);
 
@@ -913,11 +913,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onEdit={editQueued} />
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
-        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer chat-composer-line" data-pane-part="chat-composer" onSubmit={onSend}>
+        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer" onSubmit={onSend}>
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
-          <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            {dictation.phase !== 'idle' ? <DictationRecording dictation={dictation} /> : attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
@@ -984,8 +982,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             }}
             className="chat-input" />
           </div>
-            {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
+          <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
+            {dictation.phase !== 'idle' ? <DictationRecording dictation={dictation} /> : attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
             <div className="chat-composer-end">
+              {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
               <SendStopQueueButton working={working} steers={view?.sendNowSteers} dictation={dictation} disabled={sendDisabled} onSend={onSend} onStop={() => void act(() => client.cancel(panelId))} />
             </div>
           </div>

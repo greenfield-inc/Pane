@@ -680,7 +680,7 @@ const chatMic = (page: Page) => page.getByTestId(/^(chat|dictation)-mic$/);
 const keep = (page: Page) => page.getByRole('button', { name: 'Put the words in the box' });
 
 test.describe('the chat composer\'s mic', () => {
-  test('sits between the text and send, and starts dictation into this chat', async ({ page }, testInfo) => {
+  test('sits under the text, left of send, and starts dictation into this chat', async ({ page }, testInfo) => {
     await openComposer(page, 'width=640&dictation=key');
     const mic = chatMic(page);
     await expect(mic).toHaveAccessibleName('Dictate');
@@ -688,7 +688,7 @@ test.describe('the chat composer\'s mic', () => {
     const send = await page.getByRole('button', { name: 'Send message' }).boundingBox();
     const micBox = await mic.boundingBox();
     if (!input || !send || !micBox) throw new Error('The composer row is missing a control');
-    expect(micBox.x).toBeGreaterThanOrEqual(input.x + input.width);
+    expect(micBox.y).toBeGreaterThanOrEqual(input.y + input.height);
     expect(micBox.x + micBox.width).toBeLessThanOrEqual(send.x);
     await page.locator('.chat-composer').screenshot({ path: testInfo.outputPath('chat-1-idle.png') });
     await mic.click();

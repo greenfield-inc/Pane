@@ -293,7 +293,7 @@ window.qaDictation = state => {
   act: () => { window.qaCalls.push('act'); },
   dismiss: () => useDictationStore.setState({ problem: null }),
     ...named,
-    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+    startedAt: named.phase === 'listening' || named.phase === 'transcribing' ? Date.now() - 7000 : 0,
   });
 };
 const dictationParam = params.get('dictation');

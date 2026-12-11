@@ -148,7 +148,7 @@ function keepFocus(event: { preventDefault(): void }) {
 }
 
 /**
- * The chat composer's mic, right of its text. With no voice key it reads
+ * The chat composer's mic, left of its Send. With no voice key it reads
  * "Set up dictation" and opens Settings › Integrations; its × hides it on this
  * device until there is a key. A narrow row has the plain mic with an amber dot,
  * and no ×.

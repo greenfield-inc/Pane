@@ -27,7 +27,7 @@ async function rowControls(page: Page) {
 }
 
 for (const width of [300, 360, 440, 520, 640]) {
-  test(`the composer is one line inside a ${width}px column`, async ({ page }) => {
+  test(`the text has the full width above the buttons inside a ${width}px column`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
     await open(page, `width=${width}`);
     const composer = await page.locator('.chat-composer').boundingBox();
@@ -36,18 +36,48 @@ for (const width of [300, 360, 440, 520, 640]) {
       const control = await box(page, name);
       expect(control.x, `${name} starts inside`).toBeGreaterThanOrEqual(composer.x);
       expect(control.x + control.width, `${name} ends inside`).toBeLessThanOrEqual(composer.x + composer.width);
-      expect(control.y + control.height, `${name} is on the composer's row`).toBeLessThanOrEqual(composer.y + composer.height);
+      expect(control.y + control.height, `${name} is inside the box`).toBeLessThanOrEqual(composer.y + composer.height);
     }
     const send = await box(page, 'Send message');
     expect(send.width, 'send never shrinks').toBeGreaterThanOrEqual(28);
-    // One line: attach, the text and send share it.
     const attach = await box(page, 'Attach image');
     const input = await page.locator('textarea[data-chat-composer]').boundingBox();
     if (!input) throw new Error('No input');
-    expect(input.x).toBeGreaterThanOrEqual(attach.x + attach.width);
-    expect(input.x + input.width).toBeLessThanOrEqual(send.x);
-    expect(composer.height, 'one line tall').toBeLessThanOrEqual(48);
+    expect(input.width).toBeGreaterThan(composer.width - 32);
+    expect(input.height, 'two 24px lines of text').toBeGreaterThanOrEqual(48);
+    expect(input.y + input.height).toBeLessThanOrEqual(Math.min(attach.y, send.y));
     expect(Math.abs((attach.y + attach.height / 2) - (send.y + send.height / 2))).toBeLessThan(4);
+  });
+}
+
+// What the person is doing never moves the box: its height and the button at its end are the same in every state.
+for (const width of [390, 720]) {
+  test(`the box keeps its height and its buttons keep their places in every state (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    const last = () => page.locator('.chat-composer-end button').last();
+    const measure = async () => {
+      const [composer, end] = [await page.locator('.chat-composer').boundingBox(), await last().boundingBox()];
+      if (!composer || !end) throw new Error('No composer or no last button');
+      return { composer, end };
+    };
+    const input = page.locator('textarea[data-chat-composer]');
+    await open(page, `width=${width}&dictation=key`);
+    const empty = await measure();
+    for (const text of ['one line', 'one line\nand another']) {
+      await input.fill(text);
+      expect(await measure(), text).toEqual(empty);
+    }
+    await input.fill('');
+    for (const state of ['starting', 'listening', 'finishing', 'no-key']) {
+      await page.evaluate(name => window.qaDictation(name), state);
+      await expect(page.getByTestId('dictation-recording')).toHaveCount(state === 'no-key' ? 0 : 1);
+      expect(await measure(), state).toEqual(empty);
+    }
+    await open(page, `width=${width}&dictation=key&working=1`, 'Stop agent turn');
+    expect(await measure(), 'the agent works').toEqual(empty);
+    await input.fill('then open the PR');
+    await expect(page.getByRole('button', { name: 'Queue message' })).toBeVisible();
+    expect(await measure(), 'a message to queue').toEqual(empty);
   });
 }
 
@@ -187,7 +217,7 @@ for (const width of [360, 640]) {
     expect(Math.abs(after.y + after.height - before.y - before.height), 'the bottom stays put').toBeLessThanOrEqual(1);
     const sendAfter = await box(page, 'Send message');
     expect(Math.abs(sendAfter.y - sendBefore.y)).toBeLessThanOrEqual(1);
-    // Emptied, it is one line again.
+    // Emptied, it is two lines again.
     await page.locator('textarea[data-chat-composer]').fill('');
     await expect.poll(async () => (await page.locator('.chat-composer').boundingBox())?.height).toBe(before.height);
   });
