@@ -295,6 +295,7 @@ Notes tab.
 | Chat tabs (ACP agents without a terminal) | `main/src/services/chatTabs/`, `main/src/ipc/chatTabs.ts`, `frontend/src/components/chatTab/` | [CHAT_TABS.md](CHAT_TABS.md) |
 | Machine health (disk, memory, cleanup, Resources) | `main/src/services/machineHealth/`, `main/src/ipc/resourceMonitor.ts`, `frontend/src/components/machineHealth/` | [MACHINE_HEALTH.md](MACHINE_HEALTH.md) |
 | Autopilot (experimental agent above every Session) | `main/src/services/autopilot/`, `main/src/ipc/autopilot.ts`, `frontend/src/components/autopilot/` | [AUTOPILOT.md](AUTOPILOT.md) |
+| Quitting, and running without the window | `main/src/services/quit/`, the quit handling in `main/src/index.ts` | [KEEP_RUNNING.md](KEEP_RUNNING.md) |
 | Game controllers | `shared/controller/` (profiles, interpreter, bindings, geometry), `frontend/src/controller/` (Gamepad API adapter, focus ring, overlays, dictation), `native/modules/pane-controller` and `native/src/features/controller/` (phone input, dispatcher, focus ring) | [CONTROLLERS.md](CONTROLLERS.md) |
 | Renderer updates | IPC events in `main/src/events.ts` | [STATE_MANAGEMENT.md](STATE_MANAGEMENT.md) |
 | Timestamps | `shared/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |

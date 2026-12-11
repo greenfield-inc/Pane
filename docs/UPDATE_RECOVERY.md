@@ -45,6 +45,10 @@ removed, a toast offers **Tonight**, **Later** or **Restart now**:
   click the sidebar button (now **Restarts tonight**), then **Don't restart
   tonight**.
 
+While Pane [runs in the background](KEEP_RUNNING.md), where no toast shows, a
+downloaded update restarts Pane at night as **Tonight** does, and Pane comes back
+without its window. **Restart to update** in the menu bar or tray menu does it now.
+
 Clicking the sidebar button while something runs says what is running and offers
 **Restart anyway**. A macOS install whose signature cannot be verified downloads
 nothing in the background; its button reads **Update available** and opens the

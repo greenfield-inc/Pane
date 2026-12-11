@@ -2784,6 +2784,7 @@ describe('TerminalPanelManager wrapper launches', () => {
 
 type DetectionAccess = AgentStatusAccess & {
   getForegroundProcess(panelId: string): { name: string; isShell: boolean } | undefined;
+  countRunning(): Promise<{ agents: number; programs: number }>;
   readForegroundAgent(panelId: string): Promise<boolean | undefined>;
 };
 
@@ -2960,6 +2961,25 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       expect(await manager.readForegroundAgent(terminal.panelId)).toBeUndefined();
       manager.destroyTerminal(terminal.panelId);
     });
+  });
+
+  it.skipIf(process.platform === 'win32')('counts what would end with Pane: open agents, idle ones too, and commands, never an empty shell', async () => {
+    const atPrompt = new Set([1, 4]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager(undefined, undefined, async pid => atPrompt.has(pid) ? pid : pid + 1000));
+    const open = (pid: number, foreground: string, agentType?: 'claude' | 'codex') => {
+      const terminal = createTerminal({ panelId: `panel-${pid}`, shellProcessName: 'zsh', agentType });
+      terminal.pty.process = foreground;
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    };
+    open(1, '-zsh'); // an empty shell
+    open(2, 'node'); // a dev server
+    open(3, 'claude', 'claude');
+    open(4, '-zsh', 'codex'); // Codex exited back to the shell
+    open(5, 'zsh'); // a zsh script, in a group of its own
+
+    expect(await manager.countRunning()).toEqual({ agents: 1, programs: 2 });
+    manager.terminals.clear();
   });
 
   it('cannot name the foreground process of a ptyHost terminal', () => {

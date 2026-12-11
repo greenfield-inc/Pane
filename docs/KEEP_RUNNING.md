@@ -1,0 +1,62 @@
+# Keep agents running after you quit
+
+Quit Pane and your agents keep working. Answer them from your phone, and open
+Pane to pick up where they are.
+
+## Quitting with agents running
+
+The first time you quit while something runs, Pane asks:
+
+- **Keep running** hides Pane's window and leaves everything else going: agents,
+  terminals, dev servers, loops, approvals and phone access. Pane saves this
+  choice and won't ask again.
+- **Quit and stop agents** ends Pane and everything it started, this one time.
+  Supported agents can resume their conversations when you open Pane again.
+- **Cancel** goes back to Pane.
+
+On Windows and Linux, closing the window asks the same question. On macOS,
+closing the window hides it and leaves Pane in the Dock, as it always did.
+
+Three things count as running: an open agent, even an idle one, a run script or
+dev server, and a command still going in a terminal. An empty shell doesn't
+count. With nothing running, Pane quits without asking.
+
+The question also offers to keep the computer awake while agents work and it's
+plugged in, when that setting is off. You can change it later in **Settings →
+General → Keep awake while sessions are active**.
+
+## While Pane is in the background
+
+Pane's icon sits in the menu bar on macOS and in the system tray on Windows and
+Linux. Its menu shows how many agents are running and has **Open Pane** and
+**Quit and stop agents**. Opening Pane again, from Spotlight, the Start menu or your
+launcher, brings back the same window.
+
+Some Linux desktops, GNOME among them, show no tray icons unless you add an
+extension. There, a notification says Pane is still running, and you open Pane
+again to come back.
+
+A downloaded update waits for a quiet hour between 2:00 and 5:00, then restarts
+Pane without opening its window. To install it sooner, choose **Restart to
+update** in the menu bar or tray menu. An update still stops agents and resumes
+their conversations: see [Built-in updater](UPDATE_RECOVERY.md#built-in-updater).
+
+## Change what quitting does
+
+**Settings → General → When I quit Pane** has three choices:
+
+| Choice | What quitting does |
+| --- | --- |
+| **Ask** (the default) | Asks when something is running. Quits when nothing is. |
+| **Keep running** | Always leaves Pane in the background, so loops and your phone keep working too. |
+| **Stop agents** | Always ends Pane and everything it started. |
+
+To end Pane whatever this setting says, choose **Quit and stop agents**. It is
+in the menu bar or tray menu, in the Pane menu on macOS, and in the **More**
+menu at the bottom of the sidebar on Windows and Linux.
+
+## Logging out and shutting down
+
+Pane never asks when you log out, restart or shut down the computer, and it
+doesn't stay in the background. It stops its agents and marks them so they can
+resume next time. The same goes for an update and for a `kill` of Pane's process.

@@ -12,6 +12,7 @@ import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus
 import { getAppDirectory } from '../../utils/appDirectory';
 import { getAutoUpdater } from '../../autoUpdater';
 import { terminalPanelManager } from '../terminalPanelManager';
+import { getChatTabManager } from '../chatTabs';
 import { scriptExecutionTracker } from '../scriptExecutionTracker';
 import type { ArchiveProgressManager } from '../archiveProgressManager';
 import type { AnalyticsManager } from '../analyticsManager';
@@ -20,6 +21,7 @@ import type { SessionManager } from '../sessionManager';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { DEFAULT_UPDATE_IDLE_TIMING, UpdateIdleGate, type UpdateIdleTiming } from './updateIdleGate';
+import { quitWithoutAsking } from '../quit/quitWithoutAsking';
 import { discardRestoreNote, takeRestoreNote, writeRestoreNote } from './restoreNote';
 
 interface RestartToUpdateDeps {
@@ -39,6 +41,7 @@ interface RestoreDeps {
 let gate: UpdateIdleGate | null = null;
 let readNavigation: () => RestoredNavigation | null = () => null;
 let restoreTaken = false;
+let inBackground = false;
 
 /** Shortened timers and the Tonight window, for local update testing only. */
 function testTiming(): UpdateIdleTiming {
@@ -65,7 +68,8 @@ function isBusyAgentState(state: string | undefined): boolean {
 
 function readBusy(archiveProgressManager?: ArchiveProgressManager): UpdateBusyState | null {
   const agentCount = terminalPanelManager.getAllPanelIds()
-    .filter(panelId => isBusyAgentState(terminalPanelManager.getAgentStatus(panelId))).length;
+    .filter(panelId => isBusyAgentState(terminalPanelManager.getAgentStatus(panelId))).length
+    + getChatTabManager().runningPanelIds().filter(panelId => getChatTabManager().busy(panelId)).length;
   if (agentCount > 0) return { reason: 'agents', agentCount };
   if (scriptExecutionTracker.getRunningScript()) return { reason: 'run-script', agentCount };
   if (archiveProgressManager?.hasActiveTasks()) return { reason: 'archive', agentCount };
@@ -110,6 +114,12 @@ function requireGate(): UpdateIdleGate {
   return gate;
 }
 
+/** Pane now runs without its window, or has it back. */
+export function setRunningInBackground(background: boolean): void {
+  inBackground = background;
+  gate?.setBackground(background);
+}
+
 export function setUpdateReady(version: string): void {
   gate?.setReady(version);
 }
@@ -146,11 +156,11 @@ export function restartToUpdate(source: RestartToUpdateSource): void {
       'Open Settings and choose Check Now.',
     );
   }
-  writeRestoreNote(getAppDirectory(), { source, fromVersion: app.getVersion(), toVersion, navigation: readNavigation() });
+  writeRestoreNote(getAppDirectory(), { source, fromVersion: app.getVersion(), toVersion, navigation: readNavigation(), background: inBackground });
   if (!app.isPackaged && isTestUpdatesEnabled()) {
     // A dev build cannot install the update, so it relaunches in place to exercise the restore.
     app.relaunch();
-    app.quit();
+    quitWithoutAsking();
     return;
   }
   getAutoUpdater().quitAndInstall(false, true);

@@ -189,8 +189,8 @@ forward and nothing takes focus.
   reloads once from its URL; a tab nobody looks at sleeps instead
   ([Background tabs](#background-tabs)). A hidden page hands no links to other apps.
 - **A page main loaded whose process crashes** is closed, and the agent's next call loads a new one.
-- **Closing Pane's window** on Windows and Linux quits Pane as it always did: the pages main
-  loaded close with the window. On macOS, where Pane keeps running without a window, they stay.
+- **Closing Pane's window** hides it on macOS. On Windows and Linux it quits Pane or hides the
+  window, as **Settings → General → When I quit Pane** says. While Pane runs, its pages stay.
 
 When the window closes or comes back, each live page moves between it and a hidden window and
 reloads once from its URL.

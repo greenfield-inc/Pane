@@ -80,7 +80,7 @@ if (process.platform === 'win32') {
 }
 
 // Now import the rest of electron
-import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
+import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, Notification, WebContents, webContents, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
 import * as path from 'path';
 import * as os from 'os';
 import type { SessionManager } from './services/sessionManager';
@@ -132,7 +132,13 @@ import { getUpdateCapabilities } from './utils/updateCapabilities';
 import { UIStateManager } from './services/uiStateManager';
 import { getActiveRemoteHostId } from '../../shared/types/remoteDaemon';
 import { encodeLaunchChatArg } from '../../shared/types/hostNavigation';
-import { cancelRestartToUpdate, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
+import { cancelRestartToUpdate, getRestartToUpdateState, restartToUpdate, setRunningInBackground, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
+import { startsInBackground } from './services/restartToUpdate/restoreNote';
+import { QuitController, type QuitAnswer, type RunningWork } from './services/quit/quitController';
+import { keepAwakePluggedInUpdate, keepsAwakePluggedIn, quitQuestion } from './services/quit/quitQuestion';
+import { onQuitWithoutAsking, quitWithoutAsking } from './services/quit/quitWithoutAsking';
+import { hasTray } from './services/quit/trayHost';
+import { logsManager } from './services/panels/logPanel/logsManager';
 import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManager';
 import { setupConsoleWrapper } from './utils/consoleWrapper';
 import * as fs from 'fs';
@@ -206,6 +212,8 @@ const registeredPartitions = new Set<string>();
 let shutdownInProgress = false;
 // On macOS, closing the window hides it unless Pane is quitting.
 let appIsQuitting = false;
+// A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
+let systemIsEnding = false;
 let mainWindowRevealed = false;
 // The renderer's first render with data; menu actions and pane:// links wait for it.
 let rendererReady = false;
@@ -371,11 +379,146 @@ function sendMenuAction(action: AppMenuAction): void {
   mainWindow.webContents.send(APP_MENU_ACTION_CHANNEL, action);
 }
 
+/**
+ * Pane keeps running without its window: agents, approvals and phone access carry on, and the tray
+ * icon, or opening Pane again, brings the window back.
+ */
+function stayInBackground(): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  flushWindowState?.();
+  hideWindow(win, () => {
+    setRunningInBackground(true);
+    app.dock?.hide();
+    paneDaemonHost?.services.notifyService?.setRunningInBackground(true);
+    void hasTray().then((tray) => {
+      if (tray || !Notification.isSupported()) return;
+      const notice = new Notification({
+        title: 'Pane is still running',
+        body: 'Open Pane again to come back. To stop it, choose Quit and stop agents in its More menu.',
+      });
+      notice.on('click', showMainWindow);
+      notice.show();
+    });
+  });
+}
+
+/** Pane has its window again, however it was opened. */
+function leaveBackground(): void {
+  setRunningInBackground(false);
+  paneDaemonHost?.services.notifyService?.setRunningInBackground(false);
+  if (app.dock?.isVisible() === false) void app.dock.show();
+}
+
+/** macOS can't hide a full-screen window, so it leaves full screen first. */
+function hideWindow(win: BrowserWindow, hidden: () => void = () => {}): void {
+  const hide = () => {
+    win.hide();
+    hidden();
+  };
+  if (process.platform === 'darwin' && win.isFullScreen()) {
+    win.once('leave-full-screen', hide);
+    win.setFullScreen(false);
+  } else {
+    hide();
+  }
+}
+
+/** "Keep 4 agents running?", over Pane's window. */
+async function askBeforeQuitting(running: RunningWork, signal: AbortSignal): Promise<QuitAnswer> {
+  const tray = await hasTray();
+  const config = configManager.getConfig();
+  const question = quitQuestion(running, { platform: process.platform, tray, keepsAwake: keepsAwakePluggedIn(config) });
+  // Without a window to attach to, macOS would hold the main process, and every agent, until the answer.
+  showMainWindow();
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    message: question.message,
+    detail: question.detail,
+    checkboxLabel: question.checkboxLabel,
+    checkboxChecked: question.checkboxLabel !== undefined,
+    buttons: ['Keep running', 'Quit and stop agents', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+    signal,
+  };
+  const { response, checkboxChecked } = await (mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showMessageBox(mainWindow, options)
+    : dialog.showMessageBox(options));
+  if (signal.aborted || response === 2) return 'cancel';
+  if (response === 1) return 'stop';
+  await configManager.updateConfig({ quitBehavior: 'keep-running' });
+  if (question.checkboxLabel && checkboxChecked) await configManager.updateConfig(keepAwakePluggedInUpdate(config));
+  return 'keep-running';
+}
+
+const quitController = new QuitController({
+  behavior: () => configManager?.getConfig().quitBehavior ?? 'ask',
+  running: async () => {
+    const terminals = await terminalPanelManager.countRunning();
+    return {
+      agents: terminals.agents + getChatTabManager().runningPanelIds().length,
+      programs: terminals.programs + logsManager.runningCount(),
+    };
+  },
+  ask: askBeforeQuitting,
+  stayInBackground,
+  quit: () => app.quit(),
+});
+
+/** Marks every running agent interrupted, so the next launch resumes it. */
+async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
+  const interrupted = await markTerminalPanelsInterrupted(
+    terminalPanelManager.getAllPanelIds(),
+    panelId => panelManager.getPanel(panelId),
+    (panelId, updates) => panelManager.updatePanel(panelId, updates),
+  );
+  for (const sessionId of interrupted.keys()) databaseService?.updateSession(sessionId, { status: 'interrupted' });
+  return interrupted;
+}
+
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  // macOS reports 'show' only once part of the window is uncovered.
+  leaveBackground();
+}
+
+/**
+ * Tells a logout, a shutdown and a kill from a person quitting, since all of them arrive as an
+ * ordinary quit. Windows needs nothing here: it ends Pane without a quit (`session-end`).
+ */
+function watchSystemQuit(): void {
+  const ending = () => {
+    systemIsEnding = true;
+    quitController.approve();
+    // The system may end Pane before the shutdown below has waited for its agents.
+    void markAgentsInterrupted();
+  };
+  const electronPowerMonitor: NodeJS.EventEmitter = powerMonitor;
+  // Electron asks Linux to delay a shutdown only when 'shutdown' isn't the first event listened for.
+  electronPowerMonitor.on('resume', () => {});
+  electronPowerMonitor.on('shutdown', (event: Electron.Event) => {
+    ending();
+    // macOS sends the quit itself right after this. On Linux holding the shutdown back, for at most
+    // logind's few seconds, gives Pane time to save.
+    if (process.platform !== 'linux') return;
+    event.preventDefault();
+    app.quit();
+  });
+  if (process.platform === 'win32') return;
+  // Electron installs its own handlers, which quit too, once its ready event has returned.
+  setImmediate(() => {
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+      process.once(signal, () => {
+        ending();
+        app.quit();
+      });
+    }
+  });
 }
 
 /**
@@ -608,6 +751,7 @@ async function createWindow() {
       : { height: WINDOW_CONTROLS_OVERLAY_HEIGHT };
   }
   const win = new BrowserWindow(mainWindowOptions);
+  const launchInBackground = startsInBackground(getAppDirectory());
   mainWindow = win;
   resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
@@ -615,6 +759,11 @@ async function createWindow() {
   const revealWindow = (reason: 'first paint' | 'timeout') => {
     if (mainWindowRevealed || win.isDestroyed()) return;
     mainWindowRevealed = true;
+    if (launchInBackground) {
+      console.log('[Main] Restarted to update from the background; the window stays hidden');
+      stayInBackground();
+      return;
+    }
     console.log(`[Main] Showing window (${reason})`);
     // maximize() also shows the window.
     if (savedWindowState?.isMaximized) win.maximize();
@@ -654,16 +803,17 @@ async function createWindow() {
   });
 
   win.on('close', (event) => {
-    if (process.platform !== 'darwin' || appIsQuitting) return;
-    // Keep the window and its renderer so reopening from the Dock is instant.
+    if (appIsQuitting) return;
     event.preventDefault();
-    if (win.isFullScreen()) {
-      win.once('leave-full-screen', () => win.hide());
-      win.setFullScreen(false);
-    } else {
-      win.hide();
-    }
+    // macOS keeps the window and its renderer so reopening from the Dock is instant.
+    if (process.platform === 'darwin') hideWindow(win);
+    // Elsewhere closing the window quits Pane, or leaves it running, as Settings says.
+    else app.quit();
   });
+  win.on('show', leaveBackground);
+  // Windows ends Pane as soon as this returns and sends no quit, so agents are marked here to resume
+  // next time. Every step up to the saved rows is synchronous or an already settled promise.
+  win.on('session-end', () => void markAgentsInterrupted());
 
   attachEditContextMenu(win.webContents);
 
@@ -1485,15 +1635,17 @@ if (launchRemoteSetup) {
     if (link || process.platform !== 'darwin') showMainWindow();
     if (link) openPaneLink(link);
   });
-  if (process.platform === 'darwin') {
+  // electron-updater sends this on every platform before its quit.
+  nativeAutoUpdater.on('before-quit-for-update', () => {
+    quitController.approve();
     // Squirrel closes every window before it installs an update.
-    nativeAutoUpdater.on('before-quit-for-update', () => {
-      appIsQuitting = true;
-    });
-  }
+    if (process.platform === 'darwin') appIsQuitting = true;
+  });
+  onQuitWithoutAsking(() => quitController.approve());
 
   app.whenReady().then(async () => {
     appStartTime = Date.now();
+    watchSystemQuit();
     if (process.platform === 'darwin') {
       app.dock?.setIcon(path.join(__dirname, '../assets/icon-macos.png'));
     }
@@ -1508,6 +1660,7 @@ if (launchRemoteSetup) {
         onZoom: (zoom) => {
           if (mainWindow && !mainWindow.isDestroyed()) applyAppZoom(mainWindow.webContents, zoom);
         },
+        onQuitAndStopAgents: quitWithoutAsking,
         paneChords: activePaneChords(config),
         settingsAccelerator: settingsMenuAccelerator(config),
         resetCustomTheme: configManager ? {
@@ -1608,6 +1761,14 @@ if (launchRemoteSetup) {
 
   await createWindow();
   console.log('[Main] Window created successfully');
+  paneDaemonHost?.services.notifyService?.showAppInTray({
+    runningAgents: () => terminalPanelManager.openAgentCount() + getChatTabManager().runningPanelIds().length,
+    readyUpdate: () => getRestartToUpdateState().readyVersion,
+    openPane: showMainWindow,
+    restartToUpdate: () => restartToUpdate('tray'),
+    quitAndStopAgents: quitWithoutAsking,
+  });
+  ipcMain.handle('app:quit-and-stop-agents', () => quitWithoutAsking());
 
   analyticsManager.startHeartbeat();
 
@@ -1760,10 +1921,9 @@ if (launchRemoteSetup) {
     });
   });
 
+  // Pane hides its window rather than closing it, so this is a window lost some other way.
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
+    if (process.platform !== 'darwin') quitWithoutAsking();
   });
 
   app.on('before-quit', async (event) => {
@@ -1777,12 +1937,6 @@ if (launchRemoteSetup) {
 
   logToFile('before-quit fired');
 
-  usageManager.stop();
-  void sharedCredentialSync?.stop();
-  void machineMirror?.stop();
-  profileSync()?.stop();
-  void machineConnections?.stop();
-
   // Guard against multiple shutdown attempts
   if (shutdownInProgress) {
     logToFile('shutdown already in progress, skipping');
@@ -1791,14 +1945,17 @@ if (launchRemoteSetup) {
 
   // Prevent default quit behavior - we'll manually exit when ready
   event.preventDefault();
+  if (!quitController.request()) return;
   shutdownInProgress = true;
   appIsQuitting = true;
   flushWindowState?.();
   logToFile('shutdown started');
 
   // Check if there are active archive tasks (before try/finally so "Wait" can cancel quit)
-  if (archiveProgressManager && archiveProgressManager.hasActiveTasks()) {
+  if (!systemIsEnding && archiveProgressManager && archiveProgressManager.hasActiveTasks()) {
     console.log('[Main] Archive tasks in progress, showing warning dialog...');
+    // Quitting from the tray, the window is hidden and would hide the question with it.
+    showMainWindow();
     const activeCount = archiveProgressManager.getActiveTaskCount();
     const choice = mainWindow
       ? dialog.showMessageBoxSync(mainWindow, {
@@ -1824,6 +1981,7 @@ if (launchRemoteSetup) {
       // User chose to wait - reset guard and cancel quit
       shutdownInProgress = false;
       appIsQuitting = false;
+      quitController.cancel();
       cancelRestartToUpdate();
       return;
     }
@@ -1832,6 +1990,14 @@ if (launchRemoteSetup) {
     archiveProgressManager.clearAll();
   }
 
+  // Closing the window on Windows and Linux takes it away at once; the shutdown below needs a few seconds.
+  if (process.platform !== 'darwin' && mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+
+  usageManager.stop();
+  void sharedCredentialSync?.stop();
+  void machineMirror?.stop();
+  profileSync()?.stop();
+  void machineConnections?.stop();
   analyticsManager?.stopHeartbeat();
   powerSaveManager?.dispose();
   powerSaveManager = null;
@@ -1885,12 +2051,7 @@ if (launchRemoteSetup) {
 
     // Find all terminal panels running supported CLI agents and mark them as interrupted.
     // Each panel is decoded independently so malformed legacy state cannot abort cleanup.
-    const allTerminalPanelIds = terminalPanelManager.getAllPanelIds();
-    const interruptedPanels = await markTerminalPanelsInterrupted(
-      allTerminalPanelIds,
-      panelId => panelManager.getPanel(panelId),
-      (panelId, updates) => panelManager.updatePanel(panelId, updates),
-    );
+    const interruptedPanels = await markAgentsInterrupted();
     for (const panelIds of interruptedPanels.values()) {
       for (const panelId of panelIds) {
         logToFile(`Marked terminal panel ${panelId} as interrupted`);
@@ -1901,14 +2062,6 @@ if (launchRemoteSetup) {
     logToFile(`Found ${interruptedPanels.size} session(s) with interrupted terminals`);
 
     console.log(`[Main] Graceful shutdown: found ${interruptedPanels.size} session(s) with interrupted terminals`);
-
-    // Phase 3: Mark sessions as interrupted in DB
-    for (const [sessionId, panelIds] of interruptedPanels) {
-      if (databaseService) {
-        databaseService.updateSession(sessionId, { status: 'interrupted' });
-        console.log(`[Main] Marked session ${sessionId} as interrupted (${panelIds.length} panel${panelIds.length > 1 ? 's' : ''})`);
-      }
-    }
 
     console.log(`[Main] Graceful shutdown: marked ${interruptedPanels.size} session${interruptedPanels.size !== 1 ? 's' : ''} as interrupted`);
 
@@ -1923,7 +2076,7 @@ if (launchRemoteSetup) {
     await terminalPanelManager.terminateAllTerminals();
     console.log('[Main] Terminal panel processes destroyed');
 
-    // Phase 4: Host/runtime cleanup
+    // Phase 3: Host/runtime cleanup
     console.log('[Main] Shutting down daemon host services...');
 
     if (paneDaemonHost) {

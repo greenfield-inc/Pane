@@ -40,7 +40,7 @@ import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { createShellStartupPromptWatcher } from './shellStartupPrompts';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
-import { isProcessAlive, listProgramsUnderShell, waitForProcessesToExit } from '../utils/processTree';
+import { isProcessAlive, listProgramsUnderShell, programsUnderShell, readProcessTable, waitForProcessesToExit } from '../utils/processTree';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity } from './archiveProcessTracker';
 import {
   type FlowControlRecord,
@@ -3730,6 +3730,33 @@ export class TerminalPanelManager extends EventEmitter {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     throw new Error('The exact resume command was launched, but the harness did not confirm its conversation identity and readiness. Inspect the panel; no prompt was sent.');
+  }
+
+  /** Tabs with an agent open, idle ones included. Reads no process table, so on Windows an agent that exited back to its shell still counts. */
+  openAgentCount(): number {
+    return [...this.terminals.values()].filter(terminal =>
+      terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true).length;
+  }
+
+  /**
+   * What ends with Pane: tabs with an agent open, idle ones included, and tabs whose terminal still
+   * runs a command. Where the foreground can't be read (WSL, a ptyHost outside Windows), a tab
+   * counts only when it holds an agent.
+   */
+  async countRunning(): Promise<{ agents: number; programs: number }> {
+    const terminals = [...this.terminals.values()].filter(terminal => !terminal.destroying);
+    const table = process.platform === 'win32' && terminals.length > 0 ? await readProcessTable() : [];
+    const running = await Promise.all(terminals.map(async (terminal): Promise<boolean | undefined> => {
+      if (terminal.isWSL) return undefined;
+      // An unreadable table names no process at all, not even the shell.
+      if (process.platform === 'win32') return table.length > 0 ? programsUnderShell(table, terminal.pty.pid).length > 0 : undefined;
+      return this.readForegroundProcessName(terminal) ? !await this.isOwnShellInForeground(terminal) : undefined;
+    }));
+    const isAgent = (index: number) => terminals[index].agentType !== undefined;
+    return {
+      agents: running.filter((runs, index) => isAgent(index) && runs !== false).length,
+      programs: running.filter((runs, index) => !isAgent(index) && runs === true).length,
+    };
   }
 
   async hasLaunchCommandExited(panelId: string): Promise<boolean> {

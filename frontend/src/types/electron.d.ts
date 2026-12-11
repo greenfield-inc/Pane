@@ -948,6 +948,7 @@ interface ElectronAPI {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: () => Promise<boolean>;
+    quitAndStopAgents: () => Promise<void>;
     isFocused: () => Promise<boolean>;
     /** Tells main whether the window is on screen, so Pane knows when nobody is looking. */
     reportVisibility: (visible: boolean) => void;

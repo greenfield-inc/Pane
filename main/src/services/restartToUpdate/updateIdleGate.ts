@@ -53,6 +53,7 @@ export class UpdateIdleGate extends EventEmitter {
   private lastBusyAt: number;
   private snoozedUntil: number | null = null;
   private tonight = false;
+  private background = false;
   private tonightFired = false;
   private enabled = true;
   private published = '';
@@ -99,6 +100,14 @@ export class UpdateIdleGate extends EventEmitter {
     this.tick();
   }
 
+  /** Pane runs without its window, where nobody sees the toast: a ready update restarts overnight, as Tonight does. */
+  setBackground(background: boolean): void {
+    if (background === this.background) return;
+    this.background = background;
+    this.tonightFired = false;
+    this.tick();
+  }
+
   tick(): void {
     const now = this.options.now();
     // Leaving a busy state counts as busy: a steady agent turn reports only its start.
@@ -132,7 +141,7 @@ export class UpdateIdleGate extends EventEmitter {
   }
 
   private isTonightDue(now: number): boolean {
-    if (!this.enabled || !this.tonight || this.tonightFired || !this.readyVersion || this.busy) return false;
+    if (!this.enabled || !(this.tonight || this.background) || this.tonightFired || !this.readyVersion || this.busy) return false;
     const hour = new Date(now).getHours();
     return hour >= this.timing.tonightStartHour
       && hour < this.timing.tonightEndHour

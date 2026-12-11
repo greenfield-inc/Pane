@@ -57,6 +57,9 @@ export interface AnalyticsIdentity {
 
 export type HtmlFileOpenMode = 'preview' | 'source';
 
+/** Settings > General > When I quit Pane. */
+export type QuitBehavior = 'ask' | 'keep-running' | 'stop-agents';
+
 /**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
@@ -103,6 +106,8 @@ export interface AppConfig {
   autoCheckUpdates?: boolean;
   // Start Pane automatically when the user logs in
   autoStartOnBoot?: boolean;
+  /** What quitting does, and closing the last window on Windows and Linux (default ask). */
+  quitBehavior?: QuitBehavior;
   // Master toggle: prevent idle sleep while Pane sessions are active
   keepAwakeWhileSessionsActive?: boolean;
   // Under the master toggle: hold keep-awake on AC power (default on) and on battery (default off)
@@ -287,6 +292,7 @@ export interface UpdateConfigRequest {
   autopilotEnabled?: boolean;
   autoCheckUpdates?: boolean;
   autoStartOnBoot?: boolean;
+  quitBehavior?: QuitBehavior;
   keepAwakeWhileSessionsActive?: boolean;
   keepAwakeWhilePluggedIn?: boolean;
   keepAwakeOnBattery?: boolean;

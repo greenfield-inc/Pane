@@ -23,6 +23,8 @@ export function installApplicationMenu(options: {
   onAction: (action: AppMenuAction) => void;
   /** View › Zoom In, Zoom Out and Actual Size: zoom Pane's window. */
   onZoom: (zoom: AppZoom) => void;
+  /** Pane › Quit and Stop Agents: quits even when Pane is set to keep running. */
+  onQuitAndStopAgents: () => void;
   /** Keys Pane's commands own now; a menu item with the same key shows it but stops answering it. */
   paneChords?: ReadonlySet<string>;
   /** Settings…'s key: Open Settings' binding, or null when it has none. */
@@ -70,6 +72,7 @@ export function installApplicationMenu(options: {
         { role: 'unhide' },
         { type: 'separator' },
         keyed({ role: 'quit' }, 'mod+q', 'CmdOrCtrl+Q'),
+        { label: 'Quit and Stop Agents', click: () => options.onQuitAndStopAgents() },
       ],
     },
     {

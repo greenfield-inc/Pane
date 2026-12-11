@@ -153,6 +153,20 @@ describe('UpdateIdleGate Tonight', () => {
     return t;
   }
 
+  it('restarts a Pane running in the background overnight without Tonight, and not once its window is back', () => {
+    const overnight = (windowIsBack: boolean) => {
+      const t = createGate(new Date(2026, 9, 26, 22, 0));
+      t.gate.setReady('2.4.203');
+      t.gate.setBackground(true);
+      if (windowIsBack) t.gate.setBackground(false);
+      t.setSystemIdleMinutes(240);
+      t.advance(5 * HOUR);
+      return t.restartTonight;
+    };
+    expect(overnight(false)).toHaveBeenCalledTimes(1);
+    expect(overnight(true)).not.toHaveBeenCalled();
+  });
+
   it('hides the idle toast while Tonight is on', () => {
     const t = armedTonight();
     t.advance(10 * MINUTE);

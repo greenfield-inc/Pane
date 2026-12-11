@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { ProjectSessionList } from './ProjectSessionList';
 import { confirmPaneArchive } from './archiveConfirm';
 import { ArchiveButton } from './ArchiveButton';
-import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
+import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
 import { PaneMarkButton } from './PaneMarkButton';
@@ -26,6 +26,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import { cn } from '../utils/cn';
+import { isMac } from '../utils/platformUtils';
 import { SIDEBAR_RAIL_WIDTH } from '../utils/sidebarDock';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
@@ -601,7 +602,14 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           descriptionInTooltip: true,
           icon: Info,
           onClick: onAboutClick
-        }
+        },
+        // macOS has this in the Pane menu.
+        ...(isMac() ? [] : [{
+          id: 'quit-and-stop-agents',
+          label: 'Quit and stop agents',
+          icon: Power,
+          onClick: () => void window.electronAPI.window.quitAndStopAgents()
+        }])
   ] satisfies DropdownItem[];
 
   // The collapsed rail has Home and Settings buttons but no Feedback or Discord.
