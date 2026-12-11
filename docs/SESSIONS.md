@@ -1732,13 +1732,16 @@ running and, in a terminal, no unsent text. Keys pressed in the terminal while
 Pane types are kept and land in the box after the message is sent. In a chat
 tab the message is sent beside a draft and leaves it as it is. A command the
 orchestrator left running in the background does not count as a turn. Updates
-that arrive meanwhile wait and go out together. Right before each Enter Pane
-checks again that the box holds its own message and nothing else, that the
-Session is not paused, and that the switch and the tab are unchanged. If a
-permission menu opened, say, it presses nothing and sends the message later. A
-paused Session gets its updates when it resumes, and an archived Session
-gets none. If the orchestrator is not running, Pane restarts it first. After
-three failed tries Pane posts one card in Approvals with **Try again**.
+that arrive meanwhile wait and go out together. After typing the message, and
+before each Enter, Pane checks again that the box holds its own message and
+nothing else, that the Session is not paused, and that the switch and the tab
+are unchanged. If a permission menu opened meanwhile, it presses nothing and
+sends the message later. Known limitation: if Claude opens a permission menu in
+the moment between Pane's check and its send, Pane's Enter can select the
+highlighted answer. A paused Session gets its updates when it resumes, and an
+archived Session gets none. If the orchestrator is not running, Pane restarts it
+first. After three failed tries Pane posts one card in Approvals with **Try
+again**.
 
 **Saved places:** Pane reads from its own named cursor per Session,
 `auto-continue-<id>`. While the orchestrator runs a watch, Pane leaves it the

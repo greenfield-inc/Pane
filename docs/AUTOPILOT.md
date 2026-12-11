@@ -235,6 +235,9 @@ is on, and the walk bar says how many Sessions it keeps moving.
   most 2 per Session per hour, then it asks you); and sends everything else to
   you as its own approval, which pushes to your phone. It never answers
   permission prompts, merges, archives or creates Sessions.
+- Known limitation of Auto-continue: if Claude opens a permission menu in the
+  moment between Pane's check and its send, Pane's Enter can select the
+  highlighted answer.
 - Each call shows in the chat as it happens (an `autopilot-log` block) and goes
   in `docs/away-log.html`. Turning Sentinel off posts a **While you were
   away** card (`autopilot-away`) with **Tell a Session otherwise** and the log.
