@@ -45,6 +45,8 @@ describe('a draft after the card was updated', () => {
   it('keeps a pick whose option reads the same, and drops one that was reworded', () => {
     expect(standingPicks(updated('Until Monday'), { picks: ['Wait'], text: '', version: 1 })).toEqual(['Wait']);
     expect(standingPicks(updated('Until June'), { picks: ['Wait'], text: '', version: 1 })).toEqual(['']);
+    // Another question: a pick with nothing written is asked again.
+    expect(standingPicks({ ...updated('Until Monday'), title: 'Email the baker?' }, { picks: ['Wait'], text: '', version: 1 })).toEqual(['']);
   });
 });
 
@@ -73,6 +75,7 @@ describe("an option's own words", () => {
 
   it('stay with an option an update left alone, and not with one it reworded', () => {
     expect(words(asks('On the flyer', 2), titled)).toEqual(['Make it shorter']);
+    expect(words({ ...asks('On the flyer', 2), title: 'Email the print shop today?' }, titled)).toEqual(['Make it shorter']);
     const reworded = asks('On the poster', 2);
     expect(words(reworded, withPick(reworded, titled, 0, 'Change the title'))).toEqual(['']);
   });

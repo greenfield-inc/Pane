@@ -532,7 +532,8 @@ chat, the browser and the phone app.
   keeps the words on that card. A box for a secret has no mic.
 - **An unsent reply is kept** on the device it was typed on, through a reload
   and through an update to the card, for 30 days. A pick stays only if its
-  option still reads the same. Sending it clears it.
+  option still reads the same; when the question itself is reworded, only an
+  option with words already written keeps its pick. Sending it clears it.
 - **Files**: attach them with **+**, a paste or a drop in the desktop app, and
   with **+** in the phone app. They are copied to the asking Pane's computer
   and go with the reply.

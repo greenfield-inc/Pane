@@ -103,11 +103,14 @@ export function needsText(item: Asked & Pick<NotifyItem, 'agentPrompt' | 'option
   return questionsOf(item)[at]?.choices.find(choice => choice.label === label)?.needsText === true;
 }
 
-/** The box `label` opens on question `at`. An option that reads differently after an update is another one, with its own box. */
+/**
+ * The box `label` opens on question `at`. An option that reads differently after an update is another
+ * one, with its own box; so is one under another of several questions. A card's own title can be reworded.
+ */
 export function optionBox(item: Asked, at: number, label: string): ReplyBoxName {
   const question = questionsOf(item)[at];
   const choice = question?.choices.find(candidate => candidate.label === label);
-  return [at, question?.title, label, choice?.detail ?? ''].join('\n');
+  return [at, item.questions?.length ? question?.title : '', label, choice?.detail ?? ''].join('\n');
 }
 
 /** Each pick's own words, '' where it has none. */
@@ -139,7 +142,10 @@ export function replyWords(item: NotifyItem, picks: readonly string[], words: re
   return [...own, text.trim()].filter(Boolean).join('\n');
 }
 
-/** The picks that still stand on this version: one is kept only where its option reads exactly as it did. */
+/**
+ * The picks that still stand on this version: one is kept only where its option reads exactly as it
+ * did, under the same question. A half-written reply keeps its pick through a reworded card title.
+ */
 export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] {
   if (draft.version === undefined || draft.version === (item.version ?? 1)) return draft.picks;
   const before = item.versions?.find(version => version.version === draft.version);
@@ -149,7 +155,8 @@ export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] 
     const pick = draft.picks[at];
     const now = question.choices.find(choice => choice.label === pick);
     const old = then[at]?.choices.find(choice => choice.label === pick);
-    return now && old && question.title === then[at].title && (now.detail ?? '') === (old.detail ?? '') ? now.label : '';
+    if (!now || !old || (now.detail ?? '') !== (old.detail ?? '')) return '';
+    return question.title === then[at].title || boxText(draft, optionBox(item, at, pick)).trim() ? pick : '';
   });
 }
 
