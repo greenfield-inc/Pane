@@ -685,6 +685,51 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+// Pins line up: each row reads, right to left, machine mark, pin column, then its other indicators.
+for (const profilesOn of [true, false]) {
+  test(`with Profiles ${profilesOn ? 'on' : 'off'}, every Session and nested Pane row puts its pin in one column, whatever indicators it shows`, async ({ page }) => {
+    const pinned = (id: string, name: string, paneIds: string[]) => ({ ...session(id, name, paneIds), isPinned: true });
+    const local = {
+      ...lists(
+        [project(1, 'acme-web', [{ ...pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), isFavorite: true }, pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])],
+        [pinned('s1', 'Spring sale launch', ['a1', 'a2']), pinned('s2', 'Quiet notes', []), pinned('s3', 'Waiting on you', []), session('s4', 'Loose ends', [])],
+      ),
+      'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's2', state: 'working', workingPanes: 0 }] },
+    };
+    const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
+      { id: 'q-pin', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's3', name: 'Waiting on you' } }, state: 'waiting' as const, createdAt: Date.now() },
+    ] };
+    // build-box is read-only: its row shows a Read only pill, which sits left of the pin.
+    const build = { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [pinned('s1', 'Backup rotation', ['b2'])] } } };
+    const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
+    const extra: Parameters<typeof openAllMachines>[2]['extra'] = { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot };
+    if (profilesOn) extra.initialConfig = PROFILES_ON;
+    await openAllMachines(page, 'light', { extra });
+    const row = (name: string) => sessionRows(page).filter({ hasText: name });
+    await expect(row('Spring sale launch').getByText('2', { exact: true })).toBeVisible();
+    await expect(row('Quiet notes').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
+    await expect(row('Waiting on you').getByTestId('session-approvals-count')).toHaveText('1');
+    await expect(row('Backup rotation')).toContainText('Read only');
+    await row('Spring sale launch').hover();
+    await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
+    await page.mouse.move(900, 600);
+    const nested = page.locator('[data-row-key]').filter({ has: row('Spring sale launch') }).getByTestId('all-machines-pane-row');
+    await expect(nested).toHaveCount(2);
+
+    const pinX = async (target: Locator) => (await layoutBox(target.getByRole('img', { name: 'Pinned' }))).x;
+    const pinnedRows = [row('Spring sale launch'), row('Quiet notes'), row('Waiting on you'), row('Backup rotation'), nested.filter({ hasText: 'fix-checkout-race' })];
+    const xs = await Promise.all(pinnedRows.map(pinX));
+    expect(new Set(xs).size, `pin x on each row: ${xs.join(', ')}`).toBe(1);
+    if (!profilesOn) return;
+    // An unpinned row keeps the column empty, so its machine mark lines up with the pinned rows' marks.
+    const markX = async (target: Locator) => (await layoutBox(target.getByTestId('all-machines-machine-label'))).x;
+    const marks = await Promise.all([...pinnedRows, row('Loose ends'), nested.filter({ hasText: 'add-dark-mode' })].map(markX));
+    expect(new Set(marks).size, `mark x on each row: ${marks.join(', ')}`).toBe(1);
+    // The mark is 14px, a quarter smaller than the 18px it was.
+    expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(14);
+  });
+}
+
 test('with Profiles off, Session and Pane rows show their machine\'s bar, with no machine mark (T-63, D-526, D-122)', async ({ page }) => {
   await openAllMachines(page);
   for (const row of await page.getByTestId('all-machines-pane-row').all()) {

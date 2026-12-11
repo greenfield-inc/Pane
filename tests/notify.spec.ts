@@ -812,6 +812,51 @@ test.describe('Settings → Secrets', () => {
     await page.getByRole('menuitem', { name: item }).click();
   };
 
+  test('the key at the bottom of the sidebar opens Settings on Secrets', async ({ page }) => {
+    await boot(page, notifyFixture(), {}, { secrets });
+    await page.getByTestId('sidebar-footer').getByRole('button', { name: 'Secrets', exact: true }).click();
+    await expect(page.getByTestId('settings-page').getByRole('heading', { name: 'Secrets', exact: true })).toBeVisible();
+    await expect(page.locator('[data-secret="qa/UIVERIFY"]')).toBeVisible();
+  });
+
+  test('search filters the list by name and website, and says when nothing matches', async ({ page }) => {
+    const set = { updatedAt: new Date(Date.now() - 3_600_000).toISOString(), machine: 'mac-studio' };
+    await boot(page, notifyFixture(), {}, {
+      secrets: [
+        { project: 'bank', name: 'PIN', sites: ['https://login.bank.example'], ...set },
+        { project: 'stripe', name: 'STRIPE_SECRET_KEY', ...set },
+        { project: 'stripe', name: 'WEBHOOK_TOKEN', ...set },
+      ],
+      references: [{ project: 'shop', name: 'ADMIN', reference: 'op://Dev/Shop/admin', startSites: ['https://admin.shop.example'], ...set }],
+      // A row shows its three latest fills; the fourth is not shown, so it is not searched.
+      loginUses: ['dashboard', 'billing', 'connect', 'archive'].map((sub, index) => (
+        { project: 'stripe', name: 'STRIPE_SECRET_KEY', site: `https://${sub}.stripe.example`, agent: 'Claude', pane: 'payments', at: new Date(Date.now() - (index + 1) * 60_000).toISOString(), machine: 'mac-studio' }
+      )),
+    });
+    await openSecrets(page);
+    const search = page.getByRole('searchbox', { name: 'Search secrets' });
+    const listed = () => page.locator('[data-secret]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-secret')));
+
+    await search.fill('webhook');
+    await expect.poll(listed).toEqual(['stripe/WEBHOOK_TOKEN']);
+    await search.fill('Login.Bank');
+    await expect.poll(listed).toEqual(['bank/PIN']);
+    await search.fill('admin.shop.example');
+    await expect.poll(listed).toEqual(['shop/ADMIN']);
+
+    await search.fill('Connect.Stripe');
+    await expect.poll(listed).toEqual(['stripe/STRIPE_SECRET_KEY']);
+    await search.fill('archive.stripe');
+    await expect(page.getByText('No secrets match “archive.stripe”.')).toBeVisible();
+
+    await search.fill('paypal');
+    await expect(page.getByText('No secrets match “paypal”.')).toBeVisible();
+    expect(await listed()).toEqual([]);
+
+    await search.fill('');
+    await expect.poll(listed).toEqual(['bank/PIN', 'shop/ADMIN', 'stripe/STRIPE_SECRET_KEY', 'stripe/WEBHOOK_TOKEN']);
+  });
+
   test('lists secrets by project, and adds, replaces and deletes them', async ({ page }) => {
     await boot(page, notifyFixture(), {}, { secrets, storage: { kind: 'keychain', encrypted: true } });
     await openSecrets(page);
@@ -1024,6 +1069,7 @@ test.describe('Settings → Secrets', () => {
     await openSecrets(page);
     await expect(page.getByTestId('pane-secrets-unencrypted')).toHaveText('Stored unencrypted on this host (no OS keyring).');
     await expect(page.getByText('No secrets yet.')).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Search secrets' })).toHaveCount(0);
   });
 });
 

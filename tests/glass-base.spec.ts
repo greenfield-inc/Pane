@@ -329,20 +329,20 @@ const openedExternalUrls = (page: Page): Promise<string[]> => page.evaluate(() =
 });
 
 for (const theme of ['folio', 'dusk-oled'] as const satisfies readonly Theme[]) {
-  test(`${theme}: Discord stays bottom left in the sidebar footer, expanded and collapsed`, async ({ page }, testInfo) => {
+  test(`${theme}: Discord stays in the More menu at the sidebar's bottom left, expanded and collapsed`, async ({ page }, testInfo) => {
     await openWindow(page, theme);
     const sidebar = page.locator('.pane-sidebar-shell');
-    const discord = sidebar.getByRole('button', { name: 'Discord', exact: true });
-    const [box, frame] = await Promise.all([discord.boundingBox(), sidebar.boundingBox()]);
+    const footerMore = sidebar.getByRole('button', { name: 'More', exact: true });
+    const [box, frame] = await Promise.all([footerMore.boundingBox(), sidebar.boundingBox()]);
     expect(box && frame).toBeTruthy();
     if (!box || !frame) return;
     expect(box.y + box.height, 'in the footer').toBeGreaterThan(frame.y + frame.height - 56);
-    // Beside Home and Feedback in the sidebar's footer: the window's bottom left.
     expect(box.x + box.width, 'inside the sidebar').toBeLessThanOrEqual(frame.x + frame.width);
-    await discord.click();
+    await footerMore.click();
+    await page.getByRole('menuitem', { name: 'Discord' }).click();
     await expect.poll(() => openedExternalUrls(page)).toContainEqual(expect.stringMatching(/discord/i));
 
-    await sidebar.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await page.getByRole('button', { name: 'Collapse sidebar' }).first().click();
     await expect(page.locator('.pane-sidebar-shell-collapsed')).toBeVisible();
     await page.waitForTimeout(300);
     await capture(page, testInfo, `collapsed-${getThemeCorners(theme)}-${theme}.png`);
