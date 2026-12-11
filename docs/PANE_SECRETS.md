@@ -12,7 +12,7 @@ A secret is one of two kinds:
 | Typed | Saved in Pane on every host it syncs to, until you replace or delete it. | You in Settings → Secrets, an agent with `runpane secrets set`, or you on a `secrets request` card. |
 | From 1Password | 1Password. Pane keeps only the reference, `op://vault/item/field`, and holds the value only during a [lease](#leases) you approve. | Only you, in Settings → Secrets. |
 
-Either kind can have a [website](#websites): where agents start when they need it. You
+Either kind can have a [website](#websites), the page agents open first to use it. You
 can also keep a secret to its website, and then it works there and nowhere else.
 
 Values stay in the OS store, never in `config.json`, the database, logs, chat or MCP
@@ -102,15 +102,15 @@ When an agent fills a secret on a site it isn't saved for, or on a page that is 
 encrypted, Pane fills nothing and shows the agent both addresses. The agent runs the
 fill again with `--confirm-site` if the page is the right one.
 
-A website is an exact origin: `https://bank.example` covers that host on the usual
-port, and no subdomain. Write a port to save it (`https://bank.example:8443`). `http`
+A website is an exact origin: `https://bank.example` covers that host on its usual
+port (443), and no subdomain. Write a port to save it (`https://bank.example:8443`). `http`
 works only for this computer (`http://localhost:3000`). Separate several with spaces.
 
-Agents type a username or email themselves, with `browser_type`: sites pass those on in
-addresses, where Pane stops a secret.
+Agents type a username or email with `browser_type`, not `browser_fill`. Sites often put
+those in a page address, and Pane stops a filled secret from going into one.
 
-Settings → Secrets lists recent fills under each secret, from the newest 50 on this
-desktop and on each machine that answers. Every machine keeps all of its own in
+Settings → Secrets lists recent fills under each secret. It reads the newest 50 on this
+desktop and the newest 50 on each machine that answers. Every machine keeps all of its own in
 `login-uses.log`, without values. Pane records a fill before it starts, so a page that
 then refused or left is listed too; a fill that can't be recorded doesn't happen.
 
@@ -258,6 +258,8 @@ A project's environment variables can point at a Pane secret instead of holding
 their own copy: see [Project environment variables](PROJECT_ENV_VARS.md).
 
 ## Errors
+
+The other `ERR_BROWSER_*` codes of a fill are in [Filling secrets](BROWSER_AGENTS.md#filling-secrets).
 
 | Code | What happened | Next step |
 | --- | --- | --- |

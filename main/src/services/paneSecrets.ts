@@ -448,7 +448,7 @@ export class PaneSecretStore {
   }
 
   /** A listed secret's websites: the only ones of a strict secret, or where a normal one starts. */
-  private listedSites({ project, name }: { project: string; name: string }): { sites?: string[]; startSites?: string[] } {
+  private listedSites({ project, name }: { project: string; name: string }): Pick<PaneSecretSummary, 'sites' | 'startSites'> {
     const strict = this.sitesOf(project, name);
     if (strict) return { sites: strict };
     const start = this.startSitesOf(paneSecretKey(project, name));
@@ -833,7 +833,7 @@ export class PaneSecretStore {
   }
 
   /** Where agents start with each normal secret, one site a line, and what was cleared. No values. */
-  exportStartSitesForSync(): Record<string, SharedCredential> {
+  exportStartSitesForSync() {
     const records: Record<string, SharedCredential> = {};
     for (const [key, meta] of Object.entries(this.siteIndex())) {
       if (!parsePaneSecretKey(key)) continue;
