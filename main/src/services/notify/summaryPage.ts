@@ -124,9 +124,10 @@ function leftOutNotice(item: NotifyItem, leftOut: LeftOut, hasOptions: boolean):
 }
 
 /**
- * The asking agent's last message in its tab, copied when it asked (D-2, 2026-12-10): shown as its
- * words, not Pane's, and as text, so nothing in it is read as HTML. It was written before the
- * question was sent, so the page says when, and that it may be about something else.
+ * The asking agent's own message from its tab (D-2, 2026-12-10): shown as its words, not Pane's,
+ * and as text, so nothing in it is read as HTML. Copied when it asked, it was written before the
+ * question was sent, so the page says it may be about something else; the message that ended the
+ * turn it asked in (`turnEnd`) was written with the question.
  */
 function askerWords(item: NotifyItem): string {
   const words = item.askerWords;
@@ -134,7 +135,10 @@ function askerWords(item: NotifyItem): string {
   const copied = new Date(words.at);
   const time = `${String(copied.getHours()).padStart(2, '0')}:${String(copied.getMinutes()).padStart(2, '0')}`;
   const cut = words.truncated ? ' It was long, so this is its end.' : '';
-  return `<div class="group">In the agent’s own words</div><section class="d"><p class="why">The last message ${escape(item.source.agent)} wrote in its tab (${escape(item.source.name)}) before it asked, copied at ${time}. Pane did not write or check it, and it may be about earlier work.${cut}</p><div class="said">${escape(words.text.trim())}</div></section>`;
+  const which = words.turnEnd
+    ? `The message ${escape(item.source.agent)} wrote in its tab (${escape(item.source.name)}) as it asked, copied at ${time}. Pane did not write or check it.`
+    : `The last message ${escape(item.source.agent)} wrote in its tab (${escape(item.source.name)}) before it asked, copied at ${time}. Pane did not write or check it, and it may be about earlier work.`;
+  return `<div class="group">In the agent’s own words</div><section class="d"><p class="why">${which}${cut}</p><div class="said">${escape(words.text.trim())}</div></section>`;
 }
 
 /**

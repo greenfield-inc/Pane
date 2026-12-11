@@ -281,6 +281,73 @@ describe('NotifyQueue with its store', () => {
       expect(reads).toEqual(['orch']);
     });
 
+    describe('when the asker writes its story after it asks', () => {
+      const before = 'Reporting blocked to the orchestrator.';
+      let now: string | undefined;
+      const telling = () => queueWith({ askerWords: async (source) => { reads.push(source.panelId ?? ''); return now ? { text: now } : undefined; } });
+      beforeEach(() => { now = before; });
+
+      it('takes the message that ends the asking turn in place of the one before it, once', async () => {
+        const queue = telling();
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: raise the monitors to P1?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(before);
+        // `runpane report` returned, and the worker ended its turn with the whole story.
+        now = said;
+        await vi.advanceTimersByTimeAsync(20_000);
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords).toEqual({ text: said, at: Date.now() - 1, turnEnd: true });
+        // A later turn is other work: the card keeps what was written with the question.
+        now = 'Tests pass on the other branch.';
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(said);
+        expect(reads).toEqual(['w1', 'w1']);
+      });
+
+      it('takes it when the tab had written nothing before it asked', async () => {
+        now = undefined;
+        const queue = telling();
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        now = said;
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords).toMatchObject({ text: said, turnEnd: true });
+      });
+
+      it('waits for the next prompt when the tab reads as idle with nothing new written', async () => {
+        const queue = telling();
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords).toEqual({ text: before, at: Date.now() - 2 });
+        now = said;
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(said);
+      });
+
+      it('keeps the first words once the card is answered, for another tab, or long after it asked', async () => {
+        const queue = telling();
+        void queue.ask({ question: ask('Q-1: raise?'), source: orchestrator, id: 'a1' });
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        now = said;
+        // An open call's turn ends only with its answer: what it writes then is about the answer.
+        queue.run({ type: 'answer', id: 'a1', answer: { text: 'Yes' } });
+        queue.askerTurnEnded('orch');
+        queue.askerTurnEnded('someone-else');
+        await vi.advanceTimersByTimeAsync(11 * 60_000);
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'a1')?.askerWords?.text ?? before).toBe(before);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(before);
+      });
+    });
+
     it('leave the approval as it is when the tab has nothing to read or reading fails', async () => {
       const queue = queueWith({ askerWords: async (source) => { if (source.panelId === 'w1') throw new Error('no transcript'); return undefined; } });
       void queue.ask({ question: ask('Q-1: raise?'), source: orchestrator, id: 'a1' });

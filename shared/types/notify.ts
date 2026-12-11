@@ -227,8 +227,9 @@ export interface NotifyQuestion {
    */
   summarySections?: NotifySummarySection[];
   /**
-   * Set by the host (D-2, 2026-12-10): the asking agent's last message in its tab, copied once when it
-   * asked and never again, for a card that came without an Explainer page. Pane's own Explainer shows
+   * Set by the host (D-2, 2026-12-10): the asking agent's last message in its tab, copied when it
+   * asked (and once more when that turn ends, for an agent that tells the story after asking), for a
+   * card that came without an Explainer page. Pane's own Explainer shows
    * it as the agent's words, as text. Absent when the asker has no tab on this machine or had written nothing.
    */
   askerWords?: NotifyAskerWords;
@@ -483,6 +484,8 @@ export interface NotifyAskerWords {
   at: number;
   /** The message was longer than NOTIFY_ASKER_WORDS_MAX: this is its end. */
   truncated?: boolean;
+  /** It is the message that ended the turn the agent asked in, written after it asked; absent, its last one before. */
+  turnEnd?: boolean;
 }
 
 /** The most of an asker's last message an approval keeps, in characters. */

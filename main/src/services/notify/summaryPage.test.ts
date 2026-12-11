@@ -103,6 +103,10 @@ describe("an approval's Explainer page", () => {
       expect(text).not.toContain('no background');
       expect(text.indexOf('Keep P2, resolve the thread')).toBeLessThan(text.indexOf('In the agent’s own words'));
       expect(await textOf({ ...item, askerWords: { ...item.askerWords, truncated: true } })).toContain('It was long, so this is its end.');
+      // The message that ended the turn it asked in was written with the question, so it carries no such caution.
+      const after = await textOf({ ...item, askerWords: { ...item.askerWords, turnEnd: true } });
+      expect(after).toContain('In the agent’s own words The message Claude wrote in its tab (sync-runbooks) as it asked, copied at 18:38. Pane did not write or check it.');
+      expect(after).not.toContain('earlier work');
     });
 
     it('shows a subtitle of several paragraphs paragraph by paragraph, escaped', async () => {

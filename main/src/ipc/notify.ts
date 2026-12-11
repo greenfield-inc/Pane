@@ -264,7 +264,7 @@ const notifyItemSchema = boundary.object({
   machineHealth: machineHealthField,
   statusFile: boundary.optional(boundary.string),
   summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
-  askerWords: boundary.optional(boundary.object({ text: boundary.string, at: boundary.number, truncated: boundary.optional(boundary.boolean) })),
+  askerWords: boundary.optional(boundary.object({ text: boundary.string, at: boundary.number, truncated: boundary.optional(boundary.boolean), turnEnd: boundary.optional(boundary.boolean) })),
   optionsOnly: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
@@ -729,8 +729,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState }) => {
     const agentType = decodeOptionalBoundary(panelManager.getPanel(change.panelId)?.state.customState, panelAgentSchema)?.agentType;
     if (agentType === 'codex') notify.queue.panelStatus(change.panelId, change.state === 'idle');
-    // A tab back at its prompt can take what's owed to it.
-    if (change.state === 'idle') notify.queue.flushTabMessages();
+    // A tab back at its prompt can take what's owed to it, and has written what it had to say about a question it just asked.
+    if (change.state === 'idle') {
+      notify.queue.flushTabMessages();
+      notify.queue.askerTurnEnded(change.panelId);
+    }
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
     if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
