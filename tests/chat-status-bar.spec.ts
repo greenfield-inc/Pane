@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
-// D-222, D-253, D-267: the row under the composer. Left: the Pane's PR and background tasks, each only when there are any and
-// opening what it names. Right: the model and mode menus, then the context ring, which is always there.
+// D-222, D-253, D-267, D-32: the row under the composer holds the Pane's PR and background tasks, each only when there are
+// any and opening what it names. The mode, the context ring and the model menu sit in the box's own row.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
 const shots = process.env.PANE_VERIFY_DIR;
 
@@ -15,39 +15,49 @@ const calls = (page: Page) => page.evaluate(() => window.qaCalls);
 const width = () => test.info().project.name === 'phone' ? 360 : 640;
 const shotWidth = () => test.info().project.name === 'phone' ? 360 : 960;
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Chat status' });
-const ring = (page: Page) => bar(page).getByTestId('chat-context-ring');
+const row = (page: Page) => page.locator('.chat-composer-actions');
+const ring = (page: Page) => row(page).getByTestId('chat-context-ring');
 
-test('the row sits under the box: PR and tasks at the left, then model, mode and the ring', async ({ page }) => {
-  await open(page, `status=1&labels=opus&mode=acceptEdits&width=${test.info().project.name === 'phone' ? 390 : 640}`);
+const boxOf = async (item: ReturnType<Page['locator']>) => {
+  const box = await item.boundingBox();
+  if (!box) throw new Error('Something of the row is not on screen');
+  return box;
+};
+
+test('the box\'s row holds the mode, the ring and the model; PR and tasks sit under the box', async ({ page }) => {
   const phone = test.info().project.name === 'phone';
-  const order = [
-    page.locator('.chat-composer'),
+  await open(page, `status=1&labels=opus&mode=acceptEdits&dictation=key&width=${phone ? 390 : 640}`);
+  const composer = await boxOf(page.locator('.chat-composer'));
+  const inRow = await Promise.all([
+    row(page).getByRole('button', { name: 'Attach image' }),
+    row(page).getByRole('button', { name: 'Mode: Accept edits' }),
+    ring(page),
+    row(page).getByRole('button', { name: /^Model and options: Opus 5\.5/ }),
+    row(page).getByRole('button', { name: 'Dictate' }),
+    row(page).getByRole('button', { name: 'Send message' }),
+  ].map(boxOf));
+  for (const [index, item] of inRow.entries()) {
+    expect(item.y + item.height, 'inside the box').toBeLessThanOrEqual(composer.y + composer.height);
+    if (index > 0) expect(item.x, 'in order').toBeGreaterThanOrEqual(inRow[index - 1].x + inRow[index - 1].width - 0.5);
+  }
+  const under = await Promise.all([
     // The phone's PR is its number alone.
     bar(page).getByText(phone ? '#1272' : '#1272 · Open', { exact: true }),
     bar(page).getByRole('button', { name: '2 tasks' }),
-    bar(page).getByRole('button', { name: 'Model and options: Opus 5.5 · Medium' }),
-    bar(page).getByRole('button', { name: 'Mode: Accept edits' }),
-    ring(page),
-  ];
-  const [composer, ...items] = await Promise.all(order.map(async item => {
-    const box = await item.boundingBox();
-    if (!box) throw new Error('Something of the row is not on screen');
-    return box;
-  }));
-  for (const [index, item] of items.entries()) {
+  ].map(boxOf));
+  for (const [index, item] of under.entries()) {
     expect(item.y, 'under the box').toBeGreaterThanOrEqual(composer.y + composer.height - 1);
-    if (index > 0) expect(item.x, 'in order').toBeGreaterThanOrEqual(items[index - 1].x + items[index - 1].width - 0.5);
+    if (index > 0) expect(item.x, 'in order').toBeGreaterThanOrEqual(under[index - 1].x + under[index - 1].width - 0.5);
   }
-  // No queued count and nothing to customize.
-  await expect(bar(page).getByRole('button')).toHaveCount(4);
+  await expect(bar(page).getByRole('button')).toHaveCount(1);
+  // With no PR, task or agent working, nothing sits under the box.
+  await open(page, `width=${width()}`);
+  await expect(bar(page)).toHaveCount(0);
 });
 
-test('the ring is empty before usage is reported, fills with it, turns amber near the limit, and opens the detail', async ({ page }) => {
+test('the ring appears once context is used, fills with it, turns amber near the limit, and opens the detail', async ({ page }) => {
   await open(page, `width=${width()}`);
-  await expect(ring(page)).toHaveAccessibleName('Context: no usage reported yet');
-  await expect(ring(page).locator('circle')).toHaveCount(1);
-  await ring(page).click();
-  await expect(page.getByRole('dialog', { name: 'Context left' })).toContainText('has not reported how much context it has used yet');
+  await expect(page.getByTestId('chat-context-ring')).toHaveCount(0);
 
   await open(page, `status=1&width=${width()}`);
   await expect(ring(page)).toHaveAccessibleName('Context: 41% left');
@@ -80,10 +90,10 @@ test('the PR opens on GitHub, and the mode menu changes the mode between turns',
   await open(page, `status=1&working=1&mode=acceptEdits&width=${width()}`);
   await expect(bar(page).getByRole('link', { name: /#1272/ })).toHaveAttribute('href', 'https://github.com/greenfield-inc/Pane/pull/1272');
   // Settings are locked while a turn runs.
-  await expect(bar(page).getByRole('button', { name: 'Mode: Accept edits' })).toBeDisabled();
-  await expect(bar(page).getByRole('button', { name: /Model and options/ })).toBeDisabled();
+  await expect(row(page).getByRole('button', { name: 'Mode: Accept edits' })).toBeDisabled();
+  await expect(row(page).getByRole('button', { name: /Model and options/ })).toBeDisabled();
   await open(page, `status=1&mode=acceptEdits&width=${width()}`);
-  await bar(page).getByRole('button', { name: 'Mode: Accept edits' }).click();
+  await row(page).getByRole('button', { name: 'Mode: Accept edits' }).click();
   await page.getByRole('menuitemradio', { name: 'Plan mode' }).click();
   await expect.poll(() => calls(page)).toEqual(['configure:mode:plan']);
 });
@@ -93,13 +103,13 @@ for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
     const phone = width < 480;
     await page.setViewportSize({ width, height: 640 });
     await open(page, `status=1&labels=${labels}&width=${width}`);
-    const mode = bar(page).getByRole('button', { name: /^Mode: / });
+    const mode = row(page).getByRole('button', { name: /^Mode: / });
     if (phone) {
       const target = await mode.boundingBox();
       expect(target?.width, 'the mode is easy to tap').toBeGreaterThanOrEqual(44);
       expect(target?.height).toBeGreaterThanOrEqual(44);
     }
-    await bar(page).getByRole('button', { name: /Model and options/ }).click();
+    await row(page).getByRole('button', { name: /Model and options/ }).click();
     const menu = page.getByRole('dialog', { name: 'Model and options' });
     await expect(menu.getByRole('combobox')).toHaveCount(labels === 'claude' ? 5 : 4);
     await expect(menu.getByRole('combobox', { name: 'Mode', exact: true })).toHaveCount(0);
@@ -135,30 +145,29 @@ for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
 }
 
 for (const [name, query, ready] of [['a read-only connection', 'host=read', '.chat-composer-footer'], ['a chat you only watch', 'watch=note', '[data-testid=chat-watch-note]']] as const) {
-  test(`${name} keeps the row and its ring, without the model and mode`, async ({ page }) => {
+  test(`${name} keeps the row under the box, without the model and mode`, async ({ page }) => {
     await open(page, `${query}&status=1&width=${width()}`, ready);
     await expect(bar(page).getByRole('button', { name: '2 tasks' })).toBeVisible();
-    await expect(ring(page)).toBeVisible();
-    await expect(bar(page).getByRole('button', { name: /Model and options|^Mode/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Model and options|^Mode/ })).toHaveCount(0);
   });
 }
 
 for (const width of [200, 240, 300, 340, 390, 440, 640]) for (const mode of ['bypassPermissions', 'acceptEdits']) {
-  test(`nothing on the row overlaps in a ${width}px column (${mode})`, async ({ page }) => {
+  test(`nothing on either row overlaps in a ${width}px column (${mode})`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
-    await open(page, `status=1&agents=3&labels=long&mode=${mode}&width=${width}`);
-    const row = await bar(page).boundingBox();
-    if (!row) throw new Error('No row');
-    const boxes = await bar(page).evaluate(element => [...element.querySelectorAll('.chat-status-items, .chat-status-end button')].flatMap(item => {
-      const rect = item.getBoundingClientRect();
-      return rect.width ? [{ name: item.textContent ?? '', x: rect.x, right: rect.right }] : [];
-    }));
-    for (const [index, box] of boxes.entries()) {
-      expect(box.right, `${box.name} ends inside`).toBeLessThanOrEqual(row.x + row.width + 0.5);
-      if (index > 0) expect(box.x, `${box.name} follows`).toBeGreaterThanOrEqual(boxes[index - 1].right - 0.5);
+    await open(page, `status=1&agents=3&labels=long&mode=${mode}&dictation=key&width=${width}`);
+    for (const [line, items] of [[bar(page), '.chat-status-items'], [row(page), 'button, [role=img]']] as const) {
+      const outer = await boxOf(line);
+      const boxes = await line.evaluate((element, selector) => [...element.querySelectorAll(selector)].flatMap(item => {
+        const rect = item.getBoundingClientRect();
+        return rect.width ? [{ name: item.getAttribute('aria-label') ?? item.textContent ?? '', x: rect.x, right: rect.right, width: rect.width }] : [];
+      }), items);
+      for (const [index, box] of boxes.entries()) {
+        expect(box.right, `${box.name} ends inside`).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
+        expect(box.width, `${box.name} is not squeezed`).toBeGreaterThanOrEqual(20);
+        if (index > 0) expect(box.x, `${box.name} follows`).toBeGreaterThanOrEqual(boxes[index - 1].right - 0.5);
+      }
     }
-    const last = await ring(page).boundingBox();
-    expect(last?.width, 'the ring never shrinks').toBe(28);
   });
 }
 

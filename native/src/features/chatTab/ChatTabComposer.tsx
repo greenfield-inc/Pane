@@ -135,7 +135,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
         : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
         style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
-        <Icon ios="plus" android="add" size={22} color={theme.chat.foreground} />
+        <Icon ios="paperclip" android="attach_file" size={20} color={theme.chat.foreground} />
       </ComposerPrimitive.AddAttachment>}
       {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
         <Icon ios="shield.slash" android="remove_moderator" size={15} color={theme.colors.warning} />

@@ -4,7 +4,7 @@ import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, ThreadPrimitive,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
-import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, ListPlus, LoaderCircle, Paperclip, Plus, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, ListPlus, LoaderCircle, Paperclip, Square, X } from 'lucide-react';
 import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
@@ -33,7 +33,7 @@ import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
 import { ChatModeChip, ChatModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
-import { ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
+import { ChatContextRing, ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
 import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
@@ -822,8 +822,6 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const menuOpen = !!composerMenu.menu;
-  /** The message box below is this chat's own, not a note or another machine's box in its place. */
-  const ownComposer = !watchOnly || 'placeholder' in watchOnly;
 
   return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
@@ -983,22 +981,20 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             className="chat-input" />
           </div>
           <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            {dictation.phase !== 'idle' ? <DictationRecording dictation={dictation} /> : attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
+            {dictation.phase !== 'idle' ? <DictationRecording dictation={dictation} /> : attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Paperclip className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
+            {composerRow.mode
+              ? <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} phone={phone} disabled={settingsLocked} configure={configure} />
+              : <ChatRiskyModeMarker setting={riskySetting(composerRow)} />}
             <div className="chat-composer-end">
+              <ChatContextRing context={view?.context} onClear={clearable && !disabled ? requestClear : undefined} />
+              <ChatModelMenu arranged={composerRow} phone={phone} disabled={settingsLocked} configure={configure} />
               {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
               <SendStopQueueButton working={working} steers={view?.sendNowSteers} dictation={dictation} disabled={sendDisabled} onSend={onSend} onStop={() => void act(() => client.cancel(panelId))} />
             </div>
           </div>
         </ComposerPrimitive.Root>}
-        <ChatStatusBar context={view?.context} tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
-          onClear={clearable && !disabled ? requestClear : undefined} onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))}>
-          {ownComposer && <div className="needs-full-access chat-status-settings">
-            <ChatModelMenu arranged={composerRow} phone={phone} disabled={settingsLocked} configure={configure} />
-            {composerRow.mode
-              ? <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} phone={phone} disabled={settingsLocked} configure={configure} />
-              : <ChatRiskyModeMarker setting={riskySetting(composerRow)} />}
-          </div>}
-        </ChatStatusBar>
+        <ChatStatusBar tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
+          onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} />
       </div>
     </ThreadPrimitive.Root>
   </CopyProgressContext.Provider></AssistantRuntimeProvider>;

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChatTabContextUsage, ChatTabTask } from '../../../../shared/types/chatTab';
 import type { WorkingAgent } from '../../../../shared/chatTabPresentation';
 import { contextLeft, prStateName, taskAge } from '../../../../shared/chatStatusBar';
@@ -22,29 +22,27 @@ function useNow(active: boolean): number {
 const RING_RADIUS = 6.5;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
-/** How full the context window is, as a ring: empty until the agent reports its usage, amber when little is left. */
-function ChatContextRing({ context, onClear }: { context?: ChatTabContextUsage; onClear?: () => void }) {
+/** How full the context window is, as a ring: there once the conversation has used some, amber when little is left. */
+export function ChatContextRing({ context, onClear }: { context?: ChatTabContextUsage; onClear?: () => void }) {
   const left = contextLeft(context);
-  const name = left ? `Context: ${left.percent}% left` : 'Context: no usage reported yet';
+  if (!left || !context?.used) return null;
+  const name = `Context: ${left.percent}% left`;
   return <Dropdown className="chat-status-anchor chat-context-anchor" position="top-right" width="lg" items={[]} formLabel="Context left"
-    trigger={<button type="button" className="chat-context-ring" data-testid="chat-context-ring" data-tone={left?.low ? 'warning' : undefined} aria-label={name} title={left ? `${left.percent}% of context left · ${left.detail}` : name}>
+    trigger={<button type="button" className="chat-context-ring" data-testid="chat-context-ring" data-tone={left?.low ? 'warning' : undefined} aria-label={name} title={`${left.percent}% of context left · ${left.detail}`}>
       <svg width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="2.2" aria-hidden>
         <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-track" />
-        {left && <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-used" strokeDasharray={`${RING_LENGTH * (100 - left.percent) / 100} ${RING_LENGTH}`} />}
+        <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-used" strokeDasharray={`${RING_LENGTH * (100 - left.percent) / 100} ${RING_LENGTH}`} />
       </svg>
     </button>}
     footer={({ close }) => <div className="chat-status-panel">
-      {left ? <>
-        <p className="chat-status-panel-title">{left.percent}% of context left</p>
-        <div className="chat-status-meter" aria-hidden><span style={{ width: `${left.percent}%` }} data-tone={left.low ? 'warning' : undefined} /></div>
-        <p className="chat-status-panel-muted">{left.detail}.{left.low ? ' The agent will compact or stop soon.' : ''}</p>
-      </> : <p className="chat-status-panel-muted">The agent has not reported how much context it has used yet.</p>}
+      <p className="chat-status-panel-title">{left.percent}% of context left</p>
+      <div className="chat-status-meter" aria-hidden><span style={{ width: `${left.percent}%` }} data-tone={left.low ? 'warning' : undefined} /></div>
+      <p className="chat-status-panel-muted">{left.detail}.{left.low ? ' The agent will compact or stop soon.' : ''}</p>
       {onClear && <button type="button" className="chat-status-button self-start" onClick={() => { close(); onClear(); }}>Clear conversation</button>}
     </div>} />;
 }
 
 export interface ChatStatusBarProps {
-  context?: ChatTabContextUsage;
   tasks?: readonly ChatTabTask[];
   pr?: ChatStatusPullRequest;
   /** The Session's agents actively working, one per tab (D-276): in a Session orchestrator's or Autopilot's chat. */
@@ -52,20 +50,16 @@ export interface ChatStatusBarProps {
   /** Opens an agent's tab, or its Pane when the tab is unknown. */
   onOpenAgent?: (paneId: string, panelId?: string) => void;
   phone: boolean;
-  /** Offered beside the context left, when the tab can /clear. */
-  onClear?: () => void;
   onStopTask: (taskId: string) => void;
-  /** The model and mode menus, left of the ring. */
-  children?: ReactNode;
 }
 
 /**
- * The row under the chat box: on the left the agents working in the Session, the Pane's pull
- * request and background tasks, each only when there are any and each opening what it names; on
- * the right the model and mode menus and the context ring, which is always there.
+ * The row under the chat box: the agents working in the Session, the Pane's pull request and
+ * background tasks, each opening what it names. With none of them there is no row.
  */
-export function ChatStatusBar({ context, tasks = [], pr, agents = [], onOpenAgent, phone, onClear, onStopTask, children }: ChatStatusBarProps) {
+export function ChatStatusBar({ tasks = [], pr, agents = [], onOpenAgent, phone, onStopTask }: ChatStatusBarProps) {
   const now = useNow(tasks.length > 0);
+  if (!agents.length && !pr && !tasks.length) return null;
   const prState = pr && prStateName(pr.state, pr.draft);
   const prLabel = pr && <>#{pr.number}{prState && !phone && <> · {prState}</>}</>;
   return <div className="chat-statusline" role="toolbar" aria-label="Chat status" data-layout={phone ? 'phone' : 'desktop'}>
@@ -99,10 +93,6 @@ export function ChatStatusBar({ context, tasks = [], pr, agents = [], onOpenAgen
             </li>)}
           </ul>
         </div>} />}
-    </div>
-    <div className="chat-status-end">
-      {children}
-      <ChatContextRing context={context} onClear={onClear} />
     </div>
   </div>;
 }

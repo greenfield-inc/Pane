@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
-import { ChevronDown, ShieldOff } from 'lucide-react';
+import { ChevronDown, Shield, ShieldOff } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { Dropdown } from '../ui/Dropdown';
 import { choiceName, isRiskyMode, modelSummary, paneFullAccessOn, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
@@ -15,14 +15,15 @@ export function riskySetting(arranged: ComposerControls): AgentChatConfigOption 
 }
 
 /**
- * The permission mode's name, which opens the mode list; amber with an open shield for a mode that
- * never asks (D-267), and while Pane's Full access is on (`risky`). On a phone each choice is a 44px row.
+ * The permission mode, a shield and its name, which opens the mode list; amber with an open shield for a
+ * mode that never asks (D-267), and while Pane's Full access is on (`risky`). Narrow, only the shield shows.
+ * On a phone each choice is a 44px row.
  */
 export function ChatModeChip({ control, risky, phone, disabled, configure }: { control: AgentChatConfigOption; risky: boolean; phone: boolean; disabled: boolean; configure: Configure }) {
   return <Dropdown className="chat-anchor chat-anchor-mode" position="top-right" width="md" selectedId={control.currentValue} selectedMark="check" menuLabel={control.name} itemClassName={phone ? 'min-h-11' : undefined}
     items={control.options.map(option => ({ id: option.value, label: option.name, onClick: () => { if (option.value !== control.currentValue) configure(control.id, option.value); } }))}
     trigger={<button type="button" disabled={disabled} title={`${control.name}: ${choiceName(control)}`} className="chat-chip chat-mode" data-tone={risky ? 'warning' : undefined}>
-      {risky && <ShieldOff className="chat-chip-icon" aria-hidden />}
+      {risky ? <ShieldOff className="chat-chip-icon" aria-hidden /> : <Shield className="chat-chip-icon" aria-hidden />}
       <span className="sr-only">{control.name}: {choiceName(control)}</span><span className="chat-chip-label" aria-hidden>{choiceName(control)}</span>
     </button>} />;
 }

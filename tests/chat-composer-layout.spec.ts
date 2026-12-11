@@ -82,7 +82,7 @@ for (const width of [390, 720]) {
 }
 
 // QA of D-120: a window can be dragged down to ~100px. The row then keeps send and drops the rest,
-// instead of overlapping controls.
+// instead of overlapping controls. The model's name is cut first; at 280px and below the model goes.
 // While the agent works the one button is Stop, and Queue once something is typed (F-18).
 for (const working of [false, true]) for (const width of [120, 150, 170, 200, 240, 260, 280, 300, 360]) {
   test(`no two controls overlap in a ${width}px column${working ? ' while the agent works' : ''}, and ${working ? 'Stop' : 'send'} is always there`, async ({ page }) => {
@@ -100,17 +100,15 @@ for (const working of [false, true]) for (const width of [120, 150, 170, 200, 24
     for (const [index, a] of controls.entries()) for (const b of controls.slice(index + 1)) {
       expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5, `${a.name} and ${b.name} do not overlap`).toBe(true);
     }
-    // Under the box, the model button keeps its chevron whole, clear of the ring.
-    const model = await box(page, /Model and options/);
-    const chevron = await page.locator('.chat-model-chevron').boundingBox();
-    const ring = await page.getByTestId('chat-context-ring').boundingBox();
-    if (!chevron || !ring) throw new Error('No chevron or ring');
-    expect(model.x, 'the model button starts inside').toBeGreaterThanOrEqual(composer.x - 0.5);
-    expect(chevron.width).toBe(12);
-    expect(chevron.x).toBeGreaterThan(model.x);
-    expect(chevron.x + chevron.width, 'the chevron is inside its button').toBeLessThanOrEqual(model.x + model.width);
-    expect(model.x + model.width, 'the model button is clear of the ring').toBeLessThanOrEqual(ring.x + 0.5);
-    expect(ring.x + ring.width, 'the ring ends inside').toBeLessThanOrEqual(composer.x + composer.width + 0.5);
+    // A model button that is there keeps its chevron whole.
+    if (width > 320) {
+      const model = await box(page, /Model and options/);
+      const chevron = await page.locator('.chat-model-chevron').boundingBox();
+      if (!chevron) throw new Error('No chevron');
+      expect(chevron.width).toBe(12);
+      expect(chevron.x).toBeGreaterThan(model.x);
+      expect(chevron.x + chevron.width, 'the chevron is inside its button').toBeLessThanOrEqual(model.x + model.width);
+    }
   });
 }
 
@@ -126,8 +124,9 @@ for (const working of [false, true]) for (const width of [300, 360, 440, 520, 64
     const controls = await rowControls(page);
     const names = controls.map(control => control.name);
     expect(names).toContain('Dictate');
-    // Nothing is typed, so a working agent's row has Stop and no Queue.
-    expect(names).toEqual(['Attach image', 'Dictate', working ? 'Stop agent turn' : 'Send message']);
+    // The paperclip first; the mic and the one button last. Nothing is typed, so a working agent's row has Stop and no Queue.
+    expect(names[0]).toBe('Attach image');
+    expect(names.slice(-2)).toEqual(['Dictate', working ? 'Stop agent turn' : 'Send message']);
     for (const control of controls) {
       expect(control.x, `${control.name} starts inside`).toBeGreaterThanOrEqual(composer.x);
       expect(control.x + control.width, `${control.name} ends inside`).toBeLessThanOrEqual(composer.x + composer.width + 0.5);

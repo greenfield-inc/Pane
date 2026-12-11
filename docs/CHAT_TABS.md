@@ -428,31 +428,34 @@ composer marks it in amber like a mode that never asks.
   AskUserQuestion off. Agents use it only for a quick question in this chat;
   anything else goes to an approval card
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
-- The composer is the text, two lines tall, over a row of buttons: **+** (attach)
-  on the left, the mic and send on the right. It stays that size until a third
-  line of text, then grows upward, with attachments on top. The row never moves. The last button is the one thing to do next, always in the same
+- The composer is the text, two lines tall, over one row of buttons inside the
+  box: the **paperclip** (attach) and the permission mode on the left; the
+  context ring, the model menu, the mic and the one button on the right. It
+  stays that size until a third line of text, then grows upward, with
+  attachments on top. The row never moves. The last button is the one thing to do next, always in the same
   place: **Send**; **Stop** while a turn runs and the box is empty; **Queue**
   (a list with a plus, what Enter does then) once there is a draft or an
-  attachment, its tooltip naming the send-now keys. In a window dragged very
-  narrow the row drops a recording's time, then **+**, and keeps the rest.
-- The row under the composer ends with a menu showing model and effort together
+  attachment, its tooltip naming the send-now keys.
+- The model menu shows model and effort together
   ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
-  are left off the button, never from the menu) with a chevron, the permission
-  mode, and the context ring. A mode that never asks (Bypass, Codex's Full access) shows in
+  are left off the button, never from the menu) with a chevron. The mode is a
+  shield and its name. A mode that never asks (Bypass, Codex's Full access) shows in
   amber with an open shield, as does any mode while Pane's own Full access
-  setting is on; an agent with no mode shows a small shield instead. The row
-  never overflows a narrow column: an amber mode drops to its shield, the effort
-  goes, and names are cut short, while the model's chevron and the ring keep their size. That menu also holds every other setting the agent
+  setting is on; an agent with no mode shows a small amber shield only then. The row
+  never wraps: the model's name is cut short first; at phone width the effort
+  goes and the mode keeps only its shield; in a window dragged very narrow the
+  ring, the model and a recording's time go, then the paperclip and a mode that
+  asks, then an amber mode, and the mic and the one button stay. That menu also holds every other setting the agent
   offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
   name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
   `thought_level`), or by its id when the agent sends none. At phone width
   (the PWA, and any chat whose composer is under 480px) it is the same menu with
-  44px fields, and the mode button and its choices are 44px too. The phone app has a row
-  of its own: **+**, the model with its effort muted, the mic, then the same one
+  44px fields, and the mode button and its choices are 44px too. The phone app has the same
+  shape: the paperclip, an amber shield while a mode never asks, the model with its effort muted, the mic, then the same one
   button, with the mode in the model button's sheet. **Stop** (or Esc in the composer) cancels the turn.
-  On desktop a **mic** sits right of the text: it dictates into the message box with this computer's
+  On desktop the **mic** sits left of the one button: it dictates into the message box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
-  so far show dimmed after the draft, a red dot with the elapsed time stands where **+** was, and **✕** and
+  so far show dimmed after the draft, a red dot with the elapsed time stands where the paperclip was, and **✕** and
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
   Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
   ends the recording, and the message goes once its words are in the box; the button spins until then. When
@@ -480,9 +483,9 @@ composer marks it in amber like a mode that never asks.
   banner in it is opaque, tinted ones included, so the conversation never shows
   through one (`tests/chat-dock-opaque.spec.ts` fails a new one that isn't).
   Scrolled to the end, the last message sits fully above the dock.
-- **Status row** (D-222, D-253, D-276): the row under the composer. Its left side
+- **Status row** (D-222, D-253, D-276, D-32): the row under the composer. It
   says what is going on, each item there only when there is something to say and
-  opening what it names:
+  opening what it names; with none of them there is no row:
   - **Agents working** ("3 working"), in a Session orchestrator's chat and in
     Autopilot's: how many of the Session's agents are working right now (for
     Autopilot, across every Session it walks), counted from the Session
@@ -496,12 +499,12 @@ composer marks it in amber like a mode that never asks.
   - **Background tasks** ("2 tasks") lists them, with Stop where the adapter
     allows it.
 
-  Its right side ends with the **context ring**, which is always there: it fills
-  as the context window does, is empty until the adapter reports usage, and turns
-  amber with 20% or less left. Clicking it opens the percentage left, the tokens
-  used, a meter and **Clear conversation**. A chat you only watch, and a read-only
-  connection, show the row without the model and mode menus. At phone width the
-  PR is its number alone, and a left side that doesn't fit scrolls sideways. The
+  The **context ring** sits in the box's row, left of the model menu, once the
+  conversation has used some context: it fills as the context window does and turns
+  amber with 20% or less left. While recording or finishing, the ring and the model menu step aside for ✕ and ✓. Clicking it opens the percentage left, the tokens
+  used, a meter and **Clear conversation**. A chat on another computer that you
+  only watch has no ring and no menus. At phone width the
+  PR is its number alone, and items that don't fit scroll sideways. The
   phone app has no status row yet.
 - **Enter goes to the chat** (D-328): with a chat tab on screen and focus on
   no control (the page, a split, a scroll surface such as the commit history),
@@ -545,7 +548,7 @@ composer marks it in amber like a mode that never asks.
   phone app, each message has a copy action, and a long press on a message
   selects its text.
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
-  paste them into the composer, or pick them with **+**. An image the agent
+  paste them into the composer, or pick them with the paperclip. An image the agent
   takes (PNG, JPEG, WebP or GIF up to 5 MB, the most Anthropic's API takes as
   one image) is sent as an image. Any other file, of any size, is copied to the
   Pane's folder on the chat's machine under its own name (in a folder of its own,
@@ -558,7 +561,7 @@ composer marks it in amber like a mode that never asks.
   draft's chip picks it up again when you come back (or takes the path of a copy
   that finished meanwhile). Closing the chat tab stops its copies. The host refuses a file only when it would leave less free space than
   Machine health's critical level. Every refusal says why, and nothing is attached for it.
-  The phone app keeps its **+** photo picker.
+  The phone app's paperclip opens its photo picker.
 - The composer does not show the machine: the window's machine picker does, and
   an approval from a remote machine names it.
 
