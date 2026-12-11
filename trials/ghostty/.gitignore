@@ -1,3 +1,6 @@
 dist/
 .cache/
 results/raw/
+results/live*/
+results/.*/
+results/smoke.json
