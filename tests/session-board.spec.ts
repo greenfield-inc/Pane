@@ -124,5 +124,9 @@ test.describe('the live board in a Session Overview', () => {
     const board = await openBoard(page);
     await expect(board.getByText('Merge · #809', { exact: false })).toBeVisible();
     expect(await board.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+    // As narrow as a split gets: a row keeps only the dot of its step, and a card's button stays inside.
+    await page.setViewportSize({ width: 820, height: 900 });
+    await expect(board.getByTestId('session-board-row').first().locator('.session-board-dot:visible')).toHaveCount(1);
+    expect(await board.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
   });
 });

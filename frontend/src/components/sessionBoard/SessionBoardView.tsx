@@ -88,7 +88,7 @@ export function SessionBoardView({ overview, approvals, recordedDecisions, actio
 
 function AttentionRow({ waitsOn, name, detail, time, children }: { waitsOn: BoardWaitsOn; name: string; detail?: string; time?: string; children?: ReactNode }) {
   return (
-    <li className={CARD_ROW}>
+    <li className={`session-board-attention ${CARD_ROW}`}>
       <i className="session-board-dot shrink-0" data-waits={waitsOn} aria-hidden="true" />
       <div className="min-w-0 flex-1 select-text">
         <p className="truncate font-semibold text-text-primary" title={name}>{name}</p>
