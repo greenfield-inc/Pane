@@ -90,6 +90,21 @@ describe("an approval's Explainer page", () => {
       expect(text).not.toContain('The agent that asked');
     });
 
+    it("shows the asker's last message as its own words, as text, after the decision, and no longer says it sent no background", async () => {
+      const at = new Date(2026, 11, 10, 18, 38).getTime();
+      const item = { ...bare, askerWords: { text: '- **The open finding:** the monitors are P2.\n- <img src=x onerror=alert(1)> Raise to P1: I add @oncall.', at } };
+      const page = await summaryPage(item);
+      const html = page.kind === 'template' ? page.html : '';
+      expect(html).toContain('<div class="said">- **The open finding:** the monitors are P2.\n- &lt;img src=x onerror=alert(1)&gt; Raise to P1: I add @oncall.</div>');
+      expect(html).not.toContain('<img');
+      const text = await textOf(item);
+      expect(text).toContain('In the agent’s own words The last message Claude wrote in its tab (sync-runbooks) before it asked, copied at 18:38. Pane did not write or check it, and it may be about earlier work.');
+      expect(text).toContain('The agent that asked sent no consequence for any option and no recommendation.');
+      expect(text).not.toContain('no background');
+      expect(text.indexOf('Keep P2, resolve the thread')).toBeLessThan(text.indexOf('In the agent’s own words'));
+      expect(await textOf({ ...item, askerWords: { ...item.askerWords, truncated: true } })).toContain('It was long, so this is its end.');
+    });
+
     it('shows a subtitle of several paragraphs paragraph by paragraph, escaped', async () => {
       const page = await summaryPage({ ...bare, context: 'First <b>part</b>.\n\nSecond part.' });
       expect(page.kind === 'template' && page.html).toContain('<p class="lede">First &lt;b&gt;part&lt;/b&gt;.</p><p class="lede">Second part.</p>');

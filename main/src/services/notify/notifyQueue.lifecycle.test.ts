@@ -233,6 +233,65 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, 'in-1')?.decision).toBe('D-147');
   });
 
+  describe("the asker's own words (D-2, 2026-12-10)", () => {
+    const said = 'The release-bot monitors are P2 and page nobody, so an outage overnight posts no sync alerts until morning.';
+    let reads: string[];
+    const reading = () => queueWith({ askerWords: async (source) => { reads.push(source.panelId ?? ''); return { text: said }; } });
+    beforeEach(() => { reads = []; });
+
+    it('are copied once when a tab asks, kept on the approval, and not read again after a restart', async () => {
+      const queue = reading();
+      void queue.ask({ question: ask('Q-1: raise the monitors to P1?'), source: orchestrator, id: 'a1' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'a1')?.askerWords).toEqual({ text: said, at: Date.now() - 1 });
+      // The same tab asking the same thing again joins its card: the words stay the first ones.
+      void queue.ask({ question: ask('Q-1: raise the monitors to P1?'), source: orchestrator });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual(['orch']);
+      queue.dispose();
+      const after = reading();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(after, 'a1')?.askerWords?.text).toBe(said);
+      expect(reads).toEqual(['orch']);
+    });
+
+    it("are a worker's when it reports blocked, and stay its own when the orchestrator relays", async () => {
+      const queue = reading();
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+      await vi.advanceTimersByTimeAsync(1);
+      void queue.ask({ relays: 'in-1', question: ask('Q-39: run the script?'), source: orchestrator });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual(['w1']);
+      expect(item(queue, 'in-1')?.askerWords?.text).toBe(said);
+    });
+
+    it('are not copied for a question asked before this start, an asker with no tab, a card with its own page, or an update', async () => {
+      const queue = reading();
+      // Carded from the inbox at a later start: its tab has moved on since it asked.
+      queue.addWorkerQuestion({ id: 'in-old', question: 'Q-2: run?', source: worker, at: Date.now() - 5 * 60_000 });
+      void queue.ask({ question: ask('Ship it?'), source: outside, id: 'a2' });
+      void queue.ask({ question: { ...ask('Q-3: merge?'), summaryPage: '/w/explainer.html' }, source: orchestrator, id: 'a3' });
+      void queue.ask({ question: { ui: 'info', title: 'Deployed' }, source: orchestrator, id: 'a4' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual([]);
+      void queue.ask({ question: ask('Q-4: deploy?'), source: orchestrator, id: 'a5' });
+      await vi.advanceTimersByTimeAsync(1);
+      void queue.update({ paneId: 'sp', panelId: 'orch' }, 'a5', { asked: 'Why?', whatChanged: 'Added why.', context: 'Because.' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual(['orch']);
+    });
+
+    it('leave the approval as it is when the tab has nothing to read or reading fails', async () => {
+      const queue = queueWith({ askerWords: async (source) => { if (source.panelId === 'w1') throw new Error('no transcript'); return undefined; } });
+      void queue.ask({ question: ask('Q-1: raise?'), source: orchestrator, id: 'a1' });
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'a1')).toMatchObject({ state: 'waiting' });
+      expect(item(queue, 'a1')?.askerWords).toBeUndefined();
+      expect(item(queue, 'in-1')?.askerWords).toBeUndefined();
+    });
+  });
+
   describe("a relay keeps the worker's background", () => {
     const asked = { id: 'in-1', question: 'Q-39: run?', source: worker, at: 0, context: 'The migration is written and tested on a copy; running it locks the orders table for about a minute.', summaryPage: '/w/explainer.html', statusFile: '/w/status.json',
       choices: [{ label: 'Run', detail: 'Applies it now, during the quiet hour.', recommended: true }, { label: 'Stop', detail: 'Leaves the table as it is; the release waits.', short: 'Stop' }] };

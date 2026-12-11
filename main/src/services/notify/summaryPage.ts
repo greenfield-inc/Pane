@@ -78,6 +78,7 @@ const PANE_PAGE_STYLE = `
 .state{display:inline-block;font-size:13px;font-weight:600;color:var(--muted);background:var(--box);border:1px solid var(--line);border-radius:999px;padding:1px 9px;vertical-align:middle}
 .meta,footer{font-size:14px;color:var(--muted)}.meta{margin:0 0 12px}footer{margin:22px 4px 0}
 h2{font-size:17px;line-height:1.3;margin:0 0 6px}.d p{margin:0 0 10px}.d p:last-child{margin-bottom:0}
+.said{white-space:pre-wrap;font-size:15px;color:var(--soft);border-left:3px solid var(--line);padding-left:10px}
 .refs{margin:0;padding-left:18px;font-size:15px}.refs li{margin:4px 0}
 code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
 `;
@@ -123,6 +124,20 @@ function leftOutNotice(item: NotifyItem, leftOut: LeftOut, hasOptions: boolean):
 }
 
 /**
+ * The asking agent's last message in its tab, copied when it asked (D-2, 2026-12-10): shown as its
+ * words, not Pane's, and as text, so nothing in it is read as HTML. It was written before the
+ * question was sent, so the page says when, and that it may be about something else.
+ */
+function askerWords(item: NotifyItem): string {
+  const words = item.askerWords;
+  if (!words?.text.trim()) return '';
+  const copied = new Date(words.at);
+  const time = `${String(copied.getHours()).padStart(2, '0')}:${String(copied.getMinutes()).padStart(2, '0')}`;
+  const cut = words.truncated ? ' It was long, so this is its end.' : '';
+  return `<div class="group">In the agent’s own words</div><section class="d"><p class="why">The last message ${escape(item.source.agent)} wrote in its tab (${escape(item.source.name)}) before it asked, copied at ${time}. Pane did not write or check it, and it may be about earlier work.${cut}</p><div class="said">${escape(words.text.trim())}</div></section>`;
+}
+
+/**
  * One box per question: its number and title, the recommended pick and why, then the other
  * options. What the whole card lacks (`leftOut`) is said once above the boxes, so here an option
  * without a consequence is only its label; on a card where some options have one, the others say so.
@@ -146,7 +161,8 @@ function questionBox(question: NotifySubQuestion, heading: string, leftOut: Pick
  * The page Pane writes when the asker sent none, as a TL;DR for someone who never saw the work,
  * in the example page's order (docs/approval-page.html): what this is about and why now (the
  * subtitle), each decision with the pick, its reason and what the other options lead to, the
- * longer background (a to-do's question in full), where the work stands, then where to read more.
+ * longer background (a to-do's question in full, the asker's last message in its own words),
+ * where the work stands, then where to read more.
  * Every part comes from what the asker gave. What it left out is said once, with where its own
  * words are; Pane never writes a consequence, a reason or a recommendation of its own.
  */
@@ -159,10 +175,11 @@ function summaryTemplate(item: NotifyItem, theme: SummaryTheme, noPage = 'no Exp
   // The text the title and subtitle sum up (T-147), in full, paragraph by paragraph.
   const sections = (item.summarySections ?? []).filter(section => section.text.trim()).map(section => `<section class="d"><h2>${escape(section.heading)}</h2>${paragraphs(section.text)}</section>`).join('');
   const stands = whereItStands(item.statusFile);
+  const words = askerWords(item);
   const choices = questions.flatMap(question => question.choices);
   const leftOut: LeftOut = askedByAgent(item)
     ? {
-      background: !item.context?.trim() && !sections && !stands && !questions.some(question => question.why?.trim()),
+      background: !item.context?.trim() && !sections && !stands && !words && !questions.some(question => question.why?.trim()),
       consequences: choices.length > 0 && !choices.some(choice => choice.detail?.trim()),
       recommendation: questions.length > 0 && !questions.some(question => question.choices.some(choice => choice.recommended)),
     }
@@ -181,6 +198,7 @@ ${item.context?.trim() ? paragraphs(item.context, 'lede') : ''}
 ${leftOutNotice(item, leftOut, choices.length > 0)}
 ${boxes}
 ${sections}
+${words}
 ${stands ? `<div class="end"><b>Where it stands.</b> ${escape(stands)}</div>` : ''}
 ${references}
 <footer>Written by Pane from ${source} (${noPage}).</footer>

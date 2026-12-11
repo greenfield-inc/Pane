@@ -36,7 +36,7 @@ import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes'
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, NOTIFY_ASKER_WORDS_MAX, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
@@ -264,6 +264,7 @@ const notifyItemSchema = boundary.object({
   machineHealth: machineHealthField,
   statusFile: boundary.optional(boundary.string),
   summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
+  askerWords: boundary.optional(boundary.object({ text: boundary.string, at: boundary.number, truncated: boundary.optional(boundary.boolean) })),
   optionsOnly: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
@@ -594,6 +595,18 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
+    },
+    askerWords: async (source) => {
+      // Only a tab on this machine: another machine's tab keeps its transcript there.
+      if (!source.panelId || !panelManager.getPanel(source.panelId)) return undefined;
+      const last = decodeOptionalBoundary(
+        await commandRegistry.invoke('runpane:panels:last-message', [{ panelId: source.panelId, limit: NOTIFY_ASKER_WORDS_MAX }]),
+        boundary.object({ ok: boundary.boolean, text: boundary.optional(boundary.string), truncated: boundary.optional(boundary.boolean) }),
+      );
+      if (!last?.ok) return undefined;
+      // The reader marks a cut message in its text; the approval says so in its own words.
+      const text = (last.text ?? '').replace(/^\[earlier text truncated\]\n/u, '').trim();
+      return text ? { text, truncated: last.truncated === true } : undefined;
     },
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),

@@ -63,7 +63,16 @@ gave: the subtitle, each decision with the pick, its reason and what the other
 options lead to, a to-do's question in full, where a worker stands, then where
 to read more (the asking tab and the links). What the asker left out (background,
 any consequence, a recommendation) it says once, naming the tab that holds the
-asker's own words; it never writes a consequence or a reason itself. When an
+asker's own words; it never writes a consequence or a reason itself. For a
+card asked without an Explainer page, Pane also copies the asking agent's last
+message from its tab (a terminal agent's transcript or a chat tab), once, when
+it asks: up to 4,000 characters, kept on the approval (`askerWords`) through
+updates, relays and restarts, and shown under "In the agent's own words" as
+plain text with the time it was copied. It was written before the question was
+sent, so the page says it may be about earlier work. Nothing is copied when the
+asker has no tab on this machine (the MCP tool outside Pane, a worker on
+another machine), for a worker question first carded more than a minute after
+it was asked, or for Pane's own cards. When an
 orchestrator relays a worker's card (`--relays`), a field it leaves out or
 leaves blank keeps the worker's, and an option it repeats by label keeps the
 worker's consequence, button word and recommendation unless the relay gives

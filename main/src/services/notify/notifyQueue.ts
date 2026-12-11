@@ -238,6 +238,11 @@ export interface NotifyQueueEnvironment {
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
   typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  /**
+   * The last message the asking agent wrote in its tab, when that tab is on this machine and has
+   * one. Read once, when a card without an Explainer page is asked (D-2, 2026-12-10).
+   */
+  askerWords?: (source: NotifySource) => Promise<{ text: string; truncated?: boolean } | undefined>;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
   tabAlive?: (panelId: string) => boolean;
   /** Autopilot's chat tab, while Autopilot is on; it reads replies no one else can (D-258). */
@@ -473,6 +478,7 @@ export class NotifyQueue extends EventEmitter {
     const entry: Entry = { item, resumeLoop: false };
     this.entries.set(item.id, entry);
     this.save(entry);
+    this.copyAskerWords(entry);
 
     if (question.ui === 'info') {
       // An update never covers a question, a confirmation or an expiry; those send it to the inbox.
@@ -633,9 +639,34 @@ export class NotifyQueue extends EventEmitter {
     const entry: Entry = { item, resumeLoop: false };
     this.entries.set(item.id, entry);
     this.save(entry);
+    // Carded at a later start, its tab has moved on: only a question just asked has its words there.
+    if (Date.now() - question.at < ASKER_WORDS_FRESH_MS) this.copyAskerWords(entry);
     this.enqueue(item);
     if (item.quiet) this.armRing(entry);
     this.changed();
+  }
+
+  /**
+   * Copies the asking agent's last message onto a new card that came without an Explainer page
+   * (D-2, 2026-12-10): once, when it asks. An update, a relay, the same question asked again and a
+   * restart all keep these words. Pane's own cards, an update that asks nothing and a prompt it
+   * mirrors from a terminal have no asker's words to copy.
+   */
+  private copyAskerWords(entry: Entry): void {
+    const { item } = entry;
+    const read = this.env.askerWords;
+    if (!read || !item.source.panelId || item.askerWords || item.summaryPage) return;
+    if (item.ui === 'info' || item.ui === 'secret' || item.lease || item.agentPrompt || item.machineHealth || item.replyIsAnswer) return;
+    if (item.originKind === 'pane' || item.originKind === 'claude-prompt') return;
+    const at = Date.now();
+    void read(item.source).then((words) => {
+      if (!words?.text.trim() || item.askerWords || this.entries.get(item.id) !== entry) return;
+      item.askerWords = words.truncated ? { text: words.text, at, truncated: true } : { text: words.text, at };
+      this.save(entry);
+      this.changed();
+    }).catch(() => {
+      // Nothing to copy: Pane's page says the asker sent no background.
+    });
   }
 
   /** The inbox let go of a worker's question: the worker moved on, or its orchestrator dealt with it. */
@@ -2671,6 +2702,9 @@ function keepingMainTab(stored: NotifyQuestion['links'], next: NonNullable<Notif
   if (!main || mainTabLink(next)) return next;
   return [main, ...next.filter(link => !('panel' in link) || link.panel !== main.panel)].slice(0, NOTIFY_LINKS_MAX);
 }
+
+/** How long after it asked a tab's last message is still what it wrote for this question. */
+const ASKER_WORDS_FRESH_MS = 60_000;
 
 function isOpen(item: NotifyItem): boolean {
   return item.state === 'waiting' || item.state === 'sent';
