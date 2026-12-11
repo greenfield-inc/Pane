@@ -29,8 +29,17 @@ const server: PaneMcpServerEntry = {
   env: { ELECTRON_RUN_AS_NODE: '1' },
 };
 
-/** What marks an entry as Pane's: its runpane copy (above) or its runpane shim. */
-const ownedPaths = ['/Users/me/.pane/mcp/runpane/dist/cli.js', '/Users/me/.pane/bin/runpane'];
+/** Pane's runpane copy: an entry whose first argument it is was written by Pane. */
+const ownedPaths = ['/Users/me/.pane/mcp/runpane/dist/cli.js'];
+
+/** A shim file at `dir`/runpane: Pane's own (with its marker) or a script the user wrote. */
+async function shimFile(dir: string, owner: 'pane' | 'user'): Promise<string> {
+  const shimPath = path.join(dir, 'runpane');
+  await fs.writeFile(shimPath, owner === 'pane'
+    ? '#!/bin/sh\n# pane-managed-runpane-shim v1: Pane rewrites this file at startup; edits are lost.\nexec node runpane.cjs "$@"\n'
+    : '#!/bin/sh\nexec npx --yes runpane@latest "$@"\n');
+  return shimPath;
+}
 
 const userCodexConfig = [
   'model = "gpt-5"',
@@ -343,12 +352,14 @@ describe('syncMcpRegistration', () => {
       '',
     ].join('\n'));
     await fs.writeFile(cursorPath, JSON.stringify({ mcpServers: { pane: cursorEntry(server) } }));
-    const shim = { command: '/Users/me/.pane/bin/runpane', args: ['mcp'], env: {} };
+    const shimPath = await shimFile(dir, 'pane');
+    const shim = { command: shimPath, args: ['mcp'], env: {} };
     const claude = fakeClaudeCli(claudePath);
     const target: McpRegistrationTarget = {
       label: 'test',
       server: shim,
       ownedPaths,
+      shimPath,
       claude: { configPath: claudePath, run: claude.run },
       codex: { configPath: codexPath },
       cursor: { configPath: cursorPath },
@@ -357,16 +368,36 @@ describe('syncMcpRegistration', () => {
     expect((await syncMcpRegistration(target, true)).map(({ action }) => action)).toEqual(['updated', 'updated', 'updated']);
 
     expect(JSON.parse(await fs.readFile(claudePath, 'utf8')).mcpServers.pane)
-      .toEqual({ type: 'stdio', command: '/Users/me/.pane/bin/runpane', args: ['mcp'], env: {} });
+      .toEqual({ type: 'stdio', command: shimPath, args: ['mcp'], env: {} });
     const codex = await fs.readFile(codexPath, 'utf8');
-    expect(codex).toContain('command = "/Users/me/.pane/bin/runpane"\nargs = ["mcp"]\nenv = {}\n');
+    expect(codex).toContain(`command = ${JSON.stringify(shimPath)}\nargs = ["mcp"]\nenv = {}\n`);
     expect(JSON.parse(await fs.readFile(cursorPath, 'utf8')).mcpServers.pane).toEqual({
       type: 'stdio',
-      command: '/Users/me/.pane/bin/runpane',
+      command: shimPath,
       args: ['mcp'],
       env: { PANE_SESSION_ID: '${env:PANE_SESSION_ID}', PANE_PANEL_ID: '${env:PANE_PANEL_ID}' },
     });
     expect((await syncMcpRegistration(target, true)).map(({ action }) => action)).toEqual(['unchanged', 'unchanged', 'unchanged']);
+  });
+
+  it('leaves an entry alone when the file at the shim path is the user\'s own script', async () => {
+    const dir = await tempDir();
+    const shimPath = await shimFile(dir, 'user');
+    const claudePath = path.join(dir, '.claude.json');
+    const cursorPath = path.join(dir, 'mcp.json');
+    const handAdded = { type: 'stdio', command: shimPath, args: ['mcp', '--read-only'], env: {} };
+    await fs.writeFile(claudePath, JSON.stringify({ mcpServers: { pane: handAdded } }));
+    await fs.writeFile(cursorPath, JSON.stringify({ mcpServers: { pane: handAdded } }));
+    const claude = fakeClaudeCli(claudePath);
+    const target: McpRegistrationTarget = {
+      label: 'test', server, ownedPaths, shimPath, claude: { configPath: claudePath, run: claude.run }, cursor: { configPath: cursorPath },
+    };
+
+    expect((await syncMcpRegistration(target, true)).map(({ action }) => action)).toEqual(['skipped', 'skipped']);
+    expect((await syncMcpRegistration(target, false)).map(({ action }) => action)).toEqual(['skipped', 'skipped']);
+    expect(claude.calls).toEqual([]);
+    expect(JSON.parse(await fs.readFile(claudePath, 'utf8')).mcpServers.pane).toEqual(handAdded);
+    expect(JSON.parse(await fs.readFile(cursorPath, 'utf8')).mcpServers.pane).toEqual(handAdded);
   });
 });
 

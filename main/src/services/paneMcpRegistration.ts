@@ -16,7 +16,7 @@ import { PANE_MCP_SERVER_NAME } from './paneMcpNames';
 import { isPanePluginEnabled } from './claudePanePlugin';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { windowsCommandShell } from '../utils/windowsProgram';
-import { getRunpaneShimState } from './runpaneShim';
+import { getRunpaneShimState, PANE_MANAGED_SHIM_MARKER } from './runpaneShim';
 
 const execFileAsync = promisify(execFile);
 
@@ -40,10 +40,12 @@ export interface McpRegistrationTarget {
   label: string;
   server: PaneMcpServerEntry;
   /**
-   * Paths that mark a `pane` entry as Pane's own: its command or first argument is one of them.
-   * Pane rewrites those entries and leaves any other `pane` entry alone.
+   * A `pane` entry is Pane's own when its first argument is one of these (Pane's runpane copy), or
+   * its command is `shimPath` and that file is Pane's managed shim. Pane rewrites those entries and
+   * leaves any other `pane` entry alone.
    */
   ownedPaths: string[];
+  shimPath?: string;
   /**
    * Present when Claude Code is installed. Writes go through its CLI, which owns ~/.claude.json.
    * `settingsPath` is its user settings.json: while Pane's Claude plugin is on there, the plugin
@@ -94,8 +96,11 @@ async function settle(
   }
 }
 
-function isPaneEntry(entry: ClaudeEntry, target: McpRegistrationTarget): boolean {
-  return [entry.command, entry.args?.[0]].some((value) => value !== undefined && target.ownedPaths.includes(value));
+async function isPaneEntry(entry: ClaudeEntry, target: McpRegistrationTarget): Promise<boolean> {
+  if (entry.args?.[0] !== undefined && target.ownedPaths.includes(entry.args[0])) return true;
+  if (!target.shimPath || entry.command !== target.shimPath) return false;
+  // A file of that name Pane did not write (the installer leaves it alone) is the user's own command.
+  return (await readIfExists(target.shimPath).catch(() => undefined))?.includes(PANE_MANAGED_SHIM_MARKER) === true;
 }
 
 async function syncClaude(
@@ -106,7 +111,7 @@ async function syncClaude(
   const { server } = target;
   const current = await readClaudeEntry(claude.configPath);
   // Pane owns only an entry that runs its own runpane; anything else was added by hand.
-  if (current && !isPaneEntry(current, target)) {
+  if (current && !await isPaneEntry(current, target)) {
     return { action: 'skipped', detail: `${claude.configPath} has a "pane" MCP server that Pane did not add; left it unchanged` };
   }
   const remove = ['mcp', 'remove', PANE_MCP_SERVER_NAME, '--scope', 'user'];
@@ -196,7 +201,7 @@ async function syncCursor(configPath: string, target: McpRegistrationTarget, ena
   const existing = servers[PANE_MCP_SERVER_NAME];
   if (existing !== undefined) {
     const entry = decodeOptionalBoundary(existing, claudeEntrySchema);
-    if (!entry || !isPaneEntry(entry, target)) {
+    if (!entry || !await isPaneEntry(entry, target)) {
       return { action: 'skipped', detail: `${configPath} has a "pane" MCP server that Pane did not add; left it unchanged` };
     }
     if (enabled && sameClaudeEntry(entry, cursorServer) && entry.type === 'stdio') return { action: 'unchanged' };
@@ -377,7 +382,8 @@ async function buildHostTarget(host: PaneMcpHost): Promise<McpRegistrationTarget
       ? { command: host.shimPath, args: mcpArgs(host), env: serverEnv(host.paneDir, { runAsNode: false, forWsl: false }) }
       : binaryServer(host, host.executable, false),
     // Entries in either form are Pane's, so each launch moves the registration to the current form.
-    ownedPaths: [host.scriptPath, path.join(host.paneDir, 'bin', 'runpane')],
+    ownedPaths: [host.scriptPath],
+    shimPath: process.platform === 'win32' ? undefined : path.join(host.paneDir, 'bin', 'runpane'),
     userSkills: [],
   };
 

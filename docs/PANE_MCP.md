@@ -16,7 +16,7 @@ Pane registers only when it detects the corresponding client, and it manages onl
 
 - It leaves other MCP servers and settings alone and never writes a second `pane` entry.
 - It rewrites its own entry when the app moves or updates.
-- A `pane` entry you added yourself (for example with `npx runpane mcp`) is left untouched, including when you turn the setting off. For Claude Code and Cursor, Pane's entry is the one whose command is `<Pane data dir>/bin/runpane` or whose first argument is `<Pane data dir>/mcp/runpane/dist/cli.js`. For Codex, it's the `[mcp_servers.pane]` table carrying the `# Managed by Pane` comment.
+- A `pane` entry you added yourself (for example with `npx runpane mcp`) is left untouched, including when you turn the setting off. For Claude Code and Cursor, Pane's entry is the one whose first argument is `<Pane data dir>/mcp/runpane/dist/cli.js`, or, on macOS and Linux, whose command is `<Pane data dir>/bin/runpane` while that file is the shim Pane wrote (a script of your own there keeps your entry yours). For Codex, it's the `[mcp_servers.pane]` table carrying the `# Managed by Pane` comment.
 - Pane edits `config.toml` as text, so your comments and formatting survive. It then parses the result and writes nothing unless the only change is Pane's own entry. Cursor JSON is parsed before editing; invalid JSON is left untouched. Writes are atomic and follow a symlinked config.
 
 On Windows, Pane also registers inside each WSL distro that has a saved WSL repository. Agents there run the Windows Pane binary through WSL interop.
