@@ -71,7 +71,8 @@ describe('a tab that runs one command', () => {
     for (const panelId of terminalPanelManager.getActiveTerminals()) await terminalPanelManager.destroyTerminal(panelId);
     resetPaneRuntimeForTests();
     for (const method of [terminalsPanelManager.getPanel, terminalsPanelManager.updatePanel, terminalsPanelManager.commitPaused, terminalsPanelManager.updateCommand]) method.mockReset();
-    fs.rmSync(folder, { recursive: true, force: true });
+    // Windows holds a stopped command's working folder until its last process is gone.
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   async function run(line: string): Promise<ToolPanel> {
