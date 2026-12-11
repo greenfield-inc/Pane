@@ -2985,6 +2985,19 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     manager.terminals.clear();
   });
 
+  it('counts a command Pane started where it cannot see whether it still runs, and not a plain WSL shell', async () => {
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    manager.readShellsWithJobs = async () => new Set();
+    const open = (panelId: string, launchCommandWrittenAt?: number) => {
+      manager.terminals.set(panelId, createTerminal({ panelId, isWSL: true, launchCommandWrittenAt }));
+    };
+    open('wsl-server', Date.parse('2026-12-10T10:00:00Z'));
+    open('wsl-shell');
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 1 });
+    manager.terminals.clear();
+  });
+
   it.runIf(process.platform === 'win32')('still counts the other tabs when one shell ended before the process table was read', async () => {
     const table = vi.spyOn(processTree, 'readProcessTable').mockResolvedValue([
       { pid: 2, parentPid: 1, uid: null, executable: 'C:\\Windows\\System32\\cmd.exe' },

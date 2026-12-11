@@ -3742,8 +3742,8 @@ export class TerminalPanelManager extends EventEmitter {
 
   /**
    * What ends with Pane: tabs with an agent open, idle ones included, and tabs whose terminal still
-   * runs a command, in the background of its shell too. Where the foreground can't be read (WSL, a
-   * ptyHost outside Windows), a tab counts only when it holds an agent.
+   * runs a command, in the background of its shell too. Where that can't be read (WSL, a ptyHost
+   * outside Windows), a tab counts when it holds an agent or Pane started a command in it.
    */
   async countRunning(): Promise<{ agents: number; programs: number }> {
     const terminals = [...this.terminals.values()].filter(terminal => !terminal.destroying);
@@ -3767,7 +3767,8 @@ export class TerminalPanelManager extends EventEmitter {
     const isAgent = (index: number) => terminals[index].agentType !== undefined;
     return {
       agents: running.filter((runs, index) => isAgent(index) && (runs === true || runs === undefined)).length,
-      programs: running.filter((runs, index) => runs === 'job' || (!isAgent(index) && runs === true)).length,
+      programs: running.filter((runs, index) => runs === 'job' || (!isAgent(index)
+        && (runs === true || (runs === undefined && terminals[index].launchCommandWrittenAt !== undefined)))).length,
     };
   }
 
