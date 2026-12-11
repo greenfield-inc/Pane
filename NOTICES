@@ -423,7 +423,7 @@ Author: The Babel Team (https://babel.dev/team)
 Repository: https://github.com/babel/babel.git
 
 Package: @babel/core
-Version: 7.29.17
+Version: 7.29.7
 Author: The Babel Team (https://babel.dev/team)
 Homepage: https://babel.dev/docs/en/next/babel-core
 
@@ -25158,6 +25158,11 @@ Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/experimental/packages/api-logs
 
 Package: @opentelemetry/core
+Version: 2.10.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-core
+
+Package: @opentelemetry/core
 Version: 2.12.0
 Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-core
@@ -25188,6 +25193,11 @@ Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/experimental/packages/otlp-transformer
 
 Package: @opentelemetry/resources
+Version: 2.10.0
+Author: OpenTelemetry Authors
+Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-resources
+
+Package: @opentelemetry/resources
 Version: 2.12.0
 Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-resources
@@ -25208,12 +25218,12 @@ Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/sdk-metrics
 
 Package: @opentelemetry/sdk-trace
-Version: 2.12.0
+Version: 2.10.0
 Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/sdk-trace
 
 Package: @opentelemetry/sdk-trace-base
-Version: 2.12.0
+Version: 2.10.0
 Author: OpenTelemetry Authors
 Homepage: https://github.com/open-telemetry/opentelemetry-js/tree/main/packages/opentelemetry-sdk-trace-base
 
