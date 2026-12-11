@@ -18,17 +18,6 @@ function quoted(text: string | null | undefined): string[] {
   return line ? [`"${line}"`] : [];
 }
 
-const PR_LABELS: Partial<Record<RunpaneWorkspaceEntry['kind'], string>> = {
-  'pr.conflicted': 'CONFLICT',
-  'pr.review': 'REVIEW',
-  'pr.comment': 'COMMENT',
-  'pr.merged': 'MERGED',
-  'pr.closed': 'CLOSED',
-  'pr.base_changed': 'BASE CHANGED',
-  'pr.base_deleted': 'BASE DELETED',
-  'pr.stopped': 'PR WATCH STOPPED',
-};
-
 function updateLine(entry: RunpaneWorkspaceEntry): string {
   const worker = [oneLine(entry.paneName, 60), ...(entry.machine ? [`on ${oneLine(entry.machine.label, 40)}`] : [])].join(' ');
   const pr = entry.pr ? [`PR #${entry.pr.number}`] : [];
@@ -45,7 +34,10 @@ function updateLine(entry: RunpaneWorkspaceEntry): string {
       case 'panel.exited': return ['EXITED', worker, ...(entry.exitCode === undefined ? [] : [`exit code ${entry.exitCode}`])];
       case 'panel.stopped': return ['STOPPED', worker, "didn't come back after Pane restarted"];
       case 'pr.checks': return ['CHECKS', worker, ...pr, entry.checks === 'failed' ? `${(entry.failingChecks ?? []).map(name => `"${oneLine(name, 60)}"`).join(', ') || 'a check'} failed` : 'passed'];
-      default: return [PR_LABELS[entry.kind] ?? entry.kind, worker, ...pr];
+      case 'pr.conflicted': return ['CONFLICT', worker, ...pr];
+      case 'pr.stopped': return ['PR WATCH STOPPED', worker, ...pr];
+      // `pr.base_changed` reads BASE CHANGED.
+      default: return [entry.kind.slice(entry.kind.indexOf('.') + 1).replaceAll('_', ' ').toUpperCase(), worker, ...pr];
     }
   };
   return `- ${parts().join(' · ')}`;

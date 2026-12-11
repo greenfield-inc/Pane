@@ -1,4 +1,3 @@
-import { RUNPANE_CONTRACT } from '../../../../packages/runpane/src/generated/contract';
 import { sessionWatchCursorName } from '../../../../packages/runpane/src/watchCursor';
 import type { RunpaneInboxItemKind, RunpaneWorkspaceEntry, RunpaneWorkspaceEntryKind } from '../../../../shared/types/runpaneOrchestration';
 import type { MessageTypeResult } from '../agentMessages/agentMessageService';
@@ -17,10 +16,11 @@ const WAKE_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
   'agent.report', 'agent.report.missing', 'agent.blocked', 'panel.exited', 'panel.stopped',
   'pr.checks', 'pr.conflicted', 'pr.review', 'pr.comment', 'pr.merged', 'pr.closed', 'pr.base_changed', 'pr.base_deleted', 'pr.stopped',
 ];
-const INBOX_KINDS: Partial<Record<RunpaneWorkspaceEntryKind, RunpaneInboxItemKind>> = {
-  'agent.report': 'report', 'agent.report.missing': 'report.missing', 'agent.blocked': 'blocked',
-};
 
+/** The grouping `runpane watch --follow` uses: a question on screen must last this long, */
+const BLOCKED_SETTLE_MS = 30_000;
+/** and reviews, comments and passing checks start at most one turn in this long. */
+const MIN_INTERVAL_MS = 10 * 60_000;
 /** Events this close together are read once. */
 const COALESCE_MS = 250;
 /** Tabs an app restart brings back settle first. */
@@ -133,7 +133,7 @@ export class SessionWaker {
     leases.onReleased = name => this.onWatchEnded(name);
     this.subscriptions.push(() => { leases.onReleased = undefined; });
     this.after(STARTUP_MS, () => { this.started = true; this.lookAtAll = true; this.look(); });
-    this.after(STRANDED_MS, () => { void this.journalStranded().catch(error => this.options.host.log('[AutoContinue] Could not look for stopped workers', asError(error))); });
+    this.after(STRANDED_MS, () => { void this.journalStranded().catch(error => this.options.host.log('[AutoContinue] Could not look for stopped workers', error instanceof Error ? error : undefined)); });
   }
 
   /** The switch may have changed. */
@@ -231,7 +231,7 @@ export class SessionWaker {
         next = await this.step(sessionId, state);
       }
     } catch (error) {
-      this.options.host.log(`[AutoContinue] Session ${sessionId} could not be continued`, asError(error));
+      this.options.host.log(`[AutoContinue] Session ${sessionId} could not be continued`, error instanceof Error ? error : undefined);
       next = MAX_RETRY_MS;
     } finally {
       state.running = false;
@@ -240,7 +240,7 @@ export class SessionWaker {
   }
 
   private async step(sessionId: string, state: SessionState): Promise<number | undefined> {
-    const { cursors, host, journal, leases } = this.options;
+    const { cursors, host, leases } = this.options;
     const session = host.sessions().find(candidate => candidate.id === sessionId);
     if (!session) {
       this.savePlace(sessionId, state);
@@ -377,7 +377,7 @@ export class SessionWaker {
       // Counted until the tab reaches its prompt, so one that starts and dies again isn't restarted forever.
       state.restarts += 1;
       await host.resumePanel(panelId).catch(error => {
-        host.log(`[AutoContinue] The orchestrator of "${session.name}" did not restart`, asError(error));
+        host.log(`[AutoContinue] The orchestrator of "${session.name}" did not restart`, error instanceof Error ? error : undefined);
       });
       return this.backOff(state);
     }
@@ -411,7 +411,7 @@ export class SessionWaker {
       if (!again || state.gaveUp !== gaveUp) return;
       this.resetTries(state);
       void this.run(session.id);
-    }).catch(error => this.options.host.log(`[AutoContinue] Could not ask about the orchestrator of "${session.name}"`, asError(error)));
+    }).catch(error => this.options.host.log(`[AutoContinue] Could not ask about the orchestrator of "${session.name}"`, error instanceof Error ? error : undefined));
     return undefined;
   }
 
@@ -436,10 +436,9 @@ export class SessionWaker {
     if (!state.reading) {
       const place = cursors.commitPending(name);
       if (place?.epoch !== journal.epoch) cursors.create(name, journal.oldestGeneration - 1, journal.epoch);
-      const follow = RUNPANE_CONTRACT.defaults.watch.follow;
       state.reading = {
         gen: place?.epoch === journal.epoch ? place.gen : journal.oldestGeneration - 1,
-        cadence: new WatchCadence({ settleMs: 0, blockedSettleMs: durationMs(follow.blockedSettle), minIntervalMs: durationMs(follow.minInterval), emitKinds: WAKE_KINDS, key: sessionId }),
+        cadence: new WatchCadence({ settleMs: 0, blockedSettleMs: BLOCKED_SETTLE_MS, minIntervalMs: MIN_INTERVAL_MS, emitKinds: WAKE_KINDS, key: sessionId }),
       };
     }
     const { reading } = state;
@@ -458,7 +457,7 @@ export class SessionWaker {
     const newest = new Map<string, RunpaneWorkspaceEntry>();
     for (const entry of entries) {
       if (!member(entry)) continue;
-      const kind = INBOX_KINDS[entry.kind];
+      const kind = inboxKind(entry.kind);
       if (kind ? !open.has(inboxKey(kind, entry.panelId, entry.at)) : entry.panelId !== undefined && !host.needsLook(entry)) continue;
       // One line per worker tab, and one per kind of news on a PR: the latest. A missing report says more than the exit behind it.
       const key = entry.panelId ?? `${entry.paneId}:${entry.kind}:${entry.pr?.number ?? ''}`;
@@ -471,7 +470,7 @@ export class SessionWaker {
 
   private markTold(sessionId: string, entries: readonly RunpaneWorkspaceEntry[]): void {
     const told = new Set(entries.flatMap(entry => {
-      const kind = INBOX_KINDS[entry.kind];
+      const kind = inboxKind(entry.kind);
       return kind ? [inboxKey(kind, entry.panelId, entry.at)] : [];
     }));
     if (told.size === 0) return;
@@ -521,21 +520,17 @@ export class SessionWaker {
   }
 }
 
+/** The inbox item an entry becomes; undefined for news the inbox does not keep. */
+function inboxKind(kind: RunpaneWorkspaceEntryKind): RunpaneInboxItemKind | undefined {
+  if (kind === 'agent.report') return 'report';
+  if (kind === 'agent.report.missing') return 'report.missing';
+  return kind === 'agent.blocked' ? 'blocked' : undefined;
+}
+
 function inboxKey(kind: RunpaneInboxItemKind, panelId: string | undefined, at: string): string {
   return `${kind}\0${panelId ?? ''}\0${at}`;
 }
 
 function delayUntil(deadline: number | undefined, now: number): number | undefined {
   return deadline === undefined ? undefined : Math.max(0, deadline - now);
-}
-
-/** A duration as the runpane contract writes its watch defaults: `30s`, `10m`, `3h`. */
-function durationMs(value: string): number {
-  const match = /^(\d+)([smh])$/u.exec(value);
-  if (!match) throw new Error(`Unexpected duration in the runpane contract: ${value}`);
-  return Number(match[1]) * { s: 1_000, m: 60_000, h: 3_600_000 }[match[2] as 's' | 'm' | 'h'];
-}
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
 }

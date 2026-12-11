@@ -13,6 +13,7 @@ import { WorkspaceWatchLeases } from '../workspaceWatchLeases';
 import { SessionWaker, type SessionWakerHost, type WakerSession } from './sessionWaker';
 
 const SESSION = '__orchestration_session_11111111-2222-4333-8444-555555555555__';
+const PR = { number: 7, url: 'https://github.com/acme/app/pull/7', headOid: 'abc' };
 const CURSOR = 'session-11111111-2222-4333-8444-555555555555';
 
 /** A fake Pane with one Session: its orchestrator tab is `boss`, its workers are tabs of `docs` and `api`. */
@@ -128,15 +129,15 @@ describe('SessionWaker', () => {
     await settled();
     happens('docs', { kind: 'agent.ready', panelId: 'docs-1' });
     happens('docs', { kind: 'panel.paused', panelId: 'docs-1' });
-    happens('docs', { kind: 'pr.head', pr: { number: 7, head: 'abc' } as never });
+    happens('docs', { kind: 'pr.head', pr: PR });
     await wait(20 * 60_000);
     expect(host.typed).toEqual([]);
 
-    happens('docs', { kind: 'pr.checks', checks: 'failed', failingChecks: ['test'], pr: { number: 7 } as never });
+    happens('docs', { kind: 'pr.checks', checks: 'failed', failingChecks: ['test'], pr: PR });
     await wait(1_000);
     expect(host.typed).toEqual([`[From Pane, workers] 1 update in "rex vs pane":\n- CHECKS · docs-tab · PR #7 · "test" failed\nRead it: runpane sessions overview --session ${SESSION} --json`]);
     await wait(11 * 60_000);
-    happens('docs', { kind: 'pr.review', pr: { number: 7 } as never });
+    happens('docs', { kind: 'pr.review', pr: PR });
     await wait(1_000);
     expect(host.typed[1]).toContain('- REVIEW · docs-tab · PR #7');
   });
