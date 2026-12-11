@@ -19,7 +19,7 @@ struct HomeView: View {
   @State private var shown: String?
   /// The time every age is counted from, moved on each minute so ages keep
   /// counting. Not a TimelineView: with one around the first screen, a cold
-  /// start could stay on the launch image until the timeline's next minute.
+  /// start could stay on the launch image for over a minute in the simulator.
   @State private var now = Date()
 
   private let look = WatchLook(fullColor: true)

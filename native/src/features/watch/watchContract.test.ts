@@ -268,7 +268,7 @@ describe('the buttons the watch offers', () => {
 describe('the watch app opening', () => {
   it('draws its first screen without waiting for a clock', () => {
     // With a TimelineView around the first screen, a cold start with a question waiting could stay
-    // on the launch image until the timeline's next minute.
+    // on the launch image for over a minute (measured in the simulator).
     const home = readFileSync(path.join(native, 'targets', 'watch', 'HomeView.swift'), 'utf8');
     expect(home).not.toMatch(/TimelineView\s*\(/);
   });
