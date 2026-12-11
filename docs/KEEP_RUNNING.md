@@ -25,8 +25,9 @@ without asking.
 
 Pane can't see inside a WSL terminal. There, an agent counts, and so does a tab Pane
 opened with a command, even after that command ends. A command you typed yourself
-doesn't. On Windows, a command that is only the shell's own, such as `Start-Sleep`,
-doesn't count either.
+doesn't. On Windows, a typed command that is only the shell's own, such as
+`Start-Sleep`, doesn't count either. A command started with `runpane run` always
+counts until it ends.
 
 If **While plugged in** is off, the question also offers to turn it on. It keeps a
 plugged-in computer awake while agents work. You can change it later in

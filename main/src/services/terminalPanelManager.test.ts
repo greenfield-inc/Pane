@@ -2985,16 +2985,17 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     manager.terminals.clear();
   });
 
-  it('counts a command Pane started where it cannot see whether it still runs, and not a plain WSL shell', async () => {
+  it('counts commands in WSL that Pane started, `runpane run` ones included, and not a plain WSL shell', async () => {
     const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
     manager.readShellsWithJobs = async () => new Set();
-    const open = (panelId: string, launchCommandWrittenAt?: number) => {
-      manager.terminals.set(panelId, createTerminal({ panelId, isWSL: true, launchCommandWrittenAt }));
+    const open = (panelId: string, started: { launchCommandWrittenAt?: number; runsCommand?: boolean }) => {
+      manager.terminals.set(panelId, createTerminal({ panelId, isWSL: true, ...started }));
     };
-    open('wsl-server', Date.parse('2026-12-10T10:00:00Z'));
-    open('wsl-shell');
+    open('wsl-server', { launchCommandWrittenAt: Date.parse('2026-12-10T10:00:00Z') });
+    open('wsl-run', { runsCommand: true });
+    open('wsl-shell', {});
 
-    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 1 });
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 2 });
     manager.terminals.clear();
   });
 

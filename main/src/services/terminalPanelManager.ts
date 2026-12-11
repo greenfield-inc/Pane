@@ -3918,6 +3918,7 @@ export class TerminalPanelManager extends EventEmitter {
       return undefined;
     }) : undefined;
     const running = await Promise.all(terminals.map(async (terminal): Promise<boolean | 'job' | undefined> => {
+      if (terminal.runsCommand) return true;
       if (terminal.isWSL) return undefined;
       if (process.platform === 'win32') {
         // The table can be unreadable, and a shell can end while it is read.
