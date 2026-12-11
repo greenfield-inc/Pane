@@ -44,6 +44,9 @@ export function scrollOverOwnerGrid(container: HTMLElement | null, scrolls: bool
   if (!container) return;
   container.style.overflow = scrolls ? 'auto' : '';
   container.style.paddingBottom = scrolls ? OWNER_LINE_ROOM : '';
+  // xterm's element is as tall as the container; as tall as the grid, the padding starts after the last row.
+  const terminal = container.querySelector<HTMLElement>('.xterm');
+  if (terminal) terminal.style.height = scrolls ? 'max-content' : '';
 }
 
 /** The grid that would fill `container` while another screen's grid is drawn in it. */

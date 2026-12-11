@@ -20,7 +20,8 @@ const panel = (id: string, title: string, position: number, isActive: boolean) =
 const dock = { ...panel('size-dock', 'Terminal', 0, false), state: { isActive: false, hasBeenViewed: true, customState: { isInitialized: false } }, metadata: { createdAt: now, lastActiveAt: now, position: 0, permanent: true } };
 const main = panel('size-main', 'Main', 1, true);
 const other = panel('size-other', 'Other', 2, false);
-const PHONE = { cols: 48, rows: 27, viewerId: 'phone', label: 'iPhone' };
+// Taller than the window, as a phone's grid often is.
+const PHONE = { cols: 48, rows: 70, viewerId: 'phone', label: 'iPhone' };
 
 interface Resize { cols: number; rows: number; claim: boolean; owned: boolean }
 
@@ -81,9 +82,13 @@ test('opening a terminal takes its size, and the window follows a phone that tak
   await expect(line(tab)).toHaveCount(0);
 
   await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
-  await expect.poll(() => grid(tab)).toBe('48x27');
+  await expect.poll(() => grid(tab)).toBe('48x70');
   await expect(line(tab)).toHaveText('Sized to fit iPhone. Click to fit this window.');
   await settled(tab);
+  // The line never covers the last row, where the prompt is.
+  const bottom = (locator: Locator) => locator.evaluate(element => element.getBoundingClientRect().bottom);
+  const top = await line(tab).evaluate(element => element.getBoundingClientRect().top);
+  expect(await bottom(tab.locator('.xterm-screen'))).toBeLessThanOrEqual(top);
 
   // A new window shape is reported, and changes nothing here until someone uses the terminal.
   const viewport = page.viewportSize()!;
@@ -91,7 +96,7 @@ test('opening a terminal takes its size, and the window follows a phone that tak
   await page.setViewportSize({ width: viewport.width - 120, height: viewport.height - 80 });
   await expect.poll(async () => (await resizes(page)).length).toBeGreaterThan(before);
   expect((await resizes(page)).slice(before).every(resize => !resize.claim)).toBe(true);
-  expect(await grid(tab)).toBe('48x27');
+  expect(await grid(tab)).toBe('48x70');
 });
 
 for (const [how, use] of [
