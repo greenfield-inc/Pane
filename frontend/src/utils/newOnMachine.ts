@@ -91,6 +91,17 @@ export function startingNewMachineId(machines: readonly NewMachine[], { allMachi
     ?? machines[0]?.id;
 }
 
+/**
+ * How New's main form shows the machine. With one machine picked in the sidebar it is one line
+ * ("On Mac mini · Change") and the picker waits under Advanced; Change puts the picker in its
+ * place. Under All machines nothing was picked, so the picker is in the form. `machines` counts
+ * the machines New can create on: with one there is nothing to choose and no row.
+ */
+export function newMachineRow({ machines, allMachines, changing }: { machines: number; allMachines: boolean; changing: boolean }): 'none' | 'line' | 'picker' {
+  if (machines < 2) return 'none';
+  return allMachines || changing ? 'picker' : 'line';
+}
+
 const replySchema = boundary.object({
   success: boundary.boolean,
   error: boundary.optional(boundary.nullable(boundary.string)),

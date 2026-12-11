@@ -17,6 +17,7 @@ import {
   createPaneOn,
   createSessionOn,
   lastNewMachineId,
+  newMachineRow,
   newMachines,
   readBranches,
   readRepositories,
@@ -173,6 +174,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const [otherRepositories, setOtherRepositories] = useState<{ machineId: string; list?: RepositoryOption[]; error?: string } | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [lastUsedId] = useState(lastNewMachineId);
   const states = useMachineStates();
   // New starts on the sidebar's machine; only under All machines does the last machine used decide.
@@ -184,7 +186,8 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const machineId = machine?.id;
   const machineName = machine?.name;
   const onOtherMachine = machine !== undefined && !machine.current;
-  const showPicker = machines.length > 1;
+  // One machine picked in the sidebar: one line says where, and the picker waits under Advanced.
+  const row = newMachineRow({ machines: machines.length, allMachines, changing });
 
   // The latest switch action, read when a create finishes rather than tracked by the forms.
   const switchTo = useRef<(() => Promise<MachineSelectOutcome>) | null>(null);
@@ -233,14 +236,23 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
     setReadAttempt(attempt => attempt + 1);
   };
 
+  const picker = machine && <MachinePicker machines={machines} selectedId={machine.id} lastUsedId={lastUsedId} disabled={isSubmitting} onPick={pick} />;
   const header = <>
     <ModalHeader title="New" />
     <div className="space-y-4 px-6 pt-4">
       <SegmentedControl label="Create" value={kind} options={KIND_OPTIONS} disabled={isSubmitting} onChange={next => { setBranchDropdownOpen(false); setKind(next); }} />
-      {showPicker && machine && <MachinePicker machines={machines} selectedId={machine.id} lastUsedId={lastUsedId} disabled={isSubmitting} onPick={pick} />}
+      {row === 'picker' && picker}
+      {row === 'line' && machine && <div data-testid="new-machine-line" className="flex items-center gap-2 text-sm text-text-secondary">
+        <MachineMark letters={machine.letters} slot={machine.slot} presence="solid" size="sm" />
+        <span className="min-w-0 truncate">On <span className="font-medium text-text-primary">{machine.name}</span></span>
+        <span aria-hidden="true">·</span>
+        <button type="button" disabled={isSubmitting} onClick={() => setChanging(true)} aria-label={`Change machine, on ${machine.name}`}
+          className="rounded font-medium text-interactive transition-colors enabled:hover:text-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive disabled:opacity-40">Change</button>
+      </div>}
     </div>
   </>;
-  const formMachineName = showPicker ? machineName : undefined;
+  const advancedMachine = row === 'line' ? picker : undefined;
+  const formMachineName = row === 'none' ? undefined : machineName;
 
   const notice = (text: string) => <>
     {header}
@@ -251,7 +263,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
   return <Modal isOpen onClose={() => { if (!isSubmitting) onClose(); }} size="md" closeOnOverlayClick={false} closeOnEscape={!branchDropdownOpen && !isSubmitting} onEscapeKeyDown={preventComposerMenuEscape}>
     {!machine ? <>{header}<ModalBody>{null}</ModalBody></>
       : kind === 'session' ? <OrchestrationSessionForm key={machine.id} isOpen header={header} onClose={onClose} onSubmittingChange={setIsSubmitting}
-        machineName={formMachineName} machineId={machine.id} environment={environment} readRuntimes={otherRuntimes}
+        machineName={formMachineName} machineId={machine.id} environment={environment} readRuntimes={otherRuntimes} advanced={advancedMachine}
         onCreate={async ({ name: requestedName, ...input }) => {
           if (onOtherMachine) {
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));
@@ -300,7 +312,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
         </ModalFooter>
       </>
       : repository ? <CreatePaneForm key={machine.id} isOpen projectId={repository.id} projectName={repository.name} onClose={onClose} header={header}
-        machineName={formMachineName} otherMachine={otherMachine} onSessionCreated={() => rememberNewMachine(machine.id)}
+        machineName={formMachineName} otherMachine={otherMachine} advanced={advancedMachine} onSessionCreated={() => rememberNewMachine(machine.id)}
         onBranchDropdownOpenChange={setBranchDropdownOpen} onSubmittingChange={setIsSubmitting} repositoryPicker={
           <div className={cn('px-6 pt-4', repositoriesHold.reveal && 'skeleton-reveal')}>
             <label htmlFor="new-pane-repository" className="mb-2 block text-sm font-medium text-text-primary">Repository</label>

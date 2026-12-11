@@ -5,6 +5,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import {
   createPaneOn,
   createSessionOn,
+  newMachineRow,
   newMachines,
   readProfiles,
   readRepositories,
@@ -147,5 +148,20 @@ describe('reading and creating on the picked machine', () => {
   it('creates a Session on the picked machine and returns its id', async () => {
     expect(await createSessionOn({ id: 'build-box', name: 'build-box' }, { name: 'Rotate keys', agent: 'codex' })).toBe('session-7');
     expect(runs).toEqual([{ machineId: 'build-box', command: { type: 'create-session', input: { name: 'Rotate keys', agent: 'codex' } } }]);
+  });
+});
+
+describe('newMachineRow', () => {
+  it('shows no machine row when New can create on only one machine', () => {
+    expect(newMachineRow({ machines: 1, allMachines: true, changing: true })).toBe('none');
+  });
+
+  it('shows one line naming the machine when one machine is picked in the sidebar', () => {
+    expect(newMachineRow({ machines: 2, allMachines: false, changing: false })).toBe('line');
+  });
+
+  it('shows the picker under All machines, and once the person presses Change', () => {
+    expect(newMachineRow({ machines: 2, allMachines: true, changing: false })).toBe('picker');
+    expect(newMachineRow({ machines: 3, allMachines: false, changing: true })).toBe('picker');
   });
 });
