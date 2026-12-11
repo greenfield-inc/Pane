@@ -4,7 +4,9 @@ import os from 'os';
 import path from 'path';
 import { parse as parseToml } from 'smol-toml';
 import { promisify } from 'util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { clearShellPathCache } from '../utils/shellPath';
 import {
   syncPaneMcpForApp,
   syncMcpRegistration,
@@ -12,12 +14,6 @@ import {
   type PaneMcpServerEntry,
 } from './paneMcpRegistration';
 import { installRunpaneShim } from './runpaneShim';
-
-// Agent detection reads the login-shell PATH; keep this machine's claude, codex, and cursor out of it.
-vi.mock('../utils/shellPath', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../utils/shellPath')>(),
-  getShellPath: () => '/usr/bin:/bin',
-}));
 
 const tempDirs: string[] = [];
 
@@ -378,6 +374,7 @@ describe.skipIf(process.platform === 'win32')('packaged Pane on macOS and Linux'
   const savedEnv = { ...process.env };
   afterEach(async () => {
     process.env = { ...savedEnv };
+    clearShellPathCache();
     await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
   });
 
@@ -391,7 +388,12 @@ describe.skipIf(process.platform === 'win32')('packaged Pane on macOS and Linux'
     await fs.writeFile(cli, 'process.stdout.write(JSON.stringify({ args: process.argv.slice(2), runAsNode: process.env.ELECTRON_RUN_AS_NODE, paneDir: process.env.PANE_DIR }))');
     // Startup installs the shim before the registration sync runs.
     installRunpaneShim({ appDirectory: paneDir, bundledCliPath: cli, execPath: process.execPath });
-    Object.assign(process.env, { PANE_DIR: paneDir, HOME: path.join(root, 'home'), CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: path.join(root, 'home', '.claude') });
+    // Agent detection reads the login-shell PATH: keep this machine's claude, codex, and cursor out of it.
+    Object.assign(process.env, {
+      PANE_DIR: paneDir, HOME: path.join(root, 'home'), CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: path.join(root, 'home', '.claude'),
+      PATH: '/usr/bin:/bin', SHELL: '/bin/sh',
+    });
+    clearShellPathCache();
 
     await syncPaneMcpForApp({
       isPackaged: true,
@@ -399,8 +401,10 @@ describe.skipIf(process.platform === 'win32')('packaged Pane on macOS and Linux'
       getProjects: () => [],
     });
 
-    const toml = parseToml(await fs.readFile(path.join(codexHome, 'config.toml'), 'utf8')) as { mcp_servers: { pane: { command: string; args: string[] } } };
-    const entry = toml.mcp_servers.pane;
+    const entry = decodeBoundary(
+      JSON.parse(JSON.stringify(parseToml(await fs.readFile(path.join(codexHome, 'config.toml'), 'utf8')))),
+      boundary.object({ mcp_servers: boundary.object({ pane: boundary.object({ command: boundary.string, args: boundary.array(boundary.string) }) }) }),
+    ).mcp_servers.pane;
     expect(entry.command).toBe(path.join(paneDir, 'bin', 'runpane'));
     const clientEnv = { ...savedEnv };
     delete clientEnv.ELECTRON_RUN_AS_NODE;
