@@ -27,12 +27,13 @@ async function open(page: Page) {
   const tab = page.getByRole('tab', { name: 'shell', exact: true });
   await tab.click();
   await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[1] === true)).toBe(true);
-  const panelId = decodeOptionalBoundary(calls.find(call => call.channel === 'terminal:resize')?.args[0], boundary.string) ?? '';
+  // The tab that was open first may still be answering, so this is the tab shown last.
+  const panelId = decodeOptionalBoundary(calls.findLast(call => call.channel === 'terminal:setVisibility' && call.args[1] === true)?.args[0], boundary.string) ?? '';
   return {
     calls,
     panelId,
     desktopTakesIt: async () => { desktopOwns = true; await emitRemoteHostEvent(page, 'terminal:size', { panelId, ...DESKTOP }); },
-    claims: () => calls.filter(call => call.channel === 'terminal:resize').map(claimOf),
+    claims: () => calls.filter(call => call.channel === 'terminal:resize' && call.args[0] === panelId).map(claimOf),
   };
 }
 
@@ -42,7 +43,7 @@ test('opening a terminal fits it to this screen before its content is read', asy
   const { calls, panelId } = await open(page);
   const opened = calls.filter(call => call.args[0] === panelId).map(call => call.channel);
   expect(opened.indexOf('terminal:resize')).toBeLessThan(opened.indexOf('terminal:getState'));
-  expect(calls.find(call => call.channel === 'terminal:resize')!.args[3]).toMatchObject({ claim: true });
+  expect(calls.find(call => call.channel === 'terminal:resize' && call.args[0] === panelId)!.args[3]).toMatchObject({ claim: true });
 });
 
 test('follows the desktop, and takes the size back with a tap', async ({ page }) => {
