@@ -60,7 +60,8 @@ ended. The [CLI contract](RUNPANE_CLI_CONTRACT.md) has the options and exit code
   sends it once (`REMOTE_SEND_ONCE_CHANNELS`). A wait is also for one run, and gets that run's output in its answer.
 - **Stopping ends everything it started.** Pause and quit record the command's processes before they press Ctrl+C
   (`interruptTerminals`), and closing records them before it hangs up; whatever is left is then killed. In WSL, Pane
-  closes the command's terminal, so a Linux program that detached from it (`setsid`, `nohup`) can outlive the stop.
+  closes the command's terminal, which ends its programs, also those started with `&`. A Linux program that ignores
+  the hangup or detached from the terminal (`nohup`, `setsid`) keeps running.
 - **What the person sees.** A running command is an ordinary terminal. A finished one shows its saved output under
   a bar with how it ended, the command, its duration, when it finished and **Run again**.
 - **The shell.** The command runs in the shell Pane uses for terminals on that machine, with that tab's folder and
