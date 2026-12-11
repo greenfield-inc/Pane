@@ -1975,7 +1975,7 @@ describe('OrchestrationSessionManager', () => {
     const archived = { ...orchestrationRecord('archived', 'Archived'), archived: true };
     const moving = { ...orchestrationRecord('moving', 'Moving'), move: { state: 'moved' as const, machine: 'laptop', moveId: 'move-1', at: '2026-09-16T12:00:00.000Z' } };
     const fixture = createFixture('claude', { version: 1, sessions: [live, archived, moving] });
-    expect(fixture.manager.resumableOwnerPanes()).toEqual([{ paneId: 'live-terminal', name: 'Pane development' }]);
+    expect(fixture.manager.resumableOwnerPanes()).toEqual([{ paneId: 'live-terminal', name: 'Pane development', leadPanelId: 'live-claude' }]);
   });
 
   it('starts the retention period at upgrade for a Session archived before archive retention existed', async () => {

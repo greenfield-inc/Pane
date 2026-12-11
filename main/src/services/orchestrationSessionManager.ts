@@ -81,7 +81,7 @@ export interface SessionTerminals {
 import { terminalPanelManager } from './terminalPanelManager';
 import { databaseService } from './database';
 import type { ConfigManager } from './configManager';
-import type { SessionManager } from './sessionManager';
+import type { SessionManager, SessionOwnerPane } from './sessionManager';
 import { parseSessionTimestampMs } from './paneInactivity';
 import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
@@ -1794,13 +1794,13 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /**
-   * The owner Pane and name of each Session whose orchestrator tab may resume after a restart:
+   * The owner Pane, name and lead tab of each Session whose orchestrator may resume after a restart:
    * not archived and not moving between machines. Read without the Session lock.
    */
-  resumableOwnerPanes(): Array<{ paneId: string; name: string }> {
+  resumableOwnerPanes(): SessionOwnerPane[] {
     return this.store.read().sessions
       .filter(session => session.archived !== true && !session.move)
-      .map(session => ({ paneId: session.internalSessionId, name: session.name }));
+      .map(session => ({ paneId: session.internalSessionId, name: session.name, leadPanelId: session.panelIds[session.agent] }));
   }
 
   /**

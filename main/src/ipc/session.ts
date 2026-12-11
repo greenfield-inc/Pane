@@ -35,6 +35,7 @@ import { detectProjectConfig } from '../services/projectConfigDetector';
 import { RepositoryIdentities } from '../services/repositoryIdentity';
 import { comparePaneOrder } from '../../../shared/utils/paneOrder';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
+import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
 
@@ -1944,14 +1945,16 @@ export function registerSessionHandlers(
     );
   });
 
-  // Resume session handlers
+  // Resume session handlers. Session orchestrators resume from their owner Panes, which the
+  // Sessions store names; an unreadable store leaves them out (see getResumableSessionOwners).
+  const sessionOwners = () => services.orchestrationSessionManager?.resumableOwnerPanes() ?? [];
   commandRegistry.register('sessions:get-resumable', async () => {
     try {
       const activeProject = sessionManager.getActiveProject();
       const resumable = [
         ...(activeProject ? sessionManager.getResumableSessions(activeProject.id) : []),
         // Session orchestrator tabs belong to no project, so they are offered whichever project is active.
-        ...sessionManager.getResumableSessionOwners(services.orchestrationSessionManager?.resumableOwnerPanes() ?? []),
+        ...sessionManager.getResumableSessionOwners(sessionOwners),
       ];
       return { success: true, data: resumable };
     } catch (error) {
@@ -1962,9 +1965,15 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:resume-interrupted', async (sessionIds: string[]) => {
     try {
-      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(sessionIds);
+      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(sessionIds, sessionOwners);
       if (failedSessionIds.length > 0) {
-        return { success: false, error: `${failedSessionIds.length} Pane${failedSessionIds.length === 1 ? '' : 's'} could not resume an agent and stay interrupted. Open the Pane to start its agent.` };
+        const sessions = failedSessionIds.filter(isOrchestrationInternalSessionId).length;
+        const panes = failedSessionIds.length - sessions;
+        const error = [
+          panes > 0 && `${panes} Pane${panes === 1 ? '' : 's'} could not resume an agent and stay interrupted. Open the Pane to start its agent.`,
+          sessions > 0 && `${sessions} Session orchestrator${sessions === 1 ? '' : 's'} could not resume and ${sessions === 1 ? 'stays' : 'stay'} interrupted. Open the Session to start its orchestrator.`,
+        ].filter(Boolean).join(' ');
+        return { success: false, error };
       }
       return { success: true };
     } catch (error) {
