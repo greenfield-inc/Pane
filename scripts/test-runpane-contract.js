@@ -1540,6 +1540,127 @@ async function checkRunCommand() {
   }
 }
 
+/**
+ * Every way out of `run --wait`, through both CLIs' own loops on a clock that only their calls and
+ * pauses move. Each wait call takes the next step, and the last step repeats: `silent` uses up the
+ * time the call was given, `gone` is refused at once, and an answer arrives after a second.
+ */
+async function checkRunWaitExits() {
+  const running = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  const said = (command, text) => ({ ok: true, command: { ...running, ...command }, output: { text, hasMore: false }, nextCommand: 'next' });
+  const early = said({}, 'early');
+  const exited = said({ state: 'exited', exitCode: 3 }, 'all of it');
+  const lostByPane = said({ state: 'unknown', reason: 'Pane lost it while it was running.' }, 'saved part');
+  const cases = [
+    { name: 'quiet to the limit', timeout: 60_000, steps: [early, 'silent'], want: [124, 'timeout', 'early', 60_000] },
+    { name: 'quiet for an hour', timeout: 3_600_000, steps: [early, 'silent'], want: [124, 'timeout', 'early', 3_600_000] },
+    { name: 'never answers', timeout: 60_000, steps: ['silent'], want: [124, 'timeout', undefined, 60_000] },
+    { name: 'quiet, then answers', timeout: 60_000, steps: [early, 'silent', exited], want: [3, 'exited', 'all of it'] },
+    { name: 'quiet, then quits', timeout: 60_000, steps: [early, 'silent', 'gone'], want: [125, 'unknown', 'early'] },
+    { name: 'quits', timeout: 60_000, steps: [early, 'gone'], want: [125, 'unknown', 'early', 6_000] },
+    { name: 'quits just before the limit', timeout: 3_000, steps: [early, 'gone'], want: [124, 'timeout', 'early', 3_000] },
+    { name: 'restarts and knows the result', timeout: 60_000, steps: [early, 'gone', 'gone', 'gone', exited], want: [3, 'exited', 'all of it'] },
+    { name: 'restarts and lost the command', timeout: 60_000, steps: [early, 'gone', 'gone', lostByPane], want: [125, 'unknown', 'saved part'] },
+    { name: 'tab closed', timeout: 60_000, steps: [early, 'closed'], want: [125, 'stopped', 'early', 1_000] },
+    { name: 'no limit, ends', steps: [early, early, exited], want: [3, 'exited', 'all of it'] },
+    { name: 'no limit, quiet once', steps: [early, 'silent', exited], want: [3, 'exited', 'all of it'] },
+    // With no limit to wait for, a Pane that stays quiet ends the wait, so it always ends.
+    { name: 'no limit, stays quiet', steps: [early, 'silent'], want: [125, 'unknown', 'early'] },
+    { name: 'no limit, quits', steps: [early, 'gone'], want: [125, 'unknown', 'early', 6_000] },
+    { name: 'no limit, tab closed', steps: [early, 'closed'], want: [125, 'stopped', 'early', 1_000] },
+  ];
+  const started = { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'x', command: running, nextCommand: 'next' };
+  const input = JSON.stringify({ cases, started });
+  const npmLoop = `
+const dist = ${JSON.stringify(path.join(rootDir, 'packages', 'runpane', 'dist'))};
+const client = require(dist + '/daemonClient.js');
+const { cases, started } = JSON.parse(process.argv[1]);
+let now = 0;
+Date.now = () => now;
+globalThis.setTimeout = (done, ms) => { now += ms; setImmediate(done); };
+const fail = (message, code) => { throw new client.PaneDaemonClientError(message, code); };
+(async () => {
+  const { runCommandInTab } = require(dist + '/run.js');
+  const results = [];
+  for (const { timeout, steps } of cases) {
+    now = 0;
+    let call = 0;
+    client.invokeDaemon = async (channel, args, schema, options) => {
+      if (channel === 'runpane:panels:run') return started;
+      const step = steps[Math.min(call++, steps.length - 1)];
+      if (step === 'silent') { now += options.timeoutMs; fail('no answer', 'ERR_RUNPANE_DAEMON_TIMEOUT'); }
+      if (step === 'gone') fail('refused', 'ECONNREFUSED');
+      if (step === 'closed') fail('no such tab', 'ERR_RUNPANE_PANEL_NOT_FOUND');
+      now += 1000;
+      return step;
+    };
+    let printed = '';
+    const log = console.log;
+    console.log = (text) => { printed = text; };
+    const code = await runCommandInTab({ execCommand: ['x'], paneId: 'pane-1', waitForResult: true, waitTimeoutMs: timeout, json: true });
+    console.log = log;
+    const { outcome, output } = JSON.parse(printed);
+    results.push([code, outcome, output, now]);
+  }
+  console.log(JSON.stringify(results));
+})();`;
+  const pipLoop = `
+import contextlib, io, json, sys, types
+from runpane import run
+from runpane.daemon_client import PaneDaemonClientError
+data = json.loads(sys.argv[1])
+now = 0.0
+def sleep(seconds):
+    global now
+    now += seconds
+run.time = types.SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+results = []
+for case in data["cases"]:
+    now = 0.0
+    calls = []
+    def invoke(channel, args, pane_dir=None, timeout_ms=None):
+        global now
+        if channel == "runpane:panels:run":
+            return data["started"]
+        calls.append(channel)
+        step = case["steps"][min(len(calls), len(case["steps"])) - 1]
+        if step == "silent":
+            now += timeout_ms / 1000
+            raise PaneDaemonClientError("no answer", "ERR_RUNPANE_DAEMON_TIMEOUT")
+        if step == "gone":
+            raise PaneDaemonClientError("refused", "ERR_RUNPANE_DAEMON_CONNECT_FAILED")
+        if step == "closed":
+            raise PaneDaemonClientError("no such tab", "ERR_RUNPANE_PANEL_NOT_FOUND")
+        now += 1
+        return step
+    run.invoke_daemon = invoke
+    parsed = types.SimpleNamespace(exec_command=["x"], pane_id="pane-1", title=None, focus=False, source=None, pane_dir=None, wait_for_result=True, wait_timeout_ms=case.get("timeout"), limit=None, json=True)
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        code = run.run_command_in_tab(parsed)
+    result = json.loads(printed.getvalue())
+    results.append([code, result["outcome"], result.get("output"), round(now * 1000)])
+print(json.dumps(results))`;
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-wait-exits-'));
+  try {
+    for (const [runtime, printed] of [
+      ['npm', childProcess.execFileSync(process.execPath, ['-e', npmLoop, input], { encoding: 'utf8' })],
+      ['pip', await runControlProcess('pip', ['-c', pipLoop, input], paneDir)],
+    ]) {
+      const results = JSON.parse(printed);
+      assert.strictEqual(results.length, cases.length);
+      for (const [index, { name, want: [code, outcome, output, endsAt] }] of cases.entries()) {
+        const [gotCode, gotOutcome, gotOutput, gotEnd] = results[index];
+        assert.deepStrictEqual([gotCode, gotOutcome, gotOutput ?? undefined], [code, outcome, output], `${runtime}: ${name}`);
+        // A quarter second of retry pause, and the last call's own rounding.
+        if (endsAt !== undefined) assert.ok(gotEnd >= endsAt && gotEnd <= endsAt + 250, `${runtime}: ${name} ended at ${gotEnd} ms, not ${endsAt}`);
+      }
+    }
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 async function checkPanelsConversation() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
@@ -8709,6 +8830,7 @@ const checks = [
   checkAutopilotParity,
   checkPanelsConversation,
   checkRunCommand,
+  checkRunWaitExits,
   checkWatchUntilEvent,
   checkNotifyParity,
   checkDispatchWait,

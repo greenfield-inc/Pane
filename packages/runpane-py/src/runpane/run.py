@@ -20,6 +20,7 @@ DEFAULT_OUTPUT_LINES = 200
 # One wait call; the loop repeats it until the command ends or --timeout passes.
 WAIT_SLICE_MS = 25_000
 # How long Pane may stay out of reach (a restart) before its command counts as lost.
+# A Pane that only stays quiet is waited for until --timeout.
 LOST_PANE_SECONDS = 5.0
 RETRY_SECONDS = 0.25
 # How long past its own timeout a wait may take to answer, while --timeout is further away than that.
@@ -85,28 +86,40 @@ def calling_pane() -> str:
 def wait_for_end(parsed: Any, panel_id: str, started: Dict[str, Any]) -> Dict[str, Any]:
     """Waits for this run of the command to end, through a Pane restart, until --timeout passes.
 
-    Its output comes in the same answer, so it is never another run's.
+    Its output comes in the same answer, so it is never another run's. However the wait ends, it
+    keeps the last output Pane sent.
     """
     deadline = time.monotonic() + parsed.wait_timeout_ms / 1000 if parsed.wait_timeout_ms else math.inf
     request: Dict[str, Any] = {"panelId": panel_id, "condition": "exit", "startedAt": started["command"].get("startedAt"), "outputLimit": parsed.limit or DEFAULT_OUTPUT_LINES}
     progress = started
     lost_since: Optional[float] = None
+
+    def lost(state: str, reason: str) -> Dict[str, Any]:
+        return {"command": {**progress["command"], "state": state, "reason": reason}, "output": progress.get("output")}
+
     while True:
         # One deadline for every call. Close to it the calls get shorter, and each brings back the output so far.
         left_ms = max(1.0, (deadline - time.monotonic()) * 1000)
         timeout_ms = max(1, int(min(WAIT_SLICE_MS, left_ms - min(LAST_ANSWER_MS, left_ms / 2))))
+        call_ms = min(left_ms, timeout_ms + ANSWER_GRACE_MS)
+        asked_at = time.monotonic()
         try:
-            answer = invoke_daemon("runpane:panels:wait", [{**request, "timeoutMs": timeout_ms}], pane_dir=parsed.pane_dir, timeout_ms=min(left_ms, timeout_ms + ANSWER_GRACE_MS))
+            answer = invoke_daemon("runpane:panels:wait", [{**request, "timeoutMs": timeout_ms}], pane_dir=parsed.pane_dir, timeout_ms=call_ms)
             progress = {"command": answer["command"], "output": answer.get("output"), "nextCommand": answer.get("nextCommand")}
             lost_since = None
         except (RuntimeError, OSError) as error:
             if getattr(error, "code", None) == "ERR_RUNPANE_PANEL_NOT_FOUND":
-                return {"command": {**progress["command"], "state": "stopped", "reason": "Pane stopped it when its tab was closed."}}
+                return lost("stopped", "Pane stopped it when its tab was closed.")
             now = time.monotonic()
-            lost_since = lost_since or now
+            # A call that used up its time says Pane is quiet, not gone. Timers can fire a few ms early.
+            quiet = (now - asked_at) * 1000 >= call_ms - 5
+            if quiet and deadline != math.inf:
+                lost_since = None
+            elif lost_since is None:
+                lost_since = now
             if now < deadline:
-                if now - lost_since >= LOST_PANE_SECONDS:
-                    return {"command": {**progress["command"], "state": "unknown", "reason": "Pane quit or stopped answering, so how it ended is unknown."}}
+                if lost_since is not None and now - lost_since >= LOST_PANE_SECONDS:
+                    return lost("unknown", "Pane quit or stopped answering, so how it ended is unknown.")
                 time.sleep(min(RETRY_SECONDS, deadline - now))
                 continue
         if progress["command"]["state"] != "running":

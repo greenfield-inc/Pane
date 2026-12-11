@@ -12,7 +12,7 @@ export const EXIT_NOT_RUN = 125;
 const DEFAULT_OUTPUT_LINES = 200;
 /** One wait call; the loop repeats it until the command ends or --timeout passes. */
 const WAIT_SLICE_MS = 25_000;
-/** How long Pane may stay out of reach (a restart) before its command counts as lost. */
+/** How long Pane may stay out of reach (a restart) before its command counts as lost. A Pane that only stays quiet is waited for until --timeout. */
 const LOST_PANE_MS = 5_000;
 const RETRY_MS = 250;
 /** How long past its own timeout a wait may take to answer, while --timeout is further away than that. */
@@ -125,33 +125,42 @@ function callingPane(): string {
 
 /**
  * Waits for this run of the command to end, through a Pane restart, until --timeout passes. Its
- * output comes in the same answer, so it is never another run's.
+ * output comes in the same answer, so it is never another run's. However the wait ends, it keeps
+ * the last output Pane sent.
  */
 async function waitForEnd(parsed: ParsedArgs, panelId: string, started: RunProgress): Promise<RunProgress> {
   const deadline = parsed.waitTimeoutMs ? Date.now() + parsed.waitTimeoutMs : Infinity;
   const { startedAt } = started.command;
   let progress = started;
   let lostSince: number | undefined;
+  const lost = (state: 'stopped' | 'unknown', reason: string): RunProgress => ({ command: { ...progress.command, state, reason }, output: progress.output });
   for (;;) {
     // One deadline for every call. Close to it the calls get shorter, and each brings back the output so far.
     const leftMs = Math.max(1, deadline - Date.now());
     const timeoutMs = Math.max(1, Math.floor(Math.min(WAIT_SLICE_MS, leftMs - Math.min(LAST_ANSWER_MS, leftMs / 2))));
+    const callMs = Math.min(leftMs, timeoutMs + ANSWER_GRACE_MS);
+    const askedAt = Date.now();
     try {
       progress = await invokeDaemon('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs, startedAt, outputLimit: parsed.limit ?? DEFAULT_OUTPUT_LINES }], waitSchema, {
         paneDir: parsed.paneDir,
-        timeoutMs: Math.min(leftMs, timeoutMs + ANSWER_GRACE_MS),
+        timeoutMs: callMs,
+        oneDeadline: deadline !== Infinity,
       });
       lostSince = undefined;
     } catch (error) {
       if (describeFailure(error).code === 'ERR_RUNPANE_PANEL_NOT_FOUND') {
-        return { command: { ...progress.command, state: 'stopped', reason: 'Pane stopped it when its tab was closed.' } };
+        return lost('stopped', 'Pane stopped it when its tab was closed.');
       }
-      lostSince ??= Date.now();
-      if (Date.now() < deadline) {
-        if (Date.now() - lostSince >= LOST_PANE_MS) {
-          return { command: { ...progress.command, state: 'unknown', reason: 'Pane quit or stopped answering, so how it ended is unknown.' } };
+      const now = Date.now();
+      // A call that used up its time says Pane is quiet, not gone. Timers can fire a few ms early.
+      const quiet = now - askedAt >= callMs - 5;
+      if (quiet && deadline !== Infinity) lostSince = undefined;
+      else lostSince ??= now;
+      if (now < deadline) {
+        if (lostSince !== undefined && now - lostSince >= LOST_PANE_MS) {
+          return lost('unknown', 'Pane quit or stopped answering, so how it ended is unknown.');
         }
-        await new Promise(resolve => setTimeout(resolve, Math.min(RETRY_MS, deadline - Date.now())));
+        await new Promise(resolve => setTimeout(resolve, Math.min(RETRY_MS, deadline - now)));
         continue;
       }
     }
