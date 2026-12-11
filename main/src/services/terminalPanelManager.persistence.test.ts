@@ -1267,6 +1267,80 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     }
   });
 
+  describe('git committer identity in WSL terminals (#1935)', () => {
+    const wsl = { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/repo' };
+    const identityNames = ['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL'];
+    // The developer's own identity must not decide a result, and a test's must not reach the next.
+    beforeEach(() => {
+      for (const name of identityNames) { vi.stubEnv(name, ''); delete process.env[name]; }
+    });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    async function startInWsl(id: string): Promise<{ manager: TerminalPanelManager; panel: ToolPanel; env: PtyHostSpawnOpts['env'] }> {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      const spawn = vi.spyOn(ptyHost, 'spawn');
+      const panel = makePanel(id);
+      const manager = new TerminalPanelManager(inProcessEmulatorHost);
+      managers.push(manager);
+      panelManagerMock.getPanel.mockReturnValue(panel);
+      databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      await manager.initializeTerminal(panel, tempDir, wsl);
+      return { manager, panel, env: spawn.mock.calls.at(-1)![0].env };
+    }
+    const wslenv = (env: PtyHostSpawnOpts['env']) => (env.WSLENV ?? '').split(':');
+
+    it('does not name the identity variables in WSLENV when attribution is off', async () => {
+      Object.assign(configManager.getConfig(), { gitAttributionEnabled: false });
+      const { env } = await startInWsl('wsl-attribution-off');
+      for (const name of identityNames) {
+        expect(env[name]).toBeUndefined();
+        expect(wslenv(env)).not.toContain(name);
+      }
+      // Pane's own variables still cross into the distro.
+      expect(wslenv(env)).toEqual(expect.arrayContaining(['PANE_PORT', 'PANE_SESSION_ID', 'PANE_PANEL_ID', 'WORKTREE_PATH']));
+    });
+
+    it('names the identity variables in WSLENV when attribution is on', async () => {
+      Object.assign(configManager.getConfig(), { gitAttributionEnabled: true });
+      const { env } = await startInWsl('wsl-attribution-on');
+      expect(env.GIT_COMMITTER_NAME).toBe('Pane');
+      expect(env.GIT_COMMITTER_EMAIL).toBe('runpane@users.noreply.github.com');
+      expect(wslenv(env)).toEqual(expect.arrayContaining(identityNames));
+    });
+
+    it('still forwards an identity the person set on Windows when attribution is off', async () => {
+      vi.stubEnv('GIT_COMMITTER_NAME', 'Ada');
+      vi.stubEnv('GIT_COMMITTER_EMAIL', 'ada@example.com');
+      Object.assign(configManager.getConfig(), { gitAttributionEnabled: false });
+      const { env } = await startInWsl('wsl-own-identity');
+      expect(env.GIT_COMMITTER_NAME).toBe('Ada');
+      expect(wslenv(env)).toEqual(expect.arrayContaining(identityNames));
+    });
+
+    it('lists no unset Session variables, so the distro never gets them as empty strings', async () => {
+      Object.assign(configManager.getConfig(), { gitAttributionEnabled: false });
+      const { env } = await startInWsl('wsl-unset-role');
+      for (const name of ['PANE_ORCHESTRATION_SESSION_ID', 'GIT_CEILING_DIRECTORIES']) {
+        expect(env[name]).toBeUndefined();
+        expect(wslenv(env)).not.toContain(name);
+      }
+    });
+
+    it('keeps the identity variables out of WSLENV after a supervisor respawn', async () => {
+      Object.assign(configManager.getConfig(), { gitAttributionEnabled: false });
+      const spawn = vi.spyOn(ptyHost, 'spawn');
+      const { manager } = await startInWsl('wsl-respawn');
+      await manager.respawnAll();
+      expect(spawn.mock.calls.length).toBeGreaterThanOrEqual(2);
+      for (const [opts] of spawn.mock.calls) {
+        for (const name of identityNames) {
+          expect(opts.env[name]).toBeUndefined();
+          expect(wslenv(opts.env)).not.toContain(name);
+        }
+      }
+    });
+  });
+
   it('chooses "Yes, I trust this folder" in Claude\'s menu only when it names exactly the Session folder', async () => {
     vi.useFakeTimers();
     // Claude wraps the path inside a one-column margin: 38 characters a row at 40 columns.
