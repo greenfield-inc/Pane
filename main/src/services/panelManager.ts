@@ -365,7 +365,7 @@ class PanelManager {
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
         // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
-        // record, and only commitCommand writes the command; a stale renderer or remote snapshot
+        // record, and only updateCommand writes the command; a stale renderer or remote snapshot
         // keeps all three.
         // SAFETY: This database row belongs to the terminal panel above.
         const current = databaseService.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
