@@ -34,11 +34,14 @@ no agent working or waiting for you, no run script running and no worktree being
 removed, a toast offers **Tonight**, **Later** or **Restart now**:
 
 - **Restart now** quits Pane the normal way, installs the update and relaunches.
-  The next launch resumes every interrupted agent in every project on its saved
+  The next launch resumes every interrupted agent in every project, and the
+  orchestrator tab of every Session that is not archived, on its saved
   conversation, reopens the Pane that was open and skips the Resume dialog. It
   relaunches each agent with its resume command and types nothing into it. A
   Pane whose agent cannot resume stays interrupted and the toast says so; the
-  Resume dialog offers it when it belongs to the active project.
+  Resume dialog offers it when it belongs to the active project, and offers a
+  Session's orchestrator tab, named after the Session, whichever project is
+  active.
 - **Later** hides the toast for 4 hours. The sidebar button stays.
 - **Tonight** restarts between 2:00 and 5:00 local time, once nothing has run for
   an hour and the keyboard and mouse have been idle for 30 minutes. To cancel,

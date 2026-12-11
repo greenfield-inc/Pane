@@ -34,6 +34,8 @@ interface RestoreDeps {
   sessionManager: SessionManager;
   databaseService: DatabaseService;
   analyticsManager?: AnalyticsManager;
+  /** The owner Panes of Sessions that are not archived, whose orchestrator tabs resume too. */
+  sessionOwners?: () => ReadonlyArray<{ paneId: string; name: string }>;
 }
 
 let gate: UpdateIdleGate | null = null;
@@ -163,18 +165,19 @@ export function cancelRestartToUpdate(): void {
 
 /**
  * On the launch after a restart to update: resumes every interrupted agent in
- * every project and reports what came back. Returns the result to the first
+ * every project and every Session's orchestrator tab, and reports what came back. Returns the result to the first
  * caller only; null on any other launch.
  */
-export async function takeUpdateRestoreResult({ sessionManager, databaseService, analyticsManager }: RestoreDeps): Promise<UpdateRestoreResult | null> {
+export async function takeUpdateRestoreResult({ sessionManager, databaseService, analyticsManager, sessionOwners }: RestoreDeps): Promise<UpdateRestoreResult | null> {
   if (restoreTaken) return null;
   restoreTaken = true;
   const note = takeRestoreNote(getAppDirectory());
   if (!note) return null;
 
-  const sessionIds = databaseService.getAllProjects()
-    .flatMap(project => sessionManager.getResumableSessions(project.id))
-    .map(session => session.sessionId);
+  const sessionIds = [
+    ...databaseService.getAllProjects().flatMap(project => sessionManager.getResumableSessions(project.id)),
+    ...sessionManager.getResumableSessionOwners(sessionOwners?.() ?? []),
+  ].map(session => session.sessionId);
   let panesFailed: number;
   try {
     panesFailed = (await sessionManager.resumeInterruptedSessions(sessionIds)).failedSessionIds.length;

@@ -1593,7 +1593,27 @@ export class SessionManager extends EventEmitter {
   }
 
   getResumableSessions(projectId: number): ResumableSession[] {
-    const dbSessions = this.db.getAllSessions(projectId);
+    const result = this.resumableOf(this.db.getAllSessions(projectId));
+    console.log(`[SessionManager] Resumable sessions for project ${projectId}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
+    return result;
+  }
+
+  /**
+   * The Session orchestrator tabs to resume. Their owner Panes have no project, so
+   * `getResumableSessions` never sees them; `owners` are those of the Sessions that are not
+   * archived (`OrchestrationSessionManager.resumableOwnerPanes`), each named after its Session.
+   */
+  getResumableSessionOwners(owners: ReadonlyArray<{ paneId: string; name: string }>): ResumableSession[] {
+    const result = owners.flatMap(owner => {
+      const session = this.db.getSession(owner.paneId);
+      if (!session || session.archived) return [];
+      return this.resumableOf([session]).map(resumable => ({ ...resumable, sessionName: `Session: ${owner.name}` }));
+    });
+    console.log(`[SessionManager] Resumable Session orchestrators: ${result.length} of ${owners.length} Session(s)`);
+    return result;
+  }
+
+  private resumableOf(dbSessions: DbSession[]): ResumableSession[] {
     const interruptedSessions = dbSessions.filter(s => s.status === 'interrupted');
 
     const result: ResumableSession[] = [];
@@ -1624,7 +1644,6 @@ export class SessionManager extends EventEmitter {
       }
     }
 
-    console.log(`[SessionManager] Resumable sessions for project ${projectId}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
     return result;
   }
 

@@ -1948,10 +1948,11 @@ export function registerSessionHandlers(
   commandRegistry.register('sessions:get-resumable', async () => {
     try {
       const activeProject = sessionManager.getActiveProject();
-      if (!activeProject) {
-        return { success: true, data: [] };
-      }
-      const resumable = sessionManager.getResumableSessions(activeProject.id);
+      const resumable = [
+        ...(activeProject ? sessionManager.getResumableSessions(activeProject.id) : []),
+        // Session orchestrator tabs belong to no project, so they are offered whichever project is active.
+        ...sessionManager.getResumableSessionOwners(services.orchestrationSessionManager?.resumableOwnerPanes() ?? []),
+      ];
       return { success: true, data: resumable };
     } catch (error) {
       console.error('Failed to get resumable sessions:', error);

@@ -1794,6 +1794,16 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /**
+   * The owner Pane and name of each Session whose orchestrator tab may resume after a restart:
+   * not archived and not moving between machines. Read without the Session lock.
+   */
+  resumableOwnerPanes(): Array<{ paneId: string; name: string }> {
+    return this.store.read().sessions
+      .filter(session => session.archived !== true && !session.move)
+      .map(session => ({ paneId: session.internalSessionId, name: session.name }));
+  }
+
+  /**
    * Panes associated with a Session that is not archived, for the Session PR monitor. Reads the
    * in-memory store without taking the Session lock, like `workspaceMembership`.
    */
