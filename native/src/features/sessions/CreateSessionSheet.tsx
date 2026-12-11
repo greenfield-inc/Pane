@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { CONFIGURED_AGENT_IDS } from '@shared/agents';
@@ -14,20 +14,30 @@ import type { RemotePaneConnectionProfile, RemotePwaAffordances, RemotePwaSessio
 
 import { useDaemon } from '@/daemon';
 import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery } from '@/daemon/machines';
+import { AdvancedSection } from '@/features/panes/AdvancedSection';
 import { Notice } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
+import { agentChoice, sessionCreateInput } from './createSession';
 import { sessionsUnavailable, sessionViewArgs } from './hooks';
 
 /** Older hosts do not report their agents; the host still rejects one it cannot run. */
 const ALL_AGENTS: RemotePwaSessionAgents = { agents: [...CONFIGURED_AGENT_IDS], defaultAgent: DEFAULT_PANE_CHAT_AGENT };
 
 /**
- * Desktop's Create Session dialog for any saved machine: an optional name and that machine's
- * agents. Create goes to that machine.
+ * New's Session form for any saved machine: what the Session is for and a name, both optional,
+ * then one collapsed Advanced section with that machine's agents and whatever `advanced` adds
+ * (the machine picker, when the sheet shows the machine as one line). Create goes to that machine.
+ * `purpose` is held by the sheet, so picking another machine keeps what was typed.
  */
-export function CreateSessionForm({ machine, onCreated }: { machine: RemotePaneConnectionProfile; onCreated: (sessionId: string) => void }) {
+export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced, onCreated }: {
+  machine: RemotePaneConnectionProfile;
+  purpose: string;
+  onPurposeChange: (purpose: string) => void;
+  advanced?: ReactNode;
+  onCreated: (sessionId: string) => void;
+}) {
   const theme = useTheme();
   const queryClient = useQueryClient();
   const { profile: current } = useDaemon();
@@ -60,8 +70,10 @@ export function CreateSessionForm({ machine, onCreated }: { machine: RemotePaneC
 
   const submit = () => {
     if (create.isPending) return;
-    create.mutate({ name: name.trim() || defaultName, agent });
+    create.mutate(sessionCreateInput({ name, purpose, agent, defaultName }));
   };
+
+  const fieldColors = { color: theme.colors.text, borderRadius: theme.radius.md, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised };
 
   if (sessionsUnavailable(sessions.error)) {
     return <Notice testID="new-session-unavailable" message={`${machine.label} runs an older Pane without Sessions. Update Pane there, or start a Pane instead.`} />;
@@ -69,54 +81,63 @@ export function CreateSessionForm({ machine, onCreated }: { machine: RemotePaneC
 
   return (
     <View testID="new-session-sheet" style={styles.form}>
-      <View style={styles.section}>
-        <Text variant="callout" style={styles.bold}>Name your chat (optional)</Text>
+      <View style={styles.fields}>
+        <TextInput
+          testID="new-session-purpose"
+          accessibilityLabel="What is this Session for? (optional)"
+          value={purpose}
+          placeholder="What is this Session for? (optional)"
+          placeholderTextColor={theme.colors.textMuted}
+          selectionColor={theme.colors.accent}
+          autoFocus
+          multiline
+          onChangeText={onPurposeChange}
+          style={[theme.typography.body, styles.field, styles.purpose, fieldColors]}
+        />
         <TextInput
           testID="new-session-name"
-          accessibilityLabel="Name your chat (optional)"
+          accessibilityLabel="Name (optional)"
           value={name}
-          placeholder={defaultName}
+          placeholder="Name (optional)"
           placeholderTextColor={theme.colors.textMuted}
           selectionColor={theme.colors.accent}
           returnKeyType="done"
           onChangeText={setName}
           onSubmitEditing={submit}
-          style={[theme.typography.body, styles.field, {
-            color: theme.colors.text,
-            borderRadius: theme.radius.md,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surfaceRaised,
-          }]}
+          style={[theme.typography.body, styles.field, fieldColors]}
         />
       </View>
 
-      <View style={styles.section}>
-        <Text variant="callout" style={styles.bold}>Choose an agent</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Session agent" style={styles.agents}>
-          {sessionAgents.agents.map(option => {
-            const selected = option === agent;
-            return (
-              <Pressable
-                key={option}
-                testID={`new-session-agent-${option}`}
-                accessibilityRole="radio"
-                accessibilityLabel={PANE_CHAT_AGENT_LABELS[option]}
-                accessibilityState={{ selected }}
-                onPress={() => setPickedAgent(option)}
-                style={({ pressed }) => [styles.agent, {
-                  borderRadius: theme.radius.md,
-                  borderColor: selected ? theme.colors.accent : theme.colors.border,
-                  backgroundColor: selected ? theme.colors.selected : pressed ? theme.colors.surfacePressed : theme.colors.surface,
-                }]}
-              >
-                <Icon ios="bubble.left" android="chat_bubble" size={16} />
-                <Text variant="callout" tone={selected ? 'primary' : 'secondary'} style={styles.fill}>{PANE_CHAT_AGENT_LABELS[option]}</Text>
-                {option === sessionAgents.defaultAgent ? <Text variant="footnote" tone="muted">Default</Text> : null}
-              </Pressable>
-            );
-          })}
+      <AdvancedSection testID="new-session-advanced" summary={agentChoice(PANE_CHAT_AGENT_LABELS[agent], agent === sessionAgents.defaultAgent)}>
+        <View style={styles.section}>
+          <Text variant="callout" style={styles.bold}>Choose an agent</Text>
+          <View accessibilityRole="radiogroup" accessibilityLabel="Session agent" style={styles.agents}>
+            {sessionAgents.agents.map(option => {
+              const selected = option === agent;
+              return (
+                <Pressable
+                  key={option}
+                  testID={`new-session-agent-${option}`}
+                  accessibilityRole="radio"
+                  accessibilityLabel={PANE_CHAT_AGENT_LABELS[option]}
+                  accessibilityState={{ selected }}
+                  onPress={() => setPickedAgent(option)}
+                  style={({ pressed }) => [styles.agent, {
+                    borderRadius: theme.radius.md,
+                    borderColor: selected ? theme.colors.accent : theme.colors.border,
+                    backgroundColor: selected ? theme.colors.selected : pressed ? theme.colors.surfacePressed : theme.colors.surface,
+                  }]}
+                >
+                  <Icon ios="bubble.left" android="chat_bubble" size={16} />
+                  <Text variant="callout" tone={selected ? 'primary' : 'secondary'} style={styles.fill}>{PANE_CHAT_AGENT_LABELS[option]}</Text>
+                  {option === sessionAgents.defaultAgent ? <Text variant="footnote" tone="muted">Default</Text> : null}
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
-      </View>
+        {advanced}
+      </AdvancedSection>
 
       {/* An unconfirmed create says to check the list before trying again. */}
       {create.isError ? <Notice testID="new-session-error" danger message={create.error.message} /> : null}
@@ -133,10 +154,14 @@ export function CreateSessionForm({ machine, onCreated }: { machine: RemotePaneC
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   bold: { fontWeight: '600' },
-  form: { gap: 20 },
+  // Tight, so Start stays above the keyboard on a phone with the purpose focused.
+  form: { gap: 16 },
+  fields: { gap: 10 },
   section: { gap: 8 },
   // h-12 rounded-md border bg-surface-secondary px-3.
   field: { height: 48, paddingHorizontal: 12, borderWidth: 1 },
+  // Three lines of a first prompt; longer ones scroll inside the field.
+  purpose: { height: 84, paddingTop: 12, paddingBottom: 12, textAlignVertical: 'top' },
   agents: { gap: 8 },
   agent: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 12, borderWidth: 1 },
 });
