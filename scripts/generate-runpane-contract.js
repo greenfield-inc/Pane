@@ -10,7 +10,6 @@ const paths = {
   contract: path.join(rootDir, 'contracts', 'runpane', 'contract.json'),
   schema: path.join(rootDir, 'contracts', 'runpane', 'schema.json'),
   npmContract: path.join(rootDir, 'packages', 'runpane', 'src', 'generated', 'contract.ts'),
-  sharedContract: path.join(rootDir, 'shared', 'types', 'generatedRunpaneContract.ts'),
   sharedAgents: path.join(rootDir, 'shared', 'types', 'generatedAgents.ts'),
   pyContract: path.join(rootDir, 'packages', 'runpane-py', 'src', 'runpane', 'generated_contract.py'),
   fixture: path.join(rootDir, 'scripts', 'fixtures', 'runpane-contract.json'),
@@ -487,7 +486,6 @@ function main() {
 
   const outputs = new Map([
     [paths.npmContract, renderTypeScript(contract)],
-    [paths.sharedContract, renderTypeScript(contract)],
     [paths.sharedAgents, renderAgents(contract)],
     [paths.pyContract, renderPython(contract)],
     [paths.fixture, renderFixture(contract)],

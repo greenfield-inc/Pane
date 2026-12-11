@@ -69,18 +69,6 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           />
         </SettingRow>
         <SettingRow
-          settingId="developer-mode"
-          label="Developer mode"
-          description="Show raw agent JSON messages in an additional pane tab."
-          saveState={persistence.saveStates['developer-mode']}
-        >
-          <ImmediateToggle
-            label="Developer mode"
-            value={config.devMode === true}
-            onSave={(value) => persistence.saveConfig('developer-mode', { devMode: value })}
-          />
-        </SettingRow>
-        <SettingRow
           settingId="journey-timings"
           label="Journey timings"
           description="Time from your action to the result on screen, over the last 200 runs of each. Never leaves this device."

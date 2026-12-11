@@ -1,5 +1,5 @@
+import { getClaudeConfigDir } from '../../utils/env';
 import { promises as fs } from 'fs';
-import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { decodeJsonLine, listDir, textContent, timestampMs, type TranscriptEntry } from './tail';
@@ -15,7 +15,7 @@ import { decodeJsonLine, listDir, textContent, timestampMs, type TranscriptEntry
 const MAX_PROJECT_DIR_NAME = 200;
 
 function claudeProjectsRoot(): string {
-  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  return path.join(getClaudeConfigDir(), 'projects');
 }
 
 /** The directory name Claude Code files a working directory's transcripts under. */

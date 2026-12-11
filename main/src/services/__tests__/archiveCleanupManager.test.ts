@@ -111,6 +111,17 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(existsSync(f.source)).toBe(true);
   });
 
+  it('keeps a retained process\'s kernel start across restart, so a clock step cannot orphan it', async () => {
+    const f = fixture();
+    const job = await f.manager.prepare(f.session, true, false);
+    const kernelStart = '6a1f0c7e-3b44-4f0e-9a51-2a0c1d9e7b10:500';
+    job.processes = [{ pid: 1000001, parent: 1, started: 'Mon Nov 16 09:00:00 2026', kernelStart }, { pid: 1000002, parent: 1, started: 'Mon Nov 16 09:00:01 2026' }];
+    f.db.archiveSession(f.session.id, job);
+    const saved = f.db.getArchiveCleanupJobs()[0].processes;
+    expect(saved?.[0]).toEqual({ pid: 1000001, parent: 1, started: 'Mon Nov 16 09:00:00 2026', kernelStart });
+    expect(saved?.[1].kernelStart).toBeUndefined();
+  });
+
   it('captures before commit and terminates retained processes after a commit-before-enqueue crash', async () => {
     const f = fixture();
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
@@ -289,6 +300,24 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     f.restart();
     expect(f.progress.getActiveTasks()).toHaveLength(11);
     expect(f.progress.getActiveTasks().find(task => task.sessionId === f.session.id)?.status).toBe('failed');
+  });
+  it('dismisses completed rows without touching failed jobs, in memory or after a restart', async () => {
+    const f = fixture();
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.saveArchiveCleanupJob({ ...job, status: 'failed' });
+    for (const id of ['done-a', 'done-b', 'done-c']) {
+      f.db.saveArchiveCleanupJob({ ...job, sessionId: id, status: 'completed', endTime: new Date().toISOString() });
+    }
+    f.restart();
+    expect(f.progress.getActiveTasks()).toHaveLength(4);
+    f.manager.dismissCompleted('done-a');
+    expect(f.progress.getActiveTasks().map(task => task.sessionId).sort()).toEqual(['done-b', 'done-c', f.session.id].sort());
+    f.manager.dismissCompleted(f.session.id);
+    expect(f.progress.getActiveTasks().find(task => task.sessionId === f.session.id)?.status).toBe('failed');
+    f.manager.dismissCompleted();
+    expect(f.progress.getActiveTasks().map(task => task.sessionId)).toEqual([f.session.id]);
+    f.restart();
+    expect(f.progress.getActiveTasks().map(task => task.sessionId)).toEqual([f.session.id]);
   });
   it('atomically rolls back archive when persisting intent fails', async () => {
     const f = fixture();

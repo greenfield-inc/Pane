@@ -285,6 +285,21 @@ describe('RemoteDaemonClient with the fetch event stream transport', () => {
     client.disconnect();
   });
 
+  it('sends a browser tab\'s ask for a port\'s phone address while restoring (#1559)', async () => {
+    const host = createFakeHost();
+    const client = createClient(host);
+    let release!: () => void;
+    client.onRestore(() => new Promise<void>(resolve => { release = resolve; }));
+    await client.connect(); await flush();
+    expect(client.getState().status).toBe('restoring');
+    // A tab shown while the workspace comes back asks once, on mount; nothing asks again later.
+    await expect(client.invoke('ports:phone-address', [3000])).resolves.toBeNull();
+    const asks = host.requests.filter(request => request.url.endsWith('/invoke') && String(request.init?.body).includes('"ports:phone-address"'));
+    expect(asks).toHaveLength(1);
+    release(); await flush();
+    client.disconnect();
+  });
+
   it.each(['credentials:shared:get', 'credentials:shared:apply', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke'])(
     'sends %s from a client that never opened the event stream', async channel => {
       const host = createFakeHost();
@@ -1059,5 +1074,58 @@ describe('remote client storage', () => {
     expect(await loadRemoteProfiles(storage)).toEqual([PROFILE]);
     storage.values.set('pane.remotePwa.savedProfiles', '{not json');
     expect(await loadRemoteProfiles(storage)).toEqual([]);
+  });
+});
+
+describe('RemoteDaemonClient disconnected while the device sleeps', () => {
+  it('stays disconnected when the device wakes', async () => {
+    const host = createFakeHost();
+    const client = createClient(host);
+    await client.connect();
+    await flush();
+    client.suspend();
+    client.disconnect();
+    const requests = host.requests.length;
+
+    client.resume();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(host.requests.length).toBe(requests);
+    expect(client.getState().status).toBe('local');
+  });
+});
+
+describe('RemoteDaemonClient stream replaced while its runtime id is looked up', () => {
+  it('still reconnects when the newer stream goes silent after the older lookup finishes', async () => {
+    const host = createFakeHost();
+    const lookups: Array<(runtimeId: string) => void> = [];
+    const client = new RemoteDaemonClient({
+      profile: PROFILE,
+      transport: createFetchEventStreamTransport(host.fetch),
+      fetch: host.fetch,
+      runtimeId: () => new Promise<string>(resolve => { lookups.push(resolve); }),
+      clientLabel: 'Pane for iOS',
+      staleStreamTimeoutMs: 1_000,
+    });
+    await client.connect();
+    await flush();
+    // The first stream waits for the runtime id; a sleep and wake replace it.
+    client.suspend();
+    client.resume();
+    await flush();
+    const [first, ...later] = lookups;
+    expect(later.length).toBeGreaterThan(0);
+    for (const answer of later) answer('runtime-1');
+    await flush();
+    expect(client.getState().status).toBe('connected');
+
+    // The first stream's lookup finishes last, then the host goes silent.
+    first('runtime-1');
+    await flush();
+    const streams = host.streamCount;
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(host.streamCount).toBeGreaterThan(streams);
+    client.disconnect();
   });
 });

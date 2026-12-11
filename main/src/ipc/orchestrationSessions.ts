@@ -17,9 +17,8 @@ import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
-import { previewOrchestrationSessionArchive, updateOrchestrationSession } from './runpane';
+import { previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
-import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import {
   decodeOrchestrationSessionPayload,
   orchestrationExpectedRevisionSchema,

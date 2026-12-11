@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GitBranch, MessageSquare } from 'lucide-react';
 import type { Project } from '../types/project';
-import type { CreateSessionRequest } from '../types/session';
+import type { CreateSessionRequest } from '../../../shared/types/session';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';

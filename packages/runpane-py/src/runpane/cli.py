@@ -31,6 +31,7 @@ from .installers import (
     should_reuse_existing_pane,
     spawn_pane,
     spawn_pane_captured,
+    unfinished_install_error,
 )
 from .workspaces import read_workspace_summary
 from .daemon_client import resolve_pane_directory
@@ -170,6 +171,7 @@ NOTIFY_VALUE_FLAGS = {
     "--context": "notify_context",
     "--headline": "notify_headline",
     "--subhead": "notify_subhead",
+    "--act-in": "report_act_in",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -410,6 +412,8 @@ class ParsedArgs:
     # `--headline`, `--subhead`: the card's small text, on notify and report --state blocked.
     notify_headline: Optional[str] = None
     notify_subhead: Optional[str] = None
+    # `report --state blocked --act-in <panel-id>`: the tab the person must act in.
+    report_act_in: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
@@ -945,6 +949,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane report takes --choices and --questions only with --state blocked: they are the buttons on its question card.")
     if parsed.report_state != "blocked" and (parsed.notify_headline is not None or parsed.notify_subhead is not None):
         raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
+    if parsed.report_state != "blocked" and parsed.report_act_in is not None:
+        raise ValueError("runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.")
 
 
 def validate_conversation_args(parsed: ParsedArgs) -> None:
@@ -1920,6 +1926,11 @@ def install_or_update(parsed: ParsedArgs, telemetry_context: Optional[WrapperTel
         context["failure_stage"] = "install"
         context["failure_category"] = categorize_failure(error)
         raise
+    unfinished = unfinished_install_error(installed, resolved.format, target, artifact.file_name)
+    if unfinished is not None:
+        context["failure_stage"] = "install"
+        context["failure_category"] = categorize_failure(unfinished)
+        raise unfinished
 
     if target == "daemon":
         print("runpane: starting remote setup...")
@@ -1938,7 +1949,7 @@ def install_or_update(parsed: ParsedArgs, telemetry_context: Optional[WrapperTel
             context["failure_category"] = categorize_failure(error)
             raise
 
-    print(f"Pane {installed.install_kind}: {installed.executable_path}")
+    print(f"Pane {'found' if installed.install_kind == 'existing' else 'installed'}: {installed.executable_path}")
     return 0
 
 

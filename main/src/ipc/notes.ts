@@ -1,3 +1,4 @@
+import { getClaudeConfigDir, getCodexHomeDir } from '../utils/env';
 import type { IpcMain } from 'electron';
 import fs from 'fs';
 import os from 'os';
@@ -65,9 +66,9 @@ export function registerNotesHandlers(ipcMain: IpcMain, services: AppServices, c
     const notesEnabled = services.configManager.getConfig().notesEnabled === true;
     const preamble = notesEnabled && all.some(note => note.scope.kind !== 'global') ? SCOPED_NOTE_INSTRUCTIONS : '';
     const global = owned(GLOBAL);
-    const codexRoot = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    const codexRoot = getCodexHomeDir();
     const codexOverride = path.join(codexRoot, 'AGENTS.override.md');
-    write('Claude', path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'CLAUDE.md'), global, preamble);
+    write('Claude', path.join(getClaudeConfigDir(), 'CLAUDE.md'), global, preamble);
     write('Codex', fs.existsSync(codexOverride) ? codexOverride : path.join(codexRoot, 'AGENTS.md'), global, preamble);
     const cursorDirectory = process.env.CURSOR_CONFIG_DIR || path.join(os.homedir(), '.cursor');
     const cursorRules = path.join(cursorDirectory, 'rules', 'pane-memories.mdc');

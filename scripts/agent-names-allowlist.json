@@ -39,21 +39,9 @@
     "reason": "Persisted record shape: the legacy toolType 'claude' column.",
     "count": 1
   },
-  "frontend/src/types/config.ts": {
-    "reason": "Persisted record shape: the legacy toolType 'claude' column.",
-    "count": 1
-  },
-  "frontend/src/types/session.ts": {
-    "reason": "Persisted record shape: the legacy toolType 'claude' column.",
-    "count": 2
-  },
   "frontend/src/utils/missionControlGrouping.ts": {
     "reason": "Mission Control reads Claude and Codex transcripts (vendor file formats).",
     "count": 2
-  },
-  "main/src/daemon/bootstrap.ts": {
-    "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
-    "count": 1
   },
   "main/src/database/database.ts": {
     "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
@@ -77,7 +65,7 @@
   },
   "main/src/ipc/runpane.ts": {
     "reason": "Deferred terminal composer delivery, readiness and resume per agent.",
-    "count": 51
+    "count": 49
   },
   "main/src/ipc/runpaneComposerEvidence.ts": {
     "reason": "Deferred terminal composer delivery evidence per agent.",
@@ -118,10 +106,6 @@
   "main/src/services/claudePrompts/claudePromptQuestion.ts": {
     "reason": "Deferred terminal status: wording for Claude Code's own terminal permission prompts.",
     "count": 2
-  },
-  "main/src/services/cliManagerFactory.ts": {
-    "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
-    "count": 4
   },
   "main/src/services/leaderboardService.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
@@ -205,7 +189,7 @@
   },
   "main/src/services/setupTransfer.ts": {
     "reason": "Persisted record shape: the setup export format names agents.",
-    "count": 4
+    "count": 1
   },
   "main/src/services/skillCacheManager.ts": {
     "reason": "Deferred terminal launch: one agent's subagent flags.",
@@ -245,14 +229,6 @@
   },
   "main/src/services/workspaceStateReader.ts": {
     "reason": "Deferred terminal composer: reads the agent from persisted panel state.",
-    "count": 2
-  },
-  "main/src/types/config.ts": {
-    "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
-    "count": 2
-  },
-  "main/src/types/session.ts": {
-    "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
     "count": 2
   },
   "main/src/utils/claudeCodeTest.ts": {
@@ -303,6 +279,10 @@
     "reason": "Vendor file formats: usage parsed from each agent's own transcripts.",
     "count": 1
   },
+  "shared/types/config.ts": {
+    "reason": "Persisted record shape: the legacy toolType 'claude' column.",
+    "count": 1
+  },
   "shared/types/customCommandResume.ts": {
     "reason": "Deferred terminal resume: custom command resume modes per agent.",
     "count": 13
@@ -313,6 +293,10 @@
   },
   "shared/types/missionControl.ts": {
     "reason": "Mission Control reads Claude and Codex transcripts (vendor file formats).",
+    "count": 2
+  },
+  "shared/types/session.ts": {
+    "reason": "Persisted record shape: the legacy toolType 'claude' column.",
     "count": 2
   },
   "shared/types/sessionImport.ts": {

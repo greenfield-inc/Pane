@@ -36,7 +36,8 @@ import {
   resolveExistingPanePath,
   shouldReuseExistingPane,
   spawnPane,
-  spawnPaneCaptured
+  spawnPaneCaptured,
+  unfinishedInstallError
 } from './installers';
 import {
   runAgentsDoctor,
@@ -92,7 +93,8 @@ import {
   runReposUpdate,
   runWatch,
   runPrWatchCommand,
-  runWorkspaceState
+  runWorkspaceState,
+  isInteractiveShell
 } from './localControl';
 import { detectPlatform } from './platform';
 import { resolveRelease } from './releases';
@@ -621,10 +623,6 @@ async function runNoArgsEntrypoint(telemetryContext: WrapperTelemetryContext): P
   return runInteractiveWizard(telemetryContext);
 }
 
-function isInteractiveShell(): boolean {
-  return Boolean(input.isTTY && output.isTTY && !process.env.CI);
-}
-
 async function runInteractiveWizard(telemetryContext: WrapperTelemetryContext): Promise<number> {
   prompts.intro('Pane setup');
   const action = await prompts.select({
@@ -818,6 +816,12 @@ export async function installOrUpdate(parsed: ParsedArgs, telemetryContext?: Wra
     context.failureStage = 'install';
     context.failureCategory = categorizeFailure(error);
     throw error;
+  }
+  const unfinished = unfinishedInstallError(installed, { format: resolved.format, target, fileName: artifact.fileName });
+  if (unfinished) {
+    context.failureStage = 'install';
+    context.failureCategory = categorizeFailure(unfinished);
+    throw unfinished;
   }
 
   if (target === 'daemon') {

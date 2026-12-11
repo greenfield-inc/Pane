@@ -1,5 +1,5 @@
+import { resolvePaneDir } from './env';
 import fs from 'fs/promises';
-import os from 'os';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { boundary, decodeBoundary } from './boundaryDecoder';
@@ -314,7 +314,7 @@ async function allowFailureEvent(event: string, properties: WrapperTelemetryProp
 }
 
 function appDirectory(): string {
-  return process.env.PANE_DIR || process.env.FOOZOL_DIR || path.join(os.homedir(), '.pane');
+  return resolvePaneDir();
 }
 
 async function getOrCreateWrapperInstallId(): Promise<string> {

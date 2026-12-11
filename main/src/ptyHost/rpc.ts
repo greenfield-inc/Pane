@@ -157,7 +157,7 @@ export function isPtyHostResponse(frame: Parameters<typeof decodeBoundary>[0]): 
       boundary.object({
         id: boundary.number,
         ok: boundary.literal(true),
-        result: boundary.optional(boundary.object({ ptyId: boundary.string, pid: boundary.number })),
+        result: boundary.optional(boundary.object({ ptyId: boundary.string, pid: boundary.number, bundledConpty: boundary.optional(boundary.boolean) })),
       }),
       boundary.object({
         id: boundary.number,
@@ -177,7 +177,7 @@ export function isPtyHostResponse(frame: Parameters<typeof decodeBoundary>[0]): 
 /**
  * Convert a classified `PtyHostSpawnError` into a regular `Error`, preserving
  * the `code` on a `.code` property so main's Node-fallback classifier at
- * `AbstractCliManager.ts:604-717` can branch on it without re-parsing the
+ * `spawnPtyProcess` in `claudeCodeManager.ts` can branch on it without re-parsing the
  * message string.
  */
 function toError(spawnError: PtyHostSpawnError): Error {

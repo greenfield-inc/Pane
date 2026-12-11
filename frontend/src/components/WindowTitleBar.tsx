@@ -141,7 +141,6 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   const activeView = useNavigationStore(state => state.activeView);
   const activeSession = useSessionStore(state => {
     if (!state.activeSessionId) return undefined;
-    if (state.activeMainRepoSession?.id === state.activeSessionId) return state.activeMainRepoSession;
     return state.sessions.find(session => session.id === state.activeSessionId);
   });
   const activeSessionId = useSessionStore(state => state.activeSessionId);
@@ -165,8 +164,11 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToPaneChat = useNavigationStore(state => state.navigateToPaneChat);
   const selectOrchestrationSession = useOrchestrationSessionStore(state => state.select);
+  // The repository view ('project') names its project alone, from the first frame: its own Pane loads after.
+  const viewedProjectName = useNavigationStore(state => (state.activeView === 'project' ? projects.find(project => project.id === state.activeProjectId)?.name : undefined));
   const paneTitle = activeView === 'sessions' ? resolvePaneTitle(activeSession, projects) : null;
-  const title = activeView === 'sessions' ? paneTitle ?? (activeSessionId ? { project: 'Pane', pane: activeSession?.name ?? activeSessionId } : null)
+  const title = activeView === 'project' ? (viewedProjectName ? { project: viewedProjectName, pane: '' } : null)
+    : activeView === 'sessions' ? paneTitle ?? (activeSessionId ? { project: 'Pane', pane: activeSession?.name ?? activeSessionId } : null)
     : activeView === 'pane-chat' && orchestrationName ? { project: 'Session', pane: orchestrationName } : null;
   const windowTitle = formatPaneTitle(title);
   // In All machines every row comes from some machine, so the header names the one this is on.

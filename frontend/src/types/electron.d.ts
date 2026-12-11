@@ -4,10 +4,11 @@ import type { PreferencesApi } from '../../../shared/types/preferences';
 import type { VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
 import type { DictationStreamApi } from '../utils/dictationStreamSocket';
 // Type definitions for Electron preload API
-import type { Session, SessionOutput, GitStatus, VersionInfo, VersionUpdateInfo } from './session';
+import type { Session, SessionOutput, VersionInfo, VersionUpdateInfo } from './session';
+import type { GitStatus } from '../../../shared/types/session';
 import type { Project } from './project';
 import type { Folder } from './folder';
-import type { AppConfig, UpdateConfigRequest } from './config';
+import type { AppConfig, UpdateConfigRequest } from '../../../shared/types/config';
 import type { SessionCreationPreferences } from '../stores/sessionPreferencesStore';
 import type { HostNavigationMemory, LaunchChat } from '../../../shared/types/hostNavigation';
 import type { TestNotificationResult } from '../../../shared/types/notifications';
@@ -76,7 +77,7 @@ import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult } 
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
-import type { CreateSessionRequest } from './session';
+import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import type { ProjectEnvVar, ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
 import type { PaneSecretsOverview, SecretLeaseStartRequest, SecretLeaseStartResult } from '../../../shared/types/paneSecrets';
@@ -839,7 +840,7 @@ interface ElectronAPI {
 
   // Analytics tracking
   analytics: {
-    getIdentity: () => Promise<IPCResponse<import('./config').AnalyticsIdentity>>;
+    getIdentity: () => Promise<IPCResponse<import('../../../shared/types/config').AnalyticsIdentity>>;
     onMainEvent: (callback: (event: { eventName: string; properties: import('../../../shared/validation/boundaryDecoder').JsonObject }) => void) => () => void;
     syncDistinctId: (distinctId: string) => void;
     redeemAttribution: () => Promise<IPCResponse<void>>;

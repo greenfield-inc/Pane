@@ -11,7 +11,7 @@
  *   `terminalPanelManager.ts:194-198` where `wsl.exe` ignores cwd and the `cd`
  *   is baked into the bash command.
  * - `exit` events MUST carry `exitCode: number | null` and `signal: number | null`
- *   verbatim; SIGSEGV/SIGABRT/SIGBUS detection at `AbstractCliManager.ts:781-795`
+ *   verbatim; SIGSEGV/SIGABRT/SIGBUS detection at `setupProcessHandlers` in `claudeCodeManager.ts`
  *   depends on the raw signal number surviving RPC serialization.
  */
 
@@ -28,6 +28,11 @@ export interface PtyHostSpawnOpts {
   env: Record<string, string>;
   /** Terminal type name; defaults to `xterm-256color` in the host when omitted. */
   name?: string;
+  /**
+   * Windows: start on the ConPTY node-pty bundles, falling back to the built-in
+   * one. Only for a caller that answers `CSI c` (see `bundledConpty.ts`).
+   */
+  bundledConpty?: boolean;
 }
 
 /**
@@ -50,12 +55,14 @@ export type PtyHostRequest =
   | { id: number; method: 'pause'; args: { ptyId: string } }
   | { id: number; method: 'resume'; args: { ptyId: string } };
 
-export type PtyHostSuccessResult = { ptyId: string; pid: number } | void;
+/** `bundledConpty`: the PTY runs on the ConPTY node-pty bundles (Windows, when `bundledConpty` was asked for and it started). */
+export type PtyHostSpawnResult = { ptyId: string; pid: number; bundledConpty?: boolean };
+export type PtyHostSuccessResult = PtyHostSpawnResult | void;
 
 /**
  * Classified spawn error.
  *
- * Main's Node-fallback loop at `AbstractCliManager.ts:604-717` branches on
+ * Main's Node-fallback loop at `spawnPtyProcess` in `claudeCodeManager.ts` branches on
  * `code` to decide whether to retry with the Node-executable path:
  * - `ENOENT`: binary not found on PATH.
  * - `E193`: Windows error 193; npm-bin-stub (non-PE-exec) case.
@@ -71,7 +78,7 @@ export type PtyHostSpawnError = {
  * Response to a `PtyHostRequest`, discriminated on `ok`.
  *
  * Success shape depends on the method:
- * - `spawn` resolves to `{ ptyId: string; pid: number }`.
+ * - `spawn` resolves to a `PtyHostSpawnResult`.
  * - `write` / `resize` / `kill` / `ack` resolve to `void`.
  *
  * Failure always carries a `PtyHostSpawnError`.
@@ -85,7 +92,7 @@ export type PtyHostResponse =
  *
  * `exit.signal` is intentionally typed as `number | null` rather than a
  * `NodeJS.Signals` name; preserving the raw numeric form is required for
- * SIGSEGV/SIGABRT/SIGBUS detection at `AbstractCliManager.ts:781-795`.
+ * SIGSEGV/SIGABRT/SIGBUS detection at `setupProcessHandlers` in `claudeCodeManager.ts`.
  */
 export type PtyHostEvent =
   | { type: 'data'; ptyId: string; data: string }

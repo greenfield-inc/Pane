@@ -146,7 +146,7 @@ A profile's SVG photo replaces the initials: yours, set in the Profiles tab
 one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
 keyboard focus. While it works, a grey spinner sits on the right, before the
 approvals count; an idle row shows none. In All machines, Session and Pane rows
-aren't tinted in their machine's colour: each ends with the machine's mark, and
+have no bar of their machine's colour: each ends with the machine's mark, and
 the row's actions take the mark's place on hover.
 With Profiles off, New, the `+` and the rows are as described below.
 
@@ -784,8 +784,7 @@ toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
 its identity, conversation history, and Pane associations. Restore the
-Session from the sidebar’s Archived section, and its Panes from the Archived
-Panes list.
+Session, and its Panes, from the archive icon at the bottom of the sidebar.
 
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it
@@ -973,8 +972,9 @@ else:
 
 1. **Which agent do you use?** Claude Code, Codex or Cursor, showing only the
    agents this computer supports. An agent whose CLI Pane can't find says "Not
-   found on this computer", with an install link. The screen says Pane runs it
-   with its permission prompts off, as Pane always launches these agents.
+   found on this computer", with an install link. Pane launches these agents
+   with their permission prompts off, as Settings → AI & Agents → Session
+   defaults says (where a custom launch command changes that).
    When Claude Code then shows its one-time bypass-permissions warning in the
    Onboarding Session, Pane answers "Yes, I accept" in the terminal, and Claude
    records the acceptance itself. Pane never edits Claude's config files while
@@ -1916,7 +1916,8 @@ what to do on each wake, timeout, reset and error).
 Never sleep-poll your own background task output. WATCH ERROR/nonzero exit
 means failure: re-read every worker's status, then re-arm once; a second
 failure goes to `runpane doctor --report`. A superseded cursor means keep the
-replacement. A normal expiry means re-arm with the next dispatch.
+replacement; a watch's own retries and reconnects never supersede it. A normal
+expiry means re-arm with the next dispatch.
 
 
 ## Worker reports
@@ -2042,6 +2043,16 @@ panel <panel-id> ready|exited`) and clears the expectation. The entry's
 `lastOutput` is the agent's last reply from its transcript, or else the last
 20 lines on its screen (`lastOutputSource: transcript|screen`), cut to 2,000
 characters with the end kept. A report clears the expectation.
+
+An agent tab runs its agent inside a shell, so an agent that exits back to
+that shell (a launch that failed, a crash) ends no panel and journals no
+`panel.exited`. Its expectation would then refuse every later dispatch with
+`ERR_RUNPANE_REPORT_OUTSTANDING`. Instead, a `panels submit` to a tab whose
+launch command has exited settles it first (`releaseExited()` in
+`expectedReports.ts`): Pane journals the `agent.report.missing` the agent owed
+(`reason: exited`), or drops a reservation whose work was never sent, then
+delivers the new work. A live agent that owes a report still refuses new
+report-expected work.
 
 An agent can end its turn while work it started keeps running. Pane reads
 that from the screen: Claude Code counts running background shells in its
@@ -2173,7 +2184,8 @@ default), a Session has one voice to the person: its orchestrator.
   already answers (D-79). The answer goes straight to the asking tab, whether or
   not the orchestrator is running: `answer: Q-n → <answer> (by you)`, once its
   agent is at its prompt ([docs/PANE_NOTIFY.md](PANE_NOTIFY.md) has the rule).
-  An answer Pane can't type shows in `runpane inbox` as `undelivered`; the
+  An answer Pane can't type shows in `runpane inbox` as `undelivered`, and
+  `runpane inbox ack` names each one it clears that Pane could not type; the
   orchestrator passes it on unless its tab closed. A relayed question stays
   open after its worker's tab closes, since its orchestrator can still read a
   reply to it (the reply goes to the orchestrator). The tab can
@@ -2289,7 +2301,10 @@ only while one of its tool or agent terminals is live, not for the dock alone.
 Agents show pages and files with `runpane panels open --file <path>` or
 `--url <url>`. Files open in an editor tab with read-only previews for supported
 formats; HTML opens as editable source. Use `--url` with an HTTP, HTTPS or file
-URL for a live browser tab. By default the tab opens in split view:
+URL for a live browser tab. `--url` also takes a pane:// link to a tab
+(`pane://open?pane=<pane-id>&panel=<panel-id>`, as `runpane links create
+--pane <id> --panel <id>` prints): it opens nothing new, brings that tab
+forward in its own Pane, and needs no `--pane`. By default the tab opens in split view:
 the first one splits the stage to the right of the conversation, and later ones
 join that side group as tabs. A page opened while you are looking at another
 Session or Pane is in that side group when you come back, without taking focus

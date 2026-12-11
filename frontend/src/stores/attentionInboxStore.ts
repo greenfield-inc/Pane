@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { SETTINGS_PREFERENCE_KEYS } from '../types/settings';
 import { API } from '../utils/api';
-import { rollupAgentState } from '../utils/agentStatus';
+import { rollupAgentState } from '../../../shared/utils/agentStatus';
 import { usePanelStore } from './panelStore';
 import { useSessionStore } from './sessionStore';
 

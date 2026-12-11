@@ -14,7 +14,6 @@ import { switchMark } from '../../../../shared/switchMarks';
 import { useSessionShow } from '../../contexts/SessionShowContext';
 import { toAssistantMessage } from '../agentChat/convertMessage';
 import type { ActiveMachine } from '../../stores/activeMachineStore';
-import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
@@ -33,8 +32,9 @@ import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../..
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
-import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
-import { ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
+import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, useElementWidth, usePhoneWidth } from './ChatComposerControls';
+import { statusMenuFitsRow } from '../../../../shared/chatStatusBar';
+import { ChatStatusBar, ChatStatusMenu, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
 import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
@@ -60,6 +60,8 @@ import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
+import { isImeComposing } from '../../utils/ime';
+import { reportActionFailure } from '../../stores/errorStore';
 
 /** A small preview of an attached image, read from the dropped or pasted file itself. */
 function ImagePreview() {
@@ -165,7 +167,27 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
   const anchor = useRef<ScrollAnchor | undefined>(undefined);
   const newer = useRef(hasNewer);
   newer.current = hasNewer;
-  const record = useCallback(() => { if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current); }, [viewport]);
+  const recordRaf = useRef(0);
+  const recordImmediate = useCallback(() => {
+    if (recordRaf.current) {
+      cancelAnimationFrame(recordRaf.current);
+      recordRaf.current = 0;
+    }
+    if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current);
+  }, [viewport]);
+  const record = useCallback(() => {
+    if (recordRaf.current) return;
+    recordRaf.current = requestAnimationFrame(() => {
+      recordRaf.current = 0;
+      if (viewport.current) anchor.current = readAnchor(viewport.current, newer.current);
+    });
+  }, [viewport]);
+  useEffect(() => () => {
+    if (recordRaf.current) {
+      cancelAnimationFrame(recordRaf.current);
+      recordRaf.current = 0;
+    }
+  }, []);
   const previous = useRef({ start, length });
   /** The row just placed, held there for about 10 frames: assistant-ui sees the same prepend a commit later and moves the scroll by the height change, which is wrong when the window also trimmed its newest end. */
   const held = useRef<{ id: string; offset: number; frames: number } | undefined>(undefined);
@@ -191,11 +213,11 @@ function useWindowAnchor(viewport: RefObject<HTMLElement | null>, start: number 
         held.current = { id: row.id, offset: row.offset, frames: 10 };
         break;
       }
-      record();
+      recordImmediate();
     }
     // Not re-read otherwise: right after new content renders, a chat that follows the
     // live end has not scrolled yet, and reading then would mistake it for a reader.
-  }, [viewport, start, length, record]);
+  }, [viewport, start, length, recordImmediate]);
   // Every commit while held, and each frame until the hold ends: put the row back. A gesture ends the hold.
   useLayoutEffect(() => { if (held.current) hold(); });
   useEffect(() => {
@@ -403,8 +425,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const agentName = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const commands = useMemo(() => menuCommands(view?.commands ?? [], clearable), [view?.commands, clearable]);
   // The same set while the names stay the same, so a published view does not re-render every message.
-  const skillKey = JSON.stringify([...skillNames(view?.commands ?? [])].sort());
-  const skills = useMemo(() => new Set(decodeBoundary(JSON.parse(skillKey), boundary.array(boundary.string))), [skillKey]);
+  const skillsRef = useRef<{ key: string; set: ReadonlySet<string> }>({ key: '', set: new Set() });
+  const skills = useMemo(() => {
+    const names = [...skillNames(view?.commands ?? [])].sort();
+    const key = names.join('\0');
+    if (skillsRef.current.key === key) return skillsRef.current.set;
+    const next = new Set(names);
+    skillsRef.current = { key, set: next };
+    return next;
+  }, [view?.commands]);
   const { onOpenFile } = actions;
   const references = useMemo<ChatReferences>(() => ({
     skills,
@@ -422,6 +451,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const settingsLocked = disabled || view?.status !== 'idle';
   const actionsRef = useRef<HTMLDivElement>(null);
   const phone = usePhoneWidth(actionsRef);
+  const rowWidth = useElementWidth(actionsRef);
   const footerRef = useRef<HTMLDivElement>(null);
   useDockSize(findRootRef, footerRef);
   /** The bar's "2 queued": brings the queue into view and puts focus on its first row. */
@@ -748,6 +778,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
   const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
   const dictatedWords = hasDictationWords(dictation);
+  // "…" (the status bar's menu) is on the composer's row when this window can use that row and it has room; otherwise on the status line.
+  const menuOnRow = !readOnly && statusMenuFitsRow(rowWidth, { working, mic: !stopped && dictation.ready, dictating: dictation.phase !== 'idle' });
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
@@ -771,7 +803,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         restart={!readOnly && !(stoppedNotice && stopped)}
         onRestart={() => void act(() => client.restart(panelId))}
         onSignIn={() => void act(() => client.signIn(panelId))}
-        onInstall={url => void window.electronAPI?.openExternal(url)}
+        onInstall={url => void reportActionFailure('Could not open the link', window.electronAPI?.openExternal(url))}
         onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
@@ -842,7 +874,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
         {view && <ChatStatusBar context={view.context} tasks={view.tasks}
-          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} onClear={clearable && !disabled ? requestClear : undefined}
+          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={!menuOnRow} onClear={clearable && !disabled ? requestClear : undefined}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
@@ -873,7 +905,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onKeyDown={event => {
               // Keys that pick an IME candidate are the input method's. Safari reports the commit
               // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (isImeComposing(event)) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();
@@ -923,6 +955,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               ? <ChatRiskyModeMarker setting={riskySetting(composerRow)} />
               : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
             {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
+            {/* "…" for the status bar: here, so the bar takes no row when it has nothing to say. */}
+            {view && menuOnRow && <ChatStatusMenu />}
             <div className="chat-composer-end">
               {phone
                 ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />

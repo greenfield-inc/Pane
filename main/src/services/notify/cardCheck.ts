@@ -1,5 +1,5 @@
 import { PaneError } from '../../../../shared/paneError';
-import { NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import { isTabLink, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 
 /**
  * The approval card contract (D-342.2, D-347): a title of about 80 to 100 characters on one line,
@@ -102,7 +102,7 @@ const HTML_PAGE = /\.html?$/iu;
 /** Whether a link opens an HTML page, a local file or an http(s) page. */
 function isHtmlPage(link: NotifyLink): boolean {
   if ('path' in link) return HTML_PAGE.test(link.path.replace(/#.*$/u, ''));
-  if (!('url' in link)) return false;
+  if (isTabLink(link) || !('url' in link)) return false;
   try {
     return HTML_PAGE.test(new URL(link.url).pathname);
   } catch {

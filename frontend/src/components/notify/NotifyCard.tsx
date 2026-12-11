@@ -14,6 +14,7 @@ import { ClampedText } from './ClampedText';
 import { HealthCardBody } from '../machineHealth/HealthCardBody';
 import { isHealthCard, remoteMachineName, reviewHealthCard, type HealthNotifyItem } from '../machineHealth/healthCardActions';
 import { endsTextSelection, notePress } from '../../utils/textSelection';
+import { isImeComposing } from '../../utils/ime';
 
 /** The compact strip shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
@@ -368,7 +369,7 @@ function TextField({ value, onChange, onSubmit, placeholder, onFieldFocusRequest
   useEffect(() => {
     if (autoFocus || focusKey > 0) focusAfterRequest(field(), onFieldFocusRequest);
     // Focus when the field appears (autoFocus) and whenever focusKey asks again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- focuses on mount and when focusKey asks again, not on every prop change
   }, [focusKey]);
   const hasText = value.trim().length > 0;
   const fieldProps = {
@@ -399,7 +400,7 @@ function TextField({ value, onChange, onSubmit, placeholder, onFieldFocusRequest
           {...fieldProps}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !isImeComposing(event)) {
               event.preventDefault();
               onSubmit();
             }

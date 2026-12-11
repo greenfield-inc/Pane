@@ -71,7 +71,7 @@ export function prepareSessionWorkspace(
   ensurePrivateFolder(cwd);
   // Earlier builds wrote this switch for the removed progress view.
   const legacyProgressStatus = path.join(cwd, LEGACY_PROGRESS_STATUS);
-  if (fs.existsSync(legacyProgressStatus) && fs.lstatSync(legacyProgressStatus).isFile()) fs.unlinkSync(legacyProgressStatus);
+  if (lstatOrMissing(legacyProgressStatus)?.isFile()) fs.unlinkSync(legacyProgressStatus);
   const content = sessionInstructions(sessionId, profile, record);
   writeManagedInstructions(path.join(cwd, 'AGENTS.md'), content);
   // Claude resolves imports before the first turn; Cursor also reads AGENTS.md.
@@ -83,7 +83,7 @@ export function prepareSessionWorkspace(
     if (fs.lstatSync(runtimeDirectory).isSymbolicLink()) throw new Error('Session runtime directory must not be a symbolic link');
     for (const [name, content] of Object.entries(runtimeFiles(cwd, record))) {
       const file = path.join(runtimeDirectory, name);
-      if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink()) throw new Error('Session runtime file must not be a symbolic link');
+      if (lstatOrMissing(file)?.isSymbolicLink()) throw new Error('Session runtime file must not be a symbolic link');
       fs.writeFileSync(file, content, { mode: 0o700 });
     }
     writeManagedInstructions(path.join(cwd, 'runtime-context.md'), wslRouting(record));
@@ -232,9 +232,8 @@ function isSessionSkillFolder(name: string): boolean {
 
 /** Real directories only: a symbolic link here could send the write outside the Session folder. */
 function isPlainDirectoryOrMissing(directory: string): boolean {
-  if (!fs.existsSync(directory)) return true;
-  const stat = fs.lstatSync(directory);
-  return stat.isDirectory() && !stat.isSymbolicLink();
+  const stat = lstatOrMissing(directory);
+  return !stat || (stat.isDirectory() && !stat.isSymbolicLink());
 }
 
 /** Writes /wrap-up for Claude Code and Codex; a copy the user rewrote (no marker) is left alone. */
@@ -245,8 +244,9 @@ function writeWrapUpSkills(cwd: string): void {
     const file = path.join(cwd, folder, ...WRAP_UP_SKILL_PATH);
     const directories = [path.join(cwd, folder), path.join(cwd, folder, 'skills'), path.dirname(file)];
     if (!directories.every(isPlainDirectoryOrMissing)) continue;
-    if (fs.existsSync(file)) {
-      if (!fs.lstatSync(file).isFile()) continue;
+    const entry = lstatOrMissing(file);
+    if (entry) {
+      if (!entry.isFile()) continue;
       const previous = fs.readFileSync(file, 'utf8');
       if (previous === content || !previous.includes(MANAGED_SKILL_MARKER)) continue;
     }

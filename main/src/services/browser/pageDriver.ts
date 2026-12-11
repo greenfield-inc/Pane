@@ -29,6 +29,7 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'DOM.querySelector',
   'DOM.setFileInputFiles',
   'Emulation.setFocusEmulationEnabled',
+  'Page.setWebLifecycleState',
   'Emulation.setDeviceMetricsOverride',
   'Emulation.clearDeviceMetricsOverride',
   'Emulation.setTouchEmulationEnabled',
@@ -205,6 +206,10 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
+  private awake = false;
+  /** The page was frozen for idling, and stays so until it is woken (a detached debugger does not thaw it). */
+  private frozen = false;
+  private awakeChanges: Promise<void> = Promise.resolve();
   private unfocusTimer: NodeJS.Timeout | undefined;
   private screenshots: Promise<void> = Promise.resolve();
   private actions: Promise<void> = Promise.resolve();
@@ -294,9 +299,53 @@ export class PageDriver {
   private unfocusNow(): void {
     clearTimeout(this.unfocusTimer);
     this.unfocusTimer = undefined;
+    // A page kept awake stays visible and focused until it is let idle (setAwake).
+    if (this.awake) return;
     // A closed page has nothing to give focus back to; touching its debugger would throw.
     if (this.contents.isDestroyed()) return;
     if (this.contents.debugger.isAttached()) void this.send('Emulation.setFocusEmulationEnabled', { enabled: false }).catch(() => undefined);
+  }
+
+  /**
+   * Keeps the page awake, or lets it idle. Awake, Chromium treats the page as visible and focused
+   * wherever it is (a hidden window, a minimized or covered one, a locked screen): its timers and
+   * frames run at full speed, `document.visibilityState` is `visible`, and it paints, so a capture
+   * gets a picture. Idle, the page is whatever its view is: a page nobody sees is hidden, and
+   * Chromium throttles it (timers about once a second, no frames), which is what saves power.
+   *
+   * `freezeWhenIdle` is for a page in a hidden window of main's own, which Chromium paints (or a
+   * capture gets no picture on macOS) and so would never throttle: idle, it is also frozen. Measured
+   * on Electron 43: Windows then hides and throttles it (a timer tick a second), macOS stops it
+   * entirely, and a stopped page answers nothing until it is woken, so a call wakes it first.
+   *
+   * The same switches on Windows, macOS and Linux, and none depends on a window's state. Changes
+   * apply one after another, in the order asked for; the promise settles when this one has.
+   */
+  setAwake(awake: boolean, freezeWhenIdle = false): Promise<void> {
+    const applied = this.awakeChanges.then(() => this.applyAwake(awake, freezeWhenIdle));
+    this.awakeChanges = applied.catch(() => undefined);
+    return applied;
+  }
+
+  private async applyAwake(awake: boolean, freezeWhenIdle: boolean): Promise<void> {
+    if (this.contents.isDestroyed()) return;
+    if (this.awake === awake && (!awake || this.contents.debugger.isAttached())) return;
+    this.awake = awake;
+    if (awake) {
+      await this.attach();
+      if (this.frozen) {
+        await this.send('Page.setWebLifecycleState', { state: 'active' });
+        this.frozen = false;
+      }
+      await this.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+      return;
+    }
+    // Typing keeps the page's focus a while longer (unfocusLater); its timer ends it.
+    if (!this.unfocusTimer) this.unfocusNow();
+    if (freezeWhenIdle && this.contents.debugger.isAttached()) {
+      this.frozen = true;
+      await this.send('Page.setWebLifecycleState', { state: 'frozen' });
+    }
   }
 
   // Actions on one page run one at a time: two agents' typing never interleaves in one field.
@@ -1032,7 +1081,7 @@ export class PageDriver {
     if (this.listening) return;
     this.listening = true;
     // Chromium drops emulation with the session, so the size is set again on the next attach.
-    this.contents.debugger.on('detach', () => { this.listening = false; this.dialog = undefined; this.chooser = undefined; this.size = undefined; this.cast = undefined; });
+    this.contents.debugger.on('detach', () => { this.listening = false; this.dialog = undefined; this.chooser = undefined; this.size = undefined; this.cast = undefined; this.awake = false; });
     this.contents.debugger.on('message', (_event, method, params) => {
       if (method === 'Page.javascriptDialogOpening') {
         const opened = decodeOptionalBoundary(params, dialogEventSchema);

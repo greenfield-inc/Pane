@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
+import { tabLink, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
 
 import {
   answeredItems,
@@ -23,6 +23,7 @@ import {
   flickAllowed,
   flickOutcome,
   linkIcon,
+  tabLinkOpen,
   machineOfflineLine,
   NO_PROJECT,
   NOT_IN_A_SESSION,
@@ -454,6 +455,20 @@ describe('a link to another approval', () => {
     expect(linkIcon({ label: 'Q-19', approval: 'Q-19' }).ios).toBe('checkmark.circle');
     expect(linkIcon({ label: 'Build', url: 'http://localhost:5173/' }).ios).toBe('globe');
     expect(linkIcon({ label: 'plan.md', path: '/repo/plan.md' }).ios).toBe('doc.text');
+    // A Pane tab carries a pane:// address for older apps, and is still a tab, not a page.
+    expect(linkIcon(tabLink('Sign-in tab', 'pane-api', 'signin-tab')).ios).toBe('macwindow');
+  });
+
+  it('opens a link to a Pane tab beside the approval, on its own Pane, or says which machine has it (#1975)', () => {
+    const asked = item('q', 1, { source: { name: 'api', agent: 'Claude', paneId: 'pane-api' } });
+    // The approval already shows the asking Pane's tabs: the tab is picked there.
+    expect(tabLinkOpen(asked, tabLink('Sign-in tab', 'pane-api', 'signin-tab'))).toEqual({ kind: 'tab', panelId: 'signin-tab' });
+    // A tab of another Pane, or under a Session's workspace tabs, opens on its Pane's screen.
+    expect(tabLinkOpen(asked, tabLink('Logs', 'pane-web', 'logs-tab'))).toEqual({ kind: 'pane', paneId: 'pane-web', panelId: 'logs-tab' });
+    const relayed = { ...asked, relay: { inboxItemId: 'inbox-1', worker: 'api', question: 'Signed in?' }, source: { ...asked.source, session: { id: 'sess-fixes', name: 'Fixes', paneId: 'ws-fixes' } } };
+    expect(tabLinkOpen(relayed, tabLink('Sign-in tab', 'pane-api', 'signin-tab'))).toEqual({ kind: 'pane', paneId: 'pane-api', panelId: 'signin-tab' });
+    // A card the connected machine shows from another saved machine: its tabs aren't on this connection.
+    expect(tabLinkOpen({ ...asked, machineId: 'studio', machine: 'mac-studio' }, tabLink('Sign-in tab', 'pane-api', 'signin-tab'))).toEqual({ kind: 'elsewhere', machine: 'mac-studio' });
   });
 });
 

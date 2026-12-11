@@ -20,7 +20,7 @@ import type { OrchestrationSessionRecord } from '../../shared/types/orchestratio
 import { convertProfiles } from '../../shared/types/remoteComputers';
 import type { HostNavigationMemory } from '../../shared/types/hostNavigation';
 import type { SessionWorkspaceLayout } from '../../shared/types/sessionWorkspaceLayout';
-import type { AppConfig } from '../src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // All machines with this computer ("local", named laptop-L) and one remote host R.

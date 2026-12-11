@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingsPage } from '../SettingRow';
 import { settingDomId } from '../catalog';
-import { formatDistanceToNow } from '../../../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
 import { useNow } from '../../notify/useNow';
 import { leaseEndLabel } from '../../notify/notifyFormat';
 import { formatDuration } from '../../loops/loopRunView';
@@ -31,6 +31,7 @@ import {
   type SecretLeaseStartRequest,
   type SecretLeaseStartResult,
 } from '../../../../../shared/types/paneSecrets';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 const DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/PANE_SECRETS.md';
 const HOUR = 60 * 60 * 1000;
@@ -725,7 +726,7 @@ export function SecretsSettings() {
             Any agent on your machines can use these with <code className="font-mono text-text-primary">runpane secrets exec</code>. Values are never shown again.
             A login is the exception: agents can only fill it in a browser tab, on the sites you choose.
             A 1Password secret has a value only while a lease you start is active.{' '}
-            <button type="button" className="inline-flex items-center gap-1 text-interactive hover:underline" onClick={() => void window.electronAPI.openExternal(DOCS_URL)}>
+            <button type="button" className="inline-flex items-center gap-1 text-interactive hover:underline" onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(DOCS_URL))}>
               How secrets work <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </button>
           </p>

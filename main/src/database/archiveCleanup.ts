@@ -28,7 +28,7 @@ const jobSchema = boundary.object({
   /** The file-system code of the failure (EBUSY, EPERM...), when it had one. */
   errorCode: boundary.optional(boundary.string),
   processes: boundary.optional(boundary.array(boundary.object({
-    pid: boundary.number, parent: boundary.number, started: boundary.string,
+    pid: boundary.number, parent: boundary.number, started: boundary.string, kernelStart: boundary.optional(boundary.string),
   }))),
 });
 
@@ -67,4 +67,11 @@ export function writeArchiveCleanupJob(db: Database.Database, job: ArchiveCleanu
       ORDER BY json_extract(job, '$.endTime') DESC LIMIT -1 OFFSET 10
     )`).run();
   }
+}
+
+/** Deletes finished jobs only (one session's, or all). Unfinished and failed jobs are never touched. */
+export function deleteCompletedArchiveCleanupJobs(db: Database.Database, sessionId?: string): void {
+  const completed = `json_extract(job, '$.status') = 'completed'`;
+  if (sessionId === undefined) db.prepare(`DELETE FROM archive_cleanup_jobs WHERE ${completed}`).run();
+  else db.prepare(`DELETE FROM archive_cleanup_jobs WHERE session_id = ? AND ${completed}`).run(sessionId);
 }

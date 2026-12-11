@@ -192,17 +192,17 @@ export function Dropdown({
         ? current
         : initialActiveIndex(items, selectedId),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- re-seeds on open and on item count, not on every new items array
   }, [isOpen, items.length]);
 
   // Roving tabindex: DOM focus follows the active item. If there are no regular
-  // items, focus the footer control marked data-autofocus (such as the current choice), else the
-  // first one, so footer-only menus remain usable.
+  // items, focus the footer element marked data-autofocus (such as the current choice, or a
+  // tabIndex -1 container the arrow keys skip), else the first control, so footer-only menus remain usable.
   useLayoutEffect(() => {
     if (!isOpen) return;
     const controls = getMenuControls(contentRef.current);
     const target = controls.find(control => control.dataset.dropdownItemIndex === String(activeIndex))
-      ?? controls.find(control => control.hasAttribute('data-autofocus')) ?? controls[0];
+      ?? contentRef.current?.querySelector<HTMLElement>('[data-autofocus]') ?? controls[0];
     target?.focus();
   }, [isOpen, activeIndex, formLabel]);
 

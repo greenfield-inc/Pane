@@ -15,16 +15,28 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { PreferredShell, PreferredTerminalPowerMode } from '../../../types/config';
+import type { PreferredShell, PreferredTerminalPowerMode } from '../../../../../shared/types/config';
 import { isCopyOnSelectEnabled } from '../../../stores/configStore';
 import { useHostShellSettings } from '../../../hooks/useHostShellSettings';
+import { rendererTerminalPlatform } from '../../../utils/platformUtils';
+import { TerminalTakenKeys } from './TerminalTakenKeys';
+import { terminalKeyboardSettings, type TerminalOptionAsMeta, type TerminalPlatform } from '../../../../../shared/terminal/terminalKeyPolicy';
+
+const OPTION_AS_META_OPTIONS: ReadonlyArray<{ id: TerminalOptionAsMeta; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'both', label: 'Both' },
+  { id: 'left', label: 'Left only' },
+  { id: 'right', label: 'Right only' },
+];
 
 interface TerminalSettingsProps {
   persistence: SettingsPersistence;
   systemMonoFonts: string[];
+  /** The computer this window runs on. A setting for one platform is shown only there. */
+  platform?: TerminalPlatform;
 }
 
-export function TerminalSettings({ persistence, systemMonoFonts }: TerminalSettingsProps) {
+export function TerminalSettings({ persistence, systemMonoFonts, platform = rendererTerminalPlatform() }: TerminalSettingsProps) {
   const config = persistence.config!;
   const hostShell = useHostShellSettings();
   const savePreferredShell = (value: string) => {
@@ -124,7 +136,42 @@ export function TerminalSettings({ persistence, systemMonoFonts }: TerminalSetti
         </SettingRow>
       </SettingsSection>
 
+      <SettingsSection title="Keyboard">
+        {platform === 'mac' && (
+          <SettingRow
+            settingId="terminal-option-as-meta"
+            label="Option as Meta"
+            description="Option with a key sends Escape and the key, so Option+B and Option+F move by word in a shell. Off leaves Option typing your layout's characters. Left only or Right only keeps the other Option key for those characters."
+            saveState={persistence.saveStates['terminal-option-as-meta']}
+            align="start"
+          >
+            <SegmentedControl<TerminalOptionAsMeta>
+              label="Option as Meta"
+              columns={4}
+              value={terminalKeyboardSettings(config, 'mac').optionAsMeta}
+              options={OPTION_AS_META_OPTIONS}
+              onChange={(value) => void persistence.saveConfig('terminal-option-as-meta', { terminalOptionAsMeta: value })}
+            />
+          </SettingRow>
+        )}
+        <TerminalTakenKeys persistence={persistence} platform={platform} />
+      </SettingsSection>
+
       <SettingsSection title="Selection">
+        {platform === 'windows' && (
+          <SettingRow
+            settingId="terminal-ctrl-c-copies-selection"
+            label="Ctrl+C copies selected text"
+            description="With text selected, Ctrl+C copies it and clears the selection; with nothing selected it interrupts the program as usual. Turn this off to make Ctrl+C always interrupt. Ctrl+Shift+C copies either way."
+            saveState={persistence.saveStates['terminal-ctrl-c-copies-selection']}
+          >
+            <ImmediateToggle
+              label="Ctrl+C copies selected text"
+              value={config.terminalCtrlCCopiesSelection !== false}
+              onSave={(value) => persistence.saveConfig('terminal-ctrl-c-copies-selection', { terminalCtrlCCopiesSelection: value })}
+            />
+          </SettingRow>
+        )}
         <SettingRow
           settingId="terminal-copy-on-select"
           label="Copy on select"

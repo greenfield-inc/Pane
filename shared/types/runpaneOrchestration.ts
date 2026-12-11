@@ -303,6 +303,11 @@ export interface RunpaneWorkspaceWaitRequest {
   /** Expected journal epoch for a numeric cursor; mismatch requires resynchronization. */
   epoch?: string;
   as?: string;
+  /**
+   * The watcher's own token for `as`, kept across its retries and reconnects. A request with the
+   * same owner replaces the earlier wait quietly; any other request supersedes it. Requires `as`.
+   */
+  owner?: string;
   from?: 'now' | 'earliest';
   timeoutMs?: number;
   limit?: number;
@@ -765,6 +770,8 @@ export interface RunpanePaneCreateSuccessItem {
   expectedReport?: TerminalExpectedReport;
   /** Set when the Pane's setup waits for a slot; its agent starts after setup, so there is no panel yet. */
   setupQueue?: { position: number; message: string };
+  /** Set when setup (dependency install, build script) outlasts the create timeout; its agent starts after setup, so there is no panel yet. */
+  setupPending?: { message: string };
   /** Set for a Pane with its own worktree: the base it started from and whether that base was refreshed. */
   base?: RunpanePaneBase;
 }
@@ -1360,7 +1367,8 @@ export interface RunpanePanelOpenResult {
   ok: true;
   paneId: string;
   panelId: string;
-  type: 'browser' | 'editor';
+  /** The tab's type: a page or file opens as `browser` or `editor`; a pane:// link to a tab gives that tab's own. */
+  type: ToolPanelType;
   title: string;
   url?: string;
   filePath?: string;
@@ -1488,6 +1496,8 @@ export interface RunpaneReportRequest {
   questions?: NotifySubQuestion[];
   /** `--state blocked` only: the card's small text (`--headline`, `--subhead`). */
   compact?: NotifyCompact;
+  /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
+  actIn?: string;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }
@@ -1775,4 +1785,10 @@ export interface RunpaneInboxAckResult {
   acknowledged: string[];
   /** Ids that matched no item (already acknowledged, or never existed). */
   unknown: string[];
+  /**
+   * Acknowledged items whose answer Pane could not type into the worker's tab and will not retry
+   * (#1976), each with why; an answer still queued for the tab is not listed
+   * (`undelivered`): pass the answer on with `runpane panels submit --panel <panelId>`.
+   */
+  undelivered?: RunpaneInboxAnswer[];
 }

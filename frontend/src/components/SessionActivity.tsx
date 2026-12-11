@@ -5,7 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useSessionActivity } from '../services/sessionActivitySync';
 import { usePanelStore } from '../stores/panelStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { rollupSessionAgentState } from '../utils/agentStatus';
+import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { cn } from '../utils/cn';
 import { Tooltip } from './ui/Tooltip';
 

@@ -45,7 +45,7 @@ import { ErrorDialog } from './components/ErrorDialog';
 import { PermissionDialog } from './components/PermissionDialog';
 import { DISCORD_INVITE_URL } from './components/DiscordIcon';
 import { ResumeSessionsDialog } from './components/ResumeSessionsDialog';
-import { showActionError, useErrorStore } from './stores/errorStore';
+import { showActionError, useErrorStore, reportActionFailure } from './stores/errorStore';
 import { useSessionStore } from './stores/sessionStore';
 import { openLink } from './utils/openLink';
 import { LinkPopoverHost } from './components/links/LinkPopover';
@@ -97,7 +97,7 @@ import {
   queuePendingEvent,
 } from './services/posthog';
 import type { VersionInfo, VersionUpdateInfo } from './types/session';
-import type { AnalyticsIdentity, TerminalShortcut } from './types/config';
+import type { AnalyticsIdentity, TerminalShortcut } from '../../shared/types/config';
 import type { ResumableSession } from '../../shared/types/panels';
 import { useLoopsRefresh } from './stores/loopsStore';
 import { LoopDrawer } from './components/loops/LoopDrawer';
@@ -133,6 +133,8 @@ function App() {
   const [isSupportPaneOpen, setIsSupportPaneOpen] = useState(false);
   const [hasCheckedOnboarding, setHasCheckedOnboarding] = useState(false);
   const [completedOnboardingThisSession, setCompletedOnboardingThisSession] = useState(false);
+  /** Onboarding opened by itself on this launch: the person is new to Pane. */
+  const [firstRunThisLaunch, setFirstRunThisLaunch] = useState(false);
   const { visible: windowVisible, focused: windowFocused } = useWindowActive();
   const analyticsCheckStarted = useRef(false);
   const analyticsIdentityPromise = useRef<Promise<AnalyticsIdentity | undefined> | null>(null);
@@ -176,7 +178,8 @@ function App() {
   const sessions = useSessionStore(state => state.sessions);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
-  const { fetchConfig, config: appConfig } = useConfigStore();
+  const fetchConfig = useConfigStore((state) => state.fetchConfig);
+  const appConfig = useConfigStore((state) => state.config);
   const terminalShortcuts = appConfig?.terminalShortcuts ?? EMPTY_TERMINAL_SHORTCUTS;
   const { isVisible: shortcutHintsVisible } = useShortcutHintsOverlay();
   useFocusedSurfaceScrolling(activeSessionId);
@@ -648,11 +651,19 @@ function App() {
 
     const cleanupDispose = createVisibilityAwareInterval(runCleanup, 60 * 1000);
 
-    // Immediate cleanup when switching sessions
-    const handleSessionSwitch = () => runCleanup();
+    // Defer cleanup out of the click frame so pane switches never block paint
+    let switchCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSessionSwitch = () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
+      switchCleanupTimer = setTimeout(() => {
+        switchCleanupTimer = null;
+        runCleanup();
+      }, 0);
+    };
     window.addEventListener('session-switched', handleSessionSwitch);
 
     return () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
       cleanupDispose();
       window.removeEventListener('session-switched', handleSessionSwitch);
     };
@@ -687,8 +698,9 @@ function App() {
           // Existing users who upgrade won't have this preference but already have projects.
           const projectsRes = await API.projects.getAll();
           const hasExistingProjects = projectsRes.success && projectsRes.data && projectsRes.data.length > 0;
-          if (!hasExistingProjects) {
-            if (!cancelled) setIsOnboardingOpen(true);
+          if (!hasExistingProjects && !cancelled) {
+            setFirstRunThisLaunch(true);
+            setIsOnboardingOpen(true);
           }
         }
       } catch (error) {
@@ -1099,7 +1111,7 @@ function App() {
             onFeedbackClick={() => setIsFeedbackOpen(true)}
             onDiscordClick={() => {
               capture('discord_clicked', { source: 'sidebar' });
-              void window.electronAPI.openExternal(DISCORD_INVITE_URL);
+              void reportActionFailure('Could not open Discord', window.electronAPI.openExternal(DISCORD_INVITE_URL));
             }}
             onUpdateAvailableClick={() => void openAvailableUpdate()}
           />
@@ -1142,7 +1154,14 @@ function App() {
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
-        <KeymapNotice onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })} />
+        <KeymapNotice
+          onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
+          firstRun={firstRunThisLaunch}
+          suppressed={!hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+            || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
+            || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
+            || !!currentError || !!currentPermissionRequest}
+        />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}
           onClose={() => setIsUpdateDialogOpen(false)}
@@ -1163,6 +1182,8 @@ function App() {
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
+            // A host switch brings another host's list: its selection starts over.
+            key={resumableSessions.map(session => session.sessionId).join('\n')}
             isOpen={isResumeDialogOpen}
             onClose={() => setIsResumeDialogOpen(false)}
             sessions={resumableSessions}

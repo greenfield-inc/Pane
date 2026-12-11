@@ -1,7 +1,7 @@
 import { ReadOnlyPill } from '../../components/machines/ReadOnlyPill';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { ListTodo, LogOut, Menu } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
 
 interface RemoteStatusBarProps {
@@ -19,7 +19,7 @@ interface RemoteStatusBarProps {
   todos?: { waiting: number; onOpen: () => void };
 }
 
-export function RemoteStatusBar({
+export const RemoteStatusBar = memo(function RemoteStatusBar({
   profile,
   openName,
   status,
@@ -124,7 +124,7 @@ export function RemoteStatusBar({
       </button>
     </div>
   );
-}
+});
 
 function getStatusLabel(status: RemotePaneConnectionStatus): string {
   switch (status) {

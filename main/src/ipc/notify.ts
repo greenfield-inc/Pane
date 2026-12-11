@@ -35,7 +35,8 @@ import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes'
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
@@ -62,8 +63,12 @@ const linkInputSchema = boundary.object({
   path: boundary.optional(boundary.string),
   url: boundary.optional(boundary.string),
   approval: boundary.optional(boundary.string),
+  panel: boundary.optional(boundary.string),
+  pane: boundary.optional(boundary.string),
 });
 const linkSchema = boundary.union(
+  // First: a tab link carries a url too, which is all an older Pane reads of it.
+  boundary.object({ label: boundary.nonEmptyString, panel: boundary.nonEmptyString, pane: boundary.nonEmptyString, url: boundary.nonEmptyString, main: boundary.optional(boundary.boolean) }),
   boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString }),
   boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString }),
   boundary.object({ label: boundary.nonEmptyString, approval: boundary.nonEmptyString }),
@@ -460,6 +465,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     openLink: async (paneId, link) => {
       // Another approval opens in place on the card, never as a tab.
       if ('approval' in link) throw new PaneError('ERR_APPROVALS_LINK_OPEN', `${link.label} is another approval, which opens on the card itself. Nothing was opened.`, 'Open it from its tab on the approval.');
+      // A tab opens where it is: its own Pane comes forward on it, as a pane:// link to the tab does.
+      if (isTabLink(link)) {
+        await commandRegistry.invoke('runpane:panes:focus', [{ paneId: link.pane, panelId: link.panel, source: 'user' }]);
+        return;
+      }
       // A file page is titled by its label, as the card shows it.
       const target = 'path' in link ? { filePath: link.path } : link.url.startsWith('file:') ? { url: link.url, title: link.label } : { url: link.url };
       await commandRegistry.invoke('runpane:panels:open', [{ paneId, ...target, placement: 'tab', source: 'user' }]);
@@ -644,7 +654,8 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const result = await notify.ask(parsed, paneCommandSignal());
     warnings.push(...await pages);
     // A card that wasn't shown (a worker's, sent back to its orchestrator) has nothing to warn about.
-    return warnings.length && !('unavailable' in result) ? { ...result, warnings } : result;
+    // The queue's own warnings (an --update that quoted an unread reply, say) stay with them.
+    return warnings.length && !('unavailable' in result) ? { ...result, warnings: [...result.warnings ?? [], ...warnings] } : result;
   });
 
   // The same checks as a card that is posted, and nothing posted: the CLIs run it before a card waits.
@@ -1140,7 +1151,7 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
   }
   if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (card.links) {
-    const files = card.links.map(link => ('path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
+    const files = (checkedFileTabLinks(card.links, 'needs_you.files') ?? []).map(link => (!isTabLink(link) && 'path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
     const fitted = fitLinks([...request.links ?? [], ...files], request.context);
     request.links = fitted.links;
     if (fitted.context !== undefined) request.context = fitted.context;
@@ -1199,9 +1210,9 @@ export function parseRewriteQuestion(value: PaneCommandValue, cwd?: string): Not
 
 /**
  * Related links: up to 6, each a label and exactly one of a file path (relative to the asking
- * folder) or an http(s) URL.
+ * folder), an http(s) URL, another approval, or a Pane tab (`panel`, with an optional `pane`).
  */
-function parseLinks(links: Array<{ label: string; path?: string; url?: string; approval?: string }>, cwd: string | undefined): NotifyLink[] {
+function parseLinks(links: Array<{ label: string; path?: string; url?: string; approval?: string; panel?: string; pane?: string }>, cwd: string | undefined): NotifyLink[] {
   if (links.length > NOTIFY_LINKS_MAX) throw invalid(`links takes up to ${NOTIFY_LINKS_MAX} entries; it has ${links.length}.`);
   return links.map((link, index): NotifyLink => {
     const label = link.label.trim();
@@ -1211,9 +1222,13 @@ function parseLinks(links: Array<{ label: string; path?: string; url?: string; a
     const filePath = link.path?.trim();
     const url = link.url?.trim();
     const approval = link.approval?.trim();
-    if ([filePath, url, approval].filter(Boolean).length !== 1) throw invalid(`${where} needs exactly one of path, url or approval.`);
+    const panel = link.panel?.trim();
+    if ([filePath, url, approval, panel].filter(Boolean).length !== 1) throw invalid(`${where} needs exactly one of path, url, approval or panel.`);
+    if (link.pane?.trim() && !panel) throw invalid(`${where}.pane only goes with panel: a tab is linked as ${TAB_LINK_FORM}.`);
+    if (panel) return checkedTabLink({ label, panel, pane: link.pane?.trim() || undefined }, where);
     if (approval) return { label, approval };
     if (url) {
+      if (/^pane:/iu.test(url)) throw invalid(`${where}.url is a pane:// link, and url is only for http(s) pages; link a Pane tab as ${TAB_LINK_FORM}, with the panel id from the link's panel=.`);
       const local = localFileUrl(url);
       if (local === null) throw invalid(`${where}.url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.`);
       if (local !== undefined) return { label, path: local };

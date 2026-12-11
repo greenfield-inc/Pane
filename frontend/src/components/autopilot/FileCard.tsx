@@ -4,6 +4,7 @@ import { documentFileSize, documentFileType } from '../../../../shared/utils/doc
 import { cn } from '../../utils/cn';
 import { fitsToSend, savedFileName, tooBigToSendLine } from './documentFiles';
 import { useFileSave, type FileBytesSource, type FileSave } from './useFileSave';
+import { reportActionFailure } from '../../stores/errorStore';
 
 function iconFor(words: string): LucideIcon {
   if (/archive|disk image/iu.test(words)) return FileArchive;
@@ -69,7 +70,8 @@ function FileCardButton({ icon: Icon, onClick, disabled, testId, children }: { i
 /** "Open with the system app": a file on this computer, in whatever app the system opens it with. */
 export function OpenWithSystemButton({ path }: { path: string }) {
   return (
-    <FileCardButton icon={ExternalLink} onClick={() => void window.electronAPI.openExternal(`file://${path}`)} testId="file-card-open">
+    // oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a file with its own app; the refusal now shows
+    <FileCardButton icon={ExternalLink} onClick={() => void reportActionFailure('Could not open the file', window.electronAPI.openExternal(`file://${path}`))} testId="file-card-open">
       Open with the system app
     </FileCardButton>
   );

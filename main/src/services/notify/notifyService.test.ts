@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { NotifyService } from './notifyService';
+import { NotifyQueue } from './notifyQueue';
+import { PaneError } from '../../../../shared/paneError';
+import { DEFAULT_NOTIFY_SETTINGS } from '../../../../shared/types/notify';
 import Database from 'better-sqlite3-multiple-ciphers';
 import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -86,6 +89,104 @@ describe('NotifyService in-use poll', () => {
     reads = 0;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(reads).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('NotifyService answering another machine\'s question when the reply is lost', () => {
+  let host: NotifyQueue;
+  let service: NotifyService;
+  let lands: boolean;
+  let sends: number;
+  let key: string;
+  /** The code a send fails with. */
+  let failure: string;
+  let refreshes: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
+    lands = true;
+    sends = 0;
+    failure = 'ERR_REMOTE_DELIVERY_UNKNOWN';
+    refreshes = 0;
+    host = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: false, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mac-studio' });
+    class FakeConfigManager extends EventEmitter {
+      getConfig(): AppConfig { return { machineId: 'laptop' }; }
+    }
+    const readStudio = () => service.queue.setRemote('studio', { machine: 'mac-studio', online: true, state: host.sharedState() });
+    service = new NotifyService({
+      // SAFETY: NotifyService reads only getConfig() and 'config-updated' from its ConfigManager.
+      configManager: new FakeConfigManager() as ConfigManager,
+      getMainWindow: () => null,
+      findPane: () => undefined,
+      rendererArguments: () => [],
+      headless: true,
+      machine: 'laptop',
+      publish: () => {},
+      sendToMachine: async (_machineId, command) => {
+        sends += 1;
+        if (lands && command.type !== 'open-link') await host.runRemote(command, 'laptop', null);
+        throw new PaneError(failure, 'Delivery unknown: the remote response was interrupted.', 'Check the destination before trying again.');
+      },
+      refreshMachine: async () => { refreshes += 1; readStudio(); },
+    });
+    void host.ask({ question: { ui: 'approve', title: 'Apply migration 0042 to staging?' }, source: { paneId: 'p1', panelId: 't1', name: 'billing', agent: 'Claude' } });
+    readStudio();
+    key = `studio:${host.snapshot().queue[0]}`;
+  });
+
+  afterEach(() => {
+    service.dispose();
+    host.dispose();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+
+  const card = () => service.snapshot().items.find(item => item.id === key);
+
+  it('keeps the card as sent from here when the machine took the answer', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    // "Sent to mac-studio", with Undo: no other device is named as the one that answered.
+    expect(card()).toMatchObject({ state: 'sent' });
+    expect(card()?.answeredOn).toBeUndefined();
+  });
+
+  it('leaves the card waiting and answerable when the machine never got the answer', async () => {
+    lands = false;
+    await expect(service.run({ type: 'answer', id: key, answer: { approved: true } })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(card()).toMatchObject({ state: 'waiting' });
+    await expect(service.run({ type: 'answer', id: key, answer: { approved: true } })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(sends).toBe(2);
+  });
+
+  it('takes an Undo as done when the machine took it and only its reply was lost', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    await service.run({ type: 'undo', id: key });
+    expect(card()).toMatchObject({ state: 'waiting' });
+  });
+
+  it('says so when an Undo never reached the machine, and leaves the card sent', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    lands = false;
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(card()).toMatchObject({ state: 'sent' });
+  });
+
+  it('says the machine went offline when the link drops under an Undo, after reading the machine once', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    lands = false;
+    failure = 'ERR_REMOTE_TRANSPORT';
+    refreshes = 0;
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_APPROVALS_MACHINE_OFFLINE' });
+    expect(card()).toMatchObject({ state: 'sent' });
+    expect(refreshes).toBe(1);
+  });
+
+  it('says so when an Undo is pressed for a machine that went offline', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    service.queue.setRemote('studio', { machine: 'mac-studio', online: false, state: host.sharedState() });
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_APPROVALS_MACHINE_OFFLINE' });
+    expect(sends).toBe(1);
   });
 });
 

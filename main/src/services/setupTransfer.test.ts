@@ -52,7 +52,6 @@ describe('exportSetup', () => {
       additionalPaths: ['/Users/ana/bin'],
       preferredShell: 'pwsh',
       autoStartOnBoot: true,
-      devMode: true,
       analytics: { enabled: true, distinctId: 'fake-distinct-id' },
       agentContext: { managedAgentsMd: true, registerMcp: true, homeSkill: false, mcpToolsets: ['core', 'git'], defaultsVersion: 3 },
       defaultOrchestratorAgent: 'codex',
@@ -330,6 +329,12 @@ describe('previewSetupImport', () => {
     ]);
   });
 
+  it('reads a file whose Pane Chat agent is one other than Claude, Codex or Cursor', () => {
+    const file = readSetupFile(JSON.stringify(setupFile({ agentPresets: { defaultOrchestratorAgent: 'opencode' } })), 'f.json');
+
+    expect(file.sections.agentPresets).toEqual({ defaultOrchestratorAgent: 'opencode' });
+  });
+
   it('replaces single values that differ and dims a section with no changes', async () => {
     const preview = await previewSetupImport(setupFile({
       agentPresets: { defaultOrchestratorAgent: 'codex', defaultModel: 'opus' },
@@ -418,6 +423,34 @@ describe('terminal Copy on select', () => {
     const preview = await previewSetupImport(file, 'f.json', sources({}));
     expect(preview.sections.find(section => section.id === 'preferences')?.apply)
       .toEqual({ config: { terminalCopyOnSelect: true } });
+  });
+});
+
+describe('terminal Option as Meta', () => {
+  it('travels in Preferences', async () => {
+    const { file } = await exportSetup(sources({ config: { terminalOptionAsMeta: 'left' } }), ['preferences'], NOW);
+    expect(file.sections.preferences).toEqual({ terminalOptionAsMeta: 'left' });
+
+    const preview = await previewSetupImport(readSetupFile(JSON.stringify(file), 'f.json'), 'f.json', sources({}));
+    expect(preview.sections.find(section => section.id === 'preferences')?.apply)
+      .toEqual({ config: { terminalOptionAsMeta: 'left' } });
+  });
+
+  it('refuses a value that is not one of the four', async () => {
+    const { file } = await exportSetup(sources({ config: { terminalOptionAsMeta: 'left' } }), ['preferences'], NOW);
+    const text = JSON.stringify(file).replace('"left"', '"sideways"');
+    expect(() => readSetupFile(text, 'f.json')).toThrow();
+  });
+});
+
+describe('terminal Ctrl+C copies selected text', () => {
+  it('travels in Preferences', async () => {
+    const { file } = await exportSetup(sources({ config: { terminalCtrlCCopiesSelection: false } }), ['preferences'], NOW);
+    expect(file.sections.preferences).toEqual({ terminalCtrlCCopiesSelection: false });
+
+    const preview = await previewSetupImport(readSetupFile(JSON.stringify(file), 'f.json'), 'f.json', sources({}));
+    expect(preview.sections.find(section => section.id === 'preferences')?.apply)
+      .toEqual({ config: { terminalCtrlCCopiesSelection: false } });
   });
 });
 

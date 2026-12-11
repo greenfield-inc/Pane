@@ -131,7 +131,6 @@ export class CommandExecutor {
 
     if (wslContext) {
       // Invoke wsl.exe directly via execFile — bypasses cmd.exe entirely
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { cwd: _cwd, silent: _silent, localPrograms: _localPrograms, ...cleanOptions } = options || {};
       const wslCwd = decodeStringCwd(cwd);
       const { file, args } = getWSLExecArgs(command, wslContext.distribution, wslCwd);
@@ -175,7 +174,6 @@ export class CommandExecutor {
 
     const timeout = options?.timeout ?? 60_000;
     const maxBuffer = options?.maxBuffer || COMMAND_OUTPUT_LIMIT;
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { silent: _silent, localPrograms, ...cleanOptions } = options || {};
 
     let commandLine = command;

@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { AppConfig } from '../types/config';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import { PaneError } from '../../../shared/paneError';
+import { TERMINAL_OPTION_AS_META_VALUES } from '../../../shared/terminal/terminalKeyPolicy';
+import { configuredAgentSchema } from '../../../shared/agents';
 import { AGENT_LAUNCH_PRESETS } from '../../../shared/constants/agentLaunchPresets';
 import { normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_APPEARANCE, isTheme, normalizeAppearance, type Theme, type ThemeChoice } from '../../../shared/types/appearance';
@@ -75,7 +77,7 @@ const APPEARANCE_KEYS = [
 
 const PREFERENCE_CONFIG_KEYS = [
   'notifications', 'keyboardShortcutsEnabled', 'commandPaletteShortcutEnabled', 'arrowKeysOpenSessions', 'keyboardShortcutOverrides',
-  'kittyKeyboardEnabled', 'terminalCopyOnSelect', 'terminalReferencesEnabled',
+  'kittyKeyboardEnabled', 'terminalOptionAsMeta', 'terminalCtrlCCopiesSelection', 'terminalCopyOnSelect', 'terminalReferencesEnabled',
   'htmlFileOpenMode', 'enableCommitFooter', 'gitAttributionEnabled', 'autoCheckUpdates',
   'keepAwakeWhileSessionsActive', 'keepAwakeWhilePluggedIn', 'keepAwakeOnBattery', 'backgroundActivity', 'terminalPowerMode',
   'resumePausedOnOpen', 'autoPauseEnabled', 'autoPauseAfterHours', 'chatIdleReleaseMinutes',
@@ -124,6 +126,8 @@ const FIELD_LABELS = {
   arrowKeysOpenSessions: 'Arrow keys open chat Sessions',
   keyboardShortcutOverrides: 'Changed key bindings',
   kittyKeyboardEnabled: 'Kitty keyboard',
+  terminalOptionAsMeta: 'Option as Meta',
+  terminalCtrlCCopiesSelection: 'Ctrl+C copies selected text',
   terminalCopyOnSelect: 'Copy on select',
   terminalReferencesEnabled: 'Terminal references',
   htmlFileOpenMode: 'HTML files open as',
@@ -443,7 +447,7 @@ const resumeField = boundary.optional(boundary.nullable(customCommandResumeSchem
 
 const sectionSchemas = {
   agentPresets: boundary.object({
-    defaultOrchestratorAgent: boundary.optional(boundary.enumeration('claude', 'codex', 'cursor')),
+    defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
     defaultSessionCommand: stringField,
     defaultSessionResume: resumeField,
     defaultSessionProfile: stringField,
@@ -501,6 +505,8 @@ const sectionSchemas = {
     arrowKeysOpenSessions: booleanField,
     keyboardShortcutOverrides: boundary.optional(boundary.record(keyboardOverrideValue)),
     kittyKeyboardEnabled: booleanField,
+    terminalOptionAsMeta: boundary.optional(boundary.enumeration(...TERMINAL_OPTION_AS_META_VALUES)),
+    terminalCtrlCCopiesSelection: booleanField,
     terminalCopyOnSelect: booleanField,
     terminalReferencesEnabled: booleanField,
     htmlFileOpenMode: boundary.optional(boundary.enumeration('preview', 'source')),

@@ -19,6 +19,18 @@ export const STATUS_ITEM_NAMES = {
   queue: 'Queued messages',
 } satisfies Record<StatusItem, string>;
 
+/**
+ * Whether the composer's row, `width` px wide, has room for "…" (the status bar's menu) after its
+ * other controls. A mic and a working agent's Queue each take room, and a recording takes the most;
+ * below these widths the model's name would be cut short, so "…" moves to the status line instead.
+ * An unmeasured row (first render) counts as wide enough.
+ */
+export function statusMenuFitsRow(width: number | undefined, row: { working: boolean; mic: boolean; dictating: boolean }): boolean {
+  if (width === undefined) return true;
+  const needed = row.dictating || (row.working && row.mic) ? 380 : row.working || row.mic ? 330 : 270;
+  return width > needed;
+}
+
 export const STATUS_ITEMS_KEY = 'pane-chat-status-items:v1';
 
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }

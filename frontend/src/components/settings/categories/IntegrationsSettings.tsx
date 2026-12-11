@@ -6,12 +6,13 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { SecretField } from '../SecretField';
 import { SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../../../shared/types/voiceTranscription';
 import { dictationLanguageOf } from '../../../../../shared/voice/deepgramLive';
 import type { ApnsCredentialConfig, SharedCredentialId } from '../../../../../shared/types/sharedCredentials';
-import { formatDistanceToNow } from '../../../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
 import { VOICE_KEY_FIELDS, voiceKeyProblem, type VoiceKeyCheck, type VoiceKeyField } from '../../../../../shared/voice/voiceKeys';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 const SHARING_DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/SHARED_CREDENTIALS.md';
 const DEFAULT_APNS_TOPIC = 'com.dcouple.pane.mobile';
@@ -32,7 +33,7 @@ function SharingNote() {
   return (
     <p className="text-xs text-text-tertiary">
       Pane shares these keys with your other Pane hosts through the devices you paired, so you set each one once.{' '}
-      <button type="button" className="text-interactive hover:underline" onClick={() => void window.electronAPI.openExternal(SHARING_DOCS_URL)}>
+      <button type="button" className="text-interactive hover:underline" onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(SHARING_DOCS_URL))}>
         How sharing works
       </button>
     </p>

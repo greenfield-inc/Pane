@@ -16,6 +16,9 @@ test('remote browser loads host HTML, assets and linked pages through the remote
     const page = await app.firstWindow();
     page.on('pageerror', error => console.error(error.stack));
     const fixture = path.resolve('tests/fixtures/remote-browser-renderer.tsx').replaceAll('\\', '/');
+    // A static script tag, so the load event page.goto waits for comes after Vite has compiled the
+    // fixture. A dynamic import() let goto return first, and on a cold Vite server the compile then
+    // ran against the 5 s assertion timeout of the first wait on the fixture below.
     await page.route('**/remote-preview-test', route => route.fulfill({
       contentType: 'text/html',
       body: `<html><body style="margin:0"><div id="root" style="height:100vh"></div><script type="module">
@@ -24,8 +27,7 @@ test('remote browser loads host HTML, assets and linked pages through the remote
         window.$RefreshReg$ = () => {};
         window.$RefreshSig$ = () => type => type;
         window.__vite_plugin_react_preamble_installed__ = true;
-        await import('/@fs/${fixture}');
-      </script></body></html>`,
+      </script><script type="module" src="/@fs/${fixture}"></script></body></html>`,
     }));
     await page.goto(`${baseURL}/remote-preview-test`);
     const externalUrl: string = await page.evaluate(() => window.electronAPI.invoke('preview-test:host-url'));

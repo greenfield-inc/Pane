@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
-import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
+import { AppWindow, ArrowLeft, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, FileText, GitPullRequest, Globe, Loader2, MessageSquare, Sparkles, X } from 'lucide-react';
+import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyAnswer, type NotifyCommand, type NotifyItem, type NotifyLink } from '../../../../shared/types/notify';
+import { ApprovalTabLink } from './ApprovalTabLink';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
 import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore';
@@ -49,11 +50,12 @@ import {
 } from './approvalCard';
 import { APPROVAL_COLUMN_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
-import { noteSwitchIntent } from './approvalMotion';
+import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 import { endsTextSelection, notePress } from '../../utils/textSelection';
 import { ApprovalReplyComposer } from './ApprovalReplyComposer';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
+import { isImeComposing } from '../../utils/ime';
 
 /**
  * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
@@ -83,8 +85,11 @@ export interface ApprovalColumnProps {
   focused?: boolean;
   /** The items to read instead of the Notify store's (tests). */
   items?: readonly NotifyItem[];
-  /** After an accepted Send (P7, D-344): a chat's column closes; the Approvals screen stays on the approval. */
-  onSent?: () => void;
+  /**
+   * After an accepted Send (an answer or a reply) or Close (with a reason or none): the column moves
+   * on to the next approval, or goes back (P7, D-344, T-88). Every way of finishing a card ends here.
+   */
+  onDone?: (done: Exclude<ApprovalDone, 'dismissed'>) => void;
 }
 
 const NO_PICKS: string[] = [];
@@ -156,7 +161,7 @@ const TONE_BOX = {
   info: 'bg-status-info/10',
 } satisfies Record<ReplyLine['tone'], string>;
 
-export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onSent }: ApprovalColumnProps) {
+export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, closeLabel, onClose, inChat, renderOrigin, focused, items: given, onDone }: ApprovalColumnProps) {
   const stored = useNotifyStore((state) => state.snapshot?.items);
   const items = given ?? stored;
   const byId = useMemo(() => new Map((items ?? []).map((item) => [item.id, item])), [items]);
@@ -186,7 +191,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
       fileHere: linkedFileReadsHere(item, activeMachineId),
       machine: otherMachine(item),
       revealLabel: REVEAL_LABEL,
-      refresh: 'url' in candidate.link ? () => setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })) : undefined,
+      refresh: 'url' in candidate.link && !isTabLink(candidate.link) ? () => setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })) : undefined,
       close: () => {
         setClosedTabs({ itemId, keys: new Set([...closed, key]) });
         if (tab?.key === key) setTab(surface, itemId, 'qa');
@@ -257,10 +262,11 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
           nested
             ? <NestedApproval item={nested} onBack={() => openNested(surface, itemId, undefined)} />
             // A new version starts afresh: its options may have changed under the picks.
-            : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onSent={onSent} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
+            : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
         )}
         {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Summary: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
+        {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
         {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} /></ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
       </ApprovalCardMotion>
@@ -352,15 +358,16 @@ function tabIcon(tab: CardTab) {
   if (tab.kind === 'origin') return MessageSquare;
   if (tab.kind === 'link') {
     if ('approval' in tab.link) return CircleAlert;
+    if (isTabLink(tab.link)) return AppWindow;
     if ('url' in tab.link) return /\/pull\/\d+/.test(tab.link.url) ? GitPullRequest : Globe;
     return FileText;
   }
   return null;
 }
 
-/** A page, file or the Summary: what can expand to fill the main content (T-161). */
+/** A page, file or the Summary: what can expand to fill the main content (T-161). A Pane tab expands from its own Pane. */
 function canExpand(tab: CardTab): boolean {
-  return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link));
+  return tab.kind === 'summary' || (tab.kind === 'link' && !('approval' in tab.link) && !isTabLink(tab.link));
 }
 
 function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: CardTab[]; active: string; focused?: boolean; onPick: (key: string) => void; menuFor?: (tab: CardTab) => DropdownItem[]; trailing?: ReactNode }) {
@@ -400,11 +407,18 @@ function TabBar({ tabs, active, focused, onPick, menuFor, trailing }: { tabs: Ca
 }
 
 /** Decide: who asks, the question, how it changed, its options and the one reply box. */
+/** Whether a card's command finishes it, and how: an answer is sent, a Close closes it (D-121). */
+function finishes(command: NotifyCommand): Exclude<ApprovalDone, 'dismissed'> | null {
+  if (command.type === 'answer') return 'sent';
+  if (command.type === 'close') return 'closed';
+  return null;
+}
+
 /** The Decide tab's root: ⇧↩ inside it is its own; the card routes the rest to it. */
 const DECIDE_ROOT = '[data-approval-decide]';
 
-function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
-  item: NotifyItem; onSent?: () => void; tabs: CardTab[]; onOpenTab: (key: string) => void;
+function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
+  item: NotifyItem; onDone?: ApprovalColumnProps['onDone']; tabs: CardTab[]; onOpenTab: (key: string) => void;
   /** A reference's right-click menu (T-153). */
   menuFor?: (tab: CardTab) => DropdownItem[];
   /** Set to this tab's ⇧↩ handler, for keys pressed elsewhere on its card (not given to a nested card). */
@@ -464,13 +478,35 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
     attach.clear(attached);
     if (!clearSentDraft(draftKey, { picks, text })) return;
     // Send closes a chat's column; the chat's status line says who reads it (P7, D-344).
-    if (shown.current) onSent?.();
+    if (shown.current) onDone?.('sent');
+  };
+  // Every other way of finishing a card moves on as Send does (D-121): the column's own Close
+  // form, and a plain card's Close and answer buttons. Once accepted, and only while this card
+  // still shows; a refused one leaves the card, and its Close form with the reason typed, as it was.
+  // It relies on the run reply arriving before the snapshot that drops the card from Waiting:
+  // NotifyService.scheduleBroadcast defers that snapshot with setImmediate. Were the broadcast to
+  // go out first, the Approvals screen would fall back to its top card before this ran.
+  const finishWith = async (command: NotifyCommand): Promise<boolean> => {
+    const done = finishes(command);
+    if (!done) {
+      runNotify(command);
+      return true;
+    }
+    if (!await sendNotify(command)) return false;
+    if (shown.current) onDone?.(done);
+    return true;
+  };
+  const closeItem = async (command: NotifyCommand) => {
+    if (await finishWith(command)) setClosing(false);
   };
   const before = previousVersion(item);
   const earlier = [...item.versions ?? []].reverse();
   const [showSent, setShowSent] = useState(false);
   const replyBox = useRef<HTMLTextAreaElement>(null);
   const references = tabs.filter((candidate): candidate is Extract<CardTab, { kind: 'link' }> => candidate.kind === 'link');
+  // The tab the asker says the person must act in (a worker's --act-in): the card's main action.
+  const actIn = mainTabLink(item.links);
+  const actInTab = actIn && references.find((reference) => reference.link === actIn);
   const more = item.todo?.moreAttachments ?? 0;
   const tidied = item.asSent;
   // ⌘↩ (the send-approval command) sends from anywhere in the approval: an option, the reply box.
@@ -567,7 +603,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
       event.stopPropagation();
       return;
     }
-    if (event.nativeEvent.isComposing || !sendable || item.relay || closing || isTypingTarget(event.target)) return;
+    if (isImeComposing(event) || !sendable || item.relay || closing || isTypingTarget(event.target)) return;
     // Taken even when it sends nothing, so a focused option or button isn't clicked by it.
     event.preventDefault();
     event.stopPropagation();
@@ -632,6 +668,13 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
         {item.context && (item.todo?.kind === 'review'
           ? <ReviewSubtitle text={item.context} />
           : <p className="mt-1.5 whitespace-pre-wrap text-[14px] leading-relaxed text-text-secondary" data-testid="approval-subtitle">{item.context}</p>)}
+        {actInTab && waiting && (
+          <button type="button" onClick={() => onOpenTab(actInTab.key)} data-testid="approval-act-in"
+            className="mt-3 inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover">
+            <AppWindow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{actInTab.label}</span>
+          </button>
+        )}
         {item.revision && waiting && (
           <section className="mt-4 rounded-xl border border-status-info/30 bg-status-info/10 p-4" data-testid="approval-revision">
             <div className="flex items-center gap-2 text-[14px] font-semibold text-text-primary">
@@ -656,7 +699,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
           <p className="mt-4 text-[13px] text-text-tertiary" data-testid="approvals-read-only">{relayReadOnlyLine(item)}</p>
         ) : plain || ended ? (
           <div className="mt-4">
-            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={runNotify} />
+            <NotifyCard item={item} view={waiting ? 'question' : item.state === 'sent' ? 'sent' : item.state === 'expired' ? 'expired' : 'answered'} form="inbox" menuPlacement="below" onCommand={(command) => { void finishWith(command); }} />
           </div>
         ) : (
           <>
@@ -696,7 +739,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
                 {references.map((reference) => {
                   const Icon = tabIcon(reference) ?? FileText;
                   const chip = (
-                    <button key={reference.key} type="button" onClick={() => onOpenTab(reference.key)} data-link-url={'url' in reference.link ? reference.link.url : undefined}
+                    <button key={reference.key} type="button" onClick={() => onOpenTab(reference.key)} data-link-url={'url' in reference.link && !isTabLink(reference.link) ? reference.link.url : undefined} data-link-panel={isTabLink(reference.link) ? reference.link.panel : undefined}
                       className={REFERENCE_CHIP} data-testid="approval-reference">
                       <Icon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
                       <span className="truncate">{reference.label}</span>
@@ -761,7 +804,7 @@ function QuestionsTab({ item, onSent, tabs, onOpenTab, menuFor, fromCard }: {
             <ApprovalReplyComposer boxRef={replyBox} text={text} onText={setText} attach={attach} canAttach={canAttach} send={sendButton('composer')}
               placeholder="Reply: pick above, add a note, answer in your own words, or ask about it…" />
           )}
-          {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { runNotify(command); setClosing(false); }} onCancel={() => setClosing(false)} className="mt-2" />}
+          {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
             <div className="mt-2 flex items-center gap-3">
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
@@ -991,7 +1034,7 @@ function SummaryTab({ item }: { item: NotifyItem }) {
     void readSummaryPage(item, dark ? 'dark' : 'light').then((read) => { if (current) setPage(read); });
     return () => { current = false; };
     // A new version rewrites the template; the item's other changes don't.
-  }, [item.id, item.version, item.state, item.reply?.state, dark, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item.id, item.version, item.state, item.reply?.state, dark, attempt]); // oxlint-disable-line react/exhaustive-deps -- a new version rewrites the page; the item's other changes don't
   const retry = () => {
     setPage(null);
     const machineId = item.machineId ?? LOCAL_MACHINE_ID;
@@ -1063,6 +1106,7 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
       </div>
     );
   }
+  if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
   if ('url' in link) return <div className="absolute inset-0 flex flex-col"><AutopilotWebPage key={link.url} src={link.url} title={link.label} /></div>;
   if (linkedFileReadsHere(item, activeMachineId)) return <div className="absolute inset-0 flex flex-col overflow-y-auto"><AutopilotDocument key={link.path} path={link.path} label={link.label} /></div>;
   return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'the asking machine'} /></MachineFileFrame>;

@@ -223,6 +223,8 @@ export interface ParsedArgs {
   /** `--headline`, `--subhead`: the card's small text, on notify and report --state blocked. */
   notifyHeadline?: string;
   notifySubhead?: string;
+  /** `report --state blocked --act-in <panel-id>`: the tab the person must act in. */
+  reportActIn?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
@@ -742,6 +744,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   }
   if (parsed.reportState !== 'blocked' && (parsed.notifyHeadline !== undefined || parsed.notifySubhead !== undefined)) {
     throw new Error('runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.');
+  }
+  if (parsed.reportState !== 'blocked' && parsed.reportActIn !== undefined) {
+    throw new Error('runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.');
   }
 }
 
@@ -1716,6 +1721,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--subhead') {
     parsed.notifySubhead = value;
+    return;
+  }
+  if (flag === '--act-in') {
+    parsed.reportActIn = value;
     return;
   }
   if (flag === '--detail') {

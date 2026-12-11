@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
-import { getDockTerminalPanel } from './terminalDock';
+import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 
 const terminal = (id: string, customState: TerminalPanelState = {}): ToolPanel => ({
   id, sessionId: 'session', type: 'terminal', title: id,

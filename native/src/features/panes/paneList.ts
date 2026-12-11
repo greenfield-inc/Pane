@@ -2,7 +2,7 @@ import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '@shared/types/panels';
 
-/** The fields of `sessions:get-all-with-projects` the app reads (main/src/types/session.ts). */
+/** The fields of `sessions:get-all-with-projects` the app reads (shared/types/session.ts). */
 interface PaneSession {
   id: string;
   name: string;

@@ -34,6 +34,7 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { spawnOnBundledConpty } from './bundledConpty';
 import { waitForSpawnedPid } from './spawnedPid';
 
 const loadHostModule = createRequire(__filename);
@@ -55,6 +56,7 @@ import type {
   PtyHostResponse,
   PtyHostSpawnError,
   PtyHostSpawnOpts,
+  PtyHostSpawnResult,
 } from './types';
 
 /**
@@ -104,6 +106,7 @@ const spawnOptsSchema = boundary.object({
   rows: boundary.number,
   env: boundary.jsonObject,
   name: boundary.optional(boundary.string),
+  bundledConpty: boundary.optional(boundary.boolean),
 });
 const requestSchema = boundary.union(
   boundary.object({ id: boundary.number, method: boundary.literal('spawn'), args: spawnOptsSchema }),
@@ -226,14 +229,22 @@ async function handleRequest(request: PtyHostRequest): Promise<void> {
 async function handleSpawn(id: number, opts: PtyHostSpawnOpts): Promise<void> {
   const ptyId = randomUUID();
   let ptyProcess: HostPty;
+  let bundledConpty = false;
   try {
-    ptyProcess = pty.spawn(opts.shell, opts.args, {
+    const options = {
       name: opts.name ?? 'xterm-256color',
       cwd: opts.cwd,
       cols: opts.cols,
       rows: opts.rows,
       env: opts.env,
-    });
+    };
+    if (opts.bundledConpty && process.platform === 'win32') {
+      const started = spawnOnBundledConpty(pty.spawn, opts.shell, opts.args, options);
+      ptyProcess = started.pty;
+      bundledConpty = started.bundledConpty;
+    } else {
+      ptyProcess = pty.spawn(opts.shell, opts.args, options);
+    }
   } catch (err) {
     let failure: SpawnFailure;
     try {
@@ -270,7 +281,7 @@ async function handleSpawn(id: number, opts: PtyHostSpawnOpts): Promise<void> {
   ptyProcess.onExit(({ exitCode, signal }) => {
     exited = true;
     // Forward `{exitCode, signal}` verbatim including undefined → null.
-    // `AbstractCliManager.ts:781-795` branches on the raw signal number so
+    // `setupProcessHandlers` in `claudeCodeManager.ts` branches on the raw signal number so
     // we must not normalize to a string name.
     post({
       type: 'exit',
@@ -284,7 +295,7 @@ async function handleSpawn(id: number, opts: PtyHostSpawnOpts): Promise<void> {
   // Main keeps this pid for process-tree cleanup and port attribution.
   const pid = await waitForSpawnedPid(ptyProcess, () => exited);
   console.log(`[ptyHost] spawned ptyId=${ptyId} pid=${pid} shell=${opts.shell}`);
-  respondOk(id, { ptyId, pid });
+  respondOk(id, { ptyId, pid, bundledConpty });
   const frames = heldFrames;
   heldFrames = null;
   for (const frame of frames) rpcPort?.postMessage(frame);
@@ -364,7 +375,7 @@ function handleResume(id: number, ptyId: string): void {
 
 /**
  * Classify a spawn error into one of the four buckets main's Node-fallback
- * path at `AbstractCliManager.ts:604-717, 781-795` recognizes. Mirrors the
+ * path at `spawnPtyProcess` and `setupProcessHandlers` in `claudeCodeManager.ts` recognizes. Mirrors the
  * substring checks at lines 717-722.
  */
 function classifySpawnError(err: SpawnFailure): PtyHostSpawnError {
@@ -394,7 +405,7 @@ function classifySpawnError(err: SpawnFailure): PtyHostSpawnError {
   }
 
   // Shebang / posix_spawn interpreter failures. The message substrings here
-  // match the shebang case at `AbstractCliManager.ts:717-722` (`env: node:`
+  // match the shebang case at `spawnPtyProcess` in `claudeCodeManager.ts` (`env: node:`
   // etc.) plus the `posix_spawn` text surfaced by darwin when the kernel
   // can't read the interpreter line.
   if (
@@ -408,7 +419,7 @@ function classifySpawnError(err: SpawnFailure): PtyHostSpawnError {
   return { code: 'OTHER', message };
 }
 
-function respondOk(id: number, result: { ptyId: string; pid: number } | undefined): void {
+function respondOk(id: number, result: PtyHostSpawnResult | undefined): void {
   if (!rpcPort) {
     return;
   }

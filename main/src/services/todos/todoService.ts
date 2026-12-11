@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../../shared/paneError';
-import type { NotifyChoice, NotifyItem, NotifyLink, NotifyResult, NotifySubQuestion, NotifySummarySection, NotifyTodoLink } from '../../../../shared/types/notify';
+import { isTabLink, type NotifyChoice, type NotifyItem, type NotifyLink, type NotifyResult, type NotifySubQuestion, type NotifySummarySection, type NotifyTodoLink } from '../../../../shared/types/notify';
 import {
   MOVING_TODO_STATES, TODO_AGENT_REPLY_MAX, TODO_ATTACHMENT_KINDS, TODO_SNOOZE_MAX_MS, TODO_SNOOZE_OVERDUE_MS, isOpenTodoState, parseTodoRef, todoRef,
   type LoadGateSnapshot, type TodoActivity, type TodoAttachment, type TodoAttachmentGroup, type TodoAttachmentKind,
@@ -1039,7 +1039,7 @@ export class TodoService extends EventEmitter {
     // Pane attaches the files on an approval linked to the to-do.
     for (const link of item.links ?? []) {
       if ('path' in link) this.autoAttach(number, link.path, 'approval', link.label);
-      else if ('url' in link) this.autoAttach(number, link.url, 'approval', link.label);
+      else if ('url' in link && !isTabLink(link)) this.autoAttach(number, link.url, 'approval', link.label);
     }
     this.changed();
   }

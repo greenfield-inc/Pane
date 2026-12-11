@@ -6,7 +6,7 @@ import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_O
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import { useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { cn } from '../utils/cn';
@@ -20,6 +20,7 @@ import { ChatComposerMenu } from './chatTab/ChatComposerMenu';
 import { ComposerHighlight } from './chatTab/ComposerHighlight';
 import { preventComposerMenuEscape, useComposerMenu } from './chatTab/useComposerMenu';
 import './chatTab/chatTab.css';
+import { isImeComposing } from '../utils/ime';
 
 const SESSION_AGENT_OPTIONS: ReadonlyArray<{ id: PaneChatAgent; label: string }> = CONFIGURED_AGENT_IDS.map(id => ({ id, label: PANE_CHAT_AGENT_LABELS[id] }));
 
@@ -213,7 +214,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
                 onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setGoal(event.currentTarget.value); }}
                 onSelect={event => composer.caretMoved(event.currentTarget)}
                 onBlur={() => composer.dismiss()}
-                onKeyDown={event => { if (!event.nativeEvent.isComposing) composer.keyDown(event); }} />
+                onKeyDown={event => { if (!isImeComposing(event)) composer.keyDown(event); }} />
               {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
             </div>
           </div>

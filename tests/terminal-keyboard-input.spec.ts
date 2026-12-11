@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { readSnapshot } from './terminalXterm';
 
 declare global {
   interface Window {
@@ -83,13 +84,13 @@ for (const fullscreen of [false, true]) {
         for (const [key, expected] of [
           ['Control+a', '\x01'], ['Control+d', '\x04'], ['Control+q', '\x11'],
         ]) {
-          await page.evaluate(() => window.__terminalInputMessages.length = 0);
+          await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
           await page.keyboard.press(key);
           expect.soft(await inputMessages(page), key).toEqual([expected]);
         }
       }
       for (const { key, vt, win32: records } of cases) {
-        await page.evaluate(() => window.__terminalInputMessages.length = 0);
+        await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
         await page.keyboard.press(key);
         // Pane owns Shift+Up for scrollback outside a fullscreen TUI. Modifier
         // transitions still pass through; the arrow itself must stay consumed.
@@ -100,7 +101,7 @@ for (const fullscreen of [false, true]) {
         expect(await inputMessages(page), key).toEqual(expected);
       }
       // Pane's navigation keys leave the shell and full-screen programs alike.
-      await page.evaluate(() => window.__terminalInputMessages.length = 0);
+      await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
       await page.keyboard.press('F6');
       expect(await inputMessages(page), 'F6').toEqual([]);
     });
@@ -172,4 +173,241 @@ test('macOS Ctrl+Backslash sends SIGQUIT while Cmd+Backslash splits a multi-tab 
   await expect(page.getByRole('tabpanel')).toHaveCount(1);
   await page.keyboard.press('Meta+Backslash');
   await expect(page.getByRole('tabpanel')).toHaveCount(2);
+});
+
+async function dispatchTerminalPaste(page: Page, text: string): Promise<void> {
+  await page.getByRole('tabpanel').locator('.xterm-helper-textarea').first().evaluate((element, pasted) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', pasted);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+}
+
+test('CLI panel in normal buffer preserves bracketed paste when ?2004h is active and falls back to Alt+Enter when ?2004h is off', async ({ page }) => {
+  const cliPanels = [
+    panels[0],
+    {
+      ...panels[1],
+      state: {
+        isActive: true,
+        hasBeenViewed: true,
+        customState: { isInitialized: true, isCliPanel: true, isCliReady: true },
+      },
+    },
+  ];
+  await installElectronApiMock(page, {
+    initialProjects: [project],
+    initialSessions: [session],
+    initialPanels: cliPanels,
+    initialTerminalStates: {
+      [cliPanels[1].id]: {
+        scrollbackBuffer: '\x1b[?1049h\x1b[?2004h\x1b[?1049l> ',
+        isAlternateScreen: false,
+      },
+    },
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.evaluate(() => {
+    window.__terminalInputMessages = [];
+    const invoke = window.electronAPI.invoke;
+    window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
+      if (channel === 'terminal:getAltScreenState') return Promise.resolve({ isAlternateScreen: false });
+      if (channel === 'terminal:clipboard-paste-image') return Promise.resolve(null);
+      if (channel === 'terminal:input') window.__terminalInputMessages.push(String(args[1]));
+      return invoke(channel, ...args);
+    };
+  });
+  await page.getByRole('button', { name: 'Expand project Terminal input fixture', exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  const terminal = page.getByRole('tabpanel');
+  const input = terminal.locator('.xterm-helper-textarea').first();
+  await expect(input).toBeAttached();
+  await expect(terminal.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
+  await input.focus();
+
+  await dispatchTerminalPaste(page, 'Exception: boom\r\n\tat Foo.bar(Foo.java:215)\nline 3');
+  await expect.poll(() => inputMessages(page)).toEqual([
+    '\x1b[200~Exception: boom\r\tat Foo.bar(Foo.java:215)\rline 3\x1b[201~',
+  ]);
+
+  await page.evaluate(({ sessionId, panelId }) => {
+    window.__terminalInputMessages = [];
+    // SAFETY: installElectronApiMock defines __paneTestElectronMock before page load.
+    const mock = (window as typeof window & {
+      __paneTestElectronMock: { emitPanelTerminalOutput(s: string, p: string, output: string): void };
+    }).__paneTestElectronMock;
+    mock.emitPanelTerminalOutput(sessionId, panelId, '\x1b[?2004l');
+  }, { sessionId: session.id, panelId: cliPanels[1].id });
+
+  await dispatchTerminalPaste(page, 'Exception: boom\r\n\tat Foo.bar(Foo.java:215)');
+  await expect.poll(() => inputMessages(page)).toEqual([
+    'Exception: boom\x1b\r    at Foo.bar(Foo.java:215)',
+  ]);
+});
+
+test('CLI panel alternate-screen refresh restores ?1049h and ?2004h so splash repaints stay off normal buffer and pastes stay bracketed', async ({ page }) => {
+  const cliPanels = [
+    panels[0],
+    {
+      ...panels[1],
+      state: {
+        isActive: true,
+        hasBeenViewed: true,
+        customState: { isInitialized: false, isCliPanel: true, isCliReady: true },
+      },
+    },
+  ];
+  await installElectronApiMock(page, {
+    initialProjects: [project],
+    initialSessions: [session],
+    initialPanels: cliPanels,
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.evaluate(({ sessionId, panelId }) => {
+    window.__terminalInputMessages = [];
+    const invoke = window.electronAPI.invoke;
+    // SAFETY: installElectronApiMock defines __paneTestElectronMock before page load.
+    const mock = (window as typeof window & {
+      __paneTestElectronMock: { emitPanelTerminalOutput(s: string, p: string, output: string): void };
+    }).__paneTestElectronMock;
+    window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
+      if (channel === 'panels:checkInitialized' && args[0] === panelId) return Promise.resolve(false);
+      if (channel === 'terminal:getState' && args[0] === panelId) {
+        return Promise.resolve({
+          isAlternateScreen: true,
+          serializedBuffer: '\x1b[?1049h\x1b[Hsplash\x1b[?2004h',
+        });
+      }
+      if (channel === 'terminal:resize' && args[0] === panelId && JSON.stringify(args[3]) === '{"force":true}') {
+        mock.emitPanelTerminalOutput(sessionId, panelId, 'SPLASH_LINE_1\r\nSPLASH_LINE_2\r\n');
+      }
+      if (channel === 'terminal:getAltScreenState') return Promise.resolve({ isAlternateScreen: false });
+      if (channel === 'terminal:clipboard-paste-image') return Promise.resolve(null);
+      if (channel === 'terminal:input') window.__terminalInputMessages.push(String(args[1]));
+      return invoke(channel, ...args);
+    };
+  }, { sessionId: session.id, panelId: cliPanels[1].id });
+  await page.getByRole('button', { name: 'Expand project Terminal input fixture', exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  const terminal = page.getByRole('tabpanel');
+  const input = terminal.locator('.xterm-helper-textarea').first();
+  await expect(input).toBeAttached();
+  await expect(terminal.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
+  await input.focus();
+
+  await expect.poll(() => readSnapshot(terminal).then(snapshot => snapshot.lines.join('\n'))).toContain('SPLASH_LINE_1');
+
+  await page.evaluate(({ sessionId, panelId }) => {
+    // SAFETY: installElectronApiMock defines __paneTestElectronMock before page load.
+    const mock = (window as typeof window & {
+      __paneTestElectronMock: { emitPanelTerminalOutput(s: string, p: string, output: string): void };
+    }).__paneTestElectronMock;
+    mock.emitPanelTerminalOutput(sessionId, panelId, '\x1b[?1049l> ');
+  }, { sessionId: session.id, panelId: cliPanels[1].id });
+
+  await expect.poll(() => readSnapshot(terminal).then(snapshot => snapshot.lines.join('\n'))).toContain('>');
+  expect((await readSnapshot(terminal)).lines.join('\n')).not.toContain('SPLASH_LINE_1');
+
+  await dispatchTerminalPaste(page, 'first\nsecond');
+  await expect.poll(() => inputMessages(page)).toEqual(['\x1b[200~first\rsecond\x1b[201~']);
+
+  await page.evaluate(() => { window.__terminalInputMessages = []; });
+  await dispatchTerminalPaste(page, 'single-line');
+  await expect.poll(() => inputMessages(page)).toEqual(['\x1b[200~single-line\x1b[201~']);
+});
+
+test('remote-mode normal-buffer CLI panel tracks ?2004h toggles without ?1049h', async ({ page }) => {
+  const cliPanels = [
+    panels[0],
+    {
+      ...panels[1],
+      state: {
+        isActive: true,
+        hasBeenViewed: true,
+        customState: { isInitialized: true, isCliPanel: true, isCliReady: true },
+      },
+    },
+  ];
+  await installElectronApiMock(page, {
+    initialConfig: {
+      remoteDaemon: {
+        host: { config: { enabled: false, listenHost: '127.0.0.1', listenPort: 42137, pairingRequired: true, allowInsecureHttpOnLoopback: true }, clients: [] },
+        client: { profiles: [], activeProfileId: null, mode: 'remote' },
+      },
+    },
+    initialProjects: [project],
+    initialSessions: [session],
+    initialPanels: cliPanels,
+    initialTerminalStates: {
+      [cliPanels[1].id]: {
+        scrollbackBuffer: '$ custom-cli\r\n> ',
+        isAlternateScreen: false,
+      },
+    },
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.evaluate(() => {
+    window.__terminalInputMessages = [];
+    const invoke = window.electronAPI.invoke;
+    window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
+      if (channel === 'terminal:getAltScreenState') return Promise.resolve({ isAlternateScreen: false });
+      if (channel === 'terminal:input') window.__terminalInputMessages.push(String(args[1]));
+      return invoke(channel, ...args);
+    };
+  });
+  await page.getByRole('button', { name: 'Expand project Terminal input fixture', exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  const terminal = page.getByRole('tabpanel');
+  const input = terminal.locator('.xterm-helper-textarea').first();
+  await expect(input).toBeAttached();
+  await expect(terminal.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
+  await input.focus();
+
+  await dispatchTerminalPaste(page, 'line 1\n\tline 2');
+  await expect.poll(() => inputMessages(page)).toEqual(['line 1\x1b\r    line 2']);
+
+  await page.evaluate(({ sessionId, panelId }) => {
+    window.__terminalInputMessages = [];
+    // SAFETY: installElectronApiMock defines __paneTestElectronMock before page load.
+    const mock = (window as typeof window & {
+      __paneTestElectronMock: { emitPanelTerminalOutput(s: string, p: string, output: string): void };
+    }).__paneTestElectronMock;
+    mock.emitPanelTerminalOutput(sessionId, panelId, '\x1b[?2004h');
+  }, { sessionId: session.id, panelId: cliPanels[1].id });
+
+  await dispatchTerminalPaste(page, 'line 1\n\tline 2');
+  await expect.poll(() => inputMessages(page)).toEqual(['\x1b[200~line 1\r\tline 2\x1b[201~']);
+
+  await page.evaluate(({ sessionId, panelId }) => {
+    window.__terminalInputMessages = [];
+    // SAFETY: installElectronApiMock defines __paneTestElectronMock before page load.
+    const mock = (window as typeof window & {
+      __paneTestElectronMock: { emitPanelTerminalOutput(s: string, p: string, output: string): void };
+    }).__paneTestElectronMock;
+    mock.emitPanelTerminalOutput(sessionId, panelId, '\x1b[?2004l');
+  }, { sessionId: session.id, panelId: cliPanels[1].id });
+
+  await dispatchTerminalPaste(page, 'line 1\n\tline 2');
+  await expect.poll(() => inputMessages(page)).toEqual(['line 1\x1b\r    line 2']);
+});
+
+test('a terminal in a Pane that has no folder yet still starts its shell', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [{ ...session, worktreePath: '' }], initialPanels: panels,
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Expand project Terminal input fixture', exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+
+  // SAFETY: installElectronApiMock defines this test-only object before the app loads.
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getInvokeCalls(channel: string): Array<{ args: unknown[] }> } })
+    .__paneTestElectronMock.getInvokeCalls('panels:initialize').map(call => call.args[0]))).toContain(panels[1].id);
+  await expect(page.getByRole('tabpanel').getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });

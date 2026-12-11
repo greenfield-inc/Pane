@@ -464,6 +464,54 @@ test('existing configs get one notice of the moved keys; it stays dismissed; a f
   await fresh.close();
 });
 
+test('the moved-keys notice waits while another dialog is open (D-123)', async ({ page }) => {
+  await openFixture(page, { initialConfig: { keymapNotice: 'pending' } });
+  const notice = page.getByTestId('keymap-notice');
+  await expect(notice).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+Shift+P');
+  await expect(page.getByPlaceholder('Search')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByPlaceholder('Search')).toHaveCount(0);
+  await expect(notice).toBeVisible();
+});
+
+test('the moved-keys notice waits until Pane has decided whether to open Welcome (D-123)', async ({ page }) => {
+  // Onboarding done, no projects: the Welcome check reads its preferences. Slow that read down, and
+  // note when the notice first appears and when the read returns: Welcome may still open then.
+  await installElectronApiMock(page, { initialConfig: { keymapNotice: 'pending' }, initialPreferences: { onboarding_repo_setup: 'true' } });
+  await page.addInitScript(() => {
+    const times = { welcomeRead: 0, notice: 0 };
+    Object.defineProperty(window, '__keymapNoticeTimes', { value: times });
+    const get = window.electronAPI.preferences.get;
+    window.electronAPI.preferences.get = async (key: string) => {
+      if (key !== 'hide_welcome') return get(key);
+      await new Promise(resolve => setTimeout(resolve, 1_500));
+      const value = await get(key);
+      times.welcomeRead ||= performance.now();
+      return value;
+    };
+    new MutationObserver(() => {
+      if (!times.notice && document.querySelector('[data-testid="keymap-notice"]')) times.notice = performance.now();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await gotoApp(page);
+  await expect(page.getByTestId('keymap-notice')).toBeVisible();
+  // SAFETY: the init script above defines __keymapNoticeTimes before the app loads.
+  const times = await page.evaluate(() => (window as typeof window & { __keymapNoticeTimes: { welcomeRead: number; notice: number } }).__keymapNoticeTimes);
+  expect(times.welcomeRead).toBeGreaterThan(0);
+  expect(times.notice).toBeGreaterThan(times.welcomeRead);
+});
+
+test('a launch that opens onboarding never shows the moved-keys notice, and marks it seen (D-123)', async ({ page }) => {
+  // No projects and onboarding not done: Pane opens onboarding by itself, as on a first launch.
+  await installElectronApiMock(page, { initialConfig: { keymapNotice: 'pending' }, initialPreferences: { onboarding_repo_setup: 'false' } });
+  await gotoApp(page);
+  await expect(page.getByRole('dialog').first()).toBeVisible();
+  await expect.poll(() => configUpdates(page)).toContainEqual({ keymapNotice: 'seen' });
+  await expect(page.getByTestId('keymap-notice')).toHaveCount(0);
+});
+
 test('⌘A and ⌘⇧Z stay with a text field: Select All and Redo, not a Pane key', async ({ page }) => {
   await openFixture(page);
   await page.keyboard.press('ControlOrMeta+Shift+P');

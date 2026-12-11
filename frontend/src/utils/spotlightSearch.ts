@@ -96,7 +96,8 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? '';
 
 export function buildSearchItems(sources: SearchSources): SearchItem[] {
-  const panes = sources.panes.filter(pane => !pane.archived && !pane.isHidden);
+  // The open repository Pane is opened from its project's row, never as a Pane.
+  const panes = sources.panes.filter(pane => !pane.archived && !pane.isHidden && !pane.isMainRepo);
   const projectById = new Map(sources.projects.map(project => [project.id, project]));
   const paneCountByProject = new Map<number, number>();
   for (const pane of panes) {

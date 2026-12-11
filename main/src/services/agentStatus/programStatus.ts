@@ -10,6 +10,7 @@
 
 import type { AgentDetectionResult } from '../../../../shared/types/agentStatus';
 import { PROGRAM_STATUS_REASON } from '../../../../shared/utils/agentStatus';
+import { decodeOscText } from '../oscText';
 
 type ProgramState = 'idle' | 'working' | 'done' | 'blocked' | 'error';
 type ProgramBlockedKind = 'permission' | 'question' | 'auth';
@@ -45,14 +46,17 @@ export function detectionFromProgramStatus(status: ProgramStatus): AgentDetectio
 export const PROGRAM_STATUS_QUERY_REPLY = '\x1b]7501;?\x1b\\';
 
 /**
- * The reply as Pane writes it to the terminal. On Windows the console layer
- * (ConPTY) parses what a terminal writes and drops an OSC it does not know, so
- * the plain reply never reaches the program. Each character goes instead as a
- * key press and release in win32-input-mode (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`),
- * which ConPTY hands to the program as that character.
+ * The reply as Pane writes it to the terminal. The console layer built into
+ * Windows (ConPTY) parses what a terminal writes and drops an OSC it does not
+ * know, so the plain reply never reaches the program. There each character
+ * goes instead as a key press and release in win32-input-mode
+ * (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`), which that ConPTY hands to the program
+ * as that character. The ConPTY Pane bundles passes the plain reply through,
+ * and Pi 1.8.0 reads only the plain one there, so `asKeyPresses` is for a
+ * terminal on the built-in one (ptyHost/bundledConpty.ts).
  */
-export function programStatusQueryReply(platform: NodeJS.Platform): string {
-  if (platform !== 'win32') return PROGRAM_STATUS_QUERY_REPLY;
+export function programStatusQueryReply(asKeyPresses: boolean): string {
+  if (!asKeyPresses) return PROGRAM_STATUS_QUERY_REPLY;
   let keys = '';
   for (const character of PROGRAM_STATUS_QUERY_REPLY) {
     const code = character.charCodeAt(0);
@@ -72,7 +76,6 @@ const KEY = /^[a-z]+$/;
 const VALUE = /^[A-Za-z0-9_.,+/=-]*$/;
 const APP = /^[A-Za-z0-9_.+-]{1,32}$/;
 const ID_SEGMENT = /^[A-Za-z0-9_.+-]{1,32}$/;
-const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 // Format characters (direction overrides, zero-width and tag characters) and
 // line or paragraph separators are removed before showing text.
 const INVISIBLE_FORMATTING = /[\p{Cf}\u2028\u2029]/gu;
@@ -85,37 +88,12 @@ const MAX_ID_DEPTH = 8;
 const MAX_RECORDS = 256;
 const TEXT_LIMITS = { msg: { encoded: 2732, decoded: 2048 }, title: { encoded: 256, decoded: 192 } } as const;
 
-const utf8 = new TextDecoder('utf-8', { fatal: true });
-
 interface StoredRecord {
   state: ProgramState;
   kind?: ProgramBlockedKind;
   app?: string;
   title?: string;
   msg?: string;
-}
-
-/** Standard base64 of UTF-8 text with no control characters, or undefined. */
-function decodeText(value: string, limit: { encoded: number; decoded: number }): string | undefined {
-  if (value.length > limit.encoded || !BASE64.test(value) || value.replace(/=+$/, '').length % 4 === 1) return undefined;
-  const bytes = Buffer.from(value, 'base64');
-  if (bytes.length > limit.decoded) return undefined;
-  let text: string;
-  try {
-    text = utf8.decode(bytes);
-  } catch {
-    return undefined;
-  }
-  return hasControlCharacter(text) ? undefined : text;
-}
-
-/** C0, DEL and C1 controls make a report invalid. */
-function hasControlCharacter(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
-  }
-  return false;
 }
 
 function validId(id: string): boolean {
@@ -167,7 +145,7 @@ export class ProgramStatusRecords {
       const value = pairs.get(key);
       if (value === undefined) continue;
       if (value.length > TEXT_LIMITS[key].encoded) return false;
-      const text = decodeText(value, TEXT_LIMITS[key]);
+      const text = decodeOscText(value, TEXT_LIMITS[key]);
       if (text === undefined) return false;
       record[key] = text;
     }

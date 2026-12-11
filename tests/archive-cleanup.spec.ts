@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 import type { ArchiveProgressSnapshot, ArchiveProgressTask } from '../shared/types/archiveProgress';
 
@@ -14,6 +14,127 @@ declare global {
   }
 }
 
+const task = (sessionId: string, status: ArchiveProgressTask['status'], error?: string): ArchiveProgressTask => ({
+  sessionId, sessionName: `Pane ${sessionId}`, worktreeName: sessionId, projectName: 'Repository',
+  status, startTime: '2026-01-01T00:00:00.000Z', error,
+});
+
+const snapshot = (...tasks: ArchiveProgressTask[]): ArchiveProgressSnapshot => ({
+  tasks, totalCount: tasks.length,
+  activeCount: tasks.filter(item => item.status !== 'completed' && item.status !== 'failed').length,
+});
+
+const archivedProjects = [{
+  id: 1, name: 'Repository', path: '/repo',
+  sessions: [
+    { id: 'old-1', name: 'old feature', projectId: 1, status: 'stopped', archived: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { id: 'old-2', name: 'older feature', projectId: 1, status: 'stopped', archived: true, createdAt: '2026-01-01T00:00:00.000Z' },
+  ],
+}];
+
+const archiveButton = (page: Page) => page.getByTestId('sidebar-archive-button');
+const archivePopover = (page: Page) => page.getByRole('dialog', { name: 'Archive' });
+const emit = (page: Page, progress: ArchiveProgressSnapshot) => page.evaluate(
+  value => window.__paneTestElectronMock.emitArchiveProgress(value), progress,
+);
+const listening = (page: Page) => expect.poll(() => page.evaluate(
+  () => window.__paneTestElectronMock.getListenerCount('archive:progress'),
+)).toBe(1);
+
+test('the bottom row is icons only, with the archive icon always there and no archive rows above it', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pane-sidebar-width', '272'));
+  await installElectronApiMock(page, { archivedProjects });
+  await gotoApp(page);
+  const footer = page.getByTestId('sidebar-footer');
+  await expect(archiveButton(page)).toBeVisible();
+  await expect(archiveButton(page)).toHaveAttribute('data-archive-state', 'idle');
+  await expect(page.getByTestId('archive-badge-count')).toHaveCount(0);
+  await expect(page.getByTestId('archive-badge-failed')).toHaveCount(0);
+  const labels = await footer.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
+  expect(labels.map(label => label?.replace(/:.*/, ''))).toEqual(['Home', 'Archive', 'Discord', 'Feedback', 'Settings', 'More']);
+  // Feedback and Discord carry no text labels; nothing else about archiving sits above the row.
+  await expect(footer).not.toContainText('Feedback');
+  await expect(page.getByRole('button', { name: 'Archived', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Archive Tasks/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear completed' })).toHaveCount(0);
+  const [sidebar, row] = await Promise.all([page.getByTestId('sidebar').boundingBox(), footer.boundingBox()]);
+  expect(row!.x + row!.width).toBeLessThanOrEqual(sidebar!.x + sidebar!.width);
+});
+
+test('hovering the archive icon summarizes what is archived and archiving', async ({ page }) => {
+  await installElectronApiMock(page, { archivedProjects });
+  await gotoApp(page);
+  await listening(page);
+  await emit(page, snapshot(task('a', 'removing-worktree'), task('b', 'queued'), task('c', 'running-archive-script')));
+  await archiveButton(page).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('2 archived · archiving 3');
+  await expect(archiveButton(page)).toHaveAccessibleName('Archive: 2 archived · archiving 3');
+
+  await emit(page, snapshot(task('d', 'failed', 'Locked')));
+  await page.mouse.move(0, 0);
+  await archiveButton(page).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('2 archived · 1 archive failed');
+});
+
+test('archiving shows a count on the icon, a failure a red dot, and done jobs clear themselves', async ({ page }) => {
+  await installElectronApiMock(page);
+  await gotoApp(page);
+  await listening(page);
+
+  await emit(page, snapshot(task('a', 'removing-worktree'), task('b', 'queued')));
+  await expect(archiveButton(page)).toHaveAttribute('data-archive-state', 'active');
+  await expect(page.getByTestId('archive-badge-count')).toHaveText('2');
+
+  await emit(page, snapshot(task('a', 'completed'), task('b', 'failed', 'Could not remove worktree')));
+  await expect(archiveButton(page)).toHaveAttribute('data-archive-state', 'failed');
+  await expect(page.getByTestId('archive-badge-failed')).toBeVisible();
+  await expect(page.getByTestId('archive-badge-count')).toHaveCount(0);
+
+  await archiveButton(page).click();
+  await expect(archivePopover(page).getByTestId('archive-job-a')).toContainText('Completed');
+  await expect(archivePopover(page).getByText('Could not remove worktree', { exact: true })).toBeVisible();
+  // The finished job leaves after a few seconds; the failure stays until it is retried.
+  await expect(archivePopover(page).getByTestId('archive-job-a')).toHaveCount(0, { timeout: 8_000 });
+  await expect(archivePopover(page).getByTestId('archive-job-b')).toBeVisible();
+
+  await emit(page, snapshot());
+  await expect(archiveButton(page)).toHaveAttribute('data-archive-state', 'idle');
+});
+
+test('a failure never opens anything, live or after a reconnect', async ({ page }) => {
+  await installElectronApiMock(page);
+  await gotoApp(page);
+  await listening(page);
+  await emit(page, snapshot(task('a', 'removing-worktree')));
+  await emit(page, snapshot(task('a', 'failed', 'Could not remove worktree')));
+  await expect(archiveButton(page)).toHaveAttribute('data-archive-state', 'failed');
+  await expect(archiveButton(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(archivePopover(page)).toHaveCount(0);
+  await expect(page.getByText('Could not remove worktree', { exact: true })).toHaveCount(0);
+
+  // A failure first seen after a reconnect, as after a launch retry, is the same: a red dot only.
+  await page.evaluate(value => {
+    window.__paneTestElectronMock.setArchiveProgress(value);
+    window.__paneTestElectronMock.emitRemoteDaemonResyncRequested({ hostChanged: false });
+  }, snapshot(task('a', 'failed', 'Could not remove worktree'), task('b', 'failed', 'Failed while offline')));
+  await expect(page.getByTestId('archive-badge-failed')).toBeVisible();
+  await expect(archivePopover(page)).toHaveCount(0);
+});
+
+test('a launch with a failed job and finished history opens nothing and shows no old done jobs', async ({ page }) => {
+  await installElectronApiMock(page, {
+    initialArchiveProgress: snapshot(task('done-1', 'completed'), task('done-2', 'completed'), task('c', 'failed', 'Locked')),
+  });
+  await gotoApp(page);
+  await expect(archiveButton(page)).toHaveAttribute('data-archive-state', 'failed');
+  await page.waitForTimeout(500);
+  await expect(archivePopover(page)).toHaveCount(0);
+  await archiveButton(page).click();
+  await expect(archivePopover(page).getByTestId('archive-job-c')).toBeVisible();
+  await expect(archivePopover(page).getByTestId('archive-job-done-1')).toHaveCount(0);
+  await expect(archivePopover(page).getByRole('button', { name: 'Clear completed' })).toHaveCount(0);
+});
+
 test('retains cleanup failure across reload and exposes an explicit interrupted-script retry', async ({ page }) => {
   await installElectronApiMock(page, {
     initialArchiveProgress: {
@@ -28,11 +149,11 @@ test('retains cleanup failure across reload and exposes an explicit interrupted-
     archiveRetryError: 'Cleanup is not ready to retry',
   });
   await gotoApp(page);
-  await page.getByRole('button', { name: 'Archive Tasks' }).click();
+  await archiveButton(page).click();
   await expect(page.getByText('Archived; cleanup needs attention')).toBeVisible();
   await expect(page.getByText('/repo/worktrees/feature', { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: 'Archive Tasks' }).click();
+  await archiveButton(page).click();
   const retry = page.getByRole('button', { name: 'Retry cleanup (skip interrupted script)' });
   await expect(retry).toBeVisible();
   await retry.click();
@@ -43,71 +164,52 @@ test('retains cleanup failure across reload and exposes an explicit interrupted-
   expect(calls.at(-1)?.args).toEqual(['archive-pane', true]);
 });
 
-const task = (sessionId: string, status: ArchiveProgressTask['status'], error?: string): ArchiveProgressTask => ({
-  sessionId, sessionName: `Pane ${sessionId}`, worktreeName: sessionId, projectName: 'Repository',
-  status, startTime: '2026-01-01T00:00:00.000Z', error,
-});
-
-const snapshot = (...tasks: ArchiveProgressTask[]): ArchiveProgressSnapshot => ({
-  tasks, totalCount: tasks.length,
-  activeCount: tasks.filter(item => item.status !== 'completed' && item.status !== 'failed').length,
-});
-
-test('archive progress leaves the panel as the user set it and opens it only for a new failure', async ({ page }) => {
-  await installElectronApiMock(page);
-  await gotoApp(page);
-  const emit = (progress: ArchiveProgressSnapshot) => page.evaluate(
-    value => window.__paneTestElectronMock.emitArchiveProgress(value), progress,
-  );
-  const header = page.getByRole('button', { name: /Archive Tasks/ });
-  await expect.poll(() => page.evaluate(() => window.__paneTestElectronMock.getListenerCount('archive:progress'))).toBe(1);
-
-  await emit(snapshot(task('a', 'queued')));
-  await emit(snapshot(task('a', 'removing-worktree')));
-  await expect(header).toHaveAttribute('aria-expanded', 'false');
-  await expect(header.getByText('1 active')).toBeVisible();
-
-  await header.click();
-  await emit(snapshot(task('a', 'cleaning-artifacts')));
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-
-  await header.click();
-  await emit(snapshot(task('a', 'completed'), task('b', 'pending')));
-  await expect(header).toHaveAttribute('aria-expanded', 'false');
-
-  await emit(snapshot(task('a', 'completed'), task('b', 'failed', 'Could not remove worktree')));
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByText('Could not remove worktree', { exact: true })).toBeVisible();
-});
-
-test('a failure seen first after a reconnect opens the panel, one from another host does not', async ({ page }) => {
-  await installElectronApiMock(page, { initialArchiveProgress: snapshot(task('a', 'removing-worktree')) });
-  await gotoApp(page);
-  const header = page.getByRole('button', { name: /Archive Tasks/ });
-  await expect(header).toHaveAttribute('aria-expanded', 'false');
-  const resync = (progress: ArchiveProgressSnapshot, hostChanged: boolean) => page.evaluate(([value, changed]) => {
-    window.__paneTestElectronMock.setArchiveProgress(value);
-    window.__paneTestElectronMock.emitRemoteDaemonResyncRequested({ hostChanged: changed });
-  }, [progress, hostChanged] as const);
-
-  await resync(snapshot(task('other-host', 'failed', 'Old failure')), true);
-  await expect(header.getByText('1 active')).toBeHidden();
-  await expect(header).toHaveAttribute('aria-expanded', 'false');
-
-  await resync(snapshot(task('other-host', 'failed', 'Old failure'), task('b', 'failed', 'Failed while offline')), false);
-  await expect(header).toHaveAttribute('aria-expanded', 'true');
-});
-
 test('a running row keeps its height as its job moves from phase to phase', async ({ page }) => {
   await installElectronApiMock(page, { initialArchiveProgress: snapshot(task('a', 'running-archive-script')) });
   await gotoApp(page);
-  await page.getByRole('button', { name: /Archive Tasks/ }).click();
-  const row = page.getByText('Pane a', { exact: true }).locator('xpath=ancestor::div[contains(@class, "space-y-1")][1]');
+  await listening(page);
+  await archiveButton(page).click();
+  const row = archivePopover(page).getByTestId('archive-job-a');
   const heights: number[] = [];
   for (const status of ['running-archive-script', 'removing-worktree', 'cleaning-artifacts', 'completed'] as const) {
-    await page.evaluate(value => window.__paneTestElectronMock.emitArchiveProgress(value), snapshot(task('a', status)));
+    await emit(page, snapshot(task('a', status)));
     await expect(row).toContainText(status === 'completed' ? 'Completed' : '...');
     heights.push((await row.boundingBox())!.height);
   }
   expect(new Set(heights).size).toBe(1);
+});
+
+test('the popover holds the archived list with its actions, by keyboard', async ({ page }) => {
+  await installElectronApiMock(page, { archivedProjects });
+  await gotoApp(page);
+  await archiveButton(page).focus();
+  await page.keyboard.press('Enter');
+  const popover = archivePopover(page);
+  await expect(popover).toBeVisible();
+  await expect(archiveButton(page)).toHaveAttribute('aria-expanded', 'true');
+  const archived = popover.getByTestId('archived-list');
+  await expect(archived).toContainText('2');
+  await expect(archived.getByText('No archived Sessions')).toBeVisible();
+  const deleteAll = archived.getByRole('button', { name: 'Permanently delete all archived panes' });
+  await expect(deleteAll).toBeVisible();
+  // Opening focuses the popover, not its first button, so Enter can't delete everything.
+  const body = popover.getByRole('group', { name: 'Archive jobs and archived Sessions' });
+  await expect(body).toBeFocused();
+  await expect(deleteAll).not.toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(deleteAll).toBeFocused();
+  // The arrow keys move between controls only: wrapping up and back never stops on the popover itself.
+  await page.keyboard.press('ArrowUp');
+  await expect(body).not.toBeFocused();
+  await expect(deleteAll).not.toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(deleteAll).toBeFocused();
+  await archived.getByRole('button', { name: /Repository/ }).click();
+  await expect(archived.getByRole('button', { name: 'Open archived pane old feature' })).toBeVisible();
+  await expect(archived.getByRole('button', { name: 'Restore old feature' })).toBeVisible();
+  await expect(archived.getByRole('button', { name: 'Permanently delete old feature' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(archiveButton(page)).toBeFocused();
 });

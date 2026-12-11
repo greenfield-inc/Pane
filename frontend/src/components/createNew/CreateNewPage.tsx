@@ -18,8 +18,8 @@ import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
 import { coverWorkspace } from '../../stores/hotkeyStore';
 import { leaveApprovalsFor } from '../approvals/approvalsNavigation';
-import type { AppConfig } from '../../types/config';
-import type { CreateSessionRequest } from '../../types/session';
+import type { AppConfig } from '../../../../shared/types/config';
+import type { CreateSessionRequest } from '../../../../shared/types/session';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { cn } from '../../utils/cn';
 import type { MachineOs } from '../../utils/machineList';
@@ -40,7 +40,7 @@ import {
 } from '../../utils/newOnMachine';
 import { openAfterSwitch, openCreatedSession } from '../../utils/openAfterSwitch';
 import { modelDisplayName, sessionChoiceInput, sessionChoices, type SessionChoice } from '../../utils/sessionChoices';
-import { formatTimeAgo } from '../../utils/timestampUtils';
+import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { useMainAreaHost } from './mainAreaHostStore';
@@ -72,6 +72,7 @@ import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
 import { usePinnedProfiles } from '../profiles/profilePins';
+import { isImeComposing } from '../../utils/ime';
 
 const ENVIRONMENT_BY_OS = { macOS: 'macos', Windows: 'windows', Linux: 'linux' } satisfies Record<MachineOs, ProjectEnvironment>;
 
@@ -651,7 +652,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   );
 
   const handleMessageKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
       event.preventDefault();
       void createSession();
     }
@@ -856,7 +857,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   return (
     // Over the main area, which stays mounted beneath; the whole page takes a dropped image for the first message.
-    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Esc anywhere on the page leaves it; the fields own every other key.
     <div ref={pageRef} tabIndex={-1} className="absolute inset-0 z-20 flex bg-bg-primary focus:outline-none" data-testid="create-new-page" data-mode={mode} role="region" aria-label={title} onKeyDown={onPageKeyDown} {...dropProps}>
       <PortalContainerProvider value={layer}>
         {closeButton}

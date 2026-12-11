@@ -18,7 +18,7 @@ import { createDefaultRemoteDaemonConfig, type RemotePaneConnectionProfile } fro
 import { convertProfiles } from '../../shared/types/remoteComputers';
 import type { OrchestrationSessionCreateInput, OrchestrationSessionRecord, OrchestrationSessionView } from '../../shared/types/orchestrationSession';
 import type { Session } from '../src/types/session';
-import type { AppConfig, UpdateConfigRequest } from '../src/types/config';
+import type { AppConfig, UpdateConfigRequest } from '../../shared/types/config';
 import '../src/index.css';
 
 // Only the Electron transport boundary is faked. Clicks, stores and rendering

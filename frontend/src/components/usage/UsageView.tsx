@@ -10,7 +10,7 @@ import { BarChart } from '../ui/charts/BarChart';
 import { DonutChart } from '../ui/charts/DonutChart';
 import { formatTokens, formatUsd } from '../ui/charts/chartScales';
 import { AccountsSection, MachinesNotice } from './ProviderLimits';
-import { formatTimeAgo } from '../../utils/timestampUtils';
+import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { ALL_MACHINES, MachineSwitcher, type MachineLine } from '../machineHealth/MachineSwitcher';
 import { accountUsage, mergeMachineReports } from './allMachinesUsage';
 import { useMachinesUsage } from './useMachinesUsage';

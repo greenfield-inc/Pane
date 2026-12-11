@@ -994,13 +994,9 @@ test('Session rows archive and restore without losing selection or associated Pa
     return mockWindow.__paneTestElectronMock.getOrchestrationSelectedSessionId();
   })).toBe('beta');
 
-  await page.getByRole('button', { name: 'Archived', exact: true }).click();
+  // Archived Sessions live in the archive icon's popover at the bottom of the sidebar.
+  await page.getByTestId('sidebar-archive-button').click();
   const archivedAlpha = page.getByTestId('archived-orchestration-session-alpha');
-  await expect(archivedAlpha).toBeVisible();
-  // The open Archived list survives the sidebar switching to the compact rail and back.
-  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Archived', exact: true })).toHaveAttribute('aria-expanded', 'true');
   await expect(archivedAlpha).toBeVisible();
   const archivedList = page.getByTestId('archived-orchestration-sessions').locator('..');
   await expect(archivedList.getByText('Panes', { exact: true })).toBeVisible();
@@ -1571,6 +1567,8 @@ test('Session app defaults save for new Sessions without changing existing launc
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const appSettings = page.getByTestId('settings-page');
   await appSettings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+  // First launch no longer says it, so Settings does (D-19, D-123).
+  await expect(appSettings.getByText('Pane runs the agent with its permission prompts off.', { exact: false })).toBeVisible();
   await appSettings.getByLabel('Custom command and arguments').fill('af run coordinator --quiet');
   await appSettings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Coordinate only the requested work.');
@@ -2100,6 +2098,54 @@ function pointIn(box: { x: number; y: number; width: number; height: number }, e
   if (edge === 'right') return { x: box.x + box.width - 12, y };
   return { x: box.x + box.width / 2, y };
 }
+
+test('a Session dropped on another tiles beside it, survives a reload, and closes back to one', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [
+    sessionFixture('alpha', 'Alpha', 'Alpha goal.', 'Alpha context.', '2026-09-16T12:00:00.000Z'),
+    sessionFixture('beta', 'Beta', 'Beta goal.', 'Beta context.', '2026-09-16T12:01:00.000Z'),
+  ]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+
+  await page.getByTestId('orchestration-session-alpha').click();
+  const tiles = page.getByTestId('session-tile-header');
+  await expect(page.getByRole('heading', { level: 1, name: 'Alpha', exact: true })).toBeAttached();
+
+  // Drop Beta on the right quarter of Alpha's tile: an edge drop splits.
+  const stage = await layoutBox(page.getByTestId('session-tile-layout'));
+  await dragSessionOntoTile(page, 'orchestration-session-beta', {
+    x: stage.x + stage.width - 20,
+    y: stage.y + stage.height / 2,
+  });
+
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.nth(0)).toBeVisible();
+  await expect(tiles.nth(1)).toBeVisible();
+  await expect(tiles.nth(0)).toContainText('Alpha');
+  await expect(tiles.nth(1)).toContainText('Beta');
+  // Both tiles stay mounted and live; neither is a placeholder for the other.
+  await expect(page.locator('[data-session-content-id]')).toHaveCount(2);
+
+  // The layout is remembered per host, so reopening Sessions brings it back
+  // whole rather than dropping to the one Session that was selected. Writes are
+  // debounced like every other layout write, so wait for it to land.
+  await expect.poll(() => page.evaluate(
+    () => window.localStorage.getItem('__pane_test_session_workspace_layouts__') !== null,
+  )).toBe(true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-alpha').click();
+  await expect(tiles).toHaveCount(2, { timeout: 10_000 });
+  await expect(tiles.nth(0)).toContainText('Alpha');
+  await expect(tiles.nth(1)).toContainText('Beta');
+
+  // Closing a tile stops tiling that Session without touching the Session.
+  await page.getByRole('button', { name: 'Stop tiling Beta', exact: true }).click();
+  await expect(page.locator('[data-session-content-id]')).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Alpha', exact: true })).toBeAttached();
+  await expect(page.getByTestId('orchestration-session-beta')).toBeVisible();
+});
 
 test('dragging a Session tab to the stage edge opens a split beside the conversation', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('tabdrag', 'Tab drag demo', '', '', new Date(0).toISOString())]);
@@ -3960,6 +4006,58 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   const q22: NotifyItem = { ...q21, id: 'q22', title: 'Q-22: Ship the docs today?', createdAt: Date.now() };
   await emit({ ...waiting, items: [{ ...realUse, state: 'answered' }, q22], queue: ['q22'] });
   await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toHaveText(q22.title);
+});
+
+test('D-121: Close, with a reason or none, moves a Session\'s column on as Send does: from the last card to the one above, then back with no toast', async ({ page }, testInfo) => {
+  const approvals = sessionApprovalsSnapshot();
+  const [realUse, q20] = approvals.items;
+  const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
+  const waiting = { ...approvals, items: [realUse, q20, q21], queue: ['q21', 'q20', 'real-use'] };
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: overviewFoldedIntoChat('plans') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab').first()).toBeVisible();
+  // SAFETY: installElectronApiMock adds these controls before the app loads.
+  const emit = (next: NotifySnapshot) => page.evaluate(([snapshot]) => (window as typeof window & { __paneTestElectronMock: { emitNotifySnapshot: (value: NotifySnapshot) => void } }).__paneTestElectronMock.emitNotifySnapshot(snapshot), [next] as const);
+  // SAFETY: installElectronApiMock adds these controls before the app loads.
+  const commands = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getNotifyCommands: () => unknown[] } }).__paneTestElectronMock.getNotifyCommands());
+  const closed = (item: NotifyItem, reason = ''): NotifyItem => ({ ...item, state: 'expired', closed: { by: 'you', reason, at: Date.now() } });
+
+  await page.getByTestId('session-approvals-button').click();
+  const split = page.getByTestId('session-approval-split');
+  // The last card, 3 of 3, as in the report: closed with a reason.
+  await split.getByRole('button', { name: 'Next approval' }).click();
+  await split.getByRole('button', { name: 'Next approval' }).click();
+  await expect(split.getByTestId('approval-pager')).toHaveText('3 of 3');
+  await expect(split.getByTestId('approval-title')).toHaveText(realUse.title);
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('textbox').fill('no longer relevant, I already handled it');
+  await page.screenshot({ path: testInfo.outputPath('d121-01-closing-last-card.png') });
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toEqual([{ type: 'close', id: 'real-use', reason: 'no longer relevant, I already handled it' }]);
+  await emit({ ...waiting, items: [closed(realUse, 'no longer relevant, I already handled it'), q20, q21], queue: ['q21', 'q20'] });
+  // It moves on: the nearest card above it, never staying on the closed one.
+  await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
+  await expect(split.getByTestId('approval-pager')).toHaveText('2 of 2');
+  await expect(split.getByTestId('approval-sent-before')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('d121-02-moved-on-after-close.png') });
+
+  // Closed with no reason: the same.
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toHaveLength(2);
+  expect((await commands())[1]).toEqual({ type: 'close', id: 'q20' });
+  await emit({ ...waiting, items: [closed(realUse), closed(q20), q21], queue: ['q21'] });
+  await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
+
+  // The last one closed: the column goes back, and no toast says anything was sent.
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toHaveLength(3);
+  await emit({ ...waiting, items: [closed(realUse), closed(q20), closed(q21)], queue: [] });
+  await expect(split).toHaveCount(0);
+  await expect(page.getByTestId('approval-sent-toast')).toHaveCount(0);
 });
 
 /**

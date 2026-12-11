@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import BrowserPanel from '../../frontend/src/components/panels/browser/BrowserPanel';
 import { usePanelStore } from '../../frontend/src/stores/panelStore';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
-import type { AppConfig } from '../../frontend/src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../../frontend/src/index.css';
 import type { ToolPanel } from '../../shared/types/panels';
 

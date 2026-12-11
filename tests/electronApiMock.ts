@@ -127,6 +127,8 @@ export type ElectronApiMockOptions = {
   remoteConnectError?: string;
   initialArchiveProgress?: ArchiveProgressSnapshot;
   archiveRetryError?: string;
+  /** sessions.getArchivedWithProjects answer: projects, each with its archived Panes. */
+  archivedProjects?: Array<{ id: number; name: string; path: string; sessions: Array<{ id: string; name: string; projectId: number; status: string; archived: boolean; createdAt: string }> }>;
   /** git:identity answer; git:set-identity marks it configured. */
   gitIdentity?: { configured: boolean; name: string; email: string };
   /** Delay before git:identity answers with the identity as it was when called. */
@@ -1036,6 +1038,13 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       }
       if (channel === 'archive:get-progress') {
         return success(clone(archiveProgress));
+      }
+      if (channel === 'archive:dismiss-completed') {
+        if (archiveProgress) {
+          const tasks = archiveProgress.tasks.filter(item => item.status !== 'completed' || (key !== undefined && item.sessionId !== key));
+          archiveProgress = { ...archiveProgress, tasks, totalCount: tasks.length };
+        }
+        return success(undefined);
       }
       if (channel === 'archive:retry-cleanup' && mockOptions.archiveRetryError) {
         return Promise.resolve({ success: false, error: mockOptions.archiveRetryError });
@@ -2237,7 +2246,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return success(clone(mockSessions));
         },
         getAllWithProjects: () => success(clone(mockSessions)),
-        getArchivedWithProjects: () => success([]),
+        getArchivedWithProjects: () => success(clone(mockOptions.archivedProjects ?? [])),
         getResumable: () => success([]),
         getExecutions: () => success(clone(mockOptions.initialExecutions ?? [])),
         getGitCommands: () => success(clone(mockOptions.gitCommands ?? null)),

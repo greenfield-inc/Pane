@@ -554,7 +554,7 @@ export function MissionControlView() {
     };
     // panelIdsKey stands in for panelIds so a re-render with the same ids does
     // not restart the interval.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- panelIdsKey stands in for panelIds
   }, [activeView, panelIdsKey, snapshotLines, liveAllActive, attentive]);
 
   // Battery Saver drops the hover promotion on blur; the focused tile keeps its

@@ -1,6 +1,7 @@
 import { decodeUpdateIntent, type RemoteUpdateIntent } from './updateIntent';
 import { REMOTE_DEDUPLICATED_CHANNELS, REMOTE_READ_CHANNELS, REMOTE_RESTORE_CHANNELS, REMOTE_SEND_ONCE_CHANNELS, REMOTE_STREAMLESS_CHANNELS, REMOTE_WRITES_BUSY_CODE } from './readChannels';
 import { RecoveryCycle, STALE_STREAM_TIMEOUT_MS, backoffDelayMs, relayRecoveryCycle } from './recoveryCycle';
+import { ConnectionLifecycle, scheduleWithGlobals, type RemoteSchedule } from './connectionLifecycle';
 import type { ParsedSseEvent } from '../sseParser';
 import {
   decodeRemoteDaemonEventEnvelope,
@@ -115,18 +116,6 @@ export interface RemoteDaemonClientOptions {
   schedule?: RemoteSchedule;
 }
 
-/** A scheduled callback that can be cancelled. */
-export interface RemoteTimer {
-  cancel(): void;
-}
-
-export type RemoteSchedule = (callback: () => void, ms: number) => RemoteTimer;
-
-function scheduleWithGlobals(callback: () => void, ms: number): RemoteTimer {
-  const handle = setTimeout(callback, ms);
-  return { cancel: () => clearTimeout(handle) };
-}
-
 /** The host rejected the connection code. Retrying cannot help. */
 export class RemoteAuthError extends Error {
   override name = 'RemoteAuthError';
@@ -208,11 +197,10 @@ export class RemoteDaemonClient {
   private readonly staleStreamTimeoutMs: number | undefined;
   private runtimeId: string | null = null;
   private abortController: AbortController | null = null;
-  private reconnectTimer: RemoteTimer | null = null;
+  private readonly lifecycle: ConnectionLifecycle;
   private readonly recovery: RecoveryCycle;
   private wakeProbes: AbortController | null = null;
   private wake: { wokeAt: number; firstAnswerAt: number | null; attempts: number; lastError: string | null } | null = null;
-  private deadlineTimer: RemoteTimer | null = null;
   private failedRequestsInARow = 0;
   /** From the host's last ready event: it runs a write once per request id, so writes may be resent. */
   private hostDeduplicates = false;
@@ -238,6 +226,7 @@ export class RemoteDaemonClient {
     lastError: null,
     lastSeenAt: null,
   };
+  private lastNotifiedSeenAtMs = 0;
 
   constructor(options: RemoteDaemonClientOptions) {
     this.profile = options.profile;
@@ -248,6 +237,7 @@ export class RemoteDaemonClient {
     this.resolveRuntimeId = options.runtimeId;
     this.staleStreamTimeoutMs = options.staleStreamTimeoutMs;
     this.schedule = options.schedule ?? scheduleWithGlobals;
+    this.lifecycle = new ConnectionLifecycle(this.schedule);
     this.recovery = options.profile.relay ? relayRecoveryCycle() : new RecoveryCycle();
   }
 
@@ -281,13 +271,11 @@ export class RemoteDaemonClient {
 
   /** Waits for the health check, then opens the event stream in the background. */
   async connect(): Promise<void> {
-    this.suspended = false;
+    this.lifecycle.connect();
     this.inputQueue.cancel(new Error('Remote Pane reconnecting; pending terminal input was discarded'));
-    this.clearReconnectTimer();
     this.abortController?.abort();
     this.abortController = new AbortController();
     this.recovery.reset();
-    this.clearDeadline();
     this.setState({ status: 'connecting', lastError: null });
     this.armDeadline();
 
@@ -303,29 +291,24 @@ export class RemoteDaemonClient {
       throw error;
     }
     // Backgrounded mid-handshake: `resume` opens the stream on return.
-    if (!signal.aborted && !this.suspended) void this.openEventStream(signal);
+    if (!signal.aborted && this.lifecycle.active) void this.openEventStream(signal);
   }
 
   disconnect(): void {
+    this.lifecycle.disconnect();
     this.stopWakeProbes();
     this.inputQueue.cancel(new Error('Remote Pane disconnected; pending terminal input was discarded'));
-    this.clearReconnectTimer();
     this.abortController?.abort();
     this.abortController = null;
     this.streamController?.abort();
     this.recovery.reset();
-    this.clearDeadline();
     this.setState({ status: 'local', lastError: null });
   }
 
-  private suspended = false;
-
   suspend(): void {
-    if (this.state.status === 'local' || this.state.status === 'error') return;
-    this.suspended = true;
+    if (!this.lifecycle.suspend()) return;
     this.stopWakeProbes();
-    this.clearReconnectTimer();
-    this.clearDeadline();
+    this.lifecycle.clear('deadline');
     this.streamController?.abort();
     this.interruptWrites(new Error('The client went to sleep.'));
     this.setState({ status: 'reconnecting' });
@@ -333,10 +316,9 @@ export class RemoteDaemonClient {
 
   /** Time asleep is not an outage: each return gets a fresh five minutes. */
   resume(): void {
-    if (!this.suspended) return;
-    this.suspended = false;
+    if (!this.lifecycle.resume()) return;
     this.recovery.reset();
-    this.clearDeadline();
+    this.lifecycle.clear('deadline');
     this.wake = { wokeAt: Date.now(), firstAnswerAt: null, attempts: 0, lastError: null };
     this.retryNow();
     this.probeAfterWake();
@@ -369,7 +351,7 @@ export class RemoteDaemonClient {
         if (!live() || !response.ok) return;
         probes.abort();
         this.noteWakeAnswer();
-        this.clearReconnectTimer();
+        this.lifecycle.clear('reconnect');
         const waiting = this.streamController;
         if (!waiting || waiting.signal.aborted) { void this.openEventStream(connection.signal); return; }
         this.schedule(() => {
@@ -417,11 +399,11 @@ export class RemoteDaemonClient {
   }
 
   retryNow(): void {
-    if (this.suspended) return;
+    if (this.lifecycle.phase === 'suspended') return;
     if (this.state.status === 'error' || this.state.status === 'local') { void this.connect().catch(() => {}); return; }
     // Already on its way; keep its deadline armed so it cannot hang forever.
     if (this.state.status === 'restoring' || this.state.status === 'connecting') { this.armDeadline(); return; }
-    this.clearReconnectTimer();
+    this.lifecycle.clear('reconnect');
     this.streamController?.abort();
     this.armDeadline();
     if (this.abortController && !this.abortController.signal.aborted) void this.openEventStream(this.abortController.signal);
@@ -651,11 +633,10 @@ export class RemoteDaemonClient {
     let ready = false;
     const abortStream = () => stream.abort();
     signal.addEventListener('abort', abortStream, { once: true });
-    let staleTimer: RemoteTimer | null = null;
-    const cancelStaleTimer = () => staleTimer?.cancel();
     const armStaleTimer = () => {
-      cancelStaleTimer();
-      staleTimer = this.schedule(() => {
+      // A stream replaced while it waited (for the runtime id, say) leaves the timer to the newer one.
+      if (stream.signal.aborted) return;
+      this.lifecycle.arm('heartbeat', () => {
         if (stream.signal.aborted) return;
         stream.abort();
         this.scheduleReconnect('Remote event stream stopped responding');
@@ -688,7 +669,7 @@ export class RemoteDaemonClient {
             void this.restore(stream.signal).then(() => {
               if (stream.signal.aborted || signal.aborted) return;
               this.recovery.reset();
-              this.clearDeadline();
+              this.lifecycle.clear('deadline');
               this.setState({ status: 'connected', lastError: null, ...this.finishWake() });
               if (this.state.updateIntent) this.setState({ updateIntent: null });
             }, error => {
@@ -714,7 +695,8 @@ export class RemoteDaemonClient {
 
       this.scheduleReconnect(message);
     } finally {
-      cancelStaleTimer();
+      // A newer stream has armed its own by now.
+      if (this.streamController === stream) this.lifecycle.clear('heartbeat');
       signal.removeEventListener('abort', abortStream);
       stream.abort();
     }
@@ -767,21 +749,16 @@ export class RemoteDaemonClient {
     }
   }
 
-  private clearDeadline(): void {
-    this.deadlineTimer?.cancel();
-    this.deadlineTimer = null;
-  }
-
   private armDeadline(): void {
-    if (!Number.isFinite(this.recovery.remainingMs)) return;
-    this.deadlineTimer ??= this.schedule(() => this.stopRecovery(RECONNECT_GAVE_UP_MESSAGE), this.recovery.remainingMs);
+    if (this.lifecycle.isArmed('deadline') || !Number.isFinite(this.recovery.remainingMs)) return;
+    this.lifecycle.arm('deadline', () => this.stopRecovery(RECONNECT_GAVE_UP_MESSAGE), this.recovery.remainingMs);
   }
 
   private stopRecovery(message: string): void {
-    this.clearReconnectTimer();
-    this.clearDeadline();
+    this.lifecycle.stop();
     // State first, so writes waiting for the connection learn why it ended before their signal aborts.
     this.setState({ status: 'error', lastError: message });
+    this.interruptWrites(new Error(message));
     this.abortController?.abort();
     this.streamController?.abort();
   }
@@ -831,7 +808,7 @@ export class RemoteDaemonClient {
   }
 
   private scheduleReconnect(message: string): void {
-    if (this.suspended || !this.abortController || this.abortController.signal.aborted || this.reconnectTimer !== null) return;
+    if (!this.lifecycle.active || this.lifecycle.isArmed('reconnect') || !this.abortController || this.abortController.signal.aborted) return;
     if (this.wake) this.wake.lastError = message;
     this.streamController?.abort();
     this.interruptWrites(new RemoteUnconfirmedResultError('Delivery unknown: input may have reached the host. Check it before trying again.'));
@@ -842,8 +819,7 @@ export class RemoteDaemonClient {
       return;
     }
     this.setState({ status: 'reconnecting', lastError: message });
-    this.reconnectTimer = this.schedule(() => {
-      this.reconnectTimer = null;
+    this.lifecycle.arm('reconnect', () => {
       if (!this.abortController || this.abortController.signal.aborted) return;
       if (!this.recovery.remainingMs) { this.stopRecovery(RECONNECT_GAVE_UP_MESSAGE); return; }
       void this.openEventStream(this.abortController.signal);
@@ -861,20 +837,34 @@ export class RemoteDaemonClient {
   }
 
   private setState(update: Partial<RemoteDaemonConnectionState>): void {
-    const previous = this.state.status;
-    this.state = { ...this.state, ...update };
-    if (this.state.status !== previous) {
-      console.info(`[remote] ${new Date().toISOString()} ${previous} -> ${this.state.status}${this.state.lastError ? ` (${this.state.lastError})` : ''}`);
+    const previous = this.state;
+    const next: RemoteDaemonConnectionState = { ...previous, ...update };
+    this.state = next;
+    if (next.status !== previous.status) {
+      console.info(`[remote] ${new Date().toISOString()} ${previous.status} -> ${next.status}${next.lastError ? ` (${next.lastError})` : ''}`);
+    }
+    const nonSeenChanged = next.status !== previous.status
+      || next.lastError !== previous.lastError
+      || next.updateIntent !== previous.updateIntent
+      || next.lastWake !== previous.lastWake;
+    if (!nonSeenChanged) {
+      if (next.lastSeenAt === previous.lastSeenAt) return;
+      if (previous.lastSeenAt !== null && next.lastSeenAt !== null) {
+        const nextMs = Date.parse(next.lastSeenAt);
+        if (!Number.isNaN(nextMs) && Math.abs(nextMs - this.lastNotifiedSeenAtMs) < 5_000) {
+          return;
+        }
+        if (!Number.isNaN(nextMs)) this.lastNotifiedSeenAtMs = nextMs;
+      } else if (next.lastSeenAt !== null) {
+        const nextMs = Date.parse(next.lastSeenAt);
+        if (!Number.isNaN(nextMs)) this.lastNotifiedSeenAtMs = nextMs;
+      }
+    } else if (next.lastSeenAt !== null) {
+      const nextMs = Date.parse(next.lastSeenAt);
+      if (!Number.isNaN(nextMs)) this.lastNotifiedSeenAtMs = nextMs;
     }
     for (const listener of this.statusListeners) {
       listener(this.getState());
-    }
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer !== null) {
-      this.reconnectTimer.cancel();
-      this.reconnectTimer = null;
     }
   }
 }

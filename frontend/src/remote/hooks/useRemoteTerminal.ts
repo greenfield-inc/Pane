@@ -1,7 +1,7 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged } from '../../utils/ownerTerminalGrid';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Terminal } from '@xterm/xterm';
+import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
@@ -9,9 +9,14 @@ import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hydrateRemoteTerminalSnapshot } from '../runtime/terminalSnapshot';
 import { terminalSnapshotText } from '../../../../shared/remoteClient/terminalSnapshot';
-import { terminalOutputByteLength } from '../../utils/terminalRestore';
+import { createTerminalOutputAcknowledger } from '../../utils/terminalRestore';
 import { useCaretResting } from '../../services/caretRest';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
+import { createPaneTerminal } from '../../utils/paneTerminal';
+import { rendererKeyboardPlatform, rendererTerminalPlatform } from '../../utils/platformUtils';
+import { resolveTerminalActionBindings } from '../../../../shared/utils/keyboardBindings';
+import { copyTerminalSelectionInPage } from '../../utils/terminalClipboard';
+import { terminalKeyboardSettings } from '../../../../shared/terminal/terminalKeyPolicy';
 
 interface UseRemoteTerminalOptions {
   adapter: RemoteRuntimeAdapter;
@@ -71,6 +76,11 @@ export function useRemoteTerminal({
     }
   }, [adapter, panel.id]);
 
+  const isCliPanelRef = useCommittedRef(decodeOptionalBoundary(
+    panel.state?.customState,
+    boundary.object({ isCliPanel: boundary.optional(boundary.boolean) }),
+  )?.isCliPanel === true);
+
   const resetTerminal = () => {
     terminalRef.current?.clear();
     terminalRef.current?.focus();
@@ -78,6 +88,8 @@ export function useRemoteTerminal({
       setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Failed to reset terminal' });
     });
   };
+
+  const resetTerminalRef = useCommittedRef(resetTerminal);
 
   const scrollLines = useCallback((amount: number) => {
     terminalRef.current?.scrollLines(amount);
@@ -95,6 +107,10 @@ export function useRemoteTerminal({
     else if (!await adapter.checkPanelInitialized(panel.id)) {
       await adapter.initializePanel(panel.id, { sessionId, cols: terminal.cols, rows: terminal.rows });
     }
+    if (!owns()) return false;
+    // Before the snapshot is read: once a device has said which terminals it shows, the host sends
+    // it only those terminals' output, so what this one prints after the snapshot would be lost.
+    await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
     if (!owns()) return false;
     let fullScreen = false;
     const hydrated = await hydrateRemoteTerminalSnapshot(terminal, async () => {
@@ -127,119 +143,183 @@ export function useRemoteTerminal({
     const container = containerRef.current;
     if (!container) return;
 
-    const terminal = new Terminal({
-      allowProposedApi: true,
-      convertEol: true,
-      disableStdin: isReadOnlyHost(),
-      cursorBlink: !caretRestingRef.current,
-      fontFamily: 'Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-      fontSize: 13,
-      scrollback: 10_000,
-      // Static AA floor: the remote PWA is browser-served with no AppConfig transport,
-      // so the desktop high-contrast setting cannot be plumbed here.
-      minimumContrastRatio: 4.5,
-      cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
-      theme: terminalTheme(isReadOnlyHost()),
-    });
-    const fitAddon = new FitAddon();
-    terminal.loadAddon(fitAddon);
-    terminal.open(container);
-    fitAddon.fit();
+    let disposed = false;
+    let openRaf = 0;
+    let pendingFitRaf = 0;
+    let teardown: (() => void) | null = null;
 
-    terminalRef.current = terminal;
-    fitAddonRef.current = fitAddon;
     setStatus({ kind: 'loading' });
 
-    const fitTerminal = () => {
-      if (!container.isConnected || container.clientWidth <= 0 || container.clientHeight <= 0) {
-        return;
-      }
-      if (isReadOnlyHost()) return;
-      fitAddon.fit();
-      void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
-    };
+    // Defer xterm creation + initial DOM mount by one animation frame so tapping
+    // a pane in the mobile drawer paints the closed drawer + skeleton first.
+    const mountTerminal = () => {
+      openRaf = 0;
+      if (disposed || !container.isConnected) return;
 
-    const resizeObserver = new ResizeObserver(() => {
-      window.requestAnimationFrame(fitTerminal);
-    });
-    resizeObserver.observe(container);
-
-    const visualViewport = window.visualViewport;
-    const handleViewportChange = () => {
-      window.requestAnimationFrame(fitTerminal);
-    };
-    window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('orientationchange', handleViewportChange);
-    visualViewport?.addEventListener('resize', handleViewportChange);
-    visualViewport?.addEventListener('scroll', handleViewportChange);
-
-    const inputDisposable = terminal.onData(data => {
-      // Keys typed while the terminal is dimmed are dropped, as the input bar is disabled then.
-      if (!connectedRef.current) return;
-      void sendInput(data).catch(() => {});
-    });
-
-    const unsubscribe = adapter.onEvent(event => {
-      if (event.channel !== 'terminal:output') return;
-      const payload: TerminalOutputPayload | undefined = decodeOptionalBoundary(
-        event.args[0],
-        terminalOutputPayloadSchema,
-      );
-      if (!payload || payload.panelId !== panel.id) return;
-      if (notRunningRef.current) {
-        notRunningRef.current = false;
-        terminal.reset();
-      }
-      terminal.write(payload.output, () => {
-        if (disposed) return;
-        void adapter.ackTerminalOutput(
-          panel.id,
-          terminalOutputByteLength(payload.output),
-          TERMINAL_VIEWER_ID,
-        ).catch(() => {});
+      // The shared builder: the same keyboard options and key policy as the
+      // desktop terminal. This web app has no settings transport and no hotkey
+      // registry, so the keys and keyboard settings are the defaults, and no key
+      // is a Pane command.
+      const bindings = resolveTerminalActionBindings({}, rendererKeyboardPlatform());
+      const terminal: Terminal = createPaneTerminal({
+        convertEol: true,
+        disableStdin: isReadOnlyHost(),
+        cursorBlink: !caretRestingRef.current,
+        fontFamily: 'Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+        fontSize: 13,
+        scrollback: 10_000,
+        // Static AA floor: the remote PWA is browser-served with no AppConfig transport,
+        // so the desktop high-contrast setting cannot be plumbed here.
+        minimumContrastRatio: 4.5,
+        cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
+        theme: terminalTheme(isReadOnlyHost()),
+      }, terminalKeyboardSettings(undefined, rendererTerminalPlatform()), {
+        platform: rendererTerminalPlatform(),
+        registry: null,
+        bindings: () => bindings,
+        state: () => ({
+          shortcutsEnabled: true,
+          isTuiActive: terminal.buffer.active.type === 'alternate',
+          isCliPanel: isCliPanelRef.current,
+          findOpen: false,
+        }),
+        copySelection: text => {
+          copyTerminalSelectionInPage(text, {
+            clipboard: navigator.clipboard,
+            execCopy: () => document.execCommand('copy'),
+          });
+        },
+        // The browser's own paste event reaches xterm, which pastes the text
+        // (bracketed when the program asked): reading the clipboard from a web
+        // page would ask for permission, and is not offered over plain http.
+        paste: () => false,
+        clear: () => resetTerminalRef.current(),
+        sendInput: data => {
+          if (connectedRef.current) void sendInput(data).catch(() => {});
+        },
       });
-    });
+      const fitAddon = new FitAddon();
+      terminal.loadAddon(fitAddon);
+      terminal.open(container);
+      fitAddon.fit();
 
-    let disposed = false;
-    const visibilityTimer = window.setInterval(() => {
-      void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
-    }, VISIBILITY_REFRESH_MS);
+      terminalRef.current = terminal;
+      fitAddonRef.current = fitAddon;
 
-    const initialize = async () => {
-      const generation = ++snapshotGenerationRef.current;
-      const owns = () => !disposed && snapshotGenerationRef.current === generation;
-      try {
-        if (!await hydrateTerminal(terminal, owns)) return;
-        if (!owns()) return;
-        fitTerminal();
-        await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
-        if (owns()) {
-          setStatus({ kind: 'ready' });
+      let lastFittedWidth = container.clientWidth;
+      let lastFittedHeight = container.clientHeight;
+      let lastSentCols = terminal.cols;
+      let lastSentRows = terminal.rows;
+
+      const fitTerminal = () => {
+        pendingFitRaf = 0;
+        if (disposed || !container.isConnected) return;
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+        if (width <= 0 || height <= 0) return;
+        if (isReadOnlyHost()) return;
+        if (width !== lastFittedWidth || height !== lastFittedHeight) {
+          lastFittedWidth = width;
+          lastFittedHeight = height;
+          fitAddon.fit();
         }
-      } catch (error) {
-        if (owns()) {
-          setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal failed to initialize' });
+        if (terminal.cols !== lastSentCols || terminal.rows !== lastSentRows) {
+          lastSentCols = terminal.cols;
+          lastSentRows = terminal.rows;
+          void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
         }
-      }
+      };
+
+      const scheduleFit = () => {
+        if (pendingFitRaf) return;
+        pendingFitRaf = window.requestAnimationFrame(fitTerminal);
+      };
+
+      const resizeObserver = new ResizeObserver(scheduleFit);
+      resizeObserver.observe(container);
+
+      const visualViewport = window.visualViewport;
+      window.addEventListener('resize', scheduleFit);
+      window.addEventListener('orientationchange', scheduleFit);
+      visualViewport?.addEventListener('resize', scheduleFit);
+      visualViewport?.addEventListener('scroll', scheduleFit);
+
+      const inputDisposable = terminal.onData(data => {
+        // Keys typed while the terminal is dimmed are dropped, as the input bar is disabled then.
+        if (!connectedRef.current) return;
+        void sendInput(data).catch(() => {});
+      });
+
+      const acknowledger = createTerminalOutputAcknowledger((bytes) => {
+        if (disposed) return;
+        void adapter.ackTerminalOutput(panel.id, bytes, TERMINAL_VIEWER_ID).catch(() => {});
+      });
+
+      const unsubscribe = adapter.onEvent(event => {
+        if (event.channel !== 'terminal:output') return;
+        const payload: TerminalOutputPayload | undefined = decodeOptionalBoundary(
+          event.args[0],
+          terminalOutputPayloadSchema,
+        );
+        if (!payload || payload.panelId !== panel.id) return;
+        if (notRunningRef.current) {
+          notRunningRef.current = false;
+          terminal.reset();
+        }
+        terminal.write(payload.output, () => {
+          if (disposed) return;
+          acknowledger.acknowledge(payload.output);
+        });
+      });
+
+      const visibilityTimer = window.setInterval(() => {
+        void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
+      }, VISIBILITY_REFRESH_MS);
+
+      teardown = () => {
+        if (pendingFitRaf) window.cancelAnimationFrame(pendingFitRaf);
+        acknowledger.dispose();
+        window.clearInterval(visibilityTimer);
+        unsubscribe();
+        inputDisposable.dispose();
+        resizeObserver.disconnect();
+        window.removeEventListener('resize', scheduleFit);
+        window.removeEventListener('orientationchange', scheduleFit);
+        visualViewport?.removeEventListener('resize', scheduleFit);
+        visualViewport?.removeEventListener('scroll', scheduleFit);
+        void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
+        terminal.dispose();
+        terminalRef.current = null;
+        fitAddonRef.current = null;
+      };
+
+      const initialize = async () => {
+        const generation = ++snapshotGenerationRef.current;
+        const owns = () => !disposed && snapshotGenerationRef.current === generation;
+        try {
+          if (!await hydrateTerminal(terminal, owns)) return;
+          if (!owns()) return;
+          fitTerminal();
+          if (owns()) {
+            setStatus({ kind: 'ready' });
+          }
+        } catch (error) {
+          if (owns()) {
+            setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal failed to initialize' });
+          }
+        }
+      };
+
+      void initialize();
     };
 
-    void initialize();
+    openRaf = window.requestAnimationFrame(mountTerminal);
 
     return () => {
       disposed = true;
       snapshotGenerationRef.current += 1;
-      window.clearInterval(visibilityTimer);
-      unsubscribe();
-      inputDisposable.dispose();
-      resizeObserver.disconnect();
-      window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('orientationchange', handleViewportChange);
-      visualViewport?.removeEventListener('resize', handleViewportChange);
-      visualViewport?.removeEventListener('scroll', handleViewportChange);
-      void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
-      terminal.dispose();
-      terminalRef.current = null;
-      fitAddonRef.current = null;
+      if (openRaf) window.cancelAnimationFrame(openRaf);
+      teardown?.();
     };
   }, [adapter, panel.id, sessionId, sendInput, hydrateTerminal]);
 
@@ -267,15 +347,17 @@ export function useRemoteTerminal({
     setStatus({ kind: 'loading' });
     try {
       if (!await hydrateTerminal(terminal, owns)) return;
-      await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
       if (owns()) setStatus({ kind: 'ready' });
     } catch (error) {
       if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
     }
   }), [adapter, panel.id, hydrateTerminal]);
 
+  const previousConnectionStatusRef = useRef<RemotePaneConnectionStatus>(connectionStatus);
   useEffect(() => {
-    if (connectionStatus !== 'connected'  || !terminalRef.current) return;
+    const prev = previousConnectionStatusRef.current;
+    previousConnectionStatusRef.current = connectionStatus;
+    if (connectionStatus !== 'connected' || prev === 'connected' || !terminalRef.current) return;
     void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
   }, [adapter, connectionStatus, panel.id]);
 

@@ -3,7 +3,7 @@ import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { usePanelStore } from '../stores/panelStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
-import { isReportedFinish, rollupSessionAgentState } from '../utils/agentStatus';
+import { isReportedFinish, rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 
 /** The data of a `panels:agent-statuses` response. */
 export const panelStatusesSchema = boundary.array(boundary.object({

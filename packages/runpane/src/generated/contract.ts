@@ -988,7 +988,7 @@ const CONTRACT_SECTION_11 = [
     "mcpName": "device_open",
     "summary": "Boot a phone simulator or emulator for this Pane and show its live screen in a device tab beside the agent.",
     "usage": [
-      "runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]"
+      "runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -2672,7 +2672,7 @@ const CONTRACT_SECTION_11 = [
     "name": "report",
     "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
     "usage": [
-      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
+      "runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -3791,7 +3791,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--url",
       "value": "<url>",
-      "description": "http(s) or file URL for panels open; pane:// link for links open."
+      "description": "http(s) or file URL, or a pane:// link to a tab, for panels open; pane:// link for links open."
     },
     {
       "name": "--file",
@@ -4155,6 +4155,11 @@ const CONTRACT_SECTION_12 = {
       "description": "notify and report --state blocked: the card's subhead there, up to 80 characters on one line. Absent: Pane cuts one down from the context."
     },
     {
+      "name": "--act-in",
+      "value": "<panel-id>",
+      "description": "report --state blocked: the panel id of the tab of this Pane the person must act in, such as the browser tab waiting on a sign-in. The question's card opens it as its main action."
+    },
+    {
       "name": "--choices",
       "value": "<json>",
       "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
@@ -4182,7 +4187,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--links",
       "value": "<json>",
-      "description": "notify: up to 6 related files, pages or approvals as a JSON array of {label, path}, {label, url} or {label, approval}; any ui."
+      "description": "notify: up to 6 related files, pages, approvals or Pane tabs as a JSON array of {label, path}, {label, url}, {label, approval} or {label, panel}; any ui."
     },
     {
       "name": "--content",
@@ -4252,7 +4257,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--asked",
       "value": "<text>",
-      "description": "notify --update: the person's question, as they typed it. Needed when the update answers their typed question; leave it out for your own update, such as a loop's next run."
+      "description": "notify --update: the person's question, as they typed it. Needed when the update answers their typed question; leave it out for your own update, such as a loop's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
     },
     {
       "name": "--what-changed",
@@ -4391,11 +4396,11 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--no-focus",
-      "description": "Create the pane or panel in the background without changing focus."
+      "description": "Create the pane or panel, or open the tab or device, in the background without changing focus."
     },
     {
       "name": "--focus",
-      "description": "Explicitly focus the created pane or panel."
+      "description": "Explicitly focus the created pane or panel, or select the opened tab or device tab."
     },
     {
       "name": "--split",
@@ -4611,7 +4616,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane secrets lease --project <project> <NAME>... [--reason <text>] [--json]",
       "  runpane secrets lease end --id <lease-id> --yes [--json]",
       "  runpane devices list [--json] [--pane-dir <path>]",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "  runpane devices screenshot [--json] [--pane-dir <path>]",
       "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
       "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
@@ -5576,7 +5581,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Options:",
       "  --pane <pane-id>              Pane to open the tab in; defaults to PANE_SESSION_ID.",
-      "  --url <url>                   http(s) or file URL to open in a browser tab.",
+      "  --url <url>                   http(s) or file URL to open in a browser tab, or a pane:// link to a tab to bring it forward.",
       "  --file <path>                 File inside the Pane worktree (relative, Linux, Windows, or WSL UNC path).",
       "  --title <title>               Tab title override.",
       "  --split                       Open in split view beside the agent (default).",
@@ -6042,7 +6047,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -6069,6 +6074,8 @@ const CONTRACT_SECTION_13 = {
       "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
       "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
       "  --subhead <text>               blocked: why it matters there, up to 80 characters",
+      "  --act-in <panel-id>            blocked: the tab the person must act in (a browser sign-in, say);",
+      "                                 the card opens it as its main action",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -6114,8 +6121,9 @@ const CONTRACT_SECTION_13 = {
       "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
       "  --suggestions <json>           ask: suggested answers, such as [\"main\",\"release\"]",
       "  --action <json>                info: one button, such as {\"label\":\"Open PR\",\"url\":\"https://...\"}",
-      "  --links <json>                 Any ui: up to 6 related files, pages or approvals: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
-      "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), or [{\"label\":\"Q-19\",\"approval\":\"Q-19\"}]",
+      "  --links <json>                 Any ui: up to 6 related files, pages, approvals or Pane tabs: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
+      "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), an approval {\"label\":\"Q-19\",\"approval\":\"Q-19\"},",
+      "                                 a Pane tab {\"label\":\"Sign-in tab\",\"panel\":\"<panel-id>\"} (add \"pane\" for a tab on another machine)",
       "  --relays <item>                Session orchestrator: improve this worker's waiting card (an id from runpane inbox)",
       "                                 instead of posting a second one; the call waits on it, and the answer goes to the worker's tab",
       "  --about-session <id|name>      Autopilot's own item: the Session it is about",
@@ -6127,7 +6135,8 @@ const CONTRACT_SECTION_13 = {
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
       "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
-      "                                  for your own update, such as a loop's next run",
+      "                                  for your own update, such as a loop's next run (a reply it never",
+      "                                  read is then saved as --asked, with a warning)",
       "  --what-changed <text>          With --update: one line per change",
       "  --resume <id>                  Keep waiting on a question an earlier call returned waiting for",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -6769,7 +6778,7 @@ const CONTRACT_SECTION_13 = {
       "  --context <text>               Subtitle: why it matters, one or two sentences",
       "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
       "  --suggestions <json>           ask: suggested answers, such as [\"main\",\"release\"]",
-      "  --links <json>                 Up to 6 related files or pages, such as [{\"label\":\"Notes\",\"path\":\"docs/RELEASE.md\"}]",
+      "  --links <json>                 Up to 6 related files, pages, approvals or Pane tabs, as notify --links takes them, such as [{\"label\":\"Notes\",\"path\":\"docs/RELEASE.md\"}]",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
       "  --json                         Print machine-readable output",
       "",
@@ -6864,13 +6873,15 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices open": [
       "Usage:",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "",
-      "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again.",
+      "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again. A new device tab opens selected, in a split beside the agent. Opening again updates the open tab without selecting it, so the tab the person is in stays in front; pass --focus to select it anyway, or --no-focus to leave the selected tab alone either way.",
       "",
       "Options:",
       "  --platform <ios|android>       ios for an iOS simulator, android for an Android emulator",
       "  --device <name-or-id>          One of the person's own devices by name or id, from device_list. Leave it out to use Pane's own device",
+      "  --no-focus                     Open without selecting the device tab",
+      "  --focus                        Select the device tab, also when it is already open. Never raises or focuses the Pane window",
       "  --json                         Print machine-readable output",
       "  --pane-dir <path>              Connect to a specific Pane data directory"
     ],
@@ -6948,7 +6959,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Commands:",
       "  runpane devices list [--json] [--pane-dir <path>]",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "  runpane devices screenshot [--json] [--pane-dir <path>]",
       "  runpane devices act [--json] [--pane-dir <path>] -- <command>",
       "  runpane devices run [--background] [--wait-ms <milliseconds>] [--json] [--pane-dir <path>] -- <command>",
@@ -8592,7 +8603,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Options:",
       "  --pane <pane-id>              Pane to open the tab in; defaults to PANE_SESSION_ID.",
-      "  --url <url>                   http(s) or file URL to open in a browser tab.",
+      "  --url <url>                   http(s) or file URL to open in a browser tab, or a pane:// link to a tab to bring it forward.",
       "  --file <path>                 File inside the Pane worktree (relative, Linux, Windows, or WSL UNC path).",
       "  --title <title>               Tab title override.",
       "  --split                       Open in split view beside the agent (default).",
@@ -9025,7 +9036,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "report": [
       "Usage:",
-      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
+      "  runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]",
       "",
       "Hands back a worker's structured report for its panel: the orchestrator receives it as an",
       "agent.report watch event and reads it in `agents status` and `sessions overview`.",
@@ -9052,6 +9063,8 @@ const CONTRACT_SECTION_13 = {
       "  --questions <json>             blocked, instead of --choices: 2 to 4 of [{\"title\":\"...\",\"choices\":[...]}]",
       "  --headline <text>              blocked: the card on phones, widgets and the Watch, up to 40 characters",
       "  --subhead <text>               blocked: why it matters there, up to 80 characters",
+      "  --act-in <panel-id>            blocked: the tab the person must act in (a browser sign-in, say);",
+      "                                 the card opens it as its main action",
       "  --pane <pane-id>               Pane id when not running inside a Pane terminal",
       "  --panel <panel-id>             Panel id when not running inside a Pane terminal",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -9097,8 +9110,9 @@ const CONTRACT_SECTION_13 = {
       "  --detail-label <text>          approve: label of the disclosure for --detail (default Show details)",
       "  --suggestions <json>           ask: suggested answers, such as [\"main\",\"release\"]",
       "  --action <json>                info: one button, such as {\"label\":\"Open PR\",\"url\":\"https://...\"}",
-      "  --links <json>                 Any ui: up to 6 related files, pages or approvals: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
-      "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), or [{\"label\":\"Q-19\",\"approval\":\"Q-19\"}]",
+      "  --links <json>                 Any ui: up to 6 related files, pages, approvals or Pane tabs: a file is {\"label\":\"Plan\",\"path\":\"/abs/plan.md\"},",
+      "                                 a page {\"label\":\"PR\",\"url\":\"https://...\"} (url is only for http(s) pages), an approval {\"label\":\"Q-19\",\"approval\":\"Q-19\"},",
+      "                                 a Pane tab {\"label\":\"Sign-in tab\",\"panel\":\"<panel-id>\"} (add \"pane\" for a tab on another machine)",
       "  --relays <item>                Session orchestrator: improve this worker's waiting card (an id from runpane inbox)",
       "                                 instead of posting a second one; the call waits on it, and the answer goes to the worker's tab",
       "  --about-session <id|name>      Autopilot's own item: the Session it is about",
@@ -9110,7 +9124,8 @@ const CONTRACT_SECTION_13 = {
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
       "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
-      "                                  for your own update, such as a loop's next run",
+      "                                  for your own update, such as a loop's next run (a reply it never",
+      "                                  read is then saved as --asked, with a warning)",
       "  --what-changed <text>          With --update: one line per change",
       "  --resume <id>                  Keep waiting on a question an earlier call returned waiting for",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
@@ -9690,7 +9705,7 @@ const CONTRACT_SECTION_13 = {
       "  --context <text>               Subtitle: why it matters, one or two sentences",
       "  --choices <json>               options: 1 to 9 of [{\"label\":\"...\",\"detail\":\"...\",\"recommended\":true}]",
       "  --suggestions <json>           ask: suggested answers, such as [\"main\",\"release\"]",
-      "  --links <json>                 Up to 6 related files or pages, such as [{\"label\":\"Notes\",\"path\":\"docs/RELEASE.md\"}]",
+      "  --links <json>                 Up to 6 related files, pages, approvals or Pane tabs, as notify --links takes them, such as [{\"label\":\"Notes\",\"path\":\"docs/RELEASE.md\"}]",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
       "  --json                         Print machine-readable output",
       "",
@@ -9782,7 +9797,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "devices open": [
       "Usage:",
-      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--json] [--pane-dir <path>]",
+      "  runpane devices open --platform <ios|android> [--device <name-or-id>] [--focus|--no-focus] [--json] [--pane-dir <path>]",
       "",
       "`runpane devices open` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest devices open"
@@ -10581,11 +10596,13 @@ const CONTRACT_SECTION_14 = {
     "`runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.",
     "`runpane install` is an alias for `runpane install client`.",
     "`runpane install client` downloads the selected Pane desktop artifact and installs, opens, or launches it for the current platform.",
+    "On macOS the client default is a `dmg`, which only opens in Finder: Pane is installed once a person drags it into Applications. `runpane install` cannot tell when that happens, so it exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED`, a message saying the install was not done (`launched-installer`) and `/Applications/Pane.app` is unchanged, and a `next` step. A remote or headless Mac (for example through `runpane workspace <mac> exec`) should use `--format zip`, which installs into `~/Applications` without help.",
     "`runpane install daemon` downloads or installs Pane, resolves a stable Pane executable path, and spawns `<pane executable> --remote-setup <forwarded remote setup args>`.",
     "The wrapper must stream Pane stdout/stderr without reformatting because `pane --remote-setup` prints the one-time `pane-remote://...` connection code.",
     "`runpane update` defaults to both app and active supported CLI, with independent supervision, staging, durable status, and explicit restoration outcomes. Prerequisites, status fields/exit codes, draft handling and manual recovery are documented in [Update recovery](UPDATE_RECOVERY.md).",
     "`runpane version` prints only wrapper package metadata and does not contact, launch, or focus the Pane app or daemon.",
     "`runpane doctor` opens with Pane's intro (\"For people\" and \"For agents\", the sentence about reaching the person following the Approvals setting) and the working rules (Session, Pane, Tab, Scratch), also in `--json` as `intro` and `workspaceRules`. It then checks platform support, release metadata reachability, download URL selection, installed Pane detection, daemon reachability, every `runpane` on `PATH` against the Pane-managed CLI, and remote-daemon hints. `--fix` updates npm installs of `runpane` older than the Pane-managed CLI to its version and never removes a file. Add `--json` for a machine-readable report that agents should run before mutating Pane state. Installed app version detection must be best-effort and must not launch, focus, or configure Pane; macOS wrappers read app bundle metadata instead of executing `Pane --version`.",
+    "`runpane doctor` asks GitHub's releases API at most once an hour per Pane directory: the last good release lookup is kept in `<pane-dir>/runpane/release-cache.json`, and `release.cached` and `release.fetchedAt` say when it came from there. When `GH_TOKEN` or `GITHUB_TOKEN` is set, it is sent as a bearer token, so lookups count against that account's rate limit instead of the 60 an hour GitHub gives an unauthenticated address; it is never printed. A lookup that fails (a rate limit, an outage, no network) never makes the top-level `ok` false: `release` gets `severity: \"warning\"`, a `code`, an `error` and a `next` step. A cached answer younger than a day still reports `ok: true` (`RUNPANE_RELEASE_CHECK_CACHED`); with none, `release.ok` is false (`RUNPANE_RELEASE_CHECK_FAILED`). The top-level `ok`, and the exit code, follow platform support, daemon reachability and remote setup.",
     "`runpane daemon repair` rewrites and restarts only the managed remote-daemon launcher/service. It never creates pairing credentials, changes tunnels, or downloads Pane; doctor only recommends it and never runs it automatically.",
     "`runpane agent-context` prints a brief, token-efficient command schema for coding agents without connecting to the Pane daemon.",
     "`runpane agent-context --command \"panes create\"` prints the detailed definition for one command. Add `--json` for machine-readable output. An unknown command exits 2 and lists the closest command names; with `--json` it prints `{ ok: false, code: \"unknown_command\", message, candidates }` on stdout.",
@@ -10600,10 +10617,10 @@ const CONTRACT_SECTION_14 = {
     "`runpane panes cost` reports estimated token costs per Pane for the last 30 days, including per-model breakdowns and cache efficiency; unscoped output includes an Unattributed bucket that reconciles against workspace totals.",
     "`runpane panes create` connects to the running local Pane daemon, resolves the requested saved base repository, creates user-visible Pane sessions backed by Pane-managed worktrees/branches, opens terminal-backed tool tabs, and optionally sends initial input to the started tool. Built-in agent panes and `--source agent` default to background/no-focus unless `--focus` is passed. New Panes are pinned into the UI's favorite/pin set by default, except when the CLI runs inside a Session orchestrator (`PANE_ORCHESTRATION_SESSION_ID`), where child worktrees default to unpinned. Explicit `--pinned` / `--no-pinned` override creation defaults. First Session association clears an existing pin, including an explicit creation pin; use `panes pin` after association to pin a child. This avoids duplicating Session children in the global pinned list. Manual pins applied afterward are preserved. Panes created interactively in the Pane UI are unaffected. New Panes join the caller's Session automatically: the orchestrator's Session (`PANE_ORCHESTRATION_SESSION_ID`), or the open Session the calling tab's Pane belongs to; `--no-associate` opts out. A failed association is reported on the item and never undoes the Pane.",
     "For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), ready means an identified agent at its own input box: declared with `--agent`, or detected from the command, its foreground process or its screen. A `--tool-command` that never shows a supported agent is not ready: `readiness.ok` is false with `readiness.reason.code` `no-agent-detected` after the timeout, or `command-exited` as soon as the command exits back to the shell, and nothing is typed into it. `agent-not-ready` means the agent was detected but its input box was not ready in time. CLI readiness is confirmed on consecutive polls. Codex also requires a recognized configured model or context footer below its live composer; its provisional startup composer is not ready. Hidden or unrecognized Codex status lines conservatively time out rather than prove readiness. Startup prompts return blocked with the prompt's own text in blocked.message and a suggestedCommand, and Pane never answers them, apart from Claude's folder trust for a Session's own folder: first-run trust and daemon dialogs and Agent Farm's `Trust this repository workspace? [y/N]` as blocked.kind=first-run-dialog; Codex's security setup banner and any other prompt, including a wrapper's or shell's `[y/N]` before the agent appears, as agent-prompt. A starting message blocked this way is held and sent once the prompt is answered and the agent's input box is ready. Every create with a starting message returns `initialInput`. Pane stages the text in the composer, presses the agent's submit key separately (Ctrl+Enter for Codex, declared or detected), and checks where it went: `initialInput.delivery` is `taken` or `queued` (from the agent's transcript or its screen), `in-composer`, or `unknown` (`argv` means a prompt was routed at launch; Pane gives the transcript up to 10 seconds before settling on unknown). `initialInput.verifiedSubmitted` is true exactly when it is `taken` or `queued`, and the create's `ok` is false unless a Claude or Codex starting message is verified. Cursor, OpenCode and Pi have no acceptance probe: their delivery stays `unknown` with a delivery.message saying so, `verification: unverifiable`, and `ok` follows readiness. Without `--wait-ready` the create returns at once with `initialInput.verifiedSubmitted: false`, a delivery.message saying the call did not wait, and a `panels wait` nextCommand; Pane still sends the message once the agent is identified and at its input box, and gives up without typing it if no supported agent appears within 30 seconds.",
-    "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. When the folder could not be removed, the result says so: `ok: false`, `worktreeCleanup: failed`, with `cleanupError` (why) and `remainingPath` (what is still on disk); Pane keeps the cleanup: Retry cleanup on the Pane's row under Archive Tasks runs it again, and when something held a file open Pane also retries once when it next starts. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
+    "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. When the folder could not be removed, the result says so: `ok: false`, `worktreeCleanup: failed`, with `cleanupError` (why) and `remainingPath` (what is still on disk); Pane keeps the cleanup: Retry cleanup on the Pane's row behind the archive icon at the bottom of the sidebar runs it again, and when something held a file open Pane also retries once when it next starts. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
     "`runpane panes rename` trims and updates a Pane's display name without changing its worktree, branch, panels, or focus, and returns the updated pane summary.",
     "`runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.",
-    "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
+    "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. Given a `pane://open?pane=<id>&panel=<id>` link as `--url`, it brings that tab forward in its own Pane and opens nothing. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
     "`runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.",
     "`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
     "`runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.",
@@ -10614,7 +10631,7 @@ const CONTRACT_SECTION_14 = {
     "If composer submission cannot be verified without risking a duplicate, the create item is unsuccessful with `initialInput.staged`, `initialInput.attempts`, `initialInput.blocked.kind: submission_unverified`, and an actionable `nextCommand`. The CLI-facing `--prompt` alias maps to this canonical `initialInput` result.",
     "When running from WSL while Pane is installed on Windows, a Linux-installed runpane cannot reach Pane: it looks for a missing `/tmp/pane-daemon.../daemon.sock`. Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane` from any WSL shell) runs the Windows CLI through WSL interop and converts path arguments. With a Pane build older than that shim, invoke the Windows wrapper through PowerShell from a Windows cwd, for example `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane repos list --json'`.",
     "`runpane watch` waits for agent, Pane, panel, and PR events from the daemon journal without polling. `--follow` keeps watching with defaults tuned for an agent watching unattended (quiet, batched, and it ends itself after 3 hours with nothing happening); individual duration flags override these defaults. Cadence requires a named follow consumer; `--follow --since <generation>` has no consumer name and bypasses settling and batching. `--until-event` waits for one event worth waking for, prints it immediately without follow settling or batching, and exits 0. The defaults are listed in the contract under defaults.watch.",
-    "A watch releases its pending slot when its client socket or named pipe disconnects. Re-arming the same named cursor takes over the previous request; the superseded watcher exits with a WATCH ERROR instead of competing for the cursor. Anonymous concurrent watchers retain the eight-wait limit. Each request also has a 125-second lease (slightly longer than the maximum 120-second long poll), so an abandoned request is reclaimed even if no disconnect arrives.",
+    "A watch releases its pending slot when its client socket or named pipe disconnects. Re-arming the same named cursor takes over the previous request; the superseded watcher exits with a WATCH ERROR instead of competing for the cursor. Each runpane process sends one `owner` token with every request on its named cursor, so its own retries and reconnects replace its earlier wait quietly (`ERR_WORKSPACE_WATCH_REPLACED`, which runpane re-arms without printing anything); only a different watcher supersedes it (`ERR_WORKSPACE_WATCH_SUPERSEDED`). Anonymous concurrent watchers retain the eight-wait limit. Each request also has a 125-second lease (slightly longer than the maximum 120-second long poll), so an abandoned request is reclaimed even if no disconnect arrives.",
     "The desktop app treats one consumer name specially: while a `runpane watch --as dictate` request is in flight, and for 30 seconds after the last one ends, Pane skips its own \"needs your input\" and \"finished\" desktop notifications, because [Dictate](https://github.com/parsakhaz/open-dictate) shows those events on its pill. A Claude prompt or chat-tab question in one of this computer's tabs shows there as that tab needing input, so Pane sends no approval notification for it; every other approval still notifies from Pane. When that watcher stops, Pane's notifications come back. The CLI's flags and output are unchanged.",
     "`sessions list` list durable named orchestration Sessions.",
     "`sessions create` create a durable named orchestration Session and its hidden terminal owner.",
@@ -12730,7 +12747,29 @@ const CONTRACT_SECTION_16 = {
           "ok": {
             "type": "boolean"
           },
+          "cached": {
+            "type": "boolean"
+          },
+          "fetchedAt": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "warning"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "RUNPANE_RELEASE_CHECK_CACHED",
+              "RUNPANE_RELEASE_CHECK_FAILED"
+            ]
+          },
           "error": {
+            "type": "string"
+          },
+          "next": {
             "type": "string"
           }
         },
@@ -14657,6 +14696,18 @@ const CONTRACT_SECTION_16 = {
                   },
                   "additionalProperties": false
                 },
+                "setupPending": {
+                  "type": "object",
+                  "required": [
+                    "message"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                },
                 "base": {
                   "type": "object",
                   "required": [
@@ -15614,6 +15665,10 @@ const CONTRACT_SECTION_16 = {
       "as": {
         "type": "string"
       },
+      "owner": {
+        "type": "string",
+        "description": "The watcher's own token for as, kept across its retries and reconnects. A request with the same owner replaces the earlier wait quietly (ERR_WORKSPACE_WATCH_REPLACED); any other request supersedes it (ERR_WORKSPACE_WATCH_SUPERSEDED). Requires as."
+      },
       "from": {
         "enum": [
           "now",
@@ -16027,7 +16082,7 @@ const CONTRACT_SECTION_16 = {
           },
           "remainingPath": {
             "type": "string",
-            "description": "With worktreeCleanup `failed`, when a worktree folder is still on disk: that folder. Absent when the failure came after the worktree was removed. Retry cleanup from the Pane's row under Archive Tasks; when something held a file open, Pane also retries once when it next starts."
+            "description": "With worktreeCleanup `failed`, when a worktree folder is still on disk: that folder. Absent when the failure came after the worktree was removed. Retry cleanup from the Pane's row behind the archive icon at the bottom of the sidebar; when something held a file open, Pane also retries once when it next starts."
           },
           "worktreePath": {
             "type": "string"
@@ -20114,13 +20169,13 @@ const CONTRACT_SECTION_16 = {
     "additionalProperties": false
   },
   "notifyLink": {
-    "description": "A related file, page or approval shown as a chip on the card: a label and exactly one of path, url or approval.",
+    "description": "A related file, page, approval or Pane tab shown as a chip on the card: a label and exactly one of path, url, approval or panel (a panel may add its pane).",
     "type": "object",
     "required": [
       "label"
     ],
     "minProperties": 2,
-    "maxProperties": 2,
+    "maxProperties": 3,
     "properties": {
       "label": {
         "type": "string",
@@ -20142,6 +20197,16 @@ const CONTRACT_SECTION_16 = {
         "type": "string",
         "minLength": 1,
         "description": "Another approval, by its id or Q-n; it opens in place, with Back."
+      },
+      "panel": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A Pane tab, by its panel id (from panels list): a browser tab, a terminal or any other tab. It opens that tab, live, beside the card."
+      },
+      "pane": {
+        "type": "string",
+        "minLength": 1,
+        "description": "With panel only: the tab's Pane id. Needed for a tab on another machine in the Session; left out, Pane finds the tab's Pane on this computer."
       }
     },
     "additionalProperties": false
@@ -25008,7 +25073,8 @@ const CONTRACT_SECTION_17 = {
         "runpane install daemon --label \"My Server\""
       ],
       "notes": [
-        "Package install itself is inert; work begins only when runpane is executed."
+        "Package install itself is inert; work begins only when runpane is executed.",
+        "On macOS a `dmg` (the client default) only opens in Finder for a person to drag Pane into Applications, so install exits 1 with code `ERR_RUNPANE_INSTALL_UNFINISHED` and a `next` step instead of reporting Pane installed. For a remote or headless Mac use `--format zip`, which installs into ~/Applications without help."
       ]
     },
     "update": {
@@ -26254,6 +26320,7 @@ const CONTRACT_SECTION_17 = {
         "If readiness returns blocked, inspect blocked.suggestedCommand rather than guessing which prompt to answer.",
         "With --tool-command, --agent names the agent the command runs (a wrapper such as `agent-farm run`): Pane launches the command unchanged and treats the panel as that agent. Without --agent, Pane detects Claude Code, Codex and Cursor from the foreground process or the agent's screen, and --wait-ready waits for the detected agent's input box; a command that never shows a supported agent is not ready and nothing is typed into it.",
         "At most 2 Panes run setup at once (worktree file sync, dependency install, build script); more wait in line. A queued `panes create` returns the Pane id right away with `setupQueue` ({ position, message }) and no `panelId`; the agent starts when setup finishes. Find its panel later with `runpane panels list --pane <id> --json`.",
+        "Setup that outlasts the create timeout (`--timeout`, default 120s), such as a slow dependency install, does not fail the create or drop the agent: the Pane id comes back with `setupPending` ({ message }) and no `panelId`, and the agent starts with its prompt or initial input when setup finishes. If setup fails, no agent starts and the Pane shows the failure. Find its panel later with `runpane panels list --pane <id> --json`.",
         "A Pane with its own worktree starts at the remote's current tip of a remote-tracking base (the default `origin/main`, or one named with `--base`): Pane fetches that branch first, waiting at most about 10 seconds, and creates started together share the fetch. Each item's `base` reports `{ ref, commit, refresh }`, where `refresh` is `fetched`, `recent` (reused a fetch from the last 30 seconds), `skipped` (a local branch or commit base) or `failed`. A failed refresh never fails the create; the Pane starts from the local ref and `base.notice` says what happened and how to catch up.",
         "`panes create --branch <name>` fails with code `ERR_RUNPANE_BRANCH_HAS_PANE` when another Pane already has that branch checked out. The message names the Pane and gives the next step: `runpane panels create --pane <id> --tool-command \"<cmd>\" --source agent --no-focus`."
       ]
@@ -27118,7 +27185,8 @@ const CONTRACT_SECTION_17 = {
         "`--attach <file>` (repeatable, with `--as-file-pointer`) copies each file into a folder beside the prompt file and sends `Read and follow <path> (attached: <copy>, ...)`; the result lists the copies in `attachments`.",
         "With --interrupt, Pane sends the stop key only while the agent is active, waits for an empty idle composer, then submits. If readiness times out, replacement text is not sent. A queued result is not read yet: delivery.message explains the delay; never resend queued text. Interrupt success requires delivery.state: taken. Unknown agents and occupied composers are rejected without typing.",
         "On a chat tab, submit sends an ACP prompt and returns sequenceName=acp, enter=none, operationId and acp-receipt delivery evidence; a prompt sent while the agent works is queued and sent next. Do not blindly resend after a lost response.",
-        "From an agent's tab, a message to another agent's tab gets an id (`messageId`, M-n) and ends with `Reply with runpane reply M-n \"…\"`; the receiver's reply reaches your tab as `reply: M-n → \"…\"`. What the person sends (Pane's UI, a shell tab, `--source user`) goes as typed."
+        "From an agent's tab, a message to another agent's tab gets an id (`messageId`, M-n) and ends with `Reply with runpane reply M-n \"…\"`; the receiver's reply reaches your tab as `reply: M-n → \"…\"`. What the person sends (Pane's UI, a shell tab, `--source user`) goes as typed.",
+        "Report-expected work is refused with `ERR_RUNPANE_REPORT_OUTSTANDING` while the panel's agent still owes a report. An agent that exited back to its tab's shell (a failed launch, a crash) cannot report, so a submit to that tab settles what it owed first: Pane journals its `agent.report.missing` (`reason: exited`, or nothing if its work was never sent) and delivers the new work."
       ]
     },
     "panels resume": {
@@ -27656,7 +27724,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--url",
           "value": "<url>",
           "required": false,
-          "description": "http(s) or file URL to open in a browser tab. WSL file URLs use the same automatic path conversion as --file. Pass exactly one of --url or --file."
+          "description": "http(s) or file URL to open in a browser tab. WSL file URLs use the same automatic path conversion as --file. A pane:// link to a tab (pane://open?pane=<pane-id>&panel=<panel-id>) brings that tab forward in its own Pane instead of opening anything. Pass exactly one of --url or --file."
         },
         {
           "name": "--file",
@@ -29129,6 +29197,12 @@ const CONTRACT_SECTION_17 = {
             "minLength": 1,
             "maxLength": 80
           }
+        },
+        {
+          "name": "--act-in",
+          "value": "<panel-id>",
+          "required": false,
+          "description": "With --state blocked: the panel id of the tab the person must act in to unblock you, such as the browser tab waiting on their sign-in (from runpane panels list; it must be a tab of the reporting Pane). The card shows \"Open <tab title>\" as its main action, which opens that tab beside the card, and a relayed card keeps it."
         },
         {
           "name": "--pane",
@@ -30906,7 +30980,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--links",
           "value": "<json>",
           "required": false,
-          "description": "Any ui: up to 6 related files, pages or approvals, shown as chips on the card. A file is {label, path}, on this machine; a relative path resolves against the working directory. A page is {label, url}, http or https: url is only for http(s) pages (a file:// URL or an absolute path given as url is taken as its path). Another approval is {label, approval}, its id or Q-n. A file the title, context or an option names (an absolute, ~/ or drive path; whole in backticks or quotes) but no link opens is attached when it exists; a path with a file extension that isn't there refuses the card, and so does a card whose 6 links are full. An --update or relay keeps the card's links unless it passes --links.",
+          "description": "Any ui: up to 6 related files, pages, approvals or Pane tabs, shown as chips on the card. A file is {label, path}, on this machine; a relative path resolves against the working directory. A page is {label, url}, http or https: url is only for http(s) pages (a file:// URL or an absolute path given as url is taken as its path). Another approval is {label, approval}, its id or Q-n. A Pane tab is {label, panel}, the panel id of a browser tab, terminal or any other tab (from runpane panels list); it opens that tab, live, beside the card, and a tab on another machine in the Session also gives its pane. A file the title, context or an option names (an absolute, ~/ or drive path; whole in backticks or quotes) but no link opens is attached when it exists; a path with a file extension that isn't there refuses the card, and so does a card whose 6 links are full. An --update or relay keeps the card's links unless it passes --links.",
           "schema": {
             "type": "array",
             "maxItems": 6,
@@ -30982,7 +31056,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--asked",
           "value": "<text>",
           "required": false,
-          "description": "With update: the person's question, as they typed it. Required when the update answers their typed question; leave it out for your own update, such as a loop's next run."
+          "description": "With update: the person's question, as they typed it. Required when the update answers their typed question; leave it out for your own update, such as a loop's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
         },
         {
           "name": "--what-changed",
@@ -31409,7 +31483,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--links",
           "value": "<json>",
           "required": false,
-          "description": "Any ui: up to 6 related files or pages, shown as chips on the card. A file is {label, path}, on this machine; a relative path resolves against the working directory. A page is {label, url}, http or https.",
+          "description": "Any ui: up to 6 related files, pages, approvals or Pane tabs, shown as chips on the card, as notify --links takes them. A file is {label, path}, on this machine; a relative path resolves against the working directory. A page is {label, url}, http or https. Another approval is {label, approval}. A Pane tab is {label, panel}, with pane for a tab on another machine.",
           "schema": {
             "type": "array",
             "maxItems": 6,
@@ -31611,7 +31685,7 @@ const CONTRACT_SECTION_17 = {
     "devices open": {
       "name": "devices open",
       "summary": "Boot a phone simulator or emulator for this Pane and show its live screen in a device tab beside the agent.",
-      "details": "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again.",
+      "details": "Leases a device to the calling tab's Pane and boots it. Without --device, Pane uses its own device (Pane iPhone or Pane_Android) and makes one from the newest installed runtime when needed. The first call on a machine installs Pane's device tools (agent-device and Expo's device hub), which takes a minute. When every device Pane may boot is held by another Pane, it waits up to 60 seconds, then fails with ERR_DEVICE_BUSY naming the holder. On a machine without Xcode, iOS opens on a linked Mac. Later device calls act on this device; you never pass it again. A new device tab opens selected, in a split beside the agent. Opening again updates the open tab without selecting it, so the tab the person is in stays in front; pass --focus to select it anyway, or --no-focus to leave the selected tab alone either way.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -31626,6 +31700,16 @@ const CONTRACT_SECTION_17 = {
           "value": "<name-or-id>",
           "required": false,
           "description": "One of the person's own devices by name or id, from device_list. Leave it out to use Pane's own device."
+        },
+        {
+          "name": "--no-focus",
+          "required": false,
+          "description": "Open without selecting the device tab."
+        },
+        {
+          "name": "--focus",
+          "required": false,
+          "description": "Select the device tab, also when it is already open. Never raises or focuses the Pane window."
         },
         {
           "name": "--json",

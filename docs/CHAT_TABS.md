@@ -362,15 +362,23 @@ composer marks it in amber like a mode that never asks.
   2,000 read, a `reply: M-n →` line with no record here (pasted, or a Session
   orchestrator's reply that reached its new tab while its record names the
   old one). A reply line folds into a jump up to its card only when that
-  card's thread shows that reply. Messages older than the 2,000 read also have
+  card's thread shows that reply: one line (the sender, *replied to M-n
+  above*, and the reply's first words where there is room) with its time in
+  the tooltip. Messages older than the 2,000 read also have
   no sent card in the sending tab. Where the app has no records (the PWA and phone today) the cards come from
   the text alone, without state or replies. Terminal tabs show the lines as
   typed.
 - **A Session orchestrator's own workers** (T-133): in the orchestrator's
   chat, a message it sent to one of its own Session's workers, or one a worker
-  sent it, starts collapsed to one line (avatar, *Sent to* or *From*, the first
-  words, `M-n`, time and state). Clicking it (or Enter or Space) opens the
-  card, a chevron collapses it again, and the tab remembers each card's choice
+  sent it, starts collapsed to one line: *Sent to* or *From*, the name, the
+  first words where there is room, then `M-n` and the state. It is a row like
+  the tool rows, not a card. The state is never cut: in a narrow chat `M-n`
+  and the state move to a second line, the first words go first and a long
+  name is shortened last. The time, the full name and a failed send's reason
+  are in the row's tooltip, and Copy shows beside the row on hover. A turn's
+  sent messages come after the reply's own Copy and time. Clicking the row (or
+  Enter or Space) opens the card and moves focus to its chevron, which
+  collapses it again and returns focus to the row, and the tab remembers each card's choice
   across reloads. A jump up to a collapsed card opens it. The Session comes
   from the message's record (each end's Session and whether it was the
   orchestrator), never from the text. Messages from other Sessions, Autopilot,
@@ -379,6 +387,21 @@ composer marks it in amber like a mode that never asks.
   text to the same tab shows no card of its own: the retry's card notes
   *1 failed attempt (M-17), sent again*, with the reason on hover. A failed
   send nobody retried keeps its card.
+- **Groups of sent messages** (D-92): two or more messages in a row that a
+  turn sent to its own Session's workers sit under one header, *N messages to
+  M agents* (the agent's name when they all went to one). The header says in
+  words how many were *not delivered*, how many are *waiting* and how many
+  are still *sending*, or *All answered*, open or closed, so closing a group
+  never hides a failure. Open, it shows each message's row, indented, in the
+  order sent; one message alone has no header, and a card to another Session
+  is never in a group. Workers' messages and replies arrive as their own
+  turns and are not grouped. Each group's choice is kept per tab with the
+  cards' choices, across reloads. When the person opens or closes a group,
+  that is also how groups created afterwards in that tab start; groups
+  already in the chat never move because another one did. A group starts
+  open, whatever that default, when the person had already opened one of its
+  messages. A reply's jump up to a message in a closed group opens that one
+  group and changes nothing else.
 - **Collapsing any card** (T-139): every agent-message card has a chevron
   (a button with `aria-expanded`) at the end of its header. Collapsed, the
   card keeps its header rows (sender or *Sent to*, `M-n`, time, and each
@@ -469,10 +492,15 @@ composer marks it in amber like a mode that never asks.
     allows it;
   - **Queued messages** ("2 queued") moves focus to the queue.
 
-  Items with nothing to say stay out. **…** picks which items show; the choice
+  Items with nothing to say stay out, and with none to show the bar takes no
+  row. **…** picks which items show: it sits on the composer's row, right of
+  the mic. Where that row can't hold it, it is on the bar instead, which then
+  shows even with no items: a row too narrow to fit it without cutting the
+  model's name short, a chat you only watch, and a read-only connection (which
+  hides the composer). The choice
   is remembered on this device (`pane-chat-status-items:v1` in local storage),
-  and **Reset to default** brings all five back. While a turn runs the bar ends
-  with the send-now keys. At phone width it is compact (the percentage and PR
+  and **Reset to default** brings all five back. While a turn runs a bar that is
+  showing ends with the send-now keys. At phone width it is compact (the percentage and PR
   number alone) and scrolls sideways instead of wrapping. The phone app has no
   status bar yet.
 - **Enter goes to the chat** (D-328): with a chat tab on screen and focus on

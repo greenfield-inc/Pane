@@ -1,10 +1,12 @@
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
-import type { AnalyticsIdentity, AppConfig } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
 import { DEFAULT_BACKGROUND_ACTIVITY } from '../../../shared/types/backgroundActivity';
+import { DEFAULT_PORT_PROBES_ENABLED, parsePortRanges } from '../../../shared/types/portProbes';
 import { createDefaultRemoteDaemonConfig, needsComputersConversion, normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { customLinkSchema, type CustomLink } from '../../../shared/types/customLinks';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
@@ -126,6 +128,17 @@ function mergeChangedOverrides(
   return merged as KeyboardShortcutOverrides;
 }
 
+/**
+ * The keymap notice (D-236) for a config.json without `keymapNotice`. Only a
+ * config the Pane app saved before the VS Code keymap gets it: every save by
+ * the app since v0.0.1 carries `sessionCreationPreferences`. A file someone
+ * else made before Pane's first launch, such as the runpane CLI's
+ * `{ analytics: { installId } }`, is a fresh install with no old keys.
+ */
+function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 'seen' {
+  return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
+}
+
 export class ConfigManager extends EventEmitter {
   private lastLoggedShortcutDiagnostics = '';
   private config: AppConfig;
@@ -161,7 +174,6 @@ export class ConfigManager extends EventEmitter {
       deepgramApiKey: undefined,
       voiceTranscriptionMode: 'streaming',
       systemPromptAppend: undefined,
-      runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
       reduceTransparency: false,
@@ -179,9 +191,11 @@ export class ConfigManager extends EventEmitter {
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
-      keepAwakeWhilePluggedIn: false,
+      keepAwakeWhilePluggedIn: true,
       keepAwakeOnBattery: false,
       backgroundActivity: DEFAULT_BACKGROUND_ACTIVITY,
+      portProbesEnabled: DEFAULT_PORT_PROBES_ENABLED,
+      portProbeExcludedPorts: '',
       resumePausedOnOpen: false,
       autoPauseEnabled: true,
       autoPauseAfterHours: DEFAULT_AUTO_PAUSE_HOURS,
@@ -366,10 +380,7 @@ export class ConfigManager extends EventEmitter {
       ),
       // A config saved without the key had chat tabs off; only a fresh install starts with them on (D-329).
       chatTabsEnabled: loadedConfig.chatTabsEnabled ?? false,
-      // Configs saved before the VS Code keymap (D-236) get a one-time notice of the moved keys.
-      keymapNotice: loadedConfig.keymapNotice ?? 'pending',
-      // Configs saved before this setting existed kept the machine awake while plugged in.
-      keepAwakeWhilePluggedIn: loadedConfig.keepAwakeWhilePluggedIn ?? true,
+      keymapNotice: loadedConfig.keymapNotice ?? keymapNoticeForUnmarkedConfig(loadedConfig),
       remoteDaemon: normalizeRemoteDaemonConfig(loadedConfig.remoteDaemon),
       ...(loadedConfig.customLinks !== undefined && { customLinks: decodeCustomLinks(loadedConfig.customLinks) }),
       // Use !== undefined to distinguish "user cleared all entries" (empty array → preserve)
@@ -573,6 +584,8 @@ export class ConfigManager extends EventEmitter {
 
   async updateConfig(updates: Partial<AppConfig>): Promise<AppConfig> {
     if (updates.defaultSessionResume) validateCustomCommandResume(updates.defaultSessionResume);
+    // Throws a PaneError naming the entry Settings cannot read, before anything is saved.
+    if (updates.portProbeExcludedPorts !== undefined) parsePortRanges(updates.portProbeExcludedPorts);
     for (const command of updates.customCommands ?? []) {
       if (command.resume) validateCustomCommandResume(command.resume);
     }
@@ -801,10 +814,6 @@ export class ConfigManager extends EventEmitter {
 
   getSystemPromptAppend(): string | undefined {
     return this.config.systemPromptAppend;
-  }
-
-  getRunScript(): string[] | undefined {
-    return this.config.runScript;
   }
 
   getDefaultModel(): string {

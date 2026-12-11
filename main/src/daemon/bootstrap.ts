@@ -20,9 +20,7 @@ import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { SpotlightManager } from '../services/spotlightManager';
 import { PermissionIpcServer } from '../services/permissionIpcServer';
 import { WorktreeManager } from '../services/worktreeManager';
-import { CliManagerFactory } from '../services/cliManagerFactory';
-import { CliToolRegistry } from '../services/cliToolRegistry';
-import type { AbstractCliManager } from '../services/panels/cli/AbstractCliManager';
+import { ClaudeCodeManager } from '../services/panels/claude/claudeCodeManager';
 import { GitDiffManager } from '../services/gitDiffManager';
 import { GitStatusManager } from '../services/gitStatusManager';
 import { onFetch } from '../services/worktreeBaseRefresh';
@@ -69,7 +67,8 @@ import { MachineHealthService } from '../services/machineHealth/machineHealthSer
 import { recheckItem, scanStorage } from '../services/machineHealth/storageInventory';
 import { readFootprints } from '../services/machineHealth/footprint';
 import { parseSessionTimestampMs } from '../services/paneInactivity';
-import { agentTempRoots, ignoredDirs, installPathOf, otherToolPaths, processCwds, readUpdateRecords, wslDiskImages } from '../services/machineHealth/inventorySources';
+import { readUpdateRecords } from '../../../packages/runpane/src/updateRetention';
+import { agentTempRoots, ignoredDirs, installPathOf, otherToolPaths, processCwds, wslDiskImages } from '../services/machineHealth/inventorySources';
 import { DB_CLEAN_OPEN_PREFERENCE } from '../services/machineHealth/reclaimRules';
 import { CleanupEngine } from '../services/machineHealth/cleanupEngine';
 import { FinishedPaneMonitor, findFinishedPanes } from '../services/machineHealth/finishedPanes';
@@ -95,6 +94,7 @@ import { panelManager } from '../services/panelManager';
 import { pausedMarkOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { createListeningPortMonitor } from '../services/listeningPorts';
+import { portProbeSettingsOf } from '../../../shared/types/portProbes';
 import { BackgroundActivity } from '../services/backgroundActivity';
 import type { ListeningPortsSnapshot } from '../../../shared/types/listeningPorts';
 import { PhonePreviewHost } from './phonePreviews';
@@ -111,7 +111,7 @@ import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
-import type { GitStatus } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
@@ -290,14 +290,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     if (context) void worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner);
   }
 
-  const cliManagerFactory = CliManagerFactory.getInstance(logger, configManager);
-  const defaultCliManager: AbstractCliManager = await cliManagerFactory.createManager('claude', {
-    sessionManager,
-    logger,
-    configManager,
-    additionalOptions: { permissionIpcPath },
-    skipValidation: true,
-  });
+  const claudeCodeManager = new ClaudeCodeManager(sessionManager, logger, configManager, permissionIpcPath);
   const gitDiffManager = new GitDiffManager(logger, analyticsManager);
   // Desktop only: a headless host has no window or person to wait for, so it keeps today's behaviour.
   const backgroundActivity = mode === 'desktop' ? new BackgroundActivity(configManager, { logger }) : null;
@@ -438,7 +431,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const taskQueue = new TaskQueue({
     sessionManager,
     worktreeManager,
-    claudeCodeManager: defaultCliManager,
+    claudeCodeManager,
     gitDiffManager,
     executionTracker,
     worktreeNameGenerator,
@@ -593,7 +586,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       installPath,
       cleanOpenAt: () => Number(databaseService.getUserPreference(DB_CLEAN_OPEN_PREFERENCE)) || null,
       archiveJobsInFlight: () => new Set(archiveCleanupManager.getTasks().filter(task => task.status !== 'completed').map(task => task.sessionId)),
-      readUpdates: () => readUpdateRecords(getAppDirectory()),
+      readUpdates: async () => readUpdateRecords(getAppDirectory()),
+      appVersion: () => options.app?.getVersion() ?? '',
       listGitWorktrees,
       ignoredDirs: inventoryIgnoredDirs,
       processCwds,
@@ -612,8 +606,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     databaseService,
     sessionManager,
     worktreeManager,
-    cliManagerFactory,
-    claudeCodeManager: defaultCliManager,
+    claudeCodeManager,
     gitDiffManager,
     gitStatusManager,
     executionTracker,
@@ -782,7 +775,17 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   configManager.on('config-updated', () => autoPauser.sync());
   // Terminal panels, agent CLIs (Claude, Codex) and chat tab agents all run processes inside a Pane.
   // Chat tab agents talk over stdio, not a PTY; their updates count as output too.
-  const paneProcessManagers = () => [terminalPanelManager, ...CliToolRegistry.getInstance().getAllManagers(), getChatTabManager()];
+  const paneProcessManagers = () => [terminalPanelManager, claudeCodeManager, getChatTabManager()];
+  // Settings › General › Ports. A hand-edited list that does not parse turns probes off; say so once per list.
+  let reportedProbeListError: string | undefined;
+  const portProbes = () => {
+    const settings = portProbeSettingsOf(configManager.getConfig());
+    if (settings.error && settings.error !== reportedProbeListError) {
+      console.warn(`[ListeningPorts] probes_off: portProbeExcludedPorts in config.json could not be read, so no port is probed until it is fixed. ${settings.error}`);
+    }
+    reportedProbeListError = settings.error;
+    return settings;
+  };
   const listeningPortMonitor = createListeningPortMonitor({
     terminalPanes: () => paneProcessManagers().flatMap(manager =>
       [...manager.getSessionPids()].flatMap(([sessionId, pids]) => {
@@ -793,11 +796,20 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     // Remote clients over the paired or the Tailscale transport. This desktop's own ports lists
     // ask for a read while they are on screen (useListeningPorts).
     watched: () => [remoteTransportController.getServer(), workspaceHost].some(server => server?.hasEventSubscriber('ports:changed')),
+    probes: portProbes,
     onChange: snapshot => {
       latestPorts = snapshot;
       publishPorts();
       void phonePreviews.update(snapshot);
     },
+  });
+  // A changed probe setting shows in the Ports list at once, not at the next output.
+  let probeSettingsKey = JSON.stringify(portProbeSettingsOf(configManager.getConfig()));
+  configManager.on('config-updated', () => {
+    const next = JSON.stringify(portProbeSettingsOf(configManager.getConfig()));
+    if (next === probeSettingsKey) return;
+    probeSettingsKey = next;
+    void listeningPortMonitor.refresh().catch(error => console.warn('[ListeningPorts] refresh_failed:', error));
   });
   // Ports pause while nobody is looking and catch up the moment someone is.
   backgroundActivity?.on('change', (away: boolean) => listeningPortMonitor.setPaused(away));
@@ -1194,7 +1206,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       gitStatusManager.stopPolling();
       sessionPrMonitor.stop();
       configManager.stopWatching();
-      await cliManagerFactory.shutdown();
+      await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();

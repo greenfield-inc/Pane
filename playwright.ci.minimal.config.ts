@@ -3,6 +3,8 @@ import { CHAT_PROJECTS } from './playwright.agent-chat.config';
 import { getPlaywrightBaseURL, getPlaywrightPort, getPlaywrightServerEnv } from './playwright.shared';
 
 const devServerPort = getPlaywrightPort();
+// No GPU on CI runners.
+const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'];
 
 // Every spec that runs against the renderer from Vite with a mocked Electron API.
 // scripts/ci-test-inventory.mjs fails CI when a spec in tests/ runs in no lane, so a
@@ -54,9 +56,11 @@ const BROWSER_SPECS = [
   'launch-shortcuts.spec.ts',
   'leaderboard.spec.ts',
   'link-popover.spec.ts',
+  'live-preview-toast.spec.ts',
   'loops.spec.ts',
   'machine-health-cards.spec.ts',
   'machine-health-resources.spec.ts',
+  'main-repo-isolation.spec.ts',
   'main-repo-push.spec.ts',
   'mermaid-preview.spec.ts',
   'mission-control.spec.ts',
@@ -85,6 +89,7 @@ const BROWSER_SPECS = [
   'remote-runtime-state.spec.ts',
   'resume-selection.spec.ts',
   'review-availability.spec.ts',
+  'session-import-card.spec.ts',
   'session-logs.spec.ts',
   'session-move-dialog.spec.ts',
   'session-todo-dock.spec.ts',
@@ -105,6 +110,7 @@ const BROWSER_SPECS = [
   'terminal-file-links.spec.ts',
   'terminal-keyboard-input.spec.ts',
   'terminal-selection-popover.spec.ts',
+  'terminal-shortcuts.spec.ts',
   'terminal-upload-button.spec.ts',
   'theme-palettes.spec.ts',
   'theme-screenshots.spec.ts',
@@ -126,6 +132,8 @@ const BROWSER_SPECS = [
 
 export default defineConfig({
   testDir: './tests',
+  // Loads the renderer's entry pages once, so no test waits on Vite's first transform.
+  globalSetup: './tests/warmRenderer.ts',
   // Allow enough time for cold CI startup while keeping failures bounded.
   timeout: 30 * 1000,
   expect: {
@@ -158,10 +166,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     // Reduce viewport for faster rendering
     viewport: { width: 1280, height: 720 },
-    // Disable animations for faster tests
-    launchOptions: {
-      args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'],
-    },
+    launchOptions: { args: CI_CHROMIUM_ARGS },
   },
 
   // Configure projects for major browsers. The chat composer specs run at the
@@ -170,17 +175,11 @@ export default defineConfig({
     {
       name: 'chromium',
       testMatch: BROWSER_SPECS,
-      use: { 
-        ...devices['Desktop Chrome'],
-        // Disable GPU for CI
-        launchOptions: {
-          args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'],
-        },
-      },
+      use: { ...devices['Desktop Chrome'], launchOptions: { args: CI_CHROMIUM_ARGS } },
     },
     ...CHAT_PROJECTS.map((project) => ({
       ...project,
-      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: ['--disable-gpu', '--disable-dev-shm-usage', '--disable-setuid-sandbox', '--no-sandbox'] } },
+      use: { ...devices['Desktop Chrome'], ...project.use, launchOptions: { args: CI_CHROMIUM_ARGS } },
     })),
   ],
 

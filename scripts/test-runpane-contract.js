@@ -744,6 +744,57 @@ async function checkWatchStreamParity() {
       assert.ok(followRequests[0].as.startsWith('follow-'));
       assert.strictEqual(followRequests[1].idleWindowStartMs, undefined, 'follow cadence uses a named cursor');
 
+      // A retry from this same process replaces its own wait: no WATCH ERROR for it, and every
+      // request, across the reconnect too, carries the one owner token.
+      const ownerRequests = [];
+      const ownRetry = await withFakeDaemon(
+        paneDir,
+        (frame) => {
+          ownerRequests.push(frame.args[0]);
+          if (ownerRequests.length === 1) {
+            return { error: { code: 'ERR_WORKSPACE_WATCH_REPLACED', message: 'Workspace watch replaced by a retry from the same watcher for this cursor' } };
+          }
+          if (ownerRequests.length === 2) return { destroy: true };
+          return { result: watchResult(30), delayMs: ownerRequests.length >= 4 ? 1_100 : 0 };
+        },
+        () => runWatchCli(
+          runtime,
+          ['watch', '--follow', '--as', 'owner-check', '--idle-after', '0', '--no-held-input', '--timeout-ms', '1000'],
+          paneDir,
+          stdout => stdout.includes('WATCH OK gen 30'),
+        ),
+      );
+      const ownRetryLines = ownRetry.stdout.split(/\r?\n/).filter(Boolean);
+      assert.strictEqual(ownRetryLines.filter(line => line.startsWith('WATCH ERROR')).length, 1, `${runtime} must report only the dropped connection. stdout=${ownRetry.stdout}`);
+      assert.ok(!ownRetry.stdout.includes('replaced'), `${runtime} must re-arm silently after its own retry replaced its wait`);
+      assert.ok(ownerRequests.length >= 3, `${runtime} must re-arm after a replacement and after a reconnect`);
+      assert.match(String(ownerRequests[0].owner), /^watch-\d+-[0-9a-f-]+$/u, `${runtime} must send an owner token with a named watch`);
+      for (const ownerRequest of ownerRequests) {
+        assert.strictEqual(ownerRequest.as, 'owner-check');
+        assert.strictEqual(ownerRequest.owner, ownerRequests[0].owner, `${runtime} must reuse its owner token across retries and reconnects`);
+      }
+
+      // A different watcher taking the cursor still ends this one with a WATCH ERROR.
+      const superseded = await withFakeDaemon(
+        paneDir,
+        () => ({ error: { code: 'ERR_WORKSPACE_WATCH_SUPERSEDED', message: 'Workspace watch superseded by a new request for this cursor' } }),
+        () => runWatchToExit(runtime, ['watch', '--follow', '--as', 'owner-check', '--idle-after', '0', '--no-held-input', '--timeout-ms', '1000'], paneDir),
+      );
+      assert.strictEqual(superseded.code, 2, `${runtime} superseded watch must exit 2. stdout=${superseded.stdout}`);
+      assertIncludes(superseded.stdout, 'WATCH ERROR');
+      assertIncludes(superseded.stdout, 'superseded');
+
+      const anonymousRequests = [];
+      await withFakeDaemon(
+        paneDir,
+        (frame) => {
+          anonymousRequests.push(frame.args[0]);
+          return { result: watchResult(31) };
+        },
+        () => runWatchToExit(runtime, ['watch', '--json', '--timeout-ms', '0'], paneDir),
+      );
+      assert.strictEqual(anonymousRequests[0].owner, undefined, `${runtime} must not send an owner without a named cursor`);
+
       const cadenceRequests = [];
       await withFakeDaemon(
         paneDir,
@@ -3687,6 +3738,7 @@ print(json.dumps([
     [['report', '--state', 'ready', '--head', 'zzzzzzz'], /--head must be a commit SHA/],
     [['report', '--state', 'ready', '--summary', 'a', '--summary-file', '/tmp/x'], /either --summary or --summary-file/],
     [['report', '--state', 'ready', '--headline', 'Pick a key'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
+    [['report', '--state', 'ready', '--act-in', 'panel-2'], /runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question\.$/],
     [['report', '--state', 'done', '--subhead', 'Why'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
   ];
   for (const [args, pattern] of parseErrors) {
@@ -4067,6 +4119,53 @@ print(json.dumps({"codes": codes, "calls": calls, "stdout": stdout.getvalue().sp
   assert.strictEqual(python.missing.code, 'ERR_RUNPANE_INVALID_ARGUMENT');
   assert.match(python.missing.message, /requires --panel/);
   assert.ok(python.missing.next);
+}
+
+// `devices open --focus|--no-focus` reaches the daemon as focus/noFocus, the pair is refused before any
+// call, and device_open offers both over MCP (#1432).
+async function checkDevicesOpenFocus() {
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const devices = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'devices.js'));
+  const { buildMcpTools } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'mcpTools.js'));
+
+  const parsed = parseRunpaneArgs(['devices', 'open', '--platform', 'ios', '--no-focus', '--json']);
+  assert.strictEqual(parsed.command, 'devices open');
+  assert.strictEqual(parsed.devicePlatform, 'ios');
+  assert.strictEqual(parsed.noFocus, true);
+  assert.ok(!parsed.focus);
+  assert.strictEqual(parseRunpaneArgs(['devices', 'open', '--platform', 'android', '--focus']).focus, true);
+
+  const requests = [];
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  daemonClient.invokeDaemon = async (channel, args) => {
+    requests.push({ channel, request: JSON.parse(JSON.stringify(args[0])) });
+    return { ok: true, device: { name: 'Pane iPhone', platform: 'ios', os: '18.0', machine: 'This Mac', state: 'booted' } };
+  };
+  console.log = () => undefined;
+  let conflict;
+  try {
+    await devices.runDevicesOpen(parseRunpaneArgs(['devices', 'open', '--platform', 'ios', '--json']));
+    await devices.runDevicesOpen(parseRunpaneArgs(['devices', 'open', '--platform', 'ios', '--device', 'My iPhone', '--no-focus', '--json']));
+    await devices.runDevicesOpen(parseRunpaneArgs(['devices', 'open', '--platform', 'android', '--focus', '--json']));
+    conflict = await devices.runDevicesOpen(parseRunpaneArgs(['devices', 'open', '--platform', 'ios', '--focus', '--no-focus', '--json'])).then(() => undefined, (error) => error);
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
+  assert.deepStrictEqual(requests, [
+    { channel: 'runpane:devices:open', request: { platform: 'ios' } },
+    { channel: 'runpane:devices:open', request: { platform: 'ios', device: 'My iPhone', noFocus: true } },
+    { channel: 'runpane:devices:open', request: { platform: 'android', focus: true } },
+  ]);
+  assert.strictEqual(conflict?.code, 'ERR_DEVICE_INVALID_REQUEST', 'devices open refuses --focus with --no-focus');
+  assert.ok(conflict.next, 'the --focus/--no-focus refusal says what to run next');
+
+  const tool = buildMcpTools().find((candidate) => candidate.name === 'device_open');
+  assert.ok(tool, 'device_open is an MCP tool');
+  assert.strictEqual(tool.inputSchema.properties.noFocus?.type, 'boolean', 'device_open takes noFocus');
+  assert.strictEqual(tool.inputSchema.properties.focus?.type, 'boolean', 'device_open takes focus');
 }
 
 async function checkArchiveClosedAndCallerPanel() {
@@ -4660,7 +4759,7 @@ print(stdout.getvalue())
   const failedLines = [
     'Archived pane session-3, but its worktree folder was not removed: /repo/worktrees/held is still on disk.',
     leftBehind.cleanupError,
-    "Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.",
+    "Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.",
   ];
   // The worktree is gone and a later step failed: no folder is named.
   const afterRemoval = { ...leftBehind, paneId: 'session-4', cleanupError: 'EPERM: operation not permitted, unlink', remainingPath: undefined };
@@ -6968,6 +7067,211 @@ for platform_name in ["linux", "win32"]:
 `);
 }
 
+// The result of `runpane install` for each artifact kind, in both CLIs: a macOS dmg only opens in
+// Finder, so it must fail with ERR_RUNPANE_INSTALL_UNFINISHED instead of reporting Pane installed.
+const INSTALL_REPORT_CASES = [
+  { name: 'mac client dmg', os: 'darwin', target: 'client', format: 'dmg', fileName: 'Pane.dmg' },
+  // install daemon reuses an installed Pane, so it reaches the dmg only on a Mac without one.
+  { name: 'mac daemon dmg', os: 'darwin', target: 'daemon', format: 'dmg', fileName: 'Pane.dmg', noPane: true },
+  { name: 'mac client zip', os: 'darwin', target: 'client', format: 'zip', fileName: 'Pane-mac.zip' },
+  { name: 'linux client appimage', os: 'linux', target: 'client', format: 'appimage', fileName: 'Pane.AppImage' },
+  { name: 'linux daemon appimage', os: 'linux', target: 'daemon', format: 'appimage', fileName: 'Pane.AppImage' },
+  { name: 'linux client deb', os: 'linux', target: 'client', format: 'deb', fileName: 'Pane.deb' },
+];
+
+async function checkInstallReportsUnfinishedDmg() {
+  const dist = (name) => path.join(rootDir, 'packages', 'runpane', 'dist', name);
+  const releases = require(dist('releases.js'));
+  const download = require(dist('download.js'));
+  const installers = require(dist('installers.js'));
+  const platformModule = require(dist('platform.js'));
+  const { parseRunpaneArgs } = require(dist('commands.js'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-install-report-'));
+  const original = {
+    resolveRelease: releases.resolveRelease,
+    downloadArtifact: download.downloadArtifact,
+    launchPaneClient: installers.launchPaneClient,
+    spawnPane: installers.spawnPane,
+    detectPlatform: platformModule.detectPlatform,
+    spawnSync: childProcess.spawnSync,
+    execFileSync: childProcess.execFileSync,
+    existsSync: fs.existsSync,
+    log: console.log,
+    home: process.env.HOME,
+    userProfile: process.env.USERPROFILE,
+    localAppData: process.env.LOCALAPPDATA,
+    telemetry: process.env.RUNPANE_TELEMETRY_DISABLED,
+  };
+  const nodeResults = {};
+  // The installers place files by the host's own rules (os.homedir(), defaultInstallRoot()), so the
+  // expected paths come from the same rules while HOME, USERPROFILE and LOCALAPPDATA point at `home`.
+  // That keeps every write inside `home` on macOS, Linux and Windows runners alike. The Python run
+  // below inherits these variables.
+  process.env.USERPROFILE = home;
+  process.env.LOCALAPPDATA = home;
+  let expectedZipPath;
+  let expectedAppImagePath;
+  // An AppImage install copies into the host's own install root. On a Windows host that root is not
+  // a Linux one, and the npm and Python CLIs name it differently, so the AppImage cases run only on
+  // macOS and Linux hosts.
+  const installReportCases = INSTALL_REPORT_CASES.filter((scenario) => !(process.platform === 'win32' && scenario.format === 'appimage'));
+  try {
+    process.env.HOME = home;
+    process.env.RUNPANE_TELEMETRY_DISABLED = '1';
+    expectedZipPath = path.join(os.homedir(), 'Applications', 'Pane.app', 'Contents', 'MacOS', 'Pane');
+    expectedAppImagePath = path.join(platformModule.defaultInstallRoot(), 'pane');
+    delete require.cache[require.resolve(dist('cli.js'))];
+    const { installOrUpdate } = require(dist('cli.js'));
+    for (const scenario of installReportCases) {
+      const artifactPath = path.join(home, scenario.fileName);
+      fs.writeFileSync(artifactPath, 'fixture');
+      const result = { lines: [], commands: [], launched: false, spawned: false };
+      platformModule.detectPlatform = () => ({ os: scenario.os, arch: 'arm64' });
+      releases.resolveRelease = async () => ({
+        release: { tag_name: 'v2.2.8' },
+        artifact: { name: scenario.fileName },
+        format: scenario.format,
+        preferredDownloadUrl: 'https://runpane.com/api/download',
+        fallbackDownloadUrl: 'https://github.com/fixture',
+        checksumUrl: 'https://github.com/fixture.sha256',
+      });
+      download.downloadArtifact = async () => ({ path: artifactPath, fileName: scenario.fileName, usedFallback: false });
+      installers.launchPaneClient = () => { result.launched = true; };
+      installers.spawnPane = async () => { result.spawned = true; return 0; };
+      childProcess.spawnSync = (command) => {
+        // `command -v apt` is the npm CLI's lookup; the Python CLI uses shutil.which, stubbed below.
+        if (command !== 'command' && command !== 'where') result.commands.push(command);
+        return { status: 0 };
+      };
+      childProcess.execFileSync = (command) => { result.commands.push(command); return Buffer.from(''); };
+      // The extracted app, an older /Applications/Pane.app and the deb's /usr/bin/pane all "exist".
+      fs.existsSync = (candidate) => scenario.noPane ? false : scenario.format === 'appimage' ? original.existsSync(candidate) : true;
+      console.log = (...args) => result.lines.push(args.join(' '));
+      try {
+        result.code = await installOrUpdate(parseRunpaneArgs(['install', scenario.target, '--format', scenario.format]));
+      } catch (error) {
+        result.error = { name: error.name, code: error.code, message: error.message, next: error.next };
+      } finally {
+        console.log = original.log;
+        fs.existsSync = original.existsSync;
+      }
+      result.reported = result.lines.filter((line) => line.startsWith('Pane '));
+      delete result.lines;
+      nodeResults[scenario.name] = result;
+    }
+  } finally {
+    Object.assign(releases, { resolveRelease: original.resolveRelease });
+    download.downloadArtifact = original.downloadArtifact;
+    installers.launchPaneClient = original.launchPaneClient;
+    installers.spawnPane = original.spawnPane;
+    platformModule.detectPlatform = original.detectPlatform;
+    childProcess.spawnSync = original.spawnSync;
+    childProcess.execFileSync = original.execFileSync;
+    fs.existsSync = original.existsSync;
+    console.log = original.log;
+    if (original.home === undefined) delete process.env.HOME; else process.env.HOME = original.home;
+    if (original.telemetry === undefined) delete process.env.RUNPANE_TELEMETRY_DISABLED;
+    else process.env.RUNPANE_TELEMETRY_DISABLED = original.telemetry;
+    delete require.cache[require.resolve(dist('cli.js'))];
+  }
+
+  for (const target of ['client', 'daemon']) {
+    const result = nodeResults[`mac ${target} dmg`];
+    assert.strictEqual(result.code, undefined, `${target} dmg must not exit as installed`);
+    assert.deepStrictEqual(result.error, {
+      name: 'RunpaneError',
+      code: 'ERR_RUNPANE_INSTALL_UNFINISHED',
+      message: 'Pane was not installed (launched-installer): runpane opened Pane.dmg in Finder for someone at this Mac to drag Pane into Applications, and that has not happened, so /Applications/Pane.app is unchanged.',
+      next: `Drag Pane into Applications in the window that opened, then start Pane. With no one at this Mac, rerun \`runpane install ${target} --format zip\`, which installs Pane into ~/Applications without help.`,
+    });
+    assert.deepStrictEqual(result.commands, ['open'], `${target} dmg still opens the disk image for a person`);
+    assert.deepStrictEqual(result.reported, []);
+    assert.strictEqual(result.launched, false);
+    assert.strictEqual(result.spawned, false);
+  }
+  assert.strictEqual(nodeResults['mac client zip'].code, 0);
+  assert.deepStrictEqual(nodeResults['mac client zip'].reported, [`Pane installed: ${expectedZipPath}`]);
+  assert.strictEqual(nodeResults['mac client zip'].launched, true);
+  if (process.platform !== 'win32') {
+    assert.strictEqual(nodeResults['linux client appimage'].code, 0);
+    assert.deepStrictEqual(nodeResults['linux client appimage'].reported, [`Pane installed: ${expectedAppImagePath}`]);
+    assert.strictEqual(nodeResults['linux client appimage'].launched, true);
+    assert.strictEqual(nodeResults['linux daemon appimage'].code, 0);
+    assert.strictEqual(nodeResults['linux daemon appimage'].spawned, true);
+  }
+  assert.strictEqual(nodeResults['linux client deb'].code, 0);
+  assert.deepStrictEqual(nodeResults['linux client deb'].commands, ['sudo']);
+  assert.match(nodeResults['linux client deb'].reported.join('\n'), /^Pane installed: \S+$/);
+
+  const pythonOutput = runPythonSnippet(`
+import json
+import os
+import sys
+import runpane.cli as cli
+import runpane.installers as installers
+from runpane.cli import install_or_update, parse_args
+from runpane.download import DownloadedArtifact
+from runpane.platforms import PanePlatform
+from runpane.releases import ResolvedRelease
+
+payload = json.loads(sys.stdin.read())
+home = payload["home"]
+os.environ["HOME"] = home
+os.environ["RUNPANE_TELEMETRY_DISABLED"] = "1"
+real_exists = os.path.exists
+results = {}
+for scenario in payload["cases"]:
+    artifact_path = os.path.join(home, scenario["fileName"])
+    result = {"commands": [], "launched": False, "spawned": False}
+    cli.detect_platform = lambda scenario=scenario: PanePlatform(os=scenario["os"], arch="arm64")
+    cli.resolve_release = lambda scenario=scenario, **kwargs: ResolvedRelease(
+        release={"tag_name": "v2.2.8"},
+        artifact={"name": scenario["fileName"]},
+        format=scenario["format"],
+        preferred_download_url="https://runpane.com/api/download",
+        fallback_download_url="https://github.com/fixture",
+        checksum_url="https://github.com/fixture.sha256",
+    )
+    cli.download_artifact = lambda *args, artifact_path=artifact_path, scenario=scenario, **kwargs: DownloadedArtifact(path=artifact_path, file_name=scenario["fileName"], used_fallback=False)
+    cli.launch_pane_client = lambda executable, result=result: result.__setitem__("launched", True)
+    def spawn(executable, args, result=result):
+        result["spawned"] = True
+        return 0
+    cli.spawn_pane = spawn
+    installers.subprocess.call = lambda args, result=result, **kwargs: result["commands"].append(args[0]) or 0
+    installers.subprocess.check_call = lambda args, result=result, **kwargs: result["commands"].append(args[0]) or 0
+    installers.shutil.which = lambda command: "/fixture/apt"
+    installers.os.path.exists = (lambda path: False) if scenario.get("noPane") else real_exists if scenario["format"] == "appimage" else (lambda path: True)
+    import io
+    import contextlib
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(captured):
+            result["code"] = install_or_update(parse_args(["install", scenario["target"], "--format", scenario["format"]]))
+    except Exception as error:
+        result["error"] = {"name": type(error).__name__, "code": getattr(error, "code", None), "message": str(error), "next": getattr(error, "next", None)}
+    finally:
+        installers.os.path.exists = real_exists
+    result["reported"] = [line for line in captured.getvalue().splitlines() if line.startswith("Pane ")]
+    results[scenario["name"]] = result
+print(json.dumps(results))
+`, JSON.stringify({ home, cases: installReportCases }));
+  try {
+    const pythonResults = JSON.parse(pythonOutput.split(/\r?\n/).filter(Boolean).pop());
+    // deb resolves the installed executable by candidate paths; with every path "existing" each CLI
+    // picks its own first candidate, so compare the deb result's shape, not its path.
+    for (const results of [nodeResults, pythonResults]) {
+      results['linux client deb'].reported = results['linux client deb'].reported.map((line) => line.replace(/: .*/, ': <path>'));
+    }
+    assert.deepStrictEqual(pythonResults, nodeResults);
+  } finally {
+    for (const [name, value] of [['USERPROFILE', original.userProfile], ['LOCALAPPDATA', original.localAppData]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 async function checkDoctorExitStatus() {
   const doctor = require(path.join(rootDir, 'packages/runpane', 'dist', 'doctor.js'));
   const releases = require(path.join(rootDir, 'packages/runpane', 'dist', 'releases.js'));
@@ -6978,7 +7282,8 @@ async function checkDoctorExitStatus() {
   const cases = [
     { reachable: false, releaseAvailable: true, expectedCode: 1 },
     { reachable: true, releaseAvailable: true, expectedCode: 0 },
-    { reachable: true, releaseAvailable: false, expectedCode: 1 },
+    // A failed release lookup is a warning on `release`; the daemon decides `ok` (#1128).
+    { reachable: true, releaseAvailable: false, expectedCode: 0 },
   ];
   const original = { release: releases.resolveRelease, invoke: daemon.invokeDaemon, platform: platform.detectPlatform, log: console.log };
   try {
@@ -7599,6 +7904,25 @@ async function checkNotifyCompact() {
         assert.deepStrictEqual(frames[0].args[0].compact, { headline: 'Id or number?', subhead: 'Names the files' }, `${runtime} report sends compact`);
         assert.deepStrictEqual(frames[0].args[0].choices, extra.length ? choices : undefined, `${runtime} report keeps short on its choices`);
       }
+
+      // #1975: report --act-in names the tab to act in; --links takes a tab; panels open takes a tab's pane:// link with no --pane.
+      const actFrames = [];
+      const acted = await withFakeDaemon(paneDir, (frame) => { actFrames.push(frame); return { result: reportResult }; },
+        () => runCliOnce(runtime, ['report', '--state', 'blocked', '--question', 'Q-4: Sign in to Stripe?', '--act-in', 'panel-2', '--panel', 'panel-1', '--json'], paneDir));
+      assert.strictEqual(acted.code, 0, `${runtime} report --act-in: ${acted.stderr}`);
+      assert.strictEqual(actFrames[0].args[0].actIn, 'panel-2', `${runtime} report sends actIn`);
+
+      const tabCard = await withFakeDaemon(paneDir, (frame) => ({ result: { check: true, card: frame.args[0], warnings: [] } }),
+        () => runCliOnce(runtime, ['notify', '--ui', 'approve', '--title', 'Sign in?', '--links', '[{"label":"Sign-in tab","panel":"panel-2"},{"label":"Logs","panel":"panel-3","pane":"pane-9"}]', '--check', '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(tabCard.code, 0, `${runtime} notify --links with a tab: ${tabCard.stderr}`);
+      assert.deepStrictEqual(JSON.parse(tabCard.stdout).card.links, [{ label: 'Sign-in tab', panel: 'panel-2' }, { label: 'Logs', panel: 'panel-3', pane: 'pane-9' }], `${runtime} sends tab links`);
+
+      const openFrames = [];
+      const openedTab = await withFakeDaemon(paneDir, (frame) => { openFrames.push(frame); return { result: { ok: true, paneId: 'pane-9', panelId: 'panel-3', type: 'terminal', title: 'Logs', placement: 'split', active: true, reused: true } }; },
+        () => runCliOnce(runtime, ['panels', 'open', '--url', 'pane://open?pane=pane-9&panel=panel-3', '--yes', '--json'], paneDir, 20_000, outsidePane));
+      assert.strictEqual(openedTab.code, 0, `${runtime} panels open pane:// link: ${openedTab.stderr}`);
+      assert.deepStrictEqual([openFrames[0].channel, openFrames[0].args[0].paneId, openFrames[0].args[0].url], ['runpane:panels:open', 'pane-9', 'pane://open?pane=pane-9&panel=panel-3'], `${runtime} panels open names the link's Pane`);
+      assert.strictEqual(JSON.parse(openedTab.stdout).type, 'terminal', `${runtime} panels open reports the tab's own type`);
     }
     assert.deepStrictEqual(sent.pip.map((frame) => [frame.channel, frame.args]), sent.npm.map((frame) => [frame.channel, frame.args]), 'Python and Node send the small text alike');
   } finally {
@@ -7763,9 +8087,14 @@ async function checkNotifyParity() {
     ['resume', ['--resume', 'n-1', '--links', '[{"label":"Notes","path":"a.md"}]'], 'resume keeps waiting on an earlier question, so it takes no other fields; remove links.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '{"label":"Notes","path":"a.md"}'], undefined],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', sevenLinks], 'links takes up to 6 links; got 7.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":"a.md","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url" and "approval"; give one.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","approval":"Q-1","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url" and "approval"; give one.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes"}]'], 'links[0] needs one of "path" (a file), "url" (a web page) or "approval" (another approval\'s id or Q-n).'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":"a.md","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url", "approval" and "panel"; give one.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","approval":"Q-1","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url", "approval" and "panel"; give one.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes"}]'], 'links[0] needs one of "path" (a file), "url" (a web page), "approval" (another approval\'s id or Q-n) or "panel" (a Pane tab\'s panel id).'],
+    // #1975: a Pane tab is its own kind; a pane:// URL names it.
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Tab","panel":"p-1","url":"https://example.com"}]'], 'links[0] has more than one of "path", "url", "approval" and "panel"; give one.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Tab","panel":" "}]'], 'links[0] panel must be a tab\'s panel id, from runpane panels list.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":"a.md","pane":"p"}]'], 'links[0] pane only goes with panel; link a Pane tab as {"label":…,"panel":"<panel-id>"}.'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Tab","url":"pane://open?pane=p&panel=t"}]'], 'links[0] url is a pane:// link, and url is only for http(s) pages; link a Pane tab as {"label":…,"panel":"<panel-id>"}, with the panel id from the link\'s panel=.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Q-1","approval":" "}]'], 'links[0] approval must be another approval\'s id or Q-n.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Notes","path":" "}]'], 'links[0] path must be non-empty text.'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"PR","url":"https://example.com"},{"label":"Files","url":"ftp://files.example/a.md"}]'], 'links[1] url must start with http:// or https://; for a local file use {"label":…,"path":"/abs/path"}; url is only for http(s) pages.'],
@@ -7775,7 +8104,7 @@ async function checkNotifyParity() {
     ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"Bad","url":"file:///tmp/a%ZZ.md"}]'], 'links[0] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.'],
     ['check', ['--check', '--resume', 'n-1'], 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.'],
     ['check', ['--check', '--close', 'Q-20'], 'check shows a new card or an --update without posting it, so it does not go with --resume, --took or --close.'],
-    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"","url":"https://example.com"}]'], 'links[0] must be an object with a non-empty "label" and one of "path", "url" or "approval".'],
+    ['links', ['--ui', 'ask', '--title', 'x', '--links', '[{"label":"","url":"https://example.com"}]'], 'links[0] must be an object with a non-empty "label" and one of "path", "url", "approval" or "panel".'],
     ['links', ['--ui', 'ask', '--title', 'x', '--links', `[{"label":"${'x'.repeat(81)}","path":"a.md"}]`], 'links[0] label takes up to 80 characters; got 81.'],
     ['questions', ['--ui', 'ask', '--title', 'x', '--questions', twoQuestions], 'questions is only for ui options; this call is ui ask.'],
     ['questions', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a"}]', '--questions', twoQuestions], 'questions asks several questions in place of choices; give choices or questions, not both.'],
@@ -8298,6 +8627,7 @@ const checks = [
   checkDeliveryParity,
   checkOlderOutputNote,
   checkArchiveClosedAndCallerPanel,
+  checkDevicesOpenFocus,
   checkPanesCostParity,
   checkPanesAdoptCliParity,
   checkPaneCreateResultFields,
@@ -8320,6 +8650,7 @@ const checks = [
   checkAwaitReplyRequestParity,
   function checkTodoSnoozeTimes() { require('./test-runpane-todo-times.js').checkTodoSnoozeTimes(); },
   checkInstallerFailures,
+  checkInstallReportsUnfinishedDmg,
   compareArtifactSelectionParity,
   checkPreferredDownloadUrls,
   compareDaemonLaunchEnvironmentParity,

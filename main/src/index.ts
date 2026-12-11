@@ -1,11 +1,10 @@
 // Answer --version before any import below logs or touches the database.
+import { getViteDevPort, isOsIntegrationDisabled } from './utils/env';
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
-// Load ReadableStream polyfill before any other imports
-import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
 import { syntheticInputInFlight } from './services/browser/pageDriver';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
@@ -81,7 +80,7 @@ if (process.platform === 'win32') {
 }
 
 // Now import the rest of electron
-import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, WebContentsView, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
+import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
 import * as path from 'path';
 import * as os from 'os';
 import type { SessionManager } from './services/sessionManager';
@@ -134,7 +133,7 @@ import { UIStateManager } from './services/uiStateManager';
 import { getActiveRemoteHostId } from '../../shared/types/remoteDaemon';
 import { encodeLaunchChatArg } from '../../shared/types/hostNavigation';
 import { cancelRestartToUpdate, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
-import type { CliManagerFactory } from './services/cliManagerFactory';
+import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManager';
 import { setupConsoleWrapper } from './utils/consoleWrapper';
 import * as fs from 'fs';
 import { terminalPanelManager } from './services/terminalPanelManager';
@@ -169,7 +168,7 @@ import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
-import { popupTabFor, refuseSignIn } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
@@ -177,6 +176,7 @@ import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabN
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
 
@@ -184,6 +184,7 @@ export let mainWindow: BrowserWindow | null = null;
 
 // Map webContentsId → {panelId, sessionId} for webview popup interception.
 // Populated by browser-panel:register-webview IPC, consumed by did-attach-webview handler.
+// Entries go when their page is destroyed (browserPanelHost.ts).
 export const webviewContextMap = new Map<number, PaneWebviewContext>();
 
 /** Shows a line under a browser tab's address bar: an app link to confirm, a sign-in that refused Pane, a download. */
@@ -194,8 +195,6 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
 
-// Active DevTools WebContentsViews, keyed by the page webContentsId they inspect
-const activeDevToolsViews = new Map<number, Electron.WebContentsView>();
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
 
@@ -305,7 +304,7 @@ let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
 let worktreeManager: WorktreeManager;
-let cliManagerFactory: CliManagerFactory;
+let claudeCodeManager: ClaudeCodeManager;
 let gitStatusManager: GitStatusManager;
 let databaseService: DatabaseService;
 let runCommandManager: RunCommandManager;
@@ -610,6 +609,7 @@ async function createWindow() {
   }
   const win = new BrowserWindow(mainWindowOptions);
   mainWindow = win;
+  resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
 
   const revealWindow = (reason: 'first paint' | 'timeout') => {
@@ -814,9 +814,7 @@ async function createWindow() {
     }
   });
 
-  // Inline DevTools: create a WebContentsView overlay at the specified bounds.
-  // WebContentsView from the main process satisfies setDevToolsWebContents' requirement
-  // that the target has never navigated (webview-to-webview is broken since Electron 3).
+  // Browser tab handlers; inline DevTools live in browserPanelHost.ts.
   // Guard: only register once (createWindow can be called again on macOS activate).
   if (!devToolsHandlersRegistered) {
   devToolsHandlersRegistered = true;
@@ -835,49 +833,25 @@ async function createWindow() {
     else findActiveWebviews.delete(wcId);
     return { success: true };
   });
-  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
+  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
     try {
-      const pageWC = webContents.fromId(pageWcId);
-      if (!pageWC || !mainWindow) return { success: false, error: 'WebContents or window not found' };
-
-      // Clean up any existing devtools view for this page
-      const existing = activeDevToolsViews.get(pageWcId);
-      if (existing) {
-        mainWindow.contentView.removeChildView(existing);
-        existing.webContents.close();
-      }
-
-      const devtoolsView = new WebContentsView();
-      mainWindow.contentView.addChildView(devtoolsView);
-      devtoolsView.setBounds(bounds);
-
-      pageWC.setDevToolsWebContents(devtoolsView.webContents);
-      pageWC.openDevTools({ mode: 'detach' });
-
-      activeDevToolsViews.set(pageWcId, devtoolsView);
+      if (!mainWindow) return { success: false, error: 'WebContents or window not found' };
+      openInlineDevTools(mainWindow, pageWcId, bounds);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to open inline devtools:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
     }
   });
 
-  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
-    const view = activeDevToolsViews.get(pageWcId);
-    if (view) view.setBounds(bounds);
+  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
+    resizeInlineDevTools(pageWcId, bounds);
     return { success: true };
   });
 
   ipcMain.handle('browser-panel:close-devtools', async (_, pageWcId: number) => {
     try {
-      const view = activeDevToolsViews.get(pageWcId);
-      if (view && mainWindow) {
-        mainWindow.contentView.removeChildView(view);
-        view.webContents.close();
-        activeDevToolsViews.delete(pageWcId);
-      }
-      const pageWC = webContents.fromId(pageWcId);
-      if (pageWC) pageWC.closeDevTools();
+      closeInlineDevTools(pageWcId);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to close devtools:', error);
@@ -918,7 +892,7 @@ async function createWindow() {
   });
 
   if (isDevelopment) {
-    const devPort = process.env.VITE_PORT || process.env.PORT || '4521';
+    const devPort = getViteDevPort();
     await mainWindow.loadURL(`http://localhost:${devPort}`);
     // DevTools stay closed unless asked for: PANE_OPEN_DEVTOOLS=1 pnpm dev.
     if (process.env.PANE_OPEN_DEVTOOLS === '1') {
@@ -969,6 +943,8 @@ async function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // Hidden windows holding browser tabs' pages never keep Pane open without its window.
+    closeHostedPagesWithWindow();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.
@@ -1294,7 +1270,7 @@ async function initializeServices() {
   databaseService = services.databaseService;
   sessionManager = services.sessionManager;
   worktreeManager = services.worktreeManager;
-  cliManagerFactory = services.cliManagerFactory;
+  claudeCodeManager = services.claudeCodeManager;
   gitStatusManager = services.gitStatusManager;
   runCommandManager = services.runCommandManager;
   versionChecker = services.versionChecker;
@@ -1547,7 +1523,7 @@ if (launchRemoteSetup) {
       app.exit(0);
       return;
     }
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1' && app.isPackaged) {
+    if (!isOsIntegrationDisabled() && app.isPackaged) {
       if (!app.isDefaultProtocolClient(PANE_LINK_SCHEME)) app.setAsDefaultProtocolClient(PANE_LINK_SCHEME);
       registerAppImageLinkHandler();
     }
@@ -1562,7 +1538,7 @@ if (launchRemoteSetup) {
     configManager.customTheme.on('changed', () => installMenu(configManager.getConfig()));
     syncAutoStartOnBoot(app, configManager.getConfig().autoStartOnBoot !== false);
     void addRunpaneToUserPathBestEffort();
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1') setTimeout(() => syncPaneMcpForApp({
+    if (!isOsIntegrationDisabled()) setTimeout(() => syncPaneMcpForApp({
       isPackaged: app.isPackaged,
       config: configManager.getConfig(),
       getProjects: () => databaseService.getAllProjects(),
@@ -1609,11 +1585,8 @@ if (launchRemoteSetup) {
         const respawnTasks: Array<Promise<void>> = [
           terminalPanelManager.respawnAll(),
         ];
-        if (cliManagerFactory) {
-          const managers = cliManagerFactory.getAllManagers();
-          for (const manager of managers) {
-            respawnTasks.push(manager.respawnAll());
-          }
+        if (claudeCodeManager) {
+          respawnTasks.push(claudeCodeManager.respawnAll());
         }
         if (runCommandManager) {
           respawnTasks.push(runCommandManager.respawnAll());
@@ -1779,7 +1752,8 @@ if (launchRemoteSetup) {
         if (mainWindowRevealed) showMainWindow();
         return;
       }
-      if (BrowserWindow.getAllWindows().length === 0) {
+      // Hidden windows holding browser tabs' pages are not app windows.
+      if (BrowserWindow.getAllWindows().every(isBrowserPageHost)) {
         console.log('[Main] Activating app, creating new window...');
         createWindow();
       }
@@ -1957,6 +1931,10 @@ if (launchRemoteSetup) {
       paneDaemonHost = null;
       console.log('[Main] Daemon host services stopped');
     }
+
+    // After the managers killed their PTYs: stops the host and cancels a
+    // pending restart, so nothing forks while the app exits.
+    ptyHostSupervisor?.stop();
 
     acknowledgeUpdateQuiescence();
 

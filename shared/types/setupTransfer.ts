@@ -6,6 +6,7 @@ import type { WorktreeFileSyncEntry } from './worktreeFileSync';
 import type { AppearanceMode, Theme } from './appearance';
 import type { SessionRetention } from './orchestrationSession';
 import type { CustomLink } from './customLinks';
+import type { TerminalOptionAsMeta } from '../terminal/terminalKeyPolicy';
 
 /**
  * A Pane setup file (`pane-setup-YYYY-MM-DD.json`): an allowlisted copy of one
@@ -103,6 +104,10 @@ export interface SetupPreferenceConfig {
   /** Changed key bindings by command id; null unassigns (shared/utils/keyboardBindings.ts). */
   keyboardShortcutOverrides?: Record<string, string | null>;
   kittyKeyboardEnabled?: boolean;
+  /** Which Option keys act as Meta in a terminal; used only on macOS. */
+  terminalOptionAsMeta?: TerminalOptionAsMeta;
+  /** Whether Ctrl+C copies selected terminal text; used only on Windows. */
+  terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
   terminalReferencesEnabled?: boolean;
   htmlFileOpenMode?: 'preview' | 'source';
