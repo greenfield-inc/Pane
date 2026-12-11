@@ -10,22 +10,12 @@
 
 <div align="center">
 
-<a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=arm64&amp;format=dmg&amp;source=gh-readme">
-  <img src="https://img.shields.io/badge/Download_for_macOS-000?style=for-the-badge&logo=apple&logoColor=white" height="40" alt="Download for macOS (Apple Silicon)">
-</a>
-<a href="https://runpane.com/api/download?version=latest&amp;platform=windows&amp;arch=x64&amp;format=exe&amp;source=gh-readme">
-  <img src="https://img.shields.io/badge/Download_for_Windows-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xIDFoMTB2MTBIMXpNMTMgMWgxMHYxMEgxM3pNMSAxM2gxMHYxMEgxek0xMyAxM2gxMHYxMEgxM3oiLz48L3N2Zz4%3D&logoColor=white" height="40" alt="Download for Windows (x64)">
-</a>
-<a href="https://runpane.com/api/download?version=latest&amp;platform=linux&amp;arch=x64&amp;format=appimage&amp;source=gh-readme">
-  <img src="https://img.shields.io/badge/Download_for_Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" height="40" alt="Download for Linux (x64 AppImage)">
-</a>
+<a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=arm64&amp;format=dmg&amp;source=gh-readme"><img src="https://img.shields.io/badge/Download_for_macOS-000?style=for-the-badge&logo=apple&logoColor=white" height="40" alt="Download for macOS (Apple Silicon)"></a>
+<a href="https://runpane.com/api/download?version=latest&amp;platform=windows&amp;arch=x64&amp;format=exe&amp;source=gh-readme"><img src="https://img.shields.io/badge/Download_for_Windows-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xIDFoMTB2MTBIMXpNMTMgMWgxMHYxMEgxM3pNMSAxM2gxMHYxMEgxek0xMyAxM2gxMHYxMEgxM3oiLz48L3N2Zz4%3D&logoColor=white" height="40" alt="Download for Windows (x64)"></a>
+<a href="https://runpane.com/api/download?version=latest&amp;platform=linux&amp;arch=x64&amp;format=appimage&amp;source=gh-readme"><img src="https://img.shields.io/badge/Download_for_Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" height="40" alt="Download for Linux (x64 AppImage)"></a>
 <br />
-<a href="https://apps.apple.com/app/id6808839038">
-  <img src="https://img.shields.io/badge/iPhone_app-0D96F6?style=for-the-badge&logo=appstore&logoColor=white" height="40" alt="Pane for iPhone">
-</a>
-<a href="https://runpane.com/download/android">
-  <img src="https://img.shields.io/badge/Android_app-3DDC84?style=for-the-badge&logo=android&logoColor=black" height="40" alt="Pane for Android">
-</a>
+<a href="https://apps.apple.com/app/id6808839038"><img src="https://img.shields.io/badge/iPhone_app-0D96F6?style=for-the-badge&logo=appstore&logoColor=white" height="40" alt="Pane for iPhone"></a>
+<a href="https://runpane.com/download/android"><img src="https://img.shields.io/badge/Android_app-3DDC84?style=for-the-badge&logo=android&logoColor=black" height="40" alt="Pane for Android"></a>
 <br />
 <br />
 
@@ -132,7 +122,7 @@ Each of these is a small thing. Together they compound fast.
 | **Pane Chat** | A global orchestrator terminal that starts in the Pane data directory, reads local orchestration instructions, and can coordinate your other agents across repositories, panes, tabs, worktrees, and review loops. | <a href="#pane-chat">Details</a> |
 | **Remote Pane** | Run panes, worktrees, terminals, files, git state, and approval prompts on a self-hosted remote machine while controlling them from desktop Pane or the browser app at [runpane.com/app](https://runpane.com/app/). | <a href="#remote-pane">Setup</a> |
 | **Pane Workspaces** | Let an agent on one of your machines read files, run commands, and drive Pane on another over Pane's relay, Tailscale or SSH. Hand off a task with its branch and a written note; a handoff to the same agent continues your own session there. | [Workspaces](#pane-workspaces) · [Handoff](#hand-off-a-task) |
-| **Agent-Operable CLI** | Pane ships with `runpane agent-context`, `runpane repos add`, and `runpane panes create`, so a coding agent can discover Pane's command schema, register a repo, open a Pane for each new issue, and add agent tabs to existing Panes for review and fixes (one Pane per feature). Claude Code, Codex, and Cursor get the same commands as MCP tools, and Claude can also get them, with Pane's skills, from the [Pane Claude plugin](claude-plugin/README.md). | [Contract](docs/RUNPANE_CLI_CONTRACT.md) · [MCP](docs/PANE_MCP.md) |
+| **Agent-Operable CLI** | Pane ships with `runpane agent-context`, `runpane repos add`, and `runpane panes create`, so a coding agent can discover Pane's command schema, register a repo, open a Pane for each new issue, and add agent tabs to existing Panes for review and fixes (one Pane per feature). The same commands are available as MCP tools, and Claude can also get them, with Pane's skills, from the [Pane Claude plugin](claude-plugin/README.md). | [Contract](docs/RUNPANE_CLI_CONTRACT.md) · [MCP](docs/PANE_MCP.md) |
 | **Open in Pane links** | Put a button on a web page, in docs or in a chat message that starts Claude, Codex or another agent on your prompt in Pane. The person sees the prompt and presses Start; without Pane installed, the link offers the download. Build one with `runpane links create --prompt "..." --web` or **Create Open in Pane link…** in the Command Palette. | [Open in Pane links](docs/OPEN_IN_PANE_LINKS.md) |
 | **Approvals** | Agents ask you through the `notify` MCP tool instead of waiting in their terminal. Inside Pane, an Approvals row in the sidebar opens everything that waits on you, newest first, or by Session or project, beside that Session's live tabs; in the background, a system notification and the app badge tell you, or turn on floating cards to answer over other apps. ⌃⇧Space answers the whole queue by keyboard. In a Session, workers relay to their orchestrator, which posts for them. A Pane desktop shows the questions of every machine it has saved, and your phone gets an alert. | [Approvals](docs/PANE_NOTIFY.md) |
 | **Pane secrets** | An agent asks you for an API key on a masked card, then runs its command with `runpane secrets exec`. The card keeps the value out of the chat, and Pane hands it to the command. Secrets are shared by every agent and synced to every machine you have saved, and Project Settings variables can point at them. | [Pane secrets](docs/PANE_SECRETS.md) |
@@ -352,7 +342,7 @@ See [Runpane CLI Contract](docs/RUNPANE_CLI_CONTRACT.md) for the full schema and
 
 ![A saved repository opens into a Pane with a worktree and branch; terminal panels in that Pane share the worktree](docs/assets/pane-workspaces.png)
 
-Two primitives: **panes** and **tabs**. One pane per feature, one worktree each. Inside every pane, everything lives in tabs: agents, diff viewer, file explorer, git tree, logs, multiple terminals. Create a pane, get an isolated workspace. Delete a pane, everything cleans up. Each agent works in its own folder and branch, and every tab persists across restarts.
+Two primitives: **panes** and **tabs**. One pane per feature, one worktree each. Inside every pane, everything lives in tabs: agents, diff viewer, file explorer, git tree, logs, multiple terminals. Create a pane, get an isolated workspace. Delete a pane, everything cleans up. Each feature gets its own folder and branch, and every tab persists across restarts.
 
 Your agents already talk to Linear, Jira, GitHub, and Slack through MCPs and CLI tools. The terminal is the universal integration layer. In Pane, your agents keep the tools and connections they already have.
 
@@ -473,11 +463,11 @@ runpane setup
 
 ### Agents
 
-The first six are built into Pane. Each one runs in a terminal tab. The ones marked **chat** can also run in a chat tab on Windows, macOS and Linux.
+The first six are built into Pane. Each one runs in a terminal tab. The ones marked **chat** can also run in a chat tab, on Windows, macOS and Linux unless the line says otherwise.
 
 - [Claude Code](https://code.claude.com/docs/en/setup): `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `npm install -g @anthropic-ai/claude-code`), then `claude auth login` (**chat**)
 - [Codex](https://github.com/openai/codex): `curl -fsSL https://chatgpt.com/codex/install.sh | sh` (on Windows, `npm install -g @openai/codex`), then `codex login` (**chat**)
-- [Cursor Agent](https://cursor.com/docs/cli/installation): `curl https://cursor.com/install -fsS | bash` (macOS/Linux, or inside WSL on Windows), then `cursor-agent login`. Runs in a terminal on macOS, Linux and WSL, and in chat on macOS and Linux
+- [Cursor Agent](https://cursor.com/docs/cli/installation): `curl https://cursor.com/install -fsS | bash` (macOS/Linux, or inside WSL on Windows), then `cursor-agent login` (terminal on macOS, Linux and WSL; **chat** on macOS and Linux)
 - [OpenCode](https://opencode.ai/docs): `curl -fsSL https://opencode.ai/install | bash` (on Windows, `npm install -g opencode-ai`), then `opencode auth login` (**chat**)
 - [Pi](https://pi.dev): `npm install -g @earendil-works/pi-coding-agent` (0.76.0 or newer), then `/login` inside `pi`
 - [Antigravity CLI](https://antigravity.google/docs/getting-started): `curl -fsSL https://antigravity.google/cli/install.sh | bash` (on Windows, `irm https://antigravity.google/cli/install.ps1 | iex`), then sign in inside `agy` (**chat**)
@@ -548,7 +538,7 @@ backend is unavailable, the submission fails rather than using desktop totals.
 
 ## The Windows Problem
 
-Run coding agents on the computer you already have. Claude Code, Codex and any other Windows command-line agent run in real Windows terminals. Repos inside WSL open beside the ones on your Windows drives, and their agents run in terminals inside WSL.
+Run coding agents on the computer you already have. Claude Code, Codex and any other agent with a Windows version run in real Windows terminals. Repos inside WSL open beside the ones on your Windows drives, and their agents run in terminals inside WSL.
 
 ---
 
