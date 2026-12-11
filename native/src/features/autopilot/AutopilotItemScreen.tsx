@@ -12,6 +12,7 @@ import { approvalOrder, connectedLink } from '@/features/approvals/approvals';
 import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { scaleType, useTheme } from '@/theme';
 import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
@@ -73,7 +74,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
 
   return (
     <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
-      <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
@@ -83,7 +84,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
             {[position, model?.session ?? (model?.byAutopilot ? 'Autopilot' : undefined)].filter(Boolean).join(' · ')}
           </Text>
         </View>
-      </View>
+      </BesideColumn>
       <PresenceBar />
       <View style={styles.fill}>
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>

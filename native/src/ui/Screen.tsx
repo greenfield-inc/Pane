@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { Children, use, useRef, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
+import { BesideColumn, ScrolledBy, StatusColumnWidth } from '@/features/layout/BesideColumn';
 import { useTheme } from '@/theme';
 
 import { pageStyle } from './wash';
@@ -27,6 +28,9 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
   const theme = useTheme();
   const padding = padded ? theme.spacing.lg : 0;
   const page = pageStyle(theme.colors, grouped);
+  // On the folded iPhone Duo the page runs the full width; each block that rests beside the status column keeps clear of it.
+  const column = use(StatusColumnWidth);
+  const scrolledBy = useRef(0);
 
   if (scroll) {
     return (
@@ -38,15 +42,19 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={[{ padding, gap: theme.spacing.lg }, style]}
+        onScroll={column > 0 ? event => { scrolledBy.current = event.nativeEvent.contentOffset.y; } : undefined}
+        scrollEventThrottle={16}
       >
-        {children}
+        <ScrolledBy value={scrolledBy}>
+        {column > 0 ? Children.map(children, child => (child == null || typeof child === 'boolean' ? child : <BesideColumn style={{ gap: theme.spacing.lg }}>{child}</BesideColumn>)) : children}
+        </ScrolledBy>
       </ScrollView>
     );
   }
 
   return (
-    <SafeAreaView testID={testID} edges={edges} style={[styles.fill, page]}>
-      <View style={[styles.fill, { padding }, style]}>{children}</View>
+    <SafeAreaView testID={testID} edges={column > 0 ? edges.filter(edge => edge !== 'left' && edge !== 'right') : edges} style={[styles.fill, page]}>
+      <BesideColumn style={[styles.fill, { padding }, style]}>{children}</BesideColumn>
     </SafeAreaView>
   );
 }

@@ -12,6 +12,7 @@ import { openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachin
 import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { Notice } from '@/features/panes/PaneKit';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
@@ -80,6 +81,7 @@ export function HistoryScreen() {
         <View>
           {/* A machine that isn't connected leaves both lists: say why. */}
           <ConnectionBar notice={notice} onRetry={retry} />
+          <BesideColumn>
           <View style={[styles.segments, { backgroundColor: theme.colors.surfaceRaised }]} accessibilityRole="tablist">
             {([['done', 'Done today', answered.length], ['stale', 'Stale', staleQuestions.length]] as const).map(([id, name, count]) => {
               const label = historyTabLabel(name, count, loaded);
@@ -98,6 +100,7 @@ export function HistoryScreen() {
               );
             })}
           </View>
+          </BesideColumn>
         </View>
       )}
       ListEmptyComponent={(

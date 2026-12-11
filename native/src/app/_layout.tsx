@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useState, type ReactNode } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
@@ -20,6 +21,8 @@ import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
 import { WideFrame } from '@/features/layout/WideFrame';
 import { ScreenMotion } from '@/features/layout/ScreenMotion';
+import { columnWidth } from '@/features/layout/statusColumn';
+import { StatusColumnHeader } from '@/features/layout/StatusColumnHeader';
 import { useShowsBack, useWideLayout } from '@/features/layout/wideLayout';
 import { isOverlayRoute } from '@/features/app/reopenScreen';
 import { RelayComputerSync } from '@/features/hosts/RelayComputerSync';
@@ -146,9 +149,12 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
   // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
   const wide = useWideLayout(state => state.wide);
+  // On the folded iPhone Duo a native header runs under the status column, and iOS then moves its back
+  // button to the right, below the column. There the app draws the header itself, back button at the top left.
+  const underColumn = columnWidth(useSafeAreaInsets(), wide) > 0;
   return (
     // Swipe back from anywhere on the screen, not only the left edge.
-    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
+    <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null), ...(underColumn ? { header: StatusColumnHeader } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="connect" options={{ headerShown: false }} />
       </Stack.Protected>

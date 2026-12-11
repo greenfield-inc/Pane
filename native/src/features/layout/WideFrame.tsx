@@ -12,8 +12,10 @@ import { HomeScreen } from '@/features/home/HomeScreen';
 import { useReducedTransparency, useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle, SPRING } from '@/ui';
 
+import { StatusColumnWidth } from './BesideColumn';
 import { ColumnHandle } from './ColumnHandle';
 import { HomeOver } from './HomeOver';
+import { columnWidth } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
 import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
@@ -128,10 +130,16 @@ export function WideFrame({ children }: { children: ReactNode }) {
     ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, borderRadius: 0, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }, { scale: 1 }] }
     : { left: 0, opacity: 1, borderRadius: over.value * recede * hero, transform: [{ translateX: 0 }, { scale: 1 - (1 - GLASS_MOTION.homeOver.scale) * over.value * recede }] }));
 
-  const frameWidth = width - insets.left - insets.right;
+  // On the folded iPhone Duo the right inset is the status column alone: screens run the full width,
+  // as before the sides were padded for a phone on its side, and what rests beside the column keeps
+  // clear of it itself (`BesideColumn`).
+  const beside = columnWidth(insets, wide);
+  const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
+  const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
   return (
+    <StatusColumnWidth value={beside}>
     <ArchiveHoldProvider>
-      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right }, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
@@ -170,6 +178,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
         ) : null}
       </View>
     </ArchiveHoldProvider>
+    </StatusColumnWidth>
   );
 }
 

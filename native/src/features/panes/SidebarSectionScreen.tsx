@@ -23,6 +23,7 @@ import { useOpenSessions } from './useOpenSessions';
 import { usePaneActions } from './usePaneActions';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { useFocusList } from '@/features/controller/useFocusList';
+import { BesideColumn, ScrolledBy } from '@/features/layout/BesideColumn';
 
 const TITLES: Record<Exclude<SidebarSection, 'pinned'>, string> = { sessions: 'Sessions', repositories: 'Repositories', archived: 'Archived' };
 
@@ -80,6 +81,8 @@ export function SidebarSectionScreen() {
   const scrollKey = `section:${section}`;
   const [initialScroll] = useState(() => takeScroll(scrollKey));
   const listRef = useRef<LegendListRef>(null);
+  // Where a row rests is where it is drawn plus how far the list has scrolled (`BesideColumn`).
+  const scrolledBy = useRef(initialScroll ?? 0);
   const focusList = useFocusList(listRef);
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
@@ -91,13 +94,14 @@ export function SidebarSectionScreen() {
           style={styles.fill}
           skeleton={<View style={styles.content}><LoadingRows archived={section === 'archived'} /></View>}
         >
+          <ScrolledBy value={scrolledBy}>
           <FocusListContext value={focusList}>
           <LegendList
             ref={listRef}
             testID={`section-list-${section}`}
             // Back at its row when a fold's restart reopened this screen; the top otherwise.
             initialScrollOffset={initialScroll}
-            onScroll={event => noteScroll(scrollKey, event.nativeEvent.contentOffset.y)}
+            onScroll={event => { scrolledBy.current = event.nativeEvent.contentOffset.y; noteScroll(scrollKey, scrolledBy.current); }}
             data={items}
             keyExtractor={item => item.key}
             getItemType={item => item.type}
@@ -110,6 +114,8 @@ export function SidebarSectionScreen() {
             ListEmptyComponent={here.projects.isError ? <Notice danger message={here.projects.error.message} action={{ title: 'Try again', onPress: () => void here.projects.refetch() }} />
               : <Notice testID="section-empty" message={section === 'repositories' ? 'No repositories on this host yet.' : 'Nothing here yet.'} />}
             renderItem={({ item, index }) => (
+              // The first rows rest beside the iPhone Duo's status column: their trailing buttons keep clear of it.
+              <BesideColumn>
               <SidebarItemView
                 item={item}
                 previous={items[index - 1]}
@@ -124,9 +130,11 @@ export function SidebarSectionScreen() {
                   retry: what => void (what === 'archived' ? archived.refetch() : here.sessions.refetch()),
                 }}
               />
+              </BesideColumn>
             )}
           />
           </FocusListContext>
+          </ScrolledBy>
         </SkeletonSwap>
       </Dimmed>
     </View>

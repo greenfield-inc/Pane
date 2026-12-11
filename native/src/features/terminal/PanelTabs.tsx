@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useTheme } from '@/theme';
 import { Icon, showActionMenu, Text } from '@/ui';
 
@@ -110,6 +111,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
   };
   return (
     // On the page's wash, with no line under it: the open tab is a raised chip.
+    <BesideColumn>
     <View style={styles.bar}>
       <ScrollView
         ref={strip}
@@ -205,6 +207,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         <Icon ios="plus" android="add" size={16} color={colors.textSecondary} />
       </Pressable> : null}
     </View>
+    </BesideColumn>
   );
 }
 

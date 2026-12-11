@@ -13,6 +13,7 @@ import { useDaemon } from '@/daemon';
 import { ChatTabScreen } from '@/features/chatTab/ChatTabScreen';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -99,7 +100,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const showsBack = useShowsBack();
   return (
     <>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <BesideColumn style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           {showsBack ? (
           <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={6}
@@ -114,7 +115,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           {/* r4/J24: turning Sentinel on starts Autopilot, so it is here before Start too. */}
           {snapshot?.enabled && snapshot.state === 'stopped' ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
-      </View>
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );

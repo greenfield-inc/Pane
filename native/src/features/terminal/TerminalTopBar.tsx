@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDaemon } from '@/daemon';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
@@ -45,7 +46,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
   return (
     <>
       {/* On the page's wash, with no line under it. */}
-      <View style={{ paddingTop: insets.top }}>
+      <BesideColumn style={{ paddingTop: insets.top }}>
         <View style={styles.row} onLayout={trailing ? ({ nativeEvent: { layout } }) => setBarWidth(layout.width) : undefined}>
           <View style={styles.leading}>
             {showsBack ? (
@@ -122,7 +123,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
             onPress={() => choose(() => router.push('/settings'))}
           />
         </ComposerSheet>
-      </View>
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
