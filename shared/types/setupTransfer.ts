@@ -129,6 +129,7 @@ export interface SetupPreferenceConfig {
   missionControlEnabled?: boolean;
   notesEnabled?: boolean;
   todosEnabled?: boolean;
+  autoContinueSessions?: boolean;
   sessionProfilesEnabled?: boolean;
   sessionCreationPreferences?: SetupSessionCreationPreferences;
 }
