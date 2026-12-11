@@ -5,7 +5,7 @@ import { addBoxWords, approvalDraft, setBoxText, useApprovalDrafts } from '../..
 import { registerControllerTarget } from '../../controller/controllerTargets';
 import { describeUpload } from '../../utils/hostUpload';
 import { bulletKey, typeBulletEdit } from '../chatTab/composerBullets';
-import { ChatDictationNote, ChatDictationPreview, DictationControls, DictationRecording, usePanelDictation } from '../dictation/DictationMic';
+import { ChatDictationNote, ChatDictationPreview, DictationControls, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { Tooltip } from '../ui/Tooltip';
 import { APPROVAL_COLUMN } from './approvalDom';
 import type { ReplyAttachments } from './replyAttachments';
@@ -67,6 +67,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
   const id = replyBoxId(card, box);
   const dictation = usePanelDictation(id, false);
   const recording = dictation.phase !== 'idle';
+  const heard = hasDictationWords(dictation);
 
   const latestSend = useRef(onSend);
   useEffect(() => { latestSend.current = onSend; });
@@ -133,7 +134,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
               }} />
             </>
           )}
-          <div className="chat-input-box" data-dictating={recording || undefined}>
+          <div className="chat-input-box" data-dictating={heard || undefined}>
             <textarea
               ref={field}
               value={text}
@@ -141,7 +142,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
               readOnly={recording}
               rows={1}
               aria-label={label}
-              placeholder={placeholder}
+              placeholder={dictationPlaceholder(dictation.phase) ?? placeholder}
               className="chat-input"
               data-testid={fieldTestId}
               onMouseDown={(event) => {
@@ -174,7 +175,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
                 typeBulletEdit(input, bullet);
               }}
             />
-            {recording && <ChatDictationPreview draft={text} dictation={dictation} />}
+            {heard && <ChatDictationPreview draft={text} dictation={dictation} />}
           </div>
           <DictationControls dictation={dictation} sendsOnStop={false} />
           <Tooltip content={sendTip ?? 'Send'} side="top">

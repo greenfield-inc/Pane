@@ -24,7 +24,7 @@ import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
-import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
+import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
@@ -920,7 +920,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
           <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
-            placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+            placeholder={dictationPlaceholder(dictation.phase) ?? (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             // Pasted images and files attach through attachFiles, which shows any refusal.
             addAttachmentOnPaste={false}
             onPaste={event => {

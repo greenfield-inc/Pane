@@ -95,13 +95,14 @@ function elapsed(startedAt: number, now: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-/** The time a recording has run, beside its stop key. */
-function DictationTimer({ startedAt, className }: { startedAt: number; className: string }) {
+/** The time a recording has run, beside its stop key. It stops counting once `running` is false. */
+function DictationTimer({ startedAt, running = true, className }: { startedAt: number; running?: boolean; className: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!running) return;
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [running]);
   return <span className={className} data-testid="dictation-timer" aria-label={`Recording, ${Math.max(0, Math.floor((now - startedAt) / 1000))} seconds`}>{elapsed(startedAt, now)}</span>;
 }
 
@@ -211,11 +212,16 @@ export function DictationRecording({ dictation }: { dictation: PanelDictation })
   if (dictation.phase === 'idle') return null;
   return <span className="chat-dictation-recording" data-testid="dictation-recording">
     <i className="chat-dictation-live" data-on={dictation.phase === 'listening' || undefined} aria-hidden />
-    {dictation.phase === 'listening'
-      ? <DictationTimer startedAt={dictation.startedAt} className="chat-dictation-time" />
-      // Its space stays while the words are read, so the text beside it doesn't move.
-      : <span className="chat-dictation-time invisible" aria-hidden>0:00</span>}
+    {dictation.phase === 'starting'
+      ? <span className="chat-dictation-time">0:00</span>
+      : <DictationTimer startedAt={dictation.startedAt} running={dictation.phase === 'listening'} className="chat-dictation-time" />}
   </span>;
+}
+
+/** What an empty message box says while it records, then while the words are read. */
+export function dictationPlaceholder(phase: PanelDictation['phase']): string | undefined {
+  if (phase === 'idle') return undefined;
+  return phase === 'starting' ? 'Starting…' : phase === 'listening' ? 'Listening…' : 'Finishing…';
 }
 
 /** The message box while listening: the draft, then the words heard so far, dimmed. It follows the newest words. */

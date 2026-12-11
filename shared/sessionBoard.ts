@@ -1,5 +1,6 @@
 import type { NotifyItem } from './types/notify';
 import { SESSION_BOARD_STEPS, type OrchestrationActivity, type OrchestrationPaneOverview, type OrchestrationPrChecks, type OrchestrationSessionOverview, type SessionBoardStep, type SessionStatusFile } from './types/orchestrationSession';
+import { approvalHolder } from './approvalStatus';
 import { boundary, decodeOptionalBoundary } from './validation/boundaryDecoder';
 
 /*
@@ -62,6 +63,7 @@ type StatusItem = SessionStatusFile['items'][number];
 interface PullRequest { number: number; state: 'open' | 'merged' | 'closed'; checks?: OrchestrationPrChecks; openedAt?: string; endedAt?: string }
 
 const NEWS_SHOWN = 8;
+const FRESH_START_MS = 10_000;
 /** A question and the "blocked" report it came with are one piece of news. */
 const SAME_QUESTION_MS = 2 * 60_000;
 
@@ -91,11 +93,12 @@ export function sessionBoard(overview: OrchestrationSessionOverview, approvals: 
   }
   for (const pane of overview.panes) if (!claimed.has(pane.paneId)) place(undefined, pane, `pane:${pane.paneId}`);
 
-  askedAboutByPr(work, approvals, panes);
+  const waiting = approvals.filter(approval => approvalHolder(approval) === 'you');
+  askedAboutByPr(work, waiting, panes);
   const written = overview.statusFile?.done ?? [];
   const writtenPrs = new Set(written.flatMap(entry => prNumbersIn(entry.label)));
   return {
-    waiting: approvals.map(approval => ({
+    waiting: waiting.map(approval => ({
       approvalId: approval.id,
       name: (approval.source.paneId !== undefined ? names.get(approval.source.paneId) : undefined) ?? askerName(approval),
       question: approval.title,
@@ -168,7 +171,10 @@ function furthest(written: SessionBoardStep | undefined, shown: SessionBoardStep
 type Wait = Pick<BoardRow, 'waitsOn' | 'since' | 'reason' | 'opens'>;
 
 function waitOf(pane: OrchestrationPaneOverview, pr: PullRequest | undefined, activity: readonly OrchestrationActivity[], approvals: readonly NotifyItem[]): Wait {
-  if (approvals.length > 0) return { waitsOn: 'you', since: Math.min(...approvals.map(approval => approval.createdAt)) };
+  const yours = approvals.filter(approval => approvalHolder(approval) === 'you');
+  if (yours.length > 0) return { waitsOn: 'you', since: Math.min(...yours.map(approval => approval.createdAt)) };
+  const replied = approvals.filter(approval => approvalHolder(approval) === 'agent');
+  if (replied.length > 0) return { waitsOn: 'agent', since: latest(replied.map(approval => approval.reply?.at)) };
   const report = pane.report;
   if (report && (report.state === 'failed' || report.state === 'blocked') && !workedSince(pane, report.reportedAt, activity)) {
     return {
@@ -200,7 +206,7 @@ function itemWait(item: StatusItem | undefined): Wait {
 /**
  * Whether the Pane's agents took up work again after `reportedAt`, which makes that report old news.
  * An agent is still in its turn when it reports, so only a fresh start counts: working again after a
- * stop, or another tab starting. A member on another machine has no state record here, so there
+ * stop, or another tab starting. One over within seconds is a tab coming back after a restart. A member on another machine has no state record here, so there
  * working now counts.
  */
 function workedSince(pane: OrchestrationPaneOverview, reportedAt: string, activity: readonly OrchestrationActivity[]): boolean {
@@ -209,7 +215,11 @@ function workedSince(pane: OrchestrationPaneOverview, reportedAt: string, activi
     if (own.length === 0) return panel.state === 'working' && (pane.machine !== undefined || panel.panelId !== pane.report?.panelId);
     const after = own.filter(entry => entry.at > reportedAt);
     const before = own[own.length - after.length - 1];
-    return after.some((entry, index) => entry.kind === 'working' && (after[index - 1] ?? before)?.kind !== 'working');
+    return after.some((entry, index) => {
+      if (entry.kind !== 'working' || (after[index - 1] ?? before)?.kind === 'working') return false;
+      const stopped = after.slice(index).find(next => next.kind !== 'working');
+      return stopped ? Date.parse(stopped.at) - Date.parse(entry.at) >= FRESH_START_MS : panel.state === 'working';
+    });
   });
 }
 

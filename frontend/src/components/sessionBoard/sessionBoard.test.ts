@@ -75,6 +75,13 @@ describe('who a piece of work waits on', () => {
     expect(result.stuck).toEqual([]);
   });
 
+  it('waits on the agent once you replied, while it reads the reply', () => {
+    const replied = { ...approval('n1', 'Merge it?', '11:18', { paneId: 'a' }), reply: { id: 'r1', text: 'Make it green', at: ms('11:30'), state: 'reading' as const } };
+    const result = board({ panes: [pane('a', 'Gift cards', 'idle', report('a', 'blocked', '11:18', { question: 'Merge it?' }))] }, [replied]);
+    expect(result.waiting).toEqual([]);
+    expect(result.work).toMatchObject([{ waitsOn: 'agent', since: ms('11:30') }]);
+  });
+
   it("gives the orchestrator's own question to the piece whose pull request it names", () => {
     const result = board({ panes: [pane('a', 'Order search', 'idle', pr(809, { checks: 'passed' })), pane('b', 'Other', 'working', pr(80))] },
       [approval('n1', 'Merge #809?', '09:50', { paneId: 'lead', session: { id: 's', name: 'Shop', paneId: 'lead', orchestrator: true } })]);
@@ -92,6 +99,14 @@ describe('who a piece of work waits on', () => {
     const again = board({ panes: [resumed], activity: [...activity, entry('a', 'working', '11:40')] });
     expect(again.stuck).toEqual([]);
     expect(again.work).toMatchObject([{ waitsOn: 'agent', since: ms('11:40') }]);
+  });
+
+  it('stays stuck through a restart of Pane, when the tab reads as working for a moment', () => {
+    const failed = pane('a', 'Receipt emails', 'idle', report('a', 'failed', '11:22'));
+    const restarted = { ...entry('a', 'idle', '12:00'), at: new Date(ms('12:00') + 4_000).toISOString() };
+    const activity = [entry('a', 'report', '11:22'), entry('a', 'idle', '11:23'), entry('a', 'working', '12:00')];
+    expect(board({ panes: [failed], activity: [...activity, restarted] }).stuck).toHaveLength(1);
+    expect(board({ panes: [{ ...failed, panels: [{ ...failed.panels[0], state: 'unknown' }] }], activity }).stuck).toHaveLength(1);
   });
 
   it('never shows a status file sent as the summary as the reason', () => {
