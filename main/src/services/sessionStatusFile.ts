@@ -17,7 +17,12 @@ const listsSchema = boundary.object({
 /** Plain text: `next` may hold <b>, <code> and links for the status page, which the board doesn't draw. */
 const text: BoundarySchema<string> = {
   decode(current) {
-    const value = boundary.string.decode(current).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    let value = boundary.string.decode(current).slice(0, MAX_TEXT * 8);
+    for (let before = ''; before !== value;) {
+      before = value;
+      value = value.replace(/<[^>]*>/g, '');
+    }
+    value = value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
     return value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT - 1)}…` : value;
   },
 };
