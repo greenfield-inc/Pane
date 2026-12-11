@@ -1,6 +1,7 @@
 import { forwardRef, type ClipboardEvent, type InputHTMLAttributes } from 'react';
 import { flushSync } from 'react-dom';
 import { cn } from '../../utils/cn';
+import { isImeComposing } from '../../utils/ime';
 
 interface SecretValueInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> {
   value: string;
@@ -73,7 +74,7 @@ export const SecretValueInput = forwardRef<HTMLInputElement, SecretValueInputPro
           onPaste={paste}
           onKeyDown={(event) => {
             onKeyDown?.(event);
-            if (event.defaultPrevented || event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+            if (event.defaultPrevented || event.key !== 'Enter' || isImeComposing(event)) return;
             event.preventDefault();
             if (onEnter) onEnter();
             else event.currentTarget.form?.requestSubmit();

@@ -410,6 +410,25 @@ test('remote terminal ignores output that arrives after its panel is replaced', 
   expect(pageErrors).toEqual([]);
 });
 
+test('remote terminal tells the host it shows a tab before it reads that tab\'s snapshot', async ({ page }) => {
+  await openConnectedRemotePwa(page);
+  // A host sends a device only the output of the terminals it said it shows, so what the tab
+  // prints after a snapshot read first would reach nobody.
+  const calls: string[] = [];
+  await page.route('**/invoke', async route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.[0] === 'anim-panel-1' && (body.channel === 'terminal:getState' || (body.channel === 'terminal:setVisibility' && body.args[1] === true))) {
+      calls.push(body.channel);
+    }
+    await route.fallback();
+  });
+
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+  await expect.poll(() => calls).toContain('terminal:getState');
+  expect(calls[0]).toBe('terminal:setVisibility');
+});
+
 test('remote terminal starts a shell that nobody has started since the computer restarted', async ({ page }) => {
   await openConnectedRemotePwa(page);
   // The computer restarted: the shell panel exists but its process doesn't run until a viewer starts it.

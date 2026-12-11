@@ -12,6 +12,7 @@ import { PdfDocument } from './PdfDocument';
 import { isPdfSentAsText, outdatedPdfLine } from './documentFiles';
 import { useExpandId } from '../expand/expandContext';
 import { useGuestEscape } from '../expand/guestEscape';
+import { reportActionFailure } from '../../stores/errorStore';
 
 /**
  * A page shown in a stack tab keeps Pane's scrollbars (D-70): the theme's own scrollbar tokens,
@@ -130,7 +131,8 @@ function DocumentNotice({ path, label, message }: { path: string; label: string;
   return (
     <div className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="autopilot-doc-missing">
       <p>{message}</p>
-      <button type="button" onClick={() => void window.electronAPI.openExternal(`file://${path}`)} className="mt-2 inline-flex items-center gap-1 text-text-tertiary hover:text-text-primary">
+      {/* oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a file with its own app; the refusal now shows */}
+      <button type="button" onClick={() => void reportActionFailure('Could not open the file', window.electronAPI.openExternal(`file://${path}`))} className="mt-2 inline-flex items-center gap-1 text-text-tertiary hover:text-text-primary">
         Open {label} outside Pane <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     </div>
@@ -212,7 +214,8 @@ function LocalPdf({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kin
     <div className="flex min-h-0 flex-1 flex-col" data-testid="autopilot-pdf-doc">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-secondary px-3 text-[12.5px] text-text-tertiary">
         <span className="min-w-0 flex-1 truncate">{documentFileType(doc.path).words} · {documentFileSize(doc.size)}</span>
-        <button type="button" onClick={() => void window.electronAPI.openExternal(`file://${doc.path}`)} className="inline-flex shrink-0 items-center gap-1 text-text-secondary hover:text-text-primary" data-testid="autopilot-pdf-open">
+        {/* oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a file with its own app; the refusal now shows */}
+        <button type="button" onClick={() => void reportActionFailure('Could not open the file', window.electronAPI.openExternal(`file://${doc.path}`))} className="inline-flex shrink-0 items-center gap-1 text-text-secondary hover:text-text-primary" data-testid="autopilot-pdf-open">
           Open with the system app <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>

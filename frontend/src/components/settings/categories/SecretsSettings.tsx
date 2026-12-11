@@ -34,6 +34,7 @@ import {
   type SecretLeaseStartRequest,
   type SecretLeaseStartResult,
 } from '../../../../../shared/types/paneSecrets';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 const DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/PANE_SECRETS.md';
 const HOUR = 60 * 60 * 1000;
@@ -775,7 +776,7 @@ export function SecretsSettings() {
             Any agent on your machines can use these, in a command or to sign in to a website. Values are never shown again.
             One marked <Lock className="inline h-3 w-3 align-[-1px]" aria-label="with a lock" /> works only on its website, not in commands.
             A 1Password secret has a value only while a lease you start is active.{' '}
-            <button type="button" className="inline-flex items-center gap-1 text-interactive hover:underline" onClick={() => void window.electronAPI.openExternal(DOCS_URL)}>
+            <button type="button" className="inline-flex items-center gap-1 text-interactive hover:underline" onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(DOCS_URL))}>
               How secrets work <ExternalLink className="h-3 w-3" aria-hidden="true" />
             </button>
           </p>

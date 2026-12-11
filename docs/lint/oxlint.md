@@ -53,6 +53,9 @@ Rules with options or a narrower scope:
 | `eslint/no-console` | `frontend/src` | `console.warn` and `console.error` allowed |
 | `react/exhaustive-deps` | `frontend/src` | warning |
 | `react/only-export-components` | `frontend/src` | warning, constant exports allowed |
+| `pane/no-discarded-ipc-result`, `pane/require-ime-safe-keydown` | `frontend/src`, tests excepted | error |
+| `pane/no-bare-windows-spawn` | `main/src/**/*.ts`, tests and 20 listed files excepted | error |
+| `pane/require-pane-error` | nine folders of `main/src`, tests excepted | error |
 
 Legacy octal literals (ESLint's `no-octal`) and `\8`/`\9` escapes are parse
 errors in TypeScript and ES modules, so Oxlint reports them without a rule.
@@ -62,9 +65,9 @@ does not look inside comments or regular expression literals.
 ## Pane's own rules
 
 `tools/oxlint/pane` is a JS plugin, like anti-slop, for rules specific to this
-codebase: `pane/lint-disable-hygiene` ([Suppressions](#suppressions)) and
+codebase: `pane/lint-disable-hygiene` ([Suppressions](#suppressions)),
 `pane/no-bare-todo-number`, which `scripts/todo-key-lint.test.mjs` tests on
-fixtures.
+fixtures, and six [rules from review comments](#rules-from-review-comments).
 
 `pane/no-bare-todo-number` (T-51): every machine numbers its own to-dos T-1,
 T-2 and so on, so two machines each have a T-28. The rule fails when a bare
@@ -85,6 +88,54 @@ comparison is on one machine's to-dos by construction, the line carries
 those are in main's to-do service (`main/src/services/todos`,
 `main/src/ipc/todos.ts`), which reads only this machine's database, in its unit
 tests, and in Playwright mocks and specs that serve or run one machine.
+
+### Rules from review comments
+
+Each of these rules fails on a mistake reviewers caught by hand in several of
+the pull requests #1445 to #2021. `scripts/pane-lint-rules.test.mjs` runs each
+one on the reviewed code and on its fix. Mistakes that need judgment instead of
+syntax are written up as review checks in
+[decision-lints.md](decision-lints.md).
+
+| Rule | Fails on | Write instead | From |
+| --- | --- | --- | --- |
+| `pane/no-file-url-open-external` | `openExternal` given a `file:` URL, as a string, a template or a `const` holding one. Main opens only http, https and mailto links (`toExternalUrl`), so nothing opens. | `openLocalPage` for an `.html` page, `app:showItemInFolder` to show a file | #1911, #1806 |
+| `pane/no-discarded-ipc-result` | `window.electronAPI.openExternal(...)` or `openLocalPage(...)` under `void` or as a statement of its own. Main answers `{ success: false, error }` or rejects, and both are dropped. | `void reportActionFailure('<what failed>', window.electronAPI.openExternal(url))` from `frontend/src/stores/errorStore.ts`, or `await`, `.then` or `.catch` | #1806, #1926, #1928 |
+| `pane/no-symlink-following-guard` | `existsSync(p)` guarding `lstatSync(p)` in one `&&`, `\|\|` or `?:` expression, or as the test of the `if` that holds it. `existsSync` is false for a dangling link, so the guard is skipped and the next write creates the link's target. | `lstatSync` alone, with `ENOENT` read as absent | #1694, #1698, #1700, #1713, #1750, #1762, #1905 |
+| `pane/require-ime-safe-keydown` | `event.isComposing` on a React key event, where it is always `undefined`, and `event.nativeEvent.isComposing` with no `keyCode === 229` check in the same handler. Safari sends the Enter that commits a composition with `isComposing` false and `keyCode` 229. | `isImeComposing(event)` from `frontend/src/utils/ime.ts` | #1761, #1786 |
+| `pane/no-bare-windows-spawn` | `spawn`, `spawnSync`, `execFile` or `execFileSync` from `child_process`, also through `promisify`, given a program name with no folder (`'git'`, `'gh'`, `'powershell.exe'`). Windows runs a file of that name from the working folder first. | `CommandRunner` or `CommandExecutor`, or `windowsProgramToStart`, `windowsSystemProgram` or `windowsCommandShell` from `main/src/utils/windowsProgram.ts` | #1731, #1897, #1996 |
+| `pane/require-pane-error` | `throw new Error(...)` | `throw new PaneError(code, message, next)` from `shared/paneError.ts` | #1987, #2002, #2003 |
+
+`pane/no-file-url-open-external` and `pane/no-symlink-following-guard` are on
+everywhere. The other four are scoped:
+
+- `pane/require-ime-safe-keydown` reads a handler as React's when it is
+  written in a JSX `onKeyDown`, `onKeyUp` or `onKeyPress` attribute, or its
+  parameter is typed `React.KeyboardEvent`, `KeyboardEvent<...>`, or a
+  `KeyboardEvent` imported from `react`. A `KeyboardEvent` with no type
+  argument and no such import is the browser's, where `isComposing` is real.
+- `pane/no-bare-windows-spawn` is on in `main/src/**/*.ts`. It skips programs
+  Windows does not have (`ps`, `open`, `osascript` and the rest of
+  `NOT_ON_WINDOWS` in the rule), which Pane starts only on macOS and Linux. One
+  override turns it off for the 20 files that started `wsl.exe`, `powershell`,
+  `taskkill`, `ssh`, `git` or `gh` by bare name when the rule arrived. The list
+  only shrinks: the fixture test fails when a listed file no longer has a
+  finding, so fixing a file means deleting its line. `scripts`, `tests` and
+  `packages/runpane` are not checked: they cannot import
+  `windowsProgram.ts`, and the scripts run from a developer's own checkout.
+- `pane/require-pane-error` is on in the folders of `main/src` where every
+  throw is a `PaneError`: `ptyHost` and, under `services`, `agentChat`,
+  `agentFarm`, `autopilot`, `browser`, `loops`, `machineHealth`,
+  `restartToUpdate` and `sessionImport`. To add a folder, convert its bare
+  throws and add its glob to the override.
+
+Five calls carry
+`// oxlint-disable-next-line pane/no-file-url-open-external -- <reason>`: the
+"Open with the system app" and "Open its folder" buttons in
+`frontend/src/components/autopilot` and the file case of
+`openAttachmentOutside` in `TodoAttach.tsx`. Main refuses their `file:` URLs,
+and no IPC opens a file with its own app yet. Each now shows the refusal
+through `reportActionFailure`.
 
 ## Why a rule is off
 

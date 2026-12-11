@@ -5,7 +5,8 @@ export interface ParsedSseEvent {
 
 /** Parses an SSE stream, from text or from bytes. */
 export class PaneSseParser {
-  private decoder = new TextDecoder();
+  // The byte order mark stays in the text: `push` drops the stream's one, as it does for text.
+  private decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   private line = '';
   private eventName = 'message';
   private dataLines: string[] = [];
@@ -42,7 +43,7 @@ export class PaneSseParser {
   }
 
   reset(): void {
-    this.decoder = new TextDecoder();
+    this.decoder = new TextDecoder('utf-8', { ignoreBOM: true });
     this.line = '';
     this.eventName = 'message';
     this.dataLines = [];

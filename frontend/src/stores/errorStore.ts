@@ -37,3 +37,16 @@ export const useErrorStore = create<ErrorStore>((set) => ({
 export function showActionError(title: string, cause: unknown): void {
   useErrorStore.getState().showError({ title, error: ipcErrorMessage(cause, 'Pane did not say why.') });
 }
+
+/**
+ * Shows why a user action failed, whether main answered `{ success: false, error }` or rejected.
+ * `request` is undefined where there is no desktop API to ask (the web app).
+ */
+export async function reportActionFailure(title: string, request: Promise<{ success: boolean; error?: string }> | undefined): Promise<void> {
+  try {
+    const response = await request;
+    if (response?.success === false) showActionError(title, response.error);
+  } catch (cause) {
+    showActionError(title, cause);
+  }
+}

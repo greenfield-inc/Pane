@@ -3,6 +3,7 @@ import { RotateCcw, Terminal, Bot } from 'lucide-react';
 import { Modal, ModalHeader, ModalBody, ModalFooter } from './ui/Modal';
 import { Button } from './ui/Button';
 import type { ResumableSession } from '../../../shared/types/panels';
+import type { IPCResponse } from '../utils/api';
 
 interface ResumeSessionsDialogProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ export function ResumeSessionsDialog({ isOpen, onClose, sessions }: ResumeSessio
     new Set(sessions.map(s => s.sessionId))
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const toggleSession = (sessionId: string) => {
     setSelectedIds(prev => {
@@ -28,53 +30,46 @@ export function ResumeSessionsDialog({ isOpen, onClose, sessions }: ResumeSessio
     });
   };
 
-  const handleResumeAll = async () => {
+  /** Runs the host calls in order: closes when all succeed, and says why when one does not. */
+  const submit = async (calls: Array<() => Promise<IPCResponse>>, failure: string) => {
     setIsSubmitting(true);
+    setError(null);
     try {
-      const allIds = sessions.map(s => s.sessionId);
-      await window.electronAPI.sessions.resumeInterrupted(allIds);
-      onClose();
-    } catch (error) {
-      console.error('[ResumeSessionsDialog] Failed to resume all sessions:', error);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleResumeSelected = async () => {
-    setIsSubmitting(true);
-    try {
-      const selected = Array.from(selectedIds);
-      const dismissed = sessions
-        .filter(s => !selectedIds.has(s.sessionId))
-        .map(s => s.sessionId);
-
-      if (selected.length > 0) {
-        await window.electronAPI.sessions.resumeInterrupted(selected);
-      }
-      if (dismissed.length > 0) {
-        await window.electronAPI.sessions.dismissInterrupted(dismissed);
+      for (const call of calls) {
+        const result = await call();
+        if (!result.success) {
+          setError(result.error || failure);
+          return;
+        }
       }
       onClose();
-    } catch (error) {
-      console.error('[ResumeSessionsDialog] Failed to resume selected sessions:', error);
+    } catch (cause) {
+      console.error(`[ResumeSessionsDialog] ${failure}`, cause);
+      setError(failure);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleSkip = async () => {
-    setIsSubmitting(true);
-    try {
-      const allIds = sessions.map(s => s.sessionId);
-      await window.electronAPI.sessions.dismissInterrupted(allIds);
-      onClose();
-    } catch (error) {
-      console.error('[ResumeSessionsDialog] Failed to dismiss sessions:', error);
-    } finally {
-      setIsSubmitting(false);
-    }
+  const allIds = sessions.map(s => s.sessionId);
+  const handleResumeAll = () => submit(
+    [() => window.electronAPI.sessions.resumeInterrupted(allIds)],
+    'Pane could not resume these Panes.',
+  );
+
+  const handleResumeSelected = () => {
+    const selected = allIds.filter(id => selectedIds.has(id));
+    const dismissed = allIds.filter(id => !selectedIds.has(id));
+    return submit([
+      ...(selected.length > 0 ? [() => window.electronAPI.sessions.resumeInterrupted(selected)] : []),
+      ...(dismissed.length > 0 ? [() => window.electronAPI.sessions.dismissInterrupted(dismissed)] : []),
+    ], 'Pane could not resume the selected Panes.');
   };
+
+  const handleSkip = () => submit(
+    [() => window.electronAPI.sessions.dismissInterrupted(allIds)],
+    'Pane could not skip these Panes.',
+  );
 
   if (!isOpen || sessions.length === 0) return null;
 
@@ -123,6 +118,7 @@ export function ResumeSessionsDialog({ isOpen, onClose, sessions }: ResumeSessio
             </label>
           ))}
         </div>
+        {error && <p role="alert" className="mt-3 text-sm text-status-error">{error}</p>}
       </ModalBody>
       <ModalFooter>
         <Button variant="ghost" onClick={handleSkip} disabled={isSubmitting}>

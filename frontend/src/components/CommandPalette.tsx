@@ -22,7 +22,7 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useNavigationStore } from '../stores/navigationStore';
 import { useConfigStore } from '../stores/configStore';
 import { linkDestination, openLink } from '../utils/openLink';
-import { showActionError } from '../stores/errorStore';
+import { reportActionFailure, showActionError } from '../stores/errorStore';
 import { usePanelStore } from '../stores/panelStore';
 import type { PanelStore } from '../types/panelStore';
 import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
@@ -127,15 +127,6 @@ function openSession(sessionId: string) {
   useOrchestrationSessionStore.getState().select({ sessionId }).catch(() => {});
 }
 
-async function reportFailure(title: string, request: Promise<{ success: boolean; error?: string }>) {
-  try {
-    const response = await request;
-    if (!response.success) showActionError(title, response.error);
-  } catch (cause) {
-    showActionError(title, cause);
-  }
-}
-
 const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(['open', 'open-session', 'copy-path', 'pr']);
 
 function machineOpenOnly(item: SearchItem, machine: MachineRef): LauncherAction[] {
@@ -192,7 +183,7 @@ function hostActionsFor(item: SearchItem, context: ActionContext): LauncherActio
         { id: 'open', label: 'Open Pane', icon: SquareArrowOutUpRight, run: () => afterLeavingSettings(() => void openPane(pane.id)) },
         ...(context.isRemote ? [] : [{
           id: 'ide', label: 'Open in IDE', icon: Code,
-          run: () => void reportFailure('Could not open the IDE', API.sessions.openIDE(pane.id)),
+          run: () => void reportActionFailure('Could not open the IDE', API.sessions.openIDE(pane.id)),
         }]),
         {
           id: 'copy-path', label: 'Copy worktree path', icon: Copy,
@@ -203,11 +194,11 @@ function hostActionsFor(item: SearchItem, context: ActionContext): LauncherActio
           // A Pane tab opens in that Pane, so the Pane comes forward with it (Settings > Links).
           run: () => linkDestination(prUrl, { paneId: pane.id, openIn: useConfigStore.getState().config?.browser?.openLinksIn }) === 'pane'
             ? afterLeavingSettings(() => void openPane(pane.id).then(() => openLink(prUrl, pane.id)))
-            : void reportFailure('Could not open the pull request', window.electronAPI.openExternal(prUrl)),
+            : void reportActionFailure('Could not open the pull request', window.electronAPI.openExternal(prUrl)),
         }] : []),
         {
           id: 'pin', label: pane.isFavorite ? 'Unpin' : 'Pin', icon: pane.isFavorite ? PinOff : Pin,
-          run: () => void reportFailure('Could not pin or unpin the Pane', API.sessions.toggleFavorite(pane.id)),
+          run: () => void reportActionFailure('Could not pin or unpin the Pane', API.sessions.toggleFavorite(pane.id)),
         },
         {
           id: 'archive', label: 'Archive', icon: Archive,

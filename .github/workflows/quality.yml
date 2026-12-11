@@ -241,7 +241,7 @@ jobs:
     # result, which runs it every time at the end of the critical path.
     - name: Test the CI result gate and the pre-push hook
       if: ${{ !cancelled() }}
-      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/lint-disable-hygiene.test.mjs scripts/check-repo-budgets.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs
+      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/lint-disable-hygiene.test.mjs scripts/pane-lint-rules.test.mjs scripts/check-repo-budgets.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs
 
     # The authored AGENTS.md stays within its size budget and this workflow
     # keeps the settings that make it fast (shards, cache saves on main only).

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { create as createQr } from 'qrcode';
 import { Button } from '../ui/Button';
+import { reportActionFailure } from '../../stores/errorStore';
 
 /** The spec's quiet zone: phone cameras find a code faster with 4 blank modules around it. */
 const QUIET_ZONE = 4;
@@ -49,7 +50,7 @@ function TestFlightLine() {
       <button
         type="button"
         className="underline underline-offset-2 hover:text-text-primary"
-        onClick={() => void window.electronAPI.openExternal('https://testflight.apple.com/join/eKJmnzXF')}
+        onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal('https://testflight.apple.com/join/eKJmnzXF'))}
       >
         Get it on TestFlight
       </button>{' '}
@@ -71,7 +72,7 @@ export function AppStoreLine() {
           variant="secondary"
           size="sm"
           className="flex-none"
-          onClick={() => void window.electronAPI.openExternal(APP_STORE_URL)}
+          onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(APP_STORE_URL))}
         >
           Open App Store
         </Button>

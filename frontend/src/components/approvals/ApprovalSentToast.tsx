@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { notifyItem, runNotify, useNotifyStore } from '../../stores/notifyStore';
 import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
@@ -24,10 +24,13 @@ function SentToast({ itemId, reopen }: { itemId: string; reopen: () => void }) {
   const item = useNotifyStore((state) => notifyItem(state.snapshot, itemId));
   const clear = useApprovalSentToastStore((state) => state.clear);
   const [fading, setFading] = useState(false);
-  const fade = useCallback(() => {
-    setFading(true);
-    window.setTimeout(clear, FADE_MS);
-  }, [clear]);
+  const fade = useCallback(() => setFading(true), []);
+  // The clear belongs to this toast: one that a newer answer replaced mid-fade must not clear the newer one.
+  useEffect(() => {
+    if (!fading) return;
+    const timer = window.setTimeout(clear, FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [fading, clear]);
   const pause = usePausableDismiss(fade, SHOWN_MS);
   if (!item) return null;
   const summary = item.answerSummary ? `“${item.answerSummary}”` : 'your answer';

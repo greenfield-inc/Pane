@@ -8,6 +8,7 @@ import type {
 } from '../../../../shared/types/leaderboard';
 import { formatTokens, formatUsd } from '../ui/charts/chartScales';
 import { Bone, Skeleton, TextBone, useSkeletonHold, LoadingStatus } from '../ui/Skeleton';
+import { reportActionFailure } from '../../stores/errorStore';
 
 function JoinBanner({
   status,
@@ -62,7 +63,7 @@ function JoinBanner({
         </button>
         <button
           type="button"
-          onClick={() => { window.electronAPI?.openExternal('https://runpane.com/leaderboard'); }}
+          onClick={() => { void reportActionFailure('Could not open the link', window.electronAPI?.openExternal('https://runpane.com/leaderboard')); }}
           className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs text-text-secondary transition-colors hover:bg-surface-hover"
         >
           See it on runpane.com
@@ -182,7 +183,7 @@ function LeaderboardTable({
                     {githubUrl ? (
                       <button
                         type="button"
-                        onClick={() => { void window.electronAPI.openExternal(githubUrl); }}
+                        onClick={() => { void reportActionFailure('Could not open the link', window.electronAPI.openExternal(githubUrl)); }}
                         className={`font-medium hover:underline ${isMe ? 'text-interactive' : 'text-text-primary'}`}
                         title={`Open ${entry.displayName} on GitHub`}
                       >
@@ -202,7 +203,7 @@ function LeaderboardTable({
                     {githubUrl && !isMe && (
                       <button
                         type="button"
-                        onClick={() => { void window.electronAPI.openExternal(githubUrl); }}
+                        onClick={() => { void reportActionFailure('Could not open the link', window.electronAPI.openExternal(githubUrl)); }}
                         className="ml-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
                         aria-label={`Follow ${entry.displayName} on GitHub`}
                         title="Open GitHub profile to follow"

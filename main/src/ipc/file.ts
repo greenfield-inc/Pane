@@ -86,6 +86,9 @@ interface FileSearchRequest {
   limit?: number;
 }
 
+/** An abbreviated or full commit hash, SHA-1 or SHA-256. */
+const COMMIT_HASH = /^[0-9a-f]{4,64}$/i;
+
 const DAEMON_FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
@@ -118,6 +121,13 @@ export function registerFileHandlers(
   commandRegistry: PaneCommandRegistry,
 ): void {
   const { sessionManager, gitStatusManager, configManager } = services;
+  // The change has landed; the caller is not held on a status read, which can take tens of
+  // seconds through wsl.exe.
+  const refreshGitStatusAfter = (sessionId: string, change: string): void => {
+    gitStatusManager.refreshSessionGitStatus(sessionId, false).catch(error => {
+      console.error(`Failed to refresh git status after ${change}:`, error);
+    });
+  };
 
   function getFileContext(sessionId: string) {
     const context = sessionManager.getProjectContext(sessionId);
@@ -480,11 +490,7 @@ export function registerFileHandlers(
           : { success: false, error: `Git commit failed: ${failure.message}`, details: failure.details };
       }
 
-      // The commit has landed; don't hold the caller on a status read, which
-      // can take tens of seconds through wsl.exe.
-      gitStatusManager.refreshSessionGitStatus(request.sessionId, false).catch(error => {
-        console.error('Failed to refresh git status after commit:', error);
-      });
+      refreshGitStatusAfter(request.sessionId, 'commit');
       return { success: true };
     } catch (error) {
       console.error('Error committing changes:', error);
@@ -542,6 +548,10 @@ export function registerFileHandlers(
       if (!request.commitHash) {
         throw new Error('Commit hash is required');
       }
+      // The hash comes from the caller, which may be another device: only a hash reaches git.
+      if (!COMMIT_HASH.test(request.commitHash)) {
+        throw new Error('Not a commit hash, so nothing was reverted');
+      }
 
       const ctx = sessionManager.getProjectContext(request.sessionId);
       if (!ctx) throw new Error('Project not found for session');
@@ -549,13 +559,12 @@ export function registerFileHandlers(
 
       try {
         // Create a revert commit
-        const command = `git revert ${request.commitHash} --no-edit`;
-        await commandRunner.execAsync(command, session.worktreePath);
-
-        return { success: true };
+        await commandRunner.execFile('git', ['revert', '--no-edit', request.commitHash], session.worktreePath);
       } catch (error: unknown) {
         throw new Error(`Git revert failed: ${error instanceof Error ? error.message : error}`);
       }
+      refreshGitStatusAfter(request.sessionId, 'revert');
+      return { success: true };
     } catch (error) {
       console.error('Error reverting commit:', error);
       return {
@@ -583,11 +592,11 @@ export function registerFileHandlers(
 
         // Clean untracked files
         await commandRunner.execAsync('git clean -fd', session.worktreePath);
-
-        return { success: true };
       } catch (error: unknown) {
         throw new Error(`Git restore failed: ${error instanceof Error ? error.message : error}`);
       }
+      refreshGitStatusAfter(request.sessionId, 'restore');
+      return { success: true };
     } catch (error) {
       console.error('Error restoring changes:', error);
       return {
