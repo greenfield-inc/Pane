@@ -814,16 +814,41 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   /** Chunks of output drawn so far, so a refresh can tell that some arrived while it read the snapshot. */
   const outputSeenRef = useRef(0);
 
-  /** Draws at another screen's size, or with null gets ready to fit this window again. True when the grid changed. */
+  const activationVisibleRef = useRef(activationVisible);
+  useLayoutEffect(() => {
+    activationVisibleRef.current = activationVisible;
+  }, [activationVisible]);
+
+  /**
+   * Mask claims taken for a size change, each let go once its replay has painted (`redrawAtNewSize`).
+   * Taken before the grid changes, so the overlay covers the refit, not only the replay after it.
+   */
+  const sizeChangeMasksRef = useRef<Array<() => void>>([]);
+  const maskSizeChange = useCallback(() => {
+    if (!activationVisibleRef.current) return;
+    flushSync(() => {
+      sizeChangeMasksRef.current.push(refreshMask.acquire());
+      setOverlayVisible(true);
+    });
+  }, [refreshMask]);
+  const unmaskSizeChanges = useCallback(() => {
+    for (const release of sizeChangeMasksRef.current.splice(0)) release();
+  }, []);
+
+  /**
+   * Draws at another screen's size, or with null gets ready to fit this window again. True when the
+   * grid changed, and then the caller replays it (`redrawAtNewSize`), which lifts the mask taken here.
+   */
   const followSizeOwner = useCallback((owner: Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null): boolean => {
     sizeOwnerRef.current = owner;
     setSizeOwner(owner);
     scrollOverOwnerGrid(terminalRef.current, owner !== null);
     const terminal = xtermRef.current;
     if (!owner || !terminal || (terminal.cols === owner.cols && terminal.rows === owner.rows)) return false;
+    if (!refreshMask.held) maskSizeChange();
     terminal.resize(owner.cols, owner.rows);
     return true;
-  }, []);
+  }, [maskSizeChange, refreshMask]);
 
   /**
    * Reports this window's fitted size, and fits the grid unless another screen sets the size.
@@ -915,7 +940,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // Refresh. Eligible same-session hot
   // activations use reconcileMountedTerminal instead and never enter this
   // function.
-  const handleRefreshTerminal = useCallback(async () => {
+  const refreshTerminalNow = useCallback(async () => {
     const terminal = xtermRef.current;
     if (!terminal) return;
     // Entry guard: never reset+replay into a tiny/unsettled container (width only,
@@ -1035,24 +1060,32 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     }
   }, [panel.id, resizePtyToFit, isRemoteMode]);
 
-  const handleManualRefresh = useCallback(async () => {
+  // One replay at a time, whoever asks (activation, Refresh, a size change): two at once would
+  // reset and write the same screen over each other. Each replay draws every size change made
+  // before it ended, so it lifts their masks; the next replay takes its own before a frame paints.
+  const refreshQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const runRefresh = useCallback((refresh: () => Promise<void>): Promise<void> => {
+    const run = refreshQueueRef.current.then(refresh).finally(unmaskSizeChanges);
+    refreshQueueRef.current = run.catch(() => {});
+    return run;
+  }, [unmaskSizeChanges]);
+
+  const handleRefreshTerminal = useCallback(() => runRefresh(refreshTerminalNow), [runRefresh, refreshTerminalNow]);
+
+  const handleManualRefresh = useCallback(() => runRefresh(async () => {
     const releaseMask = refreshMask.acquire();
     try {
-      await handleRefreshTerminal();
+      await refreshTerminalNow();
       await waitForNextPaint();
       await new Promise(resolve => setTimeout(resolve, TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS));
     } finally {
       releaseMask();
     }
-  }, [handleRefreshTerminal, refreshMask]);
+  }), [runRefresh, refreshTerminalNow, refreshMask]);
 
-  // One redraw at a time: two replays at once would write the screen twice.
-  const sizeRedrawRef = useRef<Promise<void> | null>(null);
+  /** Replays the terminal at its new size behind the mask. */
   const redrawAtNewSize = useCallback(() => {
-    const queued = (sizeRedrawRef.current ?? Promise.resolve()).then(handleManualRefresh).finally(() => {
-      if (sizeRedrawRef.current === queued) sizeRedrawRef.current = null;
-    });
-    sizeRedrawRef.current = queued;
+    void handleManualRefresh().catch(() => {});
   }, [handleManualRefresh]);
 
   const redrawAtNewSizeRef = useRef(redrawAtNewSize);
@@ -1078,12 +1111,15 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     if (size.panelId !== panel.id || !terminal) return;
     if (isReadOnlyHost()) {
       if (terminal.cols === size.cols && terminal.rows === size.rows) return;
+      maskSizeChange();
       terminal.resize(size.cols, size.rows);
     } else {
       const mine = size.viewerId === TERMINAL_VISIBILITY_VIEWER_ID;
       const was = sizeOwnerRef.current;
       // Its own resize, which has already fitted the grid.
       if (mine && !was) return;
+      // Covered from here: fitting this window again changes the grid too.
+      if (mine) maskSizeChange();
       // Output keeps arriving while the tab is hidden, so the grid changes now either way.
       const changed = followSizeOwner(size);
       if (mine) followSizeOwner(null);

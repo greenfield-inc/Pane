@@ -1,6 +1,6 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, followTouches, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid, typesInto } from '../../utils/ownerTerminalGrid';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SCREEN_ANNOUNCE_MS, terminalSizeEventSchema, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
@@ -20,6 +20,13 @@ import { copyTerminalSelectionInPage } from '../../utils/terminalClipboard';
 import { terminalKeyboardSettings } from '../../../../shared/terminal/terminalKeyPolicy';
 
 type OtherScreen = Pick<TerminalSizeAnswer, 'cols' | 'rows' | 'label'>;
+interface ClaimWaiter { answered: Promise<void>; settle: () => void }
+
+/** Lets input waiting on this claim go. */
+function settleClaim(current: MutableRefObject<ClaimWaiter | null>, waiter: ClaimWaiter): void {
+  waiter.settle();
+  if (current.current === waiter) current.current = null;
+}
 
 interface UseRemoteTerminalOptions {
   /** This tab is the selected one; its terminal is fitted to this screen only while it is. */
@@ -83,6 +90,10 @@ export function useRemoteTerminal({
   const sizeOwnerRef = useRef<OtherScreen | null>(null);
   /** The person just opened or used this terminal here, so the next resize takes its size. */
   const claimSizeRef = useRef(false);
+  /** Settles once the size this screen took with a use has been answered: input waits for it, so the program gets it at that size. */
+  const claimAnsweredRef = useRef<ClaimWaiter | null>(null);
+  /** Counts the size events for this terminal and the resizes sent, so a reply can tell that an event came after its request. */
+  const sizeTurnRef = useRef(0);
   const lastReportedRef = useRef<string | null>(null);
   /** The host announces every size, so a watched terminal needn't ask for it. */
   const sizesAnnouncedRef = useRef(false);
@@ -120,16 +131,31 @@ export function useRemoteTerminal({
     if (!grid || !Number.isInteger(grid.cols) || !Number.isInteger(grid.rows)) return false;
     const key = `${grid.cols}x${grid.rows}`;
     if (onlyChanges && !claim && key === lastReportedRef.current) return false;
-    const answer = await adapter.resizeTerminal(panel.id, grid.cols, grid.rows, { force, claim, viewerId: TERMINAL_VIEWER_ID });
-    // Only a delivered claim is spent: one a dropped connection lost is made again once it is back.
+    // Spent when sent, so a report made before the host answers doesn't claim again.
     if (claim) claimSizeRef.current = false;
+    const waiter = claim ? claimAnsweredRef.current : null;
+    const turn = ++sizeTurnRef.current;
+    let answer: TerminalSizeAnswer | null;
+    try {
+      answer = await adapter.resizeTerminal(panel.id, grid.cols, grid.rows, { force, claim, viewerId: TERMINAL_VIEWER_ID });
+    } catch (error) {
+      // One a dropped connection lost is made again once it is back.
+      if (claim) claimSizeRef.current = true;
+      throw error;
+    } finally {
+      if (waiter) settleClaim(claimAnsweredRef, waiter);
+    }
     lastReportedRef.current = key;
-    if (!answer || terminalRef.current !== terminal) return false;
+    // A size event that came after this request is newer than its reply: the event decides.
+    if (!answer || terminalRef.current !== terminal || sizeTurnRef.current !== turn) return false;
     return followSizeOwner(answer.owned ? null : answer);
   }, [adapter, followSizeOwner, panel.id]);
 
   const deliverInput = useCallback(async (data: string) => {
     if (isReadOnlyHost()) return;
+    // Input that took the size reaches the program after the resize, in the order it was typed.
+    const claimed = claimAnsweredRef.current;
+    if (claimed) await claimed.answered;
     try {
       await adapter.sendTerminalInput(panel.id, data);
     } catch (error) {
@@ -182,6 +208,8 @@ export function useRemoteTerminal({
     let fullScreen = false;
     const hydrated = await hydrateRemoteTerminalSnapshot(terminal, async () => {
       const state = await readSettledSnapshot(() => adapter.getTerminalState(panel.id), () => outputSeenRef.current);
+      // The grid that came with the snapshot is the one it was drawn at; the separate lookup above can be older.
+      if (watching && state?.grid && (terminal.cols !== state.grid.cols || terminal.rows !== state.grid.rows)) terminal.resize(state.grid.cols, state.grid.rows);
       fullScreen = state?.isAlternateScreen === true;
       sizesAnnouncedRef.current = state?.grid !== undefined;
       // Its first output, when someone starts it, replaces this line.
@@ -205,6 +233,9 @@ export function useRemoteTerminal({
       if (await hydrateTerminal(terminal, owns) && owns()) setStatus({ kind: 'ready' });
     } catch (error) {
       if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
+    } finally {
+      // Input waits on a claim until the newest replay ends, whether or not it sent it, so never forever.
+      if (snapshotGenerationRef.current === generation && claimAnsweredRef.current) settleClaim(claimAnsweredRef, claimAnsweredRef.current);
     }
   }, [adapter, hydrateTerminal, panel.id]);
   const showTerminalRef = useCommittedRef(showTerminal);
@@ -213,6 +244,9 @@ export function useRemoteTerminal({
   const claimTerminalSize = useCallback(() => {
     if (!sizeOwnerRef.current || claimSizeRef.current || isReadOnlyHost()) return;
     claimSizeRef.current = true;
+    let settle = () => {};
+    const answered = new Promise<void>(resolve => { settle = resolve; });
+    claimAnsweredRef.current = { answered, settle };
     void showTerminalRef.current();
   }, [showTerminalRef]);
 
@@ -343,7 +377,9 @@ export function useRemoteTerminal({
       const unsubscribe = adapter.onEvent(event => {
         if (event.channel === 'terminal:size') {
           const size = decodeOptionalBoundary(event.args[0], terminalSizeEventSchema);
-          if (!size || size.panelId !== panel.id || !shownRef.current) return;
+          if (!size || size.panelId !== panel.id) return;
+          sizeTurnRef.current += 1;
+          if (!shownRef.current) return;
           const mine = size.viewerId === TERMINAL_VIEWER_ID;
           const followed = sizeOwnerRef.current;
           // Its own resize, which has already fitted the grid.
@@ -389,6 +425,7 @@ export function useRemoteTerminal({
         terminalRef.current = null;
         fitAddonRef.current = null;
         lastReportedRef.current = null;
+        if (claimAnsweredRef.current) settleClaim(claimAnsweredRef, claimAnsweredRef.current);
         followSizeOwner(null);
       };
 

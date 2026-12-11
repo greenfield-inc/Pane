@@ -422,6 +422,37 @@ describe('TerminalPanelManager size ownership', () => {
     }
   });
 
+  it('releases a silent phone on its own, even one whose last resize came after its stream closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION);
+      await phone(true);
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(55_000);
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a resize for a tab that closed for good, and a grid too large for other screens to draw', async () => {
+    const { manager, panelId, size, desktop, sizes, terminal } = open();
+    await desktop(true);
+    await expect(manager.resizeTerminal(panelId, 5_000, 30, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 125, 2_000, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(size()).toBe('125x30');
+    expect(sizes).toHaveLength(1);
+
+    await manager.destroyTerminal(panelId, { saveState: false });
+    vi.mocked(panelManager.getPanel).mockReturnValue(undefined);
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners.screenCount(panelId)).toBe(0);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
   it('lets a resize without a viewer, from an older client, take the size', async () => {
     const { panelId, manager, size, desktop, terminal } = open();
     await desktop(true);
@@ -437,7 +468,8 @@ describe('TerminalPanelManager size ownership', () => {
       await desktop(true);
       const redraw = manager.resizeTerminal(panelId, 125, 30, { viewerId: DESKTOP, force: true });
       await phone(true);
-      await vi.runAllTimersAsync();
+      // Past the redraw's waits, and short of the phone going silent.
+      await vi.advanceTimersByTimeAsync(2_000);
       await expect(redraw).resolves.toMatchObject({ owned: false, cols: 48 });
       expect(size()).toBe('48x27');
       disposeFlowControlRecord(terminal.flowControl);

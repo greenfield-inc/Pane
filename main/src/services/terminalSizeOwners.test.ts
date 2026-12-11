@@ -65,17 +65,24 @@ describe('TerminalSizeOwners', () => {
     expect(owners.owner('tab')).toBeNull();
   });
 
-  it('gives a dropped phone the size back when it returns, unless another screen was used since', () => {
+  it('forgets a phone that left, so coming back without using the terminal never takes the size', () => {
     desktop(true);
     phone(true);
     expect(owners.goneByPrefix('remote:phone:run')).toEqual(['tab']);
     expect(owner()).toBe(DESKTOP);
+    // The desktop owns it now, so typing there sends no claim: the phone's old one must not win.
     owners.seen('tab', PHONE);
+    phone(false);
+    expect(owner()).toBe(DESKTOP);
+    phone(true);
     expect(owner()).toBe(PHONE);
 
-    owners.goneByPrefix('remote:phone:run');
-    desktop(true);
-    owners.seen('tab', PHONE);
+    now += 60_000;
+    owners.expire();
+    phone(false);
+    expect(owner()).toBe(DESKTOP);
+    owners.gone('tab', PHONE, [DESKTOP]);
+    phone(false);
     expect(owner()).toBe(DESKTOP);
   });
 
@@ -99,7 +106,11 @@ describe('TerminalSizeOwners', () => {
     now += 70_000;
     expect(owners.expire()).toEqual([]);
     owners.seen('tab', `${OLD_PHONE}:viewer:x`);
-    now += 151_000;
+    // Past the first deadline, but the announcement renewed it.
+    now += 100_000;
+    expect(owners.expire()).toEqual([]);
+    expect(owner()).toBe(OLD_PHONE);
+    now += 51_000;
     expect(owners.expire()).toEqual(['tab']);
   });
 
@@ -112,17 +123,31 @@ describe('TerminalSizeOwners', () => {
     expect(owner()).toBe(DESKTOP);
   });
 
-  it('forgets a closed terminal, and the least recently used of many departed screens', () => {
+  it('keeps no remote screen that left, and at most a few screens for a terminal', () => {
+    desktop(true);
     for (let i = 0; i < 40; i++) {
       const id = `remote:p${i}:run:viewer:a`;
       owners.report('tab', id, { grid: phoneGrid, claim: true, label: 'p' });
-      owners.gone('tab', id, []);
+      if (i % 2 === 0) owners.gone('tab', id, [DESKTOP]);
     }
-    owners.seen('tab', 'remote:p0:run:viewer:a');
-    expect(owners.owner('tab')).toBeNull();
-    owners.seen('tab', 'remote:p39:run:viewer:a');
+    expect(owners.screenCount('tab')).toBeLessThanOrEqual(8);
+    // The newest screen, and this computer's, are never the ones dropped.
     expect(owner()).toBe('remote:p39:run:viewer:a');
+    owners.goneByPrefix('remote:p39:run');
+    expect(owner()).toBe('remote:p37:run:viewer:a');
     owners.forget('tab');
     expect(owners.owner('tab')).toBeNull();
+    expect(owners.hasRemoteScreens()).toBe(false);
+  });
+
+  it('only looks at terminals that a remote screen shows when it checks for silent ones', () => {
+    desktop(true);
+    expect(owners.hasRemoteScreens()).toBe(false);
+    phone(true);
+    expect(owners.hasRemoteScreens()).toBe(true);
+    now += 60_000;
+    expect(owners.expire()).toEqual(['tab']);
+    expect(owners.hasRemoteScreens()).toBe(false);
+    expect(owner()).toBe(DESKTOP);
   });
 });

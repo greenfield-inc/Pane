@@ -27,6 +27,8 @@ interface Resize { cols: number; rows: number; claim: boolean; owned: boolean }
 
 declare global {
   interface Window {
+    /** Each grid change, and whether the loading overlay was on screen when it happened. */
+    __gridChanges?: boolean[];
     __sizeHost?: { resizes: Resize[]; phoneTakesIt(): void; phoneLeaves(): void; redrawDuringNextRead(text: string): void };
   }
 }
@@ -149,6 +151,33 @@ for (const platform of ['darwin', 'win32'] as const) test(`a modifier key alone 
   await page.waitForTimeout(300);
   expect((await resizes(page)).at(-1)).toMatchObject({ owned: false });
   await expect(line(tab)).toBeVisible();
+});
+
+test('the loading overlay covers every grid change a handoff makes, and lifts after it', async ({ page }) => {
+  const tab = await open(page);
+  await tab.locator('.xterm').evaluate(element => {
+    const owner = element.closest('[role="tabpanel"]')!;
+    const changes: boolean[] = [];
+    window.__gridChanges = changes;
+    let last = '';
+    new ResizeObserver(() => {
+      const size = `${element.querySelector('.xterm-screen')?.clientWidth}x${element.querySelector('.xterm-screen')?.clientHeight}`;
+      if (size === last) return;
+      last = size;
+      changes.push(owner.querySelector('[data-testid="terminal-activation-mask"]') !== null);
+    }).observe(element.querySelector('.xterm-screen')!);
+  });
+  // The observer's first reading is the grid as it was.
+  await expect.poll(() => page.evaluate(() => window.__gridChanges!.length)).toBe(1);
+  const changes = () => page.evaluate(() => window.__gridChanges!.slice(1));
+  await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+  await expect.poll(() => grid(tab)).toBe('48x70');
+  await settled(tab);
+  await page.evaluate(() => window.__sizeHost!.phoneLeaves());
+  await expect(line(tab)).toHaveCount(0);
+  await settled(tab);
+  expect((await changes()).length).toBeGreaterThanOrEqual(2);
+  expect(await changes()).not.toContain(false);
 });
 
 test('a redraw that arrives while the window reads the screen is not wiped', async ({ page }) => {

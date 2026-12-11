@@ -725,6 +725,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const stopped = terminal.status === 'stopped';
   const disabled = (terminal.status !== 'ready' && !stopped) || !live;
   const shown = terminal.status === 'ready' || terminal.hasContent;
+  // The owner notice lies over the terminal's foot; the page pans another screen's grid past it.
+  const ownerNoticeShown = shown && !readOnly && terminal.sizeOwner !== null;
+  const [ownerNoticeHeight, setOwnerNoticeHeight] = useState(0);
+  const { setBottomInset } = terminal;
+  useEffect(() => setBottomInset(ownerNoticeShown ? ownerNoticeHeight : 0), [setBottomInset, ownerNoticeShown, ownerNoticeHeight]);
   // A terminal that has shown a screen covers a reload with its plain background; only a first open draws lines.
   const [drawn, setDrawn] = useState(false);
   if (terminal.hasContent && !drawn) setDrawn(true);
@@ -866,11 +871,12 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           {shown && controllerShown && !readOnly ? (
             <FloatingController onKey={sendKey} onScroll={terminal.scrollLines} layout={controllerLayout(terminalHeight, terminal.rows)} />
           ) : null}
-          {shown && !readOnly && terminal.sizeOwner ? (
+          {ownerNoticeShown && terminal.sizeOwner ? (
             <Pressable
               testID="terminal-size-owner"
               accessibilityRole="button"
               onPress={terminal.fitToPhone}
+              onLayout={({ nativeEvent }) => setOwnerNoticeHeight(Math.ceil(nativeEvent.layout.height))}
               style={[styles.sizeOwner, { backgroundColor: theme.colors.card }]}
             >
               <Text variant="footnote" numberOfLines={1}>{`Sized to fit ${terminal.sizeOwner.label || 'another screen'}. Tap to fit this phone.`}</Text>

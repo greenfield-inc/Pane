@@ -69,6 +69,8 @@ export function useTerminal(panelId: string, sessionId: string) {
   const ownerSize = useRef<TerminalSize | null>(null);
   const [sizeOwner, setSizeOwner] = useState<SizeOwner | null>(null);
   const pendingScreen = useRef<string | null>(null);
+  // Points of the page a native notice covers at the bottom, sent again when the page reloads.
+  const bottomInset = useRef(0);
 
   // Output arrives in bursts of small events; hand it to xterm once per frame (heldOutput.ts).
   const pending = useRef<HeldOutput | null>(null);
@@ -137,8 +139,12 @@ export function useTerminal(panelId: string, sessionId: string) {
       },
     },
     // The output only lines up at the owner's size, which a phone that only watches never changes.
+    // A host that returns the snapshot's grid says it below; only an older one needs this lookup.
     beforeSnapshot: async () => {
-      if (isReadOnlyProfile(profile)) ownerSize.current = await readOwnerSize() ?? ownerSize.current;
+      if (isReadOnlyProfile(profile) && !session.announcesSizes) ownerSize.current = await readOwnerSize() ?? ownerSize.current;
+    },
+    onSnapshotGrid: grid => {
+      if (isReadOnlyProfile(profile)) ownerSize.current = grid;
     },
     onSizeOwner: owner => {
       ownerSize.current = owner;
@@ -280,6 +286,7 @@ export function useTerminal(panelId: string, sessionId: string) {
       case 'ready': {
         pageReady.current = true;
         send(themeCommand);
+        if (bottomInset.current > 0) send({ type: 'inset', bottom: bottomInset.current });
         const next = { cols: message.cols, rows: message.rows };
         rememberTerminalSize(next);
         if (++pageLoads.current > 1) {
@@ -375,6 +382,12 @@ export function useTerminal(panelId: string, sessionId: string) {
       if (size) await session.restore(size);
     },
     scrollLines: (lines: number) => send({ type: 'scroll', lines }),
+    /** A native notice covers `bottom` points of the terminal's foot; another screen's grid pans past it. */
+    setBottomInset: (bottom: number) => {
+      if (bottomInset.current === bottom) return;
+      bottomInset.current = bottom;
+      send({ type: 'inset', bottom });
+    },
     /** Moves the view over another screen's grid. */
     pan: (dx: number, dy: number) => send({ type: 'pan', dx, dy }),
     scrollToBottom: () => send({ type: 'scrollToBottom' }),

@@ -1778,7 +1778,6 @@ export class PaneRemoteHttpApiServer {
         this.getRemoteVisibilityViewerPrefix(client.remoteClientId, client.remoteClientTokenHash, client.remoteRuntimeId),
         REMOTE_VISIBILITY_VIEWER_STALE_MS,
       );
-      terminalPanelManager.releaseSilentScreens();
       // The published client list changes only on connect and disconnect, so a heartbeat doesn't republish it.
     } catch {
       this.dropEventClient(clientConnectionId);

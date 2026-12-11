@@ -11,6 +11,8 @@ import { decodeOptionalBoundary, type JsonValue } from '@shared/validation/bound
 
 type Invoke = (channel: string, args: unknown[]) => Promise<unknown>;
 
+/** How long typing waits for the resize that takes the size before it goes out anyway. */
+const CLAIM_INPUT_WAIT_MS = 3_000;
 
 interface TerminalSink {
   /** Replace everything on screen with `data`. */
@@ -27,6 +29,8 @@ export interface TerminalSessionOptions {
   sink: TerminalSink;
   /** Runs before a restore reads the host's screen: learns the size to draw it at. */
   beforeSnapshot?: () => Promise<void>;
+  /** The grid the host's snapshot was serialized at, right before it is drawn. Older hosts don't send one. */
+  onSnapshotGrid?: (grid: TerminalSize) => void;
   /** A restore failed; the screen shows stale or no output until the next one. */
   onError?: (error: unknown) => void;
   /** Another screen now sets the size, so draw at `owner`'s; null when this phone does again. Runs before the screen is read. */
@@ -55,6 +59,12 @@ export class TerminalSession {
   private owner: SizeOwner | null = null;
   /** The person just opened or used the terminal here, so the next resize takes its size. A reconnect alone doesn't. */
   private claiming = true;
+  /** Settles once the resize that takes the size is answered or fails (or CLAIM_INPUT_WAIT_MS passes); typing waits for it. */
+  private claimAnswer: Promise<void> | null = null;
+  /** Input waiting behind `claimAnswer`, so later keys queue behind it in order. */
+  private inputWait: Promise<void> | null = null;
+  /** Bumped by every size event and resize sent, so an older resize answer can't undo a newer one. */
+  private sizeChanges = 0;
   private attached = false;
   /** Bumped by every restore and by `detach`, so stale restores stop writing. */
   private generation = 0;
@@ -114,6 +124,8 @@ export class TerminalSession {
       const state = await readSettledSnapshot(() => invoke('terminal:getState', [panelId]), () => this.outputSeen) as HostTerminalSnapshot | null;
       if (generation !== this.generation) return;
       this.announcesSizes = state?.grid !== undefined;
+      // The PTY can resize after any separate lookup of its size; the snapshot's own grid matches its text.
+      if (isGrid(state?.grid)) this.options.onSnapshotGrid?.({ cols: state.grid.cols, rows: state.grid.rows });
       sink.reset(terminalSnapshotText(state));
       this.live = true;
       if (state?.isAlternateScreen && !this.owner) {
@@ -131,15 +143,31 @@ export class TerminalSession {
     const claim = this.claiming;
     if (!force && !claim && this.hostSize?.cols === cols && this.hostSize.rows === rows) return;
     const options: TerminalResizeOptions = { force, claim, viewerId: this.options.viewerId };
+    // One use claims once: spent as it goes out, so this screen's own size event, which can beat the answer, doesn't claim again.
+    if (claim) this.claiming = false;
+    const change = ++this.sizeChanges;
+    const request = this.options.invoke('terminal:resize', [this.options.panelId, cols, rows, options]);
+    if (claim) {
+      // Bounded, so typing never hangs on a host that doesn't answer.
+      const answered: Promise<void> = this.claimAnswer = new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, CLAIM_INPUT_WAIT_MS);
+        void request.catch(() => undefined).finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      }).finally(() => { if (this.claimAnswer === answered) this.claimAnswer = null; });
+    }
     let answer: unknown;
     try {
-      answer = await this.options.invoke('terminal:resize', [this.options.panelId, cols, rows, options]);
+      answer = await request;
     } catch {
+      // Not delivered: the next use or restore claims again.
+      if (claim) this.claiming = true;
       return;
     }
     this.hostSize = { cols, rows };
-    if (!this.attached) return;
-    if (claim) this.claiming = false;
+    // A size event or resize after this one was sent is newer than its answer.
+    if (!this.attached || change !== this.sizeChanges) return;
     const size = decodeOptionalBoundary(answer as JsonValue | undefined, terminalSizeAnswerSchema);
     if (size) this.setOwner(size.owned ? null : size);
   }
@@ -157,12 +185,13 @@ export class TerminalSession {
   receiveSize(payload: unknown): void {
     const size = decodeOptionalBoundary(payload as JsonValue | undefined, terminalSizeEventSchema);
     if (!size || size.panelId !== this.options.panelId || !this.attached || !this.size) return;
+    this.sizeChanges++;
     if (this.setOwner(size.viewerId === this.options.viewerId ? null : size)) void this.restore(this.size);
   }
 
   /** The person tapped or typed here while another screen set the size: this one takes it back. */
   claimSize(): void {
-    if (!this.owner || this.claiming || !this.size) return;
+    if (!this.owner || this.claiming || this.claimAnswer || !this.size) return;
     this.claiming = true;
     void this.restore(this.size);
   }
@@ -208,6 +237,14 @@ export class TerminalSession {
    * round trip, not one each, and a message sent after them is not held back.
    */
   async sendInput(data: string): Promise<void> {
+    // Typing that takes the size goes out after the takeover resize, so the program reads this
+    // screen's size; keys typed meanwhile queue behind it in order, and wait a bounded time.
+    const wait = this.inputWait ?? this.claimAnswer;
+    if (wait) {
+      const mine: Promise<void> = this.inputWait = wait.then(() => undefined);
+      await mine;
+      if (this.inputWait === mine) this.inputWait = null;
+    }
     await this.options.invoke('terminal:input', [this.options.panelId, data]);
   }
 
@@ -240,6 +277,12 @@ export class TerminalSession {
   }
 }
 
+
+function isGrid(value: unknown): value is TerminalSize {
+  if (typeof value !== 'object' || value === null) return false;
+  const { cols, rows } = value as Record<string, unknown>;
+  return Number.isInteger(cols) && Number.isInteger(rows) && (cols as number) > 0 && (rows as number) > 0;
+}
 
 function isOutputPayload(value: unknown): value is { panelId: string; output: string } {
   if (typeof value !== 'object' || value === null) return false;

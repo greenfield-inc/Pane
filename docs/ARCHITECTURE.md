@@ -82,12 +82,16 @@ and phones. The screen the person last used sets it (`terminalSizeOwners.ts`,
 held in memory by the main process, so it works with no window open). Opening a
 terminal, returning to it, clicking or typing in it claims the size. Any other
 resize is only noted, and applies if that screen owns the size later. When the
-owner closes the terminal, disconnects, or misses two 20-second announcements,
-the size goes to the most recently used screen still showing it, else back to
-this computer's own last size. Every change goes out as `terminal:size`, and the
-other screens redraw at that size. A client too old to send a viewer id with
-`terminal:resize` is known by its connection, and each of its resizes claims.
-Read-only clients never change the size.
+owner closes the terminal, disconnects, or misses two 20-second announcements
+(45 s of silence), the size goes to the most recently used screen still showing
+it, else back to this computer's own last size. A remote screen that leaves is
+forgotten, so coming back takes the size only once the person uses the terminal
+there again. Every change goes out as `terminal:size`, and the other screens
+redraw at that size. A client too old to send a viewer id with
+`terminal:resize` is known by its connection, and each of its resizes claims;
+it announces once a minute, so it holds the size for up to 150 s after it goes
+silent. Read-only clients never change the size, and no screen can ask for more
+than 1,000 columns or 500 rows.
 
 ## Terminal keys
 

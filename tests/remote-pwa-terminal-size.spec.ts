@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { boundary, decodeBoundary, type JsonValue } from '../shared/validation/boundaryDecoder';
-import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, restoreRemoteConnection } from './remotePwaMock';
+import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, reloadRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
 // The web client's half of "one screen sets a terminal's size"; the host's half is terminalSizeOwners.test.ts.
 interface Call { channel: string; args: JsonValue[] }
@@ -13,6 +13,8 @@ async function open(page: Page) {
   const calls: Call[] = [];
   let desktopOwns = false;
   let desktop = DESKTOP;
+  /** How long the host takes to answer a claim; a phone's connection can be that slow. */
+  let claimDelay = 0;
   await openConnectedRemotePwa(page, { panelTitles: ['claude', 'shell'] });
   await page.route('http://anim-pane.test/**', async route => {
     // SAFETY: the test route receives the remote invoke envelope this client sends.
@@ -23,7 +25,9 @@ async function open(page: Page) {
     const options = decodeBoundary(call.args[3], optionsSchema);
     if (options.claim) desktopOwns = false;
     const result = desktopOwns ? { ...desktop, owned: false } : { cols, rows, viewerId: options.viewerId, label: 'phone', owned: true };
+    if (options.claim && claimDelay > 0) await new Promise(resolve => setTimeout(resolve, claimDelay));
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, result }) });
+    calls.push({ channel: ANSWERED, args: [] });
   });
   const tab = page.getByRole('tab', { name: 'shell', exact: true });
   await tab.click();
@@ -38,11 +42,17 @@ async function open(page: Page) {
       desktop = { ...DESKTOP, rows };
       await emitRemoteHostEvent(page, 'terminal:size', { panelId, ...desktop });
     },
+    slowClaims: (ms: number) => { claimDelay = ms; },
     claims: () => calls.filter(call => call.channel === 'terminal:resize' && call.args[0] === panelId).map(claimOf),
   };
 }
 
+/** Recorded once the host has answered a resize. */
+const ANSWERED = 'answered:terminal:resize';
+
 const line = (page: Page) => page.getByTestId('terminal-size-owner');
+/** The rows the shown terminal draws. */
+const visibleRows = (page: Page) => page.locator('.xterm-rows').locator('visible=true').first().evaluate(rows => rows.childElementCount);
 
 test('opening a terminal fits it to this screen before its content is read', async ({ page }) => {
   const { calls, panelId } = await open(page);
@@ -60,9 +70,64 @@ test('follows the desktop, and takes the size back with a tap', async ({ page })
   const before = claims().length;
   await line(page).click();
   await expect(line(page)).toHaveCount(0);
-  // One tap may claim more than once: a layout change before the host answers repeats it.
-  expect(claims().slice(before)).toContain(true);
+  expect(claims().slice(before).filter(Boolean)).toHaveLength(1);
 });
+
+test('a layout change while the host answers a tap claims only once', async ({ page }) => {
+  const { claims, desktopTakesIt, slowClaims } = await open(page);
+  await desktopTakesIt();
+  await expect(line(page)).toBeVisible();
+  slowClaims(400);
+  const before = claims().length;
+  await line(page).click();
+  await expect.poll(() => claims().slice(before)).toContain(true);
+  for (let i = 0; i < 3; i += 1) {
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await page.waitForTimeout(80);
+  }
+  await expect(line(page)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(claims().slice(before).filter(Boolean)).toHaveLength(1);
+});
+
+test('a size event newer than a resize reply wins over it', async ({ page }) => {
+  const { claims, desktopTakesIt, slowClaims } = await open(page);
+  await desktopTakesIt();
+  await expect(line(page)).toBeVisible();
+  slowClaims(400);
+  const before = claims().length;
+  await line(page).click();
+  await expect.poll(() => claims().slice(before)).toContain(true);
+  // The desktop takes it back before the host's reply to the tap reaches this phone.
+  await desktopTakesIt(41);
+  await page.waitForTimeout(700);
+  await expect(line(page)).toBeVisible();
+  await expect.poll(() => visibleRows(page)).toBe(41);
+});
+
+for (const how of ['typing', 'the input bar'] as const) {
+  test(`input sent by ${how} reaches the host after the resize that takes the size`, async ({ page }) => {
+    // The input bar is a phone's.
+    if (how === 'the input bar') await page.setViewportSize({ width: 390, height: 844 });
+    const { calls, panelId, desktopTakesIt, slowClaims } = await open(page);
+    await desktopTakesIt();
+    await expect(line(page)).toBeVisible();
+    slowClaims(400);
+    const from = calls.length;
+    if (how === 'typing') {
+      await page.locator('.xterm').locator('visible=true').first().locator('.xterm-helper-textarea').focus();
+      await page.keyboard.press('x');
+    } else {
+      const shell = page.getByRole('tabpanel', { name: 'shell' });
+      await shell.getByPlaceholder('Type command or prompt...').fill('ls');
+      await shell.getByRole('button', { name: 'Send input' }).click();
+    }
+    await expect.poll(() => calls.slice(from).some(call => call.channel === 'terminal:input' && call.args[0] === panelId)).toBe(true);
+    const later = calls.slice(from).map(call => call.channel);
+    expect(later.indexOf(ANSWERED)).toBeGreaterThanOrEqual(0);
+    expect(later.indexOf(ANSWERED)).toBeLessThan(later.indexOf('terminal:input'));
+  });
+}
 
 test('a finger takes the size back with a tap in the terminal, not with a swipe', async ({ page }) => {
   const { claims, desktopTakesIt } = await open(page);
@@ -135,4 +200,31 @@ test('another tab gives the size up; a reconnect alone never takes it', async ({
 
   await page.getByRole('tab', { name: 'claude', exact: true }).click();
   await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[0] === panelId && call.args[1] === false)).toBe(true);
+});
+
+test('a read-only viewer replays the snapshot at the grid that came with it', async ({ page }) => {
+  await openConnectedRemotePwa(page, { panelTitles: ['claude', 'shell'] });
+  // A read-only device's token; the page opens again with it.
+  await page.addInitScript(() => {
+    const key = 'pane.remotePwa.savedProfiles';
+    // SAFETY: the mock seeded this list just before, in this shape.
+    const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]') as Array<{ token: string }>;
+    window.localStorage.setItem(key, JSON.stringify(saved.map(profile => ({ ...profile, token: `pane_read_${profile.token}` }))));
+  });
+  await page.route('http://anim-pane.test/**', async route => {
+    // SAFETY: the test route receives the remote invoke envelope this client sends.
+    const call = JSON.parse(route.request().postData() ?? '{}') as Call;
+    // The separate lookup still has the size from before the owner's last resize.
+    const result = call.channel === 'mission-control:snapshots'
+      ? { snapshots: [{ panelId: 'anim-panel-1', text: '', lastActivityAt: null, cols: 125, rows: 30 }] }
+      : call.channel === 'terminal:getState' && call.args[0] === 'anim-panel-1'
+        ? { scrollbackBuffer: 'watched\r\n', grid: { cols: 90, rows: 23 } }
+        : null;
+    if (!result) return route.fallback();
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, result }) });
+  });
+  await reloadRemotePwa(page);
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+  await expect.poll(() => page.locator('.xterm-rows').locator('visible=true').first().textContent()).toContain('watched');
+  await expect.poll(() => visibleRows(page)).toBe(23);
 });

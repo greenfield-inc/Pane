@@ -43,3 +43,6 @@ export interface TerminalResizeOptions {
  * back after missing two, so a phone that loses its network holds the desktop's terminal under a minute.
  */
 export const SCREEN_ANNOUNCE_MS = 20_000;
+
+/** The largest grid a screen may ask for: well past any real screen, and small enough for every viewer to draw. */
+export const MAX_TERMINAL_GRID = { cols: 1_000, rows: 500 } as const;

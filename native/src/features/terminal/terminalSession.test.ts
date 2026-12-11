@@ -419,3 +419,191 @@ describe('TerminalSession.sendInput', () => {
     }
   });
 });
+
+describe('TerminalSession takeover ordering', () => {
+  const desktop = { panelId: 'panel-1', cols: 125, rows: 30, viewerId: 'window', label: 'studio' };
+
+  /**
+   * A phone following the desktop, with resize answers held until `answer()`: the host gives the
+   * size to whoever claims it. Events arrive on their own connection, so they can beat the answer.
+   */
+  async function following() {
+    const calls: Call[] = [];
+    const owners: unknown[] = [];
+    const drawn: string[] = [];
+    let owned = false;
+    let hold = false;
+    const held: (() => void)[] = [];
+    const resizeAnswer = (args: unknown[]) => {
+      owned ||= (args[3] as { claim: boolean }).claim;
+      return owned ? { cols: args[1], rows: args[2], viewerId: 'viewer-1', label: 'iPhone', owned } : { ...desktop, owned };
+    };
+    const session = new TerminalSession({
+      invoke: async (channel, args) => {
+        calls.push({ channel, args });
+        if (channel === 'panels:checkInitialized') return true;
+        if (channel === 'terminal:getState') return { scrollbackBuffer: '$ ' };
+        if (channel !== 'terminal:resize') return undefined;
+        if (!hold) return resizeAnswer(args);
+        return new Promise(resolve => held.push(() => resolve(resizeAnswer(args))));
+      },
+      panelId: 'panel-1',
+      sessionId: 'pane-1',
+      viewerId: 'viewer-1',
+      sink: { reset: data => drawn.push(data), write: () => undefined },
+      onSizeOwner: owner => owners.push(owner),
+    });
+    await session.restore({ cols: 48, rows: 30 });
+    owned = false;
+    session.receiveSize(desktop);
+    await tick();
+    calls.length = 0;
+    owners.length = 0;
+    hold = true;
+    return {
+      session, calls, owners, drawn,
+      answer: async () => { while (held.length) held.shift()!(); await tick(); await tick(); },
+    };
+  }
+  const claims = (calls: Call[]) => calls.filter(call => call.channel === 'terminal:resize').map(call => (call.args[3] as { claim: boolean }).claim);
+
+  it('claims once for one tap, even when its own size event beats the resize answer', async () => {
+    const phone = await following();
+    phone.session.claimSize();
+    await tick();
+    // The host gave the phone the size and announced it before the answer came back.
+    phone.session.receiveSize({ panelId: 'panel-1', cols: 48, rows: 30, viewerId: 'viewer-1', label: 'iPhone' });
+    await tick();
+    await phone.answer();
+    await phone.answer();
+
+    expect(claims(phone.calls).filter(Boolean)).toEqual([true]);
+  });
+
+  it('claims again on a later tap when the claim\'s request failed', async () => {
+    let fail = true;
+    const calls: Call[] = [];
+    const session = new TerminalSession({
+      invoke: async (channel, args) => {
+        calls.push({ channel, args });
+        if (channel === 'panels:checkInitialized') return true;
+        if (channel === 'terminal:resize') {
+          if (fail && (args[3] as { claim: boolean }).claim) throw new Error('offline');
+          return { ...desktop, owned: false };
+        }
+        return undefined;
+      },
+      panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
+      sink: { reset: () => undefined, write: () => undefined },
+    });
+    await session.restore({ cols: 48, rows: 30 });
+    fail = false;
+    calls.length = 0;
+    await session.restore({ cols: 48, rows: 30 });
+    expect(claims(calls)).toEqual([true]);
+  });
+
+  it('keeps a newer size event over an older resize answer', async () => {
+    const phone = await following();
+    phone.session.claimSize();
+    await tick();
+    // The desktop takes it back before the phone's answer, which says the phone owns it, arrives.
+    phone.session.receiveSize(desktop);
+    await tick();
+    await phone.answer();
+    await phone.answer();
+
+    // The answer (the phone owns it) is older than the event (the desktop does): the phone keeps following.
+    expect(phone.owners).toEqual([]);
+  });
+
+  it('sends input typed to take the size only once the takeover resize is answered', async () => {
+    const phone = await following();
+    phone.session.claimSize();
+    const typed = phone.session.sendInput('ls\r');
+    await tick();
+    expect(phone.calls.map(call => call.channel)).not.toContain('terminal:input');
+
+    await phone.answer();
+    await typed;
+    const order = phone.calls.map(call => call.channel === 'terminal:resize' ? `resize:${(call.args[3] as { claim: boolean }).claim}` : call.channel);
+    expect(order.indexOf('terminal:input')).toBeGreaterThan(order.indexOf('resize:true'));
+  });
+
+  it('keeps keys in order behind a takeover, and sends them once the claim fails or never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const session = new TerminalSession({
+        invoke: async (channel, args) => {
+          if (channel === 'terminal:input') sent.push(args[1] as string);
+          if (channel === 'panels:checkInitialized') return true;
+          if (channel === 'terminal:resize') {
+            if ((args[3] as { claim: boolean }).claim) return new Promise(() => undefined);
+            return { ...desktop, owned: false };
+          }
+          return undefined;
+        },
+        panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
+        sink: { reset: () => undefined, write: () => undefined },
+      });
+      session.detach();
+      void session.restore({ cols: 48, rows: 30 });
+      void session.sendInput('a');
+      void session.sendInput('b');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(sent).toEqual([]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      void session.sendInput('c');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual(['a', 'b', 'c']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports the size it would fit while following without taking it, and claims at that size', async () => {
+    const phone = await following();
+    phone.session.resize({ cols: 70, rows: 22 });
+    await phone.answer();
+    expect(phone.calls.filter(call => call.channel === 'terminal:resize').map(call => call.args.slice(1))).toEqual([
+      [70, 22, { force: false, claim: false, viewerId: 'viewer-1' }],
+    ]);
+    expect(phone.owners).toEqual([]);
+
+    phone.calls.length = 0;
+    phone.session.claimSize();
+    await phone.answer();
+    expect(phone.calls.find(call => call.channel === 'terminal:resize')?.args.slice(1, 3)).toEqual([70, 22]);
+  });
+});
+
+describe('TerminalSession snapshot grid', () => {
+  it('hands over the grid returned with the snapshot right before drawing it', async () => {
+    const order: string[] = [];
+    const session = new TerminalSession({
+      invoke: async channel => {
+        if (channel === 'panels:checkInitialized') return true;
+        return channel === 'terminal:getState' ? { grid: { cols: 125, rows: 30 }, scrollbackBuffer: '$ ' } : undefined;
+      },
+      panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
+      beforeSnapshot: async () => { order.push('size fetched'); },
+      onSnapshotGrid: grid => order.push(`grid ${grid.cols}x${grid.rows}`),
+      sink: { reset: () => order.push('screen drawn'), write: () => undefined },
+    });
+    await session.restore({ cols: 48, rows: 30 });
+    expect(order).toEqual(['size fetched', 'grid 125x30', 'screen drawn']);
+  });
+
+  it('hands over no grid from an older host, which leaves the separate fetch in charge', async () => {
+    const grids: unknown[] = [];
+    const session = new TerminalSession({
+      invoke: async channel => (channel === 'panels:checkInitialized' ? true : channel === 'terminal:getState' ? { scrollbackBuffer: '$ ', grid: { cols: 0, rows: 30 } } : undefined),
+      panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
+      onSnapshotGrid: grid => grids.push(grid),
+      sink: { reset: () => undefined, write: () => undefined },
+    });
+    await session.restore({ cols: 48, rows: 30 });
+    expect(grids).toEqual([]);
+  });
+});

@@ -20,6 +20,8 @@ export type TerminalCommand =
   | { type: 'fit' }
   /** Moves the view over a fixed grid by pixels; past its top or bottom edge, the scrollback scrolls. */
   | { type: 'pan'; dx: number; dy: number }
+  /** Points at the bottom of the view a native notice covers; a fixed grid pans past them. */
+  | { type: 'inset'; bottom: number }
   | { type: 'theme'; theme: TerminalTheme; fontSize: number };
 
 /** Page → native. */

@@ -59,7 +59,7 @@ import { detectionFromProgramStatus, programStatusQueryReply } from './agentStat
 import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
 import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
 import { displayProgramResumeCommand, prepareProgramResumeLaunch } from './programResume/resumeLaunch';
-import type { TerminalResizeOptions, TerminalSizeAnswer, TerminalSizeEvent } from '../../../shared/types/terminalSize';
+import { MAX_TERMINAL_GRID, type TerminalResizeOptions, type TerminalSizeAnswer, type TerminalSizeEvent } from '../../../shared/types/terminalSize';
 import { thisMachineName } from './approvals/approvalStore';
 import { TerminalSizeOwners } from './terminalSizeOwners';
 import type { AgentDetectionResult, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
@@ -126,6 +126,8 @@ const MAX_SCROLLBACK_BUFFER_SIZE = 500_000; // 500KB of normal shell history
 const MAX_ALTERNATE_SCREEN_BUFFER_SIZE = 100_000; // 100KB of recent TUI redraw state
 const MIN_PTY_COLS = 20;
 const MIN_PTY_ROWS = 5;
+/** How often the host looks for remote screens that went silent. */
+const SILENT_SCREEN_CHECK_MS = 5_000;
 const FORCED_REDRAW_TRANSITION_MS = 50;
 const FORCED_REDRAW_SETTLE_MS = 80;
 const SHELL_PROMPT_SETTLE_MS = 300;
@@ -629,6 +631,7 @@ export class TerminalPanelManager extends EventEmitter {
   private readonly visibleViewersByPanel = new Map<string, Map<string, number>>();
   /** Which screen sets each terminal's size. Every size a terminal gets while it runs comes from here. */
   private readonly sizeOwners = new TerminalSizeOwners();
+  private silentScreenTimer: ReturnType<typeof setInterval> | undefined;
   /** The size and owner each terminal's screens were last told. */
   private readonly announcedSizes = new Map<string, TerminalSizeEvent>();
   private readonly MAX_SCROLLBACK_LINES = 10000;
@@ -1863,6 +1866,22 @@ export class TerminalPanelManager extends EventEmitter {
   /** Gives back the size of every terminal whose owner went silent: a phone that lost its network says nothing. */
   releaseSilentScreens(): void {
     for (const panelId of this.sizeOwners.expire()) this.settleTerminalSize(panelId);
+    if (!this.sizeOwners.hasRemoteScreens()) this.stopWatchingForSilentScreens();
+  }
+
+  /**
+   * One check for the whole host while any remote screen is remembered. It doesn't wait on that
+   * screen's event stream: a resize that arrives after its last stream closed is still released.
+   */
+  private watchForSilentScreens(): void {
+    if (this.silentScreenTimer || !this.sizeOwners.hasRemoteScreens()) return;
+    this.silentScreenTimer = setInterval(() => this.releaseSilentScreens(), SILENT_SCREEN_CHECK_MS);
+    this.silentScreenTimer.unref?.();
+  }
+
+  private stopWatchingForSilentScreens(): void {
+    clearInterval(this.silentScreenTimer);
+    this.silentScreenTimer = undefined;
   }
 
   pruneVisibilityViewersByPrefix(prefix: string, staleAfterMs: number): void {
@@ -3104,23 +3123,29 @@ export class TerminalPanelManager extends EventEmitter {
     rows: number,
     options: TerminalResizeOptions & { label?: string } = {},
   ): Promise<TerminalSizeAnswer | null> {
-    // Reject non-integers (NaN/Infinity/floats) and mid-layout garbage
+    // Reject non-integers (NaN/Infinity/floats), mid-layout garbage, and grids too large for the
+    // other screens to draw: every screen is told this size.
     if (
       !Number.isInteger(cols) ||
       !Number.isInteger(rows) ||
       cols < MIN_PTY_COLS ||
-      rows < MIN_PTY_ROWS
+      rows < MIN_PTY_ROWS ||
+      cols > MAX_TERMINAL_GRID.cols ||
+      rows > MAX_TERMINAL_GRID.rows
     ) {
       console.warn(`[TerminalPanelManager] Rejecting invalid resize ${cols}x${rows} for ${panelId}`);
       return null;
     }
 
+    // A resize still on its way when the tab closed for good would bring the closed tab back.
+    if (!this.terminals.has(panelId) && !panelManager.getPanel(panelId)) return null;
     const viewerId = this.normalizeVisibilityViewerId(options.viewerId ?? '');
     this.sizeOwners.report(panelId, viewerId, {
       grid: { cols, rows },
       claim: options.claim ?? options.viewerId === undefined,
       label: options.label ?? thisMachineName(),
     });
+    this.watchForSilentScreens();
 
     const terminal = this.terminals.get(panelId);
     if (!terminal || terminal.destroying) return null;
