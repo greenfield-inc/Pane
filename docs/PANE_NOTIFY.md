@@ -49,14 +49,20 @@ another approval from it.
 
 Agents make sure the person has at least one HTML page that explains the
 decision. A card approving a plan, design or other HTML page that already
-explains it links that page. Otherwise it carries its own `.html` **Summary**
+explains it links that page. Otherwise it carries its own `.html` **Explainer**
 page written for the person: a worker's `--summary-file`, or `summary` in a
-`needs_you` (a status file's, or one passed as `context`). It says what is
-being decided, the current state, what each option does, the risk of waiting
-and the recommendation, with images inlined and no scripts. Without one, Pane
-builds the Summary from these fields (D-225). When the machine that holds the approval sends a
-linked `.html` page or the Summary page to a screen (another machine, the web
-app, the phone, or the Summary on the same Mac), it puts the page's relative
+`needs_you` (a status file's, or one passed as `context`). They copy
+[`docs/approval-page.html`](approval-page.html), which
+`runpane docs read --doc docs/approval-page.html` prints: one scroll, one box
+per decision with its number, why it came up, the screen it changes and the
+recommended pick in green, light or dark with the app. Scripts are off in it.
+Without one, Pane builds the Explainer from these fields in the same look (D-225): the two share
+one style sheet (`main/src/services/notify/approvalPageStyle.ts`). Either page
+follows the light or dark theme Pane shows it in, not the system's: the machine
+that holds the approval settles the page's `prefers-color-scheme` rules for the
+screen that asks. When the machine that holds the approval sends a
+linked `.html` page or the Explainer page to a screen (another machine, the web
+app, the phone, or the Explainer on the same Mac), it puts the page's relative
 images, `srcset`, stylesheets (`<link>`, `@import` with its conditions), CSS
 `url()` and fonts inline as `data:` URIs (`main/src/services/pageAssets/`), so
 eligible files beside the page are sent with it. It reads only files in the
@@ -85,7 +91,7 @@ seconds per request, inside the 10 a viewer waits: an image not downscaled by
 then is a placeholder saying so, a page that never got its turn goes as
 written, and neither result is cached. At post time Pane warns about each reference that won't show, with
 its reason: outside those folders, missing, not a regular file, too large, a
-stylesheet, font or media file left out, remote in a Summary, a placeholder, or
+stylesheet, font or media file left out, remote in an Explainer, a placeholder, or
 a page sent without its files because even placeholders don't fit. Agents write a card to decide on
 its own, for a reader who never saw the Session: each item named by what it
 is, not only its id; the current state, what each option does and the risk of
@@ -120,7 +126,7 @@ cards still arrive.
 Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
 characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss (among them no Summary page and no
+and returns a warning for each softer miss (among them no Explainer page and no
 linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
 `.txt` files), which `runpane
 notify` and `runpane report` print. A file the title, context, a question or an option
@@ -419,7 +425,7 @@ asker stopped waiting").
   row; keyboard focus goes to that row. Its tabs are **Decide** (the
   subtitle, each question with its why and options, recommended ones
   marked but none selected until you pick, the references and one reply box that grows up to half the
-  column), **Summary** (one HTML page: the asker's own, an `.html` passed as a
+  column), **Explainer** (one HTML page: the asker's own, an `.html` passed as a
   worker's `--summary-file` or `summary` in `needs_you`, else one Pane writes
   from the card and the worker's status file; it renders with scripts and
   network off, the same on the Mac, from another machine and on the phone),
@@ -451,7 +457,7 @@ asker stopped waiting").
   field or while the Close form is open, and holding it answers one card: the
   next one needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
-  while Pane is in front. ⌘F finds text in Decide, the Summary (the frame
+  while Pane is in front. ⌘F finds text in Decide, the Explainer (the frame
   shares Pane's origin so it can be searched, with scripts still off) and
   each reference. ⌘/ lists every key. The right
   sidebar (Files, Changes, To-dos) is never covered. The Session's title
@@ -461,7 +467,7 @@ asker stopped waiting").
   the cards of the machine the Session is on (none from a machine gone
   offline):
   who asks, the title and subtitle across the card, and a bottom row with ‹ n
-  of m ›, the reference count, Summary and **Open**; its pager stays in step
+  of m ›, the reference count, Explainer and **Open**; its pager stays in step
   with the column's. Its ✕ (**Dismiss**) takes the card out of that chat
   without answering it (and closes the column if it was open there): it
   keeps waiting in Approvals, and comes back to the chat only when it changes

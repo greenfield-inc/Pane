@@ -27,7 +27,7 @@ const NO_DATA_DETECTORS: DataDetectorTypes[] = ['none'];
 /**
  * An html page drawn as it is, with scripts off: the WebView turns JavaScript off and injects
  * nothing. It loads only the page and its own anchors; a tapped web link opens in the phone's
- * browser, and every other navigation is refused. The Summary and linked files use it.
+ * browser, and every other navigation is refused. The Explainer and linked files use it.
  */
 export function StaticPage({ html, testID }: { html: string; testID: string }) {
   const { colors } = useTheme();
@@ -72,7 +72,7 @@ export function PageSkeleton({ testID, label }: { testID: string; label: string 
 
 /**
  * A linked file read through the phone's connection (`autopilot:read-doc`, as the desktop's
- * Approvals tabs read it): an html page drawn as a `StaticPage` under the Summary's content
+ * Approvals tabs read it): an html page drawn as a `StaticPage` under the Explainer's content
  * policy (nothing from the network, no form posts), a PDF in its viewer, audio or video as where
  * it plays, text as text, and any other file as a card to save or share it from.
  */

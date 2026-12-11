@@ -46,7 +46,7 @@ export function assetWarnings(name: string, result: InlineResult, kind: 'link' |
   if (result.omittedMore) warnings.push(`${name} has ${result.omittedMore} more references that won't show on another machine.`);
   if (kind === 'summary' && result.remote.length) {
     const named = result.remoteMore ? `${list(result.remote)} and ${result.remoteMore} more` : list(result.remote);
-    warnings.push(`${name} is a Summary page, which loads nothing from the network, so ${named} won't show. Save ${result.remote.length === 1 ? 'it' : 'them'} beside the page and reference ${result.remote.length === 1 ? 'it' : 'them'} by a relative path.`);
+    warnings.push(`${name} is an Explainer page, which loads nothing from the network, so ${named} won't show. Save ${result.remote.length === 1 ? 'it' : 'them'} beside the page and reference ${result.remote.length === 1 ? 'it' : 'them'} by a relative path.`);
   }
   if (result.busy) {
     warnings.push(`Pane was busy reading other pages, so ${name} wasn't checked and its files would not have been sent. Check again in a moment.`);
@@ -74,7 +74,7 @@ export async function pageAssetWarnings(pagePath: string, kind: 'link' | 'summar
 }
 
 /**
- * The post-time check for a card: each .html link it adds and its Summary page. `known` is the
+ * The post-time check for a card: each .html link it adds and its Explainer page. `known` is the
  * card an --update changes: links it already had aren't checked again.
  */
 export async function cardPageWarnings(card: { links?: readonly NotifyLink[] }, options: { known?: { links?: readonly NotifyLink[] }; summaryPage?: string; scopes?: readonly string[] } = {}): Promise<string[]> {

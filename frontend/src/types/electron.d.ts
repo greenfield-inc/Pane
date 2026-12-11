@@ -80,7 +80,7 @@ import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionCo
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import type { ProjectEnvVar, ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
-import type { PaneSecretsOverview, SecretLeaseStartRequest, SecretLeaseStartResult } from '../../../shared/types/paneSecrets';
+import type { PaneSecretEdit, PaneSecretsOverview, PaneSecretWebsite, SecretLeaseStartRequest, SecretLeaseStartResult } from '../../../shared/types/paneSecrets';
 import type { RunpanePaneFocusRequestedEvent } from '../../../shared/types/runpaneOrchestration';
 import type { PaneLinkTarget } from '../../../shared/types/paneLinks';
 import type { ArchiveProgressSnapshot } from '../../../shared/types/archiveProgress';
@@ -183,14 +183,14 @@ interface ElectronAPI {
   };
   paneSecrets: {
     list: () => Promise<IPCResponse<PaneSecretsOverview>>;
-    /** Data is true when it replaced a saved value. With `sites` it saves a login. */
-    set: (project: string, name: string, value: string, sites?: string[]) => Promise<IPCResponse<boolean>>;
-    /** Makes a saved secret a login for these sites, or changes a login's sites. */
-    setSites: (project: string, name: string, sites: string[]) => Promise<IPCResponse<boolean>>;
+    /** Data is true when it replaced a saved value. Without `website`, a saved secret keeps the one it has. */
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    /** Saves what the person changed in a secret's Edit form. A website with no sites means any website. */
+    edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<IPCResponse<boolean>>;
     /** Deletes a typed secret, or removes a 1Password reference. */
     delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
     /** Points a name at a 1Password item. Data is true when it replaced (deleted) a typed secret of that name. */
-    setReference: (project: string, name: string, reference: string, sites?: string[]) => Promise<IPCResponse<boolean>>;
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
     /** Reads 1Password once (it may ask for Touch ID or Windows Hello) and leases to the machines named. */
     startLease: (request: SecretLeaseStartRequest) => Promise<IPCResponse<SecretLeaseStartResult>>;
     /** Ends a lease here and on every machine that holds it. */

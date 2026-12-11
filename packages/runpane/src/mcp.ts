@@ -236,7 +236,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
         uri: docUri(doc.path),
         name: doc.path,
         title: doc.title,
-        mimeType: 'text/markdown',
+        mimeType: docMimeType(doc.path),
       })),
     }));
     server.setRequestHandler('resources/read', (request) => {
@@ -244,7 +244,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       if (!doc) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No Pane doc at ${request.params.uri}. List them with resources/list, or search with docs_search.`);
       }
-      return { contents: [{ uri: request.params.uri, mimeType: 'text/markdown', text: doc.text }] };
+      return { contents: [{ uri: request.params.uri, mimeType: docMimeType(doc.path), text: doc.text }] };
     });
     return server;
   };
@@ -275,6 +275,11 @@ function notifyEnv(client: { name: string; waitsLong: boolean }): NodeJS.Process
   if (agent) env.RUNPANE_NOTIFY_AGENT = agent;
   if (!client.waitsLong) env.RUNPANE_NOTIFY_RETURN_AFTER_MS = String(NOTIFY_RETURN_AFTER_MS);
   return env;
+}
+
+/** Docs are Markdown, except the few that are a page to copy. */
+function docMimeType(docPath: string): string {
+  return docPath.endsWith('.html') ? 'text/html' : 'text/markdown';
 }
 
 function docUri(docPath: string): string {

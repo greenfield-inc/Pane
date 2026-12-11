@@ -1114,8 +1114,8 @@ function appearanceKey(config: AppConfig): string {
 }
 
 /**
- * A worker card's Summary page and status file (P4): an .html passed as --summary-file is its
- * Summary; any other file is its status file, whose needs_you may name a Summary page beside it.
+ * A worker card's Explainer page and status file (P4): an .html passed as --summary-file is its
+ * Explainer; any other file is its status file, whose needs_you may name an Explainer page beside it.
  */
 export interface WorkerSummaryFiles {
   summaryPage?: string;

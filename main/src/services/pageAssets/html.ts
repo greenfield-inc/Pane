@@ -73,6 +73,9 @@ function startTag(html: string, at: number): StartTag | undefined {
   return undefined;
 }
 
+/** Start tags read in a page at most; the rest is left as written. */
+export const MAX_HTML_TAGS = 100_000;
+
 /** Attributes a page's files are named in: a tag with none of them is not kept. */
 const REFERENCE_ATTRIBUTES = new Set(['src', 'srcset', 'poster', 'href', 'xlink:href', 'style']);
 
