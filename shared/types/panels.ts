@@ -196,6 +196,8 @@ export interface TerminalPanelState {
   alternateScreenBuffer?: string;         // Recent TUI/alternate-screen output, kept separate from shell scrollback
   isAlternateScreen?: boolean;            // Whether the live terminal is currently in alternate-screen/TUI mode
   serializedBuffer?: string;             // xterm.js serialized terminal state (includes full visual buffer)
+  /** `terminal:getState` only: the size the snapshot was drawn at. A host that sends it also announces every later size (`terminal:size`). */
+  grid?: { cols: number; rows: number };
   /**
    * The emulator's plain-text view of the screen at the last save.
    *

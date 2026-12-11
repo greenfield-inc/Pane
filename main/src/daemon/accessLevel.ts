@@ -1,5 +1,6 @@
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { terminalSizeEventSchema } from '../../../shared/types/terminalSize';
 import { GLASSES_CHANNELS, GLASSES_EVENT_CHANNELS } from './glassesAccess';
 
 /**
@@ -107,6 +108,8 @@ const READ_EVENT_CHANNELS: ReadonlySet<string> = new Set([
   'terminal:ptyReady',
   'terminal:relaunched',
   'terminal:exited',
+  // The size to draw a terminal at (`readableEvent` leaves out whose device set it).
+  'terminal:size',
   // Agent status.
   'panel:agentStatus',
   'panel:activityStatus',
@@ -262,6 +265,10 @@ export function readableEvent(channel: string, args: JsonValue[]): JsonValue[] |
   switch (channel) {
     case 'terminal:output':
       return args;
+    case 'terminal:size': {
+      const size = decodeOptionalBoundary(args[0], terminalSizeEventSchema);
+      return size ? [{ panelId: size.panelId, cols: size.cols, rows: size.rows, viewerId: '' }] : null;
+    }
     case 'chat-tab:view':
     case 'chat-tab:state':
       return [readableChat(args[0])];

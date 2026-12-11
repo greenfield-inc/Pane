@@ -704,6 +704,30 @@ describe('PaneRemoteHttpApiServer', () => {
     );
   });
 
+  it.each([
+    ['a client that names its screen', { viewerId: 'page-1', claim: false, label: 'forged', force: true },
+      { viewerId: 'remote:client-1:runtime-1:viewer:page-1', claim: false, force: true }],
+    ['a client that claims the size', { viewerId: 'page-1', claim: true },
+      { viewerId: 'remote:client-1:runtime-1:viewer:page-1', claim: true, force: false }],
+    // Older clients name no screen: their connection stands for it, and every resize is a use.
+    ['an older client', undefined, { viewerId: 'remote:client-1:runtime-1', claim: true, force: false }],
+    ['an older client forcing a redraw', { force: true }, { viewerId: 'remote:client-1:runtime-1', claim: true, force: true }],
+  ])('says whose screen a resize comes from, for %s', async (_name, options, expected) => {
+    const registry = new PaneCommandRegistry();
+    const handler = vi.fn(async () => null);
+    registry.register('terminal:resize', handler);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    await requestJson(server, 'POST', '/invoke', {
+      channel: 'terminal:resize',
+      args: options ? ['panel-1', 48, 27, options] : ['panel-1', 48, 27],
+    }, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'runtime-1', 'X-Pane-Client-Device-Label': 'iPhone' });
+
+    expect(handler).toHaveBeenCalledWith('panel-1', 48, 27, { ...expected, label: 'iPhone' });
+  });
+
   it('scopes terminal acknowledgements to the authenticated remote runtime', async () => {
     const registry = new PaneCommandRegistry();
     const handler = vi.fn(async () => ({ ok: true }));
