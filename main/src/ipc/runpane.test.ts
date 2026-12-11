@@ -9002,7 +9002,7 @@ describe('runpane IPC handlers', () => {
     it('refuses a bare blocked report (D-1), in runpane report\'s own flags, recording nothing', async () => {
       const registry = createRegistry();
       const bare = { panelId: terminalPanel.id, state: 'blocked', question: 'Raise 349644140 and 349644141 to P1, or keep P2?', choices: [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }] };
-      const refusal = await registry.invoke('runpane:report', [bare]).catch((error: unknown) => error);
+      const refusal = await registry.invoke('runpane:report', [bare]).catch((error: PaneError) => error);
       expect(refusal).toMatchObject({ code: 'ERR_NOTIFY_BARE', next: expect.stringContaining('--summary') });
       expect(refusal.next).not.toContain('--context');
       expect(stored.state.customState).not.toHaveProperty('agentReport');

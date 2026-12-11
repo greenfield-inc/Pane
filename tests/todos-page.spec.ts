@@ -103,7 +103,7 @@ test('the to-do page: plan beside it, comments and replies reach the right tab, 
     await expect(page.getByTestId('todo-thread-event').filter({ hasText: 'tab is closed; sent to the orchestrator' }).or(page.getByTestId('todo-thread-fold').filter({ hasText: 'tab is closed' }))).not.toHaveCount(0);
 
     // R9: a real approval on the to-do opens over the split, Esc returns, answering closes it.
-    void runpane(pane, ['notify', '--ui', 'options', '--title', 'Which currencies at launch?', '--choices', JSON.stringify([{ label: 'EUR', recommended: true }, { label: 'EUR and USD' }]), '--todo', 'T-1'], orchestrator).catch(() => undefined);
+    void runpane(pane, ['notify', '--ui', 'options', '--title', 'Which currencies at launch?', '--context', 'The price list ships this week and each currency needs its own tax table.', '--choices', JSON.stringify([{ label: 'EUR', recommended: true }, { label: 'EUR and USD' }]), '--todo', 'T-1'], orchestrator).catch(() => undefined);
     await expect.poll(async () => (await detail(page, 1)).status.status, { timeout: 20_000 }).toBe('waiting');
     const card = page.getByTestId('todo-thread-approval').filter({ hasText: 'Which currencies at launch?' });
     await card.getByTestId('todo-thread-answer').click();
