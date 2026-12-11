@@ -403,6 +403,7 @@ shell tab, `--source user`) gets no reply line.
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Explainer.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
+- **An option that needs the person's words**, such as "Change something": add `"needsText": true` to it. Picking it opens a text box with dictation in the option, and nothing goes until there are words; they come back as the reply's text with the pick. Name it by what it does, and say in its `detail` what happens to the work meanwhile ("Nothing goes out. Say what to change.").
 - **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
 - **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. A Pane tab the person must act in (a sign-in page, a prompt in a terminal) is linked as `{"label":"Sign-in tab","panel":"<panel-id>"}` and opens beside the card, so they never hunt for it; a worker names it with `runpane report --state blocked --act-in <panel-id>`, which shows it as the main action on the card (in `needs_you.files`, write the tab as its `pane://open?pane=…&panel=…` link). Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. Attach what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision.
 - **An HTML page that explains it**: make sure the person has at least one. When the card approves a plan, design or other HTML page that already explains the decision, link that page. Otherwise write one and pass it as the card's Explainer, not in its links: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you` (a status file's, or one passed as `runpane notify --context`). Start from Pane's example: `runpane docs read --doc docs/approval-page.html > page.html`, then replace the words and pictures and keep its style sheet as it is. Without either, Pane writes a plainer Explainer from the card.
@@ -610,7 +611,7 @@ beside the conversation in the calling Pane (or Session) unless you pass
 `--pane`, and reopening the same URL reloads its tab.
 
 In a Session, keep one status document at `session/index.html` in the Session
-folder: the Session's Overview tab shows it, so don't open it. Link plans, PRs,
+folder: the Session's Overview tab has it behind Show status page, so don't open it. Link plans, PRs,
 mock-ups and reports from it rather than opening each one. Open another page only when the person
 needs to look at it now, and close it once that's done (see Keep the Session
 tidy below).
@@ -767,8 +768,8 @@ Pane's worktree, so it still needs the person's approval: preview with the
 dry run and offer it.
 
 Keep one status document for this Session at `session/index.html` in the
-Session folder, and update it in place. Pane shows it in the Session's Overview
-tab, so never open it as a tab. Link plans, PRs, mock-ups, reports and other
+Session folder, and update it in place. The Session's Overview tab has it
+behind Show status page, so never open it as a tab. Link plans, PRs, mock-ups, reports and other
 pages from it instead of opening each one. Open a page beside the person only
 when they need to look at it now: a question's files, a PR waiting for their
 look, a visual tweak (`runpane panels open --url file://<path> --source agent

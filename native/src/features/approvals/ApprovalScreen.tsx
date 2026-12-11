@@ -17,7 +17,7 @@ import { useMachines } from '@/features/machines/useMachines';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { useNotifyCommand, useNotifyShared } from '@/features/notify/hooks';
 import { type AnsweredHere, isReply, notifySheetState } from '@/features/notify/notifyQuestions';
-import { QuestionForm, questionFormKey, ReplyStatusLines, RevisionLines, SentLine } from '@/features/notify/NotifySheet';
+import { accepted, QuestionForm, ReplyStatusLines, RevisionLines, SentLine } from '@/features/notify/NotifySheet';
 import { Notice } from '@/features/panes/PaneKit';
 import { useSessionView } from '@/features/sessions/hooks';
 import { sinceLabel } from '@/features/allMachines/allMachinesList';
@@ -39,6 +39,7 @@ import { approvalKindLabel, approvalLinkTarget, linkIcon, approvalListOrder, app
 import { sessionApprovalOrder } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
 import { SummaryTab } from './SummaryTab';
+import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { ACTIVATE_GUARD_MS } from '@/features/controller/FocusScope';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 
@@ -356,6 +357,7 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
   const [moreChoices, setMoreChoices] = useState(false);
+  const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView();
   const markAnswered = () => setAnsweredHere({ epoch: shared.epoch, revision: shared.revision });
   const command = useNotifyCommand(sent => {
     if (sent.type !== 'answer' && sent.type !== 'fix-reply') return;
@@ -385,7 +387,7 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
     );
   } else if (state.kind === 'question') {
     body = (
-      <QuestionForm key={questionFormKey(state.item)} item={state.item} answer={value => command.mutate([notifyAnswerCommand(state.item, value)])} busy={command.isPending}>
+      <QuestionForm item={state.item} answer={value => accepted(command.mutateAsync([notifyAnswerCommand(state.item, value)]))} busy={command.isPending}>
         {({ fields, actions }) => (
           <>
             {fields}
@@ -419,7 +421,7 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
   }
 
   return (
-    <ScrollView testID="approval-card" onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })} style={styles.fill} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
+    <ScrollView {...boxInView} testID="approval-card" onLayout={event => { const { layout } = event.nativeEvent; revealBox(event); perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true }); }} style={styles.fill} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.textMuted} colors={[theme.colors.accent]} progressBackgroundColor={theme.colors.surfaceRaised} />}>
       <View style={styles.metaRow}>
         <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />

@@ -1,6 +1,6 @@
 import type { AgentState } from '@shared/types/agentStatus';
 import type { NotifyAnswer, NotifyItem, NotifyRemoteCommand, NotifyReply, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
+import type { OrchestrationPaneOverview, OrchestrationSessionOverview, OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
 import type { PaneChatAgent } from '@shared/types/paneChat';
 import type { SessionPanelLayout, TerminalPausedMark, ToolPanel } from '@shared/types/panels';
 import type { RemotePwaAffordances, RemotePwaTerminalShortcut } from '@shared/types/remoteDaemon';
@@ -10,7 +10,7 @@ import type { JsonValue } from '@shared/validation/boundaryDecoder';
 import { DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
 import { demoChanges, demoFileDiff, demoFileText, demoFolder, demoLogs, demoSearch } from './demoFiles';
 import { demoPageHtml } from './demoPages';
-import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
+import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_BOARD, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
 
 type Listener = (channel: string, args: JsonValue[]) => void;
 
@@ -150,6 +150,7 @@ export class DemoWorkspace {
       case 'notify:remote-command': return this.notifyCommand(first as NotifyRemoteCommand);
       case 'orchestration-sessions:list': return toJson({ sessions: this.sessions.map(session => ({ ...session, paused: this.sessionMark(session), openedAt: openedAt(this.pane(session.internalSessionId)) })) });
       case 'orchestration-sessions:get': return toJson(this.sessionView(this.session(first)));
+      case 'orchestration-sessions:overview': return toJson(this.sessionOverview(this.session(first)));
       case 'orchestration-sessions:create': return toJson(this.createSession(first as { name?: string; agent?: PaneChatAgent; isPinned?: boolean }));
       case 'orchestration-sessions:update': {
         const session = this.session(first);
@@ -619,6 +620,31 @@ export class DemoWorkspace {
     const pane = this.pane(session.internalSessionId);
     const panel = this.panelsOf(pane)[0];
     return { session, internalSession: { id: pane.id, name: session.name }, panel, agent: session.agent, cwd: '/Users/you/.pane/sessions/demo', guidePath: '/Users/you/.pane/guide.md', started: true };
+  }
+
+  /** What a Session's Overview tab reads: its Panes as they are now, with the sample's pull requests. */
+  private sessionOverview(session: OrchestrationSessionRecord): OrchestrationSessionOverview {
+    const sample = session.id === DEMO_SESSION.id;
+    const panes = session.associations.map(({ paneId }): OrchestrationPaneOverview => {
+      const pane = this.pane(paneId);
+      const pr = sample ? DEMO_SESSION_BOARD.pulls[paneId] : undefined;
+      return {
+        paneId, name: pane.name, branch: pane.name, archived: pane.archived, missing: false,
+        panels: pane.panels.map(panel => ({ panelId: panel.id, title: panel.title, type: panel.tool?.type ?? 'terminal', state: panel.state, initialized: true })),
+        ...(pr && { pr: { number: pr.number, url: `https://github.com/acme/web/pull/${pr.number}`, state: 'open', checks: pr.checks, openedAt: this.ago(pr.openedMinutesAgo) } }),
+      };
+    });
+    return {
+      session, status: 'working', panes, refreshedAt: new Date().toISOString(),
+      activity: panes.map(pane => ({
+        id: `${pane.paneId}-now`, kind: pane.panels[0].state, message: '', at: this.ago(12), source: 'agent', paneId: pane.paneId, panelId: pane.panels[0].panelId,
+      })),
+      ...(sample && { previousOpenedAt: this.ago(60), statusFile: DEMO_SESSION_BOARD.statusFile }),
+    };
+  }
+
+  private ago(minutes: number): string {
+    return new Date(this.startedAt - minutes * MINUTE).toISOString();
   }
 
   private createSession(input: { name?: string; agent?: PaneChatAgent; isPinned?: boolean }): OrchestrationSessionView<{ id: string; name: string }> {

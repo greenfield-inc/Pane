@@ -6,9 +6,10 @@ import type { EditorPanelState, ToolPanel, ToolPanelType } from '@shared/types/p
 import type { RemotePwaCustomCommand } from '@shared/types/remoteDaemon';
 
 /** How the phone draws a tab. A placeholder names the computer, where the tab opens. */
-export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'placeholder';
+export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'placeholder';
 
 export function tabView(panel: ToolPanel): TabView {
+  if (overviewSessionId(panel) !== undefined) return 'overview';
   switch (panel.type) {
     case 'terminal':
     case 'chat':
@@ -23,6 +24,21 @@ export function tabView(panel: ToolPanel): TabView {
     default:
       return 'placeholder';
   }
+}
+
+const OVERVIEW_TAB = 'session-overview:';
+
+/**
+ * A Session's Overview tab. The host keeps no panel for it: the desktop draws it under this same id
+ * (`sessionOverviewTabId`), so a wide phone mirrors the desktop's split with it, and it never closes.
+ */
+function overviewPanel(session: Pick<OrchestrationSessionRecord, 'id'>, chat: ToolPanel): ToolPanel {
+  return { id: `${OVERVIEW_TAB}${session.id}`, sessionId: chat.sessionId, type: 'dashboard', title: 'Overview', state: { isActive: false }, metadata: chat.metadata };
+}
+
+/** The Session an Overview tab shows, or undefined for any other tab. */
+export function overviewSessionId(panel: Pick<ToolPanel, 'id'>): string | undefined {
+  return panel.id.startsWith(OVERVIEW_TAB) ? panel.id.slice(OVERVIEW_TAB.length) : undefined;
 }
 
 /** Strip groups, as the web phone app sorts them: agents and terminals, pages, Explorer and Diff, other tabs, desktop-only tabs. */
@@ -73,16 +89,16 @@ export function pickPanel(
 }
 
 /**
- * A Session's tabs, as on desktop: its current agent's chat first, then the
+ * A Session's tabs, as on desktop: its current agent's chat first, its Overview beside it, then the
  * workspace's own tabs. Chats of agents the Session no longer uses stay hidden.
  */
 export function sessionWorkspacePanels(
-  view: { session: Pick<OrchestrationSessionRecord, 'panelIds'>; panel: ToolPanel },
+  view: { session: Pick<OrchestrationSessionRecord, 'id' | 'panelIds'>; panel: ToolPanel },
   panels: readonly ToolPanel[],
 ): ToolPanel[] {
   const chatIds = new Set(Object.values(view.session.panelIds));
   const chat = panels.find(panel => panel.id === view.panel.id) ?? view.panel;
-  return [chat, ...panels.filter(panel => !chatIds.has(panel.id))];
+  return [chat, overviewPanel(view.session, chat), ...panels.filter(panel => !chatIds.has(panel.id))];
 }
 
 export interface NewPanelOption {

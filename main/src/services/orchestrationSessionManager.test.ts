@@ -3448,6 +3448,25 @@ describe('OrchestrationSessionManager', () => {
       expect(await fixture.manager.viewNeedsWrite('some-ordinary-pane', '2026-11-26 10:00:00', now)).toBe(true);
     });
 
+    it('tells the live board when the Session was last open before this visit', async () => {
+      const { fixture, created } = await fixtureWithSession('Board visits');
+      const pane = created.internalSession;
+      const previous = async () => (await fixture.manager.boardOverview({ sessionId: created.session.id })).previousOpenedAt;
+      const view = (lastViewedAt: string, now: string) => {
+        fixture.sessionManager.getSession(pane.id)!.lastViewedAt = lastViewedAt;
+        return fixture.manager.viewNeedsWrite(pane.id, lastViewedAt, Date.parse(now));
+      };
+      // Opened at 10:30, then again at 12:00: the board asks before or after that view is recorded.
+      fixture.sessionManager.getSession(pane.id)!.lastViewedAt = '2026-11-26 10:30:00';
+      expect(await previous()).toBe('2026-11-26T10:30:00.000Z');
+      await view('2026-11-26 10:30:00', '2026-11-26T12:00:00.000Z');
+      fixture.sessionManager.getSession(pane.id)!.lastViewedAt = '2026-11-26 12:00:00';
+      expect(await previous()).toBe('2026-11-26T10:30:00.000Z');
+      // The window regains focus two minutes later: still the same visit.
+      await view('2026-11-26 12:00:00', '2026-11-26T12:02:00.000Z');
+      expect(await previous()).toBe('2026-11-26T10:30:00.000Z');
+    });
+
     it('clears a Session when it is selected, the way a click opens it', async () => {
       const { fixture, created, record } = await fixtureWithSession('Selected work');
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');

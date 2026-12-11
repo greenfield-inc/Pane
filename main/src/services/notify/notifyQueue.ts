@@ -36,6 +36,7 @@ import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/autopilotDecision';
 import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
 import { newestFirst } from '../../../../shared/approvalOrder';
+import { needsText } from '../../../../shared/approvalReply';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
@@ -2777,8 +2778,17 @@ function withButtonLabels(item: NotifyItem, answer: NotifyAnswer): NotifyAnswer 
   return answer;
 }
 
+/** A released app, or an agent, can still answer with a bare pick where the option asks for words: it is refused and the card stays open. */
+function requireWords(item: NotifyItem, picks: readonly string[], words: string | undefined): void {
+  const bare = words?.trim() ? undefined : picks.find((pick, at) => needsText(item, at, pick));
+  if (bare === undefined) return;
+  throw new PaneError('ERR_NOTIFY_NEEDS_WORDS', `“${bare}” needs your words, so nothing was sent and the question is still open.`, 'Type what you want in the reply box, then send it.');
+}
+
 function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
   const answer = withButtonLabels(item, given);
+  if ('picks' in answer) requireWords(item, answer.picks, answer.text);
+  if ('choice' in answer) requireWords(item, [answer.choice], answer.note);
   if ('picks' in answer) {
     const text = answer.text?.trim();
     // A built-in question's typed reply is the answer itself (J12).
@@ -2800,7 +2810,9 @@ function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
     const text = answer.text.trim();
     const choice = item.choices?.find(candidate => spokenForm(candidate.label) === spokenForm(text));
     const word = choice ? undefined : compactText(item).words.findIndex(candidate => spokenForm(candidate.text) === spokenForm(text));
-    return { answer: choice?.label ?? (word !== undefined && word >= 0 ? item.choices?.[word]?.label : undefined) ?? text };
+    const named = choice?.label ?? (word !== undefined && word >= 0 ? item.choices?.[word]?.label : undefined);
+    if (named) requireWords(item, [named], undefined);
+    return { answer: named ?? text };
   }
   throw new Error(`That answer doesn't fit this ${item.ui} question.`);
 }

@@ -100,6 +100,7 @@ import {
   type OrchestrationLink,
   type OrchestrationMemberMachine,
   type OrchestrationPaneOverview,
+  type OrchestrationPanePr,
   type OrchestrationPanelOverview,
   type OrchestrationPanelReport,
   type OrchestrationReport,
@@ -140,6 +141,7 @@ import { paneChatFirstPrompt } from './paneChatMigrateOffer';
 import { readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { transcriptPrompt } from './chatTabs/transcriptFile';
+import { readSessionStatusFile } from './sessionStatusFile';
 import type { SessionMoveMark } from '../../../shared/types/sessionMove';
 import { releaseMoveHolds } from './sessionMove/restore';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
@@ -187,6 +189,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     },
   });
   private remoteMachines: RemoteMachineAccess | undefined;
+  private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
+  /** When each Session was open before the visit it is on now, by its chat Pane's id. */
+  private readonly previousVisits = new Map<string, string>();
   /** Whether a Session agent's finished turn ended with a message the person can read (sessionReply.ts). */
   private replyProbe: ReplyProbe = createReplyProbe(hostReplyProbeSources(
     paneId => this.sessionManager.getSession(paneId)?.worktreePath,
@@ -264,6 +269,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         throw new Error(`Session ${session.name} is archived; restore it before selecting it`);
       }
       // Opening a Session views its chat Pane, which is when the Session counts as last opened, and reads it.
+      this.noteVisit(session.internalSessionId, this.sessionManager.getSession(session.internalSessionId)?.lastViewedAt, Date.now());
       this.sessionManager.markSessionAsViewed(session.internalSessionId);
       const data = this.store.read();
       const viewed = viewedReadState(session.readState);
@@ -1500,6 +1506,35 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** Reads a member Pane's pull request; set once the PR watch exists. */
+  setPullRequests(pullRequestOf: (paneId: string) => OrchestrationPanePr | undefined): void {
+    this.pullRequestOf = pullRequestOf;
+  }
+
+  /** A member Pane's pull request or its checks changed: the overviews that show the Pane read again. */
+  notifyPullRequest(paneId: string): void {
+    for (const session of this.store.memberships()) {
+      if (!session.archived && session.associations.some(association => association.paneId === paneId)) this.emit('overview-updated', { sessionId: session.id });
+    }
+  }
+
+  /** A view this long after the last one starts a new visit; sooner (a window refocused) is the same one. */
+  private noteVisit(paneId: string, lastViewedAt: string | undefined, now: number): void {
+    const last = lastViewedAt ? parseSessionTimestampMs(lastViewedAt) : Number.NaN;
+    if (!Number.isNaN(last) && now - last >= NEW_VISIT_MS) this.previousVisits.set(paneId, new Date(last).toISOString());
+  }
+
+  /** The overview with what only the live board shows: the previous visit and the agent's status file. */
+  async boardOverview(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionOverview> {
+    const overview = await this.overview(selector);
+    // Read before this visit is noted, the last view is the previous visit.
+    const previousOpenedAt = this.previousVisits.get(overview.session.internalSessionId) ?? this.withComputed(overview.session).openedAt;
+    if (previousOpenedAt) overview.previousOpenedAt = previousOpenedAt;
+    const statusFile = await readSessionStatusFile(sessionWorkspacePath(overview.session.id));
+    if (statusFile) overview.statusFile = statusFile;
+    return overview;
+  }
+
   async overview(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionOverview> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
@@ -1683,6 +1718,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const record = this.store.read().sessions.find(session => session.internalSessionId === paneId);
+      if (record) this.noteVisit(paneId, lastViewedAt, now);
       if (!record || viewedReadState(record.readState)) return true;
       const lastMs = lastViewedAt ? parseSessionTimestampMs(lastViewedAt) : Number.NaN;
       return Number.isNaN(lastMs) || now - lastMs >= VIEW_REFRESH_MS;
@@ -2651,6 +2687,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       } : undefined,
     };
     if (report) overview.report = report;
+    const pr = this.pullRequestOf?.(pane.id);
+    if (pr) overview.pr = pr;
     return overview;
   }
 
@@ -2905,6 +2943,7 @@ function orderedSessions(data: OrchestrationSessionStoreData): OrchestrationSess
 
 /** A Session's view time is rewritten at most this often when there is nothing to clear (a phone's Recent orders by it). */
 const VIEW_REFRESH_MS = 60_000;
+const NEW_VISIT_MS = 5 * 60_000;
 
 /** The read state after a view: the next clock value, when a turn ended since the last view; otherwise nothing changes. */
 function viewedReadState(state: SessionReadState | undefined): SessionReadState | undefined {

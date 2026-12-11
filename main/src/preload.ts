@@ -611,7 +611,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     join: (): Promise<IPCResponse> => invokeIpc('leaderboard:join'),
     leave: (): Promise<IPCResponse> => invokeIpc('leaderboard:leave'),
     sendNow: (): Promise<IPCResponse> => invokeIpc('leaderboard:send-now'),
-    fetch: (): Promise<IPCResponse> => invokeIpc('leaderboard:fetch'),
+    fetch: (window?: '7d' | '30d'): Promise<IPCResponse> => invokeIpc('leaderboard:fetch', window),
   },
 
   // Image export (save-to-file / OS share sheet)
@@ -999,7 +999,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),
     onOrchestrationSessionActivity: on<[activity: SessionActivity]>('orchestration-sessions:activity'),
-    onOrchestrationSessionsOverviewUpdated: on<[change: { panelId: string; sessionId?: string; state: string }]>('orchestration-sessions:overview-updated'),
+    onOrchestrationSessionsOverviewUpdated: on<[change: { sessionId?: string; panelId?: string; state?: string }]>('orchestration-sessions:overview-updated'),
     
     // Project events
     onProjectUpdated: on<[project: Project]>('project:updated'),

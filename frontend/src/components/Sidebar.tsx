@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { ProjectSessionList } from './ProjectSessionList';
 import { confirmPaneArchive } from './archiveConfirm';
 import { ArchiveButton } from './ArchiveButton';
-import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
+import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
 import { PaneMarkButton } from './PaneMarkButton';
@@ -52,6 +52,9 @@ import { usePanelStore } from '../stores/panelStore';
 import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
 import { DiscordIcon } from './DiscordIcon';
+import { requestOpenSettings } from '../utils/openSettings';
+
+const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { AutopilotRailButton } from './autopilot/AutopilotNavRow';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
@@ -542,8 +545,8 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     navigateToSessions();
   };
 
-  // Home, Settings, Feedback and Discord are buttons beside this menu, so it
-  // holds only what has no button of its own.
+  // Home, Secrets, Feedback and Settings are buttons beside this menu, so it
+  // holds what has no button of its own, Discord included.
   const moreMenuItems = [
         {
           id: 'help',
@@ -603,20 +606,23 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           icon: Info,
           onClick: onAboutClick
         },
-        // macOS has this in the Pane menu.
-        ...(isMac() ? [] : [{
-          id: 'quit-and-stop-agents',
-          label: 'Quit and stop agents',
-          icon: Power,
-          onClick: () => void window.electronAPI.window.quitAndStopAgents()
-        }])
+        { id: 'discord', label: 'Discord', icon: DiscordIcon, onClick: onDiscordClick },
   ] satisfies DropdownItem[];
 
-  // The collapsed rail has Home and Settings buttons but no Feedback or Discord.
+  // Last in both menus. macOS has this in the Pane menu.
+  const quitItems = isMac() ? [] : [{
+    id: 'quit-and-stop-agents',
+    label: 'Quit and stop agents',
+    icon: Power,
+    onClick: () => void window.electronAPI.window.quitAndStopAgents()
+  }] satisfies DropdownItem[];
+
+  // The collapsed rail has Home and Settings buttons but no Secrets or Feedback.
   const compactMoreMenuItems = [
     ...moreMenuItems,
+    { id: 'secrets', label: 'Secrets', icon: Key, onClick: openSecrets },
     { id: 'feedback', label: 'Feedback', icon: MessageSquare, onClick: onFeedbackClick },
-    { id: 'discord', label: 'Discord', icon: DiscordIcon, onClick: onDiscordClick },
+    ...quitItems,
   ] satisfies DropdownItem[];
 
   // Expanded controls sit beside the window controls. The collapsed toggle stays
@@ -1126,7 +1132,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             </button>
           </div>
         )}
-        {/* One icon row: Home, then archive, Discord, Feedback, Settings and More, each with a tooltip. */}
+        {/* One icon row: Home, then Secrets, Archive, Feedback, Settings and More, each with a tooltip. */}
         <div data-testid="sidebar-footer" className="flex h-12 flex-shrink-0 items-center gap-0.5 px-2">
           <button
             type="button"
@@ -1138,12 +1144,12 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             <Home className="h-3.5 w-3.5 shrink-0" />
             {showFooterHomeLabel && <span className="min-w-0 truncate">Home</span>}
           </button>
-          <ArchiveButton className={footerIconSize} />
-          <Tooltip content="Discord" side="top">
-            <button type="button" onClick={onDiscordClick} aria-label="Discord" className={footerIconClassName}>
-              <DiscordIcon className="h-4 w-4" />
+          <Tooltip content="Secrets" side="top">
+            <button type="button" onClick={openSecrets} aria-label="Secrets" className={footerIconClassName}>
+              <Key className="h-4 w-4" />
             </button>
           </Tooltip>
+          <ArchiveButton className={footerIconSize} />
           <Tooltip content="Feedback" side="top">
             <button type="button" onClick={onFeedbackClick} aria-label="Feedback" className={footerIconClassName}>
               <MessageSquare className="h-4 w-4" />
@@ -1162,7 +1168,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 </button>
               </Tooltip>
             }
-            items={moreMenuItems}
+            items={[...moreMenuItems, ...quitItems]}
             position="top-right"
             width="sm"
           />

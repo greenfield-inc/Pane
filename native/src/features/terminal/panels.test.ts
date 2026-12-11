@@ -107,17 +107,18 @@ describe('followsHost', () => {
 });
 
 describe('sessionWorkspacePanels', () => {
-  const session = { panelIds: { claude: 'claude-chat', codex: 'codex-chat', cursor: 'cursor-chat', opencode: 'opencode-chat', pi: 'pi-chat', agy: 'agy-chat' } };
+  const session = { id: 's-1', panelIds: { claude: 'claude-chat', codex: 'codex-chat', cursor: 'cursor-chat', opencode: 'opencode-chat', pi: 'pi-chat', agy: 'agy-chat' } };
   const workspace = [panel('shell', 'terminal', 0), panel('codex-chat', 'terminal', 1), panel('claude-chat', 'terminal', 2), panel('server', 'terminal', 3)];
 
-  it('puts the current agent’s chat first, then the workspace’s own terminals, hiding other agents’ chats', () => {
+  it('puts the current agent’s chat first, the Overview beside it, then the workspace’s own terminals, hiding other agents’ chats', () => {
     const tabs = sessionWorkspacePanels({ session, panel: panel('claude-chat', 'terminal', 2) }, workspace);
-    expect(tabs.map(p => p.id)).toEqual(['claude-chat', 'shell', 'server']);
+    expect(tabs.map(p => p.id)).toEqual(['claude-chat', 'session-overview:s-1', 'shell', 'server']);
+    expect(tabs.map(tabView)).toEqual(['terminal', 'overview', 'terminal', 'terminal']);
   });
 
   it('shows the chat the host returned before the panel list includes it', () => {
     const tabs = sessionWorkspacePanels({ session, panel: panel('cursor-chat', 'terminal', 9) }, [panel('shell', 'terminal', 0)]);
-    expect(tabs.map(p => p.id)).toEqual(['cursor-chat', 'shell']);
+    expect(tabs.map(p => p.id)).toEqual(['cursor-chat', 'session-overview:s-1', 'shell']);
   });
 });
 

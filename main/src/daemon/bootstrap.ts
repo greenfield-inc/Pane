@@ -508,8 +508,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     panes: sessionManager,
     gitStatus: gitStatusManager,
     journal: workspaceJournal,
+    onPullRequest: paneId => orchestrationSessionManager.notifyPullRequest(paneId),
     logger,
   });
+  orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));
   // Loop runs go through the registry's `runpane panes create`, which exists once handlers are registered.
   const loopManager = new LoopManager({
     repo: new LoopRepository(() => databaseService.getDb()),

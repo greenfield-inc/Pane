@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
-import { ChevronDown, ShieldOff } from 'lucide-react';
+import { ChevronDown, Shield, ShieldOff, Sparkles } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { Dropdown } from '../ui/Dropdown';
 import { choiceName, isRiskyMode, modelSummary, paneFullAccessOn, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
@@ -15,14 +15,15 @@ export function riskySetting(arranged: ComposerControls): AgentChatConfigOption 
 }
 
 /**
- * The permission mode's name, which opens the mode list; amber with an open shield for a mode that
- * never asks (D-267), and while Pane's Full access is on (`risky`). On a phone each choice is a 44px row.
+ * The permission mode, a shield and its name, which opens the mode list; amber with an open shield for a
+ * mode that never asks (D-267), and while Pane's Full access is on (`risky`). Narrow, only the shield shows.
+ * On a phone each choice is a 44px row.
  */
 export function ChatModeChip({ control, risky, phone, disabled, configure }: { control: AgentChatConfigOption; risky: boolean; phone: boolean; disabled: boolean; configure: Configure }) {
   return <Dropdown className="chat-anchor chat-anchor-mode" position="top-right" width="md" selectedId={control.currentValue} selectedMark="check" menuLabel={control.name} itemClassName={phone ? 'min-h-11' : undefined}
     items={control.options.map(option => ({ id: option.value, label: option.name, onClick: () => { if (option.value !== control.currentValue) configure(control.id, option.value); } }))}
     trigger={<button type="button" disabled={disabled} title={`${control.name}: ${choiceName(control)}`} className="chat-chip chat-mode" data-tone={risky ? 'warning' : undefined}>
-      {risky && <ShieldOff className="chat-chip-icon" aria-hidden />}
+      {risky ? <ShieldOff className="chat-chip-icon" aria-hidden /> : <Shield className="chat-chip-icon" aria-hidden />}
       <span className="sr-only">{control.name}: {choiceName(control)}</span><span className="chat-chip-label" aria-hidden>{choiceName(control)}</span>
     </button>} />;
 }
@@ -49,13 +50,14 @@ function Field({ control, disabled, configure }: { control: AgentChatConfigOptio
 
 /**
  * The model, then its effort muted: "Opus 5.5 Medium", read out as "Model and options: Opus 5.5 · Medium".
- * The chevron says it is a menu, so it stays at every width.
+ * The chevron says it is a menu, so it stays at every width; in a very narrow box an icon stands in for the names.
  */
 function ModelName({ arranged }: { arranged: ComposerControls }) {
   const summary = modelSummary(arranged);
   const { model, effort } = triggerLabels(arranged);
   return <>
     <span className="sr-only">Model and options: {summary}</span>
+    <Sparkles className="chat-chip-icon chat-model-icon" aria-hidden />
     {(model || !effort) && <span className="chat-model-name" aria-hidden>{model ?? summary}</span>}
     {effort && <span className="chat-model-effort" aria-hidden>{effort}</span>}
     <ChevronDown className="chat-model-chevron" aria-hidden />

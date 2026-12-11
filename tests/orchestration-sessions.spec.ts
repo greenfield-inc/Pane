@@ -87,6 +87,11 @@ for (const theme of ['light', 'night-owl']) {
   }
 }
 
+/** Opens one of the live board's folds: the Session's Panes, or its goal and activity. */
+async function openOverviewFold(page: Page, title: string): Promise<void> {
+  await page.getByTestId('session-overview').locator('summary').filter({ hasText: title }).click();
+}
+
 test('empty and folded sidebar sections keep their actions beside the headings', async ({ page }) => {
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -204,7 +209,8 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   const roadmapOverview = page.getByTestId('session-overview');
   await expect(roadmapOverview.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByRole('heading', { name: 'Associated Panes', exact: true })).toBeVisible();
+  await expect(roadmapOverview.getByText('No work yet. Each Pane that joins this Session shows up here.', { exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Goal and activity');
   await expect(roadmapOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
   await expect(roadmapOverview.getByText('Created Session “Roadmap”.', { exact: true })).toBeVisible();
   await expect(roadmapOverview.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();
@@ -257,6 +263,7 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('heading', { level: 1, name: 'Onboarding', exact: true })).toBeAttached();
   const onboardingOverview = page.getByTestId('session-overview');
   await expect(onboardingOverview.getByRole('heading', { name: 'Onboarding', exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Goal and activity');
   await expect(onboardingOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
   await expect(onboardingOverview.getByText('Onboarding context stays here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Checklist context stays here.', { exact: true })).toHaveCount(0);
@@ -545,7 +552,7 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   // Sessions start collapsed until you open them.
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Expand Doozy fixes Panes' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Pane/managed pane sidebar', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('sidebar').getByRole('group', { name: 'Pinned', exact: true }).getByText('Pinned pane', { exact: true })).toBeVisible();
 
@@ -556,13 +563,13 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: 'Expand Pane evolution Panes' }).press('Enter');
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeVisible();
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeVisible();
   await expect(page.getByText('missing-pane', { exact: true })).toHaveCount(0);
   await evolutionRow.click();
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
   await childrenToggle.click();
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeHidden();
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Expand Pane evolution Panes' }).click();
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
 
@@ -579,6 +586,8 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
 
   await expect(page.getByRole('heading', { level: 1, name: 'Pane evolution', exact: true })).toBeAttached();
   const evolutionOverview = page.getByTestId('session-overview');
+  await openOverviewFold(page, 'Panes');
+  await openOverviewFold(page, 'Goal and activity');
   await expect(evolutionOverview.getByText('Unstarted terminal', { exact: true })).toBeVisible();
   await expect(evolutionOverview.getByText('Initialized terminal', { exact: true })).toBeVisible();
   await expect(evolutionOverview.getByText('Working', { exact: true })).toBeVisible();
@@ -1341,7 +1350,9 @@ test('Session overview refreshes for associated Pane activity without reacting t
   await trackedSessionRow.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Tracked Session', exact: true })).toBeAttached({ timeout: 10_000 });
   const overview = page.getByTestId('session-overview');
-  await expect(overview.getByText('Tracked Pane', { exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Panes');
+  const panes = overview.locator('details').filter({ has: page.locator('summary', { hasText: 'Panes' }) });
+  await expect(panes.getByText('Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('feature/tracked', { exact: true })).toBeVisible();
   await expect(overview.getByText('Tracked terminal', { exact: true })).toBeVisible();
   const initialOverviewCalls = await page.evaluate(() => {
@@ -1389,7 +1400,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(initialOverviewCalls + 1);
-  await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
+  await expect(panes.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('feature/renamed · archived', { exact: true })).toBeVisible();
   await expect(overview.getByText('Renamed terminal', { exact: true })).toBeVisible();
   await expect(overview.getByText('Uncommitted changes', { exact: true })).toBeVisible();
@@ -1435,7 +1446,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(callsAfterAssociatedEvents);
-  await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
+  await expect(panes.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('Should stay visible', { exact: true })).toHaveCount(0);
 });
 
@@ -1850,7 +1861,7 @@ test('the Overview is the first tab of every Session\'s right split, beside the 
   await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
   await expect(groupStrips.nth(1).getByRole('button', { name: 'Close Overview' })).toHaveCount(0);
   const overviewPanel = page.locator(`[data-panel-group-id] [role="tabpanel"]`).filter({ has: page.getByRole('heading', { level: 2, name: 'Roadmap', exact: true }) });
-  await expect(overviewPanel.getByText('Plan the next release.', { exact: true })).toBeVisible();
+  await expect(overviewPanel.getByTestId('session-board')).toBeVisible();
   // The right sidebar keeps Files and Changes only.
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(page.getByRole('tablist', { name: 'Session inspector' }).getByRole('tab')).toHaveText(['Files', 'Changes', 'To-dos']);
@@ -3925,7 +3936,7 @@ test('T-117: a reply that lands behind the Overview or in a blurred window stays
   await expect.poll(marks).toBeGreaterThan(before);
 });
 
-test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves on to the next', async ({ page }) => {
+test('T-88: ⇧↩ in a Session\'s column picks the recommended option, and ↩ sends it and moves on to the next', async ({ page }) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -3944,9 +3955,12 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   await page.getByTestId('session-approvals-button').click();
   const split = page.getByTestId('session-approval-split');
   await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
-  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
+  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
   await split.getByRole('radio', { name: /Rename it/ }).focus();
   await page.keyboard.press('Shift+Enter');
+  await expect(split.getByRole('radio', { name: /Rename it/ })).toHaveAttribute('aria-checked', 'true');
+  expect(await answers()).toEqual([]);
+  await page.keyboard.press('Enter');
   await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);

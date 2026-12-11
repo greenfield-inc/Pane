@@ -12,19 +12,14 @@ async function openedExternalUrls(page: Page): Promise<string[]> {
   ).__paneTestElectronMock.getOpenedExternalUrls());
 }
 
-test('sidebar Discord action opens the community invite', async ({ page }) => {
+test('Discord in the sidebar ⋯ menu opens the community invite', async ({ page }) => {
   await installElectronApiMock(page, {
     initialPreferences: { hide_discord: 'true', hide_welcome: 'true' },
   });
   await gotoApp(page);
 
-  const feedback = page.getByRole('button', { name: 'Feedback', exact: true });
-  const discord = page.getByRole('button', { name: 'Discord', exact: true });
-  await expect(feedback).toBeVisible();
-  await expect(discord).toBeVisible();
-  // One icon row: Discord, then Feedback.
-  expect(await discord.evaluate((element) => element.nextElementSibling?.getAttribute('aria-label'))).toBe('Feedback');
-  await discord.click();
+  await page.getByTestId('sidebar-footer').getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Discord' }).click();
 
   await expect.poll(() => openedExternalUrls(page)).toContain(inviteUrl);
 });
@@ -38,7 +33,7 @@ test('sidebar footer keeps utility controls reachable at minimum width', async (
 
   const sidebarBounds = await page.getByTestId('sidebar').boundingBox();
   if (!sidebarBounds) throw new Error('Sidebar has no visible bounds');
-  for (const name of ['New project', 'Home', /^Archive: /, 'Discord', 'Feedback', 'Settings', 'More']) {
+  for (const name of ['New project', 'Home', 'Secrets', /^Archive: /, 'Feedback', 'Settings', 'More']) {
     const button = page.getByRole('button', { name, exact: true }).first();
     await expect(button).toBeVisible();
     const buttonBounds = await button.boundingBox();

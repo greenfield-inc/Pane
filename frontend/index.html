@@ -203,7 +203,7 @@
           const attach = el('button', 'chat-icon', {});
           attach.type = 'button';
           attach.tabIndex = -1;
-          attach.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus h-4 w-4" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>';
+          attach.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-paperclip h-4 w-4" aria-hidden="true"><path d="M13.234 20.252 21 12.3"></path><path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"></path></svg>';
           const send = el('button', 'chat-send', {});
           send.type = 'button';
           send.disabled = true;
@@ -216,9 +216,9 @@
                   el('div', 'agent-chat chat-tab absolute inset-0 flex min-h-0 flex-col', {},
                     el('div', 'min-h-0 flex-1'),
                     el('div', 'chat-composer-footer', {},
-                      el('div', 'chat-composer chat-composer-line', {},
-                        el('div', 'chat-composer-actions', {}, attach, el('div', 'chat-input-box', {}, input), el('div', 'chat-composer-end', {}, send))),
-                      el('div', 'chat-statusline', {})))),
+                      el('div', 'chat-composer', {},
+                        el('div', 'chat-input-box', {}, input),
+                        el('div', 'chat-composer-actions', {}, attach, el('div', 'chat-composer-end', {}, send)))))),
                 dock ? el('div', 'flex-shrink-0 border-t border-border-primary', { height: `${dock}px` },
                   el('div', 'h-8 border-b border-border-primary bg-surface-primary')) : ''),
               inspector ? el('div', 'flex-shrink-0 border-l border-border-primary bg-bg-primary', { width: `${inspector}px` },
