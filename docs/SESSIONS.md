@@ -302,11 +302,21 @@ dropped, and a waiting confirmation or Undo toast closes.
 No snapshot is taken, no launch gets `--snapshot`, and no tab gets `AGENT_FARM_SNAPSHOT`.
 
 **New** at the top of the sidebar opens one dialog with a Session/Pane toggle
-on top and that kind's form below. When the desktop has saved other machines,
-a **Machine** picker sits between them. It starts on the machine you last
-created on from this computer (the first time, the machine the app is on) and
-dims machines that are offline or still connecting; they can't be picked until
-they answer. Repositories, branches, WSL distributions and agents come from the
+on top and that kind's form below. A Session shows **What is this Session
+for?** (focused when the dialog opens) and a name, both optional; a Pane shows
+its repository and name. Everything else is under one collapsed **Advanced**
+section at its defaults: for a Session the agent (the collapsed row names it,
+such as "Claude · default"), Run agent in, Start pinned and the launch
+settings; for a Pane the base branch, Add to Session, Start pinned and the
+worktree options.
+
+When the desktop has saved other machines, New starts on the machine selected
+in the sidebar and says so in one line ("On Mac mini · Change"); **Change**
+shows the **Machine** picker, which is also under Advanced. With **All
+machines** selected the picker is in the form, starting on the machine you
+last created on from this computer when it is online, else the machine the app
+is on. The picker dims machines that are offline or still connecting; they
+can't be picked until they answer. Repositories, branches, WSL distributions and agents come from the
 picked machine. Create runs there; Pane then switches to that machine and opens
 what you created. A Pane created on another machine starts at the repository
 level and does not join the Session you have open.
@@ -391,7 +401,7 @@ Project implementation belongs in an appropriate Pane/worktree.
 
 ## Windows and WSL runtimes
 
-On Windows, **Create Session → Run agent in** appears directly below the agent
+On Windows, **Create Session → Advanced → Run agent in** appears below the agent
 picker when WSL reports installed distributions. Windows is the default on every
 creation. Choose a named distribution to run the agent there; install the agent
 inside that distribution first. Cursor is available when WSL is selected.
@@ -520,8 +530,8 @@ To reopen an older conversation by hand, run
 ## Session sidebar and archive
 
 Pinned is the first sidebar category and can contain both Session chats and
-Panes. Right-click a Session, or use the ⋯ button that appears on hover, to pin or unpin it, or turn on **Start pinned** in
-Create Session to pin it from the start. The dialog remembers that toggle for
+Panes. Right-click a Session, or use the ⋯ button that appears on hover, to pin or unpin it, or turn on **Start pinned** under
+Advanced in Create Session to pin it from the start. The dialog remembers that toggle for
 the next Session (on the desktop in Pane's config, in the remote web app on
 that device). The pin preference survives restarts; an archived Session stays
 out of Pinned until it is restored. RunPane can set the same preference with
