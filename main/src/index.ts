@@ -5,8 +5,6 @@ import './versionQuery';
 import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
-// Load ReadableStream polyfill before any other imports
-import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
 import { syntheticInputInFlight } from './services/browser/pageDriver';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
@@ -1867,18 +1865,8 @@ if (launchRemoteSetup) {
     const shutdownStartTime = Date.now();
     logToFile('Phase 1: sending Ctrl+C to all terminals');
     console.log('[Main] Graceful shutdown: sending Ctrl+C to all terminals...');
-    const signaledPanels = terminalPanelManager.sendCtrlCToAll();
+    const signaledPanels = await terminalPanelManager.interruptAllTerminals();
     logToFile(`Signaled ${signaledPanels.length} terminals: ${signaledPanels.join(', ')}`);
-    if (signaledPanels.length > 0) {
-      // Send a second Ctrl+C after a short delay to ensure Claude exits
-      await new Promise(resolve => setTimeout(resolve, 200));
-      terminalPanelManager.sendCtrlCToAll();
-      logToFile('Sent second Ctrl+C, waiting 2s...');
-      // Wait for Claude to fully exit and release session locks
-      console.log(`[Main] Waiting for ${signaledPanels.length} terminal(s) to exit (2s)...`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      logToFile('2s wait complete');
-    }
 
     // Phase 2: Save terminal states and mark CLI agent terminals as interrupted
     logToFile('Phase 2: saving terminal states');

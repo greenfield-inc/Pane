@@ -422,7 +422,7 @@ export function questionSubtitle(item: NotifyItem): string | undefined {
 
 /**
  * The id `notify:summary-page` takes for `item` on the machine the phone is connected to. Only
- * that machine's own approvals have a Summary there: one it shows from another saved machine
+ * that machine's own approvals have an Explainer there: one it shows from another saved machine
  * (`machineId` set to that machine) is null, and opens from that machine instead.
  */
 export function summaryItemId(item: NotifyItem): string | null {

@@ -176,6 +176,24 @@ Daemon setup also forwards Pane remote-host options:
 --print-only
 ```
 
+### Running a Command in a Tab
+
+Run a test suite, a build or a server where the person can watch it, and get its
+output and exit status back:
+
+```bash
+runpane run --wait -- pnpm test
+runpane run --wait --timeout 10m --json -- make build
+runpane run -- pnpm dev
+```
+
+The command gets its own terminal tab in this Pane (`--pane <pane-id>` picks
+another). Quote a command with pipes or `&&` as one string. With `--wait`,
+runpane exits with the command's own status; 124 means the wait passed
+`--timeout` and the command is still running, and 125 means Pane could not start
+the command or lost it. The finished tab keeps its output, how the command ended
+and a **Run again** button. Pane never runs the command again by itself.
+
 ### Watching the Workspace
 
 `runpane watch` waits for workspace transitions from the Pane daemon without

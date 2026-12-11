@@ -178,6 +178,7 @@ runpane watch --session <id|name> --follow --ready-settle 1m --blocked-settle 15
 runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
+runpane run --wait --timeout 10m --json -- pnpm test
 ```
 
 `runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.
@@ -241,6 +242,8 @@ For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), r
 `runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.
 
 `runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.
+
+`runpane run [--wait] -- <command>` runs a command in its own terminal tab in this Pane, where the person can watch it, with the same shell, folder, environment and WSL handling as other tabs. Everything after `--` becomes one line for that shell, joined with spaces. With `--wait` it prints the tab's text (stdout and stderr mixed, the last 200 lines unless `--limit` says otherwise, and it says when earlier lines are not in it: a tab keeps roughly 2,500) and exits with the command's own status, or 128 plus the number for a signal on macOS and Linux. Exit 124 means the wait passed `--timeout` and the command is still running; 125 means Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. `--json` adds `outcome`: `exited`, `timeout`, `stopped`, `failed-to-start`, `unknown`, or `running` without `--wait`. The finished tab stays open with its output, how it ended and Run again. Only Run again starts the command a second time: showing the tab, resuming a Pane or Session, restarting Pane and recovering the terminal host never do, and `panels resume` refuses it. `panels list`, `panels screen` and `panels wait --for exit` return the same state in `command`, never the command line: a read-only viewer can read them, so the tab is also named after the program alone unless `--title` says otherwise. A wait is for one run, and answers `unknown` when Run again has started another since.
 
 `runpane panels input` sends exact input bytes to one terminal panel. Prefer `--input-file` for newlines, Ctrl-C, quotes, or shell-sensitive text.
 
@@ -352,7 +355,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.
 - `repos rename`: Rename a repository saved in the running Pane app.
 - `secrets list`: List the Pane secrets on this machine: typed secrets, 1Password references and live leases, with when and where each was set. Never shows a value.
-- `secrets set`: Save a Pane secret, adding or replacing it. Reads the value from stdin.
+- `secrets set`: Save a Pane secret, adding or replacing it, or the website agents start at with it. Reads the value from stdin.
 - `secrets delete`: Delete a Pane secret from this machine and, through sync, from your other machines.
 - `secrets exec`: Run a command with Pane secrets in its environment. Nothing prints a value.
 - `secrets request`: Ask the person for a secret on a masked card. Pane saves what they type as a Pane secret and never returns it.
@@ -373,7 +376,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `browser screenshot`: Pane's browser, shared with the person, signed in as them. Capture the tab as a PNG image.
 - `browser click`: Pane's browser, shared with the person, signed in as them. Click an element by its ref from browser_snapshot, or a point in the page.
 - `browser type`: Pane's browser, shared with the person, signed in as them. Type text into a field by its ref from browser_snapshot.
-- `browser fill`: Pane's browser, shared with the person, signed in as them. Fill a field with a login the person saved for the page's site, without its value ever reaching you.
+- `browser fill`: Pane's browser, shared with the person, signed in as them. Fill a field with a Pane secret, such as a site's password, without its value ever reaching you.
 - `browser press`: Pane's browser, shared with the person, signed in as them. Press a key or chord, such as Enter, Escape, Tab, ArrowDown or Meta+A.
 - `browser select`: Pane's browser, shared with the person, signed in as them. Choose options in a select element by its ref from browser_snapshot.
 - `browser scroll`: Pane's browser, shared with the person, signed in as them. Scroll the page, or an element by its ref, by a number of pixels.
@@ -420,7 +423,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `messages show`: Show one agent-to-agent message and its replies.
 - `messages wait`: Wait for the reply to a message you sent, and print it.
 - `panels submit-composer`: Submit an agent composer using the panel-appropriate key sequence.
-- `panels wait`: Wait for a terminal panel to initialize, become ready/idle, or contain text.
+- `panels wait`: Wait for a terminal panel to initialize, become ready/idle, contain text, or exit.
+- `run`: Run a command in its own terminal tab that the person can watch, and with --wait get its output and exit status.
 - `panels resume`: Restart a stopped terminal panel in place, resuming its agent's conversation.
 - `panels pause`: Pause a terminal tab: stop its process and keep its agent's conversation until it is resumed.
 - `panels last-message`: Read an agent's last reply from its transcript, without scraping the screen.
@@ -531,7 +535,7 @@ runpane repos get [--repo <selector>] [--json] [--pane-dir <path>]
 runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]
 runpane repos rename --repo <selector> --name <name> --yes [--json] [--pane-dir <path>]
 runpane secrets list [--project <project>] [--json] [--pane-dir <path>]
-runpane secrets set --project <project> --name <name> --yes [--json] [--pane-dir <path>]
+runpane secrets set --project <project> --name <name> [--site <url,...>] --yes [--json] [--pane-dir <path>]
 runpane secrets delete --project <project> --name <name> --yes [--json] [--pane-dir <path>]
 runpane secrets exec --project <project> [--only <name,...>] [--env <VAR=NAME>]... [--file <name>]... [--pane-dir <path>] -- <command>...
 runpane secrets request --project <project> --name <name> --title <text> --reason <text> [--json] [--pane-dir <path>]
@@ -552,7 +556,7 @@ runpane browser snapshot [--tab <tab-id>] [--json] [--pane-dir <path>]
 runpane browser screenshot [--tab <tab-id>] [--full-page] [--json] [--pane-dir <path>]
 runpane browser click [--tab <tab-id>] (--ref <ref>|--x <x> --y <y>) [--button <left|right|middle>] [--double] [--json] [--pane-dir <path>]
 runpane browser type [--tab <tab-id>] --ref <ref> --text <text> [--clear] [--submit] [--json] [--pane-dir <path>]
-runpane browser fill [--tab <tab-id>] --ref <ref> --project <project> --name <name> [--json] [--pane-dir <path>]
+runpane browser fill [--tab <tab-id>] --ref <ref> --project <project> --name <name> [--confirm-site] [--json] [--pane-dir <path>]
 runpane browser press [--tab <tab-id>] --key <key> [--ref <ref>] [--json] [--pane-dir <path>]
 runpane browser select [--tab <tab-id>] --ref <ref> --values <values> [--json] [--pane-dir <path>]
 runpane browser scroll [--tab <tab-id>] [--ref <ref>] [--dx <pixels>] [--dy <pixels>] [--json] [--pane-dir <path>]
@@ -606,7 +610,8 @@ runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [-
 runpane messages show <message> [--json] [--pane-dir <path>]
 runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]
 runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json] [--pane-dir <path>]
-runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]
+runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]
+runpane run [--wait [--timeout <duration>]] [--pane <pane-id>] [--title <title>] [--limit <count>] [--focus] [--source user|agent] [--json] [--pane-dir <path>] -- <command>...
 runpane panels resume --panel <panel-id> [--wait-ready] [--ready-timeout-ms <ms>] --yes [--json] [--pane-dir <path>]
 runpane panels resume (--session <id|name>|--all-stopped) [--wait-ready] [--ready-timeout-ms <ms>] [--concurrency <count>] --yes [--json] [--pane-dir <path>]
 runpane panels pause --panel <panel-id> --yes [--json] [--pane-dir <path>]
@@ -757,7 +762,8 @@ Brief tools:
 - `panels input`: Send input bytes to a terminal panel.
 - `panels submit`: Send text plus terminal Enter to a terminal panel.
 - `panels submit-composer`: Submit an agent composer with the key for its current state.
-- `panels wait`: Wait for terminal initialized, ready, idle, or text state with compact output.
+- `panels wait`: Wait for terminal initialized, ready, idle, text, or exit state with compact output.
+- `run`: Run a command in its own terminal tab the person can watch; with --wait, get its output and exit status.
 - `panels resume`: Restart a stopped terminal panel in place (same panel id), resuming its agent's conversation.
 - `watch`: Wait for workspace events from the durable daemon journal; follow uses conservative cadence and quiet expiry by default.
 - `notify`: Ask the person a question wherever they are and wait for the answer; prefer it to asking in the terminal.
@@ -832,7 +838,7 @@ These flags are consumed by local daemon-control commands:
 --ready-timeout-ms <milliseconds>
 --concurrency <count>
 --limit <count>
---for <initialized|ready|idle|text>
+--for <initialized|ready|idle|text|exit>
 --contains <text>
 --interval-ms <milliseconds>
 --text <text>
@@ -887,6 +893,7 @@ These flags are consumed by local daemon-control commands:
 --env-remove <name,...>
 --project <project>
 --only <name,...>
+--site <url,...>
 --reason <text>
 --id <lease-id>
 --epoch <epoch>

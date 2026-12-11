@@ -333,13 +333,15 @@ function TodosList({ onOpen, lastOpened }: { onOpen: (number: number) => void; l
         event.preventDefault();
         setGrouping(nextGrouping(grouping));
       } else if (key === 'c') {
+        // A watched computer hides New to-do, so its key does nothing either.
+        if (readOnlyHost) return;
         event.preventDefault();
         setCreating(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [askAction, askSnooze, confirm, creating, current, currentStop, foldGroup, grouping, openEntry, selectedIndex, setGrouping, snoozing, stops]);
+  }, [askAction, askSnooze, confirm, creating, current, currentStop, foldGroup, grouping, openEntry, readOnlyHost, selectedIndex, setGrouping, snoozing, stops]);
 
   const loadLine = gate && gate.state !== 'normal' && gate.line ? gate.line : null;
 

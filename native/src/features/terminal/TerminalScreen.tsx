@@ -400,7 +400,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   };
 
   // The footer floats over the one tab that leaves room for it (the approval's card scrolls on under
-  // its glass); under any other (a Summary, a file, a page) it sits below the body, in flow.
+  // its glass); under any other (an Explainer, a file, a page) it sits below the body, in flow.
   const floats = leadingTab !== undefined && leadingTab.id === leading?.footerFloatsOver;
   const footerOver = floats && leading?.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null;
   const footerUnder = !floats && leading?.footer ? leading.footer : null;

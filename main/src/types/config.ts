@@ -1,4 +1,4 @@
-import type { PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta } from '../services/paneSecrets';
+import type { PaneLoginMeta, PaneSecretMeta, PaneSecretReferenceMeta, PaneSecretSitesMeta } from '../services/paneSecrets';
 import type { AppConfig as SharedAppConfig } from '../../../shared/types/config';
 import type { LeaderboardConfig } from '../../../shared/types/leaderboard';
 import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
@@ -10,7 +10,9 @@ export interface AppConfig extends SharedAppConfig {
   paneSecrets?: Record<string, PaneSecretMeta>;
   /** 1Password references by `<project>/<NAME>`. Addresses only: their values exist only in leases. */
   paneSecretReferences?: Record<string, PaneSecretReferenceMeta>;
-  /** Typed logins by `<project>/<NAME>` and their sites. The stored value holds the sites too, and a fill needs both to agree. */
+  /** Where agents start with a normal secret, typed or from 1Password, by `<project>/<NAME>`. A hint: it limits nothing. */
+  paneSecretSites?: Record<string, PaneSecretSitesMeta>;
+  /** Typed strict secrets (logins) by `<project>/<NAME>` and their sites. The stored value holds the sites too, and a fill needs both to agree. */
   paneLogins?: Record<string, PaneLoginMeta>;
   /** Lease length per secret project, in ms (default 24 h). */
   secretLeaseLengths?: Record<string, number>;

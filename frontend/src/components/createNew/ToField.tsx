@@ -5,6 +5,7 @@ import { cn } from '../../utils/cn';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { filterSessionChoices, type SessionChoice } from '../../utils/sessionChoices';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
+import { isImeComposing } from '../../utils/ime';
 
 const GROUP_LABELS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' } satisfies Record<SessionChoice['group'], string>;
 
@@ -97,7 +98,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isImeComposing(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       move(event.key === 'ArrowDown' ? 1 : -1);

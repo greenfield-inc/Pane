@@ -209,7 +209,7 @@ are no tabs on the phone.
 - **A document** opens full screen with nothing to answer, and "‹ Back to Q-14
   to answer" returns to the approval. HTML files are read through the phone's
   connection (`autopilot:read-doc` with `{ inline: true }`) and show as their
-  page as the Summary does: JavaScript off, nothing loaded from the network,
+  page as the Explainer does: JavaScript off, nothing loaded from the network,
   anchors followed and web links opened in the phone's browser. Audio and
   video aren't sent to the phone: it says the file plays in Pane on the
   computer. A web address

@@ -45,7 +45,7 @@ import { ErrorDialog } from './components/ErrorDialog';
 import { PermissionDialog } from './components/PermissionDialog';
 import { DISCORD_INVITE_URL } from './components/DiscordIcon';
 import { ResumeSessionsDialog } from './components/ResumeSessionsDialog';
-import { showActionError, useErrorStore } from './stores/errorStore';
+import { showActionError, useErrorStore, reportActionFailure } from './stores/errorStore';
 import { useSessionStore } from './stores/sessionStore';
 import { openLink } from './utils/openLink';
 import { LinkPopoverHost } from './components/links/LinkPopover';
@@ -1111,7 +1111,7 @@ function App() {
             onFeedbackClick={() => setIsFeedbackOpen(true)}
             onDiscordClick={() => {
               capture('discord_clicked', { source: 'sidebar' });
-              void window.electronAPI.openExternal(DISCORD_INVITE_URL);
+              void reportActionFailure('Could not open Discord', window.electronAPI.openExternal(DISCORD_INVITE_URL));
             }}
             onUpdateAvailableClick={() => void openAvailableUpdate()}
           />
@@ -1182,6 +1182,8 @@ function App() {
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
+            // A host switch brings another host's list: its selection starts over.
+            key={resumableSessions.map(session => session.sessionId).join('\n')}
             isOpen={isResumeDialogOpen}
             onClose={() => setIsResumeDialogOpen(false)}
             sessions={resumableSessions}

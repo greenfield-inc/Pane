@@ -181,7 +181,7 @@ export interface WorkerQuestion {
   compact?: NotifyItem['compact'];
   /** Set when Pane tidied its question by rule: the question and context as sent. */
   asSent?: NotifyItem['asSent'];
-  /** Its own Summary page, and its status file (read for where it stands). */
+  /** Its own Explainer page, and its status file (read for where it stands). */
   summaryPage?: string;
   statusFile?: string;
   /** To-dos (D-408): the to-do the worker's question is about. */
@@ -2299,6 +2299,9 @@ export class NotifyQueue extends EventEmitter {
     delete entry.item.secretError;
     entry.item.answerSummary = summary;
     entry.item.answeredOn = device;
+    entry.item.answeredBy = { by: 'you' };
+    entry.item.quiet = undefined;
+    entry.item.readyAgain = undefined;
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);
@@ -2336,6 +2339,8 @@ export class NotifyQueue extends EventEmitter {
     entry.item.answeredOn = undefined;
     entry.item.answeredBy = undefined;
     entry.item.dismissedAt = undefined;
+    // A chat tab question's typed answer rode along as a reply "Sent to" its agent: it never left.
+    if (entry.item.reply?.state === 'sent') entry.item.reply = undefined;
     this.save(entry);
     this.queue = [id, ...this.queue];
     this.skipped.delete(id);

@@ -35,7 +35,9 @@ export const ChangesList = memo(function ChangesList({
   const hostRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [storedActiveIndex, setActiveIndex] = useState(0);
+  // A reload can leave fewer rows than the stored index: the last row is then the active one.
+  const activeIndex = Math.min(storedActiveIndex, Math.max(0, rows.length - 1));
   const typeBuffer = useRef('');
   const typeTimer = useRef<number | null>(null);
   const listId = useMemo(() => `changes-list-${sessionId.replace(/[^a-zA-Z0-9_-]/g, '-')}-${scopeKey.replace(/[^a-zA-Z0-9_-]/g, '-')}`, [scopeKey, sessionId]);
