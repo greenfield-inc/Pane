@@ -20,7 +20,7 @@ const terminal = (id: string, title: string, position: number) => ({
 const repositoryTabs = [terminal('isolation-shell', 'Shell', 0), terminal('isolation-scratch', 'Scratch', 1)];
 
 interface IsolationMock {
-  emitRemoteDaemonResyncRequested(event: { hostChanged: boolean }): void;
+  emitRemoteDaemonResyncRequested(event: { hostChanged: boolean; restoreId?: number }): void;
   emitPanelDeleted(panelId: string, sessionId: string): void;
 }
 
@@ -71,15 +71,16 @@ test('a tab closed from elsewhere leaves the repository view', async ({ page }) 
 
 test('the repository view stays open through a resync that could not read its Pane, and closes when the host no longer has it', async ({ page }) => {
   await openRepositoryView(page);
-  const resyncWith = (answer: { success: false; error: string }) => page.evaluate((response) => {
+  /** Resyncs with this answer to the read of the open Pane, and returns once the app reports the resync finished. */
+  const resyncWith = (answer: { success: false; error: string }) => page.evaluate((response) => new Promise<void>((finished) => {
     Object.assign(window.electronAPI.sessions, { get: async () => response });
+    Object.assign(window.electronAPI.remoteDaemon, { restoreComplete: async () => { finished(); } });
     // SAFETY: installElectronApiMock defines this control before the app loads.
-    (window as typeof window & { __paneTestElectronMock: IsolationMock }).__paneTestElectronMock.emitRemoteDaemonResyncRequested({ hostChanged: false });
-  }, answer);
+    (window as typeof window & { __paneTestElectronMock: IsolationMock }).__paneTestElectronMock.emitRemoteDaemonResyncRequested({ hostChanged: false, restoreId: 1 });
+  }), answer);
 
   // The read failed on the way: nothing is known about the Pane, so the view is left alone.
   await resyncWith({ success: false, error: 'Remote connection interrupted: the host response was incomplete.' });
-  await expect(page.getByRole('status').filter({ hasText: 'Reconnecting' })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Scratch', exact: true })).toBeVisible();
 
   // The host answered that it has no such Pane: the view closes.

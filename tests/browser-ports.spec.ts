@@ -310,6 +310,31 @@ test.describe('DevTools', () => {
     expect(await openedFor(page)).toEqual([7, 7]);
   });
 
+  test('close again when the call to open them is refused outright', async ({ page }) => {
+    await openBrowserPanel(page, 'http://localhost:5173/app');
+    await loadConfig(page, 'local');
+    await pageLoads(page, 7);
+    await page.evaluate(() => { window.portsTest.devToolsRejection = 'No handler registered for DevTools'; });
+
+    await devTools(page).click();
+    await expect(page.getByText('No handler registered for DevTools')).toBeVisible();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('close on a press after the tab unloaded the page they were open for', async ({ page }) => {
+    await openBrowserPanel(page, 'http://localhost:5173/app');
+    await loadConfig(page, 'remote');
+    await answerPortsList(page, { host: 'devbox', ports: [{ port: 5173, pid: 1, process: 'node', group: 'other', kind: 'web', localPort: 5174 }] });
+    await pageLoads(page, 7);
+    await devTools(page).click();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'true');
+
+    await emitPorts(page, { host: 'devbox', ports: [] });
+    await expect(page.locator('webview')).toHaveCount(0);
+    await devTools(page).click();
+    await expect(devTools(page)).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('are not asked for a page the tab has unloaded, and follow the page that loads next', async ({ page }) => {
     await openBrowserPanel(page, 'http://localhost:5173/app');
     await loadConfig(page, 'remote');

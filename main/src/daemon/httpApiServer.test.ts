@@ -1151,18 +1151,22 @@ describe('PaneRemoteHttpApiServer', () => {
     await server.start();
     const runtime = { 'X-Pane-Remote-Runtime-Id': 'phone-runtime' };
 
-    // A half-open stream the phone gave up on, and the stream it reconnected with.
-    const stale = await openEventStream(server, 'secret-token', runtime);
-    const live = await openEventStream(server, 'secret-token', runtime);
-    await waitFor(() => server.getConnectedClients().length === 2);
+    try {
+      // A half-open stream the phone gave up on, and the stream it reconnected with.
+      const stale = await openEventStream(server, 'secret-token', runtime);
+      const live = await openEventStream(server, 'secret-token', runtime);
+      await waitFor(() => server.getConnectedClients().length === 2);
 
-    stale.close();
-    await waitFor(() => server.getConnectedClients().length === 1);
-    expect(clearViewers).not.toHaveBeenCalled();
+      stale.close();
+      await waitFor(() => server.getConnectedClients().length === 1);
+      expect(clearViewers).not.toHaveBeenCalled();
 
-    live.close();
-    await waitFor(() => server.getConnectedClients().length === 0);
-    expect(clearViewers.mock.calls).toEqual([['remote:client-1:phone-runtime']]);
+      live.close();
+      await waitFor(() => server.getConnectedClients().length === 0);
+      expect(clearViewers.mock.calls).toEqual([['remote:client-1:phone-runtime']]);
+    } finally {
+      clearViewers.mockRestore();
+    }
   });
 
   it('accepts browser SSE auth metadata from query params', async () => {

@@ -77,7 +77,7 @@ export function getPinnedSessions(
   getProjectName?: (session: Session) => string | undefined
 ): PinnedSession[] {
   return sessions
-    .filter(session => !session.archived && !session.isHidden && session.isFavorite)
+    .filter(session => !session.archived && !session.isHidden && !session.isMainRepo && session.isFavorite)
     .map(session => {
       const projectName = getProjectName
         ? getProjectName(session)

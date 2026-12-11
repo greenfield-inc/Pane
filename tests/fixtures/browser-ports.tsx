@@ -43,6 +43,8 @@ export interface PortsTest {
   holdLocalOpens(): void;
   /** Why main cannot open DevTools for the page; null opens them. */
   devToolsError: string | null;
+  /** The open call itself is refused with this message. */
+  devToolsRejection: string | null;
   /** The page ids main was asked to open DevTools for, in order. */
   devToolsOpenedFor: number[];
   /** Whether the panel listens for this event on this `<webview>` now. */
@@ -95,6 +97,7 @@ const portsTest: PortsTest = {
   finishLocalOpen: null,
   holdLocalOpens: () => { localOpenHeld = true; },
   devToolsError: null,
+  devToolsRejection: null,
   devToolsOpenedFor: [],
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
@@ -115,6 +118,7 @@ Object.assign(window, {
       if (channel === 'ports:list') return portLists.request();
       if (channel === 'browser-panel:open-devtools-inline') {
         portsTest.devToolsOpenedFor.push(Number(args[0]));
+        if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
       }
       // This computer is the host, so a file page reads its own disk.

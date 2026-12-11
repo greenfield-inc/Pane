@@ -390,12 +390,12 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   };
 
   const handleToggleDevTools = useCallback(async () => {
-    if (!pageWcIdRef.current) return;
     if (devToolsOpen) {
-      await window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
+      // An unloaded page took its DevTools view with it: the column still closes.
+      if (pageWcIdRef.current) await window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
       devToolsPageRef.current = null;
       setDevToolsOpen(false);
-    } else {
+    } else if (pageWcIdRef.current) {
       setDevToolsOpen(true);
       // The effect below opens the view once the placeholder renders
     }
@@ -419,6 +419,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       // First open, or the webview remounted as a new page: main removed the old page's view with it.
       devToolsPageRef.current = pageWcId;
       void window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el))
+        // A call that was refused outright drew nothing either.
+        .catch((error: Error) => ({ success: false, error: error.message }))
         .then((result: { success?: boolean; error?: string } | undefined) => {
           // Main drew nothing (the page went first): an open column over no view would stay empty.
           if (result?.success !== false || devToolsPageRef.current !== pageWcId) return;

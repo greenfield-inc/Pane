@@ -54,6 +54,15 @@ describe('git:revert', () => {
     expect(refreshGitStatus).toHaveBeenCalledWith('s1', false);
   });
 
+  it('reverts a commit named by its short hash', async () => {
+    commit('first');
+    const second = commit('second');
+
+    await expect(registry.invoke('git:revert', [{ sessionId: 's1', commitHash: second.slice(0, 7) }])).resolves.toEqual({ success: true });
+
+    expect(read('notes.txt')).toBe('first');
+  });
+
   it.each([
     ['a shell command after the hash', (hash: string) => `${hash} && echo owned > owned.txt`],
     ['a git option', () => '--abort'],
