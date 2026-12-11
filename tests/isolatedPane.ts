@@ -113,6 +113,8 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
     page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') appendFileSync(logFile, `[renderer ${message.type()}] ${message.text()}\n`); });
     page.on('crash', () => appendFileSync(logFile, '[renderer] crashed\n'));
   }
+  // app.close() is an ordinary quit, which would otherwise ask about the agents a journey left open.
+  await page.evaluate(() => window.electronAPI.config.update({ quitBehavior: 'stop-agents' }));
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'));
     window?.setContentSize(1500, 950);
