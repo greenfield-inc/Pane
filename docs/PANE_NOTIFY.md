@@ -2,8 +2,8 @@
 
 Agents ask you questions through Pane instead of waiting in their terminal.
 An agent calls the `notify` MCP tool (or `runpane notify`), Pane tells
-you (inside Pane, by a system notification, or on a card over other apps if you turn
-that on), and the agent gets your
+you (inside Pane, by a system notification, or on the [approvals shelf](#the-approvals-shelf)
+over other apps if you turn that on), and the agent gets your
 answer as the tool's result. Inside Pane, everything that waits on you is in
 **Approvals**, filed under the Session it belongs to. `notify` is the agents'
 side of it, and keeps its name in the CLI, the MCP server and the code.
@@ -14,13 +14,13 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?}`), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The strip shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?, image?}`; `image` is the absolute path of a PNG, JPEG or WebP picture of the choice), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The shelf shows every choice; Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
 | `info` | One line, with at most one `action` button (`{label, url}`). It returns at once and hides after a few seconds. | `{delivered: "screen" \| "inbox"}` |
 
-Every card takes a `title` (one line on the strip, wrapping to three) and an
+Every card takes a `title` (one line, wrapping to three) and an
 optional `context` shown under **Details** and in the round. A `context` that
 is a status file or a `needs_you` block, as JSON, never shows raw: Pane shows
 its question and `why`, adds its `files` as links, and turns an `ask` with no
@@ -269,7 +269,7 @@ made on first start (`machineId` in `config.json`). Nothing keys on
 
 Claude tabs Pane starts also ask their permission and plan prompts in Approvals,
 without the agent calling `notify`. The terminal shows the prompt as usual;
-the first answer from the terminal, Approvals, the strip or the phone wins.
+the first answer from the terminal, Approvals, the shelf or the phone wins.
 
 - **Desktop Approvals** shows Claude's choices: Yes, each "Yes, and don't ask
   again for …" or "Yes, and allow access to …" that Claude suggests, and No.
@@ -420,12 +420,12 @@ asker stopped waiting").
   and items on an unreachable machine have no archive. Under Most
   recent, once a typed reply is with an agent, Waiting splits into **Waiting
   on you** and **With the agent**, each row naming who reads the reply. Inside Pane there is no
-  floating strip and no Notify row in the sidebar.
+  shelf and no Notify row in the sidebar.
 - **The approval column**: one tabbed column for an approval, the same on
   every surface. Its header pages through what's waiting (‹ n of N ›, dots, ←
   and → while it has focus) and ✕ closes it. On the Approvals screen ✕ is
   **Dismiss**: the column closes without answering, the item stays in the list
-  (and leaves the floating strip), and no other item opens until you pick a
+  (and leaves the shelf), and no other item opens until you pick a
   row; keyboard focus goes to that row. Its tabs are **Decide** (the
   subtitle, each question with its why and options, recommended ones
   marked but none selected until you pick, the references and one reply box that grows up to half the
@@ -485,19 +485,11 @@ asker stopped waiting").
   Stack"), and Autopilot's decision cards gain **Open**. In a Session and in
   Autopilot, the chat tab is live too: an orchestrator's item shows its
   Session, and a worker's or a Pane's item shows the tab that asked.
-- **The strip**: with Show outside Pane on, while Pane isn't in front, a borderless card at the bottom
-  center of the screen with the pointer. It never takes keyboard focus when it
-  appears; click a choice to pick it, or click its text field to type, then
-  **Send**. With the pointer on it (or after a click), number keys pick, J and
-  K move a highlight between the choices (from the recommended one, stopping at
-  the ends), ↩ picks the highlighted one, and ↩ on your pick sends it. With
-  nothing picked or typed, ⇧↩ picks the recommended one; the card and Answer
-  all take the same keys. After you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
-  the agent gets it. Only one strip is ever on screen, oldest question first.
-  **Open in Pane** brings Pane to the front on Approvals with that item
-  selected.
-- **The round**: press ⌃⇧Space (Ctrl+Shift+Space on Windows and Linux) from
-  any other app for a centered panel that works through the queue by
+- **The approvals shelf**: with Show outside Pane on, while Pane isn't in front,
+  every waiting approval sits on one shelf at the bottom center of your main
+  screen. See [The approvals shelf](#the-approvals-shelf).
+- **The round**: with Show outside Pane off, press ⌃⇧Space (Ctrl+Shift+Space
+  on Windows and Linux) from any other app for a centered panel that works through the queue by
   keyboard: nothing starts chosen; number keys or arrows choose, J and K
   move a highlight without choosing (stopping at the ends), and ↵ sends the
   choice, else the highlighted one (it starts on the recommended choice, else
@@ -509,9 +501,42 @@ asker stopped waiting").
   menu lists them and holds Show outside Pane, Pause for 1 hour, a way into
   Approvals, and its settings.
 
+### The approvals shelf
+
+With Show outside Pane on, while Pane isn't in front, one shelf shows every
+waiting approval over any app. It sits at the bottom center of the main screen
+(the one with the menu bar on macOS, the primary display on Windows and Linux)
+and stays there; it never follows the pointer.
+
+- **Small cards**: each approval is a small card with the agent, the headline
+  and its age. Click one and it grows into the full card. Options with
+  pictures (`image`) show the pictures as the options.
+- **Keys**: number keys pick, ↩ sends, ← and → switch cards, and Esc is
+  **Later**: the card closes and keeps waiting on the shelf, and the keyboard
+  goes back to your app. ✕ on the open card is Later too.
+- **Sending**: the card folds into "Sent to <agent>" with **Undo** for 3
+  seconds before the agent gets it. ⌘Z (Ctrl+Z on Windows and Linux) undoes the
+  last one.
+- **Resting**: after 5 seconds with nothing happening, the shelf shrinks to a
+  thin strip. Resting the pointer on it, a new approval or the shortcut
+  expands it. Its empty parts pass clicks through to the app beneath.
+- **The keyboard**: the shelf never takes the keyboard on its own. A click on
+  a card, a click in a text field, or ⌃⇧Space (Ctrl+Shift+Space on Windows
+  and Linux) gives it the keys. It keeps them as the next card opens, until
+  Esc, a click outside, or the last answer.
+- **The shortcut**: ⌃⇧Space over another app opens the shelf's next card with
+  the keyboard. With Pane in front it opens or closes Approvals. The tray
+  menu's waiting questions open their card on the shelf.
+- **Screen readers**: while one runs (macOS and Windows), Pane also sends a
+  system notification for each new approval, since the shelf never takes
+  focus.
+
+On native Wayland, Show outside Pane is unavailable and cards stay inside Pane
+([Platforms](#platforms)).
+
 ### Picking, typing and sending
 
-The same on every card inside Pane: the column, the strip, the round, Autopilot's
+The same on every card inside Pane: the column, the shelf, the round, Autopilot's
 chat, the browser and the phone app.
 
 - **A pick never sends.** A click or tap picks an option (again takes it back),
@@ -520,8 +545,8 @@ chat, the browser and the phone app.
   for a secret, a secret lease and the Mac's health keep their own buttons.
 - **An option that needs your words** (`needsText`, such as "Change something")
   opens its own text box when you pick it, and Send waits until it has words.
-  With several questions, each such option has its own box; the pop-up and
-  Answer all list each question with what is picked, and the options are in
+  With several questions, each such option has its own box; the shelf and
+  the round list each question with what is picked, and the options are in
   Pane. The agent gets them
   as a reply with the pick, each named by its question when there are several.
   An alert and the Watch open the card for such an option.
@@ -544,21 +569,21 @@ chat, the browser and the phone app.
 **Keys on a card.** With the pointer over a card in Approvals, its keys work:
 a choice's number picks it, Y picks Approve, N picks Deny, ↩ sends your pick, and typing
 starts an ask's answer. Keys typed into a field (a terminal, a chat composer, a search
-box) stay there, even with the pointer over a card. The floating strip over
-another app takes keys once you click it, so typing in that app never answers
-by accident. Keys work whatever Pane's keyboard-shortcuts setting says. On
+box) stay there, even with the pointer over a card. The shelf over
+another app takes keys only when you give them to it, so typing in that app
+never answers by accident. Keys work whatever Pane's keyboard-shortcuts setting says. On
 Approvals, **More** (or **Details**, when choices have notes) opens the card in
 place with every choice, its note and **Send**; ↵ there does what **Send**
 does, sending the pick with its note, or the note alone as a reply.
 
-✕ (**Dismiss**) hides a question from the strip without answering it; it keeps waiting in Approvals.
-Keyboard focus moves to the card the strip shows next.
+✕ (**Dismiss**) on a card inside Pane hides a question without answering it; it keeps waiting in Approvals.
+Keyboard focus moves to the next card.
 A dismissed question no longer counts as open for its Session: the Session's
 count and badge leave it out, and it doesn't hold back a move to another
 machine. It counts again when it changes (a new version, Undo or a reopen).
 Right-click ✕ to bring it back in 10 minutes, in 1 hour, or when you next
 switch to Pane. The clock at the bottom right of a card snoozes it for 3, 5
-or 15 minutes: it leaves the strip, then comes back in its place in the
+or 15 minutes: it leaves the shelf, then comes back in its place in the
 queue, and Approvals shows it with its return time. The agent keeps
 waiting through a snooze or reminder.
 
@@ -631,7 +656,7 @@ One reply at a time: while a reply is being typed into its reader's tab, a
 second typed reply is refused, with your words left in the box; picks still
 answer. A reply still waiting for a busy tab is replaced
 by a newer one, and only the newer line is typed. The same rule holds on every
-surface: the floating strip and the round send anything typed as a reply too,
+surface: the shelf and the round send anything typed as a reply too,
 except on a permission prompt, whose note stays a note.
 
 **Who reads a reply**, in order:
@@ -767,7 +792,7 @@ Autopilot.
 
 Alerts interrupt you on the device you're using (D-144):
 
-- **A computer rings** (the strip or system notification, and the chime) only if it was used in the last
+- **A computer rings** (the shelf or system notification, and the chime) only if it was used in the last
   2 minutes with its screen unlocked, for its own items and other machines'. If
   two computers are both in use, both ring. In-Pane cards still show while Pane
   is in front.
@@ -793,7 +818,7 @@ Alerts interrupt you on the device you're using (D-144):
   so it doesn't ring like a new approval.
 - A computer can ring only for machines it has saved. Autopilot's "Can't see"
   shows that gap, and the phone push still arrives.
-- **Show cards on** (Settings → Approvals) moves the strip, its window over
+- **Show cards on** (Settings → Approvals) moves the shelf over
   other apps, the system notification and the chime to one computer, for every machine it has saved.
   That computer still rings only while it's in use; when it's idle or locked
   the phone push is the backstop. Every other computer stays quiet while the
@@ -825,7 +850,7 @@ the agent:
 
 - **A Pane desktop with saved machines** (Remote Access pairing or
   Workspaces) shows every saved machine's questions beside its own, whichever
-  machine it is on: the system notification or the strip over other apps, the round, the tray dot, the
+  machine it is on: the system notification or the shelf over other apps, the round, the tray dot, the
   chime, Approvals, its sidebar count and the Waiting dots, within the
   [Alerts](#alerts) rules. Each card names its machine, and Approvals shows the
   machine's mark in its Session's group; beside it are that machine's Session
@@ -867,14 +892,14 @@ the agent:
   see [NATIVE_MOBILE.md](NATIVE_MOBILE.md)); without them nothing is sent and
   the question still waits on every screen.
 - **A headless host** (`runpane install daemon`, remote setup, workspace
-  hosts) has no screen of its own: it creates no strip window, tray icon or
+  hosts) has no screen of its own: it creates no shelf window, tray icon or
   shortcut, and its questions show on every desktop that has it saved and on
   the phone. With none of them running, a question waits until one connects
   or answers.
   An update from it returns `delivered: "inbox"`; connected screens still show
-  it on their strips.
+  it.
 
-Each screen keeps its own Position, Show outside Pane, Sound, Show details, answer-all
+Each screen keeps its own Show outside Pane, Sound, Show details, answer-all
 shortcut and Pause. The Approvals switch decides whether agents can ask, and it
 is one switch across your machines: turning it off returns `unavailable` to every
 waiting agent on each machine and clears its questions from every screen. Show
@@ -888,17 +913,16 @@ cards on is shared the same way.
 | --- | --- |
 | Approvals | On. Off hides the sidebar's Approvals row, expires open cards, returns `unavailable` ("Approvals are off in Pane.") to every waiting agent. Agents, Session orchestrators included, then ask in their own tab. Applies to all your machines ([how the switch travels](SHARED_CREDENTIALS.md#the-approvals-switch)). |
 | Show cards on | Whichever computer is in use. Or this computer, or a saved machine that has connected since Pane started: only that computer pops up cards and chimes ([Alerts](#alerts)). Applies to all your machines, saved as `notify.cardsOn`. |
-| Show outside Pane | Off. It controls the floating cards over other apps. Off, an approval that arrives while Pane is in the background sends one [system notification](#alerts), the app badge counts what waits, and you answer from the Approvals row and screen. A value you saved before the default changed stays. |
-| Position | Bottom center. Also top right or bottom right. |
-| Answer-all shortcut | ⌃⇧Space. Settings says so when another app already holds it. |
+| Show outside Pane | Off. It controls the [approvals shelf](#the-approvals-shelf) over other apps. Off, an approval that arrives while Pane is in the background sends one [system notification](#alerts), the app badge counts what waits, and you answer from the Approvals row and screen. A value you saved before the default changed stays. |
+| Answer-all shortcut | ⌃⇧Space. Over another app it opens the next approval: on the shelf, or in the round with Show outside Pane off. With Pane in front it opens Approvals. Settings says so when another app already holds it. |
 | Updates hide after | 6 seconds |
 | Sound | On, for questions only |
 | Show details | Off. Cards open with details shown when on. Showing or hiding details on a card changes it. |
 
 Only the Approvals switch and Show cards on are shared; the other settings here stay on each machine.
 
-Pause for 1 hour (tray menu) hides strips, holds system notifications and mutes sound while questions keep
-queueing. Strips show over full-screen apps, during screen sharing, and with
+Pause for 1 hour (tray menu) hides the shelf, holds system notifications and mutes sound while questions keep
+queueing. The shelf shows over full-screen apps, during screen sharing, and with
 Focus or Do Not Disturb on; Pause is the way to quiet them.
 
 ## What Pane tells agents
@@ -978,7 +1002,7 @@ Pane still works: its card shows the folder name and hides Open in Pane.
 
 ## Platforms
 
-macOS, Windows and Linux on X11 show the strip over other apps. In a Wayland
+macOS, Windows and Linux on X11 show the shelf over other apps. In a Wayland
 session Pane runs as a native Wayland app and can't place a window over other
 apps, so Show outside Pane is unavailable there (in Settings and the tray menu).
 Questions show in Approvals inside Pane, with its sidebar count, Waiting dots,

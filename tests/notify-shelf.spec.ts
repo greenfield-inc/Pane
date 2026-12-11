@@ -1,0 +1,76 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { NotifyCommand, NotifySnapshot } from '../shared/types/notify';
+import { installElectronApiMock } from './electronApiMock';
+import { notifyFixture } from './fixtures/notifySnapshot';
+
+// The approvals shelf (D-49): notify.html?view=shelf over a mocked queue.
+interface ShelfMock {
+  getNotifyCommands(): NotifyCommand[];
+  getNotifyShelfCalls(): string[];
+  openShelfCard(open: { id?: string }): void;
+}
+type MockWindow = typeof window & { __paneTestElectronMock: ShelfMock };
+
+function shelfSnapshot(): NotifySnapshot {
+  return { ...notifyFixture(), stripSurface: 'window' };
+}
+
+async function openShelf(page: Page) {
+  await installElectronApiMock(page, { notifySnapshot: shelfSnapshot() });
+  await page.goto('/notify.html?view=shelf');
+  await expect(page.getByTestId('notify-shelf')).toBeVisible({ timeout: 30_000 });
+}
+
+// SAFETY: installElectronApiMock installs these test-only controls on the page before it loads.
+const commands = (page: Page) => page.evaluate(() => (window as MockWindow).__paneTestElectronMock.getNotifyCommands());
+// SAFETY: as above.
+const shelfCalls = (page: Page) => page.evaluate(() => (window as MockWindow).__paneTestElectronMock.getNotifyShelfCalls());
+
+test.describe('The approvals shelf', () => {
+  test('shows every waiting approval, takes no keyboard on its own, and takes the mouse only over its parts', async ({ page }) => {
+    await openShelf(page);
+    const shelf = page.getByRole('region', { name: 'Approvals' });
+    await expect(shelf.getByRole('button', { name: /3 waiting/ })).toBeVisible();
+    for (const title of ['Which session store should the refactor use?', 'Apply migration 0042 to staging?', 'What should the 2.5 release headline say?']) {
+      await expect(shelf.getByRole('button', { name: title })).toBeVisible();
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.mouse.move(5, 5);
+    await shelf.getByRole('button', { name: 'Apply migration 0042 to staging?' }).hover();
+    await page.mouse.move(5, 5, { steps: 3 });
+    await expect.poll(() => shelfCalls(page)).toEqual(['mouse-on', 'mouse-off']);
+  });
+
+  test('the shortcut opens the next card, number keys and Enter answer it, and Esc gives the keyboard back', async ({ page }) => {
+    await openShelf(page);
+    // SAFETY: installElectronApiMock installs this test-only control on the page before it loads.
+    await page.evaluate(() => (window as MockWindow).__paneTestElectronMock.openShelfCard({}));
+    const card = page.getByRole('dialog', { name: 'Which session store should the refactor use?' });
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('radio', { checked: true })).toHaveCount(0);
+
+    await page.keyboard.press('2');
+    await expect(card.getByRole('radio', { name: /2: Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+
+    await page.keyboard.press('Escape');
+    await expect.poll(() => shelfCalls(page)).toContain('release');
+  });
+
+  test('a click on a thumbnail opens its card out of it with its keys; Later puts it back unanswered', async ({ page }) => {
+    await openShelf(page);
+    await page.getByRole('button', { name: 'What should the 2.5 release headline say?' }).click();
+    await expect(page.getByRole('dialog', { name: 'What should the 2.5 release headline say?' })).toBeVisible();
+    await expect.poll(() => shelfCalls(page)).toContain('focus');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Which session store should the refactor use?' }).click();
+    await expect(page.getByRole('dialog', { name: 'Which session store should the refactor use?' })).toBeVisible();
+    await page.keyboard.press('3');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Stateless JWT'] }, version: 1 }]);
+  });
+});

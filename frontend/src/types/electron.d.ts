@@ -49,7 +49,7 @@ import type {
 } from '../../../shared/types/panels';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
-import type { NotifyCommand, NotifyNavigateTarget, NotifySharedState, NotifySnapshot, NotifyWindowSize } from '../../../shared/types/notify';
+import type { NotifyCommand, NotifyNavigateTarget, NotifySharedState, NotifyShelfOpen, NotifyShelfRect, NotifySnapshot, NotifyWindowSize } from '../../../shared/types/notify';
 import type { DiffManifest, DiffScope, FileDiffRequest, FileDiffResult } from '../../../shared/types/gitDiff';
 import type { AgentUsageSnapshot } from '../../../shared/types/agentUsage';
 import type { PaneChatAgent, PaneChatState } from '../../../shared/types/paneChat';
@@ -912,10 +912,20 @@ interface ElectronAPI {
     onChime: (callback: () => void) => () => void;
     /** Main asks the main window to show the Notify inbox or Settings → Notify. */
     onNavigate: (callback: (target: NotifyNavigateTarget) => void) => () => void;
-    /** Floating windows only: fit the window to its card. */
+    /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize) => void;
-    /** Floating strip only: take key focus so a text or note field can be typed in. */
+    /** The shelf only: take the keyboard (a click on a card, a text field). */
     focusWindow: () => Promise<void>;
+    /** The shelf only: give the keyboard back to the app you were in. */
+    releaseWindow: () => Promise<void>;
+    /** The shelf only (macOS, Windows): the pointer is over one of its parts, so the window takes the mouse. */
+    setShelfMouse: (interactive: boolean) => void;
+    /** The shelf only (Linux X11): the parts that take the mouse; clicks anywhere else pass through. */
+    setShelfHitAreas: (rects: NotifyShelfRect[]) => void;
+    /** The shelf only: the shortcut or the tray asked it to open a card. */
+    onShelfOpen: (callback: () => void) => () => void;
+    /** The shelf only: the card asked for, once (null when none is). */
+    takeShelfOpen: () => Promise<NotifyShelfOpen | null>;
   };
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id

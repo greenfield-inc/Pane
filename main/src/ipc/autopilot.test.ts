@@ -221,6 +221,28 @@ describe('autopilot:read-doc', () => {
     expect(await read([file, { inline: true, approval: 'no-such-approval' }])).toMatchObject({ kind: 'missing' });
   });
 
+  it('serves an option\'s picture under its approval, and no picture that approval does not show', async () => {
+    const shots = path.join(root, 'shots');
+    fs.mkdirSync(shots, { recursive: true });
+    const [a, b, stranger] = ['a.png', 'b.webp', 'stranger.png'].map(name => path.join(shots, name));
+    for (const file of [a, b, stranger]) fs.writeFileSync(file, 'PIXELS');
+    const registry = new PaneCommandRegistry();
+    registerReadDoc(registry, { manager, queue, attachedFiles: () => [], scopes: { paneWorktree: () => undefined } });
+    const controller = new AbortController();
+    pending.push(controller);
+    const questions = [
+      { title: 'Which header?', choices: [{ label: 'Header A', image: a }, { label: 'Header B' }] },
+      { title: 'Which footer?', choices: [{ label: 'Footer B', image: b }, { label: 'None' }] },
+    ];
+    void queue.ask({ question: { ui: 'options', title: 'Pick the layout', questions }, source: { paneId: 'p', panelId: 'p-tab', name: 'p', agent: 'Claude' } }, controller.signal).catch(() => undefined);
+    const id = queue.snapshot().items.find(item => item.title === 'Pick the layout')?.id;
+    const read = (file: string) => registry.invoke('autopilot:read-doc', [file, { inline: true, approval: id ?? '' }]);
+    const dataUrl = (type: string) => `data:${type};base64,${Buffer.from('PIXELS').toString('base64')}`;
+    expect(await read(a)).toEqual({ kind: 'image', path: a, dataUrl: dataUrl('image/png') });
+    expect(await read(b)).toEqual({ kind: 'image', path: b, dataUrl: dataUrl('image/webp') });
+    expect(await read(stranger)).toMatchObject({ kind: 'missing', message: 'This file is not linked from that approval.' });
+  });
+
   it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', async () => {
     const file = path.join(root, 'linked', 'huge.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });

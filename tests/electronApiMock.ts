@@ -1080,6 +1080,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     applyNotifyConfig();
     const notifyCommands: NotifyCommand[] = [];
     const notifyWindowSizes: NotifyWindowSize[] = [];
+    /** The shelf's calls to main, in order: focus, release, mouse-on, mouse-off. */
+    const notifyShelfCalls: string[] = [];
+    let notifyShelfOpen: { id?: string } | null = null;
     const notifyApi = notifySnapshot ? {
       getSnapshot: () => Promise.resolve(clone(notifySnapshot)),
       run: (command: NotifyCommand) => {
@@ -1090,7 +1093,16 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       onChime: (callback: MockEventCallback) => subscribe('notify:chime', callback),
       onNavigate: (callback: MockEventCallback) => subscribe('notify:navigate', callback),
       resizeWindow: (size: NotifyWindowSize) => { notifyWindowSizes.push(clone(size)); },
-      focusWindow: () => Promise.resolve(),
+      focusWindow: () => { notifyShelfCalls.push('focus'); return Promise.resolve(); },
+      releaseWindow: () => { notifyShelfCalls.push('release'); return Promise.resolve(); },
+      setShelfMouse: (interactive: boolean) => { notifyShelfCalls.push(interactive ? 'mouse-on' : 'mouse-off'); },
+      setShelfHitAreas: () => {},
+      onShelfOpen: (callback: MockEventCallback) => subscribe('notify:shelf-open', callback),
+      takeShelfOpen: () => {
+        const open = notifyShelfOpen;
+        notifyShelfOpen = null;
+        return Promise.resolve(open);
+      },
     } : undefined;
     const machineConnections = mockOptions.machineConnections ?? {
       machines: [{ id: 'local', label: 'This computer', kind: 'local' as const, status: 'online' as const, offlineSince: null }],
@@ -2923,6 +2935,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         getNotifyWindowSizes() {
           return clone(notifyWindowSizes);
+        },
+        getNotifyShelfCalls() {
+          return clone(notifyShelfCalls);
+        },
+        /** Stands in for main after the shortcut: the shelf is asked to open a card. */
+        openShelfCard(open: { id?: string }) {
+          notifyShelfOpen = clone(open);
+          emit('notify:shelf-open');
         },
         switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>) {
           remoteDaemonConfig.client.mode = 'remote';

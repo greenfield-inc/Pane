@@ -79,6 +79,7 @@ const choiceSchema = boundary.object({
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
   was: boundary.optional(boundary.string),
 });
 /** The agent's small text (D-28); its limits are checked in compactCheck.ts, with the reason. */
@@ -351,6 +352,7 @@ const notifySharedStateSchema = boundary.object({
   hidden: boundary.array(boundary.string),
 });
 const windowSizeSchema = boundary.object({ width: boundary.number, height: boundary.number });
+const shelfRectSchema = boundary.object({ x: boundary.number, y: boundary.number, width: boundary.number, height: boundary.number });
 const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string) });
 
 /** What Notify reads from the app's services: the config, Panes by id, and the main window. */
@@ -723,6 +725,10 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   });
   ipcMain.on('notify:window-size', (event, size: PaneCommandValue) => notify.resizeWindow(event.sender, decodeBoundary(size, windowSizeSchema)));
   ipcMain.handle('notify:window-focus', (event) => notify.focusWindow(event.sender));
+  ipcMain.handle('notify:window-release', (event) => notify.releaseWindow(event.sender));
+  ipcMain.on('notify:shelf-mouse', (event, interactive: PaneCommandValue) => notify.setShelfMouse(event.sender, decodeBoundary(interactive, boundary.boolean)));
+  ipcMain.on('notify:shelf-hit-areas', (event, rects: PaneCommandValue) => notify.setShelfHitAreas(event.sender, decodeBoundary(rects, boundary.array(shelfRectSchema))));
+  ipcMain.handle('notify:shelf-take-open', (event) => notify.takeShelfOpen(event.sender));
 
   app.on('browser-window-focus', (_event, window: BrowserWindow) => {
     if (window === services.getMainWindow()) notify.setMainWindowFocused(true);

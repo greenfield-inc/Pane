@@ -546,7 +546,7 @@ wakes it and delivers them at once.
   the orchestrator's first message), **Snooze 1 hour**, **Snooze to the next
   morning** (9:00 AM tomorrow in the zone it was set in, or Monday instead of
   a weekend day) and "Snooze to another time…", which opens the to-do with
-  the menu (on its own machine, for another machine's reminder). It is in Approvals and the floating strip like any card, covers
+  the menu (on its own machine, for another machine's reminder). It is in Approvals and on the approvals shelf like any card, covers
   the to-do's split, and opens full screen on the phone.
 
 **Waking early.** Wake now, R on a snoozed row and `runpane todos wake` wake

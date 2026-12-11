@@ -507,6 +507,19 @@ describe('NotifyQueue', () => {
     expect(queue.takeUnannounced()).toEqual([]);
   });
 
+  it('hands each question over for a system notification while a screen reader runs, though the shelf shows it', () => {
+    let screenReader = true;
+    const settings = { ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true };
+    const queue = new NotifyQueue({ settings: () => settings, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], screenReader: () => screenReader });
+    ask(queue, sessionStore);
+    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.takeUnannounced().map(item => item.title)).toEqual(['Which session store should the refactor use?']);
+
+    screenReader = false;
+    ask(queue, migration);
+    expect(queue.takeUnannounced()).toEqual([]);
+  });
+
   it('returns an overlapping resume call instead of leaving it waiting forever', async () => {
     const { queue } = makeQueue();
     const first = queue.ask({ question: sessionStore, source: claude, returnAfterMs: 50_000 });

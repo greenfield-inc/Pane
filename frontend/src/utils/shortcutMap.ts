@@ -110,7 +110,7 @@ export const REFERENCE_ROWS: readonly ReferenceRow[] = [
   { id: 'reference-approvals-archive', label: 'Approvals list: archive the focused row (Undo on its toast)', chord: 'Backspace', group: 'approvals' },
   { id: 'reference-approvals-filter', label: 'Approvals list: Waiting / Done today (your tab keys)', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },
   { id: 'reference-approvals-back', label: 'Back to where you were', chord: 'Escape', group: 'approvals' },
-  { id: 'reference-answer-all', label: 'Answer all, from any app', chord: 'ctrl+shift+Space', group: 'approvals', answerAll: true },
+  { id: 'reference-answer-all', label: 'Next approval, from any app', chord: 'ctrl+shift+Space', group: 'approvals', answerAll: true },
   { id: 'reference-sidebar-move', label: 'Move, open, open and stay', chord: 'ArrowDown ArrowUp j k Enter Space', group: 'sidebar' },
   { id: 'reference-sidebar-tree', label: 'Collapse, expand, back', chord: 'ArrowLeft ArrowRight Escape', group: 'sidebar' },
 ];

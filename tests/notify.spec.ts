@@ -1150,7 +1150,6 @@ test.describe('Settings → Approvals', () => {
     await openApprovalsSettings(page);
     await expect(page.getByRole('switch', { name: 'Approvals' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'false');
-    await expect(page.getByRole('radio', { name: 'Bottom center' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('switch', { name: 'Sound' })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('combobox', { name: 'Updates hide after' })).toContainText('6 seconds');
     const instructionFiles = page.getByTestId('notify-instructions-file');
@@ -1159,11 +1158,7 @@ test.describe('Settings → Approvals', () => {
 
     await page.getByRole('switch', { name: 'Show outside Pane' }).click();
     await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'true');
-    await page.getByRole('radio', { name: 'Top right' }).click();
-    await expect.poll(() => configUpdates(page)).toEqual([
-      { notify: { showOutsidePane: true } },
-      { notify: { position: 'top-right' } },
-    ]);
+    await expect.poll(() => configUpdates(page)).toEqual([{ notify: { showOutsidePane: true } }]);
   });
 
   test('shows a change made from the tray and saves only the edited setting', async ({ page }) => {
@@ -1175,8 +1170,8 @@ test.describe('Settings → Approvals', () => {
     await page.evaluate((snapshot) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(snapshot), fromTray);
     await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toHaveAttribute('aria-checked', 'true');
 
-    await page.getByRole('radio', { name: 'Top right' }).click();
-    await expect.poll(() => configUpdates(page)).toEqual([{ notify: { position: 'top-right' } }]);
+    await page.getByRole('switch', { name: 'Sound' }).click();
+    await expect.poll(() => configUpdates(page)).toEqual([{ notify: { sound: false } }]);
   });
 
   test('greys out every child setting while Approvals are off', async ({ page }) => {
@@ -1184,7 +1179,6 @@ test.describe('Settings → Approvals', () => {
     await openApprovalsSettings(page);
     await expect(page.getByRole('switch', { name: 'Approvals' })).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('switch', { name: 'Show outside Pane' })).toBeDisabled();
-    await expect(page.getByRole('radio', { name: 'Top right' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Change' })).toBeDisabled();
     await expect(page.getByRole('combobox', { name: 'Updates hide after' })).toBeDisabled();
     await expect(page.getByRole('switch', { name: 'Sound' })).toBeDisabled();

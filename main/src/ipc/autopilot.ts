@@ -29,7 +29,7 @@ import { PaneError } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { AutopilotDocument, AutopilotSnapshot, AutopilotStackPushRequest } from '../../../shared/types/autopilot';
-import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
+import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem } from '../../../shared/types/notify';
 import { DEFAULT_AGENT_ID, agentTerminalCommand } from '../../../shared/agents';
 import { activeTodoService } from '../services/todos/todosFeature';
 
@@ -341,7 +341,7 @@ export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: Read
     const asked = { inline: inline === true, bytes: bytes === true };
     if (approval) {
       const item = deps.queue.snapshot().items.find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
-      if (!item || !(item.links ?? []).some(link => 'path' in link && link.path === target)) {
+      if (!item || !linkedPaths(item).includes(target)) {
         return { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } satisfies AutopilotDocument;
       }
       return readDocument(deps.manager, target, { ...asked, links: () => [target], scopes: () => approvalScopes(item, deps.scopes) });
@@ -354,7 +354,16 @@ export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: Read
 function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
   return queue.snapshot().items
     .filter(item => (item.machineId ?? 'local') === 'local')
-    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
+    .flatMap(linkedPaths);
+}
+
+/** The files an approval links: its links' paths and its options' pictures. */
+function linkedPaths(item: NotifyItem): string[] {
+  const choices = [...item.choices ?? [], ...(item.questions ?? []).flatMap(question => question.choices)];
+  return [
+    ...(item.links ?? []).flatMap(link => ('path' in link ? [link.path] : [])),
+    ...choices.flatMap(choice => (choice.image ? [choice.image] : [])),
+  ];
 }
 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
