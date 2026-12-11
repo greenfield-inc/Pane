@@ -67,7 +67,7 @@ irm https://runpane.com/install.ps1 | iex
 - **Hand over a whole feature.** Open a Session and describe what you want. The lead agent plans the work, starts the others, and brings you the decisions.
 - **Use the agents you already pay for.** Run your command-line agents side by side, each in its real terminal, with your existing logins.
 - **Run ten things at once.** Every feature gets its own folder and branch. Pane copies your `.env` files in by default, and gives each feature ten ports its run script can use.
-- **Walk away.** Your agents keep working on your computer, and your phone shows when one needs you. Answer from the app, any browser, or smart glasses. For overnight runs, [run Pane on an always-on machine](#remote-pane), or plug your computer in and make sure **Keep awake while sessions are active** and, under it, **While plugged in** are both on in Settings.
+- **Walk away.** Your agents keep working on your computer, and your phone shows when one needs you. Answer from the app, any browser, or smart glasses. For overnight runs, [run Pane on an always-on machine](#remote-pane), or plug your computer in and make sure **Keep awake while sessions are active** and, under it, **While plugged in** are both on in Settings. On a laptop, keep the lid open.
 - **Use every computer you own.** Your Mac, Windows PC and Linux server share one sidebar. An agent on one can start work on another, and a dev server running there opens at `localhost` here.
 - **Let agents test what they build.** They open your app in a browser tab that shares your Pane browser sign-ins, or boot an iOS simulator or Android emulator. Watch, or take over with a click.
 - **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back.
