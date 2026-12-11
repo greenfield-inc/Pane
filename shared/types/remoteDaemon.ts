@@ -381,6 +381,8 @@ export interface RemotePwaAffordances {
   os?: 'macOS' | 'Windows' | 'Linux';
   /** Opening a paused Pane or tab resumes it (Settings). Older hosts omit this: opening starts nothing. */
   resumePausedOnOpen?: boolean;
+  /** The host moves a tab beside another for a phone (`panels:move`). Older hosts omit this. */
+  moveTabs?: boolean;
 }
 
 export interface RemotePaneConnectionState {

@@ -1,3 +1,4 @@
+import { movedPositions, type TabMove } from '@shared/panelOrder';
 import type { AgentState } from '@shared/types/agentStatus';
 import type { NotifyAnswer, NotifyItem, NotifyRemoteCommand, NotifyReply, NotifySharedState } from '@shared/types/notify';
 import type { OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
@@ -174,6 +175,7 @@ export class DemoWorkspace {
       case 'panels:get-layout': return toJson(this.layoutOf(this.pane(first)));
       case 'panels:set-active': return null;
       case 'panels:update': return this.updatePanel(first, second as Partial<ToolPanel>);
+      case 'panels:move': return this.movePanel(first as TabMove);
       case 'panels:read-browser-file': return { data: btoa(demoPageHtml(String(second))), contentType: 'text/html' };
       // Pages in the demo are sample files the phone reads, so this computer serves none to phones.
       case 'ports:list': return {
@@ -412,9 +414,21 @@ export class DemoWorkspace {
     const pane = this.paneOfPanel(panel);
     const customState = updates.state?.customState as DemoTool['customState'] | undefined;
     if (panel.tool && customState) panel.tool = { ...panel.tool, customState };
+    if (updates.title) panel.title = updates.title;
     const updated = pane ? this.panelsOf(pane).find(candidate => candidate.id === panel.id) ?? null : null;
     this.emit('panel:updated', toJson(updated));
     return toJson(updated);
+  }
+
+  /** A sample Pane's tab order is its list, so a move reorders the list. */
+  private movePanel(move: TabMove): null {
+    const pane = this.paneOfPanel(this.panel(move.panelId));
+    const positions = pane && movedPositions(pane.panels.map((panel, position) => ({ id: panel.id, position })), move);
+    if (!pane || !positions) throw new Error('This sample tab is gone.');
+    const placed = (panel: DemoPanel) => positions.get(panel.id) ?? pane.panels.indexOf(panel);
+    pane.panels = pane.panels.toSorted((a, b) => placed(a) - placed(b));
+    for (const panel of this.panelsOf(pane)) if (positions.has(panel.id)) this.emit('panel:updated', toJson(panel));
+    return null;
   }
 
   private deletePanel(id: unknown): null {
@@ -639,6 +653,7 @@ export class DemoWorkspace {
       terminalShortcuts: this.shortcuts,
       customCommands: [{ name: 'review-bot', command: './bin/review-bot' }],
       sessionAgents: { agents: ['claude', 'codex', 'cursor'], defaultAgent: 'claude' },
+      moveTabs: true,
       voiceTranscription: {
         availableModes: [], defaultMode: 'streaming',
         configured: { cleanup: false, recorded: false, streaming: false, fal: false, deepgram: false, openRouter: false },

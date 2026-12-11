@@ -33,6 +33,7 @@ import { ChunkedUploadStore, type UploadStart } from '../services/chunkedUploadS
 import { MACHINE_HEALTH_DEFAULTS } from '../../../shared/types/machineHealth';
 import { agentConfig } from '../../../shared/agents';
 import { decodeChatPanelState } from '../services/chatTabs/state';
+import { movedPositions, moveTabBeside, tabMoveSchema, type TabMoved } from '../../../shared/panelOrder';
 
 const execFileAsync = promisify(execFile);
 
@@ -514,6 +515,7 @@ const DAEMON_PANEL_CHANNELS = [
   'panels:create',
   'panels:delete',
   'panels:update',
+  'panels:move',
   'panels:list',
   'panels:agent-statuses',
   'panels:set-active',
@@ -657,6 +659,34 @@ export function registerPanelHandlers(
     }
   });
   
+  // A phone or the web app moves a tab beside another in its Pane. The Pane's shared order
+  // (each tab's position) changes for every screen; desktops move it in their own layouts on `panel:moved`.
+  commandRegistry.register('panels:move', async (request: PaneCommandValue) => {
+    try {
+      const move = decodeBoundary(request, tabMoveSchema);
+      const sessionId = panelManager.getPanel(move.panelId)?.sessionId;
+      const tabs = sessionId ? panelManager.getPanelsForSession(sessionId) : [];
+      const positions = movedPositions(tabs.map(tab => ({ id: tab.id, position: tab.metadata.position })), move);
+      if (!sessionId || !positions) {
+        throw new PaneError('TAB_MOVE_TABS_GONE', 'The tab was not moved: it and the tab beside it are no longer both open in one Pane.', 'Read the Pane\'s tabs again, then move the tab.');
+      }
+      for (const tab of tabs) {
+        const position = positions.get(tab.id);
+        if (position !== undefined) await panelManager.updatePanel(tab.id, { metadata: { ...tab.metadata, position } });
+      }
+      // The layout a desktop opens this Pane with when it has none of its own.
+      const layout = storedPanelLayout(sessionId);
+      const root = layout && moveTabBeside(layout.root, move);
+      if (layout && root && root !== layout.root) saveLayout(sessionId, JSON.stringify({ ...layout, root }));
+      const moved: TabMoved = { sessionId, ...move };
+      getPaneEventSink().send('panel:moved', moved);
+      return { success: true };
+    } catch (error) {
+      console.error('[IPC] Failed to move panel:', error);
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
+    }
+  });
+
   // Renderer baseline includes hidden Pane Chat, which the public workspace
   // snapshot deliberately omits. Read the same authoritative monitor state.
   commandRegistry.register('panels:agent-statuses', () => {
@@ -720,11 +750,11 @@ export function registerPanelHandlers(
   });
 
   // A phone showing the Pane follows the desktop's split (`panel:layoutChanged`); it reads the layout itself.
-  const saveLayout = (sessionId: string, layoutJson: string | null) => {
+  function saveLayout(sessionId: string, layoutJson: string | null) {
     if (databaseService.getSessionPanelLayout(sessionId) === layoutJson) return;
     databaseService.setSessionPanelLayout(sessionId, layoutJson);
     getPaneEventSink().send('panel:layoutChanged', { sessionId });
-  };
+  }
 
   commandRegistry.register('panels:set-layout', async (sessionId: string, layout: SessionPanelLayout | null) => {
     try {

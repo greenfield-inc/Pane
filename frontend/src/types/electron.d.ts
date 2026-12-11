@@ -1,6 +1,7 @@
 /// <reference types="electron" />
 import type { DeviceCapture, DeviceControls, DeviceInput, DeviceLogPage, DeviceRecording, DeviceSettings, DeviceSettingsView } from '../../../shared/types/devices';
 import type { PreferencesApi } from '../../../shared/types/preferences';
+import type { TabMoved } from '../../../shared/panelOrder';
 import type { VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
 import type { DictationStreamApi } from '../utils/dictationStreamSocket';
 // Type definitions for Electron preload API
@@ -733,6 +734,7 @@ interface ElectronAPI {
     onPanelCreated: (callback: (panel: ToolPanel) => void) => () => void;
     onPanelUpdated: (callback: (panel: ToolPanel) => void) => () => void;
     onPanelDeleted: (callback: (data: { panelId: string; sessionId: string }) => void) => () => void;
+    onPanelMoved: (callback: (moved: TabMoved) => void) => () => void;
     onPanelActivityStatus: (callback: (data: { panelId: string; sessionId: string; status: 'active' | 'idle'; lastActivityAt?: string }) => void) => () => void;
     onPanelAgentStatus: (callback: (data: PanelAgentStatusEvent) => void) => () => void;
     onPanelPromptAdded: (callback: (data: { panelId: string; content: string }) => void) => () => void;

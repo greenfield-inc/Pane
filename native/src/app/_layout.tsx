@@ -186,6 +186,7 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="pane/[paneId]/new-panel"
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
+        <Stack.Screen name="pane/[paneId]/rename-panel" options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }} />
         <Stack.Screen name="session/[sessionId]" options={{ headerShown: false }} />
         {/* An approval as the first tab of its Session's tabs; draws its own bar. */}
         <Stack.Screen name="approval/[notifyId]" options={{ headerShown: false }} />
