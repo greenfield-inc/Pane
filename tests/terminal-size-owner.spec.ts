@@ -27,33 +27,47 @@ interface Resize { cols: number; rows: number; claim: boolean; owned: boolean }
 
 declare global {
   interface Window {
-    __sizeHost?: { resizes: Resize[]; phoneTakesIt(): void; phoneLeaves(): void };
+    __sizeHost?: { resizes: Resize[]; phoneTakesIt(): void; phoneLeaves(): void; redrawDuringNextRead(text: string): void };
   }
 }
 
 /** A host that gives the size to whoever used the terminal last, and announces it. */
-async function open(page: Page): Promise<Locator> {
+async function open(page: Page, platform: 'darwin' | 'win32' = 'darwin'): Promise<Locator> {
   await installElectronApiMock(page, {
-    platform: 'darwin', initialConfig: {}, initialProjects: [project], initialSessions: [session], initialPanels: [dock, main, other],
+    platform, initialConfig: {}, initialProjects: [project], initialSessions: [session], initialPanels: [dock, main, other],
     initialTerminalStates: { [main.id]: { scrollbackBuffer: 'ready\r\n' }, [other.id]: { scrollbackBuffer: 'ready\r\n' } },
     activeProjectId: project.id,
   });
   await gotoApp(page);
-  await page.evaluate(({ panelId, phone }) => {
+  await page.evaluate(({ panelId, sessionId, phone }) => {
     const invoke = window.electronAPI.invoke;
     // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
     const mock = (window as typeof window & {
-      __paneTestElectronMock: { emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }): void };
+      __paneTestElectronMock: { emitPanelTerminalOutput(sessionId: string, panelId: string, output: string): void; emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }): void };
     }).__paneTestElectronMock;
     let mine = { cols: 80, rows: 24, viewerId: 'window', label: 'studio' };
     let phoneOwns = false;
     const resizes: Resize[] = [];
+    let redraw: string | null = null;
+    let screen: string | null = null;
     window.__sizeHost = {
       resizes,
       phoneTakesIt: () => { phoneOwns = true; mock.emitTerminalSize({ panelId, ...phone }); },
       phoneLeaves: () => { phoneOwns = false; mock.emitTerminalSize({ panelId, ...mine }); },
+      redrawDuringNextRead: text => { redraw = text; },
     };
-    window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
+    window.electronAPI.invoke = async (channel: string, ...args: unknown[]) => {
+      if (channel === 'terminal:getState' && args[0] === panelId && (redraw !== null || screen !== null)) {
+        // The program redraws after the host took this snapshot and before it arrives.
+        const state = { scrollbackBuffer: screen ?? 'half drawn' };
+        if (redraw !== null) {
+          screen = redraw;
+          mock.emitPanelTerminalOutput(sessionId, panelId, `\x1b[2J\x1b[H${redraw}`);
+          redraw = null;
+        }
+        await new Promise(resolve => setTimeout(resolve, 10));
+        return state;
+      }
       if (channel !== 'terminal:resize' || args[0] !== panelId) return invoke(channel, ...args);
       // SAFETY: the app's own resize request, whose shape this spec checks below.
       const options = args[3] as { claim: boolean; viewerId: string };
@@ -62,7 +76,7 @@ async function open(page: Page): Promise<Locator> {
       resizes.push({ cols: mine.cols, rows: mine.rows, claim: options.claim, owned: !phoneOwns });
       return Promise.resolve({ ...(phoneOwns ? phone : mine), owned: !phoneOwns });
     };
-  }, { panelId: main.id, phone: PHONE });
+  }, { panelId: main.id, sessionId: session.id, phone: PHONE });
   await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
   await page.getByRole('button', { name: session.name, exact: true }).click();
   const tab = page.getByRole('tabpanel', { name: main.title });
@@ -97,6 +111,8 @@ test('opening a terminal takes its size, and the window follows a phone that tak
   await expect.poll(async () => (await resizes(page)).length).toBeGreaterThan(before);
   expect((await resizes(page)).slice(before).every(resize => !resize.claim)).toBe(true);
   expect(await grid(tab)).toBe('48x70');
+  const gap = async () => await line(tab).evaluate(element => element.getBoundingClientRect().top) - await bottom(tab.locator('.xterm-screen'));
+  await expect.poll(gap).toBeGreaterThanOrEqual(0);
 });
 
 for (const [how, use] of [
@@ -117,15 +133,33 @@ for (const [how, use] of [
   });
 }
 
-test('a modifier key alone is not typing', async ({ page }) => {
-  const tab = await open(page);
+for (const platform of ['darwin', 'win32'] as const) test(`a modifier key alone is not typing (${platform})`, async ({ page }) => {
+  const tab = await open(page, platform);
   await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+  await expect(line(tab)).toBeVisible();
   await settled(tab);
+  // Windows programs can ask for every key, modifiers included.
+  await page.evaluate(({ sessionId, panelId }) => {
+    // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+    (window as typeof window & { __paneTestElectronMock: { emitPanelTerminalOutput(sessionId: string, panelId: string, output: string): void } })
+      .__paneTestElectronMock.emitPanelTerminalOutput(sessionId, panelId, '\x1b[?9001h');
+  }, { sessionId: session.id, panelId: main.id });
   await tab.locator('.xterm-helper-textarea').focus();
-  await page.keyboard.press('Shift');
-  await page.keyboard.press('Meta');
+  for (const key of ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock']) await page.keyboard.press(key);
+  await page.waitForTimeout(300);
   expect((await resizes(page)).at(-1)).toMatchObject({ owned: false });
   await expect(line(tab)).toBeVisible();
+});
+
+test('a redraw that arrives while the window reads the screen is not wiped', async ({ page }) => {
+  const tab = await open(page);
+  await page.evaluate(() => {
+    window.__sizeHost!.redrawDuringNextRead('whole frame');
+    window.__sizeHost!.phoneTakesIt();
+  });
+  await expect(line(tab)).toBeVisible();
+  await settled(tab);
+  await expect.poll(() => xtermEvaluate(tab, terminal => terminal.buffer.active.getLine(0)?.translateToString(true))).toBe('whole frame');
 });
 
 test('the window fits again when the phone leaves, without claiming', async ({ page }) => {

@@ -20,7 +20,8 @@ import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboar
 import { sendTerminalInput } from '../../utils/terminalInput';
 import { noteSendConfirmed, terminalKeyBytes, useControllerTarget } from '../../controller/controllerTargets';
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid } from '../../utils/ownerTerminalGrid';
+import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid, typesInto } from '../../utils/ownerTerminalGrid';
+import { readSettledSnapshot } from '../../../../shared/remoteClient/terminalSnapshot';
 import { registerRemoteTerminalRestore } from '../../utils/remoteRestoration';
 import { terminalTiming } from '../../utils/terminalTiming';
 import { acknowledgeTerminalOutput } from '../../utils/terminalAck';
@@ -810,6 +811,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     terminalScrollSurfaceRef(element);
   }, [terminalScrollSurfaceRef]);
 
+  /** Chunks of output drawn so far, so a refresh can tell that some arrived while it read the snapshot. */
+  const outputSeenRef = useRef(0);
+
   /** Draws at another screen's size, or with null gets ready to fit this window again. True when the grid changed. */
   const followSizeOwner = useCallback((owner: Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null): boolean => {
     sizeOwnerRef.current = owner;
@@ -844,7 +848,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     if (claim && sizeOwnerRef.current) followSizeOwner(null);
     if (!sizeOwnerRef.current) fitAddonRef.current.fit();
     const dimensions = sizeOwnerRef.current
-      ? proposeOwnGrid(terminalRef.current, fitAddonRef.current)
+      ? proposeOwnGrid(terminalRef.current, fitAddonRef.current, isNearBottomRef.current)
       : fitAddonRef.current.proposeDimensions();
     if (
       !dimensions ||
@@ -949,7 +953,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       await resizePtyToFit();
       // Switching sessions can dispose this xterm while a resize reply is pending.
       if (xtermRef.current !== terminal) return;
-      const state = await window.electronAPI.invoke('terminal:getState', panel.id);
+      const state = await readSettledSnapshot(() => window.electronAPI.invoke('terminal:getState', panel.id), () => outputSeenRef.current);
       if (xtermRef.current !== terminal) return;
       const watching = isReadOnlyHost();
       sizesAnnouncedRef.current = state?.grid !== undefined;
@@ -1065,7 +1069,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
   useEffect(() => {
     if (!terminalInstance) return;
-    const typed = terminalInstance.onKey(claimTerminalSize);
+    const typed = terminalInstance.onKey(({ domEvent }) => { if (typesInto(domEvent)) claimTerminalSize(); });
     return () => typed.dispose();
   }, [terminalInstance, claimTerminalSize]);
 
@@ -1690,6 +1694,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           // ptyHost or not.
           const outputHandler = (data: import('../../../../shared/types/panels').TerminalOutputEvent) => {
             if ('panelId' in data && data.panelId === panel.id) {
+              outputSeenRef.current += 1;
               writeAndAck(data.output);
             }
             // Ignore session terminal output, which has no panelId.

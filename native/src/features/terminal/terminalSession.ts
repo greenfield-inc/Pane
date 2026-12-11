@@ -5,7 +5,7 @@
  * wires it to the daemon client and the xterm WebView.
  */
 
-import { terminalSnapshotText, type HostTerminalSnapshot } from '@shared/remoteClient';
+import { readSettledSnapshot, terminalSnapshotText, type HostTerminalSnapshot } from '@shared/remoteClient';
 import { terminalSizeAnswerSchema, terminalSizeEventSchema, type TerminalResizeOptions } from '@shared/types/terminalSize';
 import { decodeOptionalBoundary, type JsonValue } from '@shared/validation/boundaryDecoder';
 
@@ -59,6 +59,8 @@ export class TerminalSession {
   /** Bumped by every restore and by `detach`, so stale restores stop writing. */
   private generation = 0;
   private live = false;
+  /** Chunks of output received, drawn or not. */
+  private outputSeen = 0;
   private pendingAck = 0;
   private ackInFlight = false;
 
@@ -109,7 +111,7 @@ export class TerminalSession {
       }
       // The screen resized while the first trip was out.
       await this.sizeHostAt(cols(), rows());
-      const state = await invoke('terminal:getState', [panelId]) as HostTerminalSnapshot | null;
+      const state = await readSettledSnapshot(() => invoke('terminal:getState', [panelId]), () => this.outputSeen) as HostTerminalSnapshot | null;
       if (generation !== this.generation) return;
       this.announcesSizes = state?.grid !== undefined;
       sink.reset(terminalSnapshotText(state));
@@ -167,12 +169,13 @@ export class TerminalSession {
 
   /**
    * Handles one `terminal:output` event. Output that arrives while a snapshot
-   * is in flight is acked but not drawn, as on the desktop: the snapshot
-   * usually contains it. Events and invoke responses travel on separate
+   * is in flight is acked but not drawn, as on the desktop: the snapshot is
+   * then read again. Events and invoke responses travel on separate
    * connections, so a chunk right at the boundary can be lost or drawn twice.
    */
   receiveOutput(payload: unknown): void {
     if (!isOutputPayload(payload) || payload.panelId !== this.options.panelId) return;
+    this.outputSeen++;
     if (this.live) {
       this.options.sink.write(payload.output);
     } else {

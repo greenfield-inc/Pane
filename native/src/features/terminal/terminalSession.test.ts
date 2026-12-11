@@ -250,9 +250,14 @@ describe('TerminalSession.restore', () => {
 describe('TerminalSession output', () => {
   it('writes output for its panel once the snapshot is shown, and only acks output that arrived before it', async () => {
     let releaseState: (state: unknown) => void = () => undefined;
+    let firstRead = true;
     const host = fakeHost({
       'panels:checkInitialized': () => true,
-      'terminal:getState': () => new Promise(resolve => { releaseState = resolve; }),
+      'terminal:getState': () => {
+        if (!firstRead) return { scrollbackBuffer: 'héllo' };
+        firstRead = false;
+        return new Promise(resolve => { releaseState = resolve; });
+      },
     });
 
     const restoring = host.session.restore({ cols: 80, rows: 24 });
@@ -268,6 +273,25 @@ describe('TerminalSession output', () => {
     expect(host.calls.filter(call => call.channel === 'terminal:ack')).toEqual([
       { channel: 'terminal:ack', args: ['panel-1', 5] },
     ]);
+  });
+
+  it('reads the snapshot again when output arrives during the read, which the host may have sent after taking it', async () => {
+    const drawn: string[] = [];
+    let reads = 0;
+    const session: TerminalSession = new TerminalSession({
+      invoke: async channel => {
+        if (channel === 'panels:checkInitialized') return true;
+        if (channel !== 'terminal:getState') return undefined;
+        reads++;
+        if (reads > 1) return { scrollbackBuffer: 'whole frame' };
+        session.receiveOutput({ panelId: 'panel-1', output: 'whole frame' });
+        return { scrollbackBuffer: 'half drawn' };
+      },
+      panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
+      sink: { reset: text => { drawn.push(text); }, write: text => { drawn.push(text); } },
+    });
+    await session.restore({ cols: 48, rows: 27 });
+    expect(drawn).toEqual(['whole frame']);
   });
 
   it('keeps one ack in flight and folds the bytes rendered meanwhile into the next one', async () => {

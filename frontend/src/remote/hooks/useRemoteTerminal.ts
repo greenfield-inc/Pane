@@ -1,5 +1,5 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid } from '../../utils/ownerTerminalGrid';
+import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, followTouches, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid, typesInto } from '../../utils/ownerTerminalGrid';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -9,7 +9,7 @@ import type { RemotePaneConnectionStatus } from '../../../../shared/types/remote
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hydrateRemoteTerminalSnapshot } from '../runtime/terminalSnapshot';
-import { terminalSnapshotText } from '../../../../shared/remoteClient/terminalSnapshot';
+import { readSettledSnapshot, terminalSnapshotText } from '../../../../shared/remoteClient/terminalSnapshot';
 import { createTerminalOutputAcknowledger } from '../../utils/terminalRestore';
 import { useCaretResting } from '../../services/caretRest';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
@@ -87,6 +87,9 @@ export function useRemoteTerminal({
   /** The host announces every size, so a watched terminal needn't ask for it. */
   const sizesAnnouncedRef = useRef(false);
 
+  /** Chunks of output drawn so far, so a replay can tell that some arrived while it read the snapshot. */
+  const outputSeenRef = useRef(0);
+
   const readOnly = useReadOnlyHost();
   const notRunningRef = useRef(false);
 
@@ -113,7 +116,7 @@ export function useRemoteTerminal({
     if (claim && sizeOwnerRef.current) followSizeOwner(null);
     const following = sizeOwnerRef.current !== null;
     if (!following) fitAddon.fit();
-    const grid = following ? proposeOwnGrid(container, fitAddon) : terminal;
+    const grid = following ? proposeOwnGrid(container, fitAddon, terminal.buffer.active.viewportY === terminal.buffer.active.baseY) : terminal;
     if (!grid || !Number.isInteger(grid.cols) || !Number.isInteger(grid.rows)) return false;
     const key = `${grid.cols}x${grid.rows}`;
     if (onlyChanges && !claim && key === lastReportedRef.current) return false;
@@ -178,7 +181,7 @@ export function useRemoteTerminal({
     if (!owns()) return false;
     let fullScreen = false;
     const hydrated = await hydrateRemoteTerminalSnapshot(terminal, async () => {
-      const state = await adapter.getTerminalState(panel.id);
+      const state = await readSettledSnapshot(() => adapter.getTerminalState(panel.id), () => outputSeenRef.current);
       fullScreen = state?.isAlternateScreen === true;
       sizesAnnouncedRef.current = state?.grid !== undefined;
       // Its first output, when someone starts it, replaces this line.
@@ -327,9 +330,10 @@ export function useRemoteTerminal({
         // The terminal's own replies to programs come this way too: only a key is a use (below).
         void deliverInput(data).catch(() => {});
       });
-      const keyDisposable = terminal.onKey(claimTerminalSize);
+      const keyDisposable = terminal.onKey(({ domEvent }) => { if (typesInto(domEvent)) claimTerminalSize(); });
       // A tap, not a touch: scrolling another screen's terminal leaves its size alone.
       container.addEventListener('click', claimTerminalSize);
+      const ignoreTouches = followTouches(container, claimTerminalSize);
 
       const acknowledger = createTerminalOutputAcknowledger((bytes) => {
         if (disposed) return;
@@ -357,6 +361,7 @@ export function useRemoteTerminal({
           terminalOutputPayloadSchema,
         );
         if (!payload || payload.panelId !== panel.id) return;
+        outputSeenRef.current += 1;
         if (notRunningRef.current) {
           notRunningRef.current = false;
           terminal.reset();
@@ -374,6 +379,7 @@ export function useRemoteTerminal({
         inputDisposable.dispose();
         keyDisposable.dispose();
         container.removeEventListener('click', claimTerminalSize);
+        ignoreTouches();
         resizeObserver.disconnect();
         window.removeEventListener('resize', scheduleFit);
         window.removeEventListener('orientationchange', scheduleFit);

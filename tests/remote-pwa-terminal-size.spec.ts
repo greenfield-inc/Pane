@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, type JsonValue } from '../shared/validation/boundaryDecoder';
 import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
 // The web client's half of "one screen sets a terminal's size"; the host's half is terminalSizeOwners.test.ts.
@@ -26,9 +26,9 @@ async function open(page: Page) {
   });
   const tab = page.getByRole('tab', { name: 'shell', exact: true });
   await tab.click();
-  await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[1] === true)).toBe(true);
-  // The tab that was open first may still be answering, so this is the tab shown last.
-  const panelId = decodeOptionalBoundary(calls.findLast(call => call.channel === 'terminal:setVisibility' && call.args[1] === true)?.args[0], boundary.string) ?? '';
+  // The tab that was open first may still be answering, so wait for this one.
+  const panelId = 'anim-panel-1';
+  await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[0] === panelId && call.args[1] === true)).toBe(true);
   return {
     calls,
     panelId,
@@ -55,6 +55,30 @@ test('follows the desktop, and takes the size back with a tap', async ({ page })
   await line(page).click();
   await expect(line(page)).toHaveCount(0);
   expect(claims().filter(Boolean)).toHaveLength(2);
+});
+
+test('a finger takes the size back with a tap in the terminal, not with a swipe', async ({ page }) => {
+  const { claims, desktopTakesIt } = await open(page);
+  await desktopTakesIt();
+  await expect(line(page)).toBeVisible();
+  const before = claims().length;
+  // Real touches, which xterm handles itself: the browser then sends no click.
+  const cdp = await page.context().newCDPSession(page);
+  const box = (await page.locator('.xterm-screen').locator('visible=true').first().boundingBox())!;
+  const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' ? [] : [{ x: box.x + 150 + x, y: box.y + 60 }],
+  });
+  await touch('touchStart');
+  for (const x of [-20, -60, -100]) await touch('touchMove', x);
+  await touch('touchEnd');
+  await page.waitForTimeout(300);
+  expect(claims().slice(before)).not.toContain(true);
+  await expect(line(page)).toBeVisible();
+
+  await touch('touchStart');
+  await touch('touchEnd');
+  await expect(line(page)).toHaveCount(0);
+  expect(claims().slice(before)).toContain(true);
 });
 
 test('a hidden page gives the size up and takes it again when it is back', async ({ page }) => {
