@@ -8,9 +8,12 @@ export default defineConfig({
     alias: {
       '@shared': fileURLToPath(new URL('../shared', import.meta.url)),
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // Its ES build, compiled with the tests (`inline` below), so a test's React Native mock reaches it.
+      'react-native-marked': fileURLToPath(new URL('./node_modules/react-native-marked/dist/module/index.js', import.meta.url)),
     },
   },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    server: { deps: { inline: [/react-native-marked/] } },
   },
 });

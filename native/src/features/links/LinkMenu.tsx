@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
-import { cloneElement, createContext, isValidElement, use, type ReactNode } from 'react';
+import { cloneElement, createContext, createElement, isValidElement, use, type ReactNode } from 'react';
 import { Text as RNText, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
 
@@ -11,7 +11,7 @@ import { ApprovalMentions, type ApprovalMentionsValue } from '@/features/approva
 import { qnSegments } from '@/features/approvals/sessionApprovals';
 import { shareText } from '@/features/share/share';
 import { useTheme } from '@/theme';
-import { showActionMenu, toastFailure, type MenuAction } from '@/ui';
+import { SelectableText, showActionMenu, toastFailure, type MenuAction } from '@/ui';
 
 import { LINK_ACTION_LABELS, linkActions, type LinkAction } from './linkActions';
 
@@ -34,7 +34,15 @@ interface MentionLinks extends ApprovalMentionsValue {
 }
 
 /**
- * Markdown links that open in the phone's browser on a tap and offer the link menu on a long press.
+ * The library draws every piece of text as a React Native `Text`, which on iOS only offers Copy for
+ * the whole block. Swapped for `SelectableText`, a long press selects part of it.
+ */
+function selectable(node: ReactNode): ReactNode {
+  return isValidElement<TextProps>(node) && node.type === RNText ? createElement(SelectableText, { ...node.props, key: node.key }) : node;
+}
+
+/**
+ * Markdown whose text the person can select part of, with links that open in the phone's browser on a tap and offer the link menu on a long press.
  * In a Session, a "Q-n" in running text (plain, bold, italic, struck or a heading; never code or a
  * link's own text) opens that Session's open approval.
  */
@@ -55,41 +63,56 @@ class LinkMenuRenderer extends Renderer {
     return segments.map(segment => {
       const target = segment.qn ? mentions.targets.get(segment.qn) : undefined;
       if (!target) return segment.text;
-      // Not selectable, like a link: the tap opens the approval instead of starting a selection.
+      // A tap opens the approval; a long press starts a selection, as on the words around it.
       return (
-        <RNText
+        <SelectableText
           key={`mention-${this.mentionCount++}`}
           testID={`chat-open-approval-${segment.qn}`}
           accessibilityRole="link"
           accessibilityLabel={`${segment.qn}, open this approval`}
-          selectable={false}
           style={mentions.style}
           onPress={() => mentions.open(target)}
         >
           {segment.text}
-        </RNText>
+        </SelectableText>
       );
     });
   }
 
   override text(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.text(this.withMentions(text), styles);
+    return selectable(super.text(this.withMentions(text), styles));
   }
 
   override strong(children: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.strong(this.withMentions(children), styles);
+    return selectable(super.strong(this.withMentions(children), styles));
   }
 
   override em(children: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.em(this.withMentions(children), styles);
+    return selectable(super.em(this.withMentions(children), styles));
   }
 
   override del(children: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.del(this.withMentions(children), styles);
+    return selectable(super.del(this.withMentions(children), styles));
   }
 
   override heading(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.heading(this.withMentions(text), styles);
+    return selectable(super.heading(this.withMentions(text), styles));
+  }
+
+  override codespan(text: string, styles?: TextStyle): ReactNode {
+    return selectable(super.codespan(text, styles));
+  }
+
+  override escape(text: string, styles?: TextStyle): ReactNode {
+    return selectable(super.escape(text, styles));
+  }
+
+  override html(text: string | ReactNode[], styles?: TextStyle): ReactNode {
+    return selectable(super.html(text, styles));
+  }
+
+  override br(): ReactNode {
+    return selectable(super.br());
   }
 
   override code(text: string, language?: string, containerStyle?: ViewStyle, textStyle?: TextStyle): ReactNode {
@@ -98,8 +121,8 @@ class LinkMenuRenderer extends Renderer {
   }
 
   override link(children: string | ReactNode[], href: string, styles?: TextStyle, title?: string): ReactNode {
-    const node = super.link(children, href, styles, title);
-    // Not selectable, so the long press reaches the menu instead of starting a text selection.
+    const node = selectable(super.link(children, href, styles, title));
+    // A link's long press is the menu's: it never starts a text selection (`selectable: false` says so to Android's Text).
     return isValidElement<TextProps>(node) ? cloneElement(node, { selectable: false, accessibilityHint: 'Long press for more options', onLongPress: () => this.onLongPress(href) }) : node;
   }
 }
