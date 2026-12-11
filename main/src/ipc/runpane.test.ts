@@ -8991,12 +8991,24 @@ describe('runpane IPC handlers', () => {
       const opted = await registry.invoke('runpane:workspace:wait', [{ since: 0, timeoutMs: 0, kinds: ['agent.report'] }]);
       expect(opted.entries.at(-1).report).toMatchObject({ choices });
       const questions = [
-        { title: 'Filename key?', choices: [{ label: 'Id', recommended: true }, { label: 'Number' }] },
+        { title: 'Filename key?', why: 'Exports are matched to invoices by file name.', choices: [{ label: 'Id', recommended: true }, { label: 'Number' }] },
         { title: 'Zip them?', choices: [{ label: 'Yes', recommended: true }, { label: 'No' }] },
       ];
       const second = await registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'blocked', question: 'Q-4: Two export choices', questions }]);
       expect(second.report.questions).toEqual(questions);
       expect(second.report).not.toHaveProperty('choices');
+    });
+
+    it('refuses a bare blocked report (D-1), in runpane report\'s own flags, recording nothing', async () => {
+      const registry = createRegistry();
+      const bare = { panelId: terminalPanel.id, state: 'blocked', question: 'Raise 349644140 and 349644141 to P1, or keep P2?', choices: [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }] };
+      const refusal = await registry.invoke('runpane:report', [bare]).catch((error: PaneError) => error);
+      expect(refusal).toMatchObject({ code: 'ERR_NOTIFY_BARE', next: expect.stringContaining('--summary') });
+      expect(refusal.next).not.toContain('--context');
+      expect(stored.state.customState).not.toHaveProperty('agentReport');
+      // One sentence of background posts it.
+      const posted = await registry.invoke('runpane:report', [{ ...bare, summary: 'The release-bot health monitors are P2 and page nobody overnight.' }]);
+      expect(posted.report).toMatchObject({ state: 'blocked', choices: bare.choices });
     });
 
     it('refuses a blocked question that packs its options into the text, options on another state, and bad options, recording nothing', async () => {

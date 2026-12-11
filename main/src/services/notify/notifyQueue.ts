@@ -29,6 +29,7 @@ import type {
 } from '../../../../shared/types/notify';
 import { mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
+import { relayedChoices, relayedQuestions } from './relayCard';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
@@ -126,6 +127,11 @@ interface Entry {
    * holds it: it is kept here, never on the item, so no snapshot, history or other screen sees it.
    */
   continuation?: string;
+  /**
+   * Until when (epoch ms) the message that ends the asking turn may take the place of the one
+   * copied when it asked. Not saved: after a restart the card keeps the words it has.
+   */
+  wordsUntil?: number;
 }
 
 /** What an item's asker is told when it has no open call: typed into its tab, once, when it's at its prompt. */
@@ -237,6 +243,11 @@ export interface NotifyQueueEnvironment {
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
   typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  /**
+   * The last message the asking agent wrote in its tab, when that tab is on this machine and has
+   * one. Read once, when a card without an Explainer page is asked (D-2, 2026-12-10).
+   */
+  askerWords?: (source: NotifySource) => Promise<{ text: string; truncated?: boolean } | undefined>;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
   tabAlive?: (panelId: string) => boolean;
   /** Autopilot's chat tab, while Autopilot is on; it reads replies no one else can (D-258). */
@@ -472,6 +483,7 @@ export class NotifyQueue extends EventEmitter {
     const entry: Entry = { item, resumeLoop: false };
     this.entries.set(item.id, entry);
     this.save(entry);
+    this.copyAskerWords(entry);
 
     if (question.ui === 'info') {
       // An update never covers a question, a confirmation or an expiry; those send it to the inbox.
@@ -632,9 +644,68 @@ export class NotifyQueue extends EventEmitter {
     const entry: Entry = { item, resumeLoop: false };
     this.entries.set(item.id, entry);
     this.save(entry);
+    // Carded at a later start, its tab has moved on: only a question just asked has its words there.
+    if (Date.now() - question.at < ASKER_WORDS_FRESH_MS) this.copyAskerWords(entry);
     this.enqueue(item);
     if (item.quiet) this.armRing(entry);
     this.changed();
+  }
+
+  /**
+   * Copies the asking agent's last message onto a new card that came without an Explainer page
+   * (D-2, 2026-12-10): once, when it asks. An update, a relay, the same question asked again and a
+   * restart all keep these words. Pane's own cards, an update that asks nothing and a prompt it
+   * mirrors from a terminal have no asker's words to copy.
+   *
+   * An agent that asks without waiting (a worker's `runpane report`) tells the story after the
+   * command returns, in the message that ends its turn: askerTurnEnded takes that one instead.
+   */
+  private copyAskerWords(entry: Entry): void {
+    const { item } = entry;
+    const read = this.env.askerWords;
+    if (!read || !item.source.panelId || item.askerWords || item.summaryPage) return;
+    if (item.ui === 'info' || item.ui === 'secret' || item.lease || item.agentPrompt || item.machineHealth || item.replyIsAnswer) return;
+    if (item.originKind === 'pane' || item.originKind === 'claude-prompt') return;
+    const at = Date.now();
+    entry.wordsUntil = at + ASKER_TURN_MS;
+    void read(item.source).then((words) => {
+      if (!words?.text.trim() || item.askerWords || this.entries.get(item.id) !== entry) return;
+      item.askerWords = words.truncated ? { text: words.text, at, truncated: true } : { text: words.text, at };
+      this.save(entry);
+      this.changed();
+    }).catch(() => {
+      // Nothing to copy: Pane's page says the asker sent no background.
+    });
+  }
+
+  /**
+   * A tab is back at its prompt. For a card it asked minutes ago that still waits, the message
+   * that ended that turn is what it wrote with the question: it takes the place of the one copied
+   * when it asked, once. A tab that reads as idle with nothing new written is asked again at its
+   * next prompt. An open call's turn ends only with its answer, so its card keeps its first words.
+   */
+  askerTurnEnded(panelId: string): void {
+    const read = this.env.askerWords;
+    if (!read) return;
+    for (const entry of this.entries.values()) {
+      const { item } = entry;
+      if (entry.wordsUntil === undefined || item.source.panelId !== panelId) continue;
+      if (!unanswered(item) || item.summaryPage || Date.now() > entry.wordsUntil) {
+        delete entry.wordsUntil;
+        continue;
+      }
+      const at = Date.now();
+      void read(item.source).then((words) => {
+        const text = words?.text.trim();
+        if (!text || entry.wordsUntil === undefined || this.entries.get(item.id) !== entry || !unanswered(item) || text === item.askerWords?.text.trim()) return;
+        delete entry.wordsUntil;
+        item.askerWords = words?.truncated ? { text, at, turnEnd: true, truncated: true } : { text, at, turnEnd: true };
+        this.save(entry);
+        this.changed();
+      }).catch(() => {
+        // The card keeps the words it has.
+      });
+    }
   }
 
   /** The inbox let go of a worker's question: the worker moved on, or its orchestrator dealt with it. */
@@ -832,8 +903,16 @@ export class NotifyQueue extends EventEmitter {
     if (!entry) {
       return Promise.resolve({ unavailable: `There's no waiting worker question ${id}: it was answered or closed, or its worker moved on. Nothing was shown.`, next: 'Check runpane inbox for the answer.' });
     }
-    const { title, ...improved } = question;
-    // The orchestrator's card replaces the worker's: its buttons and Show as sent, not both.
+    const { title, ...given } = question;
+    // Only what the relay gives changes the card: a field it left out, or a blank subtitle, keeps the worker's.
+    const improved: Partial<Omit<NotifyQuestion, 'title'>> = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined));
+    if (!improved.context?.trim()) delete improved.context;
+    // Options it repeats keep the worker's consequence and pick unless it gives its own (relayCard.ts).
+    if (improved.choices) improved.choices = relayedChoices(entry.item.choices, improved.choices);
+    if (improved.questions) improved.questions = relayedQuestions(entry.item.questions, improved.questions);
+    // A relay asked in words keeps the worker's buttons.
+    if (improved.ui === 'ask' && !improved.choices && !improved.questions && (entry.item.choices?.length || entry.item.questions?.length)) improved.ui = 'options';
+    // The orchestrator's buttons replace the worker's: its buttons and Show as sent, not both.
     if (improved.questions) delete entry.item.choices;
     if (improved.choices) delete entry.item.questions;
     if (!improved.asSent) delete entry.item.asSent;
@@ -2663,8 +2742,19 @@ function keepingMainTab(stored: NotifyQuestion['links'], next: NonNullable<Notif
   return [main, ...next.filter(link => !('panel' in link) || link.panel !== main.panel)].slice(0, NOTIFY_LINKS_MAX);
 }
 
+/** How long after it asked a tab's last message is still what it wrote for this question. */
+const ASKER_WORDS_FRESH_MS = 60_000;
+
+/** How long after it asked the end of a tab's turn is still the turn it asked in. */
+const ASKER_TURN_MS = 10 * 60_000;
+
 function isOpen(item: NotifyItem): boolean {
   return item.state === 'waiting' || item.state === 'sent';
+}
+
+/** Still waiting with nothing from the person yet: what its asker writes next is about the question, not an answer. */
+function unanswered(item: NotifyItem): boolean {
+  return item.state === 'waiting' && !item.reply;
 }
 
 function clearEntryTimers(entry: Entry): void {

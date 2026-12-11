@@ -227,6 +227,13 @@ export interface NotifyQuestion {
    */
   summarySections?: NotifySummarySection[];
   /**
+   * Set by the host (D-2, 2026-12-10): the asking agent's last message in its tab, copied when it
+   * asked (and once more when that turn ends, for an agent that tells the story after asking), for a
+   * card that came without an Explainer page. Pane's own Explainer shows
+   * it as the agent's words, as text. Absent when the asker has no tab on this machine or had written nothing.
+   */
+  askerWords?: NotifyAskerWords;
+  /**
    * Set by the chat tab bridge for a built-in question that takes only its own choices: typed text
    * can't answer it and nobody could read it as a reply, so it has no reply box.
    */
@@ -469,6 +476,20 @@ export interface NotifyRelay {
   worker: string;
   question: string;
 }
+
+/** The asking agent's own words, as its tab held them when it asked. */
+export interface NotifyAskerWords {
+  text: string;
+  /** Epoch ms they were copied. */
+  at: number;
+  /** The message was longer than NOTIFY_ASKER_WORDS_MAX: this is its end. */
+  truncated?: boolean;
+  /** It is the message that ended the turn the agent asked in, written after it asked; absent, its last one before. */
+  turnEnd?: boolean;
+}
+
+/** The most of an asker's last message an approval keeps, in characters. */
+export const NOTIFY_ASKER_WORDS_MAX = 4_000;
 
 export interface NotifyItem extends NotifyQuestion {
   id: string;

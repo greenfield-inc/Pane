@@ -29,13 +29,14 @@ import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
 import { assertCompact, compactWarnings, staleHeadlineWarning } from '../services/notify/compactCheck';
 import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
+import { relayedChoices, relayedQuestions } from '../services/notify/relayCard';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
 import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, NOTIFY_ASKER_WORDS_MAX, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
@@ -263,6 +264,7 @@ const notifyItemSchema = boundary.object({
   machineHealth: machineHealthField,
   statusFile: boundary.optional(boundary.string),
   summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
+  askerWords: boundary.optional(boundary.object({ text: boundary.string, at: boundary.number, truncated: boundary.optional(boundary.boolean), turnEnd: boundary.optional(boundary.boolean) })),
   optionsOnly: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
@@ -594,6 +596,18 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
     },
+    askerWords: async (source) => {
+      // Only a tab on this machine: another machine's tab keeps its transcript there.
+      if (!source.panelId || !panelManager.getPanel(source.panelId)) return undefined;
+      const last = decodeOptionalBoundary(
+        await commandRegistry.invoke('runpane:panels:last-message', [{ panelId: source.panelId, limit: NOTIFY_ASKER_WORDS_MAX }]),
+        boundary.object({ ok: boundary.boolean, text: boundary.optional(boundary.string), truncated: boundary.optional(boundary.boolean) }),
+      );
+      if (!last?.ok) return undefined;
+      // The reader marks a cut message in its text; the approval says so in its own words.
+      const text = (last.text ?? '').replace(/^\[earlier text truncated\]\n/u, '').trim();
+      return text ? { text, truncated: last.truncated === true } : undefined;
+    },
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),
     tabAlive: (panelId) => panelManager.getPanel(panelId) !== undefined,
@@ -715,8 +729,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState }) => {
     const agentType = decodeOptionalBoundary(panelManager.getPanel(change.panelId)?.state.customState, panelAgentSchema)?.agentType;
     if (agentType === 'codex') notify.queue.panelStatus(change.panelId, change.state === 'idle');
-    // A tab back at its prompt can take what's owed to it.
-    if (change.state === 'idle') notify.queue.flushTabMessages();
+    // A tab back at its prompt can take what's owed to it, and has written what it had to say about a question it just asked.
+    if (change.state === 'idle') {
+      notify.queue.flushTabMessages();
+      notify.queue.askerTurnEnded(change.panelId);
+    }
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
     if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
@@ -945,7 +962,7 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
- * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
+ * tidied when they are old paragraph cards, refused for the three clear mistakes and warned on the
  * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
  * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
@@ -959,7 +976,7 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
       // No card to change (the update itself says why): only the update's own fields can be checked.
       if (request.title === undefined && !request.choices && !request.questions && !request.compact) return [];
       const own = { title: request.title ?? '', choices: request.choices, questions: request.questions, compact: request.compact };
-      const { refusal } = checkCard(own);
+      const { refusal } = checkCard(own, { partial: true });
       if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
       assertCompact(own);
       return [];
@@ -1018,10 +1035,12 @@ function smallTextOf(request: NotifyRequest, stored: CardFields | undefined): Co
  */
 function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   const card: CardFields = { title: request.title?.trim() ? request.title : stored.title };
-  const context = request.context ?? stored.context;
+  // A relay's blank subtitle keeps the worker's, and the options it repeats keep the worker's consequences (relayCard.ts).
+  const relay = request.relays !== undefined;
+  const context = (relay && !request.context?.trim() ? undefined : request.context) ?? stored.context;
   if (context !== undefined) card.context = context;
-  if (request.questions) card.questions = request.questions;
-  else if (request.choices) card.choices = request.choices;
+  if (request.questions) card.questions = relay ? relayedQuestions(stored.questions, request.questions) : request.questions;
+  else if (request.choices) card.choices = relay ? relayedChoices(stored.choices, request.choices) : request.choices;
   else {
     if (stored.choices) card.choices = stored.choices;
     if (stored.questions) card.questions = stored.questions;
