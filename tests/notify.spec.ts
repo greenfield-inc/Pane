@@ -828,6 +828,10 @@ test.describe('Settings → Secrets', () => {
         { project: 'stripe', name: 'WEBHOOK_TOKEN', ...set },
       ],
       references: [{ project: 'shop', name: 'ADMIN', reference: 'op://Dev/Shop/admin', startSites: ['https://admin.shop.example'], ...set }],
+      // A row shows its three latest fills; the fourth is not shown, so it is not searched.
+      loginUses: ['dashboard', 'billing', 'connect', 'archive'].map((sub, index) => (
+        { project: 'stripe', name: 'STRIPE_SECRET_KEY', site: `https://${sub}.stripe.example`, agent: 'Claude', pane: 'payments', at: new Date(Date.now() - (index + 1) * 60_000).toISOString(), machine: 'mac-studio' }
+      )),
     });
     await openSecrets(page);
     const search = page.getByRole('searchbox', { name: 'Search secrets' });
@@ -839,6 +843,11 @@ test.describe('Settings → Secrets', () => {
     await expect.poll(listed).toEqual(['bank/PIN']);
     await search.fill('admin.shop.example');
     await expect.poll(listed).toEqual(['shop/ADMIN']);
+
+    await search.fill('Connect.Stripe');
+    await expect.poll(listed).toEqual(['stripe/STRIPE_SECRET_KEY']);
+    await search.fill('archive.stripe');
+    await expect(page.getByText('No secrets match “archive.stripe”.')).toBeVisible();
 
     await search.fill('paypal');
     await expect(page.getByText('No secrets match “paypal”.')).toBeVisible();

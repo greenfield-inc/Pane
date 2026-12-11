@@ -52,6 +52,8 @@ import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus
 import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
 import { DiscordIcon } from './DiscordIcon';
 import { requestOpenSettings } from '../utils/openSettings';
+
+const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { AutopilotRailButton } from './autopilot/AutopilotNavRow';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
@@ -541,8 +543,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     void setActiveSession(null);
     navigateToSessions();
   };
-
-  const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 
   // Home, Secrets, Feedback and Settings are buttons beside this menu, so it
   // holds what has no button of its own, Discord included.

@@ -699,13 +699,17 @@ for (const profilesOn of [true, false]) {
     const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
       { id: 'q-pin', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's3', name: 'Waiting on you' } }, state: 'waiting' as const, createdAt: Date.now() },
     ] };
-    const extra: Parameters<typeof openAllMachines>[2]['extra'] = { machineConnections: { machines, reads: { ...reads, local } }, notifySnapshot };
+    // build-box is read-only: its row shows a Read only pill, which sits left of the pin.
+    const build = { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [pinned('s1', 'Backup rotation', ['b2'])] } } };
+    const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
+    const extra: Parameters<typeof openAllMachines>[2]['extra'] = { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot };
     if (profilesOn) extra.initialConfig = PROFILES_ON;
     await openAllMachines(page, 'light', { extra });
     const row = (name: string) => sessionRows(page).filter({ hasText: name });
     await expect(row('Spring sale launch').getByText('2', { exact: true })).toBeVisible();
     await expect(row('Quiet notes').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
     await expect(row('Waiting on you').getByTestId('session-approvals-count')).toHaveText('1');
+    await expect(row('Backup rotation')).toContainText('Read only');
     await row('Spring sale launch').hover();
     await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
     await page.mouse.move(900, 600);
@@ -713,7 +717,7 @@ for (const profilesOn of [true, false]) {
     await expect(nested).toHaveCount(2);
 
     const pinX = async (target: Locator) => (await layoutBox(target.getByRole('img', { name: 'Pinned' }))).x;
-    const pinnedRows = [row('Spring sale launch'), row('Quiet notes'), row('Waiting on you'), nested.filter({ hasText: 'fix-checkout-race' })];
+    const pinnedRows = [row('Spring sale launch'), row('Quiet notes'), row('Waiting on you'), row('Backup rotation'), nested.filter({ hasText: 'fix-checkout-race' })];
     const xs = await Promise.all(pinnedRows.map(pinX));
     expect(new Set(xs).size, `pin x on each row: ${xs.join(', ')}`).toBe(1);
     if (!profilesOn) return;
@@ -721,7 +725,6 @@ for (const profilesOn of [true, false]) {
     const markX = async (target: Locator) => (await layoutBox(target.getByTestId('all-machines-machine-label'))).x;
     const marks = await Promise.all([...pinnedRows, row('Loose ends'), nested.filter({ hasText: 'add-dark-mode' })].map(markX));
     expect(new Set(marks).size, `mark x on each row: ${marks.join(', ')}`).toBe(1);
-    expect((await layoutBox(row('Loose ends').getByTestId('pin-column'))).x).toBe(xs[0]);
     // The mark is 14px, a quarter smaller than the 18px it was.
     expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(14);
   });

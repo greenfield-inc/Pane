@@ -236,7 +236,7 @@ function SecretDetails({ secret, uses }: { secret: PaneSecretSummary | PaneSecre
         {!secret.sites && !secret.startSites && 'Any website'}
         <span title={`Set on ${secret.machine}`}> · set {formatDistanceToNow(secret.updatedAt)}</span>
       </p>
-      {uses.slice(0, 3).map((use) => (
+      {shownUses(uses).map((use) => (
         <p key={`${use.at}:${use.machine ?? ''}`} className="break-words" data-testid="pane-secret-use">
           {use.agent} in {use.pane} filled it on <span className="font-mono">{use.site}</span>{use.machine ? ` on ${use.machine}` : ''} {formatDistanceToNow(use.at)}
         </p>
@@ -244,6 +244,9 @@ function SecretDetails({ secret, uses }: { secret: PaneSecretSummary | PaneSecre
     </div>
   );
 }
+
+/** A row shows its three latest fills. */
+const shownUses = (uses: readonly PaneLoginUse[]) => uses.slice(0, 3);
 
 function usesOf(uses: readonly PaneLoginUse[], secret: { project: string; name: string }): PaneLoginUse[] {
   return uses.filter((use) => use.project === secret.project && use.name === secret.name);
@@ -483,9 +486,9 @@ function toggled(set: ReadonlySet<string>, value: string, on: boolean): Set<stri
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
-/** Whether a row's shown text (project, name, websites, 1Password address) contains the search, ignoring case. Never values. */
-function rowMatches(secret: PaneSecretSummary | PaneSecretReferenceSummary, query: string): boolean {
-  const shown = [secret.project, secret.name, ...(secret.sites ?? []), ...(secret.startSites ?? []), 'reference' in secret ? secret.reference : ''];
+/** Whether a row's shown text (project, name, websites, 1Password address, the sites of its latest fills) contains the search, ignoring case. Never values. */
+function rowMatches(secret: PaneSecretSummary | PaneSecretReferenceSummary, uses: readonly PaneLoginUse[], query: string): boolean {
+  const shown = [secret.project, secret.name, ...(secret.sites ?? []), ...(secret.startSites ?? []), 'reference' in secret ? secret.reference : '', ...shownUses(uses).map((use) => use.site)];
   return shown.some((text) => text.toLowerCase().includes(query));
 }
 
@@ -699,7 +702,7 @@ function ProjectSection({ project, overview, query, now, run, edit, remove }: {
   return (
     <SettingsSection title={project} icon={<KeyRound className="h-4 w-4" />} spacing="sm">
       <div className="divide-y divide-border-secondary">
-        {secrets.filter((secret) => rowMatches(secret, query)).map((secret) => (
+        {secrets.filter((secret) => rowMatches(secret, usesOf(overview.loginUses, secret), query)).map((secret) => (
           <SecretRow
             key={`typed:${secret.name}`}
             secret={secret}
@@ -710,7 +713,7 @@ function ProjectSection({ project, overview, query, now, run, edit, remove }: {
             onMove={async () => (await run(() => window.electronAPI.paneSecrets.moveToOnePassword(project, secret.name), `Pane could not move ${paneSecretKey(project, secret.name)} to 1Password.`)).ok}
           />
         ))}
-        {references.filter((reference) => rowMatches(reference, query)).map((reference) => (
+        {references.filter((reference) => rowMatches(reference, usesOf(overview.loginUses, reference), query)).map((reference) => (
           <ReferenceRow
             key={`ref:${reference.name}`}
             reference={reference}
@@ -803,7 +806,7 @@ export function SecretsSettings() {
   const listed = [...(overview?.secrets ?? []), ...(overview?.references ?? [])];
   const projects = [...new Set(listed.map((secret) => secret.project))].sort((a, b) => a.localeCompare(b));
   const query = search.trim().toLowerCase();
-  const shownProjects = projects.filter((project) => listed.some((secret) => secret.project === project && rowMatches(secret, query)));
+  const shownProjects = projects.filter((project) => listed.some((secret) => secret.project === project && rowMatches(secret, usesOf(overview?.loginUses ?? [], secret), query)));
 
   return (
     <SettingsPage title="Secrets" description="Values your agents asked for or you added, synced to every machine you saved in Pane.">
