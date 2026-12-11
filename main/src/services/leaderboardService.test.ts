@@ -148,7 +148,7 @@ describe('LeaderboardService', () => {
   describe('joining and leaving', () => {
     beforeEach(() => configManager.updateConfig({ leaderboard: undefined }));
 
-    it('opts in once the server accepts, with one secret for every later submission', async () => {
+    it('opts in once the server accepts, with one saved random secret when the machine has none', async () => {
       await service.join();
       expect(leaderboard()).toMatchObject({ optIn: true, lastRank: 4 });
       await service.submit();
@@ -156,6 +156,20 @@ describe('LeaderboardService', () => {
       const secret = sent(0).body.submitSecret;
       expect(secret).toMatch(/^[0-9a-f]{64}$/);
       expect(sent(1).body.submitSecret).toBe(secret);
+      expect(leaderboard()?.submitSecret).toBe(secret);
+    });
+
+    it("sends the machine's own secret, and leaves with it while the machine is unreachable", async () => {
+      const machineSecret = 'b'.repeat(64);
+      runtimeAnswers({ ...snapshot(1200), submitSecret: machineSecret });
+      await service.join();
+      expect(sent(0).body.submitSecret).toBe(machineSecret);
+      expect(leaderboard()?.submitSecret).toBeUndefined();
+
+      mocks.invoke.mockRejectedValue(new Error('Remote Pane client is not connected'));
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+      await service.leave();
+      expect(sent(1)).toMatchObject({ method: 'DELETE', body: { machineId: 'a'.repeat(64), submitSecret: machineSecret } });
     });
 
     it('stays out when the first submission fails', async () => {

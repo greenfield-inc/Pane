@@ -34,6 +34,8 @@ export interface LeaderboardUsage {
 export interface LeaderboardSnapshot extends LeaderboardUsage {
   /** Which machine and home folder the transcripts are in; see `usageMachineId.ts`. */
   machineId: string;
+  /** This computer's own secret for its entry; undefined when the computer has no id, and Pane keeps a random one. */
+  submitSecret?: string;
 }
 
 export interface LeaderboardSubmission {
@@ -114,10 +116,11 @@ export interface LeaderboardConfig {
   lastSubmittedAtMs?: number;
   lastRank?: number;
   lastDisplayName?: string;
-  /** Kept after leaving, so joining again can update the same entry. */
+  /** Random, for machines without their own secret. Kept after leaving, so joining again can update the same entry. */
   submitSecret?: string;
-  /** The machine last submitted, so leaving works while that machine is disconnected. */
+  /** The machine last submitted and its secret, so leaving works while that machine is disconnected. */
   lastMachineId?: string;
+  lastSubmitSecret?: string;
 }
 
 /** Automatic submissions (after a usage scan, on opening the tab) keep this far apart. */

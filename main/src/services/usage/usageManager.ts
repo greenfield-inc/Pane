@@ -13,7 +13,7 @@ import { OpenRouterPriceProvider } from './openRouterPriceProvider';
 import { getAppDirectory } from '../../utils/appDirectory';
 import { agentLogsDirectory } from '../archiveRetention';
 import { readUsageAccounts } from './usageAccounts';
-import { getUsageMachineId } from './usageMachineId';
+import { getUsageMachineIdentity } from './usageMachineId';
 import type { LeaderboardSnapshot } from '../../../../shared/types/leaderboard';
 import {
   DEFAULT_USAGE_RANGE_DAYS,
@@ -188,7 +188,7 @@ export class UsageManager {
 
   /** This machine's last `windowDays` UTC days for the leaderboard, with the id that tells its transcripts apart. */
   async getLeaderboardSnapshot(windowDays = DEFAULT_USAGE_RANGE_DAYS): Promise<LeaderboardSnapshot> {
-    return { machineId: await getUsageMachineId(), ...this.aggregator.getLeaderboardUsage(Date.now(), windowDays) };
+    return { ...await getUsageMachineIdentity(), ...this.aggregator.getLeaderboardUsage(Date.now(), windowDays) };
   }
 
   getPaneCosts(request?: UsageReportRequest): PaneCostsReport {

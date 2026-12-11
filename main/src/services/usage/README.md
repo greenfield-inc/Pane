@@ -90,6 +90,9 @@ defaults contain exactly the preset's number of inclusive dates.
 ## Leaderboard snapshot
 
 `usage:get-leaderboard-snapshot` returns this machine's last 30 UTC days, today
-included, by day and model, with the machine id from `usageMachineId.ts`. Its
+included, by day and model, with the machine id and leaderboard secret from
+`usageMachineId.ts`. Every Pane install that reads the same home folder gets the
+same id and secret; without an operating-system id there is no secret, and
+`LeaderboardService` keeps a random one. Its
 totals cover exactly those days, unlike a 30d report, which starts at the current
 time of day. `LeaderboardService` submits it after each scan.

@@ -130,9 +130,9 @@ describe('estimateCostUsd', () => {
       cacheCreationTokens: 1_000_000,
     });
     expect(complete).toBe(true);
-    // Bundled: 15 + 75 + 1.5 + 18.75 = 110.25
-    expect(costUsd).toBeCloseTo(15 + 75 + 1.5 + 18.75, 6);
-    expect(cacheReadCostUsd).toBeCloseTo(1.5, 6);
+    // Anthropic's published USD/MTok: input 5, output 25, cache read .50, 5-minute write 6.25.
+    expect(costUsd).toBeCloseTo(36.75, 6);
+    expect(cacheReadCostUsd).toBeCloseTo(0.5, 6);
   });
 
   it.each(['claude-opus-4-5-20251101', 'anthropic/claude-opus-4.5', 'claude-opus-4-6', 'anthropic/claude-opus-4.7', 'claude-opus-4-8'])('prices %s at its published standard rates', model => {
@@ -151,8 +151,8 @@ describe('estimateCostUsd', () => {
     }).costUsd;
     // 2M at the 5-minute rate of 5, 1M at the 1-hour rate of 8.
     expect(cost('claude-opus-5-5')).toBeCloseTo(18, 6);
-    // OpenAI has one write rate: 3M at 8.
-    expect(cost('gpt-6.2-astra')).toBeCloseTo(24, 6);
+    // OpenAI has one write rate, 1.25 times its input rate of 8: 3M at 10.
+    expect(cost('gpt-6.2-astra')).toBeCloseTo(30, 6);
 
     // A live Anthropic price without a 1-hour rate: twice the input rate of 5.
     setLivePrices([{ model: 'claude-opus-9', inputPerMTok: 5, outputPerMTok: 25, cacheReadPerMTok: 0.5, cacheWritePerMTok: 6.25 }], 'test');

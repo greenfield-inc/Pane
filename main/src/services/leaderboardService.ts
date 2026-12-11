@@ -41,6 +41,7 @@ const modelFields = { model: boundary.string, provider: boundary.enumeration('cl
 // Decode only the aggregate fields used in the submission.
 const snapshotSchema: BoundarySchema<LeaderboardSnapshot> = boundary.object({
   machineId: boundary.string,
+  submitSecret: boundary.optional(boundary.string),
   totals: boundary.object({ ...usageTotalsFields, cacheCreation1hTokens: boundary.number }),
   byModel: boundary.array(boundary.object({ ...usageTotalsFields, ...modelFields })),
   daily: boundary.array(boundary.object({
@@ -240,7 +241,7 @@ export class LeaderboardService {
             body: {
               installId: analytics.installId,
               machineId: leaderboard?.lastMachineId,
-              submitSecret: leaderboard?.submitSecret,
+              submitSecret: leaderboard?.lastSubmitSecret,
             },
           });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -266,7 +267,7 @@ export class LeaderboardService {
     const snapshot = await this.readUsage();
     const installId = await this.configManager.getOrCreateAnalyticsInstallId();
     const { analytics, leaderboard } = this.configManager.getConfig();
-    let submitSecret = leaderboard?.submitSecret;
+    let submitSecret = snapshot.submitSecret ?? leaderboard?.submitSecret;
     if (!submitSecret) {
       // Saved before it is sent: the server refuses every later change without it.
       submitSecret = randomBytes(32).toString('hex');
@@ -294,6 +295,7 @@ export class LeaderboardService {
       lastRank: result.rank,
       lastDisplayName: result.displayName,
       lastMachineId: snapshot.machineId,
+      lastSubmitSecret: submitSecret,
     });
     return result;
   }

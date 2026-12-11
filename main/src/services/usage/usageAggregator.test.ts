@@ -147,8 +147,8 @@ describe('UsageAggregator.getTotals', () => {
     seed({ timestampMs: NOW - HOUR_MS, model: 'claude-opus-5', input: 1_000_000 });
     seed({ timestampMs: NOW - HOUR_MS, model: 'claude-sonnet-5', input: 1_000_000 });
 
-    // Opus input is $15/Mtok and Sonnet $3/Mtok.
-    expect(aggregator.getTotals(NOW - DAY_MS, NOW).estimatedCostUsd).toBeCloseTo(18, 6);
+    // Opus input is $5/Mtok and Sonnet $2/Mtok.
+    expect(aggregator.getTotals(NOW - DAY_MS, NOW).estimatedCostUsd).toBeCloseTo(7, 6);
   });
 
   it('prices OpenAI / Codex models, not just Claude', () => {
@@ -230,9 +230,10 @@ describe('UsageAggregator.getByPane', () => {
 
     const pane = aggregator.getByPane(NOW - DAY_MS, NOW).panes[0];
     expect(pane.cacheHitRate).toBe(0.5);
-    expect(pane.estimatedCostUsd).toBeCloseTo(16.5, 8);
-    expect(pane.uncachedCostUsd).toBeCloseTo(15, 8);
-    expect(pane.cacheSavingsUsd).toBeCloseTo(13.5, 8);
+    // Opus input $5/Mtok, cache read $0.50/Mtok.
+    expect(pane.estimatedCostUsd).toBeCloseTo(5.5, 8);
+    expect(pane.uncachedCostUsd).toBeCloseTo(5, 8);
+    expect(pane.cacheSavingsUsd).toBeCloseTo(4.5, 8);
   });
 
   it('attributes reused paths to the newest pane whose lifetime contains the event', () => {
