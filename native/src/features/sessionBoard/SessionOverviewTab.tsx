@@ -7,7 +7,7 @@ import { SESSION_BOARD_STEPS, type OrchestrationSessionOverview } from '@shared/
 
 import { useDaemonEvent, useInvokeQuery } from '@/daemon';
 import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
-import { sessionWaitingApprovals } from '@/features/approvals/sessionApprovals';
+import { sessionOpenApprovals } from '@/features/approvals/sessionApprovals';
 import { useSessionTodoScope } from '@/features/approvals/useSessionTodoScope';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
@@ -39,7 +39,7 @@ export function SessionOverviewTab({ sessionId }: { sessionId: string }) {
 
   if (overview.isError && !overview.data) return <ErrorState title="Couldn’t load the Overview" error={overview.error} onRetry={() => void overview.refetch()} />;
   const events = overview.data ? boardActivity(overview.data) : [];
-  const board = overview.data ? sessionBoard(overview.data, sessionWaitingApprovals(shared.data, sessionId, todos)) : null;
+  const board = overview.data ? sessionBoard(overview.data, sessionOpenApprovals(shared.data, sessionId, todos)) : null;
   const record = overview.data?.session;
   return (
     <SkeletonSwap loading={!board} skeleton={<BoardSkeleton />} style={styles.fill}>

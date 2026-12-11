@@ -82,6 +82,12 @@ describe('who a piece of work waits on', () => {
     expect(result.work).toMatchObject([{ waitsOn: 'agent', since: ms('11:30') }]);
   });
 
+  it('waits on the agent while an answer can still be undone, not stuck on the question it answers', () => {
+    const held = { ...approval('n1', 'Merge it?', '11:18', { paneId: 'a' }), state: 'sent' as const };
+    const result = board({ panes: [pane('a', 'Gift cards', 'idle', report('a', 'blocked', '11:18', { question: 'Merge it?' }))] }, [held]);
+    expect(result).toMatchObject({ waiting: [], stuck: [], work: [{ waitsOn: 'agent' }] });
+  });
+
   it("gives the orchestrator's own question to the piece whose pull request it names", () => {
     const result = board({ panes: [pane('a', 'Order search', 'idle', pr(809, { checks: 'passed' })), pane('b', 'Other', 'working', pr(80))] },
       [approval('n1', 'Merge #809?', '09:50', { paneId: 'lead', session: { id: 's', name: 'Shop', paneId: 'lead', orchestrator: true } })]);

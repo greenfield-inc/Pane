@@ -179,7 +179,8 @@ type Wait = Pick<BoardRow, 'waitsOn' | 'since' | 'reason' | 'opens'>;
 function waitOf(pane: OrchestrationPaneOverview, pr: PullRequest | undefined, activity: readonly OrchestrationActivity[], approvals: readonly NotifyItem[]): Wait {
   const yours = approvals.filter(approval => approvalHolder(approval) === 'you');
   if (yours.length > 0) return { waitsOn: 'you', since: Math.min(...yours.map(approval => approval.createdAt)) };
-  const replied = approvals.filter(approval => approvalHolder(approval) === 'agent');
+  // 'sent' is an answer held for Undo, on its way to the agent.
+  const replied = approvals.filter(approval => approval.state === 'sent' || approvalHolder(approval) === 'agent');
   if (replied.length > 0) return { waitsOn: 'agent', since: latest(replied.map(approval => approval.reply?.at)) };
   const report = pane.report;
   if (report && (report.state === 'failed' || report.state === 'blocked') && !workedSince(pane, report.reportedAt, activity)) {
