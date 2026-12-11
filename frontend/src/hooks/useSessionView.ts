@@ -10,6 +10,7 @@ import { getScriptTerminalTheme } from '../utils/terminalTheme';
 import { createVisibilityAwareInterval } from '../utils/performanceUtils';
 import { useHotkey } from './useHotkey';
 import { useConfigStore } from '../stores/configStore';
+import { AGENT_WORKING_REASON, useSessionAgentWorking } from './useAgentStatus';
 
 interface PromptMarker {
   id: number;
@@ -697,10 +698,12 @@ export const useSessionView = (
   }, [activeSessionStatus, activeSessionId]);
   
   const isSessionBusy = activeSession?.status === 'running' || activeSession?.status === 'initializing';
+  const isAgentWorking = useSessionAgentWorking(activeSessionId);
   const getGitCommandDisabledReason = (command: 'commit' | 'push' | 'undo' | 'pull' | 'rebase' | 'merge'): string | null => {
     if (!activeSession) return 'No active session';
     if (isMerging) return 'Git operation already in progress';
     if (isSessionBusy) return 'Session is currently running';
+    if (isAgentWorking && command !== 'push') return AGENT_WORKING_REASON;
     if (activeSession.isMainRepo) return 'Only available in worktree panes';
 
     switch (command) {
@@ -731,7 +734,7 @@ export const useSessionView = (
       setDialogType('commit');
       setShowCommitMessageDialog(true);
     },
-    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo &&
+    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !isAgentWorking && !activeSession.isMainRepo &&
       ((activeSession.gitStatus?.hasUncommittedChanges ?? false) || (activeSession.gitStatus?.hasUntrackedFiles ?? false)),
     disabledReason: () => getGitCommandDisabledReason('commit'),
   });
@@ -750,7 +753,7 @@ export const useSessionView = (
     label: 'Git: Undo Last Commit',
     category: 'session',
     action: () => handleGitSoftReset(),
-    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo && (activeSession.gitStatus?.ahead ?? 0) > 0,
+    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !isAgentWorking && !activeSession.isMainRepo && (activeSession.gitStatus?.ahead ?? 0) > 0,
     disabledReason: () => getGitCommandDisabledReason('undo'),
   });
 
@@ -759,7 +762,7 @@ export const useSessionView = (
     label: 'Git: Pull',
     category: 'session',
     action: () => handleGitPull(),
-    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo,
+    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !isAgentWorking && !activeSession.isMainRepo,
     disabledReason: () => getGitCommandDisabledReason('pull'),
   });
 
@@ -768,7 +771,7 @@ export const useSessionView = (
     label: 'Git: Rebase from Main',
     category: 'session',
     action: () => handleRebaseMainIntoWorktree(),
-    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo && hasChangesToRebase,
+    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !isAgentWorking && !activeSession.isMainRepo && hasChangesToRebase,
     disabledReason: () => getGitCommandDisabledReason('rebase'),
   });
 
@@ -777,7 +780,7 @@ export const useSessionView = (
     label: 'Git: Merge to Main',
     category: 'session',
     action: () => handleSquashAndRebaseToMain(),
-    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo &&
+    enabled: () => !!activeSession && !isMerging && !isSessionBusy && !isAgentWorking && !activeSession.isMainRepo &&
       !!activeSession.gitStatus?.totalCommits && activeSession.gitStatus.totalCommits > 0 &&
       (activeSession.gitStatus?.ahead ?? 0) > 0,
     disabledReason: () => getGitCommandDisabledReason('merge'),
