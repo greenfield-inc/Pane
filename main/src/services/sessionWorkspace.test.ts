@@ -371,6 +371,22 @@ describe('A Session\'s Agent Farm profile in its folder (T-63)', () => {
     expect((await fs.readdir(folder)).filter(name => name.includes('.tmp'))).toEqual([]);
   });
 
+  // A dangling link is the one existsSync cannot see: the write would create its target outside the folder.
+  it('refuses a WSL runtime file that is a dangling link and creates nothing outside the folder', async () => {
+    const record: OrchestrationSessionRecord = {
+      id: 'linked-wsl', name: 'WSL', agent: 'codex', internalSessionId: 'owner', runtime: 'wsl', wslDistribution: 'Ubuntu',
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-09-21', updatedAt: '2026-09-21',
+    };
+    const runtime = path.join(sessionWorkspacePath(record.id), '.pane-runtime');
+    await fs.mkdir(runtime, { recursive: true });
+    const target = path.join(root, 'outside-runpane');
+    await fs.symlink(target, path.join(runtime, 'runpane'));
+    expect(() => prepareSessionWorkspace(record.id, undefined, record)).toThrow('Session runtime file must not be a symbolic link');
+    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   // Review F-1: a PROFILE.md a person or agent wrote is theirs; Pane replaces and removes only its own.
   it('keeps a PROFILE.md Pane did not write, and still puts the profile in AGENTS.md', async () => {
     const folder = prepareSessionWorkspace('theirs');

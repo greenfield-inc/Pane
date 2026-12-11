@@ -4,6 +4,7 @@ import type { TodoAttachment, TodoAttachmentKind, TodoDetail } from '../../../..
 import { LOCAL_MACHINE_ID } from '../../../../../shared/types/machineConnections';
 import { useTodosStore } from '../../../stores/todosStore';
 import { cn } from '../../../utils/cn';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 /** A web page rather than a file on a machine. */
 export function isWebTarget(target: string): boolean {
@@ -39,12 +40,13 @@ export function attachmentIsHere(detail: TodoDetail, attachment: TodoAttachment,
 export function openAttachmentOutside(attachment: TodoAttachment): void {
   const target = attachment.target;
   if (isWebTarget(target)) {
-    void window.electronAPI.openExternal(target);
+    void reportActionFailure('Could not open the link', window.electronAPI.openExternal(target));
     return;
   }
   const fileUrl = `file://${target}`;
-  if (/\.html?$/i.test(target)) void window.electronAPI.openLocalPage(fileUrl);
-  else void window.electronAPI.openExternal(fileUrl);
+  if (/\.html?$/i.test(target)) void reportActionFailure('Could not open the page', window.electronAPI.openLocalPage(fileUrl));
+  // oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a file with its own app; the refusal now shows
+  else void reportActionFailure('Could not open the file', window.electronAPI.openExternal(fileUrl));
 }
 
 /** Reveal: shows the file in Finder (or the file manager). */
