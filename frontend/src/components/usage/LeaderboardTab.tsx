@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Loader2, RefreshCw, Send, Trophy, UserMinus, UserPlus } from 'lucide-react';
 import { API } from '../../utils/api';
-import type {
-  LeaderboardEntry,
-  LeaderboardResponse,
-  LeaderboardStatus,
+import {
+  leaderboardAutoSubmitDue,
+  type LeaderboardEntry,
+  type LeaderboardResponse,
+  type LeaderboardStatus,
+  type LeaderboardSubmitResult,
+  type LeaderboardWindow,
 } from '../../../../shared/types/leaderboard';
+import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { formatTokens, formatUsd } from '../ui/charts/chartScales';
 import { Bone, Skeleton, TextBone, useSkeletonHold, LoadingStatus } from '../ui/Skeleton';
 import { reportActionFailure } from '../../stores/errorStore';
+
+const WINDOWS: readonly LeaderboardWindow[] = ['7d', '30d'];
+
+function updatedAgo(ms: number): string {
+  // The time is the server's, whose clock can run ahead of this one.
+  return `updated ${formatTimeAgo(new Date(Math.min(ms, Date.now())).toISOString())}`;
+}
 
 function JoinBanner({
   status,
@@ -25,7 +36,8 @@ function JoinBanner({
       <p className="mt-1 text-xs text-text-secondary">
         Share your aggregate usage with runpane.com to see where you rank.
         Your GitHub name is used when <code className="font-mono text-[11px]">gh</code> is logged in;
-        otherwise you appear under an anonymous name.
+        otherwise you appear under an anonymous name. Names and figures are shown as each Pane
+        reports them, without proof that the GitHub account is theirs.
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
@@ -34,7 +46,8 @@ function JoinBanner({
             <li><span className="font-medium text-text-primary">GitHub username</span> or a one-way hash of your git email</li>
             <li><span className="font-medium text-text-primary">Token totals</span>: input, output, cache read, cache write</li>
             <li><span className="font-medium text-text-primary">Message count</span> and estimated cost at API prices</li>
-            <li><span className="font-medium text-text-primary">Per-model totals</span>, time window (30 days), Pane version</li>
+            <li><span className="font-medium text-text-primary">Daily totals per model</span> for the last 30 days, and the Pane version</li>
+            <li><span className="font-medium text-text-primary">Random ids</span> for this install and a one-way hash of this computer's id, so its usage counts once</li>
           </ul>
         </div>
         <div>
@@ -81,12 +94,14 @@ function JoinBanner({
 
 function JoinedBanner({
   status,
+  rank,
   onLeave,
   onSendNow,
   leaving,
   sending,
 }: {
   status: LeaderboardStatus;
+  rank: { value: number; windowDays: number } | null;
   onLeave: () => void;
   onSendNow: () => void;
   leaving: boolean;
@@ -97,8 +112,8 @@ function JoinedBanner({
       <div>
         <h3 className="text-sm font-medium text-text-primary">
           You're on the leaderboard
-          {status.lastRank != null && (
-            <span className="tabular-nums"> · ranked #{status.lastRank}</span>
+          {rank != null && (
+            <span className="tabular-nums"> · ranked #{rank.value} ({rank.windowDays}d)</span>
           )}
           {status.lastDisplayName && (
             <span> as <code className="font-mono text-[11px]">{status.lastDisplayName}</code></span>
@@ -142,13 +157,16 @@ function JoinedBanner({
   );
 }
 
+/** The GitHub account an entry names. An older server sends it only as the `@handle`. */
+function githubHandle(entry: LeaderboardEntry): string | null {
+  return entry.githubUsername ?? (entry.displayName.startsWith('@') ? entry.displayName.slice(1) : null);
+}
+
 function LeaderboardTable({
-  entries,
-  total,
+  board: { entries, total, windowDays },
   currentDisplayName,
 }: {
-  entries: LeaderboardEntry[];
-  total: number;
+  board: LeaderboardResponse;
   currentDisplayName: string | null;
 }) {
   return (
@@ -159,7 +177,7 @@ function LeaderboardTable({
             <tr className="border-b border-border-primary">
               <th className="px-2 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-text-tertiary w-10">#</th>
               <th className="px-2 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-text-tertiary">User</th>
-              <th className="px-2 py-2 text-right text-[10px] font-medium uppercase tracking-wider text-text-tertiary">Est. cost (30d)</th>
+              <th className="px-2 py-2 text-right text-[10px] font-medium uppercase tracking-wider text-text-tertiary">Est. cost ({windowDays}d)</th>
               <th className="px-2 py-2 text-right text-[10px] font-medium uppercase tracking-wider text-text-tertiary">Output tokens</th>
               <th className="px-2 py-2 text-right text-[10px] font-medium uppercase tracking-wider text-text-tertiary">Messages</th>
               <th className="px-2 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-text-tertiary">Top model</th>
@@ -168,12 +186,12 @@ function LeaderboardTable({
           <tbody>
             {entries.map(entry => {
               const isMe = currentDisplayName != null && entry.displayName === currentDisplayName;
-              const githubUrl = entry.verified && entry.displayName.startsWith('@')
-                ? `https://github.com/${encodeURIComponent(entry.displayName.slice(1))}`
-                : null;
+              const handle = githubHandle(entry);
+              const githubUrl = handle ? `https://github.com/${encodeURIComponent(handle)}` : null;
               return (
                 <tr
                   key={`${entry.rank}-${entry.displayName}`}
+                  title={updatedAgo(entry.updatedAtMs)}
                   className={`border-b border-border-primary last:border-b-0 ${
                     isMe ? 'bg-interactive/8' : ''
                   }`}
@@ -197,8 +215,14 @@ function LeaderboardTable({
                     {entry.verified && (
                       <span className="ml-1 text-[10px] text-status-success" title="GitHub verified">✓</span>
                     )}
+                    {entry.suspect && (
+                      <span className="ml-1 text-[10px] text-status-warning" role="img" aria-label="Unverified figures" title="Unverified figures">⚠</span>
+                    )}
                     {isMe && (
                       <span className="ml-1.5 text-[10px] text-text-muted">you</span>
+                    )}
+                    {entry.installs > 1 && (
+                      <span className="ml-1.5 text-[10px] text-text-muted">{entry.installs} machines</span>
                     )}
                     {githubUrl && !isMe && (
                       <button
@@ -214,7 +238,13 @@ function LeaderboardTable({
                     )}
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums text-text-secondary">
-                    {entry.costIncomplete ? 'n/a' : formatUsd(entry.estimatedCostUsd)}
+                    {/* The marker hangs in the cell's padding, so amounts stay aligned. */}
+                    <span className="relative">
+                      {formatUsd(entry.estimatedCostUsd)}
+                      {entry.costIncomplete && (
+                        <span className="absolute left-full text-text-muted" title="Some models have no published API price">~</span>
+                      )}
+                    </span>
                   </td>
                   <td className="px-2 py-2 text-right tabular-nums text-text-secondary">
                     {formatTokens(entry.outputTokens)}
@@ -242,7 +272,8 @@ function LeaderboardTable({
 
 export function LeaderboardTab() {
   const [status, setStatus] = useState<LeaderboardStatus | null>(null);
-  const [board, setBoard] = useState<LeaderboardResponse | null>(null);
+  const [span, setSpan] = useState<LeaderboardWindow>('30d');
+  const [boards, setBoards] = useState<Partial<Record<LeaderboardWindow, LeaderboardResponse>>>({});
   const [loading, setLoading] = useState(true);
   const { holding, reveal } = useSkeletonHold(loading);
   const [error, setError] = useState<string | null>(null);
@@ -251,88 +282,93 @@ export function LeaderboardTab() {
   const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadAll = useCallback(async (): Promise<LeaderboardStatus | null> => {
-    try {
-      const [statusRes, boardRes] = await Promise.all([
-        API.leaderboard.getStatus(),
-        API.leaderboard.fetch(),
-      ]);
-      if (statusRes.success && statusRes.data) setStatus(statusRes.data);
-      if (boardRes.success && boardRes.data) setBoard(boardRes.data);
-      if (!statusRes.success) throw new Error(statusRes.error);
-      if (!boardRes.success) throw new Error(boardRes.error);
-      setError(null);
-      return statusRes.data ?? null;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load leaderboard');
-      return null;
-    } finally {
-      setLoading(false);
-    }
+  // The other span's board stays up, under its own heading, until the chosen one arrives.
+  const board = boards[span] ?? boards[span === '7d' ? '30d' : '7d'];
+  const ownName = status?.lastDisplayName ?? null;
+  // The banner's rank is live from the board shown, or else the 30-day rank of the last submission.
+  const liveRank = ownName ? board?.entries.find(entry => entry.displayName === ownName)?.rank : undefined;
+  const rank = liveRank != null && board
+    ? { value: liveRank, windowDays: board.windowDays }
+    : status?.lastRank != null ? { value: status.lastRank, windowDays: 30 } : null;
+
+  const loadBoard = useCallback(async (wanted: LeaderboardWindow) => {
+    const res = await API.leaderboard.fetch(wanted);
+    const data = res.data;
+    if (!res.success || !data) throw new Error(res.error);
+    setBoards(prev => ({ ...prev, [wanted]: data }));
+  }, []);
+
+  /** After this person's entry changed: both spans are out of date. */
+  const reloadBoards = useCallback(async () => {
+    await Promise.all(WINDOWS.map(loadBoard));
+  }, [loadBoard]);
+
+  const showSubmitted = useCallback((result: LeaderboardSubmitResult | undefined) => {
+    setStatus(prev => prev && {
+      ...prev,
+      optIn: true,
+      lastRank: result?.rank ?? prev.lastRank,
+      lastDisplayName: result?.displayName ?? prev.lastDisplayName,
+      lastSubmittedAtMs: Date.now(),
+    });
   }, []);
 
   useEffect(() => {
-    void loadAll().then(loadedStatus => {
-      if (!loadedStatus?.optIn || loadedStatus.doNotTrack) return;
-      // Silent fire-and-forget — never surface errors from auto-submit
-      void API.leaderboard.sendNow().then(submitRes => {
-        if (submitRes.success && submitRes.data) {
-          const data = submitRes.data;
-          setStatus(prev => prev ? {
-            ...prev,
-            lastRank: data.rank,
-            lastDisplayName: data.displayName,
-            lastSubmittedAtMs: Date.now(),
-          } : prev);
-          // Re-fetch board after submit to pick up updated data
-          void API.leaderboard.fetch().then(boardRes => {
-            if (boardRes.success && boardRes.data) setBoard(boardRes.data);
-          });
-        }
-      }).catch(() => {});
-    });
-  }, [loadAll]);
+    const loadStatus = async () => {
+      const res = await API.leaderboard.getStatus();
+      if (!res.success || !res.data) throw new Error(res.error);
+      setStatus(res.data);
+      return res.data;
+    };
+    void Promise.all([loadStatus(), loadBoard('30d')]).then(([loaded]) => loaded, err => {
+      setError(err instanceof Error ? err.message : 'Failed to load leaderboard');
+      return null;
+    }).then(async loaded => {
+      setLoading(false);
+      if (!loaded?.optIn || loaded.doNotTrack || !leaderboardAutoSubmitDue(loaded.lastSubmittedAtMs, Date.now())) return;
+      // Silent: Pane refuses while it is still reading usage, and submits after that scan itself.
+      const res = await API.leaderboard.sendNow();
+      if (!res.success) return;
+      showSubmitted(res.data);
+      await reloadBoards();
+    }).catch(() => {});
+  }, [loadBoard, reloadBoards, showSubmitted]);
 
   const handleJoin = useCallback(async () => {
     setJoining(true);
     try {
       const res = await API.leaderboard.join();
       if (!res.success) throw new Error(res.error);
-      setStatus(prev => prev ? {
-        ...prev,
-        optIn: true,
-        lastRank: res.data?.rank ?? null,
-        lastDisplayName: res.data?.displayName ?? null,
-        lastSubmittedAtMs: Date.now(),
-      } : prev);
-      // Refresh the board to show updated data
-      const boardRes = await API.leaderboard.fetch();
-      if (boardRes.success && boardRes.data) setBoard(boardRes.data);
+      setError(null);
+      showSubmitted(res.data);
+      await reloadBoards();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to join');
     } finally {
       setJoining(false);
     }
-  }, []);
+  }, [reloadBoards, showSubmitted]);
 
   const handleLeave = useCallback(async () => {
     setLeaving(true);
     try {
       const res = await API.leaderboard.leave();
       if (!res.success) throw new Error(res.error);
-      setStatus(prev => prev ? {
+      setError(null);
+      setStatus(prev => prev && {
         ...prev,
         optIn: false,
         lastRank: null,
         lastDisplayName: null,
         lastSubmittedAtMs: null,
-      } : prev);
+      });
+      await reloadBoards();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to leave');
     } finally {
       setLeaving(false);
     }
-  }, []);
+  }, [reloadBoards]);
 
   const handleSendNow = useCallback(async () => {
     setSending(true);
@@ -342,41 +378,31 @@ export function LeaderboardTab() {
         const msg = res.error ?? '';
         if (msg.includes('429') || msg.toLowerCase().includes('rate limit')) {
           setError('Already sent recently — try again in a few minutes.');
-        } else {
-          throw new Error(msg);
+          return;
         }
-        return;
+        throw new Error(msg);
       }
       setError(null);
-      setStatus(prev => prev ? {
-        ...prev,
-        lastRank: res.data?.rank ?? prev.lastRank,
-        lastDisplayName: res.data?.displayName ?? prev.lastDisplayName,
-        lastSubmittedAtMs: Date.now(),
-      } : prev);
-      const boardRes = await API.leaderboard.fetch();
-      if (boardRes.success && boardRes.data) setBoard(boardRes.data);
+      showSubmitted(res.data);
+      await reloadBoards();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send');
     } finally {
       setSending(false);
     }
-  }, []);
+  }, [reloadBoards, showSubmitted]);
 
-  const handleRefresh = useCallback(async () => {
+  const refresh = useCallback(async (wanted: LeaderboardWindow) => {
     setRefreshing(true);
     try {
-      const boardRes = await API.leaderboard.fetch();
-      if (boardRes.success && boardRes.data) {
-        setBoard(boardRes.data);
-        setError(null);
-      }
-    } catch {
-      // silent
+      await loadBoard(wanted);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load leaderboard');
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [loadBoard]);
 
   if (holding) return <LeaderboardSkeleton />;
 
@@ -395,6 +421,7 @@ export function LeaderboardTab() {
       {status?.optIn && (
         <JoinedBanner
           status={status}
+          rank={rank}
           onLeave={handleLeave}
           onSendNow={handleSendNow}
           leaving={leaving}
@@ -404,36 +431,53 @@ export function LeaderboardTab() {
 
       <div className="flex items-center justify-between">
         <p className="text-[10px] text-text-muted">
-          Last 30 days · all providers · top 100
-          {board?.generatedAtMs && (
-            <> · updated {formatRelativeTime(board.generatedAtMs)}</>
-          )}
+          Last {board?.windowDays ?? 30} days · all providers · top 100
+          {board && <> · {updatedAgo(board.generatedAtMs)}</>}
         </p>
-        <button
-          type="button"
-          onClick={() => { void handleRefresh(); }}
-          disabled={refreshing}
-          aria-label="Refresh leaderboard"
-          className="rounded p-1 transition-colors hover:bg-surface-hover disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 text-text-tertiary ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-        </button>
+        <div className="flex items-center gap-2">
+          <fieldset className="flex items-center gap-1">
+            <legend className="sr-only">Leaderboard window</legend>
+            {WINDOWS.map(option => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={span === option}
+                onClick={() => { setSpan(option); void refresh(option); }}
+                className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                  span === option
+                    ? 'bg-interactive text-text-on-interactive'
+                    : 'text-text-secondary hover:bg-surface-hover'
+                }`}
+              >
+                {option}
+              </button>
+            ))}
+          </fieldset>
+          <button
+            type="button"
+            onClick={() => { void refresh(span); }}
+            disabled={refreshing}
+            aria-label="Refresh leaderboard"
+            className="rounded p-1 transition-colors hover:bg-surface-hover disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-text-tertiary ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       {board && board.entries.length > 0 ? (
         <LeaderboardTable
-          entries={board.entries}
-          total={board.total}
-          currentDisplayName={status?.lastDisplayName ?? null}
+          board={board}
+          currentDisplayName={ownName}
         />
       ) : board ? (
         <div className="rounded border border-border-primary bg-surface-secondary p-6 text-center text-xs text-text-muted">
-          No entries yet. Be the first to join!
+          {board.windowDays === 7 ? 'No usage in the last 7 days yet.' : 'No entries yet. Be the first to join!'}
         </div>
       ) : null}
 
       <p className="text-[10px] text-text-muted">
-        Ranked by estimated cost at API prices. The rank comes from the server's reply to your last submission, never computed locally.
+        Ranked by estimated cost at API prices, which the server works out the same way for everyone.
       </p>
     </div>
   );
@@ -454,7 +498,10 @@ function LeaderboardSkeleton() {
         </div>
         <div className="flex items-center justify-between">
           <p className="text-[10px]"><TextBone text="Last 30 days · all providers · top 100" /></p>
-          <span className="p-1"><Bone className="h-3.5 w-3.5" /></span>
+          <span className="flex items-center gap-2">
+            <Bone className="h-5 w-16" />
+            <span className="p-1"><Bone className="h-3.5 w-3.5" /></span>
+          </span>
         </div>
         <div className="rounded border border-border-primary bg-surface-secondary p-3">
           <table className="w-full min-w-[640px] border-collapse text-left text-xs">
@@ -483,13 +530,4 @@ function LeaderboardSkeleton() {
       <LoadingStatus label="Loading leaderboard" />
     </>
   );
-}
-
-function formatRelativeTime(ms: number): string {
-  const seconds = Math.round((Date.now() - ms) / 1000);
-  if (seconds < 60) return 'just now';
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  return `${hours}h ago`;
 }

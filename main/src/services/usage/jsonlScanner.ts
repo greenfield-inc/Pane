@@ -16,7 +16,7 @@ export interface ScannedFile {
   /** Provider-reported quota state observed in this pass, newest per limit. */
   rateLimits: UsageRateLimitSample[];
   /**
-   * Codex attribution as it stood at `nextOffsetBytes`, to be handed back to
+   * Codex attribution and running total as they stood at `nextOffsetBytes`, to be handed back to
    * the next pass. Null for Claude, whose lines each carry their own.
    */
   context: CodexContextSnapshot | null;

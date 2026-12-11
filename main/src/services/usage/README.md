@@ -15,6 +15,12 @@ The four-hour interval is a scheduling cadence, not a maximum freshness
 bound: large scans can take longer. The usage page shows the last successful
 scan and keeps errors visible until a subsequent successful pass.
 
+Claude writes a streamed message as several lines under one id; the largest
+reading is kept. Codex writes a `token_count` event again when only its quota
+changed; a repeat, recognised by its unchanged running total, is not counted.
+`cacheCreationTokens` is every cache write, and `cacheCreation1hTokens` the part
+of it with Anthropic's 1-hour lifetime, which costs more.
+
 All indexing uses a single queue. Requests made while a scan is running coalesce
 into one follow-up discovery pass. A manual refresh waits for its requested pass,
 including when an earlier pass is still running. Stop clears the polling timer
@@ -80,3 +86,15 @@ Custom-date charts use viewer-local midnight boundaries in a single indexed
 range-join query, so day labels and totals remain aligned across daylight-saving
 changes and fractional-hour time zones, including remote-daemon use. Calendar
 defaults contain exactly the preset's number of inclusive dates.
+
+## Leaderboard snapshot
+
+`usage:get-leaderboard-snapshot` returns this machine's last 30 UTC days, today
+included, by day and model, with the machine id and leaderboard secret from
+`usageMachineId.ts`. Every Pane install that reads the same home folder gets the
+same id and secret. Without an operating-system id, the hostname names the
+machine and the secret is a random one saved in Pane's data directory on that
+computer. A version change re-reads a file and replaces its events in one
+transaction, and only a scan without errors triggers a submission. Its
+totals cover exactly those days, unlike a 30d report, which starts at the current
+time of day. `LeaderboardService` submits it after each scan.

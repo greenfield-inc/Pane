@@ -427,7 +427,9 @@ last message (`runpane panels last-message`).
   log the source.
 - **Nudge** a Session that is stuck: its orchestrator idle 10 minutes or more
   with open work, or a worker's blocked or missing report unread for 10
-  minutes or more. Send `[From Autopilot] (Sentinel) Continue with the next
+  minutes or more.<!-- pane:auto-continue --> With Auto-continue on, an
+  inbox item's `toldAt` is when Pane told the orchestrator about it: count
+  the 10 minutes from then.<!-- /pane:auto-continue --> Send `[From Autopilot] (Sentinel) Continue with the next
   step in your plan, or tell me what blocks you.` At most 2 nudges per Session
   per hour; after that, ask the person.
 - **Ask the person** anything not settled, as your own approval (it reaches

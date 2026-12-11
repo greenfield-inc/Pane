@@ -67,6 +67,7 @@ const itemSchema = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   reason: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  toldAt: boundary.optional(boundary.string),
 });
 /** The session-inbox.json that older builds kept, read once by the import. */
 const inboxFileSchema = boundary.object({
@@ -220,6 +221,32 @@ export class SessionInbox {
     this.replace([...this.items, ...arriving]);
     // Saved above; a row an earlier stay here acknowledged is open again.
     for (const item of arriving) this.store.reopenInboxItem(item.id);
+  }
+
+  /** The Session's items Auto-continue has not told its orchestrator about yet, uncopied: read, never change. */
+  untold(sessionId: string): ReadonlyArray<Readonly<RunpaneInboxItem>> {
+    this.ensureLoaded();
+    return this.items.filter(item => item.sessionId === sessionId && item.toldAt === undefined);
+  }
+
+  /**
+   * Auto-continue told the orchestrator about these items at `at`; they stay until it acknowledges
+   * them. Only the marked rows are written, and no listener runs: no card depends on the mark.
+   */
+  markTold(ids: readonly string[], at: string): void {
+    this.ensureLoaded();
+    const told = new Set(ids);
+    const marked = this.items.filter(item => told.has(item.id)).map(item => ({ ...item, toldAt: at }));
+    if (marked.length === 0) return;
+    const byId = new Map(marked.map(item => [item.id, item]));
+    this.items = this.items.map(item => byId.get(item.id) ?? item);
+    try {
+      this.store.transaction(() => {
+        for (const item of marked) this.store.saveInboxItem(item, this.options.sessionName?.(item.sessionId) ?? item.sessionId);
+      });
+    } catch (error) {
+      console.warn('[SessionInbox] Could not save when updates were delivered; it stays in memory:', error);
+    }
   }
 
   /** Clears every item of a Session. */

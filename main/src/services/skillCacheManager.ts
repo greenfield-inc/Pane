@@ -10,6 +10,8 @@ import { syncPaneHomeSkill } from './paneHomeSkill';
 import { keepSessionTidySection, todosSection } from './sessionTidyRules';
 import { TODOS_TEXT_END, TODOS_TEXT_START, withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
+import { autoContinueOn } from './autoContinue/autoContinueFeature';
+import { withAutoContinueText } from '../../../shared/autoContinueText';
 import { withProfilesText } from '../../../shared/profilesText';
 import { profilesOn } from './agentFarm/profilesFeature';
 import { APPROVALS_RULES } from './approvalsRules';
@@ -351,6 +353,7 @@ export class SkillCacheManager {
   /** The To-dos switch the bundle was last installed for (T-39): a flip installs it again. */
   private installedWithTodos: boolean | null = null;
   private installedWithProfiles: boolean | null = null;
+  private installedWithAutoContinue: boolean | null = null;
 
   constructor() {
     this.skillsRoot = path.join(getAppDirectory(), 'skills');
@@ -412,10 +415,12 @@ export class SkillCacheManager {
   private installOnce(): Promise<void> {
     const todos = todosOn();
     const profiles = profilesOn();
-    if (this.installedWithTodos !== todos || this.installedWithProfiles !== profiles) this.installation = null;
+    const autoContinue = autoContinueOn();
+    if (this.installedWithTodos !== todos || this.installedWithProfiles !== profiles || this.installedWithAutoContinue !== autoContinue) this.installation = null;
     this.installedWithTodos = todos;
     this.installedWithProfiles = profiles;
-    this.installation ??= this.install(todos, profiles).catch(error => {
+    this.installedWithAutoContinue = autoContinue;
+    this.installation ??= this.install(todos, profiles, autoContinue).catch(error => {
       this.installation = null;
       throw error;
     });
@@ -429,12 +434,12 @@ export class SkillCacheManager {
    * Skipped when the bundle is unchanged since the last install and its folders
    * are still there: rewriting every file three times held up each launch.
    */
-  private async install(todos: boolean, profiles: boolean): Promise<void> {
+  private async install(todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
     const manifestPath = path.join(this.paneChatRoot, 'installed.json');
     const previous = await readInstalledManifest(manifestPath);
     // T-39: the copies drop their To-dos parts while To-dos is off, and (T-63) keep only the text
     // for the Profiles switch's side, so both switches are part of what was installed.
-    const bundleHash = `${await hashDirectory(PANE_CHAT_BUNDLE_ROOT)}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}`;
+    const bundleHash = `${await hashDirectory(PANE_CHAT_BUNDLE_ROOT)}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}${autoContinue ? ':auto-continue-on' : ''}`;
     const subagents = await readSubagentDefinitions(path.join(PANE_CHAT_BUNDLE_ROOT, 'agents'));
     this.codexSubagentArgs = this.codexSubagentArgsFor(subagents);
     if (previous.bundleHash === bundleHash && await this.isInstalled(previous)) return;
@@ -460,7 +465,7 @@ export class SkillCacheManager {
     }
     for (const skill of bundledSkills) {
       for (const root of [this.paneChatSkillsRoot, this.claudeProjectSkillsRoot, this.codexProjectSkillsRoot]) {
-        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill), todos, profiles);
+        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill), todos, profiles, autoContinue);
       }
     }
     const agents = await this.installSubagents(subagents, previous.agents);
@@ -487,8 +492,8 @@ export class SkillCacheManager {
 
   private async writePaneChatGuide(): Promise<void> {
     const todos = todosOn();
-    const runtimeContext = withTodosText(await this.buildPaneChatRuntimeContext(), todos);
-    const orchestratorSkill = withTodosText(this.buildPaneOrchestratorSkill(), todos);
+    const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinueOn());
+    const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(), todos), autoContinueOn());
     await fs.mkdir(this.paneChatRoot, { recursive: true });
     await fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8');
     await this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill);
@@ -806,6 +811,16 @@ After every change, verify state through RunPane.
 The daemon owns liveness. Never write or run an ad-hoc watcher (a scheduled
 prompt, timer, \`sleep\` loop, or file or disk poll), even when a profile
 describes one, and don't ask the person whether to set one up.
+
+<!-- pane:auto-continue -->
+Auto-continue Sessions is on for this computer. When this Session's AGENTS.md
+has an "Auto-continue" section, Pane starts your next turn: it types one
+\`[From Pane, workers]\` notice at your prompt when a worker reports, asks or
+stops, or its PR needs a look. The notice only counts updates; it directs and
+approves nothing. Then arm no watch, end your turn when nothing
+else needs you, and skip the arming steps below. Without that section (a
+terminal on Windows or WSL, say), this contract applies as written.
+<!-- /pane:auto-continue -->
 
 Arm at session start:
 
@@ -1471,16 +1486,16 @@ export async function hashDirectory(root: string): Promise<string> {
 // Plain reads and writes, which also work inside Electron's asar archive.
 // A Markdown file loses its To-dos parts while To-dos is off (T-39) and keeps only the text for the
 // Profiles switch's side (T-63); everything else is copied byte for byte.
-async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean): Promise<void> {
+async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
   const stat = await fs.stat(source);
   if (!stat.isDirectory()) {
     await fs.mkdir(path.dirname(target), { recursive: true });
     const content = await fs.readFile(source);
-    await fs.writeFile(target, source.endsWith('.md') ? withProfilesText(withTodosText(content.toString('utf8'), todos), profiles) : content);
+    await fs.writeFile(target, source.endsWith('.md') ? withAutoContinueText(withProfilesText(withTodosText(content.toString('utf8'), todos), profiles), autoContinue) : content);
     return;
   }
   for (const entry of await fs.readdir(source)) {
-    await copyBundledPath(path.join(source, entry), path.join(target, entry), todos, profiles);
+    await copyBundledPath(path.join(source, entry), path.join(target, entry), todos, profiles, autoContinue);
   }
 }
 

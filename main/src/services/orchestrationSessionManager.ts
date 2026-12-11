@@ -1636,7 +1636,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * every read, so it reads the in-memory store without taking the Session lock.
    */
   workspaceMembership(sessionId: string): WorkspaceSessionMembership | undefined {
-    const record = this.store.read().sessions.find(session => session.id === sessionId);
+    const record = this.store.membership(sessionId);
     if (!record) return undefined;
     return {
       panes: new Map(record.associations.filter(association => {
@@ -1645,7 +1645,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         return pane !== undefined && !pane.archived;
       }).map(association => [association.paneId, association.panelIds])),
       ownPaneIds: new Set([record.internalSessionId]),
-      ownPanelIds: new Set(Object.values(record.panelIds)),
+      ownPanelIds: new Set(record.panelIds),
     };
   }
 
@@ -1659,6 +1659,15 @@ export class OrchestrationSessionManager extends EventEmitter {
       .filter(record => record.associations.some(association => association.paneId === paneId
         && (association.panelIds.length === 0 || association.panelIds.includes(panelId))))
       .map(record => record.id);
+  }
+
+  /** Auto-continue: every open Session, its orchestrator tab and its worker Panes, those on other machines included. */
+  autoContinueSessions(): Array<{ id: string; name: string; orchestratorPanelId: string | null; paneIds: string[] }> {
+    return this.store.memberships().filter(session => !session.archived).map(session => ({
+      id: session.id, name: session.name, orchestratorPanelId: session.agentPanelId,
+      paneIds: session.associations.filter(association => association.machine || this.sessionManager.getSession(association.paneId)?.archived === false)
+        .map(association => association.paneId),
+    }));
   }
 
   /** The Session's chat Pane and its Panes that are not archived: what Pause and Resume act on. */

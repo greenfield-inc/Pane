@@ -52,7 +52,7 @@ import {
 import { sharedEmulatorThread, type RemoteTerminalEmulator, type TerminalEmulatorHostConnection } from './terminalEmulatorClient';
 import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
-import { runpaneWaits, terminalMidTurn } from './agentStatus/midTurn';
+import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
@@ -134,6 +134,8 @@ const REPORTED_SESSION_ID_LINE = reportedSessionIdLinePattern();
 const INPUT_SETTLE_POLL_MS = 50;
 const INPUT_SETTLE_QUIET_MS = 300;
 const INPUT_SETTLE_MAX_MS = 3000;
+/** A key pressed this recently may not be on the screen yet. */
+const VIEWER_TYPING_MS = 1_000;
 const CLAUDE_INPUT_SETTLE_MIN_MS = 150;
 const CODEX_INPUT_SETTLE_MIN_MS = 500;
 const CODEX_SUBMIT_SEQUENCE = '\x1b[13;5u\r';
@@ -524,6 +526,9 @@ interface TerminalProcess {
    * prompt. Git Bash can discard console input that arrives while it starts.
    */
   heldInput?: string[];
+  /** What viewers typed while Pane types its own message (`typeUndisturbed`), written after it. */
+  heldViewerInput?: string[];
+  viewerInputAt?: number;
   /** The program asked for bracketed paste (`CSI ?2004h`), so a paste reaches it as one. */
   bracketedPasteMode?: boolean;
   pasteModeSequenceTail?: string;
@@ -1772,7 +1777,29 @@ export class TerminalPanelManager extends EventEmitter {
     const terminal = this.terminals.get(panelId);
     const answered = terminal?.answersConsoleQueries && terminal.screenEmulator?.isLive;
     const data = answered ? withoutConsoleQueryAnswers(input) : input;
-    if (data) this.writeToTerminal(panelId, data);
+    if (!data) return;
+    if (terminal) terminal.viewerInputAt = Date.now();
+    if (terminal?.heldViewerInput) terminal.heldViewerInput.push(data);
+    else this.writeToTerminal(panelId, data);
+  }
+
+  /**
+   * Runs `type`, which pastes a message and then presses Enter, and keeps what the person types
+   * meanwhile until it is done, so Enter never sends their text. `type` must end by itself. Returns
+   * undefined, with nothing typed, when they typed a moment ago: the screen may not show it yet.
+   */
+  async typeUndisturbed<T>(panelId: string, type: () => Promise<T>): Promise<T | undefined> {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal) return type();
+    if (terminal.heldViewerInput || Date.now() - (terminal.viewerInputAt ?? 0) < VIEWER_TYPING_MS) return undefined;
+    const held: string[] = [];
+    terminal.heldViewerInput = held;
+    try {
+      return await type();
+    } finally {
+      terminal.heldViewerInput = undefined;
+      if (held.length > 0 && this.terminals.get(panelId) === terminal) this.writeToTerminal(panelId, held.join(''));
+    }
   }
 
   acknowledgeBytes(panelId: string, bytesConsumed: number, viewerId?: string): void {
@@ -3417,6 +3444,14 @@ export class TerminalPanelManager extends EventEmitter {
       screenChangedAt: terminal.screenChangedAt,
       waiting: runpaneWaits.isWaiting(panelId),
     }, now);
+  }
+
+  /** Whether the agent is at its prompt with only background work left, which it may report as working. */
+  restsWithBackgroundWork(panelId: string, now: number = Date.now()): boolean {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying || !terminal.lastStatusScan) return false;
+    const { detection, screen } = terminal.lastStatusScan;
+    return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
   }
 
   private emitActivityStatus(terminal: TerminalProcess): void {

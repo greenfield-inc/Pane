@@ -13,6 +13,8 @@ import { OpenRouterPriceProvider } from './openRouterPriceProvider';
 import { getAppDirectory } from '../../utils/appDirectory';
 import { agentLogsDirectory } from '../archiveRetention';
 import { readUsageAccounts } from './usageAccounts';
+import { getUsageMachineIdentity } from './usageMachineId';
+import type { LeaderboardSnapshot } from '../../../../shared/types/leaderboard';
 import {
   DEFAULT_USAGE_RANGE_DAYS,
   USAGE_PARSER_VERSION,
@@ -85,6 +87,7 @@ export class UsageManager {
   private generation = 0;
   private scanQueue: Promise<void> = Promise.resolve();
   private pendingScan: Promise<void> | null = null;
+  private scanCompleteListener: (() => void) | undefined;
 
   private status: UsageIndexStatus = {
     lastScanStartedMs: null,
@@ -135,6 +138,11 @@ export class UsageManager {
     this.priceProvider?.setPaused(paused);
   }
 
+  /** Called after every scan that read every file without an error. */
+  onScanComplete(listener: () => void): void {
+    this.scanCompleteListener = listener;
+  }
+
   stop(): void {
     this.started = false;
     this.priceProvider?.stop();
@@ -176,6 +184,11 @@ export class UsageManager {
       index: this.getStatus(),
       pricingAsOf: getPricingSource(),
     };
+  }
+
+  /** This machine's last `windowDays` UTC days for the leaderboard, with the id that tells its transcripts apart. */
+  async getLeaderboardSnapshot(windowDays = DEFAULT_USAGE_RANGE_DAYS): Promise<LeaderboardSnapshot> {
+    return { ...await getUsageMachineIdentity(), ...this.aggregator.getLeaderboardUsage(Date.now(), windowDays) };
   }
 
   getPaneCosts(request?: UsageReportRequest): PaneCostsReport {
@@ -271,6 +284,7 @@ export class UsageManager {
           // Preserve the last successful reconciliation across errors and stop.
           lastScanFinishedMs: scanError === null ? Date.now() : this.status.lastScanFinishedMs,
         };
+        if (scanError === null) this.scanCompleteListener?.();
       }
     }
   }
@@ -287,11 +301,9 @@ export class UsageManager {
       let recorded = this.repository.getFileCursor(path);
 
       // A parser fix must reach transcripts that were already indexed, so a
-      // version mismatch discards this file's rows and re-reads it in full.
-      if (recorded && recorded.parserVersion !== USAGE_PARSER_VERSION) {
-        this.repository.forgetFile(path);
-        recorded = null;
-      }
+      // version mismatch re-reads the file in full and replaces its rows.
+      const replaceExisting = recorded !== null && recorded.parserVersion !== USAGE_PARSER_VERSION;
+      if (replaceExisting) recorded = null;
 
       if (isFileUnchanged(recorded, stats)) return;
 
@@ -315,7 +327,8 @@ export class UsageManager {
           parseContext: scanned.context,
         },
         scanned.events,
-        Date.now()
+        Date.now(),
+        { replaceExisting }
       );
 
       this.repository.recordRateLimits(scanned.rateLimits);

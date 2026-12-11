@@ -16,6 +16,8 @@
 
 import type { AgentDetectionResult } from '../../../../shared/types/agentStatus';
 import type { ChatTabStatus } from '../../../../shared/types/chatTab';
+import type { CliAgentType } from '../agents/agentIdentity';
+import { detectAgentBackgroundWork } from '../agents/agentScreenSignature';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 
 /** Working chrome counts only while the screen changed this recently. */
@@ -38,6 +40,19 @@ export function terminalMidTurn(input: TerminalMidTurnInput, now: number): boole
   const { detection } = input;
   if (detection.state !== 'working' || !detection.visibleWorking) return false;
   return input.screenChangedAt !== undefined && now - input.screenChangedAt < SCREEN_FRESH_MS;
+}
+
+/**
+ * An agent whose turn ended while a command it started still runs. Claude 2.1.335 reports itself as
+ * working until that command ends, which a dev server never does. Its footer names the work, and the
+ * screen has stopped: a turn animates it throughout.
+ */
+export function terminalRestsWithBackgroundWork(
+  input: { screenText: string; agentType: CliAgentType | undefined; detection: AgentDetectionResult; screenChangedAt: number | undefined },
+  now: number,
+): boolean {
+  return input.detection.state === 'working' && input.screenChangedAt !== undefined && now - input.screenChangedAt >= SCREEN_FRESH_MS
+    && detectAgentBackgroundWork(input.screenText, input.agentType) !== undefined;
 }
 
 export interface ChatMidTurnInput {

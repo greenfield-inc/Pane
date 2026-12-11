@@ -1300,6 +1300,7 @@ async function initializeServices() {
 
   leaderboardService = new LeaderboardService(configManager);
   registerLeaderboardHandlers(ipcMain, leaderboardService);
+  usageManager.onScanComplete(() => { void leaderboardService.submitAfterScan(); });
 
   // One connection per saved machine, shared by key sharing and All machines; started with key sharing.
   const { commandRegistry } = paneDaemonHost;
@@ -1739,11 +1740,9 @@ if (launchRemoteSetup) {
   // Index agent CLI transcripts for the usage page. Read-only, and deferred so
   // a first pass over a large ~/.claude never delays window creation.
   setTimeout(() => {
-    void usageManager.start()
-      .then(() => leaderboardService.submitOnAppOpen())
-      .catch(error => {
-        console.warn('[Usage] Failed to start transcript indexing:', error);
-      });
+    void usageManager.start().catch(error => {
+      console.warn('[Usage] Failed to start transcript indexing:', error);
+    });
   }, 8000);
 
     app.on('activate', () => {
