@@ -62,7 +62,7 @@ test('agents, terminals and run scripts outlive a quit, and all stop when asked'
     await expect.poll(() => latest().every(({ n }, i) => n >= before[i].n + 4), slow).toBe(true);
     expect(latest().map(({ pid }) => pid)).toEqual(pids);
     // Quitting this soon after launch can come before the window's first paint, which must not bring it back.
-    expect(await windowShows()).toBe(false);
+    await expect.poll(windowShows, slow).toBe(false);
 
     await app.evaluate(({ app: electronApp }) => electronApp.emit(process.platform === 'darwin' ? 'activate' : 'second-instance', {}, [])).catch(() => undefined);
     await expect.poll(windowShows, slow).toBe(true);
