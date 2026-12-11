@@ -19,12 +19,13 @@ closing the window hides it and leaves Pane in the Dock, as it always did.
 
 Three things count as running: an open agent, even an idle one; a run script or
 dev server; and a command still going in a terminal, one started with `&`
-included. An empty shell doesn't count, nor do the helpers its prompt keeps.
-Pane can't see commands inside a WSL terminal, so only its agents count. When
-nothing is running, **Ask** quits without asking.
+included. An empty shell doesn't count, nor do helpers a shell prompt starts for
+itself, such as powerlevel10k's gitstatusd. Pane can't see commands inside a WSL
+terminal, so only its agents count. When nothing is running, **Ask** quits without
+asking.
 
-If it's off, the question also offers to turn on **While plugged in**, which keeps
-a plugged-in computer awake while agents work. You can change it later in
+If **While plugged in** is off, the question also offers to turn it on. It keeps a
+plugged-in computer awake while agents work. You can change it later in
 **Settings → General → Keep awake while sessions are active**.
 
 ## While Pane is in the background
