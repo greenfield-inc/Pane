@@ -14,7 +14,7 @@ const { after } = require('node:test');
 const rootDir = path.resolve(__dirname, '..');
 const runpaneDir = path.join(rootDir, 'packages', 'runpane');
 const dist = (file) => path.join(runpaneDir, 'dist', file);
-const sdk = (subpath) => require(require.resolve(`@modelcontextprotocol/sdk/${subpath}`, { paths: [runpaneDir] }));
+const sdk = (subpath) => require(require.resolve(`@modelcontextprotocol/sdk/${subpath}`, { paths: [rootDir] }));
 const { Client } = sdk('client/index.js');
 const { StdioClientTransport } = sdk('client/stdio.js');
 const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));

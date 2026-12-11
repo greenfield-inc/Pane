@@ -15,7 +15,7 @@ const repoRoot = path.resolve(here, '..', '..');
 const require = createRequire(import.meta.url);
 const esbuild = require(path.join(repoRoot, 'node_modules', 'esbuild'));
 // The validator the MCP SDK client checks a tool's structuredContent with.
-const Ajv = require(require.resolve('ajv', { paths: [path.dirname(require.resolve('@modelcontextprotocol/sdk/package.json', { paths: [path.join(repoRoot, 'packages', 'runpane')] }))] }));
+const Ajv = require(require.resolve('ajv', { paths: [path.dirname(require.resolve('@modelcontextprotocol/sdk/package.json', { paths: [repoRoot] }))] }));
 
 const options = parseArgs(process.argv.slice(2));
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');

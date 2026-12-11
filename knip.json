@@ -55,7 +55,6 @@
         "croner",
         "electron-updater",
         "smol-toml",
-        "web-streams-polyfill",
         "ws",
         "electron-builder-squirrel-windows"
       ]
