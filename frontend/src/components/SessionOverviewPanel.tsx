@@ -310,7 +310,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
           </div>
         )}
         {error && <div className="space-y-1"><p role="alert" className="text-status-error">{error}</p><button type="button" className="underline text-text-secondary" onClick={onRetry}>Retry</button></div>}
-        {(overview || !error) && <SkeletonSwap loading={!overview} skeleton={<><LoadingStatus label="Loading the Session's work" /><BoardSkeleton /></>}>
+        {(overview || !error) && <div><SkeletonSwap loading={!overview} skeleton={<><LoadingStatus label="Loading the Session's work" /><BoardSkeleton /></>}>
           {overview && <SessionBoardView overview={overview} approvals={approvals} recordedDecisions={record.decisions} actions={actions}>
             {overview.panes.length > 0 && (
               <BoardFold title="Panes" hint={String(overview.panes.length)}>
@@ -345,7 +345,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
               </div>
             </BoardFold>
           </SessionBoardView>}
-        </SkeletonSwap>}
+        </SkeletonSwap></div>}
       </div>}
     </div>
   );
