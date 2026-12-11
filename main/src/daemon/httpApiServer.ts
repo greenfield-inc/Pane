@@ -1745,7 +1745,6 @@ export class PaneRemoteHttpApiServer {
     const hasSiblingClient = [...this.eventClients.values()].some(
       (other) => other.visibilityPrefix === client.visibilityPrefix,
     );
-    // A phone that reconnected has its new stream open before its dead one ends: its terminals stay shown.
     if (!hasSiblingClient) {
       terminalPanelManager.clearVisibilityViewersByPrefix(client.visibilityPrefix);
       this.visiblePanelsByClientPrefix.delete(client.visibilityPrefix);
