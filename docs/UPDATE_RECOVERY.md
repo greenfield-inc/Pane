@@ -41,13 +41,16 @@ removed, a toast offers **Tonight**, **Later** or **Restart now**:
   Resume dialog offers it when it belongs to the active project.
 - **Later** hides the toast for 4 hours. The sidebar button stays.
 - **Tonight** restarts between 2:00 and 5:00 local time, once nothing has run for
-  an hour and the keyboard and mouse have been idle for 30 minutes. To cancel,
-  click the sidebar button (now **Restarts tonight**), then **Don't restart
-  tonight**.
+  an hour and the keyboard and mouse have been idle for 30 minutes. Before it
+  restarts, Pane also checks every terminal: a dev server or another command still
+  running puts the restart off for an hour at a time. To cancel, click the sidebar
+  button (now **Restarts tonight**), then **Don't restart tonight**.
 
 While Pane [runs in the background](KEEP_RUNNING.md), where no toast shows, a
-downloaded update restarts Pane at night as **Tonight** does, and Pane comes back
-without its window. **Restart to update** in the menu bar or tray menu does it now.
+downloaded update restarts Pane at night as **Tonight** does, once any **Later** has
+run out, and Pane comes back without its window. The Linux AppImage is the exception:
+its update waits for you to restart Pane. **Restart to update** in the menu bar or
+tray menu does it now.
 
 Clicking the sidebar button while something runs says what is running and offers
 **Restart anyway**. A macOS install whose signature cannot be verified downloads

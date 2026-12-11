@@ -18,8 +18,10 @@ On Windows and Linux, closing the window asks the same question. On macOS,
 closing the window hides it and leaves Pane in the Dock, as it always did.
 
 Three things count as running: an open agent, even an idle one; a run script or
-dev server; and a command still going in a terminal. An empty shell doesn't
-count. With nothing running, Pane quits without asking.
+dev server; and a command still going in a terminal, one started with `&`
+included. An empty shell doesn't count, nor do the helpers its prompt keeps.
+Pane can't see commands inside a WSL terminal, so only its agents count. When
+nothing is running, **Ask** quits without asking.
 
 If it's off, the question also offers to turn on **While plugged in**, which keeps
 a plugged-in computer awake while agents work. You can change it later in
@@ -37,9 +39,16 @@ extension. There, a notification says Pane is still running, and you open Pane
 again to come back.
 
 A downloaded update waits for a quiet moment between 2:00 and 5:00 at night, then
-restarts Pane without opening its window. To install it sooner, choose **Restart
-to update** in the menu bar or tray menu. An update still stops agents and resumes
-their conversations: see [Built-in updater](UPDATE_RECOVERY.md#built-in-updater).
+restarts Pane without opening its window. It never does so while an agent works or
+waits for you, or while Pane sees a dev server or another command running, since
+those don't come back after a restart. If you chose **Later**, it waits for those 4
+hours first. To install it sooner, choose **Restart to update** in the menu bar or
+tray menu. An update still stops agents and resumes their conversations: see
+[Built-in updater](UPDATE_RECOVERY.md#built-in-updater).
+
+The Linux AppImage never restarts itself at night. Its update waits until you choose
+**Restart to update**, or until Pane next quits. If Pane doesn't come back by itself
+after that restart, open it again.
 
 ## Change what quitting does
 

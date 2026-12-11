@@ -175,7 +175,7 @@ import {
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
 import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from './agents/agentScreenSignature';
-import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
+import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import {
@@ -3738,24 +3738,36 @@ export class TerminalPanelManager extends EventEmitter {
       terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true).length;
   }
 
+  private readShellsWithJobs: () => Promise<Set<number>> = readShellsWithJobs;
+
   /**
    * What ends with Pane: tabs with an agent open, idle ones included, and tabs whose terminal still
-   * runs a command. Where the foreground can't be read (WSL, a ptyHost outside Windows), a tab
-   * counts only when it holds an agent.
+   * runs a command, in the background of its shell too. Where the foreground can't be read (WSL, a
+   * ptyHost outside Windows), a tab counts only when it holds an agent.
    */
   async countRunning(): Promise<{ agents: number; programs: number }> {
     const terminals = [...this.terminals.values()].filter(terminal => !terminal.destroying);
     const table = process.platform === 'win32' && terminals.length > 0 ? await readProcessTable() : [];
-    const running = await Promise.all(terminals.map(async (terminal): Promise<boolean | undefined> => {
+    const shellsWithJobs = process.platform !== 'win32' && terminals.length > 0 ? await this.readShellsWithJobs().catch((error) => {
+      console.warn('[TerminalPanelManager] Could not read which shells have background jobs:', error);
+      return undefined;
+    }) : undefined;
+    const running = await Promise.all(terminals.map(async (terminal): Promise<boolean | 'job' | undefined> => {
       if (terminal.isWSL) return undefined;
-      // An unreadable table names no process at all, not even the shell.
-      if (process.platform === 'win32') return table.length > 0 ? programsUnderShell(table, terminal.pty.pid).length > 0 : undefined;
-      return this.readForegroundProcessName(terminal) ? !await this.isOwnShellInForeground(terminal) : undefined;
+      if (process.platform === 'win32') {
+        // The table can be unreadable, and a shell can end while it is read.
+        if (!table.some(row => row.pid === terminal.pty.pid)) return this.terminals.get(terminal.panelId) === terminal ? undefined : false;
+        return programsUnderShell(table, terminal.pty.pid).length > 0;
+      }
+      if (!this.readForegroundProcessName(terminal)) return undefined;
+      if (!await this.isOwnShellInForeground(terminal)) return true;
+      if (!shellsWithJobs) return undefined;
+      return shellsWithJobs.has(terminal.pty.pid) ? 'job' : false;
     }));
     const isAgent = (index: number) => terminals[index].agentType !== undefined;
     return {
-      agents: running.filter((runs, index) => isAgent(index) && runs !== false).length,
-      programs: running.filter((runs, index) => !isAgent(index) && runs === true).length,
+      agents: running.filter((runs, index) => isAgent(index) && (runs === true || runs === undefined)).length,
+      programs: running.filter((runs, index) => runs === 'job' || (!isAgent(index) && runs === true)).length,
     };
   }
 

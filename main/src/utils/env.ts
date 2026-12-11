@@ -45,6 +45,10 @@ export function getCodexHomeDir(env: NodeJS.ProcessEnv = process.env): string {
   return nonEmpty(env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
 }
 
+export function isAppImage(env: NodeJS.ProcessEnv = process.env): boolean {
+  return nonEmpty(env.APPIMAGE) !== undefined;
+}
+
 /** An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file. */
 export function getAppExecutablePath(fallback: string = process.execPath, env: NodeJS.ProcessEnv = process.env): string {
   return nonEmpty(env.APPIMAGE) ?? fallback;

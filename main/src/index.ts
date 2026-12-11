@@ -138,6 +138,7 @@ import { QuitController, type QuitAnswer, type RunningWork } from './services/qu
 import { keepAwakePluggedInUpdate, keepsAwakePluggedIn, quitQuestion } from './services/quit/quitQuestion';
 import { onQuitWithoutAsking, quitWithoutAsking } from './services/quit/quitWithoutAsking';
 import { hasTray } from './services/quit/trayHost';
+import { readRunningWork } from './services/quit/runningWork';
 import { logsManager } from './services/panels/logPanel/logsManager';
 import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManager';
 import { setupConsoleWrapper } from './utils/consoleWrapper';
@@ -215,6 +216,8 @@ let appIsQuitting = false;
 // A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
 let systemIsEnding = false;
 let mainWindowRevealed = false;
+/** Pane's own page, as the main window loaded it. */
+let paneDocument: string | null = null;
 // The renderer's first render with data; menu actions and pane:// links wait for it.
 let rendererReady = false;
 let flushWindowState: (() => void) | null = null;
@@ -387,6 +390,8 @@ function stayInBackground(): void {
   const win = mainWindow;
   if (!win || win.isDestroyed()) return;
   flushWindowState?.();
+  // While Pane starts, its window may not have shown yet: now it must not appear until Pane is opened.
+  mainWindowRevealed = true;
   hideWindow(win, () => {
     setRunningInBackground(true);
     app.dock?.hide();
@@ -455,13 +460,7 @@ async function askBeforeQuitting(running: RunningWork, signal: AbortSignal): Pro
 
 const quitController = new QuitController({
   behavior: () => configManager?.getConfig().quitBehavior ?? 'ask',
-  running: async () => {
-    const terminals = await terminalPanelManager.countRunning();
-    return {
-      agents: terminals.agents + getChatTabManager().runningPanelIds().length,
-      programs: terminals.programs + logsManager.runningCount(),
-    };
-  },
+  running: readRunningWork,
   ask: askBeforeQuitting,
   stayInBackground,
   quit: () => app.quit(),
@@ -476,6 +475,17 @@ async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
   );
   for (const sessionId of interrupted.keys()) databaseService?.updateSession(sessionId, { status: 'interrupted' });
   return interrupted;
+}
+
+const withoutQueryOrHash = (url: string): string => url.split(/[?#]/u)[0];
+
+/** "Quit and stop agents" from the sidebar. A page a link opened in Pane's window, or a frame in it, can't end agents. */
+function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
+  const frame = event.senderFrame;
+  if (!frame || frame !== mainWindow?.webContents.mainFrame || withoutQueryOrHash(frame.url) !== paneDocument) {
+    throw new PaneError('ERR_QUIT_SENDER', 'Only Pane itself can quit and stop agents, and another page asked. Nothing was stopped.', 'Quit Pane from its own menu.');
+  }
+  quitWithoutAsking();
 }
 
 function showMainWindow(): void {
@@ -753,6 +763,7 @@ async function createWindow() {
   const win = new BrowserWindow(mainWindowOptions);
   const launchInBackground = startsInBackground(getAppDirectory());
   mainWindow = win;
+  win.webContents.once('did-navigate', (_event, url) => { paneDocument = withoutQueryOrHash(url); });
   resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
 
@@ -1711,6 +1722,7 @@ if (launchRemoteSetup) {
     showMainWindow();
     openPaneLink(decodeBoundary(link, boundary.string));
   });
+  ipcMain.handle('app:quit-and-stop-agents', quitFromSidebar);
   registerStartupNotice(ipcMain, path.join(getAppDirectory(), '.running'));
 
   // Start the ptyHost supervisor before the window opens so the renderer's
@@ -1759,6 +1771,20 @@ if (launchRemoteSetup) {
     console.log('[ptyHost] usePtyHost setting is disabled; skipping supervisor fork');
   }
 
+  // Before the window loads, which can take seconds: Pane can be reopened meanwhile.
+  app.on('activate', () => {
+    if (mainWindow) {
+      // Before the first reveal, the window's first paint decides when to show.
+      if (mainWindowRevealed) showMainWindow();
+      return;
+    }
+    // Hidden windows holding browser tabs' pages are not app windows.
+    if (BrowserWindow.getAllWindows().every(isBrowserPageHost)) {
+      console.log('[Main] Activating app, creating new window...');
+      createWindow();
+    }
+  });
+
   await createWindow();
   console.log('[Main] Window created successfully');
   paneDaemonHost?.services.notifyService?.showAppInTray({
@@ -1768,7 +1794,6 @@ if (launchRemoteSetup) {
     restartToUpdate: () => restartToUpdate('tray'),
     quitAndStopAgents: quitWithoutAsking,
   });
-  ipcMain.handle('app:quit-and-stop-agents', () => quitWithoutAsking());
 
   analyticsManager.startHeartbeat();
 
@@ -1906,19 +1931,6 @@ if (launchRemoteSetup) {
         console.warn('[Usage] Failed to start transcript indexing:', error);
       });
   }, 8000);
-
-    app.on('activate', () => {
-      if (mainWindow) {
-        // Before the first reveal, the window's first paint decides when to show.
-        if (mainWindowRevealed) showMainWindow();
-        return;
-      }
-      // Hidden windows holding browser tabs' pages are not app windows.
-      if (BrowserWindow.getAllWindows().every(isBrowserPageHost)) {
-        console.log('[Main] Activating app, creating new window...');
-        createWindow();
-      }
-    });
   });
 
   // Pane hides its window rather than closing it, so this is a window lost some other way.
@@ -1937,14 +1949,12 @@ if (launchRemoteSetup) {
 
   logToFile('before-quit fired');
 
-  // Guard against multiple shutdown attempts
+  // Pane exits by itself once the shutdown below is done. A second quit meanwhile must not end it sooner.
+  event.preventDefault();
   if (shutdownInProgress) {
     logToFile('shutdown already in progress, skipping');
     return;
   }
-
-  // Prevent default quit behavior - we'll manually exit when ready
-  event.preventDefault();
   if (!quitController.request()) return;
   shutdownInProgress = true;
   appIsQuitting = true;
@@ -2073,6 +2083,7 @@ if (launchRemoteSetup) {
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan
     logToFile('Destroying all terminal panel processes');
     console.log('[Main] Destroying all terminal panel processes...');
+    await logsManager.cleanup().catch(error => console.error('[Main] Run scripts could not all stop; continuing shutdown:', error));
     await terminalPanelManager.terminateAllTerminals();
     console.log('[Main] Terminal panel processes destroyed');
 

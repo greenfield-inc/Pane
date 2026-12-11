@@ -1,4 +1,4 @@
-import { isTestUpdatesEnabled } from '../../utils/env';
+import { isAppImage, isTestUpdatesEnabled } from '../../utils/env';
 import { app, powerMonitor, type BrowserWindow } from 'electron';
 import { PaneError } from '../../../../shared/paneError';
 import type {
@@ -22,6 +22,8 @@ import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { DEFAULT_UPDATE_IDLE_TIMING, UpdateIdleGate, type UpdateIdleTiming } from './updateIdleGate';
 import { quitWithoutAsking } from '../quit/quitWithoutAsking';
+import { readRunningWork } from '../quit/runningWork';
+import { logsManager } from '../panels/logPanel/logsManager';
 import { discardRestoreNote, takeRestoreNote, writeRestoreNote } from './restoreNote';
 
 interface RestartToUpdateDeps {
@@ -71,7 +73,7 @@ function readBusy(archiveProgressManager?: ArchiveProgressManager): UpdateBusySt
     .filter(panelId => isBusyAgentState(terminalPanelManager.getAgentStatus(panelId))).length
     + getChatTabManager().runningPanelIds().filter(panelId => getChatTabManager().busy(panelId)).length;
   if (agentCount > 0) return { reason: 'agents', agentCount };
-  if (scriptExecutionTracker.getRunningScript()) return { reason: 'run-script', agentCount };
+  if (logsManager.runningCount() > 0) return { reason: 'run-script', agentCount };
   if (archiveProgressManager?.hasActiveTasks()) return { reason: 'archive', agentCount };
   return null;
 }
@@ -83,6 +85,7 @@ export function startRestartToUpdate({ getMainWindow, configManager, readNavigat
   const idleGate = new UpdateIdleGate({
     now: Date.now,
     readBusy: () => readBusy(archiveProgressManager),
+    programsRunning: async () => (await readRunningWork()).programs > 0,
     systemIdleSeconds: () => powerMonitor.getSystemIdleTime(),
     restartTonight: () => {
       try {
@@ -114,10 +117,13 @@ function requireGate(): UpdateIdleGate {
   return gate;
 }
 
-/** Pane now runs without its window, or has it back. */
+/**
+ * Pane now runs without its window, or has it back. An AppImage starts the new version before the old
+ * one has quit, and Pane's single-instance check can then end the new one, so it never restarts itself.
+ */
 export function setRunningInBackground(background: boolean): void {
   inBackground = background;
-  gate?.setBackground(background);
+  gate?.setBackground(background && !isAppImage());
 }
 
 export function setUpdateReady(version: string): void {
