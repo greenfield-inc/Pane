@@ -383,9 +383,9 @@ class PtyHandleShim implements pty.IPty {
 }
 
 /**
- * Linux: reading a terminal stops at the hangup its program's exit causes, which drops whatever was
- * still unread after the first 4 KB. With the terminal open here too, the hangup waits, so node-pty
- * reads the rest before it reports the exit (200 ms later).
+ * macOS and Linux drop a terminal's unread output when its last program exits, so a Pane too busy to
+ * read at that moment would lose it. With the terminal open here too, node-pty reads the rest before
+ * it reports the exit (200 ms later).
  */
 function holdOpenUntilExit(terminal: pty.IPty): void {
   // SAFETY: node-pty's Unix terminal has ptsName, the terminal's device path; its types leave it out.
@@ -2596,7 +2596,7 @@ export class TerminalPanelManager extends EventEmitter {
       } else {
         ptyProcess = pty.spawn(shellPath, shellArgs, options);
       }
-      if (command && process.platform === 'linux') holdOpenUntilExit(ptyProcess);
+      if (command && process.platform !== 'win32') holdOpenUntilExit(ptyProcess);
     }
 
     // Another initialization can finish while the ptyHost spawn is awaited.

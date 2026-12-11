@@ -171,6 +171,14 @@ describe('a tab that runs one command', () => {
     expect(seen[1]).toMatchObject({ panels: [{ title: 'Command', command: { state: 'exited', exitCode: 0 } }] });
   }, 90_000);
 
+  it('keeps what the command printed while Pane was too busy to read', async () => {
+    const panel = await run('echo early; sleep 1; echo late; exit 7');
+    // Pane's process stands still until after the command has ended.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3_000);
+    const result = await registry.invoke('runpane:panels:wait', [{ panelId: panel.id, condition: 'exit', timeoutMs: 60_000, outputLimit: 200 }]);
+    expect(result).toMatchObject({ command: { state: 'exited', exitCode: 7 }, output: { text: expect.stringMatching(/early\s+late/) } });
+  }, 90_000);
+
   it('says when the command printed more than Pane keeps', async () => {
     const panel = await run('seq 1 3000');
     await finished(panel);
