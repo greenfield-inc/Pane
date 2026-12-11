@@ -417,7 +417,7 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(await there.secrets.readLogin('bank', 'PIN')).toEqual({ value: '7402', sites: ['https://bank.example'] });
     expect(await here.secrets.readLogin('card', 'PIN')).toEqual({ value: '9155', sites: ['https://card.example'] });
     // Never as a plain secret, on either.
-    expect(await there.secrets.exportForSync()).toEqual({});
+    expect((await there.secrets.exportForSync()).paneSecrets).toEqual({});
 
     await here.secrets.delete('bank', 'PIN');
     await settled();
