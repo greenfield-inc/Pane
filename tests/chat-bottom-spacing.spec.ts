@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
 // D-365: the bottom of a chat is tight. The Working row sits about a message gap below your latest
-// message and a small gap above the status line, and the latest message stays fully above the composer.
+// message and a small gap above the composer, and the latest message stays fully above the composer.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
 const shots = process.env.PANE_VERIFY_DIR;
 
@@ -23,13 +23,13 @@ async function lastRow(page: Page) {
   return box(page, '.chat-column .chat-turn');
 }
 
-test('the Working row sits a small gap above the status line, and your message a message gap above it', async ({ page }) => {
+test('the Working row sits a small gap above the composer, and your message a message gap above it', async ({ page }) => {
   await open(page, `status=1&working=1&conversation=1&pending=1&long=1&width=${width()}`);
   await lastRow(page);
   const working = await box(page, '.chat-fold-row[data-running=true]');
-  const status = await box(page, '.chat-statusline');
+  const composer = await box(page, '.chat-composer');
   const user = await box(page, '.chat-turn:last-child .chat-user-row');
-  expect(status.top - working.bottom, 'Working row to status line').toBeLessThanOrEqual(20);
+  expect(composer.top - working.bottom, 'Working row to composer').toBeLessThanOrEqual(25);
   expect(working.top - user.bottom, 'your message to the Working row').toBeLessThanOrEqual(24);
 });
 

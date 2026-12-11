@@ -773,13 +773,14 @@ restores its tab.
 
 ![Two-row Session header in Walnut](screenshots/two-row-header-walnut.png)
 
-Right-click a Session, or use its ⋯ button, to archive it. Archiving a
-Session also archives every Pane associated with it, removing their
-worktrees. When a Pane has work in progress (an agent working or waiting for
-an answer, text typed but not sent, unsaved edits, or uncommitted or unpushed
-work in its worktree), Pane first lists those Panes and asks: Keep them open
-archives the Session and the rest, Archive all archives them too, Cancel
-changes nothing. With none, it archives without asking. An "Archived · Undo"
+Right-click a Session, or use its ⋯ button, to archive it. Pane asks first.
+When the Session has Panes, **Session only** archives just the Session and its
+Panes stay open under their projects; **Archive both** (**Archive all** for
+several Panes) archives the Panes too, removing their Pane-created worktrees.
+When some Panes have work in progress (an agent mid-turn or waiting, unsent
+input, uncommitted or unpushed work), the dialog lists them with the reason and
+also offers Keep them open, which archives the Session and the rest. Cancel
+changes nothing. An "Archived · Undo"
 toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps

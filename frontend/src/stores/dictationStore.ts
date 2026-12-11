@@ -16,6 +16,13 @@ const PREFERENCE_KEYS = {
   sendOnStop: 'dictation_send_on_stop',
 } as const;
 
+/** Set once "Set up dictation" was closed on this device. */
+const SETUP_HIDDEN_KEY = 'pane-dictation-setup-hidden:v1';
+
+function readSetupHidden(): boolean {
+  try { return window.localStorage.getItem(SETUP_HIDDEN_KEY) === 'true'; } catch { return false; }
+}
+
 /**
  * A problem's way out, as the button beside its text: a key in Settings › Integrations, a page of
  * the system's own settings, or, once that page has been opened, another try.
@@ -52,6 +59,8 @@ interface DictationState {
   mode: VoiceTranscriptionMode | null;
   /** Send the text as soon as a recording ends, skipping the review in the box. */
   sendOnStop: boolean;
+  /** "Set up dictation" was closed on this device: a chat shows no mic until this machine has a voice key. */
+  setupHidden: boolean;
   /** Starts or stops dictation into `panelId`'s box, or into whatever has focus. */
   toggle: (panelId?: string) => void;
   /** Runs the problem's action. */
@@ -70,10 +79,17 @@ export const useDictationStore = create<DictationState>(() => ({
   host: null,
   mode: null,
   sendOnStop: false,
+  setupHidden: readSetupHidden(),
   toggle: () => undefined,
   act: () => undefined,
   dismiss: () => undefined,
 }));
+
+/** Hides "Set up dictation" for good on this device; blocked storage keeps it hidden until reload. */
+export function hideDictationSetup(): void {
+  useDictationStore.setState({ setupHidden: true });
+  try { window.localStorage.setItem(SETUP_HIDDEN_KEY, 'true'); } catch { /* until reload */ }
+}
 
 let hostReads = 0;
 

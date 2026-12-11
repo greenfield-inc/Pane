@@ -79,7 +79,7 @@ export function paneFullAccessOn(controls: readonly AgentChatConfigOption[]): Ag
   return control && onOffValues(control)?.on === control.currentValue ? control : undefined;
 }
 
-/** A setting whose only choices are On and Off (Claude's Fast mode, Ultracode): the phone shows it as a switch. */
+/** A setting whose only choices are On and Off (Claude's Fast mode, Ultracode): the phone app shows it as a switch. */
 export function onOffValues(control: AgentChatConfigOption): { on: string; off: string } | undefined {
   if (control.options.length !== 2) return undefined;
   const on = control.options.find(option => option.name.toLowerCase() === 'on');
@@ -87,7 +87,7 @@ export function onOffValues(control: AgentChatConfigOption): { on: string; off: 
   return on && off ? { on: on.value, off: off.value } : undefined;
 }
 
-/** The phone's settings list, top to bottom: Model, Effort, the agent's other settings, then Permissions. */
+/** The phone app's settings list, top to bottom: Model, Effort, the agent's other settings, then Permissions. */
 export function phoneSettingsOrder({ mode, model, effort, more }: ComposerControls): Array<{ control: AgentChatConfigOption; title: string }> {
   return [
     ...[model, effort, ...more].flatMap(control => control ? [{ control, title: control.name }] : []),
