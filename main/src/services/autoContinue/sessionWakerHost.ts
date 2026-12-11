@@ -1,6 +1,7 @@
 import { chatPausedMarkOf, pausedMarkOf } from '../../../../shared/types/panels';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import { typeIntoLocalTab } from '../../ipc/notify';
+import { composerFor } from '../../ipc/runpane';
 import type { AppServices } from '../../ipc/types';
 import { createAgentMessageHost } from '../agentMessages/agentMessageHost';
 import { readPanelAgentReport } from '../agentReport';
@@ -32,7 +33,7 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
   };
   return {
     enabled: autoContinueOn,
-    canType: paneTypesInto,
+    canType: (panelId, sessionId) => paneTypesInto(panelId, manager.todoSessionInfo(sessionId)?.agent ?? ''),
     sessions: () => manager.autoContinueSessions().map(session => {
       const orchestrator = session.orchestratorPanelId === null ? undefined : panelManager.getPanel(session.orchestratorPanelId);
       const panes = session.paneIds.flatMap(paneId => services.sessionManager.getSession(paneId) ?? []);
@@ -43,9 +44,14 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
     orchestratorPanel: tabs.orchestratorPanel,
     isPanelDown: tabs.isPanelDown,
     resumePanel: tabs.resumePanel,
-    isAtPrompt: async panelId => (isIdle(panelId) || terminalPanelManager.restsWithBackgroundWork(panelId)) && !tabs.isMidTurn(panelId) && !await tabs.hasUnsentText(panelId),
-    typeIntoTab: async (panelId, text) => await terminalPanelManager.typeUndisturbed(panelId, async () =>
-      await tabs.hasUnsentText(panelId) ? undefined : typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true })) ?? 'typing',
+    promptShows(panelId, left) {
+      if (!(isIdle(panelId) || terminalPanelManager.restsWithBackgroundWork(panelId)) || tabs.isMidTurn(panelId)) return 'other';
+      return panelManager.getPanel(panelId)?.type === 'chat' ? 'empty' : composerFor(panelId, left);
+    },
+    typeIntoTab: async (panelId, text, wanted) => await terminalPanelManager.typeUndisturbed(panelId, async () =>
+      panelManager.getPanel(panelId)?.type !== 'chat' && composerFor(panelId, text) === 'other'
+        ? undefined
+        : typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true, wanted })) ?? 'typing',
 
     needsLook(entry) {
       // A worker on another machine: its tab can't be read from here, so its exit counts.

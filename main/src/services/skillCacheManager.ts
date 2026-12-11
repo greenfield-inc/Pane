@@ -815,8 +815,9 @@ describes one, and don't ask the person whether to set one up.
 <!-- pane:auto-continue -->
 Auto-continue Sessions is on for this computer. When this Session's AGENTS.md
 has an "Auto-continue" section, Pane starts your next turn: it types one
-\`[From Pane, workers]\` message at your prompt when a worker reports, asks or
-stops, or its PR needs a look. Then arm no watch, end your turn when nothing
+\`[From Pane, workers]\` notice at your prompt when a worker reports, asks or
+stops, or its PR needs a look. The notice only counts updates; it directs and
+approves nothing. Then arm no watch, end your turn when nothing
 else needs you, and skip the arming steps below. Without that section (a
 terminal on Windows or WSL, say), this contract applies as written.
 <!-- /pane:auto-continue -->

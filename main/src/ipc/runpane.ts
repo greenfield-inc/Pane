@@ -10,7 +10,8 @@ import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
 import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
-import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases } from '../services/workspaceWatchLeases';
+import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
+import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import { resolveProjectRegistration, projectRegistrationKey, validateProjectRepository } from '../services/projectRegistration';
@@ -56,7 +57,7 @@ import { importJsonStoreOnce } from '../database/jsonStoreImport';
 import { ExpectedReportTracker, MAX_MISSING_REPORT_OUTPUT_LENGTH, type PanelLastOutput } from '../services/expectedReports';
 import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
-import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
+import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
 import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
@@ -562,16 +563,33 @@ const loopSetEnabledRequestSchema = boundary.object({ loopId: boundary.nonEmptyS
 const loopPreviewRequestSchema = boundary.object({ cron: boundary.string });
 
 /** Panels where a submit in flight is an owed answer: it is written only while an agent, not Pane's shell, has the foreground. */
-const agentOnlySubmits = new Set<string>();
+const agentOnlySubmits = new Map<string, (() => boolean) | undefined>();
 
-/** Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7). */
-export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>): Promise<T> {
-  agentOnlySubmits.add(panelId);
+/**
+ * Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7).
+ * With `wanted`, a Claude or Codex tab also gets Enter only while `wanted()` holds and its composer shows
+ * exactly the text Pane typed: never a menu, where Enter picks an option, and never the person's text.
+ */
+export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean): Promise<T> {
+  agentOnlySubmits.set(panelId, wanted);
   try {
     return await submit();
   } finally {
     agentOnlySubmits.delete(panelId);
   }
+}
+
+/** What this Claude or Codex tab's composer shows right now, next to the text Pane would send (readComposerFor). */
+export function composerFor(panelId: string, message: string | undefined, justTyped = false): 'empty' | 'holds' | 'other' {
+  const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
+  const screen = snapshot?.screenText;
+  if (!screen) return 'other';
+  const agentType = snapshot.agentType ?? detectAgentFromScreen(screen);
+  if (detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' }).state === 'blocked') return 'other';
+  return readComposerFor(message, screen, agentType, {
+    typedText: terminalPanelManager.getInputScreenText(panelId),
+    ghostText: terminalPanelManager.getGhostScreenText(panelId),
+  }, justTyped);
 }
 
 export function registerRunpaneHandlers(
@@ -2008,11 +2026,24 @@ export function registerRunpaneHandlers(
       // the message), so staging never waits for it to be idle.
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
-      const staged = await stageComposerText(panel, agentType, stagedInput);
+      const wanted = agentOnlySubmits.get(panel.id);
+      let mayPressEnter: (() => boolean) | undefined;
+      let staged: Pick<StagedComposerText, 'inputBytes'> = { inputBytes: 0 };
+      if (wanted) {
+        const shows = composerFor(panel.id, stagedInput);
+        if (shows === 'other' || !wanted()) return blocked('The composer is not empty, or this message is no longer wanted; no input was sent.');
+        // Text an earlier try left there is sent, never typed twice.
+        if (shows === 'empty') staged = await stageComposerText(panel, agentType, stagedInput);
+        const ready = () => composerFor(panel.id, stagedInput, shows === 'empty') === 'holds' && wanted();
+        for (let waited = 0; !ready() && waited < CODEX_PASTE_ECHO_TIMEOUT_MS; waited += DEFAULT_COMPOSER_VERIFY_INTERVAL_MS) await sleep(DEFAULT_COMPOSER_VERIFY_INTERVAL_MS);
+        mayPressEnter = ready;
+      } else {
+        staged = await stageComposerText(panel, agentType, stagedInput);
+      }
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
         text: stagedInput,
-      }, beforeDelivery);
+      }, beforeDelivery, mayPressEnter);
       return {
         ok: normalized.interrupt ? submission.delivery?.state === 'taken' : submission.ok,
         panelId: panel.id,
@@ -2343,28 +2374,32 @@ export function registerRunpaneHandlers(
   services.workspaceWatchLeases = watchLeases;
   commandRegistry.register('runpane:workspace:wait', async (request: PaneCommandValue = {}): Promise<RunpaneWorkspaceWaitResult> => {
     return withRunpaneAction(services, 'workspace:wait', {}, async () => {
-      const normalized = parseWorkspaceWaitRequest(request);
-      const project = normalized.repo
-        ? resolveRepoSelector(databaseService.getAllProjects(), normalized.repo)
+      const requested = parseWorkspaceWaitRequest(request);
+      const project = requested.repo
+        ? resolveRepoSelector(databaseService.getAllProjects(), requested.repo)
         : undefined;
       // Validate selectors before taking over a healthy cursor.
-      const sessionRecord = normalized.session
-        ? await requireOrchestrationSessionManager(services).get({ sessionId: normalized.session })
+      const sessionRecord = requested.session
+        ? await requireOrchestrationSessionManager(services).get({ sessionId: requested.session })
         : undefined;
-      const lease = watchLeases.acquire(normalized.as, paneCommandSignal(), normalized.owner);
+      const session = sessionRecord ? { id: sessionRecord.id, name: sessionRecord.name } : undefined;
+      const filter: WorkspaceJournalFilter = {
+        kinds: requested.kinds,
+        paneIds: requested.paneIds,
+        sessionId: session?.id,
+        excludePaneIds: requested.excludePaneIds,
+        repoId: project?.id,
+        nameContains: requested.nameContains,
+        agentsOnly: requested.agentsOnly,
+        includeHeldInput: requested.includeHeldInput,
+        includeHeldInputPresence: requested.includeHeldInputPresence,
+      };
+      // Only a watch that hears everything Auto-continue reads may move its place; a narrower one under that name keeps its own.
+      const placeOf = requested.as ? workspaceCursorStore.get(requested.as)?.session : undefined;
+      const normalized = placeOf !== undefined && !readsWholePlace(filter, placeOf) ? { ...requested, as: `${requested.as}.part` } : requested;
+      const orchestrator = normalized.as ? orchestratorWatch(services, filter) : undefined;
+      const lease = watchLeases.acquire(normalized.as, paneCommandSignal(), normalized.owner, orchestrator);
       try {
-        const session = sessionRecord ? { id: sessionRecord.id, name: sessionRecord.name } : undefined;
-        const filter: WorkspaceJournalFilter = {
-          kinds: normalized.kinds,
-          paneIds: normalized.paneIds,
-          sessionId: session?.id,
-          excludePaneIds: normalized.excludePaneIds,
-          repoId: project?.id,
-          nameContains: normalized.nameContains,
-          agentsOnly: normalized.agentsOnly,
-          includeHeldInput: normalized.includeHeldInput,
-          includeHeldInputPresence: normalized.includeHeldInputPresence,
-        };
         const timeoutMs = Math.min(normalized.timeoutMs ?? DEFAULT_WORKSPACE_WAIT_TIMEOUT_MS, MAX_WORKSPACE_WAIT_TIMEOUT_MS);
         const limit = normalized.limit ?? DEFAULT_WORKSPACE_WAIT_LIMIT;
         const idleSchedule: WorkspaceIdleSchedule = { idleAfterMs: normalized.idleAfterMs ?? 0, backoff: normalized.idleBackoff ?? false };
@@ -2395,16 +2430,15 @@ export function registerRunpaneHandlers(
           .filter(workspaceJournal.matcher(filter))
           .map(entry => ({ ...projectWorkspaceEntry(entry, filter), replay: true as const }));
 
-        // The Session whose orchestrator runs this watch for its workers' reports; Auto-continue shares its place.
-        const watchesSession = session && isOrchestratorWatch(services, session.id, normalized) ? session.id : undefined;
         if (normalized.as) {
           const evicted = workspaceCursorStore.evictStale();
           for (const name of evicted) consumerRuntime.delete(name);
+          const place = orchestrator && autoContinuePlace(workspaceCursorStore, orchestrator.sessionId, workspaceJournal.epoch);
           let named = workspaceCursorStore.get(normalized.as);
           if (!named) {
             cursor = normalized.from === 'earliest'
               ? Math.max(0, workspaceJournal.oldestGeneration - 1)
-              : (watchesSession ? autoContinuePlace(workspaceCursorStore, watchesSession, workspaceJournal.epoch) : undefined) ?? workspaceJournal.generation;
+              : (place?.unread ? place.gen : undefined) ?? workspaceJournal.generation;
             workspaceCursorStore.create(normalized.as, cursor, workspaceJournal.epoch);
             reset = { reason: evicted.includes(normalized.as) ? 'unknown-consumer' : 'first-use' };
           } else if (named.epoch !== workspaceJournal.epoch) {
@@ -2414,8 +2448,13 @@ export function registerRunpaneHandlers(
           } else {
             named = workspaceCursorStore.commitPending(normalized.as) ?? named;
             cursor = named.gen;
+            // Pane told the orchestrator everything up to its place while this watch wasn't running. A narrower
+            // watch may ask for what Pane never tells, so it reads on from its own place.
+            if (orchestrator?.hearsAllWorkers && place && place.gen > cursor) {
+              cursor = place.gen;
+              workspaceCursorStore.advance(normalized.as, cursor, workspaceJournal.epoch);
+            }
           }
-          if (watchesSession) workspaceCursorStore.bindSession(normalized.as, watchesSession);
         }
 
         if (normalized.epoch !== undefined && normalized.epoch !== workspaceJournal.epoch) {
@@ -2444,7 +2483,7 @@ export function registerRunpaneHandlers(
         let cadence: WatchCadence | undefined;
         if (cadenceOptions) {
           cadence = runtime?.cadence?.options.key === cadenceOptions.key ? runtime.cadence : new WatchCadence(cadenceOptions);
-          cursor = cadence.readCursor ?? cursor;
+          cursor = Math.max(cadence.readCursor ?? 0, cursor);
         }
 
         const deadlineAt = requestStartedAt + timeoutMs;
@@ -2608,18 +2647,28 @@ export function registerRunpaneHandlers(
   });
 }
 
-/** An orchestrator's own watch for its workers: named, over the whole Session, hearing reports. */
-function isOrchestratorWatch(services: AppServices, sessionId: string, request: RunpaneWorkspaceWaitRequest): boolean {
-  if (!request.as || request.excludePaneIds?.length || request.repo || request.nameContains) return false;
-  if (request.kinds && !request.kinds.includes('agent.report')) return false;
-  const panelId = paneCommandCaller()?.panelId;
-  return panelId !== undefined && services.orchestrationSessionManager?.todoSessionInfo(sessionId)?.orchestratorPanelId === panelId;
+/** The caller's own Session, when it is that Session's orchestrator watching (Auto-continue leaves to it what it hears). */
+function orchestratorWatch(services: AppServices, filter: WorkspaceJournalFilter): OrchestratorWatch | undefined {
+  const caller = paneCommandCaller();
+  const manager = services.orchestrationSessionManager;
+  const sessionId = caller?.panelId ? filter.sessionId ?? manager?.todoSessionOfPanel(caller.panelId, caller.paneId)?.sessionId : undefined;
+  if (!sessionId || manager?.todoSessionInfo(sessionId)?.orchestratorPanelId !== caller?.panelId) return undefined;
+  return { sessionId, filter, hearsAllWorkers: filter.sessionId === sessionId && narrowsNothing(filter) && (!filter.kinds || filter.kinds.includes('agent.report')) };
 }
 
-/** Where Auto-continue stopped reading for this Session, so a watch under a new name misses nothing it holds. */
-function autoContinuePlace(cursors: WorkspaceCursorStore, sessionId: string, epoch: string): number | undefined {
+function narrowsNothing(filter: WorkspaceJournalFilter): boolean {
+  return !filter.paneIds?.length && !filter.excludePaneIds?.length && filter.repoId === undefined && !filter.nameContains && !filter.agentsOnly;
+}
+
+/** Named kinds only: a watch without `--kinds` is never told about missing reports. */
+function readsWholePlace(filter: WorkspaceJournalFilter, sessionId: string): boolean {
+  return filter.sessionId === sessionId && narrowsNothing(filter) && WAKE_KINDS.every(kind => filter.kinds?.includes(kind));
+}
+
+/** Auto-continue's place for this Session, and whether what follows it still waits for the orchestrator. */
+function autoContinuePlace(cursors: WorkspaceCursorStore, sessionId: string, epoch: string): { gen: number; unread: boolean } | undefined {
   const place = cursors.forSession(sessionId);
-  return place?.readBy === 'pane' && place.epoch === epoch ? place.gen : undefined;
+  return place?.epoch === epoch ? { gen: place.gen, unread: place.readBy === 'pane' || place.tell === 'watch' } : undefined;
 }
 
 function requireLoopManager(services: AppServices): LoopManager {
@@ -4585,6 +4634,8 @@ async function submitComposerForPanel(
   delivery: { cwd: string | undefined; text?: string },
   /** Runs right before the submit write; returning false writes nothing and blocks (an agentOnly submit found the shell). */
   beforeDelivery?: () => boolean | void,
+  /** Asked right before each Enter; false presses nothing, so a menu that just opened is never answered. */
+  mayPressEnter?: () => boolean,
 ): Promise<RunpanePanelSubmitComposerResult> {
   const beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
   const agentType = screenAgentType(beforeScreen);
@@ -4601,6 +4652,14 @@ async function submitComposerForPanel(
     };
   }
   let submit = resolveComposerSubmit(strategy, agentType, beforeScreen.state.activityStatus);
+  if (mayPressEnter?.() === false) {
+    const suggestedCommand = panelScreenCommand(panel.id);
+    return {
+      ok: false, panelId: panel.id, paneId: panel.sessionId, inputBytes: 0, strategy: submit.strategy, sequenceName: submit.sequenceName,
+      verifiedSubmitted: false, sentAt: new Date().toISOString(), nextCommand: suggestedCommand,
+      blocked: { kind: 'composer-unknown', message: 'The composer no longer shows just the text Pane typed, so Pane did not press Enter. A prompt or menu may have opened.', suggestedCommand },
+    };
+  }
   const probeBase = composerDeliveryProbe(panel, delivery.cwd, agentType, delivery.text);
   const probe = probeBase ? { ...probeBase, sentAtMs: Date.now() } : undefined;
   const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
@@ -4623,7 +4682,7 @@ async function submitComposerForPanel(
   // The staged text still sitting in the composer proves the first submit was
   // not taken (an agent mid-paste or busy can drop it). Retry once using the
   // current activity state; a busy Codex must still queue with Tab.
-  if ((strategy ?? 'auto') === 'auto' && verification.stagedTextVisible) {
+  if ((strategy ?? 'auto') === 'auto' && verification.stagedTextVisible && mayPressEnter?.() !== false) {
     const outputGenerationBeforeRetry = terminalPanelManager.getOutputGeneration(panel.id);
     submit = resolveComposerSubmit('auto', agentType, verification.latestScreen.state.activityStatus);
     terminalPanelManager.writeToTerminal(panel.id, submit.input);

@@ -144,6 +144,46 @@ export function readAgentComposerText(
   return text.match(CODEX_PASTED_CONTENT)?.[0];
 }
 
+/** The agents whose composer readComposerFor can read. */
+const READABLE_COMPOSERS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+export function hasReadableComposer(agent: string): boolean {
+  return READABLE_COMPOSERS.has(agent);
+}
+
+const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
+const lettersAndDigits = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Whether a Claude or Codex composer is empty, holds exactly `message` however it wraps, or shows
+ * anything else: other text, a menu, or no composer at all. `justTyped` also takes the agent's paste
+ * marker for `message`, which only the one who just typed into an empty composer can know.
+ */
+export function readComposerFor(
+  message: string | undefined,
+  text: string,
+  agentType: CliAgentType | undefined,
+  layers: ComposerScreenLayers,
+  justTyped: boolean,
+): 'empty' | 'holds' | 'other' {
+  const composer = detectAgentComposer(text, agentType, layers);
+  if (!composer.isPresent) return 'other';
+  if (!composer.hasUndeliveredText) return 'empty';
+  const lines = screenLines(layers.typedText ?? text);
+  let held = '';
+  if (agentType === 'claude') held = findClaudeComposerBox(lines)?.heldText ?? '';
+  else {
+    const prompt = findCodexPrompt(lines);
+    if (!prompt) return 'other';
+    // Codex wraps held text onto the rows below its prompt, up to the next empty one.
+    const after = lines.slice(prompt.row + 1);
+    const end = after.findIndex(line => line.length === 0);
+    held = [prompt.heldText, ...(end < 0 ? after : after.slice(0, end))].join('\n');
+  }
+  if (message === undefined) return 'other';
+  return (justTyped && PASTE_MARKER.test(held.trim())) || lettersAndDigits(held) === lettersAndDigits(message) ? 'holds' : 'other';
+}
+
 // Claude 2.1 lists queued messages above its composer with a `ctrl+x ctrl+s to
 // send now` hint and puts `Press up to edit queued messages` in the composer.
 // Codex 0.15x lists them under `Messages to be submitted after next tool call`

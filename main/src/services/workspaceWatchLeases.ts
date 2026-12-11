@@ -1,4 +1,5 @@
 import { PaneError } from '../../../shared/paneError';
+import type { WorkspaceJournalFilter } from './workspaceJournal';
 
 export const MAX_WORKSPACE_WAIT_TIMEOUT_MS = 120_000;
 // A backstop for abandoned requests; normal polls release their leases sooner.
@@ -48,6 +49,14 @@ export interface WorkspaceWatchLease {
   expiredAt: () => number | undefined;
 }
 
+/** An orchestrator's own watch on its Session, as Auto-continue needs to know it. Kept in memory only. */
+export interface OrchestratorWatch {
+  sessionId: string;
+  filter: WorkspaceJournalFilter;
+  /** It hears every worker's reports: the one watch the orchestration guide names. */
+  hearsAllWorkers: boolean;
+}
+
 interface NamedWatch {
   controller: AbortController;
   owner?: string;
@@ -57,6 +66,7 @@ interface NamedWatch {
 export class WorkspaceWatchLeases {
   private readonly named = new Map<string, NamedWatch>();
   private readonly lastReleasedAt = new Map<string, number>();
+  private readonly orchestrators = new Map<string, OrchestratorWatch>();
   /** Hears the name of each watch that started. */
   onAcquired?: (name: string) => void;
   /** Hears the name of each watch that ended. */
@@ -72,12 +82,21 @@ export class WorkspaceWatchLeases {
     return releasedAt !== undefined && Date.now() - releasedAt <= graceMs;
   }
 
+  /** The orchestrator watches this app has seen for a Session, running or not, by cursor name. */
+  orchestratorWatches(sessionId: string): Array<OrchestratorWatch & { name: string }> {
+    return [...this.orchestrators].filter(([, watch]) => watch.sessionId === sessionId).map(([name, watch]) => ({ ...watch, name }));
+  }
+
+  sessionOf(name: string): string | undefined {
+    return this.orchestrators.get(name)?.sessionId;
+  }
+
   /**
    * A new request for a named cursor takes it over. `owner` is the watcher's own token, kept across
    * its retries and reconnects: the same owner replaces its earlier wait quietly (`replaced`), and
    * any other caller, or one without a token, supersedes it.
    */
-  acquire(name?: string, connection?: AbortSignal, owner?: string): WorkspaceWatchLease {
+  acquire(name?: string, connection?: AbortSignal, owner?: string, orchestrator?: OrchestratorWatch): WorkspaceWatchLease {
     if (connection?.aborted) throw new WorkspaceWatchCancelledError('disconnected');
     const controller = new AbortController();
     let expiredAt: number | undefined;
@@ -86,6 +105,8 @@ export class WorkspaceWatchLeases {
       const reason = owner !== undefined && previous?.owner === owner ? 'replaced' : 'superseded';
       previous?.controller.abort(new WorkspaceWatchCancelledError(reason));
       this.named.set(name, { controller, owner });
+      if (orchestrator) this.orchestrators.set(name, orchestrator);
+      else this.orchestrators.delete(name);
       this.onAcquired?.(name);
     }
     const disconnect = () => controller.abort(new WorkspaceWatchCancelledError('disconnected'));

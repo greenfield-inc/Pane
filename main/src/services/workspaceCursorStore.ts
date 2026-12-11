@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { sessionWatchCursorName } from '../../../packages/runpane/src/watchCursor';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 export interface WorkspaceCursor {
@@ -9,7 +8,7 @@ export interface WorkspaceCursor {
   epoch: string;
   pendingGen?: number;
   updatedAt: string;
-  /** The Session whose orchestrator reads with this cursor. */
+  /** Set on the one place Auto-continue keeps for a Session. */
   session?: string;
   /** Set while Auto-continue reads from this place instead of the orchestrator's own watch. */
   readBy?: 'pane';
@@ -27,6 +26,7 @@ interface CursorFile {
 
 const CURSOR_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const SAVE_SOON_MS = 100;
+const SAVE_RETRY_MS = 30_000;
 const workspaceCursorSchema = boundary.object({
   gen: boundary.number,
   epoch: boundary.string,
@@ -64,27 +64,17 @@ export class WorkspaceCursorStore {
     this.persist();
   }
 
-  /** The place a Session's orchestrator reads from, under the name its watch last used. */
+  /** Where Auto-continue reads, or handed back, for this Session. */
   forSession(session: string): (WorkspaceCursor & { name: string }) | undefined {
     this.ensureLoaded();
     for (const [name, cursor] of this.cursors) if (cursor.session === session) return { ...cursor, name };
-    // A watch from before cursors named their Session.
-    const name = sessionWatchCursorName(session);
-    const cursor = this.cursors.get(name);
-    return cursor && cursor.session === undefined ? { ...cursor, name } : undefined;
+    return undefined;
   }
 
-  /** The orchestrator of `session` watches as `name`: that is the Session's place from now on. */
-  bindSession(name: string, session: string): void {
-    const previous = this.forSession(session);
-    const current = this.cursors.get(name);
-    if (!current || current.session === session) return;
-    if (previous && previous.name !== name) {
-      const { name: previousName, session: _session, readBy: _readBy, tell: _tell, ...place } = previous;
-      this.cursors.set(previousName, place);
-    }
-    this.cursors.set(name, { ...current, session, readBy: previous?.readBy, tell: previous?.tell });
-    this.persist();
+  /** Whether Auto-continue still reads for a Session, or owes an orchestrator a line about the switch. */
+  hasOpenPlaces(): boolean {
+    this.ensureLoaded();
+    return [...this.cursors.values()].some(cursor => cursor.readBy !== undefined || cursor.tell !== undefined);
   }
 
   /** Records who reads `name` for `session`, and the line its orchestrator is owed. */
@@ -168,12 +158,23 @@ export class WorkspaceCursorStore {
 
   /** Saves what `saveSoon` still holds. */
   flush(): void {
-    if (this.saveTimer) this.persist();
+    if (this.saveTimer) this.saveDeferred();
+  }
+
+  /** Nobody waits for this save, so a failed one is logged and tried again later. */
+  private saveDeferred(): void {
+    try {
+      this.persist();
+    } catch (error) {
+      console.warn('[WorkspaceCursorStore] Could not save cursors; trying again in 30 seconds:', error);
+      this.saveTimer = setTimeout(() => this.saveDeferred(), SAVE_RETRY_MS);
+      this.saveTimer.unref?.();
+    }
   }
 
   private persist(): void {
     if (this.deferring) {
-      this.saveTimer ??= setTimeout(() => this.persist(), SAVE_SOON_MS);
+      this.saveTimer ??= setTimeout(() => this.saveDeferred(), SAVE_SOON_MS);
       return;
     }
     clearTimeout(this.saveTimer);

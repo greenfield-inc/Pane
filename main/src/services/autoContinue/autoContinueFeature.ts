@@ -1,3 +1,4 @@
+import { hasReadableComposer } from '../agents/agentScreenSignature';
 import { autoContinueEnabled } from '../../../../shared/autoContinue';
 import type { AppConfig } from '../../types/config';
 
@@ -22,17 +23,18 @@ export function autoContinueOn(): boolean {
 }
 
 /** Whether Pane starts this orchestrator tab's next turn: the switch is on, and Pane can type there. */
-export function autoContinuesTab(panelId: string): boolean {
-  return autoContinueOn() && paneTypesInto(panelId);
+export function autoContinuesTab(panelId: string, agent: string): boolean {
+  return autoContinueOn() && paneTypesInto(panelId, agent);
 }
 
 /**
  * Whether Pane can type messages into this orchestrator tab. Pane can't name what runs in a Windows,
  * WSL or isolated PTY host terminal, so it never types into one (F-7) and its orchestrator keeps its
- * own watch. Draft PR #1946 lifts that.
+ * own watch. Draft PR #1946 lifts that. In a terminal it must also read the agent's input box before
+ * each Enter (hasReadableComposer).
  */
-export function paneTypesInto(panelId: string): boolean {
+export function paneTypesInto(panelId: string, agent: string): boolean {
   const config = source.config();
   const type = source.tabType(panelId) ?? (config?.chatTabsEnabled ? 'chat' : 'terminal');
-  return type === 'chat' || (process.platform !== 'win32' && config?.usePtyHost !== true);
+  return type === 'chat' || (process.platform !== 'win32' && config?.usePtyHost !== true && hasReadableComposer(agent));
 }

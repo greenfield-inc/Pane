@@ -46,6 +46,7 @@ import { CommandRunner } from '../utils/commandRunner';
 import { PathResolver } from '../utils/pathResolver';
 import { agentTranscripts } from '../services/agentTranscript';
 import { claudeProjectDirName } from '../services/agentTranscript/claude';
+import { watchAgainMessage } from '../services/autoContinue/wakeMessage';
 import { previewOrchestrationSessionArchive, registerRunpaneHandlers, submitOnlyToAgent, updateOrchestrationSession } from './runpane';
 import { LoopManager } from '../services/loops/loopManager';
 import { LoopRepository } from '../services/loops/loopRepository';
@@ -1552,16 +1553,16 @@ describe('runpane IPC handlers', () => {
     });
   });
 
-  it("carries an orchestrator's new watch on from the place Auto-continue left", async () => {
+  it("lets only a watch that hears all Auto-continue reads move its place", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-runpane-place-test-'));
     tempDirs.push(directory);
-    const workspaceJournal = new WorkspaceJournal({
-      resolveSessionMembership: () => ({ panes: new Map([['worker', []]]), ownPaneIds: new Set(), ownPanelIds: new Set(['boss']) }),
-    });
+    const membership = () => ({ panes: new Map([['docs', []], ['api', []]]), ownPaneIds: new Set<string>(), ownPanelIds: new Set(['boss']) });
+    const workspaceJournal = new WorkspaceJournal({ resolveSessionMembership: membership });
     const workspaceCursorStore = new WorkspaceCursorStore(path.join(directory, 'cursors.json'));
-    workspaceCursorStore.create('session-s1', workspaceJournal.generation, workspaceJournal.epoch);
-    workspaceCursorStore.setOwner('session-s1', 's1', { readBy: 'pane' });
-    const unread = workspaceJournal.append({ kind: 'agent.report', paneId: 'worker', paneName: 'Worker', panelId: 'worker-1', source: 'agent', report: { state: 'ready', reportedAt: '2026-12-10T12:00:00.000Z' } });
+    workspaceCursorStore.create('place', workspaceJournal.generation, workspaceJournal.epoch);
+    workspaceCursorStore.setOwner('place', 's1', { readBy: 'pane' });
+    const report = (paneId: string) => workspaceJournal.append({ kind: 'agent.report', paneId, paneName: paneId, panelId: `${paneId}-1`, source: 'agent', report: { state: 'ready', reportedAt: '2026-12-10T12:00:00.000Z' } });
+    const checks = () => workspaceJournal.append({ kind: 'pr.checks', checks: 'failed', paneId: 'docs', paneName: 'docs', source: 'github', pr: { number: 7, url: 'https://github.com/acme/app/pull/7', headOid: 'abc' } });
     const registry = createRegistry(createServices({
       workspaceJournal,
       workspaceCursorStore,
@@ -1569,23 +1570,31 @@ describe('runpane IPC handlers', () => {
       orchestrationSessionManager: {
         get: async () => ({ id: 's1', name: 'One' }),
         todoSessionInfo: () => ({ orchestratorPanelId: 'boss' }),
+        todoSessionOfPanel: () => ({ sessionId: 's1' }),
         memberSessionIds: () => [],
-        workspaceMembership: () => ({ panes: new Map([['worker', []]]), ownPaneIds: new Set(), ownPanelIds: new Set(['boss']) }),
+        workspaceMembership: membership,
       } as never,
     }));
-    const watchFrom = (panelId: string, as: string) => registry.invokeConnected(
-      'runpane:workspace:wait', [{ session: 's1', as, timeoutMs: 0, kinds: ['agent.report'] }], new AbortController().signal, { paneId: 'chat', panelId },
-    );
+    const watchFrom = async (panelId: string, request: Record<string, PaneCommandValue>) => {
+      const result = await registry.invokeConnected('runpane:workspace:wait', [{ timeoutMs: 0, ...request }], new AbortController().signal, { paneId: 'chat', panelId });
+      return result.entries.filter((entry: { replay?: boolean }) => !entry.replay).map((entry: { gen: number }) => entry.gen);
+    };
+    const start = workspaceCursorStore.get('place')?.gen;
+    const [docs, failed, api] = [report('docs'), checks(), report('api')];
 
-    // Someone else watching the same Session starts from now, as before.
-    expect((await watchFrom('other', 'visitor')).entries.filter((entry: { replay?: boolean }) => !entry.replay)).toEqual([]);
-    expect(workspaceCursorStore.forSession('s1')?.name).toBe('session-s1');
+    // One worker, or no pull request news: the watch reads on from the place, and the place stays.
+    await watchFrom('boss', { as: 'place', paneIds: ['api'], kinds: ['agent.report'] });
+    expect(await watchFrom('boss', { as: 'place', paneIds: ['api'], kinds: ['agent.report'] })).toEqual([api.gen]);
+    await watchFrom('boss', { session: 's1', as: 'guide', kinds: ['agent.report'] });
+    expect(await watchFrom('boss', { session: 's1', as: 'guide', kinds: ['agent.report'] })).toEqual([docs.gen, api.gen]);
+    expect(workspaceCursorStore.forSession('s1')).toMatchObject({ name: 'place', gen: start });
+    // Someone else watching the same Session starts from now.
+    expect(await watchFrom('other', { session: 's1', as: 'visitor' })).toEqual([]);
 
-    // A new name's first read only says where it starts; the next one reads on from there.
-    expect(await watchFrom('boss', 'my-watch')).toMatchObject({ entries: [], reset: { reason: 'first-use' } });
-    const result = await watchFrom('boss', 'my-watch');
-    expect(result.entries.map((entry: { gen: number }) => entry.gen)).toContain(unread.gen);
-    expect(workspaceCursorStore.forSession('s1')?.name).toBe('my-watch');
+    // The handed-back watch hears everything, so it gets all three and moves the place.
+    const kinds = /--kinds (\S+)/.exec(watchAgainMessage('s1', 'place'))?.[1].split(',') ?? [];
+    expect(await watchFrom('boss', { session: 's1', as: 'place', kinds })).toEqual([docs.gen, failed.gen, api.gen]);
+    expect(await watchFrom('boss', { session: 's1', as: 'place', kinds })).toEqual([]);
   });
 
   describe('stopped panels after a restart', () => {
@@ -3920,6 +3929,73 @@ describe('runpane IPC handlers', () => {
     const sent = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'owed answer' }]);
     expect(sent).toMatchObject({ ok: true });
     expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'owed answer\r');
+  });
+
+  describe('a message Auto-continue sends', () => {
+    const rule = '─'.repeat(40);
+    const notice = '[From Pane, workers] 1 update: 1 worker ready. Read the details.';
+    const claude = (held: string) => `${rule}\n❯ ${held}\n${rule}\n  ? for shortcuts`;
+    // Captured from Claude Code 2.1.325: "Yes" is highlighted, so Enter would allow the command.
+    const menu = fs.readFileSync(path.join(__dirname, '../services/agentStatus/__fixtures__/screens/j17/claude-permission.txt'), 'utf8');
+    /** A tab whose screen follows what was written to it; `screen` draws it from the keys so far. */
+    const tab = (screen: (written: readonly string[]) => string, agent: 'claude' | 'codex' = 'claude') => {
+      const written: string[] = [];
+      vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
+      vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(screen(written), 'idle', agent));
+      return written;
+    };
+    const send = async (wanted: () => boolean = () => true) => {
+      vi.useFakeTimers();
+      const pending = submitOnlyToAgent(terminalPanel.id, () => createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: notice }]), wanted);
+      await vi.advanceTimersByTimeAsync(40_000);
+      return pending;
+    };
+
+    it.each([
+      ['claude', (text: string) => claude(text)],
+      // Codex wraps held text under its prompt line.
+      ['codex', (text: string) => text ? `› ${text.slice(0, 40)}\n  ${text.slice(40)}\n\n  100% context left` : '› Ask Codex to do anything'],
+    ] as const)('is submitted at an empty %s prompt', async (agent, draw) => {
+      const written = tab(keys => draw(keys.length === 1 ? notice : ''), agent);
+      expect(await send()).toMatchObject({ ok: true });
+      expect(written).toEqual([notice, '\r']);
+    });
+
+    it('gets no Enter when a permission menu opens after it was typed', async () => {
+      const written = tab(keys => keys.length === 0 ? claude('') : menu);
+      expect(await send()).toMatchObject({ ok: false });
+      expect(written).toEqual([notice]);
+    });
+
+    it('gets no second Enter when the menu opens after the first', async () => {
+      let polls = 0;
+      const written = tab(keys => {
+        if (keys.length === 0) return claude('');
+        if (keys.length === 1) return claude(notice);
+        // The first Enter was dropped; the menu opens as Pane gives up waiting for it.
+        polls += 1;
+        return polls > 30 ? menu : claude(notice);
+      });
+      await send();
+      expect(written.filter(data => data === '\r')).toHaveLength(1);
+    });
+
+    it('is sent from the composer when an earlier try left it there', async () => {
+      const written = tab(keys => claude(keys.length === 0 ? notice : ''));
+      expect(await send()).toMatchObject({ ok: true });
+      expect(written).toEqual(['\r']);
+    });
+
+    it('is not sent with text the person added, or once it is no longer wanted', async () => {
+      expect(tab(() => claude(`${notice} and my draft`))).toEqual([]);
+      expect(await send()).toMatchObject({ ok: false });
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+
+      const written = tab(keys => claude(keys.length === 0 ? '' : notice));
+      expect(await send(() => written.length === 0)).toMatchObject({ ok: false });
+      expect(written).toEqual([notice]);
+    });
   });
 
   it('stages text before submitting an idle Codex composer', async () => {
