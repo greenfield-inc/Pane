@@ -147,7 +147,7 @@ export function FinishedCommandView({ panel, command, finishedAt }: { panel: Too
         title={commandEndTitle(command)}
         detail={[command.line, took, formatWhen(finishedAt)].filter(Boolean).join(' · ')}
         hint={[commandEndReason(command), command.line].filter(Boolean).join('\n')}
-        action={{ label: 'Run again', busyLabel: 'Starting', run: () => runCommandAgain(panel.id) }}
+        action={{ label: 'Run again', busyLabel: 'Starting', run: () => runCommandAgain(panel) }}
       />
       <SavedOutput panel={panel} savedAt={finishedAt} lines={COMMAND_OUTPUT_LINES} label={`Output of ${command.line}`} emptyText={commandEndReason(command) ?? 'The command printed nothing.'} />
     </div>

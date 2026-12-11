@@ -55,11 +55,17 @@ ended. The [CLI contract](RUNPANE_CLI_CONTRACT.md) has the options and exit code
   `runpane run` and the tab's **Run again** button call it. Every other path that starts terminals (showing the tab,
   restarting Pane, resuming a Pane or Session, recovering the terminal host) goes through `initializeTerminal`,
   which starts nothing on a command tab and marks a command Pane lost as `unknown`.
+- **Each run is told apart by its `startedAt`.** Run again names the run it was pressed for, and the host starts
+  nothing when that is no longer the last one, so a request that arrives twice runs the command once. A remote client
+  sends it once (`REMOTE_SEND_ONCE_CHANNELS`). A wait is also for one run, and gets that run's output in its answer.
+- **Stopping ends everything it started.** Pause and quit record the command's processes before they press Ctrl+C
+  (`interruptTerminals`), and closing records them before it hangs up; whatever is left is then killed. In WSL, Pane
+  closes the command's terminal, so a Linux program that detached from it (`setsid`, `nohup`) can outlive the stop.
 - **What the person sees.** A running command is an ordinary terminal. A finished one shows its saved output under
   a bar with how it ended, the command, its duration, when it finished and **Run again**.
 - **The shell.** The command runs in the shell Pane uses for terminals on that machine, with that tab's folder and
   environment (`ShellDetector.getTabCommand`, and `getWSLShellSpawn` for a WSL project). PowerShell exits with the
-  status of the last program the line ran.
+  program's status when the line's last statement runs one, else with 1 when that statement failed.
 
 ## Database Schema
 

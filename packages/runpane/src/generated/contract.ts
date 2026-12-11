@@ -10693,7 +10693,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.",
     "`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
     "`runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.",
-    "`runpane run [--wait] -- <command>` runs a command in its own terminal tab in this Pane, where the person can watch it, with the same shell, folder, environment and WSL handling as other tabs. Everything after `--` becomes one line for that shell, joined with spaces. With `--wait` it prints the tab's text (stdout and stderr mixed, the last 200 lines unless `--limit` says otherwise, and it says when earlier lines were left out) and exits with the command's own status, or 128 plus the number for a signal on macOS and Linux. Exit 124 means the wait passed `--timeout` and the command is still running; 125 means Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. `--json` adds `outcome`: `exited`, `timeout`, `stopped`, `failed-to-start`, `unknown`, or `running` without `--wait`. The finished tab stays open with its output, how it ended and Run again. Only Run again starts the command a second time: showing the tab, resuming a Pane or Session, restarting Pane and recovering the terminal host never do, and `panels resume` refuses it. `panels list`, `panels screen` and `panels wait --for exit` return the same state in `command`.",
+    "`runpane run [--wait] -- <command>` runs a command in its own terminal tab in this Pane, where the person can watch it, with the same shell, folder, environment and WSL handling as other tabs. Everything after `--` becomes one line for that shell, joined with spaces. With `--wait` it prints the tab's text (stdout and stderr mixed, the last 200 lines unless `--limit` says otherwise, and it says when earlier lines are not in it: a tab keeps roughly 2,500) and exits with the command's own status, or 128 plus the number for a signal on macOS and Linux. Exit 124 means the wait passed `--timeout` and the command is still running; 125 means Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. `--json` adds `outcome`: `exited`, `timeout`, `stopped`, `failed-to-start`, `unknown`, or `running` without `--wait`. The finished tab stays open with its output, how it ended and Run again. Only Run again starts the command a second time: showing the tab, resuming a Pane or Session, restarting Pane and recovering the terminal host never do, and `panels resume` refuses it. `panels list`, `panels screen` and `panels wait --for exit` return the same state in `command`, never the command line: a read-only viewer can read them, so the tab is also named after the program alone unless `--title` says otherwise. A wait is for one run, and answers `unknown` when Run again has started another since.",
     "`runpane panels input` sends exact input bytes to one terminal panel. Prefer `--input-file` for newlines, Ctrl-C, quotes, or shell-sensitive text.",
     "`runpane panes create --prompt` is an alias for `--initial-input`; request JSON and daemon payloads should use the canonical `initialInput` field.",
     "`runpane panes create --branch <name>` creates the Pane's worktree on exactly that new branch, slashes included (for example `agents/w5a`). The name is checked with `git check-ref-format --branch`, creation fails if the branch already exists, and Pane never renames it to make it unique. `--worktree-name` still names the directory and defaults to `--name`. `--base` is an alias for `--base-branch`, and `--prompt-file` for `--initial-input-file`. `panes create --base <ref> --branch <name> --prompt-file <file>` replaces `git worktree add` plus `panes adopt`. When the base is a remote-tracking branch (the default `origin/main`, or one named with `--base`), Pane fetches it first, waiting at most about 10 seconds, so the Pane starts at the remote's current tip. Each created item reports `base` (`ref`, `commit`, `refresh`); if the fetch fails the Pane still starts, from the local ref, and `base.notice` says so and how to catch up.",
@@ -17345,6 +17345,24 @@ const CONTRACT_SECTION_16 = {
       "command": {
         "$ref": "#/jsonSchemas/panelCommand"
       },
+      "output": {
+        "type": "object",
+        "description": "What the command printed, its last lines, when the wait asked for it (`runpane run --wait` does).",
+        "required": [
+          "text",
+          "hasMore"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "description": "Earlier lines are not in text."
+          }
+        },
+        "additionalProperties": false
+      },
       "screen": {
         "type": "object",
         "required": [
@@ -17381,14 +17399,9 @@ const CONTRACT_SECTION_16 = {
     "type": "object",
     "description": "A `runpane run` tab's command and how it stands. Omitted on every other tab.",
     "required": [
-      "line",
       "state"
     ],
     "properties": {
-      "line": {
-        "type": "string",
-        "description": "The shell line it runs."
-      },
       "state": {
         "enum": [
           "running",
@@ -17479,11 +17492,11 @@ const CONTRACT_SECTION_16 = {
       },
       "output": {
         "type": "string",
-        "description": "The tab's text, stdout and stderr mixed: the last --limit lines. With --wait, unless the tab is gone."
+        "description": "The tab's text, stdout and stderr mixed: the last --limit lines. With --wait, unless the tab is gone or the command never started."
       },
       "outputTruncated": {
         "type": "boolean",
-        "description": "Earlier lines were left out of output; raise --limit, or read the tab with `runpane panels output`."
+        "description": "Earlier lines are not in output: raise --limit, or the command printed more than Pane keeps."
       },
       "nextCommand": {
         "type": "string"
@@ -27654,7 +27667,7 @@ const CONTRACT_SECTION_17 = {
         "If stopped is true, the panel's terminal is not running (for example after a Pane restart); run nextCommand (`panels resume`) instead of waiting again.",
         "The default timeout and screen are intentionally small for agent context safety.",
         "On a chat tab, status comes from the host ACP session (a turn that ended is ready, a pending approval or question is blocked) and the screen field has source=acpTranscript: transcript text, not a terminal screen.",
-        "With --for exit on a `runpane run` tab, `command` says how the command ended: its `state`, and `exitCode` when it exited by itself."
+        "With --for exit on a `runpane run` tab, `command` says how the command ended: its `state`, and `exitCode` when it exited by itself. A chat tab has no exit to wait for; use --for idle."
       ]
     },
     "run": {
@@ -27688,7 +27701,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--title",
           "value": "<title>",
           "required": false,
-          "description": "Tab title. Defaults to the command."
+          "description": "Tab title. Defaults to the program's name, since read-only viewers see titles."
         },
         {
           "name": "--limit",
@@ -27732,10 +27745,10 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Exit codes with --wait: the command's own status (128 plus the number for a signal, on macOS and Linux); 124 when the wait timed out; 125 when Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. With --json, `outcome` tells them from a command that exits 124 or 125 itself.",
         "Pass a command with pipes, quotes or && as one quoted string; several words after -- are joined with spaces, so their own quoting is lost.",
-        "Output is the tab's text, stdout and stderr mixed. `outputTruncated` says when earlier lines were left out; read more with `panels output --panel <id> --limit <count>`.",
+        "Output is the tab's text, stdout and stderr mixed. `outputTruncated` says when earlier lines are not in it: raise `--limit`, or write the log to a file when the command prints more than the roughly 2,500 lines a tab keeps.",
         "After a timeout, keep waiting with `panels wait --panel <id> --for exit`, or stop the command by closing its tab.",
         "It asks for no --yes: the command you typed is the consent.",
-        "Pausing the tab, its Pane or its Session stops the command, and resuming does not run it again."
+        "Pausing or closing the tab, pausing its Pane or Session, or quitting Pane stops the command and everything it started; resuming does not run it again. A program the command detaches, such as a daemon, can keep running after the command ends by itself."
       ],
       "jsonSchemas": [
         "runResult"

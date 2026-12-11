@@ -21,6 +21,8 @@ export interface ScreenState {
   oscProgress: string;
   /** The most urgent OSC 7501 record a program reported, or null. */
   programStatus: ProgramStatus | null;
+  /** Earlier output may have been dropped: the scrollback has no free row left. */
+  scrollbackFull: boolean;
 }
 
 /**
@@ -83,6 +85,7 @@ function readState(emulator: TerminalStateEmulator): ScreenState {
     oscTitle: emulator.getOscTitle(),
     oscProgress: emulator.getOscProgress(),
     programStatus: emulator.getProgramStatus() ?? null,
+    scrollbackFull: emulator.scrollbackFull,
   };
 }
 
@@ -94,6 +97,7 @@ function sameState(a: ScreenState | undefined, b: ScreenState): boolean {
     && a.isAlternateScreen === b.isAlternateScreen
     && a.oscTitle === b.oscTitle
     && a.oscProgress === b.oscProgress
+    && a.scrollbackFull === b.scrollbackFull
     && sameProgramStatus(a.programStatus, b.programStatus);
 }
 

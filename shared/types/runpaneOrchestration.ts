@@ -665,8 +665,6 @@ export interface RunpanePanelStateSummary {
 
 /** A `runpane run` tab's command and how it stands. */
 export interface RunpaneCommandState {
-  /** The shell line it runs. */
-  line: string;
   state: 'running' | NonNullable<TerminalCommand['outcome']>;
   /** With `exited`: the command's own status; a signal counts as 128 plus its number. */
   exitCode?: number;
@@ -1691,6 +1689,10 @@ export interface RunpanePanelWaitRequest {
   contains?: string;
   timeoutMs?: number;
   intervalMs?: number;
+  /** `exit` on a `runpane run` tab: wait for the run that started then, even if Run again starts another. */
+  startedAt?: string;
+  /** `exit` on a `runpane run` tab: also answer with this many of the last output lines. */
+  outputLimit?: number;
 }
 
 export interface RunpanePanelWaitResult {
@@ -1708,6 +1710,8 @@ export interface RunpanePanelWaitResult {
   stopped?: true;
   /** Set on a `runpane run` tab only. */
   command?: RunpaneCommandState;
+  /** With `outputLimit`: the last lines the command in `command` printed. `hasMore`: earlier lines are not in `text`. */
+  output?: { text: string; hasMore: boolean };
   screen: { source: RunpanePanelScreenSource | 'acpTranscript'; text: string; hasMore: boolean };
   nextCommand?: string;
 }

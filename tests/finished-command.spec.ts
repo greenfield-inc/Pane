@@ -57,5 +57,5 @@ test('a finished command shows its output and status, starts nothing by itself, 
   expect(await calls(page, 'runpane:panels:run-again')).toEqual([]);
 
   await view.getByRole('button', { name: 'Run again' }).click();
-  await expect.poll(() => calls(page, 'runpane:panels:run-again')).toEqual([[{ panelId: 't-test' }]]);
+  await expect.poll(() => calls(page, 'runpane:panels:run-again')).toEqual([[{ panelId: 't-test', startedAt: expect.any(String) }]]);
 });

@@ -8,7 +8,7 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases } from '../services/workspaceWatchLeases';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
@@ -30,6 +30,7 @@ import { isOrchestrationInternalSessionId, resolveSessionRetention } from '../..
 import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
@@ -414,6 +415,8 @@ const MAX_RESUME_CONCURRENCY = 10;
 const DEFAULT_PANEL_WAIT_INTERVAL_MS = 500;
 /** An exit wait reads saved state, not a screen, so it can look often. */
 const DEFAULT_PANEL_EXIT_INTERVAL_MS = 50;
+/** How long an exit wait that ran out of time may still read the output for. */
+const TIMED_OUT_OUTPUT_MS = 250;
 /** How much of a blocking prompt a blocked result quotes. */
 const BLOCKED_PROMPT_LINES = 12;
 const BLOCKED_PROMPT_CHARS = 1_500;
@@ -1647,13 +1650,13 @@ export function registerRunpaneHandlers(
       const panel = await panelManager.createPanel({
         sessionId: pane.id,
         type: 'terminal',
-        title: normalized.title ?? toolCommandTitle(normalized.command),
+        title: normalized.title ?? programTitle(normalized.command),
         initialState,
         metadata: { openedBy: panelOpener(normalized.source, normalized.callerPanelId) },
         ...(normalized.focus ? { announceActivation: true } : { activate: false }),
       });
       // A start that fails stays on the tab, where the person can read why and run it again.
-      await terminalPanelManager.startCommand(panel.id, pane.worktreePath, sessionWslContext(services, pane.id))
+      await terminalPanelManager.startCommand(panel.id, undefined, pane.worktreePath, sessionWslContext(services, pane.id))
         .catch(error => console.warn(`[Runpane] The command in panel ${panel.id} did not start:`, error));
       const command = requireCommandState(panel.id);
       return {
@@ -1668,12 +1671,16 @@ export function registerRunpaneHandlers(
   });
 
   // The Run again button on a finished tab: the only way a command that ran starts another time.
+  // `startedAt` names the run the button was shown for, so a repeated request starts nothing.
   commandRegistry.register('runpane:panels:run-again', async (request: PaneCommandValue): Promise<RunpanePanelRunResult> => {
     return withRunpaneAction(services, 'panels:run-again', {}, async () => {
-      const { panelId } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString }));
+      const { panelId, startedAt } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString, startedAt: boundary.nullable(boundary.string) }));
       const panel = resolveTerminalPanel(panelId);
+      // The owner's tab runs with the owner's project secrets.
+      const teammate = teammatePaneCaller();
+      if (teammate && !panel.metadata.teammate) throw teammateSecretRefusal(teammate, 'run the command in this tab again');
       const pane = resolvePane(sessionManager, panel.sessionId);
-      await terminalPanelManager.startCommand(panel.id, pane.worktreePath, sessionWslContext(services, pane.id));
+      await terminalPanelManager.startCommand(panel.id, startedAt ?? undefined, pane.worktreePath, sessionWslContext(services, pane.id));
       return { ok: true, paneId: pane.id, panelId: panel.id, title: panel.title, command: requireCommandState(panel.id), nextCommand: panelWaitCommand(panel.id, 'exit') };
     }, result => ({ paneId: result.paneId, panelId: result.panelId, ok: result.ok, resultCount: 1 }));
   });
@@ -4211,11 +4218,12 @@ function resolveTerminalPanel(panelId: string): ToolPanel {
   return panel;
 }
 
-async function buildPanelScreenResult(panel: ToolPanel, limit: number): Promise<RunpanePanelScreenResult> {
-  await terminalPanelManager.waitForTerminalState(panel.id);
+/** With `cached`, reads the screen as last drawn, without waiting for output still being drawn. */
+async function buildPanelScreenResult(panel: ToolPanel, limit: number, cached = false): Promise<RunpanePanelScreenResult> {
+  if (!cached) await terminalPanelManager.waitForTerminalState(panel.id);
   const liveSnapshot = terminalPanelManager.getTerminalSnapshot(panel.id);
   const customState = getTerminalCustomState(panel);
-  const state = panelStateSummary(panel, liveSnapshot, customState, await terminalPanelManager.hasLaunchCommandExited(panel.id));
+  const state = panelStateSummary(panel, liveSnapshot, customState, !cached && await terminalPanelManager.hasLaunchCommandExited(panel.id));
   const persisted = liveSnapshot ? null : panelDatabase.getPanelBuffers(panel.id);
   const { source, rawText } = selectPanelScreenText(liveSnapshot, customState, persisted);
   const bounded = boundSanitizedLines(rawText, limit);
@@ -4254,10 +4262,10 @@ async function buildPanelScreenResult(panel: ToolPanel, limit: number): Promise<
 function commandState(panel: ToolPanel): RunpaneCommandState | undefined {
   const command = commandOf(panelManager.getPanel(panel.id) ?? panel);
   if (!command) return undefined;
-  const { line, startedAt, finishedAt, outcome, exitCode, signal } = command;
-  if (!finishedAt && terminalPanelManager.isCommandLive(panel.id)) return { line, state: 'running', startedAt };
+  const { startedAt, finishedAt, outcome, exitCode, signal } = command;
+  if (!finishedAt && terminalPanelManager.isCommandLive(panel.id)) return { state: 'running', startedAt };
   const state = outcome ?? (startedAt ? 'unknown' : 'failed-to-start');
-  return { line, state, exitCode, signal, startedAt, finishedAt, reason: commandEndReason({ ...command, outcome: state }) };
+  return { state, exitCode, signal, startedAt, finishedAt, reason: commandEndReason({ ...command, outcome: state }) };
 }
 
 function requireCommandState(panelId: string): RunpaneCommandState {
@@ -4266,19 +4274,27 @@ function requireCommandState(panelId: string): RunpaneCommandState {
   return state;
 }
 
-/** Waits until a `runpane run` tab's command has ended, or any other tab's terminal has stopped. */
+/**
+ * Waits until a `runpane run` tab's command has ended, or any other tab's terminal has stopped. A
+ * command is waited for by its run: the one named in the request, else the one there at the start.
+ */
 async function waitForPanelExit(panel: ToolPanel, request: RunpanePanelWaitRequest): Promise<RunpanePanelWaitResult> {
-  const startedAt = Date.now();
+  const began = Date.now();
   const timeoutMs = request.timeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS;
   const intervalMs = request.intervalMs ?? DEFAULT_PANEL_EXIT_INTERVAL_MS;
+  const abandoned = paneCommandSignal();
+  const run = request.startedAt ?? commandState(panel)?.startedAt;
   while (true) {
+    if (abandoned?.aborted) throw new PaneError('ERR_RUNPANE_WAIT_ABANDONED', `Nobody is waiting for panel ${panel.id} any more.`, `Wait again with \`${panelWaitCommand(panel.id, 'exit')}\`.`);
     // Throws once the tab is closed.
     const current = resolvePanel(panel.id);
     const command = commandState(current);
-    const matched = command ? command.state !== 'running' : !terminalPanelManager.isTerminalInitialized(panel.id);
-    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    const runAgain = command !== undefined && command.startedAt !== run;
+    const matched = runAgain || (command ? command.state !== 'running' : !terminalPanelManager.isTerminalInitialized(panel.id));
+    const remainingMs = timeoutMs - (Date.now() - began);
     if (matched || remainingMs <= 0) {
-      const screen = await buildPanelScreenResult(current, DEFAULT_PANEL_SCREEN_LIMIT);
+      // Out of time: a screen still being drawn must not hold the answer back.
+      const screen = await buildPanelScreenResult(current, DEFAULT_PANEL_SCREEN_LIMIT, !matched);
       return {
         ok: matched,
         panelId: panel.id,
@@ -4286,15 +4302,25 @@ async function waitForPanelExit(panel: ToolPanel, request: RunpanePanelWaitReque
         condition: 'exit',
         matched,
         timedOut: !matched,
-        elapsedMs: Date.now() - startedAt,
+        elapsedMs: Date.now() - began,
         state: screen.state,
-        command,
+        command: runAgain ? { state: 'unknown', startedAt: run, reason: 'Its tab has run the command again since, which replaced how this run ended.' } : command,
+        output: command && !runAgain && request.outputLimit ? await commandRunOutput(current, run, request.outputLimit, matched, screen.text) : undefined,
         screen: { source: screen.source, text: screen.text, hasMore: screen.hasMore },
         nextCommand: matched ? panelOutputCommand(panel.id) : panelWaitCommand(panel.id, 'exit'),
       };
     }
     await sleep(Math.min(intervalMs, remainingMs));
   }
+}
+
+/** The last lines of one run. A run still going answers from the screen when its output is slow to draw. */
+async function commandRunOutput(panel: ToolPanel, run: string | undefined, limit: number, ended: boolean, screenText: string): Promise<{ text: string; hasMore: boolean }> {
+  const read = panelScrollbackOutput(panel, limit);
+  const output = ended ? await read : await Promise.race([read, sleep(TIMED_OUT_OUTPUT_MS).then(() => ({ text: screenText, hasMore: true }))]);
+  // Run again started meanwhile, so what was read may be the new run's.
+  if (commandState(panel)?.startedAt !== run) return { text: '', hasMore: true };
+  return { text: output?.text ?? '', hasMore: output?.hasMore ?? terminalPanelManager.isCommandOutputTruncated(panel.id) };
 }
 
 function panelStateSummary(
@@ -5240,7 +5266,7 @@ async function panelScrollbackOutput(panel: ToolPanel, limit: number): Promise<{
   if (!text) return null;
 
   const allLines = text.split('\n');
-  const hasMore = allLines.length > limit;
+  const hasMore = allLines.length > limit || terminalPanelManager.isCommandOutputTruncated(panel.id);
   return { text: allLines.slice(-limit).join('\n'), hasMore, timestamp };
 }
 
@@ -6253,6 +6279,8 @@ function parsePanelWaitRequest(value: PaneCommandValue): RunpanePanelWaitRequest
     contains,
     timeoutMs: parsePositiveInteger(value.timeoutMs, 'timeoutMs'),
     intervalMs: parsePositiveInteger(value.intervalMs, 'intervalMs'),
+    startedAt: optionalString(value.startedAt),
+    outputLimit: parsePositiveInteger(value.outputLimit, 'outputLimit'),
   };
 }
 
@@ -7506,6 +7534,15 @@ function resolveProjectByName(projects: Project[], selectorName: string): Projec
 }
 
 const TOOL_COMMAND_TITLE_LIMIT = 40;
+
+/**
+ * A `runpane run` tab's own title: the program's name alone. Read-only viewers see titles, and the
+ * rest of the line can hold a key, as in `TOKEN=… ./deploy` or `curl -H …`.
+ */
+function programTitle(command: string): string {
+  const program = /^[^\s'"]+/u.exec(command.trim())?.[0].split(/[\\/]/u).pop() ?? '';
+  return /^[\w.-]{1,40}$/u.test(program) ? program : 'Command';
+}
 
 /** A tab title for a launched command: whole words up to the limit, never the dock's "Terminal". */
 function toolCommandTitle(command: string): string {

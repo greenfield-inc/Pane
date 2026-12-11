@@ -1429,9 +1429,9 @@ async function checkRunCommand() {
   const ajv = new Ajv({ allErrors: true });
   ajv.addSchema({ jsonSchemas: contract.jsonSchemas }, 'contract');
   const validResult = ajv.compile({ $ref: 'contract#/jsonSchemas/runResult' });
-  const running = { line: 'echo hi; exit 3', state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  const running = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
   const ended = (state, extra) => ({ ...running, state, finishedAt: '2026-12-10T10:00:01.000Z', ...extra });
-  const wait = (command) => ({ result: { ok: command.state !== 'running', command } });
+  const wait = (command) => ({ result: { ok: command.state !== 'running', command, output: { text: 'hi\n', hasMore: true }, nextCommand: 'runpane panels output --panel panel-9' } });
   const exitedWith3 = wait(ended('exited', { exitCode: 3 }));
   const tabClosed = { error: { code: 'ERR_RUNPANE_PANEL_NOT_FOUND', message: 'No Pane panel found with id panel-9.' } };
   const tooOld = { error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'This Pane does not have that command. Nothing was changed.', next: 'Update Pane.' } };
@@ -1448,7 +1448,6 @@ async function checkRunCommand() {
           return { result: { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'echo hi', command: start, nextCommand: 'runpane panels wait --panel panel-9 --for exit' } };
         }
         if (frame.channel === 'runpane:panels:wait') return { delayMs: 20, ...(answers.length > 1 ? answers.shift() : answers[0]) };
-        if (frame.channel === 'runpane:panels:output') return { result: { ok: true, panelId: 'panel-9', limit: frame.args[0].limit, returnedCount: 1, hasMore: true, outputs: [], text: 'hi\n' } };
         throw new Error(`unexpected channel ${frame.channel}`);
       }, () => runCliOnce(runtime, ['run', ...args], paneDir, 20_000, env));
       return { ...result, requests };
@@ -1472,7 +1471,11 @@ async function checkRunCommand() {
       const exited = json(result);
       assert.deepStrictEqual([exited.ok, exited.outcome, exited.exitCode, exited.output, exited.outputTruncated], [false, 'exited', 3, 'hi\n', true]);
       assert.deepStrictEqual([result.requests[0].paneId, result.requests[0].focus, result.requests[0].title], ['pane-2', true, 'T']);
-      assert.strictEqual(result.requests.at(-1).limit, 5);
+      assert.deepStrictEqual([result.requests.at(-1).startedAt, result.requests.at(-1).outputLimit], [running.startedAt, 5], `${runtime} waits for its own run, output included`);
+
+      // A command's leading and trailing spaces are its own.
+      result = await run(['--wait', '--', ' echo hi; exit 3 ']);
+      assert.strictEqual(result.requests[0].command, ' echo hi; exit 3 ');
 
       result = await run(['--wait', '--', 'true'], { waits: [wait(ended('exited', { exitCode: 0 }))] });
       assert.strictEqual(result.code, 0);
@@ -1481,11 +1484,15 @@ async function checkRunCommand() {
       assert.strictEqual(result.code, 124, `${runtime} timeout. stderr=${result.stderr}`);
       assert.deepStrictEqual([json(result).outcome, json(result).output], ['timeout', 'hi\n']);
 
+      // --timeout holds while Pane is out of reach.
+      result = await run(['--wait', '--timeout', '600ms', '--json', '--', 'sleep 60'], { waits: [{ destroy: true }] });
+      assert.deepStrictEqual([result.code, json(result).outcome], [124, 'timeout'], `${runtime} stops waiting on time. stderr=${result.stderr}`);
+
       for (const [outcome, options] of [
         ['stopped', { waits: [wait(ended('stopped', { reason: 'Pane stopped it when Pane quit.' }))] }],
         ['stopped', { waits: [tabClosed] }],
         ['unknown', { waits: [wait(ended('unknown', { reason: 'Pane lost it.' }))] }],
-        ['failed-to-start', { start: { line: 'x', state: 'failed-to-start', reason: 'No shell.' } }],
+        ['failed-to-start', { start: { state: 'failed-to-start', reason: 'No shell.' } }],
       ]) {
         result = await run(['--wait', '--json', '--', 'x'], options);
         assert.strictEqual(result.code, 125, `${runtime} ${outcome} has no exit status`);

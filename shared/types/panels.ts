@@ -197,6 +197,8 @@ export interface TerminalCommand {
   stoppedBy?: 'pause' | 'quit' | 'close';
   /** Why it could not start, in words. */
   error?: string;
+  /** Earlier lines of its output are gone: it printed more than Pane keeps. */
+  outputTruncated?: boolean;
 }
 
 /** The command of a `runpane run` tab; undefined for every other tab. */

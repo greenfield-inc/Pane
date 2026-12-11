@@ -406,6 +406,10 @@ interface TerminalProcess {
   runsCommand?: boolean;
   /** What asked `runsCommand`'s program to stop, set before it is signalled. */
   commandStoppedBy?: TerminalCommand['stoppedBy'];
+  /** Everything `runsCommand`'s program had running when it was asked to stop, for teardown to end. */
+  stopTracker?: ArchiveProcessTracker;
+  /** Earlier output of `runsCommand`'s program is missing from what was last saved. */
+  outputTruncated?: boolean;
   pty: pty.IPty;
   /** Host-allocated PTY id when routed through ptyHost; undefined under legacy `pty.spawn`. */
   ptyId?: string;
@@ -2129,8 +2133,11 @@ export class TerminalPanelManager extends EventEmitter {
    * Runs a `runpane run` tab's command as the tab's own program: its first run, or Run again. No
    * other path starts it. The start is saved before the program exists, so a crash in between
    * leaves a command that reads as lost, never one that looks unstarted.
+   *
+   * `lastRun` is the `startedAt` of the run the caller saw finish, or undefined for a command that
+   * never ran. A repeated or late request names a run that is no longer the last, and starts nothing.
    */
-  async startCommand(panelId: string, cwd: string, wslContext?: WSLContext | null): Promise<void> {
+  async startCommand(panelId: string, lastRun: string | undefined, cwd: string, wslContext?: WSLContext | null): Promise<void> {
     const panel = panelManager.getPanel(panelId);
     const command = panel && commandOf(panel);
     if (!panel || !command) {
@@ -2138,6 +2145,9 @@ export class TerminalPanelManager extends EventEmitter {
     }
     if (this.isCommandLive(panelId)) {
       throw new PaneError('ERR_COMMAND_RUNNING', `The command in tab ${panel.title} is still running, so it was not started again.`, `Wait for it with \`runpane panels wait --panel ${panelId} --for exit\`.`);
+    }
+    if (command.startedAt !== lastRun) {
+      throw new PaneError('ERR_COMMAND_RUN_AGAIN', `The command in tab ${panel.title} has been run since you asked, so it was not started again.`, `Read how it ended with \`runpane panels output --panel ${panelId}\`, then press Run again if you still want to.`);
     }
     this.commandStarts.add(panelId);
     try {
@@ -2177,7 +2187,7 @@ export class TerminalPanelManager extends EventEmitter {
     try {
       await panelManager.updateCommand(terminal.panelId, current => {
         if (current.finishedAt) return undefined;
-        const ended = { line: current.line, startedAt: current.startedAt, finishedAt: new Date().toISOString() };
+        const ended = { line: current.line, startedAt: current.startedAt, finishedAt: new Date().toISOString(), outputTruncated: terminal.outputTruncated };
         if (lost) return { ...ended, outcome: 'unknown' };
         if (terminal.commandStoppedBy || !exit) return { ...ended, outcome: 'stopped', stoppedBy: terminal.commandStoppedBy ?? 'close' };
         // node-pty reports a signalled program with exit code 0, and signal 0 when there was none.
@@ -2200,10 +2210,13 @@ export class TerminalPanelManager extends EventEmitter {
     try {
       await this.saveTerminalState(panelId);
     } catch (error) {
+      terminal.outputTruncated = true;
       console.error(`[TerminalPanelManager] Failed to save the output of panel ${panelId}:`, error);
     }
     await this.recordCommandEnd(terminal, exit, lost);
     if (this.terminals.get(panelId) !== terminal) return;
+    // Asked to stop: whatever it left running ends too. One that ended by itself may leave a server up.
+    if (terminal.stopTracker && terminal.destroying) terminal.destroying.reaped = this.reapStoppedProcesses(panelId, terminal.stopTracker);
     try {
       this.retireTerminal(terminal, exit);
     } finally {
@@ -2297,7 +2310,7 @@ export class TerminalPanelManager extends EventEmitter {
       throw new PaneError(
         'ERR_PANEL_STILL_STOPPING',
         `Panel ${panel.id} is still stopping: its previous processes (${stopping.join(', ')}) have not exited. It was not restarted.`,
-        `Wait for them to exit, then run \`runpane panels resume --panel ${panel.id} --yes\` again.`,
+        commandOf(panel) ? 'Wait for them to exit, then press Run again.' : `Wait for them to exit, then run \`runpane panels resume --panel ${panel.id} --yes\` again.`,
       );
     }
     this.stoppingProcesses.delete(panel.id);
@@ -3132,8 +3145,7 @@ export class TerminalPanelManager extends EventEmitter {
     }
     
     await this.readLoggedSessionIdBeforeSave(terminal, panel);
-    if (this.terminals.get(panelId) !== terminal || panelManager.getPanel(panelId) !== panel) return;
-    await this.persistTerminalState(terminal, panel, cwd);
+    await this.persistTerminalState(terminal, cwd);
   }
 
   /**
@@ -3159,13 +3171,17 @@ export class TerminalPanelManager extends EventEmitter {
     this.recordCapturedSessionId(terminal, panel, id, false);
   }
 
-  private async persistTerminalState(terminal: TerminalProcess, panel: ToolPanel, cwd: string): Promise<void> {
+  private async persistTerminalState(terminal: TerminalProcess, cwd: string): Promise<void> {
     const panelId = terminal.panelId;
     const restore = await terminal.screenEmulator?.restoreSnapshot();
-    // The worker read can finish after this terminal or panel was replaced.
-    if (this.terminals.get(panelId) !== terminal || panelManager.getPanel(panelId) !== panel) return;
+    // The worker read can finish after this terminal was replaced or its tab closed. Listing a
+    // Pane's tabs replaces the tab's record, so the record is read again here.
+    const panel = panelManager.getPanel(panelId);
+    if (this.terminals.get(panelId) !== terminal || !panel) return;
     const state = panel.state;
     const savedIsAlternateScreen = restore?.isAlternateScreen ?? terminal.isAlternateScreen;
+    // Only a full rendered model is known to hold every line the program printed.
+    terminal.outputTruncated = !restore || savedIsAlternateScreen || restore.scrollbackFull || restore.serialized.length > MAX_RESTORE_PAYLOAD_SIZE || undefined;
     // Same source as getTerminalState: persist the rendered emulator model for
     // normal buffers so restarts replay a duplicate-free snapshot, not the raw
     // append log with its accumulated repaint traffic.
@@ -3880,7 +3896,8 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   private isInteractiveShellProcess(terminal: TerminalProcess, name: string): boolean {
-    if (!isShellProcessName(name)) return false;
+    // A command's shell is the command itself: it has no prompt, and runs until the command ends.
+    if (terminal.runsCommand || !isShellProcessName(name)) return false;
     // A shell-script wrapper is a shell too; only Pane's own shell is a prompt.
     return terminal.shellProcessName === undefined || normalizeProcessName(name) === terminal.shellProcessName;
   }
@@ -4076,9 +4093,15 @@ export class TerminalPanelManager extends EventEmitter {
 
   destroyTerminal(panelId: string, options: { saveState?: boolean } = {}): Promise<void> {
     const terminal = this.terminals.get(panelId);
-    if (!terminal) return Promise.resolve();
-    terminal.destroying ??= { finished: this.finishDestroyTerminal(terminal, options.saveState !== false) };
-    return terminal.destroying.finished;
+    return terminal ? this.teardownTerminal(terminal, options.saveState !== false) : Promise.resolve();
+  }
+
+  /** Tears down this terminal only, never one its tab started since. */
+  private teardownTerminal(terminal: TerminalProcess, saveState = true): Promise<void> {
+    if (this.terminals.get(terminal.panelId) === terminal) {
+      terminal.destroying ??= { finished: this.finishDestroyTerminal(terminal, saveState) };
+    }
+    return terminal.destroying?.finished ?? Promise.resolve();
   }
 
   private async finishDestroyTerminal(terminal: TerminalProcess, saveState: boolean): Promise<void> {
@@ -4088,7 +4111,7 @@ export class TerminalPanelManager extends EventEmitter {
     // the shell exits its surviving children may no longer be discoverable, and
     // the PTY's terminal name only identifies its session while Pane holds it.
     // An unreadable process table means nothing beyond the hangup is killed.
-    const tracker = new ArchiveProcessTracker([], () => undefined);
+    const tracker = terminal.stopTracker ?? new ArchiveProcessTracker([], () => undefined);
     const captured = tracker.capture([terminal.pty.pid]).catch(error => {
       console.warn(`[TerminalPanelManager] process_snapshot_failed panelId=${panelId}; only hanging up its terminal:`, error);
     });
@@ -4120,7 +4143,8 @@ export class TerminalPanelManager extends EventEmitter {
       }
       if (!teardown.exit) {
         try {
-          if (terminal.isWSL) {
+          // A shell at its prompt reads this; a command would read it as its own input.
+          if (terminal.isWSL && !terminal.runsCommand) {
             try {
               terminal.pty.write('exit\r');
             } finally {
@@ -4270,10 +4294,7 @@ export class TerminalPanelManager extends EventEmitter {
     const terminal = this.terminals.get(panelId);
     if (!terminal || terminal.destroying) return;
     await this.saveTerminalState(panelId).catch(error => console.warn(`[TerminalPanelManager] Could not save ${panelId}'s screen before its restart:`, error));
-    this.sendCtrlCToAll([panelId]);
-    await new Promise(resolve => setTimeout(resolve, PAUSE_SECOND_INTERRUPT_MS));
-    this.sendCtrlCToAll([panelId]);
-    await new Promise(resolve => setTimeout(resolve, PAUSE_EXIT_WAIT_MS));
+    await this.interruptTerminals([terminal], 'pause');
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) return;
     if (await this.hasLaunchCommandExited(panelId)) {
       await this.relaunchInShell(panelId);
@@ -4425,8 +4446,10 @@ export class TerminalPanelManager extends EventEmitter {
       const live = targets.flatMap(panel => this.terminals.get(panel.id) ?? []);
       // The paused view shows the screen the person last saw, so it is saved before Ctrl+C makes
       // the agent exit; the save after exit keeps whatever the agent reported on its way out.
+      // A command keeps its last output instead, which is what it printed while stopping.
       const lastScreens = new Map<string, { scrollbackBuffer?: string; serializedBuffer?: string; alternateScreenBuffer?: string; screenText?: string; isAlternateScreen?: boolean }>();
       for (const terminal of live) {
+        if (terminal.runsCommand) continue;
         try {
           await this.saveTerminalState(terminal.panelId);
           const buffers = databaseService.getPanelBuffers(terminal.panelId);
@@ -4444,13 +4467,8 @@ export class TerminalPanelManager extends EventEmitter {
           console.warn(`[TerminalPanelManager] Could not save ${terminal.panelId}'s screen before pausing:`, error);
         }
       }
-      if (live.length > 0) {
-        this.sendCtrlCToAll(live.map(terminal => terminal.panelId));
-        await new Promise(resolve => setTimeout(resolve, PAUSE_SECOND_INTERRUPT_MS));
-        this.sendCtrlCToAll(live.map(terminal => terminal.panelId));
-        await new Promise(resolve => setTimeout(resolve, PAUSE_EXIT_WAIT_MS));
-      }
-      await Promise.all(targets.map(panel => this.destroyTerminal(panel.id).catch(error => fail(panel.id, reasonOf(error)))));
+      await this.interruptTerminals(live, 'pause');
+      await Promise.all(live.map(terminal => this.teardownTerminal(terminal).catch(error => fail(terminal.panelId, reasonOf(error)))));
       await Promise.all(live.map(terminal => terminal.destroying?.reaped));
       for (const [panelId, screen] of lastScreens) {
         const saved = panelManager.getPanel(panelId);
@@ -4481,28 +4499,51 @@ export class TerminalPanelManager extends EventEmitter {
     return paused;
   }
 
-  /**
-   * Send Ctrl+C to all running terminals (for graceful shutdown), or only to `panelIds` (for Pause).
-   * Returns array of panel IDs that were signaled.
-   */
-  sendCtrlCToAll(panelIds?: readonly string[]): string[] {
-    const signaledPanels: string[] = [];
+  /** Quit: asks every running terminal's program to stop. Returns the tabs that were asked. */
+  async interruptAllTerminals(): Promise<string[]> {
+    return this.interruptTerminals([...this.terminals.values()], 'quit');
+  }
 
-    for (const [panelId, terminal] of this.terminals) {
-      // Pause signals only its own tabs, and none already being torn down.
-      if (panelIds && (!panelIds.includes(panelId) || terminal.destroying)) continue;
-      // Pause names its tabs; a quit signals them all.
-      terminal.commandStoppedBy ??= panelIds ? 'pause' : 'quit';
+  /**
+   * Presses Ctrl+C twice, so an agent exits cleanly (Claude releases its session-id lock), then
+   * gives the programs time to leave. What a command has running is recorded first: Ctrl+C can end
+   * its shell at once, and a background program that outlives it can no longer be traced to the tab.
+   */
+  private async interruptTerminals(terminals: readonly TerminalProcess[], by: 'pause' | 'quit'): Promise<string[]> {
+    await Promise.all(terminals.filter(terminal => terminal.runsCommand && !terminal.destroying).map(async terminal => {
+      const tracker = terminal.stopTracker ?? new ArchiveProcessTracker([], () => undefined);
+      try {
+        await tracker.capture([terminal.pty.pid]);
+      } catch (error) {
+        console.warn(`[TerminalPanelManager] process_snapshot_failed panelId=${terminal.panelId} before its command stops:`, error);
+      }
+      if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
+      terminal.stopTracker = tracker;
+      this.stoppingProcesses.set(terminal.panelId, tracker);
+    }));
+    const signaled = this.sendCtrlC(terminals, by);
+    if (signaled.length === 0) return signaled;
+    await new Promise(resolve => setTimeout(resolve, PAUSE_SECOND_INTERRUPT_MS));
+    this.sendCtrlC(terminals, by);
+    await new Promise(resolve => setTimeout(resolve, PAUSE_EXIT_WAIT_MS));
+    return signaled;
+  }
+
+  private sendCtrlC(terminals: readonly TerminalProcess[], by: 'pause' | 'quit'): string[] {
+    const signaled: string[] = [];
+    for (const terminal of terminals) {
+      const { panelId } = terminal;
+      if (this.terminals.get(panelId) !== terminal || terminal.destroying) continue;
+      terminal.commandStoppedBy ??= by;
       try {
         terminal.pty.write('\x03');
-        signaledPanels.push(panelId);
+        signaled.push(panelId);
         console.log(`[TerminalPanelManager] Sent Ctrl+C to terminal panel ${panelId}`);
       } catch (error) {
         console.error(`[TerminalPanelManager] Error sending Ctrl+C to terminal ${panelId}:`, error);
       }
     }
-
-    return signaledPanels;
+    return signaled;
   }
 
   /**
@@ -4659,6 +4700,14 @@ export class TerminalPanelManager extends EventEmitter {
     } finally {
       emulator.dispose();
     }
+  }
+
+  /** Whether a `runpane run` tab printed more than Pane keeps, so its earliest lines are gone. */
+  isCommandOutputTruncated(panelId: string): boolean {
+    const terminal = this.terminals.get(panelId);
+    if (terminal) return terminal.runsCommand === true && terminal.screenEmulator?.state.scrollbackFull === true;
+    const panel = panelManager.getPanel(panelId);
+    return (panel && commandOf(panel)?.outputTruncated) === true;
   }
 
   /**

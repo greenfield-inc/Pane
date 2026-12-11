@@ -61,6 +61,7 @@ export class TerminalStateEmulator {
   private idleResolvers: Array<() => void> = [];
   private disposed = false;
   private finalIsAlternateScreen = false;
+  private finalScrollbackFull = false;
   private finalSerializedBuffer = '';
   private finalScreenText = '';
   private finalScrollbackText = '';
@@ -337,6 +338,11 @@ export class TerminalStateEmulator {
     else this.programStatus.dropFinished();
   }
 
+  /** Every row is in use, so earlier lines may have been dropped to make room. */
+  get scrollbackFull(): boolean {
+    return this.disposed ? this.finalScrollbackFull : this.terminal.buffer.normal.length >= this.terminal.rows + HEADLESS_SCROLLBACK_LINES;
+  }
+
   clearScrollback(): void {
     restoreCache.delete(this);
     this.terminal.clear();
@@ -345,6 +351,7 @@ export class TerminalStateEmulator {
   dispose(): void {
     if (this.disposed) return;
     this.finalIsAlternateScreen = this.isAlternateScreen;
+    this.finalScrollbackFull = this.scrollbackFull;
     // Preserve scrollback for reads that resume after natural exit or shutdown.
     // Explicit destruction drains and saves the model before disposal.
     this.finalSerializedBuffer = this.serializeForRestore(true);

@@ -464,8 +464,9 @@ class PanelManager {
   /**
    * Saves how a `runpane run` tab's command stands: `change` gets the saved record and returns the
    * new one, or nothing to leave it. Normal panel updates keep the saved record, so a stale copy of
-   * the tab can never make a finished command look unstarted. Throws when the record was not
-   * written: a start that isn't saved must not happen.
+   * the tab can never make a finished command look unstarted. A new run clears the last run's
+   * output, so neither can be read as the other's. Throws when the record was not written: a
+   * start that isn't saved must not happen.
    */
   async updateCommand(panelId: string, change: (current: TerminalCommand) => TerminalCommand | undefined): Promise<void> {
     await withLock(`panel-update-${panelId}`, async () => {
@@ -476,6 +477,9 @@ class PanelManager {
       if (!command) return;
       // SAFETY: commandOf found a command, so this is a terminal panel and customState its persisted terminal state.
       const customState: TerminalPanelState = { ...(panel.state.customState as TerminalPanelState), command };
+      if (command.startedAt !== current.startedAt) {
+        Object.assign(customState, { scrollbackBuffer: undefined, serializedBuffer: undefined, alternateScreenBuffer: undefined, screenText: undefined } satisfies TerminalPanelState);
+      }
       const state = { ...panel.state, customState };
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_COMMAND_NOT_SAVED', `The state of the command in tab ${panel.title} could not be saved.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;

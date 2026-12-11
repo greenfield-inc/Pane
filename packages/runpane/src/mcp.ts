@@ -323,11 +323,13 @@ async function callTool(
     return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const { code, stdout, stderr } = await runCli(argv, signal, env);
-  // Docs come back as written; everything else speaks in tool names. Workspace results carry file
-  // contents and command output, which come back verbatim; only their errors are translated.
+  // Docs come back as written; everything else speaks in tool names. Workspace and
+  // panels_run results carry file contents and command output, which come back verbatim; only
+  // their errors are translated.
   const asWritten = (text: string) => text;
   const translate = tool.toolsets.includes('docs') ? asWritten : rewrite;
-  const translateOutput = tool.toolsets.includes('workspace') ? asWritten : (text: string) => translateJsonStrings(text, translate);
+  const isCommandResult = tool.toolsets.includes('workspace') || tool.name === 'panels_run';
+  const translateOutput = isCommandResult ? asWritten : (text: string) => translateJsonStrings(text, translate);
   const failure = code !== 0 ? decodeFailure(stdout) : undefined;
   const text = failure
     ? translate([failure.message, ...(failure.next ? [`Next: ${failure.next}`] : []), `Code: ${failure.code}`].join('\n'))

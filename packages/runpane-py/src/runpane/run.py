@@ -6,7 +6,7 @@ import math
 import os
 import sys
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from .daemon_client import invoke_daemon
 from .notify import RunpaneError
@@ -22,12 +22,14 @@ WAIT_SLICE_MS = 25_000
 # How long Pane may stay out of reach (a restart) before its command counts as lost.
 LOST_PANE_SECONDS = 5.0
 RETRY_SECONDS = 0.25
+# How long past its own timeout a wait may take to answer, so --timeout holds when Pane is slow.
+ANSWER_GRACE_MS = 2_000
 
 
 def run_command_in_tab(parsed: Any) -> int:
     """With --wait, exits with the command's own status."""
-    line = " ".join(parsed.exec_command or []).strip()
-    if not line:
+    line = " ".join(parsed.exec_command or [])
+    if not line.strip():
         raise RunpaneError("ERR_RUNPANE_RUN_NO_COMMAND", "runpane run needs a command. Nothing was run.", "Put the command after --, for example: runpane run --wait -- pnpm test")
     request: Dict[str, Any] = {
         "paneId": parsed.pane_id or calling_pane(),
@@ -40,25 +42,25 @@ def run_command_in_tab(parsed: Any) -> int:
     started = invoke_daemon("runpane:panels:run", [{key: value for key, value in request.items() if value is not None}], pane_dir=parsed.pane_dir)
 
     panel_id = started["panelId"]
-    command: Dict[str, Any] = started["command"]
-    timed_out = False
-    if parsed.wait_for_result and command["state"] == "running":
+    progress: Dict[str, Any] = {"command": started["command"], "nextCommand": started.get("nextCommand")}
+    if parsed.wait_for_result and started["command"]["state"] != "failed-to-start":
         if not parsed.json:
             print(f"Running in tab \"{started['title']}\" ({panel_id}).", file=sys.stderr, flush=True)
-        command, timed_out = wait_for_end(parsed, panel_id, command)
-    output = read_output(parsed, panel_id) if parsed.wait_for_result else None
+        progress = wait_for_end(parsed, panel_id, progress)
 
+    command: Dict[str, Any] = progress["command"]
+    output: Optional[Dict[str, Any]] = progress.get("output")
     state = command["state"]
     result: Dict[str, Any] = {
         "ok": state == "exited" and command.get("exitCode") == 0 if parsed.wait_for_result else state != "failed-to-start",
         "paneId": started["paneId"],
         "panelId": panel_id,
         "title": started["title"],
-        "command": command["line"],
-        "outcome": "timeout" if timed_out else state,
+        "command": line,
+        "outcome": "timeout" if progress.get("timedOut") else state,
         **{key: command[key] for key in ("exitCode", "signal", "startedAt", "finishedAt", "reason") if command.get(key) is not None},
         **({"output": output["text"], "outputTruncated": output["hasMore"]} if output else {}),
-        "nextCommand": f"runpane panels wait --panel {panel_id} --for exit" if state == "running" else f"runpane panels output --panel {panel_id}",
+        **({"nextCommand": progress["nextCommand"]} if progress.get("nextCommand") else {}),
     }
     if parsed.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -78,36 +80,35 @@ def calling_pane() -> str:
     )
 
 
-def wait_for_end(parsed: Any, panel_id: str, command: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
-    """Waits for the command to end, through a Pane restart, until --timeout passes."""
+def wait_for_end(parsed: Any, panel_id: str, started: Dict[str, Any]) -> Dict[str, Any]:
+    """Waits for this run of the command to end, through a Pane restart, until --timeout passes.
+
+    Its output comes in the same answer, so it is never another run's.
+    """
     deadline = time.monotonic() + parsed.wait_timeout_ms / 1000 if parsed.wait_timeout_ms else math.inf
+    request: Dict[str, Any] = {"panelId": panel_id, "condition": "exit", "startedAt": started["command"].get("startedAt"), "outputLimit": parsed.limit or DEFAULT_OUTPUT_LINES}
+    progress = started
     lost_since: Optional[float] = None
     while True:
         timeout_ms = max(1, int(min(WAIT_SLICE_MS, (deadline - time.monotonic()) * 1000)))
         try:
-            answer = invoke_daemon("runpane:panels:wait", [{"panelId": panel_id, "condition": "exit", "timeoutMs": timeout_ms}], pane_dir=parsed.pane_dir, timeout_ms=timeout_ms + 5_000)
+            answer = invoke_daemon("runpane:panels:wait", [{**request, "timeoutMs": timeout_ms}], pane_dir=parsed.pane_dir, timeout_ms=timeout_ms + ANSWER_GRACE_MS)
+            progress = {"command": answer["command"], "output": answer.get("output"), "nextCommand": answer.get("nextCommand")}
+            lost_since = None
         except (RuntimeError, OSError) as error:
             if getattr(error, "code", None) == "ERR_RUNPANE_PANEL_NOT_FOUND":
-                return {**command, "state": "stopped", "reason": "Pane stopped it when its tab was closed."}, False
-            lost_since = lost_since or time.monotonic()
-            if time.monotonic() - lost_since >= LOST_PANE_SECONDS:
-                return {**command, "state": "unknown", "reason": "Pane quit or stopped answering, so how it ended is unknown."}, False
-            time.sleep(RETRY_SECONDS)
-            continue
-        lost_since = None
-        command = answer.get("command") or command
-        if command["state"] != "running":
-            return command, False
+                return {"command": {**progress["command"], "state": "stopped", "reason": "Pane stopped it when its tab was closed."}}
+            now = time.monotonic()
+            lost_since = lost_since or now
+            if now < deadline:
+                if now - lost_since >= LOST_PANE_SECONDS:
+                    return {"command": {**progress["command"], "state": "unknown", "reason": "Pane quit or stopped answering, so how it ended is unknown."}}
+                time.sleep(min(RETRY_SECONDS, deadline - now))
+                continue
+        if progress["command"]["state"] != "running":
+            return progress
         if time.monotonic() >= deadline:
-            return command, True
-
-
-def read_output(parsed: Any, panel_id: str) -> Optional[Dict[str, Any]]:
-    """The tab's text, or nothing once the tab or Pane is gone."""
-    try:
-        return invoke_daemon("runpane:panels:output", [{"panelId": panel_id, "limit": parsed.limit or DEFAULT_OUTPUT_LINES}], pane_dir=parsed.pane_dir)
-    except (RuntimeError, OSError):
-        return None
+            return {**progress, "timedOut": True}
 
 
 def exit_code_of(result: Dict[str, Any], parsed: Any) -> int:

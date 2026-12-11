@@ -15,10 +15,11 @@ const WAIT_SLICE_MS = 25_000;
 /** How long Pane may stay out of reach (a restart) before its command counts as lost. */
 const LOST_PANE_MS = 5_000;
 const RETRY_MS = 250;
+/** How long past its own timeout a wait may take to answer, so --timeout holds when Pane is slow. */
+const ANSWER_GRACE_MS = 2_000;
 
 /** How a `runpane run` tab's command stands. */
 export interface PanelCommand {
-  line: string;
   state: 'running' | 'exited' | 'stopped' | 'failed-to-start' | 'unknown';
   exitCode?: number;
   signal?: number;
@@ -28,7 +29,6 @@ export interface PanelCommand {
 }
 
 export const panelCommandSchema: BoundarySchema<PanelCommand> = boundary.object({
-  line: boundary.string,
   state: boundary.enumeration('running', 'exited', 'stopped', 'failed-to-start', 'unknown'),
   exitCode: boundary.optional(boundary.number),
   signal: boundary.optional(boundary.number),
@@ -44,10 +44,21 @@ const startedSchema = boundary.object({
   command: panelCommandSchema,
   nextCommand: boundary.string,
 });
-const waitSchema = boundary.object({ command: boundary.optional(panelCommandSchema) });
-const outputSchema = boundary.object({ hasMore: boundary.boolean, text: boundary.string });
+const waitSchema = boundary.object({
+  command: panelCommandSchema,
+  output: boundary.optional(boundary.object({ text: boundary.string, hasMore: boundary.boolean })),
+  nextCommand: boundary.optional(boundary.string),
+});
 
-interface RunResult extends Omit<PanelCommand, 'line' | 'state'> {
+/** Where a run stands: its state, the output that came with it, and Pane's next step. */
+interface RunProgress {
+  command: PanelCommand;
+  timedOut?: boolean;
+  output?: { text: string; hasMore: boolean };
+  nextCommand?: string;
+}
+
+interface RunResult extends Omit<PanelCommand, 'state'> {
   ok: boolean;
   paneId: string;
   panelId: string;
@@ -56,13 +67,13 @@ interface RunResult extends Omit<PanelCommand, 'line' | 'state'> {
   outcome: PanelCommand['state'] | 'timeout';
   output?: string;
   outputTruncated?: boolean;
-  nextCommand: string;
+  nextCommand?: string;
 }
 
 /** Runs a command in its own tab. With --wait, exits with the command's own status. */
 export async function runCommandInTab(parsed: ParsedArgs): Promise<number> {
-  const line = parsed.execCommand?.join(' ').trim();
-  if (!line) {
+  const line = parsed.execCommand?.join(' ') ?? '';
+  if (!line.trim()) {
     throw new RunpaneError('ERR_RUNPANE_RUN_NO_COMMAND', 'runpane run needs a command. Nothing was run.', 'Put the command after --, for example: runpane run --wait -- pnpm test');
   }
   const paneId = parsed.paneId ?? callingPane();
@@ -76,24 +87,22 @@ export async function runCommandInTab(parsed: ParsedArgs): Promise<number> {
   }], startedSchema, { paneDir: parsed.paneDir });
 
   const tab = { paneId: started.paneId, panelId: started.panelId, title: started.title };
-  let command = started.command;
-  let timedOut = false;
-  if (parsed.waitForResult && command.state === 'running') {
+  let progress: RunProgress = started;
+  if (parsed.waitForResult && started.command.state !== 'failed-to-start') {
     if (!parsed.json) console.error(`Running in tab "${tab.title}" (${tab.panelId}).`);
-    ({ command, timedOut } = await waitForEnd(parsed, tab.panelId, command));
+    progress = await waitForEnd(parsed, tab.panelId, started);
   }
-  const output = parsed.waitForResult ? await readOutput(parsed, tab.panelId) : undefined;
 
-  const { line: ranLine, state, ...ending } = command;
+  const { state, ...ending } = progress.command;
   const result: RunResult = {
-    ok: parsed.waitForResult ? state === 'exited' && command.exitCode === 0 : state !== 'failed-to-start',
+    ok: parsed.waitForResult ? state === 'exited' && ending.exitCode === 0 : state !== 'failed-to-start',
     ...tab,
-    command: ranLine,
-    outcome: timedOut ? 'timeout' : state,
+    command: line,
+    outcome: progress.timedOut ? 'timeout' : state,
     ...ending,
-    output: output?.text,
-    outputTruncated: output?.hasMore,
-    nextCommand: state === 'running' ? `runpane panels wait --panel ${tab.panelId} --for exit` : `runpane panels output --panel ${tab.panelId}`,
+    output: progress.output?.text,
+    outputTruncated: progress.output?.hasMore,
+    nextCommand: progress.nextCommand,
   };
   if (parsed.json) console.log(JSON.stringify(result, null, 2));
   else printRunResult(result, parsed);
@@ -112,43 +121,38 @@ function callingPane(): string {
   );
 }
 
-/** Waits for the command to end, through a Pane restart, until --timeout passes. */
-async function waitForEnd(parsed: ParsedArgs, panelId: string, started: PanelCommand): Promise<{ command: PanelCommand; timedOut: boolean }> {
+/**
+ * Waits for this run of the command to end, through a Pane restart, until --timeout passes. Its
+ * output comes in the same answer, so it is never another run's.
+ */
+async function waitForEnd(parsed: ParsedArgs, panelId: string, started: RunProgress): Promise<RunProgress> {
   const deadline = parsed.waitTimeoutMs ? Date.now() + parsed.waitTimeoutMs : Infinity;
-  let command = started;
+  const { startedAt } = started.command;
+  let progress = started;
   let lostSince: number | undefined;
   for (;;) {
     const timeoutMs = Math.max(1, Math.min(WAIT_SLICE_MS, deadline - Date.now()));
     try {
-      const answer = await invokeDaemon('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs }], waitSchema, {
+      progress = await invokeDaemon('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs, startedAt, outputLimit: parsed.limit ?? DEFAULT_OUTPUT_LINES }], waitSchema, {
         paneDir: parsed.paneDir,
-        timeoutMs: timeoutMs + 5_000,
+        timeoutMs: timeoutMs + ANSWER_GRACE_MS,
       });
       lostSince = undefined;
-      command = answer.command ?? command;
     } catch (error) {
-      const failure = describeFailure(error);
-      if (failure.code === 'ERR_RUNPANE_PANEL_NOT_FOUND') {
-        return { command: { ...command, state: 'stopped', reason: 'Pane stopped it when its tab was closed.' }, timedOut: false };
+      if (describeFailure(error).code === 'ERR_RUNPANE_PANEL_NOT_FOUND') {
+        return { command: { ...progress.command, state: 'stopped', reason: 'Pane stopped it when its tab was closed.' } };
       }
       lostSince ??= Date.now();
-      if (Date.now() - lostSince >= LOST_PANE_MS) {
-        return { command: { ...command, state: 'unknown', reason: 'Pane quit or stopped answering, so how it ended is unknown.' }, timedOut: false };
+      if (Date.now() < deadline) {
+        if (Date.now() - lostSince >= LOST_PANE_MS) {
+          return { command: { ...progress.command, state: 'unknown', reason: 'Pane quit or stopped answering, so how it ended is unknown.' } };
+        }
+        await new Promise(resolve => setTimeout(resolve, Math.min(RETRY_MS, deadline - Date.now())));
+        continue;
       }
-      await new Promise(resolve => setTimeout(resolve, RETRY_MS));
-      continue;
     }
-    if (command.state !== 'running') return { command, timedOut: false };
-    if (Date.now() >= deadline) return { command, timedOut: true };
-  }
-}
-
-/** The tab's text, or nothing once the tab or Pane is gone. */
-async function readOutput(parsed: ParsedArgs, panelId: string): Promise<{ text: string; hasMore: boolean } | undefined> {
-  try {
-    return await invokeDaemon('runpane:panels:output', [{ panelId, limit: parsed.limit ?? DEFAULT_OUTPUT_LINES }], outputSchema, { paneDir: parsed.paneDir });
-  } catch {
-    return undefined;
+    if (progress.command.state !== 'running') return progress;
+    if (Date.now() >= deadline) return { ...progress, timedOut: true };
   }
 }
 

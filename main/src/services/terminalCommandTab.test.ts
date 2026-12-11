@@ -7,6 +7,7 @@ import type { AppServices } from '../ipc/types';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { readableResult } from '../daemon/accessLevel';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { registerPanelHandlers } from '../ipc/panels';
 import { registerRunpaneHandlers } from '../ipc/runpane';
@@ -77,7 +78,7 @@ describe('a tab that runs one command', () => {
 
   async function run(line: string): Promise<ToolPanel> {
     const panel = await panelManager.createPanel({ sessionId, type: 'terminal', title: line, activate: false, initialState: { command: { line } } });
-    await terminalPanelManager.startCommand(panel.id, folder);
+    await terminalPanelManager.startCommand(panel.id, undefined, folder);
     return panel;
   }
 
@@ -125,12 +126,59 @@ describe('a tab that runs one command', () => {
     expect(saved(panel)).toMatchObject({ outcome: 'exited', exitCode: 0 });
   }, 90_000);
 
-  it('runs again only when told to', async () => {
+  it('runs again once for each time the person asks, however often the request arrives', async () => {
     const panel = await run('echo ran>> runs.txt');
-    await finished(panel);
-    await terminalPanelManager.startCommand(panel.id, folder);
-    await finished(panel);
+    const first = await finished(panel);
+    const runAgain = () => registry.invoke('runpane:panels:run-again', [{ panelId: panel.id, startedAt: first?.startedAt ?? null }]);
+
+    await runAgain();
+    await vi.waitFor(() => expect(saved(panel)).toMatchObject({ finishedAt: expect.any(String), startedAt: expect.not.stringMatching(first!.startedAt!) }), { timeout: 60_000 });
+    // The same request a second time, as a client resends one whose answer it lost.
+    await expect(runAgain()).rejects.toMatchObject({ code: 'ERR_COMMAND_RUN_AGAIN' });
     expect(runs()).toEqual(['ran', 'ran']);
+  }, 90_000);
+
+  it('keeps each run\'s result and output apart', async () => {
+    const panel = await run('echo ran>> runs.txt; echo run-$(wc -l < runs.txt | tr -d " ")');
+    const first = await finished(panel);
+    await registry.invoke('runpane:panels:run-again', [{ panelId: panel.id, startedAt: first?.startedAt ?? null }]);
+    const wait = (startedAt?: string) => registry.invoke('runpane:panels:wait', [{ panelId: panel.id, condition: 'exit', timeoutMs: 60_000, outputLimit: 200, startedAt }]);
+
+    expect(await wait()).toMatchObject({ command: { state: 'exited', exitCode: 0 }, output: { text: expect.stringMatching(/^run-2\s*$/), hasMore: false } });
+    // Whoever waited for the first run is told its result is gone, never given the second run's.
+    const late = await wait(first?.startedAt);
+    expect(late).toMatchObject({ command: { state: 'unknown', startedAt: first?.startedAt } });
+    expect(late).not.toHaveProperty('output.text');
+  }, 90_000);
+
+  it('refuses a teammate who asks to run the owner\'s command again', async () => {
+    const panel = await run('echo ran>> runs.txt');
+    const first = await finished(panel);
+    const asTeammate = registry.invokeRemote('runpane:panels:run-again', [{ panelId: panel.id, startedAt: first?.startedAt ?? null }], { teammate: 'teammate@example.com' });
+    await expect(asTeammate).rejects.toMatchObject({ code: 'SECRET_OWNER_REQUIRED' });
+    expect(runs()).toEqual(['ran']);
+  }, 90_000);
+
+  it('shows a read-only viewer how the command stands, never its line', async () => {
+    const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'TOKEN=hunter2 true' }]);
+    const { panelId } = decodeBoundary(started, boundary.object({ panelId: boundary.string }));
+    const wait = { panelId, condition: 'exit', timeoutMs: 60_000 };
+    await registry.invoke('runpane:panels:wait', [wait]);
+    const seen = await Promise.all([
+      ['runpane:panels:wait', wait], ['runpane:panels:list', { paneId: sessionId }], ['runpane:panels:screen', { panelId }], ['panels:list', sessionId],
+    ].map(async ([channel, arg]) => readableResult(String(channel), decodeBoundary(JSON.parse(JSON.stringify(await registry.invoke(String(channel), [arg]))), boundary.json))));
+    expect(JSON.stringify(seen)).not.toContain('hunter2');
+    expect(seen[1]).toMatchObject({ panels: [{ title: 'Command', command: { state: 'exited', exitCode: 0 } }] });
+  }, 90_000);
+
+  it('says when the command printed more than Pane keeps', async () => {
+    const panel = await run('seq 1 3000');
+    await finished(panel);
+    const result = await registry.invoke('runpane:panels:wait', [{ panelId: panel.id, condition: 'exit', timeoutMs: 60_000, outputLimit: 5000 }]);
+    const { output } = decodeBoundary(result, boundary.object({ output: boundary.object({ text: boundary.string, hasMore: boundary.boolean }) }));
+    expect(output.text.trimEnd().split('\n').at(-1)).toBe('3000');
+    expect(output.text).not.toMatch(/^1$/m);
+    expect(output.hasMore).toBe(true);
   }, 90_000);
 
   it('reports a command that was still running when Pane went away as unknown, and does not start it', async () => {
@@ -146,7 +194,7 @@ describe('a tab that runs one command', () => {
 
   it('answers runpane with the result, and refuses to resume a finished command', async () => {
     const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'echo hi; exit 3', source: 'agent' }]);
-    expect(started).toMatchObject({ ok: true, paneId: sessionId, title: 'echo hi; exit 3', command: { line: 'echo hi; exit 3' } });
+    expect(started).toMatchObject({ ok: true, paneId: sessionId, title: 'echo', command: { startedAt: expect.any(String) } });
     const { panelId } = decodeBoundary(started, boundary.object({ panelId: boundary.string }));
     const exited = { state: 'exited', exitCode: 3 };
     expect(await registry.invoke('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs: 60_000 }]))
@@ -177,4 +225,36 @@ describe('a tab that runs one command', () => {
     await terminalPanelManager.initializeTerminal(panelManager.getPanel(panel.id)!, folder);
     expect(runs()).toEqual(['ran']);
   }, 120_000);
+
+  // Git Bash has no Unix signals to trap; Windows is checked by hand.
+  it.skipIf(process.platform === 'win32')('keeps what the command prints while it stops, also when the Pane\'s tabs are listed meanwhile', async () => {
+    const panel = await run(`trap 'echo cleaned up; exit 0' INT; echo ready; while :; do sleep 0.1; done`);
+    await vi.waitFor(async () => expect(await terminalPanelManager.getCleanTerminalScrollback(panel.id, 10)).toContain('ready'), { timeout: 60_000 });
+    const listing = setInterval(() => panelManager.getPanelsForSession(sessionId), 1);
+    try {
+      await terminalPanelManager.pausePanels([panel.id], { at: '2026-12-10T10:00:00.000Z', by: 'manual' });
+    } finally {
+      clearInterval(listing);
+    }
+    expect(await terminalPanelManager.getCleanTerminalScrollback(panel.id, 10)).toMatch(/ready[^]*cleaned up/);
+  }, 120_000);
+
+  it.skipIf(process.platform === 'win32')('ends the programs the command left in the background when its tab is stopped', async () => {
+    fs.writeFileSync(path.join(folder, 'worker.js'), "process.on('SIGHUP', () => {}); process.on('SIGINT', () => {}); require('fs').writeFileSync('worker.pid', String(process.pid)); setInterval(() => {}, 1000);");
+    const panel = await run(`'${process.execPath}' worker.js & sleep 600`);
+    const pid = await vi.waitFor(() => Number(fs.readFileSync(path.join(folder, 'worker.pid'), 'utf8') || Number.NaN) || Promise.reject(new Error('not started')), { timeout: 60_000 });
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    expect(alive()).toBe(true);
+
+    await terminalPanelManager.pausePanels([panel.id], { at: '2026-12-10T10:00:00.000Z', by: 'manual' });
+
+    expect(saved(panel)).toMatchObject({ outcome: 'stopped', stoppedBy: 'pause' });
+    expect(alive()).toBe(false);
+  }, 120_000);
+
+  it.skipIf(process.platform === 'win32')('counts as running until the command ends, also while its own shell is in front', async () => {
+    const panel = await run('while :; do :; done');
+    await vi.waitFor(() => expect(terminalPanelManager.getForegroundProcess(panel.id)).toBeDefined(), { timeout: 60_000 });
+    expect(terminalPanelManager.getForegroundProcess(panel.id)).toMatchObject({ isShell: false });
+  }, 90_000);
 });

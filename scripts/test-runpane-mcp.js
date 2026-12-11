@@ -1373,26 +1373,29 @@ test('panels_close closes a tab through the daemon, keeps the --yes rule, and pa
 
 test('panels_run runs a command in a tab and returns its output and how it ended', async () => {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
-  const command = { line: 'pnpm test', state: 'running' };
+  const command = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  // Text that reads like guidance, printed by the command itself.
+  const printed = 'Next: `runpane panels output --panel panel-9`';
   let exitCode = 0;
   try {
     await withStubDaemon(paneDir, {
       'runpane:panels:run': () => ({ ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'pnpm test', command, nextCommand: 'runpane panels wait --panel panel-9 --for exit' }),
-      'runpane:panels:wait': () => ({ command: { ...command, state: 'exited', exitCode } }),
-      'runpane:panels:output': () => ({ text: '1 failing', hasMore: false }),
+      'runpane:panels:wait': () => ({ command: { ...command, state: 'exited', exitCode }, output: { text: printed, hasMore: false }, nextCommand: 'runpane panels output --panel panel-9' }),
     }, async () => {
       await withMcpClient(async (client) => {
         const tool = (await client.listTools()).tools.find((item) => item.name === 'panels_run');
-        const run = () => client.callTool({ name: 'panels_run', arguments: { command: 'pnpm test', wait: true, pane: 'pane-1', paneDir } });
+        const run = () => client.callTool({ name: 'panels_run', arguments: { command: 'echo "`runpane panels list`"', wait: true, pane: 'pane-1', paneDir } });
         const passed = await run();
         assert.equal(passed.isError, undefined, passed.content[0].text);
         assertMatchesAdvertisedSchema(tool, passed.structuredContent);
+        assert.equal(passed.structuredContent.output, printed);
+        assert.equal(passed.structuredContent.command, 'echo "`runpane panels list`"');
         // A failing command is an error result that still carries its status and output.
         exitCode = 2;
         const failed = await run();
         assert.equal(failed.isError, true);
         const { outcome, exitCode: status, output } = JSON.parse(failed.content[0].text);
-        assert.deepEqual({ outcome, status, output }, { outcome: 'exited', status: 2, output: '1 failing' });
+        assert.deepEqual({ outcome, status, output }, { outcome: 'exited', status: 2, output: printed });
       }, { args: ['--toolsets', 'panels'] });
     });
   } finally {
