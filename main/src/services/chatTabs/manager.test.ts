@@ -774,12 +774,15 @@ describe('chat tab manager', () => {
     const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_STEER_FAILS: '1' });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
-    manager.send('p1', { operationId: 'op-1', text: 'turn 2' });
-    await expect.poll(() => manager.view('p1').status).toBe('working');
+    manager.send('p1', { operationId: 'op-1', text: 'permission' });
+    // The turn runs until its approval is answered, so it can't end before the notice is read.
+    await expect.poll(() => manager.view('p1').permissions.length, { timeout: 8000 }).toBe(1);
     manager.send('p1', { operationId: 'op-2', text: 'urgent', now: true });
     // The notice waits on the agent's answer to the steer, a round trip to its process.
     await expect.poll(() => manager.view('p1').notice, { timeout: 8000 }).toContain('could not reach the agent');
     expect(manager.view('p1').queue.map(item => item.operationId)).toEqual(['op-2']);
+    const [permission] = manager.view('p1').permissions;
+    manager.answerPermission('p1', permission.id, 'allow');
     await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 8000 }).toBe('completed');
     expect(turnEnds(manager.view('p1'))).toEqual(['end_turn', 'end_turn']);
   });

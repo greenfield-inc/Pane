@@ -975,11 +975,12 @@ test('Session rows archive and restore without losing selection or associated Pa
   await page.getByRole('button', { name: 'Expand Alpha Panes' }).click();
   await expect(page.getByRole('button', { name: 'Associated Alpha Pane', exact: true })).toBeVisible();
 
-  // Archive asks first: Escape keeps the Session, and Enter archives it from the focused Archive button.
+  // Archive asks first: Escape keeps the Session, and Enter archives both from the focused button.
   const confirmArchive = page.getByRole('dialog', { name: 'Archive Alpha?' });
   await alphaRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
-  await expect(confirmArchive).toContainText('Archiving this Session also archives its Pane.');
+  await expect(confirmArchive).toContainText('This Session has 1 Pane inside it: pane-alpha. Archive the Pane too, or keep it under its project? You can undo right after.');
+  await expect(confirmArchive.getByRole('button', { name: /^(Cancel|Session only|Archive)/ })).toHaveText(['Cancel', 'Session only', 'Archive both']);
   await page.keyboard.press('Escape');
   await expect(confirmArchive).toBeHidden();
   await expect(alphaRow).toBeVisible();
@@ -987,7 +988,7 @@ test('Session rows archive and restore without losing selection or associated Pa
   await alphaRow.click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Archive Session', exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
-  await expect(confirmArchive.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
+  await expect(confirmArchive.getByRole('button', { name: 'Archive both', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
 
   await expect(alphaRow).toHaveCount(0);
@@ -1059,18 +1060,26 @@ test('archiving a Session asks first when one of its Panes has work in progress,
   const dialog = page.getByRole('dialog', { name: 'Archive Alpha?' });
 
   await archiveAlpha();
-  await expect(dialog).toContainText('Archiving this Session also archives its 2 Panes. This one has work in progress:');
+  await expect(dialog).toContainText('This Session has 2 Panes inside it. Archive them too, or only the Session? This one has work in progress:');
   await expect(dialog).toContainText('pane-busy · An agent is working or waiting for an answer');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(alphaRow).toBeVisible();
   expect(await archiveSelections()).toEqual([]);
 
+  // Session only archives no Pane, and Undo brings back just the Session.
+  await archiveAlpha();
+  await dialog.getByRole('button', { name: 'Session only', exact: true }).click();
+  await expect(alphaRow).toHaveCount(0);
+  expect(await archiveSelections()).toEqual([{ archivePaneIds: [], forcePaneIds: [] }]);
+  await page.getByRole('status').filter({ hasText: /^Archived Alpha(?! and)/ }).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(alphaRow).toBeVisible();
+
   // Keep sends only the Pane the person approved, so the host can never archive the kept one.
   await archiveAlpha();
   await dialog.getByRole('button', { name: 'Keep it open', exact: true }).click();
   await expect(alphaRow).toHaveCount(0);
-  expect(await archiveSelections()).toEqual([{ archivePaneIds: ['pane-safe'], forcePaneIds: [] }]);
+  expect((await archiveSelections()).at(-1)).toEqual({ archivePaneIds: ['pane-safe'], forcePaneIds: [] });
   await page.getByRole('status').filter({ hasText: 'Archived Alpha and its Pane' }).getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(alphaRow).toBeVisible();
   // SAFETY: installElectronApiMock adds this control before the app loads.

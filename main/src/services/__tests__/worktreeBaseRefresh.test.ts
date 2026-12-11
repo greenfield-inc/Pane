@@ -101,6 +101,18 @@ function fetchCalls(runner: CommandRunner) {
   return () => execFile.mock.calls.filter(([, args]) => args[0] === 'fetch');
 }
 
+/** Holds the `worktree add` of each reserve made from now on until the returned function is called. */
+function holdNewReserves(runner: CommandRunner): () => void {
+  const execFile = runner.execFile.bind(runner);
+  let release = (): void => undefined;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
+    if (args[0] === 'worktree' && args[1] === 'add' && args.some(arg => arg.startsWith('_reserve/'))) await released;
+    return execFile(file, args, cwd, options);
+  });
+  return release;
+}
+
 describe('creating a worktree Pane on a remote-tracking base', () => {
   it('starts a cold create at the remote tip, not the stale local origin/main', async () => {
     const fixture = remoteFixture();
@@ -254,13 +266,18 @@ describe('the reserve worktree pool', () => {
     await manager.seedReserve(fixture.project, undefined, fixture.resolver, fixture.runner);
 
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
-    const result = await manager.resolveWorkingDirectory(
-      fixture.project, 'seeded', undefined, true, undefined, fixture.resolver, fixture.runner,
-    );
-    expect(claimedFromReserve(fixture.project, 'seeded')).toBe(true);
-    expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(fixture.tipA);
-    // The claim's replacement reserve is still being made after the create returned.
-    expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(false);
+    const releaseReplacement = holdNewReserves(fixture.runner);
+    try {
+      const result = await manager.resolveWorkingDirectory(
+        fixture.project, 'seeded', undefined, true, undefined, fixture.resolver, fixture.runner,
+      );
+      expect(claimedFromReserve(fixture.project, 'seeded')).toBe(true);
+      expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(fixture.tipA);
+      // The create returned without waiting for the claim's replacement reserve.
+      expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(false);
+    } finally {
+      releaseReplacement();
+    }
     await worktreePoolManager.idle();
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
   });
