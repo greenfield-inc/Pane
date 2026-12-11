@@ -80,20 +80,25 @@ and Restore brings it back. A deleted file is gone once the delete finishes.
 
 Cards are off by default: only a nearly full disk interrupts you
 ([Turning cards and notifications on](#turning-cards-and-notifications-on)).
-Memory pressure never raises a card or a notification; it shows in Resources.
+Memory pressure never raises a card or a notification; it shows in Resources
+and as a short busy toast (below).
 
 Pane raises four cards in Approvals. The disk card only warns and opens
 Resources. Each of the others lists every item its action covers; Review in
 Resources lets you choose item by item.
 
-Inside the Pane window, a waiting card also shows as a small popup in the
-bottom-left corner, with **Open Resources** and ✕. It never takes keyboard
-focus. A warning popup hides after Settings › Approvals › Updates hide after
-(6 seconds by default), held while the pointer is over the popups. A critical one (disk under the
-alert figure) is tinted red and stays until you dismiss it or
-the condition clears. ✕ dismisses it as on Notify's strip: the card keeps
-waiting in Approvals with every choice. Up to three popups stack, critical
-first.
+Inside the Pane window, a waiting critical card (disk under the alert figure)
+also shows as a red popup in the bottom-left corner, with **Open Resources**
+and ✕. It never takes keyboard focus and stays until you dismiss it or the
+condition clears. ✕ dismisses it as on Notify's strip: the card keeps waiting
+in Approvals with every choice. Up to three popups stack.
+
+Anything less shows as one small amber toast in the same corner for 5 seconds
+instead: `<machine> is busy` when this computer's memory pressure leaves
+normal (with cards on or off), or a warning card's title. Clicking it opens
+Resources for that machine. After a toast, that machine stays quiet for an
+hour, even if it calms down and gets busy again; the hour resets when Pane
+restarts. Warning cards still wait in Approvals and reach your phone as before.
 
 - **Disk space is low** (under the warning figure) and **Disk is almost full**
   (under the alert figure), with the free space and Open Resources. Neither

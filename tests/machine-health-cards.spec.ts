@@ -59,33 +59,56 @@ test.describe('Machine health cards', () => {
     expect(await page.evaluate(() => window.qaAnswers)).toEqual(['Keep them', 'Stop them']);
   });
 
-  test('inside the window, warnings show as bottom-left popups that hide on their own and never take focus', async ({ page }) => {
+  test('a warning card is a short toast that hides on its own; the next one within the hour says nothing', async ({ page }) => {
     await open(page, 'popup=warning');
     await page.getByLabel('Composer').focus();
-    const popups = page.getByTestId('health-popup');
-    await expect(popups).toHaveCount(2);
+    const toast = page.getByTestId('health-busy-toast');
+    await expect(toast).toHaveText('Disk space is low');
+    await expect(toast).toHaveCount(1);
+    await expect(page.getByTestId('health-popup')).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('status', { name: 'Disk space is low' })).toHaveAttribute('data-level', 'warning');
-    const box = await page.getByTestId('health-popups').boundingBox();
+    const box = await toast.boundingBox();
     expect(box && box.x < 40 && box.y + box.height > 900 - 40).toBe(true);
     await expect(page.getByLabel('Composer')).toBeFocused();
-    // Hovering the stack holds every popup in it; leaving lets them hide after Notify's update time.
-    await page.getByRole('status', { name: 'Archive 6 finished Panes' }).hover();
-    await page.waitForTimeout(3000);
-    await expect(popups).toHaveCount(2);
-    await page.mouse.move(700, 100);
-    await expect(popups).toHaveCount(0, { timeout: 4000 });
+    await expect(toast).toHaveCount(0, { timeout: 7000 });
+    // The second card is on the same machine, inside its quiet hour.
+    await page.waitForTimeout(1000);
+    await expect(toast).toHaveCount(0);
     expect(await page.evaluate(() => window.qaCommands)).toEqual([]);
   });
 
-  test('a critical card is a red popup that stays until dismissed or resolved', async ({ page }) => {
+  test('this machine turning busy shows one toast; a second busy spell within the hour shows nothing', async ({ page }) => {
+    await open(page, 'popup=busy');
+    const toast = page.getByTestId('health-busy-toast');
+    await page.waitForTimeout(500);
+    await expect(toast).toHaveCount(0);
+    await page.evaluate(() => window.qaSetLevel('warning'));
+    await expect(toast).toHaveText('studio-07 is busy');
+    await expect(toast).toHaveCount(0, { timeout: 7000 });
+    await page.evaluate(() => window.qaSetLevel('ok'));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.qaSetLevel('warning'));
+    await page.waitForTimeout(1500);
+    await expect(toast).toHaveCount(0);
+  });
+
+  test('clicking the busy toast opens the Resources view', async ({ page }) => {
+    await open(page, 'popup=busy');
+    await page.evaluate(() => window.qaSetLevel('warning'));
+    await page.getByTestId('health-busy-toast').click();
+    await expect.poll(() => page.evaluate(() => window.qaView())).toBe('resources');
+    await expect(page.getByTestId('health-busy-toast')).toHaveCount(0);
+  });
+
+  test('a critical card is still a red popup that stays until dismissed or resolved', async ({ page }) => {
     await open(page, 'popup=critical');
     const critical = page.getByRole('alert', { name: 'Disk is almost full' });
     await expect(critical).toHaveAttribute('data-level', 'critical');
+    await expect(page.getByTestId('health-popup')).toHaveCount(1);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    // The warning hides on its own; the critical card is still there after it.
-    await expect(page.getByRole('status', { name: 'Archive 6 finished Panes' })).toHaveCount(0, { timeout: 4000 });
-    await page.waitForTimeout(500);
+    // The warning card is a toast that hides on its own; the critical card is still there after it.
+    await expect(page.getByTestId('health-busy-toast')).toHaveText('Archive 6 finished Panes');
+    await expect(page.getByTestId('health-busy-toast')).toHaveCount(0, { timeout: 7000 });
     await expect(critical).toBeVisible();
     await critical.getByRole('button', { name: 'Dismiss' }).click();
     expect(await page.evaluate(() => window.qaCommands)).toEqual([{ type: 'dismiss', id: 'd1' }]);
@@ -93,20 +116,7 @@ test.describe('Machine health cards', () => {
     await expect(critical).toHaveCount(0);
   });
 
-  test('a popup that arrives after the stack closed under the pointer still hides on its own', async ({ page }) => {
-    await open(page, 'popup=critical');
-    // Rest the pointer near the top of the upper card: the single popup that arrives later shows
-    // at the bottom and never under it, since a popup under a resting pointer is held, as it should be.
-    await page.getByRole('status', { name: 'Archive 6 finished Panes' }).hover({ position: { x: 40, y: 8 } });
-    // Both cards end while the pointer rests on the stack, so it unmounts without a pointer leave.
-    await page.evaluate(() => { window.qaResolve('f1'); window.qaResolve('d1'); });
-    await expect(page.getByTestId('health-popups')).toHaveCount(0);
-    await page.evaluate(() => window.qaAdd('l1'));
-    await expect(page.getByTestId('health-popup')).toHaveCount(1);
-    await expect(page.getByTestId('health-popup')).toHaveCount(0, { timeout: 4000 });
-  });
-
-  test('Open Resources on a popup opens the Resources view', async ({ page }) => {
+  test('Open Resources on a critical popup opens the Resources view', async ({ page }) => {
     await open(page, 'popup=critical');
     await page.getByRole('alert', { name: 'Disk is almost full' }).getByRole('button', { name: 'Open Resources' }).click();
     await expect.poll(() => page.evaluate(() => window.qaView())).toBe('resources');

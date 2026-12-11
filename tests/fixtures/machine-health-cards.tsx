@@ -3,16 +3,18 @@ import { HealthCardBody } from '../../frontend/src/components/machineHealth/Heal
 import { HealthCardPopups } from '../../frontend/src/components/machineHealth/HealthCardPopups';
 import { useNavigationStore } from '../../frontend/src/stores/navigationStore';
 import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
+import type { MachineConnectionsEvent } from '../../shared/types/machineConnections';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyCommand } from '../../shared/types/notify';
 import type { HealthNotifyItem } from '../../frontend/src/components/machineHealth/healthCardActions';
-import type { MachineHealthCard } from '../../shared/types/machineHealth';
+import { MACHINE_HEALTH_CHANGED_EVENT, type HealthLevel, type MachineHealthCard } from '../../shared/types/machineHealth';
 import '../../frontend/src/index.css';
 
 // One machine health card body: ?kind=memory|disk|leak|finished|leftovers (memory comes only from an older linked Pane), ?theme=dark, ?remote=1 (raised by a
 // linked machine). Answers land in window.qaAnswers and Ask an agent in window.qaAsked.
-// ?popup=warning|critical: the in-window popups over a sample window, with Notify commands in window.qaCommands,
-// window.qaResolve(id) ending a card, and window.qaView() naming the view Open Resources went to.
-declare global { interface Window { qaAnswers: string[]; qaAsked: number; qaCommands: NotifyCommand[]; qaResolve: (id: string) => void; qaAdd: (id: string) => void; qaView: () => string } }
+// ?popup=warning|critical|busy: the in-window popups and busy toast over a sample window, with Notify commands in window.qaCommands,
+// window.qaResolve(id) ending a card, window.qaSetLevel(level) changing this machine's memory level,
+// and window.qaView() naming the view Open Resources went to.
+declare global { interface Window { qaAnswers: string[]; qaAsked: number; qaCommands: NotifyCommand[]; qaResolve: (id: string) => void; qaSetLevel: (level: HealthLevel) => void; qaView: () => string } }
 window.qaAnswers = [];
 window.qaAsked = 0;
 const params = new URLSearchParams(location.search);
@@ -119,16 +121,25 @@ if (popup) {
   const criticalDisk: FixtureCard = { ...cards.disk, title: 'Disk is almost full', context: '3.1 GB free. Open Resources to see what uses the disk.' };
   const items = popup === 'critical'
     ? [toItem('f1', cards.finished, 1), toItem('d1', criticalDisk, 2, 'critical')]
-    : [toItem('d1', cards.disk, 1), toItem('f1', cards.finished, 2)];
+    : popup === 'warning' ? [toItem('d1', cards.disk, 1), toItem('f1', cards.finished, 2)] : [];
+  // This machine's health sample: only the fields the busy toast reads.
+  let memoryLevel: HealthLevel = 'ok';
+  const healthListeners = new Set<(event: MachineConnectionsEvent) => void>();
+  window.qaSetLevel = level => {
+    memoryLevel = level;
+    for (const listener of healthListeners) listener({ type: 'event', machineId: 'local', channel: MACHINE_HEALTH_CHANGED_EVENT });
+  };
+  const machines = {
+    read: async () => ({ data: { hostname: 'studio-07', disk: { level: 'ok', volumes: [] }, memory: { level: memoryLevel, totalBytes: 32 * GB, freeBytes: 2 * GB }, panes: [] } }),
+    onEvent: (listener: (event: MachineConnectionsEvent) => void) => { healthListeners.add(listener); return () => healthListeners.delete(listener); },
+  };
   window.qaCommands = [];
-  Object.assign(window, { electronAPI: { notify: { run: async (command: NotifyCommand) => { window.qaCommands.push(command); } } } });
-  // A short hide time keeps the test quick; the app uses Notify's setting the same way.
-  const snapshot = { settings: { ...DEFAULT_NOTIFY_SETTINGS, updatesHideAfterSeconds: 2 }, items, queue: items.map(item => item.id), hidden: [], strip: null, stripSurface: null, pausedUntil: null,
+  Object.assign(window, { electronAPI: { machines, notify: { run: async (command: NotifyCommand) => { window.qaCommands.push(command); } } } });
+  const snapshot = { settings: DEFAULT_NOTIFY_SETTINGS, items, queue: items.map(item => item.id), hidden: [], strip: null, stripSurface: null, pausedUntil: null,
     shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' as const }, thisMachine: null };
   useNotifyStore.setState({ snapshot });
   const current = () => useNotifyStore.getState().snapshot ?? snapshot;
   window.qaResolve = id => useNotifyStore.setState({ snapshot: { ...current(), items: current().items.filter(item => item.id !== id), queue: current().queue.filter(other => other !== id) } });
-  window.qaAdd = id => useNotifyStore.setState({ snapshot: { ...current(), items: [...current().items, toItem(id, cards.leak, Date.now())], queue: [...current().queue, id] } });
   window.qaView = () => useNavigationStore.getState().activeView;
 }
 
