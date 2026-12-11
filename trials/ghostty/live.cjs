@@ -21,6 +21,8 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,MacWebContentsOcclusion');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const VK = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34, Home: 36, End: 35, Delete: 46, ' ': 32, '.': 190, ',': 188, '-': 189, '/': 191, ';': 186, "'": 222, ':': 186 };
+// US-layout keys for punctuation, so '%' is not sent with the code of an arrow key.
+for (const [chars, code] of [['!1', 49], ['@2', 50], ['#3', 51], ['$4', 52], ['%5', 53], ['^6', 54], ['&7', 55], ['*8', 56], ['(9', 57], [')0', 48], ['"', 222], ['[{', 219], [']}', 221], ['\\|', 220], ['=+', 187], ['_', 189], ['?', 191], ['<', 188], ['>', 190], ['`~', 192]]) for (const c of chars) VK[c] = code;
 const TEXT = { Enter: '\r', Tab: '\t', ' ': ' ' };
 
 app.whenReady().then(async () => {
@@ -61,7 +63,7 @@ app.whenReady().then(async () => {
     await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   };
   const screen = () => js('return trial.engines[0].screen();');
-  const point = async ([col, row]) => js(`const e = trial.engines[0]; const c = e.cell(); const r = e.box.getBoundingClientRect(); return [r.left + (${col} + 0.5) * c.width, r.top + (${row} + 0.5) * c.height];`);
+  const point = async ([col, row]) => js(`const e = trial.engines[0]; const c = e.cell(); const p = e.inset ?? 0; const r = (e.box.querySelector('canvas') ?? e.box).getBoundingClientRect(); return [r.left + p + (${col} + 0.5) * c.width, r.top + p + (${row} + 0.5) * c.height];`);
   const shots = {};
   const missed = [];
   for (const step of script.steps) {
@@ -80,7 +82,7 @@ app.whenReady().then(async () => {
       if (step.optional) await key(step.press);
       if (step.optional) continue;
     }
-    if (step.type) for (const ch of step.type) { await key(ch); await sleep(step.every ?? 25); }
+    if (step.type) for (const ch of step.type) { if (ch.codePointAt(0) > 126) await cdp('Input.insertText', { text: ch }); else await key(ch); await sleep(step.every ?? 25); }
     if (step.key) await key(step.key, step.mods);
     if (step.paste) await js(`trial.engines[0].paste(${JSON.stringify(step.paste)});`);
     if (step.resize) { await js(`trial.engines[0].resize(${step.resize});`); child.resize(...step.resize); events.push([(performance.now() - started) / 1000, '', step.resize]); }

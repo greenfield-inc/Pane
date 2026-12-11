@@ -1,0 +1,104 @@
+{
+ "name": "vim",
+ "command": "bash",
+ "args": [
+  "--noprofile",
+  "--norc",
+  "-c",
+  "cd $CWD && vim -u NONE -N -i NONE -n -c 'syntax on' -c 'set mouse=a number t_Co=256 ttymouse=sgr' src-sample.js"
+ ],
+ "cols": 100,
+ "rows": 30,
+ "env": {
+  "LD_LIBRARY_PATH": "$CWD/tools/root/usr/lib/x86_64-linux-gnu",
+  "LANG": "C.UTF-8"
+ },
+ "steps": [
+  {
+   "until": "export function|const ",
+   "ms": 15000
+  },
+  {
+   "wait": 600
+  },
+  {
+   "shot": "open"
+  },
+  {
+   "type": "ggO// hello 한글 😀"
+  },
+  {
+   "key": "Escape",
+   "mods": []
+  },
+  {
+   "wait": 300
+  },
+  {
+   "shot": "typed"
+  },
+  {
+   "key": "d",
+   "mods": [
+    "ctrl"
+   ]
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "scrolled"
+  },
+  {
+   "mouse": [
+    20,
+    10
+   ]
+  },
+  {
+   "wait": 300
+  },
+  {
+   "type": "/const"
+  },
+  {
+   "key": "Enter",
+   "mods": []
+  },
+  {
+   "wait": 300
+  },
+  {
+   "shot": "found"
+  },
+  {
+   "resize": [
+    70,
+    20
+   ]
+  },
+  {
+   "wait": 700
+  },
+  {
+   "shot": "resized"
+  },
+  {
+   "key": "Escape",
+   "mods": []
+  },
+  {
+   "type": ":q!"
+  },
+  {
+   "key": "Enter",
+   "mods": []
+  },
+  {
+   "wait": 500
+  },
+  {
+   "shot": "quit"
+  }
+ ]
+}

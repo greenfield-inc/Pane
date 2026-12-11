@@ -1,0 +1,72 @@
+{
+ "name": "lazygit",
+ "command": "bash",
+ "args": [
+  "--noprofile",
+  "--norc",
+  "-c",
+  "cd $CWD/git-demo && $CWD/tools/lazygit --use-config-dir $CWD/lazygit-config"
+ ],
+ "cols": 100,
+ "rows": 30,
+ "env": {
+  "LD_LIBRARY_PATH": "$CWD/tools/root/usr/lib/x86_64-linux-gnu",
+  "LANG": "C.UTF-8"
+ },
+ "steps": [
+  {
+   "until": "Status|Files",
+   "ms": 20000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "open"
+  },
+  {
+   "key": "4",
+   "mods": []
+  },
+  {
+   "wait": 800
+  },
+  {
+   "shot": "commits"
+  },
+  {
+   "mouse": [
+    10,
+    6
+   ]
+  },
+  {
+   "wait": 600
+  },
+  {
+   "shot": "clicked"
+  },
+  {
+   "resize": [
+    80,
+    24
+   ]
+  },
+  {
+   "wait": 900
+  },
+  {
+   "shot": "resized"
+  },
+  {
+   "key": "q",
+   "mods": []
+  },
+  {
+   "wait": 700
+  },
+  {
+   "shot": "quit"
+  }
+ ]
+}

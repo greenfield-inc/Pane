@@ -2,7 +2,7 @@
 // Needs the repository's own `pnpm install` (patched xterm.js, esbuild). Fetches ghostty-web from npm
 // and T3 Code's terminal from GitHub, both pinned.
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,19 @@ try { esbuild = require('esbuild'); } catch {
   esbuild = require(path.join(store, readdirSync(store).filter(d => d.startsWith('esbuild@')).sort().pop(), 'node_modules/esbuild'));
 }
 
+/** Every name T3 Code's copied files import from its contracts package. */
+function contractNames() {
+  const names = new Set();
+  for (const dir of ['packages/shared/src', 'apps/web/src/terminal', 'apps/web/src/lib']) {
+    for (const file of readdirSync(path.join(t3, dir), { recursive: true }).filter(f => /\.tsx?$/.test(f))) {
+      for (const [, list] of readFileSync(path.join(t3, dir, file), 'utf8').matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+"@t3tools\/contracts"/g)) {
+        for (const name of list.split(',')) { const n = name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]; if (n) names.add(n); }
+      }
+    }
+  }
+  return [...names];
+}
+
 // T3 Code's app modules the terminal surface touches but this trial does not need.
 const STUBS = {
   'gt-react': 'export const msg = s => s; export const onCurrentMessagesChange = () => () => {};',
@@ -46,7 +59,7 @@ const STUBS = {
   'lib/utils': 'export const isMacPlatform = p => /mac|iphone|ipad/i.test(p ?? navigator.platform);',
   // Schema builders and key tables: any property, call or loop on them yields nothing.
   '@t3tools/contracts': `const none = new Proxy(function () {}, { get: (_t, k) => k === Symbol.iterator ? () => [][Symbol.iterator]() : k === Symbol.toPrimitive ? () => '' : ['map', 'filter', 'flatMap'].includes(k) ? () => [] : none, apply: () => none, construct: () => none });
-    module.exports = new Proxy({}, { get: (_t, k) => k === '__esModule' ? undefined : none });`,
+    export { ${contractNames().map(n => `none as ${n}`).join(', ')} };`,
 };
 const t3Plugin = {
   name: 't3',

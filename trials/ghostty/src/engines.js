@@ -91,10 +91,10 @@ async function createXterm(container, options, ghostty) {
       const b = term.buffer.active;
       return Array.from({ length: b.length }, (_, y) => b.getLine(y)?.translateToString(true) ?? '');
     },
+    topLine: () => term.buffer.active.getLine(term.buffer.active.viewportY)?.translateToString(true) ?? '',
     lineCount: () => term.buffer.active.length, // without reading the lines, which would fill the adapter's cache
     cursor: () => [term.buffer.active.cursorX, term.buffer.active.cursorY],
     cell: () => { const c = term._core._renderService.dimensions.css.cell; return { width: c.width, height: c.height }; },
-    accessibleText: () => container.querySelector('.xterm-accessibility')?.textContent ?? '',
     wasmBytes: () => (ghostty ? wasmBytes() : 0),
     dispose: () => { engine?.dispose(); try { term.dispose(); } catch { /* addons may already be gone */ } },
   };
@@ -139,10 +139,10 @@ async function createGhosttyWeb(container, options, next) {
     selection: () => term.getSelection(),
     screen: () => { const b = term.buffer.active; return Array.from({ length: term.rows }, (_, y) => line(b, b.baseY + y)); },
     allText: () => { const b = term.buffer.active; return Array.from({ length: b.length }, (_, y) => line(b, y)); },
+    topLine: () => { const b = term.buffer.active; return line(b, b.length - term.rows - Math.round(term.getViewportY())); },
     lineCount: () => term.buffer.active.length,
     cursor: () => [term.buffer.active.cursorX, term.buffer.active.cursorY],
     cell: () => ({ width: renderer.charWidth, height: renderer.charHeight }),
-    accessibleText: () => '',
     wasmBytes: () => term.ghostty?.memory?.buffer.byteLength ?? 0,
     dispose: () => term.dispose(),
   };
@@ -178,7 +178,7 @@ async function createT3(container, options) {
   const rowText = row => row.cells.map(c => (c.wide === 2 ? '' : c.text || ' ')).join('').trimEnd();
   const screen = () => surface.core.snapshot().rowData.map(rowText);
   return {
-    term: surface, log, ghostty: null,
+    term: surface, log, ghostty: null, inset: 8, // T3 Code pads its canvas
     get cols() { return surface.cols; }, get rows() { return surface.rows; },
     write: (data, done) => { surface.write(data); pending = true; if (done) done(); },
     resize: (cols, rows) => { size(cols, rows); pending = true; },
@@ -191,10 +191,10 @@ async function createT3(container, options) {
     scrollLines: n => { surface.core.scroll(n); surface.forceFullRender = true; surface.scheduleRender?.(); },
     selection: () => surface.getSelection(),
     screen, allText: screen,
-    lineCount: () => screen().length,
+    topLine: () => screen()[0],
+    lineCount: () => surface.core.snapshot().scrollbar?.total ?? screen().length,
     cursor: () => { const s = surface.core.snapshot(); return [s.cursorX, s.cursorY]; },
     cell: () => ({ width: surface.metrics.width, height: surface.metrics.height }),
-    accessibleText: () => '',
     wasmBytes: () => 0,
     dispose: () => surface.dispose(),
   };

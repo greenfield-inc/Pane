@@ -1,0 +1,126 @@
+{
+ "name": "tmux",
+ "command": "bash",
+ "args": [
+  "--noprofile",
+  "--norc",
+  "-c",
+  "cd $CWD && PS1='$ ' tmux -L ghostty-trial -f /dev/null new -s t 'bash --noprofile --norc'"
+ ],
+ "cols": 100,
+ "rows": 30,
+ "env": {
+  "LD_LIBRARY_PATH": "$CWD/tools/root/usr/lib/x86_64-linux-gnu",
+  "LANG": "C.UTF-8"
+ },
+ "steps": [
+  {
+   "until": "\\[t\\]",
+   "ms": 15000
+  },
+  {
+   "wait": 500
+  },
+  {
+   "type": "printf '\\033[31mred\\033[0m 한글 ok\\n'"
+  },
+  {
+   "key": "Enter",
+   "mods": []
+  },
+  {
+   "wait": 300
+  },
+  {
+   "key": "b",
+   "mods": [
+    "ctrl"
+   ]
+  },
+  {
+   "type": "%"
+  },
+  {
+   "wait": 700
+  },
+  {
+   "type": "seq 1 200"
+  },
+  {
+   "key": "Enter",
+   "mods": []
+  },
+  {
+   "wait": 500
+  },
+  {
+   "shot": "split"
+  },
+  {
+   "key": "b",
+   "mods": [
+    "ctrl"
+   ]
+  },
+  {
+   "type": "\""
+  },
+  {
+   "wait": 700
+  },
+  {
+   "shot": "three"
+  },
+  {
+   "resize": [
+    70,
+    24
+   ]
+  },
+  {
+   "wait": 800
+  },
+  {
+   "shot": "resized"
+  },
+  {
+   "key": "b",
+   "mods": [
+    "ctrl"
+   ]
+  },
+  {
+   "type": "["
+  },
+  {
+   "wait": 300
+  },
+  {
+   "key": "PageUp",
+   "mods": []
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "copymode"
+  },
+  {
+   "key": "q",
+   "mods": []
+  },
+  {
+   "type": "tmux -L ghostty-trial kill-server"
+  },
+  {
+   "key": "Enter",
+   "mods": []
+  },
+  {
+   "wait": 800
+  },
+  {
+   "shot": "quit"
+  }
+ ]
+}

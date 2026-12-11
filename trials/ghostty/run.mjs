@@ -4,6 +4,7 @@
 //   --runs 5        fresh Electron processes per engine and measurement
 //   --max-busy 40   wait while the machine is busier than this many percent ...
 //   --wait 20       ... but for at most this many minutes each time, then run and record the load
+//   --correctness   the pass or fail checks instead of the measurements
 //   --quick         short versions, to check that everything works
 // Results land in results/<system>.json; report.mjs turns every results file into tables.
 import { spawn, spawnSync } from 'node:child_process';
@@ -48,9 +49,10 @@ async function quietMachine() {
 }
 const sweep = () => { for (const f of readdirSync(raw)) if (f.startsWith('.profile-') || f.startsWith('.trace-')) try { rmSync(path.join(raw, f), { recursive: true, force: true }); } catch { /* still held: next sweep */ } };
 
-function once(engine, scenario, file) {
+const once = (engine, scenario, file) => launch(['main.cjs', '--engine', engine, '--scenarios', scenario, '--out', file, ...(quick ? ['--quick'] : [])], 240_000);
+function launch([script, ...rest], limitMs) {
   return new Promise(resolve => {
-    const args = [path.join(here, 'main.cjs'), '--engine', engine, '--scenarios', scenario, '--out', file, ...(quick ? ['--quick'] : [])];
+    const args = [path.join(here, script), ...rest];
     if (process.platform === 'linux') args.unshift('--no-sandbox');
     // Chromium blocks WebGL2 under WSLg's software-flagged GPU, where Pane would fall back to the DOM
     // renderer. The trial turns it back on so every system compares the same renderer.
@@ -58,9 +60,20 @@ function once(engine, scenario, file) {
     const child = spawn(electron, args, { env, stdio: ['ignore', 'ignore', 'pipe'] });
     let errors = '';
     child.stderr.on('data', d => { errors = (errors + d).slice(-4000); });
-    const timer = setTimeout(() => { errors += '\ntimed out after 4 minutes'; child.kill('SIGKILL'); }, 240_000);
+    const timer = setTimeout(() => { errors += `\ntimed out after ${limitMs / 60_000} minutes`; child.kill('SIGKILL'); }, limitMs);
     child.on('exit', code => { clearTimeout(timer); resolve({ code, errors }); });
   });
+}
+
+// --correctness runs the pass or fail checks instead, once per engine and display scale.
+if (process.argv.includes('--correctness')) {
+  for (const engine of engines) for (const scale of [null, '1.25', '1.5']) {
+    const file = path.join(here, 'results', `correctness-${system}-${engine}${scale ? `-${scale}` : ''}.json`);
+    const { code, errors } = await launch(['correctness.cjs', '--engine', engine, '--out', file, ...(scale ? ['--scale', scale] : [])], 900_000);
+    const found = existsSync(file) ? Object.values(JSON.parse(readFileSync(file, 'utf8')).results) : [];
+    console.log(`${engine}${scale ? ` at ${scale}` : ''}: ${found.filter(r => r.pass).length} of ${found.length} pass${code ? ` (exit ${code}) ${errors.slice(-300)}` : ''}`);
+  }
+  process.exit(0);
 }
 
 const out = path.join(here, 'results', `${system}.json`);

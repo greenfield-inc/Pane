@@ -1,0 +1,76 @@
+{
+ "name": "htop",
+ "command": "bash",
+ "args": [
+  "--noprofile",
+  "--norc",
+  "-c",
+  "$CWD/tools/root/usr/bin/htop -d 50"
+ ],
+ "cols": 100,
+ "rows": 30,
+ "env": {
+  "LD_LIBRARY_PATH": "$CWD/tools/root/usr/lib/x86_64-linux-gnu",
+  "LANG": "C.UTF-8"
+ },
+ "steps": [
+  {
+   "until": "PID",
+   "ms": 15000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "open"
+  },
+  {
+   "key": "ArrowDown",
+   "mods": []
+  },
+  {
+   "key": "ArrowDown",
+   "mods": []
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "moved"
+  },
+  {
+   "mouse": [
+    8,
+    8
+   ]
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "clicked"
+  },
+  {
+   "resize": [
+    70,
+    20
+   ]
+  },
+  {
+   "wait": 900
+  },
+  {
+   "shot": "resized"
+  },
+  {
+   "key": "q",
+   "mods": []
+  },
+  {
+   "wait": 500
+  },
+  {
+   "shot": "quit"
+  }
+ ]
+}
