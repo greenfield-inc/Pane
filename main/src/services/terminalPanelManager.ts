@@ -128,6 +128,12 @@ const MIN_PTY_COLS = 20;
 const MIN_PTY_ROWS = 5;
 /** How often the host looks for remote screens that went silent. */
 const SILENT_SCREEN_CHECK_MS = 5_000;
+/** Reads of a snapshot whose terminal keeps changing size before it is sent as is. */
+const SNAPSHOT_SIZE_READS = 3;
+
+function sameSize(a: { cols: number; rows: number }, b: { cols: number; rows: number }): boolean {
+  return a.cols === b.cols && a.rows === b.rows;
+}
 const FORCED_REDRAW_TRANSITION_MS = 50;
 const FORCED_REDRAW_SETTLE_MS = 80;
 const SHELL_PROMPT_SETTLE_MS = 300;
@@ -632,6 +638,7 @@ export class TerminalPanelManager extends EventEmitter {
   /** Which screen sets each terminal's size. Every size a terminal gets while it runs comes from here. */
   private readonly sizeOwners = new TerminalSizeOwners();
   private silentScreenTimer: ReturnType<typeof setInterval> | undefined;
+  private stopForgetting: (() => void) | undefined;
   /** The size and owner each terminal's screens were last told. */
   private readonly announcedSizes = new Map<string, TerminalSizeEvent>();
   private readonly MAX_SCROLLBACK_LINES = 10000;
@@ -3137,8 +3144,11 @@ export class TerminalPanelManager extends EventEmitter {
       return null;
     }
 
-    // A resize still on its way when the tab closed for good would bring the closed tab back.
-    if (!this.terminals.has(panelId) && !panelManager.getPanel(panelId)) return null;
+    // A resize still on its way when the tab closed, or while its terminal shuts down, would bring
+    // the closed tab back: what a screen asks of a terminal on its way out is never recorded.
+    if (this.terminals.get(panelId)?.destroying || (!this.terminals.has(panelId) && !panelManager.getPanel(panelId))) return null;
+    // A tab deleted for good, by its close button or by a Pane moving away, forgets its screens.
+    this.stopForgetting ??= panelManager.onPanelDeleted(deleted => this.sizeOwners.forget(deleted));
     const viewerId = this.normalizeVisibilityViewerId(options.viewerId ?? '');
     this.sizeOwners.report(panelId, viewerId, {
       grid: { cols, rows },
@@ -3398,7 +3408,15 @@ export class TerminalPanelManager extends EventEmitter {
     // replaces it with the snapshot instead of drawing it again after.
     if (!terminal.isVisible) this.flushPendingHiddenOutputToDaemon(terminal);
 
-    const restore = await terminal.screenEmulator?.restoreSnapshot();
+    // The model takes each resize in order with the output, so a snapshot taken while the size
+    // stayed put was drawn at that size: the grid sent with it. One that changed is read again.
+    let grid = currentSize(terminal);
+    let restore = await terminal.screenEmulator?.restoreSnapshot();
+    for (let reads = 1; reads < SNAPSHOT_SIZE_READS && !sameSize(grid, currentSize(terminal)); reads++) {
+      if (this.terminals.get(panelId) !== terminal) return null;
+      grid = currentSize(terminal);
+      restore = await terminal.screenEmulator?.restoreSnapshot();
+    }
     if (this.terminals.get(panelId) !== terminal) return null;
 
     const isAlternateScreen = restore?.isAlternateScreen ?? terminal.isAlternateScreen;
@@ -3413,7 +3431,7 @@ export class TerminalPanelManager extends EventEmitter {
     );
     return {
       isInitialized: true,
-      grid: currentSize(terminal),
+      grid,
       cwd: terminalCustomState(panelManager.getPanel(panelId)?.state ?? { isActive: false }).cwd,
       shellType: process.env.SHELL || 'bash',
       scrollbackBuffer: cappedScrollback,

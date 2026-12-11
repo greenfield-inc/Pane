@@ -14,6 +14,7 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '.
 import { createFanoutEventSink, type PaneEventArgument } from '../core/eventSink';
 import { createFlowControlRecord, disposeFlowControlRecord, type FlowControlRecord } from '../ptyHost/flowControl';
 import type { RemoteTerminalEmulator } from './terminalEmulatorClient';
+import type { RestoreSnapshot } from './terminalEmulatorHost';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
 import type { TerminalResizeOptions, TerminalSizeAnswer } from '../../../shared/types/terminalSize';
@@ -450,6 +451,43 @@ describe('TerminalPanelManager size ownership', () => {
     vi.mocked(panelManager.getPanel).mockReturnValue(undefined);
     await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
     expect(testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners.screenCount(panelId)).toBe(0);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('records nothing a screen asks while the terminal shuts down, and forgets a tab deleted for good', async () => {
+    const { manager, panelId, desktop, terminal } = open();
+    const owners = testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners;
+    await desktop(true);
+    const deleted = vi.mocked(panelManager.onPanelDeleted).mock.calls.at(-1)![0];
+    terminal.destroying = { finished: new Promise(() => {}) };
+    await expect(desktop(false, 140, 40)).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(owners.screenCount(panelId)).toBe(1);
+    // A Pane moving away deletes its tabs without closing them first.
+    deleted(panelId);
+    expect(owners.screenCount(panelId)).toBe(0);
+    terminal.destroying = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends a snapshot with the size it was drawn at, reading again when a resize lands during the read', async () => {
+    const { manager, panelId, desktop, phone, terminal } = open();
+    await desktop(true);
+    let reads = 0;
+    const screens: string[] = [];
+    terminal.screenEmulator = partialMock<RemoteTerminalEmulator>({
+      restoreSnapshot: async () => {
+        reads++;
+        screens.push(`${terminal.pty.cols}x${terminal.pty.rows}`);
+        // The phone takes the size while the first read is under way.
+        if (reads === 1) await phone(true);
+        return partialMock<RestoreSnapshot>({ serialized: `drawn at ${screens.at(-1)}`, isAlternateScreen: false });
+      },
+    });
+    const state = await manager.getTerminalState(panelId);
+    expect(reads).toBe(2);
+    expect(state).toMatchObject({ grid: { cols: 48, rows: 27 }, scrollbackBuffer: 'drawn at 48x27' });
+    terminal.screenEmulator = undefined;
     disposeFlowControlRecord(terminal.flowControl);
   });
 

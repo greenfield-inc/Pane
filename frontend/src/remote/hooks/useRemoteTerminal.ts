@@ -3,7 +3,7 @@ import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, followTouches, ownerGridChanged, p
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import { SCREEN_ANNOUNCE_MS, terminalSizeEventSchema, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
+import { isDrawableGrid, SCREEN_ANNOUNCE_MS, terminalSizeEventSchema, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
@@ -92,6 +92,8 @@ export function useRemoteTerminal({
   const claimSizeRef = useRef(false);
   /** Settles once the size this screen took with a use has been answered: input waits for it, so the program gets it at that size. */
   const claimAnsweredRef = useRef<ClaimWaiter | null>(null);
+  /** Claiming resizes on their way to the host. */
+  const claimSendingRef = useRef(0);
   /** Counts the size events for this terminal and the resizes sent, so a reply can tell that an event came after its request. */
   const sizeTurnRef = useRef(0);
   const lastReportedRef = useRef<string | null>(null);
@@ -134,18 +136,22 @@ export function useRemoteTerminal({
     // Spent when sent, so a report made before the host answers doesn't claim again.
     if (claim) claimSizeRef.current = false;
     const waiter = claim ? claimAnsweredRef.current : null;
+    if (claim) claimSendingRef.current += 1;
     const turn = ++sizeTurnRef.current;
+    // Sent in order, so the last size sent is the one the host has, whenever the answers arrive.
+    lastReportedRef.current = key;
     let answer: TerminalSizeAnswer | null;
     try {
       answer = await adapter.resizeTerminal(panel.id, grid.cols, grid.rows, { force, claim, viewerId: TERMINAL_VIEWER_ID });
     } catch (error) {
       // One a dropped connection lost is made again once it is back.
       if (claim) claimSizeRef.current = true;
+      lastReportedRef.current = null;
       throw error;
     } finally {
+      if (claim) claimSendingRef.current -= 1;
       if (waiter) settleClaim(claimAnsweredRef, waiter);
     }
-    lastReportedRef.current = key;
     // A size event that came after this request is newer than its reply: the event decides.
     if (!answer || terminalRef.current !== terminal || sizeTurnRef.current !== turn) return false;
     return followSizeOwner(answer.owned ? null : answer);
@@ -209,7 +215,9 @@ export function useRemoteTerminal({
     const hydrated = await hydrateRemoteTerminalSnapshot(terminal, async () => {
       const state = await readSettledSnapshot(() => adapter.getTerminalState(panel.id), () => outputSeenRef.current);
       // The grid that came with the snapshot is the one it was drawn at; the separate lookup above can be older.
-      if (watching && state?.grid && (terminal.cols !== state.grid.cols || terminal.rows !== state.grid.rows)) terminal.resize(state.grid.cols, state.grid.rows);
+      // A replay a newer one replaced leaves the terminal alone.
+      const grid = state?.grid;
+      if (watching && owns() && isDrawableGrid(grid) && (terminal.cols !== grid.cols || terminal.rows !== grid.rows)) terminal.resize(grid.cols, grid.rows);
       fullScreen = state?.isAlternateScreen === true;
       sizesAnnouncedRef.current = state?.grid !== undefined;
       // Its first output, when someone starts it, replaces this line.
@@ -234,8 +242,11 @@ export function useRemoteTerminal({
     } catch (error) {
       if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
     } finally {
-      // Input waits on a claim until the newest replay ends, whether or not it sent it, so never forever.
-      if (snapshotGenerationRef.current === generation && claimAnsweredRef.current) settleClaim(claimAnsweredRef, claimAnsweredRef.current);
+      // Input waits on a claim until its resize is answered. One the newest replay never sent lets
+      // the input go, so it never waits forever; one on its way is let go by its answer.
+      if (snapshotGenerationRef.current === generation && claimSendingRef.current === 0 && claimAnsweredRef.current) {
+        settleClaim(claimAnsweredRef, claimAnsweredRef.current);
+      }
     }
   }, [adapter, hydrateTerminal, panel.id]);
   const showTerminalRef = useCommittedRef(showTerminal);

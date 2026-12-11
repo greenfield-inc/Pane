@@ -153,8 +153,14 @@ for (const platform of ['darwin', 'win32'] as const) test(`a modifier key alone 
   await expect(line(tab)).toBeVisible();
 });
 
-test('the loading overlay covers every grid change a handoff makes, and lifts after it', async ({ page }) => {
+for (const focused of [true, false]) test(`the loading overlay covers every grid change a handoff makes, and lifts after it (window ${focused ? 'focused' : 'on another monitor, unfocused'})`, async ({ page }) => {
   const tab = await open(page);
+  if (!focused) {
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      (window as typeof window & { __paneTestElectronMock: { emitWindowFocusChanged(focused: boolean): void } }).__paneTestElectronMock.emitWindowFocusChanged(false);
+    });
+  }
   await tab.locator('.xterm').evaluate(element => {
     const owner = element.closest('[role="tabpanel"]')!;
     const changes: boolean[] = [];

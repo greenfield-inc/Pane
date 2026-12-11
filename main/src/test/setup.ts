@@ -135,6 +135,7 @@ export const panelManager = {
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),
+  onPanelDeleted: vi.fn((_listener: (panelId: string) => void) => () => {}),
 };
 
 // Set up global test environment

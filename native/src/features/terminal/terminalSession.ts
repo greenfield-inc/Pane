@@ -6,13 +6,12 @@
  */
 
 import { readSettledSnapshot, terminalSnapshotText, type HostTerminalSnapshot } from '@shared/remoteClient';
-import { terminalSizeAnswerSchema, terminalSizeEventSchema, type TerminalResizeOptions } from '@shared/types/terminalSize';
+import { isDrawableGrid, terminalSizeAnswerSchema, terminalSizeEventSchema, type TerminalResizeOptions } from '@shared/types/terminalSize';
 import { decodeOptionalBoundary, type JsonValue } from '@shared/validation/boundaryDecoder';
 
 type Invoke = (channel: string, args: unknown[]) => Promise<unknown>;
 
 /** How long typing waits for the resize that takes the size before it goes out anyway. */
-const CLAIM_INPUT_WAIT_MS = 3_000;
 
 interface TerminalSink {
   /** Replace everything on screen with `data`. */
@@ -59,7 +58,7 @@ export class TerminalSession {
   private owner: SizeOwner | null = null;
   /** The person just opened or used the terminal here, so the next resize takes its size. A reconnect alone doesn't. */
   private claiming = true;
-  /** Settles once the resize that takes the size is answered or fails (or CLAIM_INPUT_WAIT_MS passes); typing waits for it. */
+  /** Settles once the resize that takes the size is answered or fails; typing waits for it. */
   private claimAnswer: Promise<void> | null = null;
   /** Input waiting behind `claimAnswer`, so later keys queue behind it in order. */
   private inputWait: Promise<void> | null = null;
@@ -125,7 +124,8 @@ export class TerminalSession {
       if (generation !== this.generation) return;
       this.announcesSizes = state?.grid !== undefined;
       // The PTY can resize after any separate lookup of its size; the snapshot's own grid matches its text.
-      if (isGrid(state?.grid)) this.options.onSnapshotGrid?.({ cols: state.grid.cols, rows: state.grid.rows });
+      const grid = state?.grid;
+      if (isDrawableGrid(grid)) this.options.onSnapshotGrid?.({ cols: grid.cols, rows: grid.rows });
       sink.reset(terminalSnapshotText(state));
       this.live = true;
       if (state?.isAlternateScreen && !this.owner) {
@@ -147,25 +147,23 @@ export class TerminalSession {
     if (claim) this.claiming = false;
     const change = ++this.sizeChanges;
     const request = this.options.invoke('terminal:resize', [this.options.panelId, cols, rows, options]);
+    // Sent in order, so the last size sent is the one the host has, whenever the answers arrive.
+    this.hostSize = { cols, rows };
     if (claim) {
-      // Bounded, so typing never hangs on a host that doesn't answer.
-      const answered: Promise<void> = this.claimAnswer = new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, CLAIM_INPUT_WAIT_MS);
-        void request.catch(() => undefined).finally(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-      }).finally(() => { if (this.claimAnswer === answered) this.claimAnswer = null; });
+      // Typing waits until this resize is answered or fails. Input goes the same way, so a resize
+      // that never settles would hold the input back anyway; a deadline would only let it overtake.
+      const answered: Promise<void> = this.claimAnswer = request.then(() => undefined, () => undefined)
+        .finally(() => { if (this.claimAnswer === answered) this.claimAnswer = null; });
     }
     let answer: unknown;
     try {
       answer = await request;
     } catch {
-      // Not delivered: the next use or restore claims again.
+      // Not delivered: the next use or restore claims again, and the size is sent again.
       if (claim) this.claiming = true;
+      this.hostSize = null;
       return;
     }
-    this.hostSize = { cols, rows };
     // A size event or resize after this one was sent is newer than its answer.
     if (!this.attached || change !== this.sizeChanges) return;
     const size = decodeOptionalBoundary(answer as JsonValue | undefined, terminalSizeAnswerSchema);
@@ -190,8 +188,10 @@ export class TerminalSession {
   }
 
   /** The person tapped or typed here while another screen set the size: this one takes it back. */
-  claimSize(): void {
+  claimSize(latest?: TerminalSize): void {
     if (!this.owner || this.claiming || this.claimAnswer || !this.size) return;
+    // The screen's newest size, which a settling resize may not have reported yet.
+    if (latest) this.size = { cols: latest.cols, rows: latest.rows };
     this.claiming = true;
     void this.restore(this.size);
   }
@@ -275,13 +275,6 @@ export class TerminalSession {
     void this.options.invoke('terminal:setVisibility', [this.options.panelId, true, this.options.viewerId])
       .catch(() => undefined);
   }
-}
-
-
-function isGrid(value: unknown): value is TerminalSize {
-  if (typeof value !== 'object' || value === null) return false;
-  const { cols, rows } = value as Record<string, unknown>;
-  return Number.isInteger(cols) && Number.isInteger(rows) && (cols as number) > 0 && (rows as number) > 0;
 }
 
 function isOutputPayload(value: unknown): value is { panelId: string; output: string } {

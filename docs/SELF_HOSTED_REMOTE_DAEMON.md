@@ -237,7 +237,7 @@ Use the PWA for phone or tablet access to remote terminals, chats, browser tabs,
 For iPhone or iPad, open the URL in Safari, tap Share, then tap `Add to Home Screen`.
 For Android, open the URL in Chrome, open the browser menu, then tap `Add to Home screen` or `Install app`.
 
-A terminal fits the screen you last used it on. Opening or typing in one on the phone fits it to the phone, and the computer shows it at that size with a line saying so. Click or type in it there to fit it to that window again; it also goes back by itself when the phone closes the tab or locks, and within a minute when the phone loses its connection (up to three minutes for an older phone app or web client). A phone that reconnects takes the size again only once you use the terminal there. Lines an agent already wrapped at the old width stay wrapped.
+A terminal fits the screen you last used it on. Opening or typing in one on the phone fits it to the phone, and the computer shows it at that size with a line saying so. Click or type in it there to fit it to that window again; it also goes back by itself when the phone closes the tab or locks, and within 50 seconds when the phone loses its connection (up to 155 seconds for an older phone app or web client). A phone that reconnects takes the size again only once you use the terminal there. Lines an agent already wrapped at the old width stay wrapped.
 
 SSH tunnel mode is mainly useful from desktop clients. For mobile browser access, prefer Tailscale or Manual HTTPS so the phone can reach the daemon URL directly.
 

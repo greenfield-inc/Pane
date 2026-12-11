@@ -46,3 +46,9 @@ export const SCREEN_ANNOUNCE_MS = 20_000;
 
 /** The largest grid a screen may ask for: well past any real screen, and small enough for every viewer to draw. */
 export const MAX_TERMINAL_GRID = { cols: 1_000, rows: 500 } as const;
+
+/** A grid a screen can draw: whole, positive and within `MAX_TERMINAL_GRID`. */
+export function isDrawableGrid(grid: { cols: number; rows: number } | null | undefined): grid is { cols: number; rows: number } {
+  return !!grid && Number.isInteger(grid.cols) && Number.isInteger(grid.rows) && grid.cols >= 1 && grid.rows >= 1
+    && grid.cols <= MAX_TERMINAL_GRID.cols && grid.rows <= MAX_TERMINAL_GRID.rows;
+}

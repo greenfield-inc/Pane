@@ -368,14 +368,15 @@ export function useTerminal(panelId: string, sessionId: string) {
     // Typed while the connection comes back: wait for it, up to the grace window, then send once.
     // Keys typed meanwhile share one wait, so they all go out in order or none do.
     sendInput: (data: string) => {
-      session.claimSize();
+      session.claimSize(size ?? undefined);
       const wait = connectionWait.current ??= client.whenConnected(CONNECTION_GRACE_MS).finally(() => { connectionWait.current = null; });
       return wait.then(() => session.sendInput(data));
     },
     /** The screen that sets the terminal's size while it isn't this phone. */
     sizeOwner,
     /** Fits the terminal to this phone again; nothing to do while it already does. */
-    fitToPhone: () => session.claimSize(),
+    // With the page's latest size: a tap right after a turn mustn't claim the size from before it.
+    fitToPhone: () => session.claimSize(size ?? undefined),
     /** Clears the scrollback on the host, then redraws the screen from the host's copy. */
     clearScrollback: async () => {
       await invokeChannel(client, 'terminal:clearScrollback', [panelId]);

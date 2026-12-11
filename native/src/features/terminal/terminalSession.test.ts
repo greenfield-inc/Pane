@@ -530,16 +530,17 @@ describe('TerminalSession takeover ordering', () => {
     expect(order.indexOf('terminal:input')).toBeGreaterThan(order.indexOf('resize:true'));
   });
 
-  it('keeps keys in order behind a takeover, and sends them once the claim fails or never answers', async () => {
+  it('keeps keys in order behind a takeover until its resize settles, however long, and sends them once it fails', async () => {
     vi.useFakeTimers();
     try {
       const sent: string[] = [];
+      const pending: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = [];
       const session = new TerminalSession({
         invoke: async (channel, args) => {
           if (channel === 'terminal:input') sent.push(args[1] as string);
           if (channel === 'panels:checkInitialized') return true;
           if (channel === 'terminal:resize') {
-            if ((args[3] as { claim: boolean }).claim) return new Promise(() => undefined);
+            if ((args[3] as { claim: boolean }).claim) return new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
             return { ...desktop, owned: false };
           }
           return undefined;
@@ -551,15 +552,55 @@ describe('TerminalSession takeover ordering', () => {
       void session.restore({ cols: 48, rows: 30 });
       void session.sendInput('a');
       void session.sendInput('b');
-      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(60_000);
+      // Still on its way: a key that went now would reach the program at the old size.
       expect(sent).toEqual([]);
-      await vi.advanceTimersByTimeAsync(10_000);
+      pending[0]!.reject(new Error('connection lost'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual(['a', 'b']);
+      // The restore claims again; a key typed now waits for that resize, and goes once it is answered.
       void session.sendInput('c');
+      await vi.advanceTimersByTimeAsync(0);
+      for (const claim of pending.slice(1)) claim.resolve({ ...desktop, owned: true });
       await vi.advanceTimersByTimeAsync(0);
       expect(sent).toEqual(['a', 'b', 'c']);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('sends a size again after answers arrive out of order, since the host has the last one sent', async () => {
+    const answers: Array<() => void> = [];
+    const host = fakeHost({
+      'panels:checkInitialized': () => true,
+      'terminal:resize': args => new Promise(resolve => { answers.push(() => resolve({ cols: args[1], rows: args[2], viewerId: 'viewer-1', owned: true })); }),
+    });
+    const opening = host.session.restore({ cols: 48, rows: 30 });
+    await tick();
+    answers.shift()!();
+    await opening;
+    host.calls.length = 0;
+    host.session.resize({ cols: 60, rows: 20 });
+    await tick();
+    host.session.resize({ cols: 70, rows: 22 });
+    await tick();
+    // The second answer arrives first.
+    answers[1]!();
+    await tick();
+    answers[0]!();
+    await tick();
+    host.session.resize({ cols: 60, rows: 20 });
+    await tick();
+    expect(host.calls.filter(call => call.channel === 'terminal:resize').map(call => call.args.slice(1, 3))).toEqual([[60, 20], [70, 22], [60, 20]]);
+  });
+
+  it('claims at the size the screen has now, even before its resize settled', async () => {
+    const phone = await following();
+    phone.session.claimSize({ cols: 90, rows: 20 });
+    await phone.answer();
+    expect(phone.calls.filter(call => call.channel === 'terminal:resize').map(call => call.args.slice(1))).toEqual([
+      [90, 20, { force: false, claim: true, viewerId: 'viewer-1' }],
+    ]);
   });
 
   it('reports the size it would fit while following without taking it, and claims at that size', async () => {

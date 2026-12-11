@@ -27,7 +27,7 @@ async function open(page: Page) {
     const result = desktopOwns ? { ...desktop, owned: false } : { cols, rows, viewerId: options.viewerId, label: 'phone', owned: true };
     if (options.claim && claimDelay > 0) await new Promise(resolve => setTimeout(resolve, claimDelay));
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, result }) });
-    calls.push({ channel: ANSWERED, args: [] });
+    calls.push({ channel: ANSWERED, args: [options.claim] });
   });
   const tab = page.getByRole('tab', { name: 'shell', exact: true });
   await tab.click();
@@ -128,6 +128,24 @@ for (const how of ['typing', 'the input bar'] as const) {
     expect(later.indexOf(ANSWERED)).toBeLessThan(later.indexOf('terminal:input'));
   });
 }
+
+test('input waits for the claim\'s own answer, even when a newer replay finishes first', async ({ page }) => {
+  const { calls, panelId, desktopTakesIt, slowClaims } = await open(page);
+  await desktopTakesIt();
+  await expect(line(page)).toBeVisible();
+  slowClaims(1_500);
+  const from = calls.length;
+  await page.locator('.xterm').locator('visible=true').first().locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('x');
+  await expect.poll(() => calls.slice(from).some(call => call.channel === 'terminal:resize')).toBe(true);
+  // The desktop is used meanwhile: this screen replays at its size, quickly, while the claim is still out.
+  await desktopTakesIt();
+  await expect.poll(() => calls.slice(from).some(call => call.channel === 'terminal:input' && call.args[0] === panelId), { timeout: 10_000 }).toBe(true);
+  const later = calls.slice(from);
+  const claimAnswered = later.findIndex(call => call.channel === ANSWERED && call.args[0] === true);
+  expect(claimAnswered).toBeGreaterThanOrEqual(0);
+  expect(claimAnswered).toBeLessThan(later.findIndex(call => call.channel === 'terminal:input'));
+});
 
 test('a finger takes the size back with a tap in the terminal, not with a swipe', async ({ page }) => {
   const { claims, desktopTakesIt } = await open(page);

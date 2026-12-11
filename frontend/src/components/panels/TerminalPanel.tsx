@@ -56,7 +56,7 @@ import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '
 import { keepsFocusOnActivation } from './terminalActivationFocus';
 import type { InterceptorState, TerminalSuggestion } from '../../services/terminalInterceptor/types';
 import { markPaneTerminalShown, markPanelOutput, startSendPrompt } from '../../utils/journeyTimings';
-import { SCREEN_ANNOUNCE_MS, terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeEvent } from '../../../../shared/types/terminalSize';
+import { isDrawableGrid, SCREEN_ANNOUNCE_MS, terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeEvent } from '../../../../shared/types/terminalSize';
 import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
@@ -814,10 +814,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   /** Chunks of output drawn so far, so a refresh can tell that some arrived while it read the snapshot. */
   const outputSeenRef = useRef(0);
 
-  const activationVisibleRef = useRef(activationVisible);
+  // On screen, focused or not: a window on another monitor shows a phone's takeover too.
+  const panelVisibleRef = useRef(panelVisible);
   useLayoutEffect(() => {
-    activationVisibleRef.current = activationVisible;
-  }, [activationVisible]);
+    panelVisibleRef.current = panelVisible;
+  }, [panelVisible]);
 
   /**
    * Mask claims taken for a size change, each let go once its replay has painted (`redrawAtNewSize`).
@@ -825,7 +826,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
    */
   const sizeChangeMasksRef = useRef<Array<() => void>>([]);
   const maskSizeChange = useCallback(() => {
-    if (!activationVisibleRef.current) return;
+    if (!panelVisibleRef.current) return;
     flushSync(() => {
       sizeChangeMasksRef.current.push(refreshMask.acquire());
       setOverlayVisible(true);
@@ -982,6 +983,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       if (xtermRef.current !== terminal) return;
       const watching = isReadOnlyHost();
       sizesAnnouncedRef.current = state?.grid !== undefined;
+      // A watching window draws the snapshot at the size it was drawn at, which the host sends with it.
+      const grid = state?.grid;
+      if (watching && isDrawableGrid(grid) && (terminal.cols !== grid.cols || terminal.rows !== grid.rows)) {
+        terminal.resize(grid.cols, grid.rows);
+      }
       if (isRemoteMode && !state && !watching) throw new Error('The host did not return this terminal snapshot.');
       setRefreshError(null);
       // A viewer that doesn't set the size can't ask the app to redraw, so its screen is replayed like a normal buffer's.
@@ -1125,13 +1131,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       if (mine) followSizeOwner(null);
       else if (!changed && was) return;
     }
-    if (activationVisible) {
+    // Replayed now wherever it is on screen; one out of sight replays when it is shown.
+    if (panelVisible) {
       redrawAtNewSize();
       return;
     }
     needsFullActivationRefreshRef.current = true;
     hotActivationEligibleRef.current = false;
-  }), [panel.id, activationVisible, followSizeOwner, redrawAtNewSize]);
+  }), [panel.id, panelVisible, followSizeOwner, redrawAtNewSize]);
 
   // Main restarted this tab's process in place (a failed Switch to chat, Resume). The old process took
   // this viewer's registration with it, so main holds the new launch's output as hidden until the tab
