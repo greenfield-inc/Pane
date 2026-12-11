@@ -35,7 +35,7 @@ export interface RestoreSnapshot extends ScreenState {
 /** A request the host answers; the connection tags each with a `req` id. */
 export type EmulatorQuery =
   | { op: 'state' | 'restore' | 'dispose'; id: number }
-  | { op: 'scrollback'; id: number; maxLines: number };
+  | { op: 'scrollback'; id: number; maxLines: number; joinWrapped?: boolean };
 
 export type EmulatorRequest =
   | { op: 'create'; id: number; cols: number; rows: number }
@@ -153,13 +153,13 @@ export function serveTerminalEmulators(port: HostPort): void {
         schedulePush(message.id);
         return;
       case 'scrollback': {
-        const { req, maxLines } = message;
+        const { req, maxLines, joinWrapped } = message;
         if (!emulator) {
           port.postMessage({ op: 'scrollbackReply', req, text: null });
           return;
         }
         void emulator.waitForIdle().then(() => {
-          port.postMessage({ op: 'scrollbackReply', req, text: emulator.getScrollbackText(maxLines) });
+          port.postMessage({ op: 'scrollbackReply', req, text: emulator.getScrollbackText(maxLines, joinWrapped) });
         });
         return;
       }

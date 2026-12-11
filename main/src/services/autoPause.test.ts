@@ -35,6 +35,7 @@ function world(overrides: Partial<AutoPauseDependencies> = {}) {
     focusedPaneId: () => 'focused',
     shownPaneId: () => 'focused',
     heldByUpdate: panel => panel.id === 'updating:1',
+    commandLive: () => false,
     pause: async (paneId, mark) => { pausedCalls.push({ paneId, mark }); return { paused: [`${paneId}:1`], failed: [] }; },
     chatRunning: () => true,
     pauseChats: async panelIds => ({ paused: panelIds, failed: [] }),
@@ -66,6 +67,18 @@ describe('auto-pause', () => {
     const fresh = world();
     fresh.advance(49 * HOUR);
     expect(await new AutoPauser(fresh.deps).sweep()).not.toContain('typed-recently');
+  });
+
+  it('lets a running `runpane run` command finish before it pauses the Pane', async () => {
+    let live = true;
+    const { deps, panels, advance } = world({ commandLive: () => live });
+    const command = tab('idle:2', new Date(START).toISOString());
+    command.state.customState = { command: { line: 'pnpm bench', startedAt: new Date(START).toISOString() } };
+    panels.set('idle', [tab('idle:1', new Date(START).toISOString()), command]);
+    advance(49 * HOUR);
+    expect(await new AutoPauser(deps).sweep()).toEqual(['session-chat']);
+    live = false;
+    expect(await new AutoPauser(deps).sweep()).toContain('idle');
   });
 
   it('leaves already paused Panes alone and pauses nothing when turned off', async () => {

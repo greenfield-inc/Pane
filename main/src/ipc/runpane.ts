@@ -31,6 +31,7 @@ import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
+import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
 import { escapeShellArg } from '../utils/shellEscape';
 import {
@@ -94,7 +95,7 @@ import { CommandRunner } from '../utils/commandRunner';
 import type { Project } from '../database/models';
 import type { Session, SessionOutput } from '../types/session';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
-import { pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
+import { commandOf, pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
 import { withSessionFolderAccess } from '../services/agents/sessionFolderAccess';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
@@ -203,6 +204,9 @@ import type {
   RunpanePanelSubmitRequest,
   RunpanePanelSubmitResult,
   RunpanePanelWaitCondition,
+  RunpaneCommandState,
+  RunpanePanelRunRequest,
+  RunpanePanelRunResult,
   RunpanePanelWaitRequest,
   RunpanePanelWaitResult,
   RunpaneRepoAddRequest,
@@ -332,6 +336,8 @@ const RUNPANE_CHANNELS = [
   'runpane:panes:focus',
   'runpane:panes:archive',
   'runpane:panels:create',
+  'runpane:panels:run',
+  'runpane:panels:run-again',
   'runpane:panels:open',
   'runpane:panels:close',
   'runpane:panels:list',
@@ -406,6 +412,8 @@ const STOPPED_PANEL_WAIT_GRACE_MS = 2_000;
 const DEFAULT_RESUME_CONCURRENCY = 3;
 const MAX_RESUME_CONCURRENCY = 10;
 const DEFAULT_PANEL_WAIT_INTERVAL_MS = 500;
+/** An exit wait reads saved state, not a screen, so it can look often. */
+const DEFAULT_PANEL_EXIT_INTERVAL_MS = 50;
 /** How much of a blocking prompt a blocked result quotes. */
 const BLOCKED_PROMPT_LINES = 12;
 const BLOCKED_PROMPT_CHARS = 1_500;
@@ -443,6 +451,8 @@ const MUTATING_RUNPANE_ACTIONS = new Set([
   'panes:pin',
   'panes:rename',
   'panels:create',
+  'panels:run',
+  'panels:run-again',
   'panels:open',
   'panels:close',
   'panels:input',
@@ -1626,11 +1636,56 @@ export function registerRunpaneHandlers(
     }));
   });
 
+  commandRegistry.register('runpane:panels:run', async (request: PaneCommandValue): Promise<RunpanePanelRunResult> => {
+    return withRunpaneAction(services, 'panels:run', {}, async () => {
+      const normalized = parsePanelRunRequest(request);
+      const pane = resolvePane(sessionManager, normalized.paneId);
+      if (pane.archived) {
+        throw new PaneError('ERR_RUNPANE_PANE_ARCHIVED', `Pane ${pane.name} is archived, so the command was not run. Nothing was changed.`, 'Restore the Pane from the Archived list in Pane, or run the command in another Pane with --pane <pane-id>.');
+      }
+      const initialState: TerminalPanelState = { command: { line: normalized.command } };
+      const panel = await panelManager.createPanel({
+        sessionId: pane.id,
+        type: 'terminal',
+        title: normalized.title ?? toolCommandTitle(normalized.command),
+        initialState,
+        metadata: { openedBy: panelOpener(normalized.source, normalized.callerPanelId) },
+        ...(normalized.focus ? { announceActivation: true } : { activate: false }),
+      });
+      // A start that fails stays on the tab, where the person can read why and run it again.
+      await terminalPanelManager.startCommand(panel.id, pane.worktreePath, sessionWslContext(services, pane.id))
+        .catch(error => console.warn(`[Runpane] The command in panel ${panel.id} did not start:`, error));
+      const command = requireCommandState(panel.id);
+      return {
+        ok: command.state !== 'failed-to-start',
+        paneId: pane.id,
+        panelId: panel.id,
+        title: panel.title,
+        command,
+        nextCommand: panelWaitCommand(panel.id, 'exit'),
+      };
+    }, result => ({ paneId: result.paneId, panelId: result.panelId, ok: result.ok, resultCount: 1 }));
+  });
+
+  // The Run again button on a finished tab: the only way a command that ran starts another time.
+  commandRegistry.register('runpane:panels:run-again', async (request: PaneCommandValue): Promise<RunpanePanelRunResult> => {
+    return withRunpaneAction(services, 'panels:run-again', {}, async () => {
+      const { panelId } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString }));
+      const panel = resolveTerminalPanel(panelId);
+      const pane = resolvePane(sessionManager, panel.sessionId);
+      await terminalPanelManager.startCommand(panel.id, pane.worktreePath, sessionWslContext(services, pane.id));
+      return { ok: true, paneId: pane.id, panelId: panel.id, title: panel.title, command: requireCommandState(panel.id), nextCommand: panelWaitCommand(panel.id, 'exit') };
+    }, result => ({ paneId: result.paneId, panelId: result.panelId, ok: result.ok, resultCount: 1 }));
+  });
+
   commandRegistry.register('runpane:panels:resume', async (request: PaneCommandValue): Promise<RunpanePanelResumeResult> => {
     return withRunpaneAction(services, 'panels:resume', {}, async () => {
       const normalized = parsePanelResumeRequest(request);
       const target = resolveAgentPanel(normalized.panelId);
       if (target.type === 'chat') return resumeChatTab(target);
+      if (commandOf(target) && !terminalPanelManager.isCommandLive(target.id)) {
+        throw new PaneError('ERR_RUNPANE_COMMAND_NOT_RESUMABLE', `Tab ${target.title} ran one command, and Pane never runs a command again by itself, so nothing was started.`, 'Press Run again in the tab, or run it in a new tab with `runpane run -- <command>`.');
+      }
       return resumeTerminalPanel(services, resolveTerminalPanel(normalized.panelId), normalized);
     }, result => ({
       paneId: result.paneId,
@@ -2861,6 +2916,7 @@ function panelToSummary(panel: ToolPanel, dockPanelId?: string, launchExited = f
     agentType,
     agentDetection,
     launchCommand: optionalString(customState.launchCommand) ?? initialCommand,
+    command: commandState(panel),
     isCliPanel,
     dock: panel.id === dockPanelId || undefined,
     position: optionalNumber(panel.metadata.position),
@@ -4180,11 +4236,62 @@ async function buildPanelScreenResult(panel: ToolPanel, limit: number): Promise<
     hasMore: bounded.hasMore,
     text: bounded.text,
     state,
+    command: commandState(panel),
     composer,
     nextCommand: !state.running
-      ? panelResumeCommand(panel.id)
+      ? commandOf(panel) ? panelOutputCommand(panel.id) : panelResumeCommand(panel.id)
       : bounded.hasMore ? panelOutputCommand(panel.id) : panelWaitCommand(panel.id),
   };
+}
+
+/**
+ * How a `runpane run` tab's command stands, with a command lost to a crash read as `unknown` before
+ * anything has saved that. Undefined for every other tab.
+ */
+function commandState(panel: ToolPanel): RunpaneCommandState | undefined {
+  const command = commandOf(panelManager.getPanel(panel.id) ?? panel);
+  if (!command) return undefined;
+  const { line, startedAt, finishedAt, outcome, exitCode, signal } = command;
+  if (!finishedAt && terminalPanelManager.isCommandLive(panel.id)) return { line, state: 'running', startedAt };
+  const state = outcome ?? (startedAt ? 'unknown' : 'failed-to-start');
+  return { line, state, exitCode, signal, startedAt, finishedAt, reason: commandEndReason({ ...command, outcome: state }) };
+}
+
+function requireCommandState(panelId: string): RunpaneCommandState {
+  const state = commandState(resolvePanel(panelId));
+  if (!state) throw new PaneError('ERR_PANEL_NO_COMMAND', `Tab ${panelId} has no command.`, 'Run one in a new tab with `runpane run -- <command>`.');
+  return state;
+}
+
+/** Waits until a `runpane run` tab's command has ended, or any other tab's terminal has stopped. */
+async function waitForPanelExit(panel: ToolPanel, request: RunpanePanelWaitRequest): Promise<RunpanePanelWaitResult> {
+  const startedAt = Date.now();
+  const timeoutMs = request.timeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS;
+  const intervalMs = request.intervalMs ?? DEFAULT_PANEL_EXIT_INTERVAL_MS;
+  while (true) {
+    // Throws once the tab is closed.
+    const current = resolvePanel(panel.id);
+    const command = commandState(current);
+    const matched = command ? command.state !== 'running' : !terminalPanelManager.isTerminalInitialized(panel.id);
+    const remainingMs = timeoutMs - (Date.now() - startedAt);
+    if (matched || remainingMs <= 0) {
+      const screen = await buildPanelScreenResult(current, DEFAULT_PANEL_SCREEN_LIMIT);
+      return {
+        ok: matched,
+        panelId: panel.id,
+        paneId: panel.sessionId,
+        condition: 'exit',
+        matched,
+        timedOut: !matched,
+        elapsedMs: Date.now() - startedAt,
+        state: screen.state,
+        command,
+        screen: { source: screen.source, text: screen.text, hasMore: screen.hasMore },
+        nextCommand: matched ? panelOutputCommand(panel.id) : panelWaitCommand(panel.id, 'exit'),
+      };
+    }
+    await sleep(Math.min(intervalMs, remainingMs));
+  }
 }
 
 function panelStateSummary(
@@ -4228,11 +4335,13 @@ function getTerminalCustomState(panel: ToolPanel): TerminalPanelState {
 }
 
 async function waitForPanel(panel: ToolPanel, request: RunpanePanelWaitRequest): Promise<RunpanePanelWaitResult> {
+  const { condition: asked } = request;
+  if (asked === 'exit') return waitForPanelExit(panel, request);
   const startedAt = Date.now();
   const timeoutMs = request.timeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS;
   const intervalMs = request.intervalMs ?? DEFAULT_PANEL_WAIT_INTERVAL_MS;
   let lastScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
-  let condition = request.condition ?? defaultWaitCondition(lastScreen.state);
+  let condition = asked ?? defaultWaitCondition(lastScreen.state);
   let requiresFirstEvaluation = true;
   let readyCandidate = false;
   const launched = Boolean(panelLaunchCommand(panel));
@@ -4240,7 +4349,7 @@ async function waitForPanel(panel: ToolPanel, request: RunpanePanelWaitRequest):
   while (requiresFirstEvaluation || Date.now() - startedAt <= timeoutMs) {
     requiresFirstEvaluation = false;
     lastScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
-    condition = request.condition ?? defaultWaitCondition(lastScreen.state);
+    condition = asked ?? defaultWaitCondition(lastScreen.state);
     // A stopped panel's saved screen can show an old prompt; it is not a live blocker.
     const blocked = lastScreen.state.running
       ? detectPanelBlocker(lastScreen.text, lastScreen.state.agentType, panel.id)
@@ -4344,7 +4453,7 @@ function readinessTimeoutReason(state: RunpanePanelStateSummary, timeoutMs: numb
   };
 }
 
-function defaultWaitCondition(state: RunpanePanelStateSummary): RunpanePanelWaitCondition {
+function defaultWaitCondition(state: RunpanePanelStateSummary): 'ready' | 'idle' {
   return state.isCliPanel ? 'ready' : 'idle';
 }
 
@@ -4354,7 +4463,7 @@ function defaultWaitCondition(state: RunpanePanelStateSummary): RunpanePanelWait
  * shell with no launch command is ready once it exists.
  */
 function isWaitConditionMatched(
-  condition: RunpanePanelWaitCondition,
+  condition: Exclude<RunpanePanelWaitCondition, 'exit'>,
   screen: RunpanePanelScreenResult,
   contains: string | undefined,
   blocked: RunpanePanelBlockedState | undefined,
@@ -4406,6 +4515,7 @@ function panelWaitResult(
     blocked,
     reason,
     stopped: stopped ? true : undefined,
+    command: commandState(panel),
     screen: {
       source: screen.source,
       text: screen.text,
@@ -4413,7 +4523,7 @@ function panelWaitResult(
     },
     nextCommand: blocked?.suggestedCommand ?? (matched || reason
       ? panelScreenCommand(panel.id)
-      : stopped ? panelResumeCommand(panel.id) : panelWaitCommand(panel.id, condition)),
+      : stopped ? commandOf(panel) ? panelOutputCommand(panel.id) : panelResumeCommand(panel.id) : panelWaitCommand(panel.id, condition)),
   };
 }
 
@@ -6105,6 +6215,19 @@ function parsePanelSubmitComposerRequest(value: PaneCommandValue): RunpanePanelS
   };
 }
 
+function parsePanelRunRequest(value: PaneCommandValue): RunpanePanelRunRequest {
+  const request = decodeBoundary(value, boundary.object({
+    paneId: boundary.nonEmptyString,
+    command: boundary.nonEmptyString,
+    title: boundary.optional(boundary.nonEmptyString),
+    focus: boundary.optional(boundary.boolean),
+    source: boundary.optional(boundary.enumeration('user', 'agent')),
+    callerPanelId: boundary.optional(boundary.nonEmptyString),
+  }));
+  if (!request.command.trim()) throw new Error('Panel run request must include a command');
+  return request;
+}
+
 function parsePanelWaitRequest(value: PaneCommandValue): RunpanePanelWaitRequest {
   if (!isRecord(value)) {
     throw new Error('Panel wait request must be an object');
@@ -6151,10 +6274,10 @@ function parseWaitCondition(value: PaneCommandValue, contains?: string): Runpane
   if (value === undefined || value === null || value === '') {
     return contains ? 'text' : undefined;
   }
-  if (value === 'initialized' || value === 'ready' || value === 'idle' || value === 'text') {
+  if (value === 'initialized' || value === 'ready' || value === 'idle' || value === 'text' || value === 'exit') {
     return value;
   }
-  throw new Error('Panel wait condition must be one of: initialized, ready, idle, text');
+  throw new Error('Panel wait condition must be one of: initialized, ready, idle, text, exit');
 }
 
 function parseRepoAddRequest(value: PaneCommandValue): Required<Pick<RunpaneRepoAddRequest, 'path' | 'name'>> & Pick<RunpaneRepoAddRequest, 'dryRun'> {

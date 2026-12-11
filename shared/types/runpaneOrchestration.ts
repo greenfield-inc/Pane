@@ -1,6 +1,6 @@
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
-import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
+import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
 import type { RunpaneAgent } from './generatedRunpaneContract';
 import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
 import type { TerminalGraphicsProtocol } from '../constants/terminalGraphics';
@@ -641,7 +641,7 @@ export type RunpanePanelActivityStatus = 'active' | 'idle';
 export type RunpanePaneAgentState = 'ready' | 'working' | 'blocked' | 'none';
 export type RunpaneAgentDetection = 'declared' | 'command' | 'process' | 'screen';
 export type RunpanePanelScreenSource = 'alternateScreen' | 'scrollback' | 'persistedOutput' | 'empty' | 'acpTranscript';
-export type RunpanePanelWaitCondition = 'initialized' | 'ready' | 'idle' | 'text';
+export type RunpanePanelWaitCondition = 'initialized' | 'ready' | 'idle' | 'text' | 'exit';
 export type RunpanePanelBlockerKind =
   | 'first-run-dialog'
   | 'codex-update'
@@ -661,6 +661,40 @@ export interface RunpanePanelStateSummary {
   isCliPanel?: boolean;
   agentType?: RunpaneAgentId;
   lastActivity?: string;
+}
+
+/** A `runpane run` tab's command and how it stands. */
+export interface RunpaneCommandState {
+  /** The shell line it runs. */
+  line: string;
+  state: 'running' | NonNullable<TerminalCommand['outcome']>;
+  /** With `exited`: the command's own status; a signal counts as 128 plus its number. */
+  exitCode?: number;
+  signal?: number;
+  startedAt?: string;
+  finishedAt?: string;
+  /** Why it has no exit status, when it ended without one. */
+  reason?: string;
+}
+
+/** `runpane run`: start a command in a new tab. Waiting for it is `panels wait --for exit`. */
+export interface RunpanePanelRunRequest {
+  paneId: string;
+  command: string;
+  title?: string;
+  /** Show the tab; without it the tab opens in the background. */
+  focus?: boolean;
+  source?: RunpanePanelCreateSource;
+  callerPanelId?: string;
+}
+
+export interface RunpanePanelRunResult {
+  ok: boolean;
+  paneId: string;
+  panelId: string;
+  title: string;
+  command: RunpaneCommandState;
+  nextCommand: string;
 }
 
 export interface RunpanePanelBlockedState {
@@ -1141,6 +1175,8 @@ export interface RunpanePanelSummary {
   agentType?: RunpaneAgentId;
   agentDetection?: RunpaneAgentDetection;
   launchCommand?: string;
+  /** Set on a `runpane run` tab only. */
+  command?: RunpaneCommandState;
   isCliPanel?: boolean;
   /** The Pane's terminal dock: its plain shell, not a tool or agent tab. Omitted on every other panel. */
   dock?: boolean;
@@ -1463,6 +1499,8 @@ export interface RunpanePanelScreenResult {
   hasMore: boolean;
   text: string;
   state: RunpanePanelStateSummary;
+  /** Set on a `runpane run` tab only. */
+  command?: RunpaneCommandState;
   composer: {
     isPresent: boolean;
     hasUndeliveredText: boolean;
@@ -1668,6 +1706,8 @@ export interface RunpanePanelWaitResult {
   reason?: RunpaneReadinessReason;
   /** The panel's terminal is not running, so it cannot become ready until `panels resume`. */
   stopped?: true;
+  /** Set on a `runpane run` tab only. */
+  command?: RunpaneCommandState;
   screen: { source: RunpanePanelScreenSource | 'acpTranscript'; text: string; hasMore: boolean };
   nextCommand?: string;
 }

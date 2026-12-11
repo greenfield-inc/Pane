@@ -15,7 +15,7 @@ import { terminalPanelManager } from '../services/terminalPanelManager';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
-import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, pausedMarkOf } from '../../../shared/types/panels';
+import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import type { AppServices } from './types';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
@@ -820,7 +820,10 @@ export function registerPanelHandlers(
     if (!panel) return false;
 
     if (panel.type === 'terminal') {
-      return terminalPanelManager.isTerminalInitialized(panelId);
+      if (!commandOf(panel)) return terminalPanelManager.isTerminalInitialized(panelId);
+      // A finished command has nothing to start: its saved output is all a client shows.
+      await terminalPanelManager.settleLostCommand(panelId);
+      return terminalPanelManager.isTerminalInitialized(panelId) || Boolean(commandOf(panel)?.finishedAt);
     }
 
     if (panel.type === 'diff') {

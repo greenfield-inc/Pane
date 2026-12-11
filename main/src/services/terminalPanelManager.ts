@@ -1,4 +1,4 @@
-import { getRunpaneShimState, withRunpaneOnPath } from './runpaneShim';
+import { getRunpaneShimState, withRunpaneBinOnPath, withRunpaneOnPath } from './runpaneShim';
 import { sessionRuntimePath, sessionWSLContext } from './sessionRuntime';
 import { escapeForBash, windowsPathToWSLMount } from '../utils/wslUtils';
 import { validateCustomCommandResume, customResumeAgentType, effectiveCustomResume, reportedSessionIdLinePattern, AGENT_FARM_HOST_ENV } from '../../../shared/types/customCommandResume';
@@ -17,7 +17,7 @@ import * as pty from '@lydell/node-pty';
 import { EventEmitter } from 'events';
 import { filterSyncBlockClears, SYNC_END } from './syncBlockClearFilter';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
-import { ToolPanel, TerminalPanelState, pausedMarkOf, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
+import { ToolPanel, TerminalPanelState, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
 import { panelManager } from './panelManager';
@@ -402,6 +402,10 @@ interface HeldInitialInput {
 
 interface TerminalProcess {
   launchCwd: string;
+  /** The PTY is a `runpane run` tab's command itself, not a shell around it. */
+  runsCommand?: boolean;
+  /** What asked `runsCommand`'s program to stop, set before it is signalled. */
+  commandStoppedBy?: TerminalCommand['stoppedBy'];
   pty: pty.IPty;
   /** Host-allocated PTY id when routed through ptyHost; undefined under legacy `pty.spawn`. */
   ptyId?: string;
@@ -596,6 +600,8 @@ export class TerminalPanelManager extends EventEmitter {
   private spawnQueue: Array<{ resolve: () => void; priority: number }> = [];
   /** One initialization owner per panel; callers joining it observe the same outcome. */
   private readonly terminalInitializations = new Map<string, Promise<void>>();
+  /** Tabs whose command `startCommand` is starting. */
+  private readonly commandStarts = new Set<string>();
   /** One in-place relaunch per panel; callers joining it observe the same outcome. */
   private readonly shellRelaunches = new Map<string, Promise<boolean>>();
 
@@ -2099,7 +2105,15 @@ export class TerminalPanelManager extends EventEmitter {
       await pending;
       return;
     }
+    // Showing, restoring or resuming a tab reaches here too, and none of them may run its command.
+    if (commandOf(panelManager.getPanel(panel.id) ?? panel)) {
+      await this.settleLostCommand(panel.id);
+      return;
+    }
+    await this.launchTerminal(panel, cwd, wslContext, priority, initialDimensions, updateOperationId);
+  }
 
+  private async launchTerminal(panel: ToolPanel, cwd: string, wslContext?: WSLContext | null, priority: number = 1, initialDimensions?: { cols: number; rows: number }, updateOperationId?: string): Promise<void> {
     const initialization = this.initializeTerminalOnce(panel, cwd, wslContext, priority, initialDimensions, updateOperationId);
     this.terminalInitializations.set(panel.id, initialization);
     try {
@@ -2109,6 +2123,93 @@ export class TerminalPanelManager extends EventEmitter {
         this.terminalInitializations.delete(panel.id);
       }
     }
+  }
+
+  /**
+   * Runs a `runpane run` tab's command as the tab's own program: its first run, or Run again. No
+   * other path starts it. The start is saved before the program exists, so a crash in between
+   * leaves a command that reads as lost, never one that looks unstarted.
+   */
+  async startCommand(panelId: string, cwd: string, wslContext?: WSLContext | null): Promise<void> {
+    const panel = panelManager.getPanel(panelId);
+    const command = panel && commandOf(panel);
+    if (!panel || !command) {
+      throw new PaneError('ERR_PANEL_NO_COMMAND', `Tab ${panelId} has no command to run. Nothing was started.`, 'Run a command in a new tab with `runpane run -- <command>`.');
+    }
+    if (this.isCommandLive(panelId)) {
+      throw new PaneError('ERR_COMMAND_RUNNING', `The command in tab ${panel.title} is still running, so it was not started again.`, `Wait for it with \`runpane panels wait --panel ${panelId} --for exit\`.`);
+    }
+    this.commandStarts.add(panelId);
+    try {
+      const paused = pausedMarkOf(panel);
+      if (paused) throw sessionMovingError(paused);
+      await this.launchTerminal(panelManager.getPanel(panelId) ?? panel, cwd, wslContext);
+    } catch (error) {
+      await panelManager.updateCommand(panelId, current => {
+        // A start refused before it was saved leaves the last run's result in place.
+        if (current.finishedAt) return undefined;
+        return { line: current.line, startedAt: current.startedAt, finishedAt: new Date().toISOString(), outcome: 'failed-to-start', error: reasonOf(error) };
+      }).catch(failure => console.error(`[TerminalPanelManager] Could not save why panel ${panelId}'s command did not start:`, failure));
+      throw error;
+    } finally {
+      this.commandStarts.delete(panelId);
+    }
+  }
+
+  /** Whether the tab's command is running or being started. */
+  isCommandLive(panelId: string): boolean {
+    return this.commandStarts.has(panelId) || this.terminals.has(panelId) || this.terminalInitializations.has(panelId);
+  }
+
+  /** A command saved as running with nothing running it was lost with the Pane, or terminal host, that ran it. */
+  async settleLostCommand(panelId: string): Promise<void> {
+    const panel = panelManager.getPanel(panelId);
+    const command = panel && commandOf(panel);
+    if (!command || command.finishedAt || this.isCommandLive(panelId)) return;
+    await panelManager.updateCommand(panelId, current => {
+      if (current.finishedAt || this.isCommandLive(panelId)) return undefined;
+      return { ...current, finishedAt: new Date().toISOString(), outcome: current.startedAt ? 'unknown' : 'failed-to-start' };
+    });
+  }
+
+  /** Saves how a live command ended. Keeps an end already saved. */
+  private async recordCommandEnd(terminal: TerminalProcess, exit: { exitCode: number; signal?: number } | undefined, lost = false): Promise<void> {
+    try {
+      await panelManager.updateCommand(terminal.panelId, current => {
+        if (current.finishedAt) return undefined;
+        const ended = { line: current.line, startedAt: current.startedAt, finishedAt: new Date().toISOString() };
+        if (lost) return { ...ended, outcome: 'unknown' };
+        if (terminal.commandStoppedBy || !exit) return { ...ended, outcome: 'stopped', stoppedBy: terminal.commandStoppedBy ?? 'close' };
+        // node-pty reports a signalled program with exit code 0, and signal 0 when there was none.
+        return exit.signal
+          ? { ...ended, outcome: 'exited', exitCode: 128 + exit.signal, signal: exit.signal }
+          : { ...ended, outcome: 'exited', exitCode: exit.exitCode };
+      });
+    } catch (error) {
+      // A closed tab has no row left to write to.
+      if (panelManager.getPanel(terminal.panelId)) console.error(`[TerminalPanelManager] Could not save how panel ${terminal.panelId}'s command ended:`, error);
+    }
+  }
+
+  /**
+   * A command's program is gone. Its output is drawn and saved before its end is, so whoever waits
+   * for the end reads every line.
+   */
+  private async finishCommand(terminal: TerminalProcess, exit: { exitCode: number; signal?: number } | undefined, lost = false): Promise<void> {
+    const { panelId } = terminal;
+    try {
+      await this.saveTerminalState(panelId);
+    } catch (error) {
+      console.error(`[TerminalPanelManager] Failed to save the output of panel ${panelId}:`, error);
+    }
+    await this.recordCommandEnd(terminal, exit, lost);
+    if (this.terminals.get(panelId) !== terminal) return;
+    try {
+      this.retireTerminal(terminal, exit);
+    } finally {
+      terminal.screenEmulator?.dispose();
+    }
+    this.sendRendererEvent('terminal:exited', { sessionId: terminal.sessionId, panelId, exitCode: exit?.exitCode ?? 0, signal: exit?.signal ?? null });
   }
 
   private async initializeTerminalOnce(panel: ToolPanel, cwd: string, wslContext?: WSLContext | null, priority: number = 1, initialDimensions?: { cols: number; rows: number }, updateOperationId?: string): Promise<void> {
@@ -2201,13 +2302,14 @@ export class TerminalPanelManager extends EventEmitter {
     }
     this.stoppingProcesses.delete(panel.id);
 
+    const command = commandOf(panel);
     let shellPath: string;
-    let shellArgs: string[];
+    let shellArgs: string[] | string;
     let shellType: string;
     let spawnCwd: string | undefined = cwd;
 
     if (wslContext && process.platform === 'win32') {
-      const wslShell = getWSLShellSpawn(wslContext.distribution, cwd, getRunpaneShimState()?.wslBashRcFile);
+      const wslShell = getWSLShellSpawn(wslContext.distribution, cwd, getRunpaneShimState()?.wslBashRcFile, command?.line);
       shellPath = wslShell.path;
       shellArgs = wslShell.args;
       if (sessionRuntimeRc) {
@@ -2218,13 +2320,21 @@ export class TerminalPanelManager extends EventEmitter {
       spawnCwd = undefined; // WSL handles cwd
     } else {
       const preferredShell = getRuntimeConfigManager().getPreferredShell();
-      const shellInfo = ShellDetector.getDefaultShell(preferredShell);
-      shellPath = shellInfo.path;
-      shellArgs = shellInfo.args || [];
-      shellType = shellInfo.name;
+      if (command) {
+        const launch = ShellDetector.getTabCommand(command.line, preferredShell);
+        shellPath = launch.shell;
+        shellArgs = launch.args;
+        shellType = launch.name;
+      } else {
+        const shellInfo = ShellDetector.getDefaultShell(preferredShell);
+        shellPath = shellInfo.path;
+        shellArgs = shellInfo.args || [];
+        shellType = shellInfo.name;
+      }
     }
 
-    const isLinux = process.platform === 'linux';
+    // On Linux an interactive shell reads its own PATH; a command's shell reads no profile.
+    const isLinux = process.platform === 'linux' && !command;
     // Join startup's asynchronous probe instead of spawning a second, blocking
     // login shell while that probe is still running. Profiles remain unchanged.
     if (!isLinux) {
@@ -2251,8 +2361,8 @@ export class TerminalPanelManager extends EventEmitter {
     // OpenCode policy runs here even for incompatible custom/preserved launches;
     // generic wrappers and custom launchers retain their legacy path.
     let existingState = terminalCustomState(panel.state);
-    const initialCommand = existingState.initialCommand;
-    const initialInput = existingState.initialInput;
+    const initialCommand = command ? undefined : existingState.initialCommand;
+    const initialInput = command ? undefined : existingState.initialInput;
     let launchResolution: CliLaunchResolution | undefined;
     let launchStatePersistedBeforeSpawn = false;
     const commandAgent = resolveAgentTypeFromCommand(initialCommand);
@@ -2332,7 +2442,7 @@ export class TerminalPanelManager extends EventEmitter {
     delete inheritedEnv.PANE_SCRATCH_DIR;
     // Each terminal gets its own OSC 7577 token; one Pane itself inherited is never passed on.
     delete inheritedEnv[PROGRAM_RESUME_TOKEN_ENV];
-    const programResumeToken = programResumeAllowed() ? newProgramResumeToken() : undefined;
+    const programResumeToken = !command && programResumeAllowed() ? newProgramResumeToken() : undefined;
     const programResumeEnv: Record<string, string> = {};
     if (programResumeToken) programResumeEnv[PROGRAM_RESUME_TOKEN_ENV] = programResumeToken;
     const sessionDirectoryEnv: Record<string, string> = {};
@@ -2375,7 +2485,10 @@ export class TerminalPanelManager extends EventEmitter {
       : snapshotEnv;
     // Pane's own runpane goes first on PATH (see runpaneShim.ts). WSL shells
     // get it from the rcfile getWSLShellSpawn passes, as a Linux path.
-    const launch = isWSL ? { args: shellArgs, env: roleEnv } : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
+    // A command's shell reads no interactive startup files, so the PATH alone is enough there.
+    const launch = isWSL || typeof shellArgs === 'string' || command
+      ? { args: shellArgs, env: isWSL ? roleEnv : withRunpaneBinOnPath(roleEnv) }
+      : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
     shellArgs = launch.args;
     const spawnEnv = launch.env;
     // A tab whose agent reaches Pane's tools over HTTP gets a token; Pane knows the tab by it alone, and tools
@@ -2402,6 +2515,9 @@ export class TerminalPanelManager extends EventEmitter {
       }
     }
     const usePtyHost = !!supervisor;
+
+    // Saved before the program exists: from here on only startCommand can run it again.
+    if (command) await panelManager.updateCommand(panel.id, ({ line }) => ({ line, startedAt: new Date().toISOString() }));
 
     let ptyProcess: pty.IPty;
     let ptyHostId: string | undefined;
@@ -2462,6 +2578,7 @@ export class TerminalPanelManager extends EventEmitter {
     const terminalProcess: TerminalProcess = {
       updateResumeNonce,
       launchCwd: cwd,
+      runsCommand: Boolean(command),
       pty: ptyProcess,
       ptyId: ptyHostId,
       isPtyHost: usePtyHost,
@@ -2491,7 +2608,7 @@ export class TerminalPanelManager extends EventEmitter {
       shellProcessName: normalizeProcessName(shellPath),
       agentSessionScrapeBuffer: '',
       launchId: randomUUID(),
-      heldInput: process.platform === 'win32' && !wslContext ? [] : undefined,
+      heldInput: process.platform === 'win32' && !wslContext && !command ? [] : undefined,
       claudeTrustFolder,
       programResume: programResumeToken
         ? new ProgramResumeRecords(programResumeToken, process.platform === 'win32' && !wslContext ? 'windows' : 'posix')
@@ -2518,9 +2635,9 @@ export class TerminalPanelManager extends EventEmitter {
     // A variable that could not be read is missing from this shell; say so
     // after the first prompt, once the viewer that opened the panel is listening.
     if (projectEnv.warnings.length > 0) {
-      this.scheduleAfterShellPrompt(ptyProcess, () => {
-        for (const warning of projectEnv.warnings) this.showNotice(panel.id, warning);
-      });
+      const warn = () => { for (const warning of projectEnv.warnings) this.showNotice(panel.id, warning); };
+      if (command) warn();
+      else this.scheduleAfterShellPrompt(ptyProcess, warn);
     }
 
     if (agentLaunchUnsaved) {
@@ -2608,7 +2725,7 @@ export class TerminalPanelManager extends EventEmitter {
       };
 
       this.scheduleAfterShellPrompt(ptyProcess, injectCommand);
-    } else {
+    } else if (!command) {
       // A plain terminal whose program reported how to resume it (OSC 7577) gets that command at its first prompt.
       const resumeLine = await this.takeProgramResume(panel, terminalProcess, shellType, !initialCommand);
       if (this.terminals.get(panel.id) !== terminalProcess || terminalProcess.destroying) return;
@@ -2785,6 +2902,13 @@ export class TerminalPanelManager extends EventEmitter {
       if (terminal.destroying) {
         // The save still owns the emulator; retain exit details until it drains.
         terminal.destroying.exit ??= exitCode;
+        return;
+      }
+      if (terminal.runsCommand) {
+        // A teardown of its own, so a close or pause meanwhile waits for this one.
+        const teardown: TerminalTeardown = { exit: exitCode, finished: Promise.resolve() };
+        terminal.destroying = teardown;
+        teardown.finished = this.finishCommand(terminal, exitCode);
         return;
       }
       let retired = false;
@@ -3138,7 +3262,7 @@ export class TerminalPanelManager extends EventEmitter {
   
   async getTerminalState(panelId: string): Promise<TerminalPanelState | null> {
     const terminal = this.terminals.get(panelId);
-    if (!terminal) return null;
+    if (!terminal) return this.finishedCommandState(panelId);
     // Output a hidden terminal still holds is in the snapshot too; sent now, a watching client
     // replaces it with the snapshot instead of drawing it again after.
     if (!terminal.isVisible) this.flushPendingHiddenOutputToDaemon(terminal);
@@ -3172,6 +3296,13 @@ export class TerminalPanelManager extends EventEmitter {
           ? undefined
           : this.serializedBuffers.get(panelId)
     };
+  }
+
+  /** What a finished command left on screen, so a client that draws terminals shows it without starting one. */
+  private finishedCommandState(panelId: string): TerminalPanelState | null {
+    const panel = panelManager.getPanel(panelId);
+    if (!panel || !commandOf(panel)?.finishedAt) return null;
+    return { isInitialized: true, scrollbackBuffer: databaseService.getPanelBuffers(panelId)?.scrollback ?? '', isAlternateScreen: false, dimensions: terminalCustomState(panel.state).dimensions };
   }
 
   async waitForTerminalState(panelId: string): Promise<void> {
@@ -3970,6 +4101,7 @@ export class TerminalPanelManager extends EventEmitter {
     } catch (error) {
       console.error(`[TerminalPanelManager] Failed to save state for ${panelId}:`, error);
     }
+    if (terminal.runsCommand) await this.recordCommandEnd(terminal, terminal.destroying?.exit);
     await captured;
     // `destroyTerminal` recorded this teardown before the first await above returned.
     const teardown = terminal.destroying;
@@ -4260,6 +4392,7 @@ export class TerminalPanelManager extends EventEmitter {
    * explicit resume. The mark is written first, so no mount or retry restarts a tab mid-stop.
    * Ctrl+C twice lets an agent exit cleanly (Claude releases its session-id lock); then the
    * state is saved, the terminal destroyed and its processes reaped. Returns the tabs this call paused.
+   * A `runpane run` command is stopped but its tab gets no mark, except for a move: there is nothing to resume.
    */
   async pausePanels(panelIds: readonly string[], mark: TerminalPausedMark): Promise<PauseOutcome> {
     const failed: PauseOutcome['failed'] = [];
@@ -4276,8 +4409,10 @@ export class TerminalPanelManager extends EventEmitter {
         if (this.terminals.has(panelId)) targets.push(panel);
         continue;
       }
+      const marked = !commandOf(panel) || mark.by === 'move';
+      if (!marked && !this.isCommandLive(panelId)) continue;
       try {
-        await panelManager.commitPaused(panelId, mark);
+        if (marked) await panelManager.commitPaused(panelId, mark);
         targets.push(panel);
       } catch (error) {
         fail(panelId, reasonOf(error));
@@ -4356,6 +4491,8 @@ export class TerminalPanelManager extends EventEmitter {
     for (const [panelId, terminal] of this.terminals) {
       // Pause signals only its own tabs, and none already being torn down.
       if (panelIds && (!panelIds.includes(panelId) || terminal.destroying)) continue;
+      // Pause names its tabs; a quit signals them all.
+      terminal.commandStoppedBy ??= panelIds ? 'pause' : 'quit';
       try {
         terminal.pty.write('\x03');
         signaledPanels.push(panelId);
@@ -4407,10 +4544,17 @@ export class TerminalPanelManager extends EventEmitter {
       wslContext: WSLContext | null;
     }> = [];
 
+    const lostCommands: TerminalProcess[] = [];
     for (const [panelId, terminal] of this.terminals) {
       // Only ptyHost-backed terminals participate in supervisor restart.
       // Legacy `pty.spawn` processes survive the ptyHost crash untouched.
       if (!terminal.isPtyHost || !terminal.ptyId) {
+        continue;
+      }
+
+      // Its program died with the host. Running it again is the person's call.
+      if (terminal.runsCommand) {
+        lostCommands.push(terminal);
         continue;
       }
 
@@ -4464,6 +4608,13 @@ export class TerminalPanelManager extends EventEmitter {
       this.terminals.delete(panelId);
     }
 
+    await Promise.all(lostCommands.filter(terminal => !terminal.destroying).map(terminal => {
+      const teardown: TerminalTeardown = { finished: Promise.resolve() };
+      terminal.destroying = teardown;
+      teardown.finished = this.finishCommand(terminal, undefined, true);
+      return teardown.finished;
+    }));
+
     if (snapshots.length === 0) {
       console.log('[ptyHost] TerminalPanelManager respawnAll: no ptyHost-backed panels to restart');
       return;
@@ -4491,11 +4642,23 @@ export class TerminalPanelManager extends EventEmitter {
 
   /**
    * Clean plain-text scrollback from the rendered screen model. Returns null
-   * without a live emulator so callers can use persisted state.
+   * without a live emulator so callers can use persisted state. A finished
+   * command's saved output is redrawn first: it holds cursor moves, so text
+   * stripped of its escapes would lose the gaps between columns.
    */
   async getCleanTerminalScrollback(panelId: string, maxLines: number): Promise<string | null> {
-    const text = await this.terminals.get(panelId)?.screenEmulator?.readScrollback(maxLines);
-    return text ? text : null;
+    const terminal = this.terminals.get(panelId);
+    if (terminal) return (await terminal.screenEmulator?.readScrollback(maxLines, terminal.runsCommand)) || null;
+    const saved = this.finishedCommandState(panelId);
+    if (!saved?.scrollbackBuffer) return null;
+    const { cols, rows } = saved.dimensions ?? { cols: 80, rows: 30 };
+    const emulator = this.emulatorHost().createEmulator(cols, rows);
+    emulator.write(String(saved.scrollbackBuffer));
+    try {
+      return (await emulator.readScrollback(maxLines, true)) || null;
+    } finally {
+      emulator.dispose();
+    }
   }
 
   /**
@@ -4565,6 +4728,7 @@ export class TerminalPanelManager extends EventEmitter {
     const roots = [...this.terminals.values()].map(terminal => terminal.pty.pid);
     const tracker = new ArchiveProcessTracker([...this.stoppingProcesses.values()].flatMap(stopping => stopping.processes), () => undefined);
     const teardown = (async () => {
+      await Promise.all([...this.terminals.values()].filter(terminal => terminal.runsCommand).map(terminal => this.recordCommandEnd(terminal, terminal.destroying?.exit)));
       try {
         await tracker.capture(roots);
       } catch (error) {

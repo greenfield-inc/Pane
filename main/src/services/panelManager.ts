@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { ToolPanel, CreatePanelRequest, PanelEventType, PanelActivationRequest, PanelOpenPlacement, ToolPanelState, ToolPanelMetadata, ToolPanelType, LogsPanelState, TerminalPanelState, TerminalPausedMark, BrowserPanelState } from '../../../shared/types/panels';
+import { ToolPanel, CreatePanelRequest, PanelEventType, PanelActivationRequest, PanelOpenPlacement, ToolPanelState, ToolPanelMetadata, ToolPanelType, LogsPanelState, TerminalPanelState, TerminalCommand, TerminalPausedMark, BrowserPanelState, commandOf } from '../../../shared/types/panels';
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { databaseService } from './database';
 import { splitPanelBufferState } from '../database/panelBuffers';
@@ -364,12 +364,13 @@ class PanelManager {
         return;
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
-        // Only Pause and Resume write the pause mark, and only commitProgramResume writes the
-        // resume record; a stale renderer or remote snapshot keeps both.
+        // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
+        // record, and only commitCommand writes the command; a stale renderer or remote snapshot
+        // keeps all three.
         // SAFETY: This database row belongs to the terminal panel above.
         const current = databaseService.getPanel(panelId)?.state.customState as TerminalPanelState | undefined;
         // SAFETY: An update to a terminal panel carries terminal state.
-        const customState: TerminalPanelState = { ...(updates.state.customState as TerminalPanelState), paused: current?.paused, programResume: current?.programResume };
+        const customState: TerminalPanelState = { ...(updates.state.customState as TerminalPanelState), paused: current?.paused, programResume: current?.programResume, command: current?.command };
         updates = { ...updates, state: { ...updates.state, customState } };
       } else if (panel.type === 'browser' && updates.state?.customState) {
         // Only main writes who drives a tab, its page size and what agents did on it (ipc/browser.ts); the tab's own URL saves keep them.
@@ -457,6 +458,28 @@ class PanelManager {
       const state = { ...panel.state, customState };
       if (!databaseService.updatePanel(panelId, { state })) return;
       panel.state = splitPanelBufferState(state).state;
+    });
+  }
+
+  /**
+   * Saves how a `runpane run` tab's command stands: `change` gets the saved record and returns the
+   * new one, or nothing to leave it. Normal panel updates keep the saved record, so a stale copy of
+   * the tab can never make a finished command look unstarted. Throws when the record was not
+   * written: a start that isn't saved must not happen.
+   */
+  async updateCommand(panelId: string, change: (current: TerminalCommand) => TerminalCommand | undefined): Promise<void> {
+    await withLock(`panel-update-${panelId}`, async () => {
+      const panel = this.getPanel(panelId);
+      const current = panel && commandOf(panel);
+      if (!panel || !current) throw new PaneError('ERR_PANEL_NO_COMMAND', `Tab ${panelId} has no command. Nothing was saved.`, 'List the tabs with `runpane panels list --pane <pane> --json`.');
+      const command = change(current);
+      if (!command) return;
+      // SAFETY: commandOf found a command, so this is a terminal panel and customState its persisted terminal state.
+      const customState: TerminalPanelState = { ...(panel.state.customState as TerminalPanelState), command };
+      const state = { ...panel.state, customState };
+      if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_COMMAND_NOT_SAVED', `The state of the command in tab ${panel.title} could not be saved.`, 'Check the Pane log for a storage error, then try again.');
+      panel.state = splitPanelBufferState(state).state;
+      this.sendRendererEvent('panel:updated', panel);
     });
   }
 

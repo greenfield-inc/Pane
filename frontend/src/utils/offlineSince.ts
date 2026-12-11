@@ -13,3 +13,9 @@ export function formatOfflineSince(iso: string | null, now = new Date()): string
   if (Number.isNaN(date.getTime())) return 'an unknown time';
   return date.toDateString() === now.toDateString() ? formatClock(iso) : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
+
+/** "3:14 PM" for a time today, "Dec 9, 3:14 PM" for one on an earlier day. */
+export function formatWhen(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  return date.toDateString() === now.toDateString() ? formatClock(iso) : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${formatClock(iso)}`;
+}

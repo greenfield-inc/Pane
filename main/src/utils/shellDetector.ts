@@ -243,6 +243,24 @@ export class ShellDetector {
   }
 
   /**
+   * How a terminal tab runs one command as its own program (`runpane run`): the tab's shell, ending
+   * with the command's own exit status. PowerShell's `-Command` turns most failures into 1, so its
+   * line passes the program's status on; cmd.exe needs its line unescaped, so its arguments are raw.
+   */
+  static getTabCommand(command: string, preferredShell?: string): { shell: string; name: string; args: string[] | string } {
+    const shell = this.getDefaultShell(preferredShell);
+    switch (shell.name) {
+      case 'cmd':
+        return { shell: shell.path, name: shell.name, args: `/s /c "${command}"` };
+      case 'powershell':
+      case 'pwsh':
+        return { shell: shell.path, name: shell.name, args: ['-Command', `${command}\nif ($?) { exit 0 } elseif ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 }`] };
+      default:
+        return { shell: shell.path, name: shell.name, args: ['-c', command] };
+    }
+  }
+
+  /**
    * Get a list of available shells on Windows
    * @returns Array of available shells with id, name, and path
    */
