@@ -1,0 +1,93 @@
+{
+ "name": "live-claude",
+ "command": "claude",
+ "args": [
+  "--model",
+  "haiku",
+  "--strict-mcp-config"
+ ],
+ "cwd": "$CWD/../../.pane/scratch/agent-demo",
+ "cols": 110,
+ "rows": 36,
+ "steps": [
+  {
+   "until": "No, exit|for shortcuts|shift\\+tab",
+   "ms": 30000
+  },
+  {
+   "until": "No, exit",
+   "ms": 1500,
+   "optional": true,
+   "press": "ArrowDown"
+  },
+  {
+   "until": "❯ Yes, I trust",
+   "ms": 2500,
+   "optional": true,
+   "press": "Enter"
+  },
+  {
+   "until": "for shortcuts|shift\\+tab|❯",
+   "ms": 20000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "ready"
+  },
+  {
+   "type": "Use no tools. Reply with a 3-row markdown table of sorting algorithms, then one Korean sentence that starts with the flag 🇰🇷 and ends with 😀.",
+   "every": 12
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "typed"
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "wait": 6000
+  },
+  {
+   "until": "[가-힣]{2,}[^\\n]*😀[\\s\\S]*(Worked for|[a-z]+ for \\d+s)",
+   "ms": 60000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "answer"
+  },
+  {
+   "resize": [
+    80,
+    30
+   ]
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "resized"
+  },
+  {
+   "resize": [
+    110,
+    36
+   ]
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "widened"
+  }
+ ],
+ "env": {
+  "DISABLE_AUTOUPDATER": "1"
+ }
+}

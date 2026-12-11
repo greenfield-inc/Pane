@@ -1,0 +1,20 @@
+{
+ "engine": "t3",
+ "platform": "darwin",
+ "electron": "43.8.3",
+ "startedAt": "2026-12-11T04:27:11.920Z",
+ "results": {
+  "scale-1.5-blocks": {
+   "title": "At 150% scaling, filled cells join without seams",
+   "pass": false,
+   "detail": "4296 of 40888 pixels are not filled",
+   "pageErrors": []
+  },
+  "scale-1.5-lines": {
+   "title": "At 150% scaling, box lines are unbroken",
+   "pass": false,
+   "detail": "8 of 152 pixel rows have a gap",
+   "pageErrors": []
+  }
+ }
+}

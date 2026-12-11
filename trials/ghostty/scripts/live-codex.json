@@ -1,0 +1,79 @@
+{
+ "name": "live-codex",
+ "command": "codex",
+ "args": [
+  "-c",
+  "check_for_update_on_startup=false",
+  "-c",
+  "projects={\"$CWD/../../.pane/scratch/agent-demo\"={trust_level=\"trusted\"}}",
+  "-c",
+  "model_reasoning_effort=\"low\"",
+  "--sandbox",
+  "read-only"
+ ],
+ "cwd": "$CWD/../../.pane/scratch/agent-demo",
+ "cols": 110,
+ "rows": 36,
+ "steps": [
+  {
+   "until": "for shortcuts|context left|% left",
+   "ms": 30000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "ready"
+  },
+  {
+   "type": "Use no tools. Reply with a 3-row markdown table of sorting algorithms, then one Korean sentence that starts with the flag 🇰🇷 and ends with 😀.",
+   "every": 12
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "typed"
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "wait": 6000
+  },
+  {
+   "until": "[가-힣]{2,}[^\\n]*😀[\\s\\S]*(Worked for|[a-z]+ for \\d+s)",
+   "ms": 60000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "answer"
+  },
+  {
+   "resize": [
+    80,
+    30
+   ]
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "resized"
+  },
+  {
+   "resize": [
+    110,
+    36
+   ]
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "shot": "widened"
+  }
+ ]
+}

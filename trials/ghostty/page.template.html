@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghostty in Pane: the measurements</title>
+<style>
+:root {
+  --bg: #fbfaf6; --panel: #ffffff; --ink: #1d2420; --muted: #5d6861; --line: #dcdfd6;
+  --accent: #2f7d4f; --accent-soft: #e4f1e7;
+  --warn: #9a5b00; --warn-soft: #fbefd9;
+  --bad: #a23a2f; --bad-soft: #f9e4e1;
+  --code: #f0f1eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141815; --panel: #1b211d; --ink: #e7ebe6; --muted: #9aa69e; --line: #2e3731;
+    --accent: #6fc38d; --accent-soft: #1e3327;
+    --warn: #e5b566; --warn-soft: #352a15;
+    --bad: #ef9388; --bad-soft: #3a1f1c;
+    --code: #232a25;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 16px 4rem; }
+h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 .5rem; }
+h2 { font-size: 1.35rem; margin: 2.75rem 0 .5rem; }
+h3 { font-size: 1.05rem; margin: 1.75rem 0 .25rem; }
+.lead { font-size: 1.1rem; color: var(--muted); margin: 0 0 1.25rem; }
+small { color: var(--muted); font-size: .8em; }
+a { color: var(--accent); }
+nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .9rem; margin: 1rem 0; }
+.callout { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: .9rem 1.1rem; border-radius: 4px; margin: 1.25rem 0; }
+.callout.warn { border-color: var(--warn); background: var(--warn-soft); }
+.callout p:first-child { margin-top: 0; } .callout p:last-child { margin-bottom: 0; }
+.scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin: .75rem 0 1rem; }
+table { border-collapse: collapse; width: 100%; font-size: .88rem; line-height: 1.4; }
+th, td { text-align: left; padding: .5rem .65rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr:last-child td { border-bottom: 0; }
+th { font-weight: 600; } th small { font-weight: 400; display: block; }
+td:not(:first-child) { font-variant-numeric: tabular-nums; } td small { white-space: nowrap; }
+.chip { display: inline-block; padding: 0 .5em; border-radius: 99px; font-size: .82rem; border: 1px solid var(--line); color: var(--muted); }
+.chip.good { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+.chip.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; font-weight: 600; }
+svg { width: 100%; height: auto; display: block; }
+svg text { font: 14px system-ui, sans-serif; fill: var(--ink); } svg .m { fill: var(--muted); font-size: 12px; } svg .h { font-weight: 600; }
+svg rect { fill: var(--panel); stroke: var(--line); } svg .hot { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; } svg .slow { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+svg path { stroke: var(--muted); fill: none; stroke-width: 1.5; }
+pre { background: var(--code); padding: .75rem 1rem; border-radius: 6px; overflow-x: auto; font-size: .88rem; } code { background: var(--code); padding: .1em .3em; border-radius: 3px; font-size: .9em; } pre code { padding: 0; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; background: var(--panel); margin: 1rem 0; } summary { cursor: pointer; font-weight: 600; }
+details .scroll { border: 0; margin: .5rem -1rem; }
+</style>
+</head>
+<body><main>
+<h1>Should Pane offer Ghostty’s terminal engine?</h1>
+<p class="lead">Wait. The engine is fast, but nobody using Pane would feel it. Measured on Windows and macOS on 10 and 11 December 2026. Linux is not finished.</p>
+
+<svg viewBox="0 0 720 190" role="img" aria-label="Output flows from the program through the operating system's terminal layer and Pane's 32 millisecond batches to the engine and then the screen. Ghostty would replace only the engine. The limits sit before and after it.">
+  <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8" /></marker></defs>
+  <rect x="4" y="50" width="112" height="64" rx="6"/><text x="60" y="78" text-anchor="middle" class="h">Program</text><text x="60" y="97" text-anchor="middle" class="m">shell, agent</text>
+  <rect x="152" y="50" width="122" height="64" rx="6" class="slow"/><text x="213" y="78" text-anchor="middle" class="h">System terminal</text><text x="213" y="97" text-anchor="middle" class="m">ConPTY or PTY</text>
+  <rect x="310" y="50" width="112" height="64" rx="6" class="slow"/><text x="366" y="78" text-anchor="middle" class="h">Pane batches</text><text x="366" y="97" text-anchor="middle" class="m">every 32 ms</text>
+  <rect x="458" y="50" width="112" height="64" rx="6" class="hot"/><text x="514" y="78" text-anchor="middle" class="h">Engine</text><text x="514" y="97" text-anchor="middle" class="m">xterm.js, Ghostty</text>
+  <rect x="606" y="50" width="110" height="64" rx="6" class="slow"/><text x="661" y="78" text-anchor="middle" class="h">Screen</text><text x="661" y="97" text-anchor="middle" class="m">next refresh</text>
+  <path d="M117 82H149" marker-end="url(#a)"/><path d="M275 82H307" marker-end="url(#a)"/><path d="M423 82H455" marker-end="url(#a)"/><path d="M571 82H603" marker-end="url(#a)"/>
+  <text x="514" y="30" text-anchor="middle" class="h">Ghostty speeds up only this</text>
+  <text x="287" y="146" text-anchor="middle">These set the pace for output</text><text x="716" y="146" text-anchor="end">This sets it for typing</text>
+</svg>
+
+<div class="callout">
+<p><b>Recommendation: wait, and don’t build the option now.</b> Drop ghostty-web.</p>
+<ul>
+<li><b>Typing feels the same.</b> A key takes {{v windows xterm keys-median}} ms to reach the screen on Windows today and {{v windows ghostty-webgl keys-median}} ms with Ghostty’s engine. On macOS it is {{v macos xterm keys-median}} and {{v macos ghostty-webgl keys-median}} ms.</li>
+<li><b>Output speed is limited elsewhere.</b> Fed directly, Ghostty reads plain text {{x windows ghostty-webgl raw-plain}} times as fast on Windows. Printing a 5 MB file from a real shell takes {{v windows xterm cat-plain}} seconds with either engine there, because Windows’ own terminal layer is the slow part. On macOS it takes {{v macos xterm cat-plain}} seconds today and {{v macos ghostty-webgl cat-plain}} with Ghostty.</li>
+<li><b>It would add a second engine to maintain.</b> Ghostty’s library has no stable release, and two problems that show up in normal use need fixing first: flags in Codex, and resizing in lazygit.</li>
+</ul>
+</div>
+
+<p>The criteria were written before any measurement. Three results decide it:</p>
+<ul>
+<li><b>One gain, on macOS only.</b> Plain text runs {{x macos ghostty-webgl through-plain}} times as fast through Pane’s output path. The rule asked for twice as fast, but not for how many of the four kinds of output. Counting one gives “wait”. Requiring all four would give “drop it”. Either way, don’t build it now.</li>
+<li><b>One loss, on macOS only.</b> With 10 terminals writing at once, the longest pause was {{v macos ghostty-webgl ten-gap}} ms against {{v macos xterm ten-gap}} today. That is outside the 16 ms margin set in <code>CRITERIA.md</code> beforehand, so “offer it” is ruled out.</li>
+<li><b>Two failures in normal agent work.</b> They also rule out “offer it”, though both have tested fixes.</li>
+</ul>
+<p><b>What would change the answer:</b> a stable release of Ghostty’s library, and a problem people report that comes from xterm.js itself, such as slow drawing in a long agent session. A Ghostty option would not fix slow output on Windows.</p>
+
+<nav aria-label="Contents"><a href="#verdicts">At a glance</a><a href="#today">Today’s terminal</a><a href="#systems">Each system</a><a href="#failed">Failed checks</a><a href="#cost">Cost of an option</a><a href="#linux">Linux</a><a href="#rerun">Run it again</a><a href="#limits">Limits</a></nav>
+
+<h2>What was compared</h2>
+<ul>
+<li><b>Today:</b> xterm.js 6.1.0-beta.302 with Pane’s patches, add-ons, settings and key handling, in Electron 43.8.3.</li>
+<li><b>Ghostty engine:</b> Ghostty’s official library (libghostty-vt, built 10 December 2026) reads the output and keeps the screen. xterm.js still draws it and handles input. This is the candidate for an option.</li>
+<li><b>ghostty-web 0.4.0:</b> a replacement for xterm.js with its own canvas drawing. Its last stable release was 9 December 2025.</li>
+<li><b>T3 Code’s terminal:</b> T3 Code is another desktop app for coding agents. Its terminal is Ghostty’s library behind T3 Code’s own front end. It ran only the pass or fail checks.</li>
+</ul>
+
+<h2 id="verdicts">At a glance</h2>
+<p>“Better” means enough to notice. “Same” means within the margin set beforehand.</p>
+{{verdicts}}
+
+<h2 id="today">Today’s terminal on its own</h2>
+<p>These are xterm.js’s numbers for later comparisons, such as the typing delay work. Bold is the middle run, and the range is the lowest and highest run. Typing figures pool every key press.</p>
+{{baseline}}
+
+<h2 id="systems">Each system</h2>
+<p>Lower is better for times, memory and CPU. Higher is better for MB/s and frames per second.</p>
+{{systems}}
+
+<h2 id="failed">Failed checks</h2>
+<p>“Ours” means the trial’s adapter or Pane would fix it. “Ghostty” means its library cannot do it.</p>
+<h3>Ghostty engine</h3>
+<div class="scroll"><table><thead><tr><th>What goes wrong</th><th>Whose gap</th><th>Why, and the fix</th></tr></thead><tbody>
+<tr><td><b>Flags in Codex’s answers break.</b> 🇰🇷 shows as half a flag, in 6 of 122 screens sampled from a recorded session.</td><td>Ours</td><td>Ghostty’s library counts a flag as four columns unless its grapheme mode is on. Codex and xterm.js count two. With the mode on, all 122 screens match today’s, at the same speed. T3 Code has the same bug.</td></tr>
+<tr><td><b>lazygit leaves a broken screen after a resize.</b></td><td>Ours</td><td>Ghostty tells the program its new size before Pane has resized the program’s terminal. lazygit then sees the old size and stops. Resizing the program’s terminal first fixes it, tested on Linux. T3 Code’s terminal does the same in this test.</td></tr>
+<tr><td>Cursor shape set by a program, such as vim’s bar in insert mode, is ignored.</td><td>Ours</td><td>Ghostty reports it. The trial did not connect it.</td></tr>
+<tr><td>Colours set by a program are ignored.</td><td>Ours</td><td>The same.</td></tr>
+<tr><td>Window titles do not reach Pane.</td><td>Ours</td><td>The same.</td></tr>
+<tr><td>Sequences Pane handles itself, such as clipboard and agent status, do not reach it.</td><td>Ours</td><td>Ghostty has hooks for the clipboard, prompts and sequences it does not know. Each Pane handler has to move to one.</td></tr>
+<tr><td>Find highlights drift to the wrong line once old history is dropped.</td><td>Ours</td><td>Ghostty does not say how many lines it dropped. Highlights have to use its tracked rows instead.</td></tr>
+<tr><td>Inline images in the sixel and iTerm2 formats are not shown.</td><td><b>Ghostty</b></td><td>Its library supports only kitty’s image format. Pane would lose the other two.</td></tr>
+</tbody></table></div>
+<p>The first two break normal agent work, so they would block an option until fixed. One more check fails in every engine, today’s included: when the <code>screen</code> program sets a window title, the title appears as stray text in the terminal.</p>
+<h3>ghostty-web: too many to fix</h3>
+<p>It passes {{score windows ghostty-web}} checks on Windows, where today’s terminal passes {{score windows xterm}}. These gaps are in ghostty-web’s own code, outside both our adapter and Ghostty’s library, and many are open in its tracker:</p>
+<ul>
+<li>Typing takes {{v windows ghostty-web keys-median}} ms to reach the screen on Windows, against {{v windows xterm keys-median}} ms today.</li>
+<li>Ten idle terminals use {{v windows ghostty-web idle}}% of a processor core on Windows and {{v macos ghostty-web idle}}% on macOS, because it redraws every frame.</li>
+<li>Text from dictation or the emoji panel is lost (tested on macOS only).</li>
+<li>New output pulls a reader who scrolled up back to the bottom.</li>
+<li>Theme changes are ignored after the terminal opens, and it has no find.</li>
+<li>Mouse clicks, Alt+B on Windows, kitty keyboard and focus reports do not reach programs.</li>
+<li>Joined emoji, flags and accents lose parts. Filled areas show seams at 125% and 150% scaling.</li>
+</ul>
+<h3>Passed by the Ghostty engine</h3>
+<p>Short live Claude Code and Codex sessions on macOS, with grapheme mode on: typing, answers with tables, Korean, a flag and emoji, and narrowing and widening the window. vim, tmux and htop on Linux. In the checks: Korean, Japanese, Chinese and Vietnamese input; dead keys; Alt keys; copy, paste and Ctrl+C with a selection; links, selection, mouse and scrollback; screen reader text (Pane never turns this mode on today); theme changes; and 125% and 150% scaling. Pane’s patched behaviours pass too, apart from the find highlights above.</p>
+<details><summary>Every check, every engine</summary>
+<p>The last column covers the Ghostty engine, the only candidate. The failures of ghostty-web and T3 Code are in their own code.</p>
+<p>Input was sent through the browser’s own input events, including the input-method ones, and no real input method was used. The “Recorded Claude Code and Codex sessions” row replays saved output, and Ghostty’s engine fails it only because of the flag problem, with grapheme mode off. The live sessions ran with it on. The live agents, vim, tmux, htop and lazygit ran separately.</p>
+{{full}}
+</details>
+
+<h2 id="cost">What an option would cost</h2>
+<p>An adapter is enough. A second terminal front end is not needed: T3 Code’s is about 5,000 lines, and the trial’s adapter is about 560.</p>
+<h3>To build</h3>
+<ul>
+<li>Connect the missing features above, turn on grapheme mode and change the resize order.</li>
+<li>Make the copy of each terminal in Pane’s main process agree. It uses xterm.js to restore screens and read agent status, and it counts joined emoji differently. Otherwise restored screens drift from what was shown.</li>
+<li>Decide where the option applies. Pane builds terminals in five places: the desktop tab, Mission Control, the remote web app, the phone app and the main process.</li>
+<li>Ship a 1.3 MB engine file, and keep xterm.js for drawing and input.</li>
+</ul>
+<h3>To keep working</h3>
+<ul>
+<li><b>Two upstreams that can break it.</b> Ghostty’s library comes from a rolling build with no version promise. The adapter also uses 27 internal parts of xterm.js, so either one’s update can break it.</li>
+<li><b>Two engines to check.</b> Every terminal bug has to be reproduced in both, on three systems.</li>
+<li><b>Memory that stays.</b> All terminals share one block of engine memory, and it never shrinks after terminals close.</li>
+</ul>
+<p>A fully native Ghostty, as in <a href="https://github.com/mxschmitt/ghostty-xterm-bench">mxschmitt/ghostty-xterm-bench</a>, moves the terminal out of the page altogether. It works only on macOS today, so it was not built here.</p>
+
+<h2 id="linux">Linux: not finished</h2>
+<p>There are no Linux speed numbers. The Windows computer that runs Ubuntu 24.04 went offline on 10 December, before its Linux results were copied. What did finish there: vim, tmux, htop and lazygit ran in every engine, and the Codex session used in the checks was recorded.</p>
+<p>That Ubuntu shows its windows through WSLg, Windows’ way of running Linux apps, so its numbers could support the decision but not make it. Chromium also blocks WebGL there until it is forced on. A real Linux desktop would still need to show:</p>
+<ul>
+<li>typing delay on Wayland and X11, with Mesa and NVIDIA drivers</li>
+<li>fractional scaling by the desktop itself</li>
+<li>Korean, Japanese and Chinese input through IBus and Fcitx</li>
+<li>copy and paste, including middle-click paste</li>
+</ul>
+
+<h2 id="rerun">Run it again</h2>
+<p>From the <code>ghostty-trial</code> branch, after <code>pnpm install</code>:</p>
+<pre><code>node trials/ghostty/run.mjs</code></pre>
+<p>Typing delay on today’s terminal only:</p>
+<pre><code>node trials/ghostty/run.mjs --engines xterm --only keys --fresh</code></pre>
+<p>The pass or fail checks:</p>
+<pre><code>node trials/ghostty/run.mjs --correctness</code></pre>
+<p><code>trials/ghostty/README.md</code> covers the rest, and <code>CRITERIA.md</code> has the rules written beforehand.</p>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Compare engines within a system, not systems with each other.</li>
+<li>The Mac was measured twice. This page shows the second, quieter run. The first ran while the Mac was almost fully busy (<code>results/macos-busy.json</code>). Its verdicts were the same except for the 10-terminal pause, which was then within the margin.</li>
+<li>The longest pause is a single frame per run and varies a lot, so treat that loss as weak evidence.</li>
+<li>The live Claude Code and Codex sessions were one short question each, on macOS only.</li>
+<li>This was a test window with Pane’s terminal settings, batching and flow control, not the whole app.</li>
+<li>Key presses were sent by software, so the keyboard’s own delay is not included.</li>
+<li>macOS reports no private memory figure. Its memory row is memory in RAM, so it is not comparable with Windows.</li>
+<li>The real-shell row was added during the trial, after plain text looked much faster on macOS. It has no pass mark. The rules were not changed.</li>
+</ul>
+</main></body></html>

@@ -101,11 +101,12 @@ app.whenReady().then(async () => {
       events.push([(performance.now() - started) / 1000, '', null, step.shot]);
     }
   }
-  if (!exited) child.kill();
+  if (!exited) child.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
   fs.writeFileSync(path.join(out, `${script.name}-${ENGINE}.json`), JSON.stringify({ engine: ENGINE, grid, shots, missed, inputs, problems }));
   if (arg('record')) fs.writeFileSync(arg('record'), JSON.stringify({ name: script.name, platform: process.platform, cols: grid[0], rows: grid[1], events }));
   console.log(script.name, ENGINE, 'events', events.length, 'missed', JSON.stringify(missed), 'problems', problems.slice(0, 3));
   win.destroy();
+  setTimeout(() => process.kill(process.pid, 'SIGKILL'), 2000); // a PTY read can hold the exit
   app.exit(0);
 }).catch(error => { console.log(script.name, ENGINE, String(error)); app.exit(1); });
 app.on('window-all-closed', () => {});

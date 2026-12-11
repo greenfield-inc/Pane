@@ -1,0 +1,20 @@
+{
+ "engine": "t3",
+ "platform": "win32",
+ "electron": "43.8.3",
+ "startedAt": "2026-12-11T04:21:32.908Z",
+ "results": {
+  "scale-1.25-blocks": {
+   "title": "At 125% scaling, filled cells join without seams",
+   "pass": false,
+   "detail": "2919 of 15960 pixels are not filled",
+   "pageErrors": []
+  },
+  "scale-1.25-lines": {
+   "title": "At 125% scaling, box lines are unbroken",
+   "pass": false,
+   "detail": "7 of 95 pixel rows have a gap",
+   "pageErrors": []
+  }
+ }
+}

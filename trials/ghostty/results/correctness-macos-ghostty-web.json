@@ -1,0 +1,356 @@
+{
+ "engine": "ghostty-web",
+ "platform": "darwin",
+ "electron": "43.8.3",
+ "startedAt": "2026-12-11T04:25:07.501Z",
+ "results": {
+  "korean-ime": {
+   "title": "Korean input arrives once, whole",
+   "pass": true,
+   "detail": "got \"한글\", expected \"한글\"",
+   "pageErrors": []
+  },
+  "japanese-ime": {
+   "title": "Japanese input arrives once, whole",
+   "pass": true,
+   "detail": "got \"日本\", expected \"日本\"",
+   "pageErrors": []
+  },
+  "chinese-ime": {
+   "title": "Chinese input arrives once, whole",
+   "pass": true,
+   "detail": "got \"你好\", expected \"你好\"",
+   "pageErrors": []
+  },
+  "vietnamese-ime": {
+   "title": "Vietnamese input keeps every letter",
+   "pass": true,
+   "detail": "got \"tiếng việt\", expected \"tiếng việt\"",
+   "pageErrors": []
+  },
+  "inserted-text": {
+   "title": "Text from dictation or the emoji panel arrives",
+   "pass": false,
+   "detail": "got \"\", expected \"done 😀\"",
+   "pageErrors": []
+  },
+  "ime-position": {
+   "title": "The input method opens beside the cursor",
+   "pass": false,
+   "detail": "the input sits at column 0, row 0; the cursor is at 20, 9",
+   "pageErrors": []
+  },
+  "dead-keys": {
+   "title": "A dead key then a letter sends one accented letter",
+   "pass": true,
+   "detail": "got \"éx\", expected \"éx\"",
+   "pageErrors": []
+  },
+  "alt-keys": {
+   "title": "Alt+B and Alt+Left reach the program",
+   "pass": true,
+   "detail": "not checked on macOS, where Option types symbols by default",
+   "pageErrors": []
+  },
+  "ctrl-c-interrupt": {
+   "title": "Ctrl+C with nothing selected interrupts",
+   "pass": true,
+   "detail": "got \"\\u0003\", expected \"\\u0003\"",
+   "pageErrors": []
+  },
+  "copy-selection": {
+   "title": "The copy shortcut copies the selection and sends nothing",
+   "pass": true,
+   "detail": "copied [\"copied\"], sent \"\"",
+   "pageErrors": []
+  },
+  "paste-shortcut": {
+   "title": "The paste shortcut pastes and does not type a control character",
+   "pass": true,
+   "detail": "sent \"\", app asked to paste 0 times",
+   "pageErrors": []
+  },
+  "paste-bracketed": {
+   "title": "Pasted lines arrive bracketed, with returns",
+   "pass": true,
+   "detail": "got \"\\u001b[200~one\\rtwo\\u001b[201~\", expected \"\\u001b[200~one\\rtwo\\u001b[201~\"",
+   "pageErrors": []
+  },
+  "paste-escape": {
+   "title": "Pasted text cannot end the paste early",
+   "pass": false,
+   "detail": "sent \"\\u001b[200~a\\u001b[201~rm\\u001b[201~\"",
+   "pageErrors": []
+  },
+  "wide-characters": {
+   "title": "Korean, Japanese, Chinese and emoji take two columns",
+   "pass": true,
+   "detail": "got {\"한\":2,\"日\":2,\"你\":2,\"😀\":2,\"✅\":2}, expected {\"한\":2,\"日\":2,\"你\":2,\"😀\":2,\"✅\":2}",
+   "pageErrors": []
+  },
+  "joined-emoji": {
+   "title": "Joined emoji, flags and accents keep every part",
+   "pass": false,
+   "detail": "read back \"👩 🇰 ❤ e\"; columns {\"👩‍👩‍👧\":2,\"🇰🇷\":2,\"❤️\":2}",
+   "pageErrors": []
+  },
+  "agent-replay": {
+   "title": "Recorded Claude Code and Codex sessions end on the right screen",
+   "pass": false,
+   "detail": "not on screen as written: [\"🇰🇷 주석이 포함된 Fibonacci 파일을\",\"🇯🇵 コメント付きのFibonacciファイルを\",\"Radix (LSD)           O(d(n + k))\"]",
+   "pageErrors": []
+  },
+  "empty-cells": {
+   "title": "Skipped columns read as spaces",
+   "pass": false,
+   "detail": "got \"ab\", expected \"a   b\"",
+   "pageErrors": []
+  },
+  "empty-write": {
+   "title": "An empty write is harmless",
+   "pass": false,
+   "detail": "got \"RangeError: offset is out of bounds\", expected \"ok\"",
+   "pageErrors": []
+  },
+  "screen-title": {
+   "title": "tmux and screen titles do not print as text",
+   "pass": false,
+   "detail": "got \"titleafter\", expected \"after\"",
+   "pageErrors": []
+  },
+  "alternate-screen": {
+   "title": "Leaving a full-screen program restores the screen",
+   "pass": true,
+   "detail": "got [\"FULL\",\"before\",\"$\",[2,1]], expected [\"FULL\",\"before\",\"$\",[2,1]]",
+   "pageErrors": []
+  },
+  "scrollback-size": {
+   "title": "Keeps about 2,500 lines of history",
+   "pass": false,
+   "detail": "3411 lines kept",
+   "pageErrors": []
+  },
+  "scrolled-stays": {
+   "title": "New output does not move a reader who scrolled up",
+   "pass": false,
+   "detail": "top line was \"line 136\", then \"line 178\"",
+   "pageErrors": []
+  },
+  "typing-returns": {
+   "title": "Typing returns a scrolled terminal to the bottom",
+   "pass": false,
+   "detail": "top line was \"line 136\", then \"line 136\"",
+   "pageErrors": []
+  },
+  "reflow": {
+   "title": "A long line survives narrowing and widening",
+   "pass": true,
+   "detail": "read [\"word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word1\",\"5 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29\",\"$\",\"\"]",
+   "pageErrors": []
+  },
+  "reflow-cursor": {
+   "title": "The cursor stays on the prompt after widening",
+   "pass": true,
+   "detail": "cursor 62,0, row \"$ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\", then [\"$ xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxEND\",\"\"]",
+   "pageErrors": []
+  },
+  "select-drag": {
+   "title": "Dragging selects the text under it",
+   "pass": true,
+   "detail": "got \"beta\", expected \"beta\"",
+   "pageErrors": []
+  },
+  "select-wide": {
+   "title": "Selecting wide characters is exact",
+   "pass": false,
+   "detail": "got \"나 다 라\", expected \"나다\"",
+   "pageErrors": []
+  },
+  "select-word": {
+   "title": "Double-click selects a word",
+   "pass": true,
+   "detail": "got \"beta\", expected \"beta\"",
+   "pageErrors": []
+  },
+  "select-cursor-row": {
+   "title": "A cleared selection on the cursor row disappears",
+   "pass": true,
+   "detail": "cells lit 0.29 before, 0.29 after",
+   "pageErrors": []
+  },
+  "link-osc8": {
+   "title": "Clicking a marked link opens it",
+   "pass": false,
+   "detail": "opened []",
+   "pageErrors": []
+  },
+  "link-text": {
+   "title": "Clicking a plain address opens it",
+   "pass": true,
+   "detail": "opened [\"https://example.com/b\"]",
+   "pageErrors": []
+  },
+  "search": {
+   "title": "Find reaches scrollback and wrapped lines",
+   "pass": false,
+   "detail": "no search in this engine",
+   "pageErrors": []
+  },
+  "search-huge-line": {
+   "title": "Find over a 500,000-character line is quick",
+   "pass": false,
+   "detail": "no search in this engine",
+   "pageErrors": []
+  },
+  "search-clears": {
+   "title": "Find highlights go when the screen is reset",
+   "pass": false,
+   "detail": "no search in this engine",
+   "pageErrors": []
+  },
+  "search-trim": {
+   "title": "Find highlights follow their line as history is trimmed",
+   "pass": false,
+   "detail": "no search in this engine",
+   "pageErrors": []
+  },
+  "line-bounds": {
+   "title": "Reading past the last line gives nothing",
+   "pass": false,
+   "detail": "not the xterm.js API",
+   "pageErrors": []
+  },
+  "mouse-click": {
+   "title": "A program that asks for the mouse gets clicks",
+   "pass": false,
+   "detail": "got \"\", expected \"\\u001b[<0;6;4M\\u001b[<0;6;4m\"",
+   "pageErrors": []
+  },
+  "mouse-wheel": {
+   "title": "A program that asks for the mouse gets the wheel",
+   "pass": false,
+   "detail": "sent \"\"",
+   "pageErrors": []
+  },
+  "mouse-drag": {
+   "title": "A program that asks for drags gets them",
+   "pass": false,
+   "detail": "sent \"\"",
+   "pageErrors": []
+  },
+  "mouse-hidden": {
+   "title": "A hidden terminal never reports a broken position",
+   "pass": true,
+   "detail": "sent \"\"",
+   "pageErrors": []
+  },
+  "wheel-pager": {
+   "title": "The wheel scrolls less and man",
+   "pass": true,
+   "detail": "sent \"\\u001b[B\\u001b[B\\u001b[B\\u001b[B\"",
+   "pageErrors": []
+  },
+  "kitty-query": {
+   "title": "Kitty keyboard support is announced",
+   "pass": false,
+   "detail": "got \"\", expected \"\\u001b[?1u\"",
+   "pageErrors": []
+  },
+  "kitty-shift-enter": {
+   "title": "Shift+Enter is told apart from Enter",
+   "pass": false,
+   "detail": "sent \"\\r\"",
+   "pageErrors": []
+  },
+  "cyrillic-ctrl-c": {
+   "title": "Ctrl+C interrupts on a Russian keyboard",
+   "pass": false,
+   "detail": "sent \"\\u0003\", in kitty mode \"\\u0003\"",
+   "pageErrors": []
+  },
+  "replies": {
+   "title": "Programs get answers about the terminal",
+   "pass": false,
+   "detail": "position \"\\u001b[3;5R\", device \"\", background \"\", synchronized output \"\"",
+   "pageErrors": []
+  },
+  "focus-reports": {
+   "title": "A program that asks is told about focus",
+   "pass": false,
+   "detail": "got \"\", expected \"\\u001b[O\\u001b[I\"",
+   "pageErrors": []
+  },
+  "focus-kept": {
+   "title": "Opening another terminal leaves the keyboard where it was",
+   "pass": false,
+   "detail": "focus stayed got false, expected true",
+   "pageErrors": []
+  },
+  "theme-change": {
+   "title": "A theme change repaints what is already there",
+   "pass": false,
+   "detail": "background 17,24,39, red cell 249,113,113; expected 255,255,255 and 220,38,38",
+   "pageErrors": []
+  },
+  "colours-set-by-program": {
+   "title": "A program can change a palette colour",
+   "pass": false,
+   "detail": "cell is 249,113,113, expected 0,255,0",
+   "pageErrors": []
+  },
+  "cursor-shape": {
+   "title": "A program can change the cursor to a bar",
+   "pass": false,
+   "detail": "cursor covers 100% of the cell, then 100%",
+   "pageErrors": []
+  },
+  "screen-reader": {
+   "title": "Screen reader mode exposes the text",
+   "pass": false,
+   "detail": "exposed \" \"",
+   "pageErrors": []
+  },
+  "powerline": {
+   "title": "Prompt symbols are drawn in one column",
+   "pass": true,
+   "detail": "53% of the cell drawn, cursor at 2",
+   "pageErrors": []
+  },
+  "images": {
+   "title": "An inline image is shown",
+   "pass": false,
+   "detail": "pixel 17,24,39, expected 255,0,0",
+   "pageErrors": []
+  },
+  "title": {
+   "title": "The window title reaches the app",
+   "pass": true,
+   "detail": "got [\"my title\"], expected [\"my title\"]",
+   "pageErrors": []
+  },
+  "custom-sequences": {
+   "title": "Pane's own sequence handlers still run",
+   "pass": false,
+   "detail": "got \"no parser hooks\", expected [\"hi\"]",
+   "pageErrors": []
+  },
+  "reset-reuse": {
+   "title": "Pane's refresh (reset, then write the saved screen) works",
+   "pass": false,
+   "detail": "got [\"fresh\",\"$ d 1\",\"old 2\",24], expected [\"fresh\",\"$\",\"\",24]",
+   "pageErrors": []
+  },
+  "hide-resize-show": {
+   "title": "A terminal resized while hidden comes back right",
+   "pass": true,
+   "detail": "[\"visible text\",\"while hidden\"], 26% drawn",
+   "pageErrors": []
+  },
+  "many-writes": {
+   "title": "Four terminals survive ten seconds of mixed output and resizes",
+   "pass": true,
+   "detail": "got \"ok\", expected \"ok\"",
+   "pageErrors": []
+  }
+ }
+}

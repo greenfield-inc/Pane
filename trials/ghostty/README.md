@@ -25,6 +25,8 @@ node trials/ghostty/report.mjs        # medians, spreads, load, sample counts, c
 | Run the pass or fail checks | `node trials/ghostty/run.mjs --correctness` |
 | Check that everything works, in a few minutes | `node trials/ghostty/run.mjs --quick --runs 1 --wait 0 --system smoke` |
 | Drive a real program (Linux) | `electron live.cjs --engine ghostty-webgl --script scripts/vim.json --out results/live` |
+| Short live agent session (uses your own login and a little of its limit) | `electron live.cjs --engine ghostty-webgl-2027 --script scripts/live-claude.json --out results/live` |
+| Build the report page from the results | `node report.mjs && node page.mjs` |
 
 New runs are added to the results already there; `--fresh` starts over. The top of `run.mjs` lists every option.
 

@@ -1,0 +1,20 @@
+{
+ "engine": "xterm",
+ "platform": "darwin",
+ "electron": "43.8.3",
+ "startedAt": "2026-12-11T04:21:22.488Z",
+ "results": {
+  "scale-1.25-blocks": {
+   "title": "At 125% scaling, filled cells join without seams",
+   "pass": true,
+   "detail": "0 of 36864 pixels are not filled",
+   "pageErrors": []
+  },
+  "scale-1.25-lines": {
+   "title": "At 125% scaling, box lines are unbroken",
+   "pass": true,
+   "detail": "0 of 144 pixel rows have a gap",
+   "pageErrors": []
+  }
+ }
+}

@@ -1,0 +1,20 @@
+{
+ "engine": "ghostty-webgl-2027",
+ "platform": "win32",
+ "electron": "43.8.3",
+ "startedAt": "2026-12-11T04:18:29.808Z",
+ "results": {
+  "scale-1.5-blocks": {
+   "title": "At 150% scaling, filled cells join without seams",
+   "pass": true,
+   "detail": "0 of 20736 pixels are not filled",
+   "pageErrors": []
+  },
+  "scale-1.5-lines": {
+   "title": "At 150% scaling, box lines are unbroken",
+   "pass": true,
+   "detail": "0 of 108 pixel rows have a gap",
+   "pageErrors": []
+  }
+ }
+}
