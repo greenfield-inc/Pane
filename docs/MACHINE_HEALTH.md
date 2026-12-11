@@ -95,8 +95,9 @@ in Approvals with every choice. Up to three popups stack.
 
 Anything less shows as one small amber toast in the same corner for 5 seconds
 instead: `<machine> is busy` when this computer's memory pressure leaves
-normal (with cards on or off), or a warning card's title. Clicking it opens
-Resources for that machine. Toasts show one at a time. After a toast, that machine stays quiet for an
+normal (with cards on or off), or a warning card's title with its card's icon. Clicking it opens
+Resources for that machine. Toasts show one at a time, never while Settings or onboarding covers the
+window; on closing, only a warning that still applies shows. After a toast, that machine stays quiet for an
 hour, even if it calms down and gets busy again; the hour resets when Pane
 restarts. Warning cards still wait in Approvals and reach your phone as before.
 
@@ -143,7 +144,8 @@ disk card and the desktop notification once per episode when free disk drops
 below the alert figure (5 GB by default). The episode ends when
 free space is back above the warning figure, or 2 GB above where it alerted. A
 linked computer's nearly full disk notifies here too. A card you answered Not now stays held
-for its 24 hours. Resources keeps showing everything, and the switches under Do
+for its 24 hours. The short busy toast still shows, at most once an hour per
+machine. Resources keeps showing everything, and the switches under Do
 it automatically keep working.
 
 ## Other apps

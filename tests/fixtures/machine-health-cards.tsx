@@ -14,7 +14,7 @@ import '../../frontend/src/index.css';
 // ?popup=warning|critical|busy|linked (warnings from two linked machines): the in-window popups and busy toast over a sample window, with Notify commands in window.qaCommands,
 // window.qaResolve(id) ending a card, window.qaSetLevel(level) changing this machine's memory level,
 // and window.qaView() naming the view Open Resources went to.
-declare global { interface Window { qaAnswers: string[]; qaAsked: number; qaCommands: NotifyCommand[]; qaResolve: (id: string) => void; qaSetLevel: (level: HealthLevel) => void; qaView: () => string } }
+declare global { interface Window { qaAnswers: string[]; qaAsked: number; qaCommands: NotifyCommand[]; qaResolve: (id: string) => void; qaSetLevel: (level: HealthLevel) => void; qaSuppress: (suppressed: boolean) => void; qaView: () => string } }
 window.qaAnswers = [];
 window.qaAsked = 0;
 const params = new URLSearchParams(location.search);
@@ -147,11 +147,13 @@ if (popup) {
   window.qaView = () => useNavigationStore.getState().activeView;
 }
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!);
+// window.qaSuppress(true) stands in for Settings covering the window.
+const render = (suppressed: boolean) => root.render(
   popup ? (
     <div className="bg-bg-primary" style={{ minHeight: '100vh', padding: 32 }}>
       <input aria-label="Composer" className="rounded-md border border-border-primary bg-surface-primary px-3 py-2 text-text-primary" placeholder="Typing here" />
-      <HealthCardPopups suppressed={false} />
+      <HealthCardPopups suppressed={suppressed} />
     </div>
   ) : <div className="bg-bg-primary" style={{ padding: 32, minHeight: '100vh' }}>
     <div className="rounded-2xl border border-border-primary bg-surface-primary p-6 shadow-xl" style={{ width: 720 }}>
@@ -165,3 +167,5 @@ createRoot(document.getElementById('root')!).render(
     </div>
   </div>
 );
+window.qaSuppress = render;
+render(false);

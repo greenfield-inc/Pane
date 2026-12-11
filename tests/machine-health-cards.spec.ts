@@ -99,6 +99,23 @@ test.describe('Machine health cards', () => {
     await expect(toast).toHaveCount(0);
   });
 
+  test('pressure that rises and clears while Settings covers the window shows nothing on close', async ({ page }) => {
+    await open(page, 'popup=busy');
+    const toast = page.getByTestId('health-busy-toast');
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.qaSuppress(true));
+    await page.evaluate(() => window.qaSetLevel('warning'));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.qaSetLevel('ok'));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.qaSuppress(false));
+    await page.waitForTimeout(1000);
+    await expect(toast).toHaveCount(0);
+    // The quiet hour never started, so the next busy spell still shows.
+    await page.evaluate(() => window.qaSetLevel('warning'));
+    await expect(toast).toHaveText('studio-07 is busy');
+  });
+
   test('clicking the busy toast opens the Resources view', async ({ page }) => {
     await open(page, 'popup=busy');
     await page.evaluate(() => window.qaSetLevel('warning'));

@@ -56,7 +56,7 @@ export function MachineHealthSettings({ persistence }: { persistence: SettingsPe
   return (
     <SettingsPage title="Machine health" description="Pane watches free disk, memory pressure and every process it started. It removes its own leftovers by itself and asks before anything else; each kind below can be switched to automatic.">
       <SettingsSection title="Notifications">
-        <SettingRow settingId="machine-health-notifications" label="Cards and notifications" description={`About low disk, finished Panes, processes left behind and leaks, on all your computers. When off, Pane still warns you when free disk drops below ${health.diskCriticalGB ?? 5} GB. Resources always shows everything, memory included.`} saveState={persistence.saveStates['machine-health-notifications']}>
+        <SettingRow settingId="machine-health-notifications" label="Cards and notifications" description={`About low disk, finished Panes, processes left behind and leaks, on all your computers. When off, Pane still warns you when free disk drops below ${health.diskCriticalGB ?? 5} GB. When this computer gets busy, a short toast still says so, at most once an hour. Resources always shows everything, memory included.`} saveState={persistence.saveStates['machine-health-notifications']}>
           <ImmediateToggle label="Cards and notifications" value={health.notifications === true} onSave={value => save('machine-health-notifications', { notifications: value })} />
         </SettingRow>
       </SettingsSection>
