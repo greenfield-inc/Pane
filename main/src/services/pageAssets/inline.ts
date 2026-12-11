@@ -5,15 +5,15 @@ import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../../shared/types/notify';
 import { conditionWrap, cssReferences } from './css';
-import { attributeText, htmlParts, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from './html';
+import { attributeText, htmlParts, MAX_HTML_TAGS, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from './html';
 import { imageSize } from './imageSize';
 import { nativeImageResizer, withTimeout, type ImageResizer } from './resize';
 import { inside, probe, readInside, type Probe, type ReadHooks } from './safeRead';
 
 /**
- * A card's linked page and Summary page are read on the machine that holds the approval and sent
+ * A card's linked page and Explainer page are read on the machine that holds the approval and sent
  * to the viewing screen as HTML text, which other machines, the web app and the phone show in a
- * srcdoc frame (the Summary under NOTIFY_SUMMARY_CSP, which loads data: only). Files beside the page
+ * srcdoc frame (the Explainer under NOTIFY_SUMMARY_CSP, which loads data: only). Files beside the page
  * don't travel, so the holding machine puts the page's images, stylesheets and fonts inline as
  * data: URIs when it serves the page. Nothing is stored: it runs on each read, cached while every
  * file it looked at is unchanged.
@@ -41,8 +41,6 @@ const DOWNSCALE_WIDTH = 1600;
 const MAX_OMISSIONS = 50;
 /** Per pass: CSS tokens read, references looked at, distinct paths probed, remote references named. */
 const MAX_CSS_TOKENS = 1_000_000;
-/** Start tags read in one page, before any reference is looked at. */
-const MAX_HTML_TAGS = 100_000;
 const MAX_REFERENCES = 5_000;
 const MAX_PROBES = 1_000;
 const MAX_REMOTE = 50;
@@ -97,7 +95,7 @@ export interface InlineResult {
   /** References sent smaller than they are. */
   downscaled: string[];
   placeholders: Placeholder[];
-  /** Remote http(s) and protocol-relative references: left alone, and blocked in a Summary. At most MAX_REMOTE, then a count. */
+  /** Remote http(s) and protocol-relative references: left alone, and blocked in an Explainer. At most MAX_REMOTE, then a count. */
   remote: string[];
   remoteMore: number;
   /** Even with every image a placeholder the page passed its budget, so it was sent as written. */
@@ -550,7 +548,7 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
       }
       const sheet = await sheetFor(href.value, base, [], 0, pass);
       if (!sheet) return undefined;
-      // A stylesheet becomes a <style>: the Summary's policy allows inline styles only.
+      // A stylesheet becomes a <style>: the Explainer's policy allows inline styles only.
       const open = `<style${media?.value ? ` media="${attributeText(media.value)}"` : ''}>`;
       return [{ sheet, open, close: '</style>', fallback: html.slice(tag.start, tag.end) }];
     }

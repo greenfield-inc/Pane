@@ -648,7 +648,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
 
   // The folders an approval's pages may load files from (D-1): its Pane's worktree and its Session's folder.
   const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
-  // C (T-181): a card's .html links and Summary page, checked for references that won't show on another machine.
+  // C (T-181): a card's .html links and Explainer page, checked for references that won't show on another machine.
   const pageWarningsFor = async (request: NotifyRequest, stored: CardFields | undefined): Promise<string[]> => {
     if (request.resume || request.took !== undefined || request.close !== undefined) return [];
     if (!request.links?.length && !request.summaryPage) return [];
@@ -692,12 +692,12 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   });
 
   commandRegistry.register('notify:remote-snapshot', async () => notify.sharedState());
-  // An approval's Summary (P4): the asker's page or Pane's template, served with no scripts or network.
+  // An approval's Explainer (P4): the asker's page or Pane's template, served with no scripts or network.
   commandRegistry.register('notify:summary-page', async (id: PaneCommandValue, options?: PaneCommandValue): Promise<NotifySummaryPage> => {
     const wanted = decodeBoundary(id, boundary.nonEmptyString);
     const theme = decodeOptionalBoundary(options ?? {}, boundary.object({ theme: boundary.optional(boundary.enumeration('light', 'dark')) }))?.theme ?? 'light';
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
-    if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Summary to show. Nothing was changed.`, 'Open the approval again from Approvals.');
+    if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Explainer to show. Nothing was changed.`, 'Open the approval again from Approvals.');
     return summaryPage(item, theme, approvalScopes(item, scopeLookup));
   });
   commandRegistry.register('notify:remote-command', async (command: PaneCommandValue, sender: PaneCommandValue) => {
@@ -969,7 +969,7 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
  * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
  * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
- * the stored ones, its links or else the stored links, its Summary page or else the stored one),
+ * the stored ones, its links or else the stored links, its Explainer page or else the stored one),
  * and only paths it adds are checked.
  */
 function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] {

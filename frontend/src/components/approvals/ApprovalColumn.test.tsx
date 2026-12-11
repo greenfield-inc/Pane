@@ -51,7 +51,7 @@ describe('ApprovalColumn', () => {
     const visible = text(show(q20, ['a', 'q20', 'b'], 'Back to doozy-overhaul'));
     expect(visible).toContain('2 of 3');
     expect(visible).toContain('Back to doozy-overhaul');
-    expect(visible).toMatch(/Decide Summary PR #2480 doozy-overhaul's tab/);
+    expect(visible).toMatch(/Decide Explainer PR #2480 doozy-overhaul's tab/);
     expect(visible).toContain('Question 1 of 2');
     expect(visible).toContain('Question 2 of 2');
     expect(visible).toContain('Recommended');
@@ -173,7 +173,7 @@ describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
   it('shows the tab the worker says to act in as the main action under the title, and every tab link among its tabs', () => {
     const markup = show(blocked);
     expect(text(button(markup, 'approval-act-in'))).toBe('Open Stripe sign-in');
-    expect(text(markup)).toMatch(/Decide Summary Open Stripe sign-in Staging logs PR #2480/u);
+    expect(text(markup)).toMatch(/Decide Explainer Open Stripe sign-in Staging logs PR #2480/u);
     // A tab link is a tab of its own kind, never the page its pane:// address would load.
     expect(markup).toContain('data-link-panel="signin-tab"');
     expect(markup).not.toContain('data-link-url="pane://');

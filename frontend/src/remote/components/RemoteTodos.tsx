@@ -18,7 +18,7 @@ import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 
 /**
  * The web app's one theme (bootstrap.tsx fixes it to light-rounded), for the pieces of the desktop's
- * to-do and approval screens that ask which theme is on (the approval's Summary).
+ * to-do and approval screens that ask which theme is on (the approval's Explainer).
  */
 const REMOTE_THEME: ThemeContextType = {
   theme: 'light-rounded',

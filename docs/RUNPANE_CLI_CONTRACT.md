@@ -352,7 +352,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.
 - `repos rename`: Rename a repository saved in the running Pane app.
 - `secrets list`: List the Pane secrets on this machine: typed secrets, 1Password references and live leases, with when and where each was set. Never shows a value.
-- `secrets set`: Save a Pane secret, adding or replacing it. Reads the value from stdin.
+- `secrets set`: Save a Pane secret, adding or replacing it, or the website agents start at with it. Reads the value from stdin.
 - `secrets delete`: Delete a Pane secret from this machine and, through sync, from your other machines.
 - `secrets exec`: Run a command with Pane secrets in its environment. Nothing prints a value.
 - `secrets request`: Ask the person for a secret on a masked card. Pane saves what they type as a Pane secret and never returns it.
@@ -373,7 +373,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `browser screenshot`: Pane's browser, shared with the person, signed in as them. Capture the tab as a PNG image.
 - `browser click`: Pane's browser, shared with the person, signed in as them. Click an element by its ref from browser_snapshot, or a point in the page.
 - `browser type`: Pane's browser, shared with the person, signed in as them. Type text into a field by its ref from browser_snapshot.
-- `browser fill`: Pane's browser, shared with the person, signed in as them. Fill a field with a login the person saved for the page's site, without its value ever reaching you.
+- `browser fill`: Pane's browser, shared with the person, signed in as them. Fill a field with a Pane secret, such as a site's password, without its value ever reaching you.
 - `browser press`: Pane's browser, shared with the person, signed in as them. Press a key or chord, such as Enter, Escape, Tab, ArrowDown or Meta+A.
 - `browser select`: Pane's browser, shared with the person, signed in as them. Choose options in a select element by its ref from browser_snapshot.
 - `browser scroll`: Pane's browser, shared with the person, signed in as them. Scroll the page, or an element by its ref, by a number of pixels.
@@ -531,7 +531,7 @@ runpane repos get [--repo <selector>] [--json] [--pane-dir <path>]
 runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]
 runpane repos rename --repo <selector> --name <name> --yes [--json] [--pane-dir <path>]
 runpane secrets list [--project <project>] [--json] [--pane-dir <path>]
-runpane secrets set --project <project> --name <name> --yes [--json] [--pane-dir <path>]
+runpane secrets set --project <project> --name <name> [--site <url,...>] --yes [--json] [--pane-dir <path>]
 runpane secrets delete --project <project> --name <name> --yes [--json] [--pane-dir <path>]
 runpane secrets exec --project <project> [--only <name,...>] [--env <VAR=NAME>]... [--file <name>]... [--pane-dir <path>] -- <command>...
 runpane secrets request --project <project> --name <name> --title <text> --reason <text> [--json] [--pane-dir <path>]
@@ -552,7 +552,7 @@ runpane browser snapshot [--tab <tab-id>] [--json] [--pane-dir <path>]
 runpane browser screenshot [--tab <tab-id>] [--full-page] [--json] [--pane-dir <path>]
 runpane browser click [--tab <tab-id>] (--ref <ref>|--x <x> --y <y>) [--button <left|right|middle>] [--double] [--json] [--pane-dir <path>]
 runpane browser type [--tab <tab-id>] --ref <ref> --text <text> [--clear] [--submit] [--json] [--pane-dir <path>]
-runpane browser fill [--tab <tab-id>] --ref <ref> --project <project> --name <name> [--json] [--pane-dir <path>]
+runpane browser fill [--tab <tab-id>] --ref <ref> --project <project> --name <name> [--confirm-site] [--json] [--pane-dir <path>]
 runpane browser press [--tab <tab-id>] --key <key> [--ref <ref>] [--json] [--pane-dir <path>]
 runpane browser select [--tab <tab-id>] --ref <ref> --values <values> [--json] [--pane-dir <path>]
 runpane browser scroll [--tab <tab-id>] [--ref <ref>] [--dx <pixels>] [--dy <pixels>] [--json] [--pane-dir <path>]
@@ -887,6 +887,7 @@ These flags are consumed by local daemon-control commands:
 --env-remove <name,...>
 --project <project>
 --only <name,...>
+--site <url,...>
 --reason <text>
 --id <lease-id>
 --epoch <epoch>

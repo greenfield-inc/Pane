@@ -2250,7 +2250,7 @@ export function registerRunpaneHandlers(
       const warnings = card ? [...card.warnings] : [];
       const { summaryPage } = card ? summaryFiles(report.summaryPath, card.summaryPage) : {};
       if (card && (summaryPage || card.links?.some(link => 'path' in link && /\.html?$/iu.test(link.path)))) {
-        // C (T-181): the card's .html links and Summary page, checked for references that won't show on
+        // C (T-181): the card's .html links and Explainer page, checked for references that won't show on
         // another machine. Advice only: a check that fails never refuses the report.
         try {
           // The approval this report becomes: the worker's Pane, and the Session it is recorded on.

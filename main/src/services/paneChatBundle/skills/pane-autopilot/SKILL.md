@@ -354,7 +354,7 @@ up and ask:
    --choices '[{"label":"..."},{"label":"..."}]' --links '[{"label":"<file>","path":"<absolute path>"}]' --about-session "<Session>" --json`.
    `--about-session` names the Session it is about, when it is about one. It
    lives on this machine. Pane files it under "Autopilot" in Approvals and shows
-   it violet, "written by Autopilot". Pane builds its Summary from the
+   it violet, "written by Autopilot". Pane builds its Explainer from the
    fields: a title of about 80 characters, context as why it matters, each
    choice with what it does (`detail`) and one `recommended`, and links to
    every reference, other approvals included

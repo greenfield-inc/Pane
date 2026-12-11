@@ -8626,7 +8626,7 @@ describe('runpane IPC handlers', () => {
     });
 
     // T-181 review 2: the report's page check uses the scope of the approval the report becomes.
-    it('checks a blocked report\'s Summary page with the scope of its Session: a sibling folder there is fine, outside it is named', async () => {
+    it('checks a blocked report\'s Explainer page with the scope of its Session: a sibling folder there is fine, outside it is named', async () => {
       const session = sessionWorkspacePath('sess-pages');
       fs.mkdirSync(path.join(session, 'pages', 'q1'), { recursive: true });
       fs.mkdirSync(path.join(session, 'pages', 'shots'), { recursive: true });
