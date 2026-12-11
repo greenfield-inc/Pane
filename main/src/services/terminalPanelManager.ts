@@ -136,8 +136,6 @@ const INPUT_SETTLE_QUIET_MS = 300;
 const INPUT_SETTLE_MAX_MS = 3000;
 /** A key pressed this recently may not be on the screen yet. */
 const VIEWER_TYPING_MS = 1_000;
-/** The longest a person's keys wait while Pane types. */
-const VIEWER_HOLD_MAX_MS = 5_000;
 const CLAUDE_INPUT_SETTLE_MIN_MS = 150;
 const CODEX_INPUT_SETTLE_MIN_MS = 500;
 const CODEX_SUBMIT_SEQUENCE = '\x1b[13;5u\r';
@@ -1760,25 +1758,20 @@ export class TerminalPanelManager extends EventEmitter {
 
   /**
    * Runs `type`, which pastes a message and then presses Enter, and keeps what the person types
-   * meanwhile until it is done, so Enter never sends their text. Undefined, with nothing typed, when
-   * they typed a moment ago: the screen may not show it yet.
+   * meanwhile until it is done, so Enter never sends their text. `type` must end by itself. Returns
+   * undefined, with nothing typed, when they typed a moment ago: the screen may not show it yet.
    */
   async typeUndisturbed<T>(panelId: string, type: () => Promise<T>): Promise<T | undefined> {
     const terminal = this.terminals.get(panelId);
     if (!terminal) return type();
     if (terminal.heldViewerInput || Date.now() - (terminal.viewerInputAt ?? 0) < VIEWER_TYPING_MS) return undefined;
-    terminal.heldViewerInput = [];
-    const release = () => {
-      const held = terminal.heldViewerInput;
-      terminal.heldViewerInput = undefined;
-      if (held?.length && this.terminals.get(panelId) === terminal) this.writeToTerminal(panelId, held.join(''));
-    };
-    const longest = setTimeout(release, VIEWER_HOLD_MAX_MS);
+    const held: string[] = [];
+    terminal.heldViewerInput = held;
     try {
       return await type();
     } finally {
-      clearTimeout(longest);
-      release();
+      terminal.heldViewerInput = undefined;
+      if (held.length > 0 && this.terminals.get(panelId) === terminal) this.writeToTerminal(panelId, held.join(''));
     }
   }
 
