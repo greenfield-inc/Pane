@@ -23,7 +23,7 @@ On Windows, Pane also registers inside each WSL distro that has a saved WSL repo
 
 On macOS and Linux, the registered command is `<Pane data dir>/bin/runpane mcp`, the [runpane shim](RUNPANE_BUNDLED_CLI.md) Pane rewrites at every start. The shim sets `ELECTRON_RUN_AS_NODE=1` itself and runs the runpane CLI bundled with Pane, so the server is always a plain Node process, whatever environment the client passes. If Pane could not install the shim, it registers the Windows form below until a later start installs it.
 
-On Windows, and inside WSL, the registered command is the Pane executable with `ELECTRON_RUN_AS_NODE=1` in the entry's environment, running a copy of the runpane CLI at `<Pane data dir>/mcp/runpane/dist/cli.js`. A client that drops that variable still gets the MCP server: the installed Pane, started with a script as its first argument, runs that script as Node and never opens a window.
+On Windows, and inside WSL, the registered command is the Pane executable with `ELECTRON_RUN_AS_NODE=1` in the entry's environment, running a copy of the runpane CLI at `<Pane data dir>/mcp/runpane/dist/cli.js`. A client that drops that variable still gets the MCP server: the installed Pane, started with a script as its first argument, runs that script as Node, never opens a window, and on macOS leaves the Dock.
 
 No Node.js or npm install is needed. Only packaged builds register; a development build never touches your agent config. An entry in the older form (the Pane executable on macOS and Linux) is moved to the shim at the next Pane start.
 

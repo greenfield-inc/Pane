@@ -9,6 +9,9 @@ import { scriptLaunchArgs } from './utils/runtimeMode';
 
 const scriptArgs = app.isPackaged ? scriptLaunchArgs() : null;
 if (scriptArgs) {
+  // macOS has already registered this process as an app, so it would sit in the Dock, bouncing,
+  // for as long as the server runs.
+  app.dock?.hide();
   const result = spawnSync(process.execPath, scriptArgs, { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
   process.exit(result.status ?? 1);
 }
