@@ -12,18 +12,25 @@ Pane is a free, open-source desktop app for running AI coding agents on Windows,
 
 Two words to know. A **Session** is a chat with a lead agent that runs your other agents. A **Pane** is a workspace for one feature, with its own branch and agents.
 
-It's built on real terminals, so it runs Claude Code, Codex, Cursor, OpenCode and any other command-line agent, including your own. Prefer a chat? Claude Code, Codex, Cursor, OpenCode and Antigravity can also run in a chat tab.
+It's built on real terminals, so it runs Claude Code, Codex, Cursor, OpenCode and any other command-line agent, including your own. Prefer a chat? Claude Code, Codex, OpenCode and Antigravity can also run in a chat tab on Windows, macOS and Linux. Cursor runs in chat on macOS and Linux, and in a terminal on macOS, Linux and WSL.
 
 **[Download](https://runpane.com)** · [iPhone](https://apps.apple.com/app/id6808839038) · [Android](https://runpane.com/download/android) · [Docs](https://runpane.com/docs) · [How Pane compares](#how-pane-compares) · [Discord](https://discord.gg/BdMyubeAZn)
 
+macOS and Linux:
+
 ```bash
-# macOS and Linux
 curl -fsSL https://runpane.com/install.sh | sh
+```
 
-# macOS, with Homebrew
+macOS, with Homebrew:
+
+```bash
 brew install --cask greenfield-inc/tap/pane
+```
 
-# Windows (PowerShell)
+Windows (PowerShell):
+
+```powershell
 irm https://runpane.com/install.ps1 | iex
 ```
 
@@ -46,15 +53,15 @@ irm https://runpane.com/install.ps1 | iex
 
 - **Hand over a whole feature.** Open a Session and describe what you want. The lead agent plans the work, starts the others, can have them review each other, and brings you the decisions.
 - **Use the agents you already pay for.** Run Claude Code, Codex, Cursor, OpenCode, Pi, Antigravity or any other command-line agent, side by side, with your existing logins.
-- **Run ten things at once.** Every feature gets its own folder, branch and ports, with your `.env` files copied in, so agents on different features stay out of each other's way.
-- **Walk away.** Your agents keep working on your computer while you're away from it, and your phone shows when one needs you. Answer from the iPhone or Android app, any browser, or smart glasses. For overnight runs, turn on **Keep awake** in Settings, or [run Pane on an always-on machine](#remote-pane).
+- **Run ten things at once.** Every feature gets its own folder and branch, so agents on different features stay out of each other's way. Pane copies your `.env` files in by default, and gives each feature a block of ten ports its run script can use.
+- **Walk away.** Your agents keep working on your computer while you're away from it, and your phone shows when one needs you. Answer from the iPhone or Android app, any browser, or smart glasses. For overnight runs, plug your computer in and make sure **While plugged in** is checked under **Keep awake** in Settings, or [run Pane on an always-on machine](#remote-pane).
 - **Use every computer you own.** Your Mac, your Windows PC and your Linux server share one sidebar. An agent on one can start work on another, and a dev server running there opens at `localhost` here.
-- **Let agents test what they build.** They open your app in a browser tab that's already signed in as you, or boot an iOS simulator or Android emulator. You watch, and you can take over with a click.
+- **Let agents test what they build.** They open your app in a browser tab that shares your Pane browser sign-ins, or boot an iOS simulator or Android emulator. You watch, and you can take over with a click.
 - **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back, without opening a tab.
-- **Keep API keys out of the chat.** An agent asks for a key on a masked card, then uses it without seeing the value. It works with 1Password too.
+- **Keep API keys out of the chat.** An agent asks for a key on a masked card. The card keeps the key out of the chat, and [Pane hands it to the command](docs/PANE_SECRETS.md) that needs it. It works with 1Password too.
 - **Review and ship in the same window.** Read the diff, then commit, rebase and merge from the keyboard.
 
-Agents can operate all of this themselves, through the [`runpane` command](#agent-operable-cli) and an [MCP server](docs/PANE_MCP.md).
+Agents can start other agents, open Panes, use browser tabs, ask you a question, and commit and push, through the [`runpane` command](#agent-operable-cli) and an [MCP server](docs/PANE_MCP.md).
 
 ## How Pane compares
 
@@ -64,13 +71,13 @@ Last checked December 10, 2026, against each product's own site, docs and public
 |---|---|---|---|---|---|---|
 | **What it is** | Desktop app for running coding agents on all your computers | Desktop, web and phone app that runs agents as chat threads | Terminal app, with a server on each machine you use | Agents in Capy's cloud or on your computers | Desktop app for agents, with cloud workspaces from the Team plan up | Mac app for agents, with cloud workspaces on paid plans |
 | **Desktop** | Windows, macOS, Linux, and repos inside WSL | Windows, macOS, Linux, and WSL | macOS. Windows app in alpha | Windows, macOS, Linux | macOS. Linux build is experimental | macOS |
-| **Agents you can run** | Any CLI agent, including your own. Claude Code, Codex, Cursor, OpenCode, Pi and Antigravity are built in | Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent | Any program that runs in a terminal | Capy's own agent, on the model you pick | Claude Code, Codex, Cursor and other CLI agents | Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity |
+| **Agents you can run** | Any CLI agent, including your own. Claude Code, Codex, OpenCode, Pi and Antigravity are built in, and so is Cursor on macOS, Linux and WSL | Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent | Any program that runs in a terminal | Capy's own agent, on the model you pick, or the Claude Agent SDK with your Claude plan | Claude Code, Codex, Cursor and other CLI agents | Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity. Other terminal agents in Big Terminal Mode (experimental) |
 | **How you work with them** | Each agent's real terminal, or a chat | Chat, with a terminal drawer | Real terminals | Chat | Real terminals, or a chat | Chat, with terminal tabs |
 | **Agents that run agents** | Talk to one agent in a Session. It starts the others, on any linked computer, and brings you the decisions | An agent hands tasks to others on any provider, and to linked computers (beta) | Agents start, watch and message other agents on any host | A Captain directs a crew of threads in one project | Claude Code or Codex coordinates workers in other workspaces | Agents create workspaces, start other agents and wait for replies |
 | **More than one computer** | All your computers in one sidebar, over Pane's encrypted relay, Tailscale or SSH | Local network, Tailscale, SSH or T3 Connect | Any machine running a Rex server, over its encrypted relay, Tailscale or SSH | Your computers and Capy's cloud. Work can move between them | Remote access on Pro | Your Mac, plus cloud workspaces on Pro |
 | **Away from your desk** | iPhone and Android apps, any phone's browser, and smart glasses | iPhone and Android apps, and a web app | iPhone and iPad app | Your phone's browser | iPhone, iPad and Android apps, on Pro | iPhone app |
-| **Agents try the app they built** | A browser tab signed in as you, iOS simulators and Android emulators | Browser preview, iOS simulators, Android emulators and Android phones | Your own tools, in the terminal | A browser on its cloud machine. Cloud phones on Pro | Browser tab agents can drive. Desktop apps through an add-on | Browser tab in each workspace |
-| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account | Free on your own computers, with an account. Paid plans from $20 a month, billed monthly | Free for one person. Pro is $20 per person a month | Free on your Mac. Cloud needs a paid plan |
+| **Agents try the app they built** | A browser tab that shares your Pane browser sign-ins, iOS simulators and Android emulators | Browser preview, iOS simulators, Android emulators and Android phones | Your own tools, in the terminal | A browser on its cloud machine, and the iOS Simulator on your Mac. Cloud phones on Pro | Browser tab agents can drive. Desktop apps through an add-on | Browser tab in each workspace |
+| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account | Free on your own computers, with an account. Paid plans from $20 a month, billed monthly | Free for one person. Pro is $20 per person a month, billed monthly | Free on your Mac. Cloud needs a paid plan |
 | **Source code** | Open source, AGPL-3.0 | Open source, MIT | Not published | Closed | Open source, MIT | Closed |
 
 Read more: [Pane and T3 Code](https://runpane.com/compare/t3-code) · [Pane and Rex](https://runpane.com/compare/rex) · [Pane and Conductor](https://runpane.com/compare/conductor) · [Pane and Paradev](https://runpane.com/compare/superset) · [all comparisons](https://runpane.com/alternatives)
@@ -85,9 +92,9 @@ AI coding agents are incredible. Claude Code can work autonomously for hours. Co
 
 **The way you interact with them is.**
 
-Managing AI agents right now feels like air traffic control with a walkie-talkie. You're juggling terminal windows. Copy-pasting between tabs. Losing track of which agent is on which branch. Alt-tabbing between your diff viewer, your terminal, your git client, and your editor. The agents are fast — but your tools make you slow.
+Managing AI agents right now feels like air traffic control with a walkie-talkie. You're juggling terminal windows. Copy-pasting between tabs. Losing track of which agent is on which branch. Alt-tabbing between your diff viewer, your terminal, your git client, and your editor. The agents are fast, but your tools make you slow.
 
-And then there's git worktrees. Everyone agrees worktrees are the right way to run parallel agents — isolated branches, no conflicts, clean separation. But actually using them? It's miserable. `git worktree add`, `git worktree remove`, remembering paths, tracking which worktree is on which branch, cleaning up stale ones, rebasing back to main, squashing commits before merging. Even experienced developers fumble the workflow. It's powerful infrastructure with terrible UX.
+And then there's git worktrees. Everyone agrees worktrees are the right way to run parallel agents: isolated branches, no conflicts, clean separation. But actually using them? It's miserable. `git worktree add`, `git worktree remove`, remembering paths, tracking which worktree is on which branch, cleaning up stale ones, rebasing back to main, squashing commits before merging. Even experienced developers fumble the workflow. It's powerful infrastructure with terrible UX.
 
 Pane makes worktrees invisible. Create a Pane, and Pane makes the worktree. Archive it, and Pane cleans it up. You hit a shortcut, Pane rebases from main. You never type `git worktree` again. All the isolation benefits, none of the pain.
 
@@ -105,21 +112,21 @@ Each of these is a small thing. Together they compound fast.
 | **Agent-Operable CLI** | Pane ships with `runpane agent-context`, `runpane repos add`, and `runpane panes create`, so a coding agent can discover Pane's command schema, register a repo, open a Pane for each new issue, and add agent tabs to existing Panes for review and fixes (one Pane per feature). Claude Code, Codex, and Cursor get the same commands as MCP tools, and Claude can also get them, with Pane's skills, from the [Pane Claude plugin](claude-plugin/README.md). | [Contract](docs/RUNPANE_CLI_CONTRACT.md) · [MCP](docs/PANE_MCP.md) |
 | **Open in Pane links** | Put a button on a web page, in docs or in a chat message that starts Claude, Codex or another agent on your prompt in Pane. The person sees the prompt and presses Start; without Pane installed, the link offers the download. Build one with `runpane links create --prompt "..." --web` or **Create Open in Pane link…** in the Command Palette. | [Open in Pane links](docs/OPEN_IN_PANE_LINKS.md) |
 | **Approvals** | Agents ask you through the `notify` MCP tool instead of waiting in their terminal. Inside Pane, an Approvals row in the sidebar opens everything that waits on you, newest first, or by Session or project, beside that Session's live tabs; in the background, a system notification and the app badge tell you, or turn on floating cards to answer over other apps. ⌃⇧Space answers the whole queue by keyboard. In a Session, workers relay to their orchestrator, which posts for them. A Pane desktop shows the questions of every machine it has saved, and your phone gets an alert. | [Approvals](docs/PANE_NOTIFY.md) |
-| **Pane secrets** | An agent asks you for an API key on a masked card, then runs its command with `runpane secrets exec`; the value never enters chat. Secrets are shared by every agent and synced to every machine you have saved, and Project Settings variables can point at them. | [Pane secrets](docs/PANE_SECRETS.md) |
+| **Pane secrets** | An agent asks you for an API key on a masked card, then runs its command with `runpane secrets exec`. The card keeps the value out of the chat, and Pane hands it to the command. Secrets are shared by every agent and synced to every machine you have saved, and Project Settings variables can point at them. | [Pane secrets](docs/PANE_SECRETS.md) |
 | **Game controllers** | Drive Pane on desktop or the phone with an Xbox, PlayStation or Switch-style pad: the stick moves a focus ring, + opens the next thing that needs you, holding R2 dictates into the box, and Y sends. Letters follow what is printed on your pad. | [Game controllers](docs/CONTROLLERS.md) |
 | **Pane on Even G2 glasses** | See every Notify card from all your computers on Even Realities G2 glasses, answer with the R1 ring or your voice, and open any Pane's live terminal to read it and dictate into it. Pair once from the Pane phone app. | [Even G2 glasses](docs/EVEN_G2_GLASSES.md) |
 | **Machine health** | Pane watches free disk, memory pressure and every process it started, on this computer and each one you linked. It removes its own leftovers by itself, asks once before archiving finished Panes or clearing agent temp files, and warns about a likely memory leak. Resources, the gauge beside the machine switcher, shows what each Pane costs and frees it in one click, and lists the other apps on the machine with a stop button for each; agents clean up with `runpane machine cleanup`. | [Machine health](docs/MACHINE_HEALTH.md) |
 | **To-dos** | (experimental, turn it on in Settings) One list of the work you want agents to do. Each to-do you start gets its own Session and orchestrator, carries its plans, PRs and findings as attachments, and asks for your review when it is done. Pane keeps an in-progress to-do moving (it reminds, then restarts, then asks you) and holds new to-do agents while the machine is busy. | [To-dos](docs/TODOS.md) |
-| **Loops** | Run an agent or command on a schedule, such as a nightly bug sweep. Each run is a new Pane in a fresh worktree, ready to review. | [Loops](docs/LOOPS.md) |
+| **Loops** | Run an agent or command on a schedule, such as a nightly bug sweep. In a project, each run is a new Pane in a fresh worktree, ready to review. In a Session, each run sends the prompt to the lead agent. | [Loops](docs/LOOPS.md) |
 | **@mention Terminals** | Type `@` in any terminal to pull the last 500 lines from another pane's terminal directly into your context, no copy-paste required. Turn it off in Settings → Terminal. | <img src="images/qol-at-mention.png" alt="Cross-terminal @mention picker" width="420"> |
 | **Clipboard Shortcuts** | `Cmd+Option+[key]` on macOS (`Ctrl+Alt+[key]` on Windows and Linux) pastes any saved text snippet instantly, so your most-used prompts are one keystroke away forever. | <img src="images/qol-clipboard.png" alt="Terminal clipboard shortcuts popover" width="280"> |
 | **Terminal Popover** | Highlight any text in a terminal and an intelligent popover offers the right action: copy, open in browser, or show in explorer. Right-click offers the same actions, plus Paste and Select All. Prefer copy on select? Turn it on in Settings → Terminal. | <img src="images/qol-terminal-popover.png" alt="Terminal text selection popover" width="420"> |
 | **Custom Links** | Turn any pattern in terminal output into a link: an issue key like `PROJ-123` opens your tracker, a build number opens CI. Set a regex and a URL with `$0`–`$9` in Settings → Links, then click. | |
 | **Built-in Browser** | Preview any URL in a tab next to your terminals so every pane can see its own running dev server without alt-tabbing. When a Pane's terminal or agent starts a web server, Pane offers to open a live preview of it beside the agent; the preview is that Pane's tab, so it follows the Pane. A new tab, or the address bar's Ports button, lists every port listening on the machine, grouped by the Pane that started it. A tab's page runs on the computer that owns its Pane; another desktop, the web app and the phone app show their own copy, and a live stream of the host's page while an agent acts on it ([how](docs/BROWSER_AGENTS.md#on-another-screen)), and the phone app's Explorer tab browses, edits and previews the worktree's files ([how](docs/SELF_HOSTED_REMOTE_DAEMON.md#files-on-the-phone)). Links in terminals, chats and cards, and links opened by tools like `gh pr view --web`, open in a Pane browser tab beside where you clicked; Settings → Links sends them to your system browser instead ([Links](docs/BROWSER_AGENTS.md#links)). Save a site's password or PIN as a login and your agent signs in with it there, never seeing it ([Saved logins](docs/BROWSER_AGENTS.md#saved-logins)). To sign in with your password manager on the computer that runs the tab, use **Open in your browser**, or see which desktop apps may fill the tab ([Passwords in browser tabs](docs/BROWSER_PASSWORDS.md)). | <img src="images/qol-browser.png" alt="Built-in browser tab previewing a local dev server" width="420"> |
-| **Status Cues** | Every AI pane reports its state at a glance — a red dot when an agent is blocked waiting on your approval, a blue cue while it works, and a "done" cue when it finishes while you're looking elsewhere. The same rollup colors the project dots and pane tabs, on the desktop and in the phone app, so a whole screen of parallel agents reads in one glance. Any program can also report its own state with the OSC 7501 escape sequence ([Program status](docs/PROGRAM_STATUS.md)). | <img src="images/qol-status-dots.png" alt="Session agent status dots: blocked, working, done" width="280"> |
+| **Status Cues** | Every AI pane reports its state at a glance: a red dot when an agent is blocked waiting on your approval, a blue cue while it works, and a "done" cue when it finishes while you're looking elsewhere. The same rollup colors the project dots and pane tabs, on the desktop and in the phone app, so a whole screen of parallel agents reads in one glance. Any program can also report its own state with the OSC 7501 escape sequence ([Program status](docs/PROGRAM_STATUS.md)). | <img src="images/qol-status-dots.png" alt="Session agent status dots: blocked, working, done" width="280"> |
 | **Jump + Refresh** | Jump to top, jump to bottom, or hard-refresh any terminal from the toolbar to unstick a frozen state in one click. | <img src="images/qol-jump-refresh.png" alt="Terminal jump and refresh controls" width="120"> |
-| **Auto Secrets Copy** | Every pane automatically mirrors `.env` files and secrets from your root project so your worktree is runnable the moment it's created. | |
-| **Isolated Ports** | Each pane runs on its own port range automatically, so you can spin up five dev servers in parallel without a single conflict. | |
+| **Auto Secrets Copy** | Every Pane starts with copies of the `.env` files from your root project. Choose what gets copied in Settings. | |
+| **Isolated Ports** | Each Pane gets a block of ten ports, starting at `PANE_PORT`. Use it in your run script, such as `npm run dev -- --port $PANE_PORT`, to run dev servers side by side. | |
 | **Terminal Rendering Patches** | Claude Code's scroll-jump bug (long conversations snapping to top when you scroll up) is fixed here, even though it's still broken in Claude Code itself. | |
 | **Drag and Drop** | Drop a file of any size into a terminal and it lands exactly where you need it, with progress while it copies. | |
 
@@ -208,7 +215,7 @@ Integration keys (voice dictation, iPhone notifications) set on one host reach y
 
 ## Pane Workspaces
 
-Your agent can work across your Macs, Windows PCs, and Linux machines. Read a file on your desktop, run a command on your build machine, or check the agents running on your laptop — from the same terminal.
+Your agent can work across your Macs, Windows PCs, and Linux machines. Read a file on your desktop, run a command on your build machine, or check the agents running on your laptop, all from the same terminal.
 
 On Tailscale, workspaces use your Tailscale login, with no SSH keys or pairing codes. Install and sign in to Tailscale on both machines, enable HTTPS Certificates in the Tailscale admin console (see [setup](docs/RUNPANE_WORKSPACES.md#turning-it-on)), and keep Pane running on the machine you want to reach. Workspaces are on by default for the normal desktop install; `runpane workspace list` shows which machines are answering. Other people's machines on your tailnet appear too, labeled with their owner, and answer when their owner sets Who can connect to Everyone on tailnet. Tagged devices are refused. Computers you linked in Pane appear too, one entry each, and answer with Tailscale off; link one with no screen with `runpane link '<link>'`.
 
@@ -261,7 +268,7 @@ See the [handoff guide](main/src/services/paneChatBundle/skills/handoff/SKILL.md
 
 ## Pane Chat
 
-Pane Chat is the global orchestrator terminal for a Pane workspace. It is not tied to a repository or worktree. It starts from the Pane data directory, reads a generated local runtime context, and uses the `runpane` CLI to inspect and operate the workspace.
+Pane Chat is the global orchestrator terminal for a Pane workspace. It works across every repository and worktree. It starts from the Pane data directory, reads a generated local runtime context, and uses the `runpane` CLI to inspect and operate the workspace.
 
 Use it for the work that spans panes:
 
@@ -288,13 +295,13 @@ Pane Chat and named Sessions support Claude, Codex, Cursor, OpenCode, Pi, and An
 
 Any agent in a Pane can boot an iOS Simulator or Android emulator, see it, drive it, and build an app to it with the `device_*` tools (or `runpane devices`). The live screen opens in a tab beside the agent, and chat tabs show a live card. On Windows and Linux, iOS runs on a Mac you linked, with no SSH: Pane syncs the worktree there and builds it. Panes share a small pool of simulators that shut down when idle. See [Devices](docs/DEVICES.md).
 
-Agents can also drive the browser tabs of their Pane with the `browser_*` tools (or `runpane browser`): open a page beside the chat, read it as an accessibility tree, click, type, take screenshots and run scripts, signed in as you. You see who is driving and take over by touching the page. See [Browser tools](docs/BROWSER_AGENTS.md).
+Agents can also drive the browser tabs of their Pane with the `browser_*` tools (or `runpane browser`): open a page beside the chat, read it as an accessibility tree, click, type, take screenshots and run scripts, with the sign-ins you have in Pane's browser. You see who is driving and take over by touching the page. See [Browser tools](docs/BROWSER_AGENTS.md).
 
 ---
 
 ## Agent-Operable CLI
 
-Pane is not just a place where agents run. It exposes a stable `runpane` CLI contract that agents can use to manage the workspace for you.
+Pane exposes a stable `runpane` CLI contract that agents can use to manage the workspace for you.
 
 For example, you can ask an agent to create panes for a set of GitHub issues and start Codex, Claude Code, Cursor, or any terminal command in each one. The agent can inspect the available Pane commands, register the current repository and set its Project Settings if needed, and create panes with initial instructions:
 
@@ -322,13 +329,13 @@ See [Runpane CLI Contract](docs/RUNPANE_CLI_CONTRACT.md) for the full schema and
 
 ![A saved repository opens into a Pane with a worktree and branch; terminal panels in that Pane share the worktree](docs/assets/pane-workspaces.png)
 
-Two primitives: **panes** and **tabs**. One pane per feature, one worktree each. Inside every pane, everything lives in tabs — agents, diff viewer, file explorer, git tree, logs, multiple terminals. Create a pane, get an isolated workspace. Delete a pane, everything cleans up. Your agents never step on each other, and every tab persists across restarts.
+Two primitives: **panes** and **tabs**. One pane per feature, one worktree each. Inside every pane, everything lives in tabs: agents, diff viewer, file explorer, git tree, logs, multiple terminals. Create a pane, get an isolated workspace. Delete a pane, everything cleans up. Your agents never step on each other, and every tab persists across restarts.
 
-Your agents already talk to Linear, Jira, GitHub, and Slack through MCPs and CLI tools. The terminal is the universal integration layer. Pane doesn't re-integrate what your agents already access — it gives them a place to run.
+Your agents already talk to Linear, Jira, GitHub, and Slack through MCPs and CLI tools. The terminal is the universal integration layer. In Pane, your agents keep the tools and connections they already have.
 
-Pane also lets those agents operate the workspace itself. With the `runpane` CLI, an agent can list saved repositories, register a new repo, create panes, open terminal-backed agent tabs, and seed the first prompt. That means "set up panes for these issues and start the discussion skill" can be one instruction, not a manual UI checklist.
+Pane also lets those agents operate the workspace itself. With the `runpane` CLI, an agent can list saved repositories, register a new repo, create panes, open terminal-backed agent tabs, and seed the first prompt. That means "set up panes for these issues and start the discussion skill" can be one instruction.
 
-Other tools build custom chat UIs that only work with agents they've explicitly added support for. Pane gives every agent a real terminal. "Future CLI agent support" isn't a roadmap item here — it's the default. You bring the agents, Pane makes them fly.
+Pane gives every agent a real terminal, so a new command-line agent runs the day it comes out. You bring the agents, Pane makes them fly.
 
 ---
 
@@ -434,25 +441,25 @@ runpane setup
 
 - **Git** installed and available in PATH
 - At least one AI coding agent CLI installed and signed in:
-  - [Claude Code](https://code.claude.com/docs/en/setup) — `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `npm install -g @anthropic-ai/claude-code`), then `claude auth login`
-  - [Codex](https://github.com/openai/codex) — `curl -fsSL https://chatgpt.com/codex/install.sh | sh` (on Windows, `npm install -g @openai/codex`), then `codex login`
-  - [Cursor Agent](https://cursor.com/docs/cli/installation) — `curl https://cursor.com/install -fsS | bash` (macOS/Linux, or inside WSL on Windows), then `cursor-agent login`
-  - [OpenCode](https://opencode.ai/docs) — `curl -fsSL https://opencode.ai/install | bash` (on Windows, `npm install -g opencode-ai`), then `opencode auth login`
-  - [Pi](https://pi.dev) — `npm install -g @earendil-works/pi-coding-agent` (0.76.0 or newer), then `/login` inside `pi`
-  - [Antigravity CLI](https://antigravity.google/docs/getting-started) — `curl -fsSL https://antigravity.google/cli/install.sh | bash` (on Windows, `irm https://antigravity.google/cli/install.ps1 | iex`), then sign in inside `agy`
-  - [Aider](https://aider.chat/) — `pip install aider-chat`
-  - [Goose](https://github.com/block/goose) — or any other CLI agent
+  - [Claude Code](https://code.claude.com/docs/en/setup): `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `npm install -g @anthropic-ai/claude-code`), then `claude auth login`
+  - [Codex](https://github.com/openai/codex): `curl -fsSL https://chatgpt.com/codex/install.sh | sh` (on Windows, `npm install -g @openai/codex`), then `codex login`
+  - [Cursor Agent](https://cursor.com/docs/cli/installation): `curl https://cursor.com/install -fsS | bash` (macOS/Linux, or inside WSL on Windows), then `cursor-agent login`
+  - [OpenCode](https://opencode.ai/docs): `curl -fsSL https://opencode.ai/install | bash` (on Windows, `npm install -g opencode-ai`), then `opencode auth login`
+  - [Pi](https://pi.dev): `npm install -g @earendil-works/pi-coding-agent` (0.76.0 or newer), then `/login` inside `pi`
+  - [Antigravity CLI](https://antigravity.google/docs/getting-started): `curl -fsSL https://antigravity.google/cli/install.sh | bash` (on Windows, `irm https://antigravity.google/cli/install.ps1 | iex`), then sign in inside `agy`
+  - [Aider](https://aider.chat/): `pip install aider-chat`
+  - [Goose](https://github.com/block/goose), or any other CLI agent
 
 ---
 
 ## Usage
 
 1. **Open Pane** and create or select a project (any git repository)
-2. **Create a pane** — enter a prompt and pick your agent
-3. **Add tabs** — launch a Claude, Codex, Cursor, OpenCode, Pi, or Antigravity terminal, diff viewer, file explorer, or any CLI tool
-4. **Work in parallel** — create multiple panes for different approaches
-5. **Review diffs** — see what changed with the built-in diff viewer
-6. **Ship** — commit, rebase, and merge from keyboard shortcuts
+2. **Create a pane**: enter a prompt and pick your agent
+3. **Add tabs**: launch a Claude, Codex, Cursor, OpenCode, Pi, or Antigravity terminal, diff viewer, file explorer, or any CLI tool
+4. **Work in parallel**: create multiple panes for different approaches
+5. **Review diffs**: see what changed with the built-in diff viewer
+6. **Ship**: commit, rebase, and merge from keyboard shortcuts
 
 OpenCode's native terminal integration starts a new conversation bare, saves the ID OpenCode prints when it exits (`opencode -s <id>`), and resumes that exact ID in project tabs, Pane Chat, and named Sessions. A conversation still running when Pane quits has no saved ID yet, so it starts fresh next time. OpenCode Sessions require supported direct commands, not wrappers or custom-resume templates.
 
@@ -507,13 +514,13 @@ backend is unavailable, the submission fails rather than using desktop totals.
 
 ## The Windows Problem
 
-You shouldn't have to change computers to run coding agents. Pane is the same app on Windows, macOS and Linux. On Windows it runs your agents in real Windows terminals, and opens your repos inside WSL beside the ones on your Windows drives.
+Run coding agents on the computer you already have. Pane is a desktop app for Windows, macOS and Linux. On Windows, Claude Code, Codex, OpenCode, Pi, Antigravity and other Windows command-line agents run in real Windows terminals. Repos inside WSL open beside the ones on your Windows drives, and their agents, Cursor included, run in terminals inside WSL.
 
 ---
 
 ## Who Pane Is For
 
-- **Developers on any OS**: Mac, Windows, and Linux are all first-class citizens, with no "Mac-first with a Windows waitlist"
+- **Developers on any OS**: Pane has desktop apps for Windows, macOS and Linux, and opens repos inside WSL
 - **Multi-agent users** who run Claude Code, Codex, Cursor, Aider, or Goose depending on the task and want one app to manage them all
 - **Keyboard-driven developers** who want Superhuman-level speed in their AI-assisted coding workflow
 - **Teams** where different engineers use different agents and need a consistent workflow layer
@@ -524,16 +531,16 @@ You shouldn't have to change computers to run coding agents. Pane is the same ap
 ## FAQ
 
 **"Isn't this just tmux with extra steps?"**
-tmux is from 2007. Pane is a modern desktop app with a built-in diff viewer, file explorer, git workflow, Search launcher, browser tab, resource manager, persistent state, cross-terminal context sharing, and (unlike tmux) it works on Windows. tmux is a terminal multiplexer; Pane is a workstation for managing AI coding agents.
+tmux is a terminal multiplexer. Pane is a desktop app for managing AI coding agents, on Windows, macOS and Linux, with a diff viewer, file explorer, git workflow, Search launcher, browser tab and resource manager built in. Your tabs come back when you reopen it.
 
 **"What if a new AI agent comes out tomorrow?"**
-You just run it. Pane doesn't bundle agents or lock you in. If it runs in a terminal, it runs in Pane, instantly. No plugins, no SDK, no waiting for support.
+You just run it. If it runs in a terminal, it runs in Pane, with the login and settings it already has.
 
 **"Do I have to know how git worktrees work?"**
 No. Pane creates and tears down worktrees automatically when you create or delete a pane, so you get all the isolation benefits without ever typing `git worktree`.
 
 **"Can I run multiple agents in parallel without them stepping on each other?"**
-Yes. Each pane gets its own worktree, its own port range, and its own copy of your secrets. Five agents, five isolated workspaces, zero conflicts.
+Yes. Each Pane gets its own worktree and branch, copies of your `.env` files by default, and a block of ports its run script can use. Five features, five separate workspaces.
 
 **"Why is it called Pane?"**
 Because you look through a pane to see what's happening. Each pane is a window into an agent's work.
@@ -575,7 +582,7 @@ Maintainers: see [RUNBOOK.md](RUNBOOK.md).
 
 ## License
 
-[AGPL-3.0](LICENSE) — Free to use, modify, and distribute. If you deploy a modified version (including as a service), you must open source your changes.
+[AGPL-3.0](LICENSE). Free to use, modify, and distribute. If you deploy a modified version (including as a service), you must open source your changes.
 
 ---
 

@@ -2339,7 +2339,7 @@ within its own Session.
 ![Two Sessions tiled side by side, both streaming](screenshots/session-tiling.png)
 
 Sessions tile with the same gesture as tabs, one level up. Drag a Session from
-its sidebar row — or by its title row once tiled — onto another Session and drop
+its sidebar row (or by its title row once tiled) onto another Session and drop
 it against an edge to put the two beside each other; drop it in the middle to
 show it in that slot instead. Edge bands are the outer quarter of the target,
 as they are for tabs, and the layout nests as deeply as you take it: a row of
@@ -2355,7 +2355,7 @@ Files, Changes and To-dos sidebar, and its own navigation.
 The focused tile's Session is the selected one: its title row carries the focus
 ring, and clicking a Session in the sidebar focuses its tile when it already has
 one, or shows it in the focused tile when it does not. With one tile that is
-exactly the old behaviour — switching Sessions replaces the view.
+exactly the old behaviour: switching Sessions replaces the view.
 
 The `X` on a tile's title row stops tiling that Session; the Session itself,
 its conversation and its panels are untouched, and the layout collapses back
