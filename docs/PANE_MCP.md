@@ -16,12 +16,16 @@ Pane registers only when it detects the corresponding client, and it manages onl
 
 - It leaves other MCP servers and settings alone and never writes a second `pane` entry.
 - It rewrites its own entry when the app moves or updates.
-- A `pane` entry you added yourself (for example with `npx runpane mcp`) is left untouched, including when you turn the setting off. For Claude Code, Pane's entry is the one that runs `<Pane data dir>/mcp/runpane/dist/cli.js`. For Codex, it's the `[mcp_servers.pane]` table carrying the `# Managed by Pane` comment. For Cursor, it is the entry whose first argument is Pane's bundled runpane copy.
+- A `pane` entry you added yourself (for example with `npx runpane mcp`) is left untouched, including when you turn the setting off. For Claude Code and Cursor, Pane's entry is the one whose first argument is `<Pane data dir>/mcp/runpane/dist/cli.js`, or, on macOS and Linux, whose command is `<Pane data dir>/bin/runpane` while that file is the shim Pane wrote (a script of your own there keeps your entry yours). For Codex, it's the `[mcp_servers.pane]` table carrying the `# Managed by Pane` comment.
 - Pane edits `config.toml` as text, so your comments and formatting survive. It then parses the result and writes nothing unless the only change is Pane's own entry. Cursor JSON is parsed before editing; invalid JSON is left untouched. Writes are atomic and follow a symlinked config.
 
 On Windows, Pane also registers inside each WSL distro that has a saved WSL repository. Agents there run the Windows Pane binary through WSL interop.
 
-The registered command is the Pane executable in Node mode (`ELECTRON_RUN_AS_NODE=1`) running a copy of the runpane CLI at `<Pane data dir>/mcp/runpane/dist/cli.js`. A client that drops `ELECTRON_RUN_AS_NODE` still gets the MCP server: the installed Pane, started with a script as its first argument, runs that script as Node and never opens a window. No Node.js or npm install is needed. Only packaged builds register; a development build never touches your agent config.
+On macOS and Linux, the registered command is `<Pane data dir>/bin/runpane mcp`, the [runpane shim](RUNPANE_BUNDLED_CLI.md) Pane rewrites at every start. The shim sets `ELECTRON_RUN_AS_NODE=1` itself and runs the runpane CLI bundled with Pane, so the server is always a plain Node process, whatever environment the client passes. If Pane could not install the shim, it registers the Windows form below until a later start installs it.
+
+On Windows, and inside WSL, the registered command is the Pane executable with `ELECTRON_RUN_AS_NODE=1` in the entry's environment, running a copy of the runpane CLI at `<Pane data dir>/mcp/runpane/dist/cli.js`. A client that drops that variable still gets the MCP server: the installed Pane, started with a script as its first argument, runs that script as Node, never opens a window, and on macOS leaves the Dock.
+
+No Node.js or npm install is needed. Only packaged builds register; a development build never touches your agent config. An entry in the older form (the Pane executable on macOS and Linux) is moved to the shim at the next Pane start.
 
 To turn this off, open **Settings → AI & Agents** and switch off **Register Pane tools with Claude Code, Codex, and Cursor**. Pane then removes its entry from each config.
 
@@ -142,7 +146,7 @@ Automated tests cover the registration and link logic on every OS. Check these b
 **macOS, Windows, and Linux**
 
 1. Install and launch Pane, with Claude Code, Codex, and Cursor installed.
-2. Run `claude mcp list`, `codex mcp list`, and `agent mcp list`. Each lists `pane`. If Cursor asks for approval, run `agent mcp enable pane`; it should report ready with 37 core tools.
+2. Run `claude mcp list`, `codex mcp list`, and `agent mcp list`. Each lists `pane`. On macOS and Linux its command is `~/.pane/bin/runpane mcp`. If Cursor asks for approval, run `agent mcp enable pane`; it should report ready with 37 core tools.
 3. In a fresh `claude` session, ask "Use Pane to list my repos". It calls `repos_list`.
 4. Quit and relaunch Pane. The Claude, Codex, and Cursor configs are unchanged.
 5. Turn off **Settings → AI & Agents → Register Pane tools with Claude Code, Codex, and Cursor**. `pane` is gone from all three configs, and the other entries are unchanged.
