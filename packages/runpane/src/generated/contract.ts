@@ -4162,7 +4162,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--choices",
       "value": "<json>",
-      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
+      "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?, needsText?}; with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
     },
     {
       "name": "--detail",
@@ -15550,6 +15550,9 @@ const CONTRACT_SECTION_16 = {
             },
             "short": {
               "type": "string"
+            },
+            "needsText": {
+              "type": "boolean"
             }
           },
           "additionalProperties": false
@@ -15590,6 +15593,9 @@ const CONTRACT_SECTION_16 = {
                   },
                   "short": {
                     "type": "string"
+                  },
+                  "needsText": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -20120,6 +20126,10 @@ const CONTRACT_SECTION_16 = {
         "minLength": 1,
         "maxLength": 12,
         "description": "The choice's button word on phones and the Watch, one line. Absent: Pane cuts one down from the label."
+      },
+      "needsText": {
+        "type": "boolean",
+        "description": "Picking this choice asks the person for their words first: it opens a text box in the choice, and nothing is sent until there are words, which come back with the pick. Set it on \"Change something\" and any choice that means nothing without an explanation."
       },
       "was": {
         "type": "string",
@@ -29170,7 +29180,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--choices",
           "value": "<json>",
           "required": false,
-          "description": "With --state blocked: the question's buttons, exactly as `runpane notify --choices` takes them (1 to 9 of {label, detail?, recommended?}) and checked the same way."
+          "description": "With --state blocked: the question's buttons, exactly as `runpane notify --choices` takes them (1 to 9 of {label, detail?, recommended?, needsText?}) and checked the same way."
         },
         {
           "name": "--questions",
@@ -31117,7 +31127,7 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "Ask only what you can't find out yourself, and put related questions in one card. Send `info` rarely, only for what the person must know now.",
-        "Keep the card short: a title of about 80 to 100 characters on one line; context as a subtitle of one or two sentences saying why it matters; 2 to 4 choices, each saying what it does, with exactly one recommended; links to every file, page or approval it mentions. Pane refuses a title over 160 characters or with a line break, and two recommended choices.",
+        "Keep the card short: a title of about 80 to 100 characters on one line; context as a subtitle of one or two sentences saying why it matters; 2 to 4 choices, each saying what it does, with exactly one recommended; \"needsText\": true on a choice that needs the person's words, such as Change something; links to every file, page or approval it mentions. Pane refuses a title over 160 characters or with a line break, and two recommended choices.",
         "Make it decidable on its own: the person reads it in Approvals and may never have seen your Session. In plain words, say what the work is for (the outcome, not the file) and what you need. Name each item by what it is, not only its id or number (\"staging's access to production Spanner\", not \"item 141\"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source. Pane warns on bare ids such as \"items 141, 142\" or \"F-8\" with nothing saying what they are. Pane already shows which Pane and agent sent it.",
         "Make sure the person has at least one HTML page that explains the decision. When the card approves a plan, design or other HTML page that already explains it, link that page. Otherwise write one and pass it as the card's Explainer, not in its links: an .html file, passed as context {\"needs_you\":{\"why\":\"<subtitle>\",\"summary\":\"/abs/page.html\"}} or as a worker's `runpane report --summary-file`. Start from Pane's example, `runpane docs read --doc docs/approval-page.html`: save it as your page, replace the words and pictures, and keep its style sheet as it is. The person decides in one scroll. Open with what is done, what is not and what waits; then one box per decision (number, question, how it works today and why it came up, the screen it changes cropped so its text reads on a phone, your pick and why, then the other options), one short box for a yes or no such as \"merge this?\", what happens if they wait, and any background last. What the page says to tap matches the card's choices; Pane has no \"Take all\" button unless you add that choice, which is also how to ask more than 4 questions. Scripts and network are off; images beside the page are put inline. Link what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision. Pane warns when a card has neither an Explainer page nor a linked .html page, or when its links are mostly .md, .json or .log files.",
         "Results: options returns {answer: <chosen label>, note?}, with questions also answers (one label per question); approve returns {approved: true|false, note?}; ask returns {answer}; info returns {delivered: \"screen\"|\"inbox\"}.",
@@ -33277,7 +33287,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--choices",
           "value": "<json>",
           "required": false,
-          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?}; offer 2 to 4, each with a consequence, one recommended. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning.",
+          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?, needsText?}; offer 2 to 4, each with a consequence, one recommended. Only when the question comes to the person; an agent requester gets plain text, and this is ignored with a warning.",
           "schema": {
             "type": "array",
             "minItems": 1,
@@ -33365,7 +33375,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--choices",
           "value": "<json>",
           "required": false,
-          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?}; offer 2 to 4, each with a consequence, one recommended. Only with --escalate.",
+          "description": "The card's buttons, exactly as `runpane notify --choices` takes them: 1 to 9 of {label, detail?, recommended?, needsText?}; offer 2 to 4, each with a consequence, one recommended. Only with --escalate.",
           "schema": {
             "type": "array",
             "minItems": 1,

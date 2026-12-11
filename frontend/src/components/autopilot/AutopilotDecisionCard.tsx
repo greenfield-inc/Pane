@@ -1,12 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useApprovalColumnStore } from '../../stores/approvalColumnStore';
-import { ArrowUp, ChevronRight, CircleCheck, CircleHelp, Navigation, PanelRight, ShieldAlert } from 'lucide-react';
+import { ChevronRight, CircleCheck, CircleHelp, Navigation, PanelRight, ShieldAlert } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '../../../../shared/types/notify';
 import { canClose, canOverride, canReopen, decisionLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { decisionModel, type DecisionModel } from '../../../../shared/autopilotDecision';
+import { needsText } from '../../../../shared/approvalReply';
+import { setBoxText } from '../../stores/approvalDrafts';
+import { ReplyBox } from '../approvals/ReplyBox';
+import { useApprovalReply } from '../approvals/useApprovalReply';
 import { cn } from '../../utils/cn';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
-import { runNotify } from '../../stores/notifyStore';
+import { runNotify, sendNotify } from '../../stores/notifyStore';
 import { shownStackEntry, useAutopilotStore } from '../../stores/autopilotStore';
 import { relayReadOnlyLine } from '../approvals/approvalGroups';
 import { ItemCloseForm } from '../notify/NotifyCard';
@@ -34,51 +38,67 @@ function Meta({ model, origin, now }: { model: DecisionModel; origin: string; no
   );
 }
 
-/** A typed answer to an open question. */
-function TextAnswer({ onAnswer }: { onAnswer: (answer: NotifyAnswer) => void }) {
-  const [text, setText] = useState('');
-  const send = () => { if (text.trim()) onAnswer({ text: text.trim() }); };
-  return (
-    <form className="flex items-center gap-2 border-t border-border-primary px-3.5 py-2.5" onSubmit={(event) => { event.preventDefault(); send(); }}>
-      <input value={text} onChange={(event) => setText(event.target.value)} placeholder="Type your answer" aria-label="Your answer"
-        className="h-8 min-w-0 flex-1 rounded-lg bg-surface-tertiary px-2.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle" />
-      <button type="submit" disabled={!text.trim()} aria-label="Send answer" className="flex h-8 w-8 items-center justify-center rounded-full bg-interactive text-text-on-interactive disabled:opacity-40">
-        <ArrowUp className="h-4 w-4" />
-      </button>
-    </form>
-  );
-}
-
-/** The options and the typed answer, for answering and for an Override. */
-function AnswerControls({ model, onAnswer }: { model: DecisionModel; onAnswer: (answer: NotifyAnswer) => void }) {
+/** The options and the reply box, for answering and for an Override: an option is picked, then Send sends it. */
+function AnswerControls({ item, model, override = false, onAnswer }: { item: NotifyItem; model: DecisionModel; override?: boolean; onAnswer: (answer: NotifyAnswer) => Promise<boolean> }) {
+  const reply = useApprovalReply(item, override);
+  const picked = reply.picks[0];
+  const box = needsText(item, 0, picked) ? 0 : 'reply';
+  // A permission prompt, or a question that takes only its options, has nowhere to send words.
+  const takesReply = !item.agentPrompt && !item.optionsOnly;
+  const send = () => {
+    const { answer, sent } = reply.read();
+    if (!answer) return;
+    void onAnswer(answer).then((accepted) => { if (accepted) reply.clear(sent); });
+  };
+  const canSend = reply.canSend && !item.unreachable;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const choose = (label: string) => {
+    if (model.freeText) setBoxText(reply.card, 'reply', label);
+    else reply.pick(0, label);
+    // Once drawn: the box for the person's words.
+    if (model.freeText || needsText(item, 0, label)) requestAnimationFrame(() => field.current?.focus());
+  };
   return (
     <>
       {model.options.length > 0 && (
-        <div role="group" aria-label={`Answer: ${model.title}`} className="border-t border-border-primary">
-          {model.options.map((option) => (
-            <button key={option.key} type="button" onClick={() => onAnswer(option.answer)} data-testid="autopilot-decision-option"
-              className="flex w-full items-start gap-2.5 border-t border-border-primary px-3.5 py-2.5 text-left first:border-t-0 hover:bg-surface-hover focus:outline-none focus-visible:bg-surface-hover">
-              {/* A fixed-size, empty ring: a click answers, so none looks chosen beforehand, recommended or not (D-385). */}
-              <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 border-border-secondary" aria-hidden="true" />
-              <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-1.5 text-[13.5px] font-medium text-text-primary">
-                  {option.label}
-                  {option.recommended && <span className="rounded-full bg-status-success/15 px-1.5 text-[11px] font-medium text-status-success-on-tint">Recommended</span>}
+        <div role={model.freeText ? 'group' : 'radiogroup'} aria-label={`Answer: ${model.title}`} className="border-t border-border-primary">
+          {model.options.map((option) => {
+            // On an open question an option is a suggested answer: it fills the box.
+            const selected = model.freeText ? reply.text === option.label : picked === option.label;
+            return (
+              <button key={option.key} type="button" data-testid="autopilot-decision-option"
+                role={model.freeText ? undefined : 'radio'} aria-checked={model.freeText ? undefined : selected}
+                onClick={() => choose(option.label)}
+                className={cn('flex w-full items-start gap-2.5 border-t border-border-primary px-3.5 py-2.5 text-left first:border-t-0 hover:bg-surface-hover focus:outline-none focus-visible:bg-surface-hover', selected && 'bg-interactive/5')}>
+                {/* Fixed box: the ring swaps its fill, never its size. Nothing is chosen beforehand, recommended or not (D-385). */}
+                <span className={cn('mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2', selected ? 'border-interactive' : 'border-border-secondary')} aria-hidden="true">
+                  <span className={cn('h-2 w-2 rounded-full', selected ? 'bg-interactive' : 'bg-transparent')} />
                 </span>
-                {option.detail && <span className="block text-[12.5px] text-text-tertiary">{option.detail}</span>}
-              </span>
-            </button>
-          ))}
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5 text-[13.5px] font-medium text-text-primary">
+                    {option.label}
+                    {option.recommended && <span className="rounded-full bg-status-success/15 px-1.5 text-[11px] font-medium text-status-success-on-tint">Recommended</span>}
+                  </span>
+                  {option.detail && <span className="block text-[12.5px] text-text-tertiary">{option.detail}</span>}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
-      {model.freeText && <TextAnswer onAnswer={onAnswer} />}
+      <div className="flex justify-end border-t border-border-primary px-3 py-2.5 [&>.reply-box]:flex-1">
+        {takesReply
+          ? <ReplyBox key={String(box)} card={reply.card} box={box} label={box === 'reply' ? 'Your answer' : picked ?? 'Your answer'} enterSends boxRef={field}
+            placeholder={box !== 'reply' ? 'What should change?' : model.freeText ? 'Type your answer' : 'Reply, or ask about it'} onSend={send} canSend={canSend} testId="autopilot-decision-reply" sendTestId="autopilot-decision-send" />
+          : <button type="button" disabled={!canSend} onClick={send} data-testid="autopilot-decision-send" className="h-8 rounded-lg bg-interactive px-4 text-[13px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50">Send</button>}
+      </div>
     </>
   );
 }
 
 /**
  * Autopilot's decision card in its chat (D-91, the phone's card, D-75/D-77): the question, its why,
- * and the options with the recommended one first. Choosing an option answers it. The current card
+ * and the options with the recommended one first. Send answers with the option picked and any words. The current card
  * is the one whose context fills the right side; any other card opens as current when clicked.
  */
 export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: NotifyItem; current: boolean; onMakeCurrent?: () => void }) {
@@ -118,7 +138,7 @@ export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: 
           )}
         </div>
         {overriding && canOverride(item) && (
-          <AnswerControls model={model} onAnswer={(answer) => { setOverriding(false); runNotify({ type: 'override', id: item.id, answer }); }} />
+          <AnswerControls item={item} model={model} override onAnswer={(answer) => { setOverriding(false); return sendNotify({ type: 'override', id: item.id, answer }); }} />
         )}
       </div>
     );
@@ -162,7 +182,7 @@ export function AutopilotDecisionCard({ item, current, onMakeCurrent }: { item: 
           {item.relay ? relayReadOnlyLine({ ...item, machine: machineLabel(item, machines) }) : `${item.source.agent} is asking in the terminal now.`}
         </p>
       ) : (
-        <AnswerControls model={model} onAnswer={(answer) => runNotify(notifyAnswerCommand(item, answer))} />
+        <AnswerControls item={item} model={model} onAnswer={(answer) => sendNotify(notifyAnswerCommand(item, answer))} />
       )}
       {closing ? (
         <ItemCloseForm item={item} onCommand={runNotify} onCancel={() => setClosing(false)} className="border-t border-border-primary px-3.5 py-2.5" />

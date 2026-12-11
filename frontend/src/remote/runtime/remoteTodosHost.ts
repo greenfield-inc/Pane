@@ -1,6 +1,7 @@
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyCommand, type NotifyRemoteCommand, type NotifySharedState, type NotifySnapshot } from '../../../../shared/types/notify';
 import type { AutopilotDocument } from '../../../../shared/types/autopilot';
 import type { TodoActionResult, TodoDetail, TodoRecord, TodosSnapshot } from '../../../../shared/types/todos';
+import type { DictationTransport } from '../../stores/dictationStore';
 import { installNotifyApi, subscribeNotify, useNotifyStore, type NotifyApi } from '../../stores/notifyStore';
 import { installTodosApi, resetTodos, watchTodos, type TodosAnswer, type TodosApi } from '../../stores/todosStore';
 import type { RemoteRuntimeAdapter } from './remoteRuntimeAdapter';
@@ -151,6 +152,17 @@ function remoteNotifyApi(adapter: RemoteRuntimeAdapter): NotifyApi {
     // The host is the only machine here: every read goes to it.
     read: async (_machineId, channel, args) => ({ data: await adapter.invoke(channel, args) }),
     readsFilesHere: false,
+  };
+}
+
+/** Dictation in the browser: the host turns the speech into text, as it does for its own window. */
+export function remoteDictation(adapter: RemoteRuntimeAdapter): DictationTransport {
+  return {
+    affordances: () => adapter.getPwaAffordances(),
+    transcribe: (request) => adapter.transcribeVoice(request),
+    openStream: () => adapter.createDeepgramStreamingSocket(),
+    finalize: (request) => adapter.finalizeStreamingVoice(request),
+    opensSettings: false,
   };
 }
 

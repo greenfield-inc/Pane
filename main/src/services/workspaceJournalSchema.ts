@@ -5,6 +5,7 @@ const reportChoiceSchema = boundary.object({
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
 });
 /** A blocked report's buttons (`--choices`, `--questions`), wherever a report is kept. */
 export const agentReportOptionFields = {

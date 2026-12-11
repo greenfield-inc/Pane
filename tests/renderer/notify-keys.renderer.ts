@@ -36,7 +36,7 @@ test.describe('the strip card (T-113)', () => {
     await expect(highlighted(page)).toContainText('Postgres table');
     // Nothing is picked by J/K (D-385).
     await expect(page.locator('[aria-pressed="true"]')).toHaveCount(0);
-    const note = page.getByPlaceholder(/Add a note/);
+    const note = page.getByPlaceholder('Reply, or ask about it');
     await note.click();
     await page.keyboard.type('jk');
     await expect(note).toHaveValue('jk');
@@ -53,7 +53,7 @@ test.describe('the strip card (T-113)', () => {
     await expect(page.locator('[aria-pressed="true"]')).toContainText('Postgres table');
     await page.keyboard.press('j');
     await expect(highlighted(page)).not.toContainText('Postgres table');
-    await page.getByPlaceholder(/Add a note/).fill('after the migration');
+    await page.getByPlaceholder('Reply, or ask about it').fill('after the migration');
     await page.mouse.click(1, 1);
     await card.hover();
     await page.keyboard.press('Enter');

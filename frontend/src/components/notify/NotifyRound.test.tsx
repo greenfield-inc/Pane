@@ -29,7 +29,8 @@ describe('NotifyRound', () => {
     expect(markup).toContain('Recommended');
     // A highlight, not a pick: J/K move it and Enter sends it.
     expect(markup.match(/<button[^>]*data-highlighted="true"[^>]*>/)?.[0]).toContain('aria-selected="false"');
-    expect(markup).toContain('Send to Claude');
+    // Send itself waits for a pick.
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Pick a choice/);
     expect(markup).toContain('data-testid="notify-round-jk"');
   });
 

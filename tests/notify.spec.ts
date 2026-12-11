@@ -98,7 +98,7 @@ test.describe('Approvals in the main window', () => {
     await expect(queue.getByRole('heading', { name: 'Approvals' })).toBeVisible();
     await expect(queue.getByRole('tab', { name: 'Waiting 3' })).toHaveAttribute('aria-selected', 'true');
     // By Session until the person picks another sort.
-    await expect(queue.getByTestId('approvals-group')).toHaveText([/Launch\s*1/, /Not in a Session\s*Archive all\s*2/]);
+    await expect(queue.getByTestId('approvals-group')).toHaveText([/Launch\s*1/, /Not in a Session\s*2/]);
     await queue.getByTestId('approvals-sort').click();
     const bySession = page.getByRole('menuitemradio', { name: 'By Session' });
     await expect(bySession).toHaveAttribute('aria-checked', 'true');
@@ -175,7 +175,7 @@ test.describe('Approvals in the main window', () => {
     await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
   });
 
-  test("an Autopilot answer is overridden with a click on a choice, and its notes don't hide Send behind Details", async ({ page }) => {
+  test("an Autopilot answer is overridden with a pick and Send, and its notes don't hide Send behind Details", async ({ page }) => {
     const fixture = notifyFixture();
     const [options] = fixture.items;
     await boot(page, {
@@ -191,7 +191,43 @@ test.describe('Approvals in the main window', () => {
     await expect(selected.getByRole('button', { name: 'Details' })).toHaveCount(0);
     await expect(selected.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await selected.getByRole('button', { name: /Keep Redis/ }).click();
+    expect((await commands(page)).filter(command => command.type === 'override')).toEqual([]);
+    await selected.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => commands(page)).toContainEqual({ type: 'override', id: 'q-overridable', answer: { choice: 'Keep Redis' } });
+  });
+
+  test('an option that needs words opens its own box, and what is unsent survives a reload', async ({ page }) => {
+    const fixture = notifyFixture();
+    const change = { ...fixture, items: fixture.items.map(item => item.id === 'q-options' ? { ...item, choices: [...(item.choices ?? []), { label: 'Change something', needsText: true }] } : item) };
+    await boot(page, change);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-option-words')).toHaveCount(0);
+    await column.getByRole('radio', { name: /Change something/ }).click();
+    const words = column.getByTestId('approval-option-words-text');
+    await expect(words).toBeFocused();
+    await expect(column.getByTestId('approval-send')).toBeDisabled();
+    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
+    await words.fill('Use SQLite on the laptop build');
+    await expect(column.getByTestId('approval-option-send')).toBeEnabled();
+    expect(await commands(page)).toEqual([]);
+
+    await page.reload();
+    await page.getByTestId('approvals-nav').click();
+    await expect(column.getByRole('radio', { name: /Change something/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(words).toHaveValue('Use SQLite on the laptop build');
+    await column.getByTestId('approval-option-send').click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Change something'], text: 'Use SQLite on the laptop build' }, version: 1 }]);
+  });
+
+  test("a group's header holds its name, count and Archive all on one row", async ({ page }) => {
+    await boot(page);
+    await page.getByTestId('approvals-nav').click();
+    const header = page.getByTestId('approvals-queue').getByTestId('approvals-group').filter({ hasText: 'Not in a Session' });
+    await header.hover();
+    await header.getByTestId('approvals-group-menu').click();
+    await page.getByRole('menuitem', { name: 'Archive all' }).click();
+    await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(1);
   });
 
   test('a worker item shows its Pane in the column\'s origin tab', async ({ page }) => {

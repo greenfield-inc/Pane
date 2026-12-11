@@ -552,7 +552,7 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   // Sessions start collapsed until you open them.
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Expand Doozy fixes Panes' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Pane/managed pane sidebar', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('sidebar').getByRole('group', { name: 'Pinned', exact: true }).getByText('Pinned pane', { exact: true })).toBeVisible();
 
@@ -563,13 +563,13 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: 'Expand Pane evolution Panes' }).press('Enter');
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeVisible();
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeVisible();
   await expect(page.getByText('missing-pane', { exact: true })).toHaveCount(0);
   await evolutionRow.click();
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
   await childrenToggle.click();
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeHidden();
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Expand Pane evolution Panes' }).click();
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
 

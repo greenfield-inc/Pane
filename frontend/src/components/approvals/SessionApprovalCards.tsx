@@ -8,7 +8,8 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { relativeAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { useNow } from '../notify/useNow';
-import { dockApprovals, dockKey, latestReplied, questionsOf, referenceCount, statusKey } from './approvalCard';
+import { questionsOf } from '../../../../shared/approvalReply';
+import { dockApprovals, dockKey, latestReplied, referenceCount, statusKey } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { ApprovalKeyTip } from './ApprovalColumn';
 import { whenShown } from './approvalKeys';

@@ -40,6 +40,8 @@ name: Try the demo
     id: panel-tab-approval
 - tapOn:
     id: notify-choice-0
+- tapOn:
+    id: notify-reply-send
 - assertVisible:
     id: notify-sent
 - extendedWaitUntil:

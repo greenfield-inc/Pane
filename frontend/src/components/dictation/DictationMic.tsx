@@ -7,10 +7,10 @@
  * press) on the mic opens its options.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Mic, Square } from 'lucide-react';
+import { Check, Mic, Square, X } from 'lucide-react';
 import { dictationModeRows, dictationPreview, micState, type DictationPhase, type MicState } from '../../../../shared/voice/dictationMic';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
-import { setDictationMode, setDictationSendOnStop, useDictationStore, type DictationProblem } from '../../stores/dictationStore';
+import { dictationTransport, setDictationMode, setDictationSendOnStop, useDictationStore, type DictationProblem } from '../../stores/dictationStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { requestOpenSettings } from '../../utils/openSettings';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
@@ -35,6 +35,8 @@ export interface PanelDictation {
   sending: boolean;
   /** Ends this tab's recording, then sends; false when there is none, so the caller sends now. */
   finishAndSend: () => boolean;
+  /** Ends this tab's recording and throws its words away. */
+  cancel: () => void;
   /** Runs the problem's action: Settings, the system's settings, or another try. */
   act: () => void;
   dismiss: () => void;
@@ -53,6 +55,7 @@ export function usePanelDictation(panelId: string, blocked: boolean): PanelDicta
   const toggle = useDictationStore(state => state.toggle);
   const sending = useDictationStore(state => state.sending);
   const finishAndSend = useDictationStore(state => state.finishAndSend);
+  const cancel = useDictationStore(state => state.cancel);
   const act = useDictationStore(state => state.act);
   const dismiss = useDictationStore(state => state.dismiss);
   const keys = useHotkeyStore(state => state.hotkeys.get('dictate-hold')?.keys ?? '');
@@ -76,6 +79,7 @@ export function usePanelDictation(panelId: string, blocked: boolean): PanelDicta
     toggle: () => toggle(panelId),
     sending: mine && sending,
     finishAndSend: () => finishAndSend(panelId),
+    cancel: () => cancel(panelId),
     act,
     dismiss,
   };
@@ -105,7 +109,7 @@ function DictationTimer({ startedAt, className }: { startedAt: number; className
  * The mic's options, opened by a right-click or a long press on `children`:
  * Live or Recorded, "Send when I stop", and the way to the voice keys.
  */
-function DictationOptions({ children, className, position }: { children: ReactElement; className?: string; position: 'top-left' | 'bottom-right' }) {
+function DictationOptions({ children, className, position, sendsOnStop = true }: { children: ReactElement; className?: string; position: 'top-left' | 'bottom-right'; sendsOnStop?: boolean }) {
   const host = useDictationStore(state => state.host);
   const mode = useDictationStore(state => state.mode);
   const sendOnStop = useDictationStore(state => state.sendOnStop);
@@ -128,7 +132,7 @@ function DictationOptions({ children, className, position }: { children: ReactEl
   ];
   return <Dropdown contextMenu className={className} position={position} width="lg" menuLabel="Dictation options" header="Dictation"
     items={items} selectedId={rows.find(row => row.selected)?.mode} selectedMark="check" trigger={children}
-    footer={<label className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm text-text-secondary">
+    footer={sendsOnStop && <label className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm text-text-secondary">
       <span className="min-w-0">
         <span className="block text-text-primary">Send when I stop</span>
         <span className="block text-xs text-text-tertiary">Skips the review. A plain shell never gets Enter.</span>
@@ -177,6 +181,45 @@ export function ChatDictationMic({ dictation }: { dictation: PanelDictation }) {
       <Mic className="h-4 w-4" aria-hidden />
     </button>
   </DictationOptions>;
+}
+
+/**
+ * A box's dictation, left of its Send: the mic, or while it records ✕ (throw the words away) and
+ * ✓ (put them in the box). Send ends the recording too, and sends the words. With no voice key the
+ * mic carries an amber dot, and a press says how to add one.
+ */
+export function DictationControls({ dictation, sendsOnStop = true }: { dictation: PanelDictation; /** "Send when I stop" applies to this box, so its options list it. */ sendsOnStop?: boolean }) {
+  if (!dictation.ready) return null;
+  const { mic, phase, shortcut } = dictation;
+  if (phase !== 'idle') {
+    return <>
+      <button type="button" className="chat-icon" data-testid="dictation-cancel" aria-label="Throw the words away" title="Throw the words away" onMouseDown={keepFocus} onClick={dictation.cancel}>
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+      {phase === 'listening'
+        ? <button type="button" className="chat-icon" data-testid="dictation-finish" aria-label="Put the words in the box" title={withShortcut('Put the words in the box', shortcut)} onMouseDown={keepFocus} onClick={dictation.toggle}>
+          <Check className="h-4 w-4" aria-hidden />
+        </button>
+        : <span role="status" aria-label={mic.label} title={mic.label} className="chat-icon"><i className="chat-dictation-spinner" aria-hidden /></span>}
+    </>;
+  }
+  const button = <button type="button" className="chat-icon chat-dictation-mic" data-testid="dictation-mic" data-look={mic.look} aria-label={mic.label} title={withShortcut(mic.label, shortcut)} disabled={mic.dimmed}
+    onMouseDown={keepFocus} onClick={dictation.toggle}>
+    <span className="chat-dictation-glyph"><Mic className="h-4 w-4" aria-hidden />{mic.look === 'setup' && <i className="chat-dictation-dot" aria-hidden />}</span>
+  </button>;
+  // The options open a menu and Settings, which a pop-up card's small window has no room or way for.
+  return dictationTransport().opensSettings
+    ? <DictationOptions className="chat-anchor-dictation" position="top-left" sendsOnStop={sendsOnStop}>{button}</DictationOptions>
+    : button;
+}
+
+/** While a box records: a red dot and the time, where its + was. */
+export function DictationRecording({ dictation }: { dictation: PanelDictation }) {
+  if (dictation.phase === 'idle') return null;
+  return <span className="chat-dictation-recording" data-testid="dictation-recording">
+    <i className="chat-dictation-live" data-on={dictation.phase === 'listening' || undefined} aria-hidden />
+    {dictation.phase === 'listening' && <DictationTimer startedAt={dictation.startedAt} className="chat-dictation-time" />}
+  </span>;
 }
 
 /** The message box while listening: the draft, then the words heard so far, dimmed. It follows the newest words. */

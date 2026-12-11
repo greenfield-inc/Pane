@@ -17,7 +17,7 @@ import { useMachines } from '@/features/machines/useMachines';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { useNotifyCommand, useNotifyShared } from '@/features/notify/hooks';
 import { type AnsweredHere, isReply, notifySheetState } from '@/features/notify/notifyQuestions';
-import { QuestionForm, questionFormKey, ReplyStatusLines, RevisionLines, SentLine } from '@/features/notify/NotifySheet';
+import { accepted, QuestionForm, ReplyStatusLines, RevisionLines, SentLine } from '@/features/notify/NotifySheet';
 import { Notice } from '@/features/panes/PaneKit';
 import { useSessionView } from '@/features/sessions/hooks';
 import { sinceLabel } from '@/features/allMachines/allMachinesList';
@@ -385,7 +385,7 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
     );
   } else if (state.kind === 'question') {
     body = (
-      <QuestionForm key={questionFormKey(state.item)} item={state.item} answer={value => command.mutate([notifyAnswerCommand(state.item, value)])} busy={command.isPending}>
+      <QuestionForm item={state.item} answer={value => accepted(command.mutateAsync([notifyAnswerCommand(state.item, value)]))} busy={command.isPending}>
         {({ fields, actions }) => (
           <>
             {fields}

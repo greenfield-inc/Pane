@@ -6,10 +6,11 @@
  */
 import { create } from 'zustand';
 import type { RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
-import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
+import type { VoiceStreamingFinalizeRequest, VoiceTranscriptionMode, VoiceTranscriptionRequest, VoiceTranscriptionResult } from '../../../shared/types/voiceTranscription';
 import type { DictationHost, DictationPhase } from '../../../shared/voice/dictationMic';
 import type { MicrophoneSettingsPage } from '../../../shared/voice/microphoneAccess';
 import { API } from '../utils/api';
+import { openDictationStream, type VoiceStreamSocket } from '../utils/dictationStreamSocket';
 
 const PREFERENCE_KEYS = {
   mode: 'dictation_mode',
@@ -34,7 +35,7 @@ export interface DictationProblem {
 }
 
 interface DictationState {
-  /** The desktop dictation layer is mounted. The web client has none, so its chat tabs draw no mic. */
+  /** A dictation layer is mounted in this window (ControllerDictation.tsx); without one, no mic is drawn. */
   ready: boolean;
   phase: DictationPhase;
   /** The tab the words go to; null while idle, or when they go to a plain text field. */
@@ -61,6 +62,8 @@ interface DictationState {
    * False when the tab has no recording, so the caller sends now.
    */
   finishAndSend: (panelId: string) => boolean;
+  /** Ends `panelId`'s recording and throws its words away. */
+  cancel: (panelId: string) => void;
   /** Runs the problem's action. */
   act: () => void;
   dismiss: () => void;
@@ -80,9 +83,46 @@ export const useDictationStore = create<DictationState>(() => ({
   sendOnStop: false,
   toggle: () => undefined,
   finishAndSend: () => false,
+  cancel: () => undefined,
   act: () => undefined,
   dismiss: () => undefined,
 }));
+
+/** The computer that turns speech into text: this one over IPC, or the one a browser is connected to. */
+export interface DictationTransport {
+  affordances: () => Promise<Pick<RemotePwaAffordances, 'voiceTranscription'>>;
+  transcribe: (request: VoiceTranscriptionRequest) => Promise<VoiceTranscriptionResult>;
+  openStream: () => VoiceStreamSocket | Promise<VoiceStreamSocket>;
+  finalize: (request: VoiceStreamingFinalizeRequest) => Promise<VoiceTranscriptionResult>;
+  /** Pane's Settings and the system's open from this window; a problem's button needs that. */
+  opensSettings: boolean;
+}
+
+function desktopTransport(opensSettings: boolean): DictationTransport {
+  return {
+    affordances: () => window.electronAPI.invoke('remote:pwa-affordances'),
+    transcribe: request => window.electronAPI.invoke('voice:transcribe', request),
+    openStream: () => openDictationStream(window.electronAPI.dictationStream),
+    finalize: request => window.electronAPI.invoke('voice:finalize-streaming', request),
+    opensSettings,
+  };
+}
+
+/** The main window's. */
+export const MAIN_WINDOW_DICTATION = desktopTransport(true);
+/** A pop-up approval's window: the same computer, but Settings opens only in the main window. */
+export const POPUP_DICTATION = desktopTransport(false);
+
+let transport = MAIN_WINDOW_DICTATION;
+
+export function dictationTransport(): DictationTransport {
+  return transport;
+}
+
+export function installDictationTransport(next: DictationTransport): void {
+  transport = next;
+  useDictationStore.setState({ host: null });
+}
 
 let hostReads = 0;
 
@@ -94,7 +134,7 @@ export async function loadDictationHost(): Promise<DictationHost> {
   const read = ++hostReads;
   let host: DictationHost;
   try {
-    const result: RemotePwaAffordances = await window.electronAPI.invoke('remote:pwa-affordances');
+    const result = await transport.affordances();
     host = { availableModes: result.voiceTranscription.availableModes, defaultMode: result.voiceTranscription.defaultMode };
   } catch {
     // A new object either way: a start waiting on this read learns that it has finished.

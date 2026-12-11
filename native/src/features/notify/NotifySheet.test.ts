@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 import { NotifySheet } from './NotifySheet';
+import { setBoxText } from './replyDrafts';
 
 // Rendered without a native renderer: hooks hold their first value, and each
 // React Native or app primitive stays an element whose props can be read.
@@ -11,6 +12,7 @@ vi.mock('react', async (importOriginal) => ({
   ...await importOriginal<typeof import('react')>(),
   useState: <T>(initial: T | (() => T)) => [initial instanceof Function ? initial() : initial, () => undefined],
   useEffect: () => undefined,
+  useSyncExternalStore: <T>(_subscribe: unknown, read: () => T) => read(),
 }));
 vi.mock('react-native', () => ({ Pressable: 'Pressable', View: 'View', StyleSheet: { create: <T>(styles: T) => styles } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: { Success: 'success' } }));
@@ -18,13 +20,17 @@ vi.mock('expo-router', () => ({ router: { back: () => undefined, push: () => und
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: (select: (state: { profiles: [] }) => unknown) => select({ profiles: [] }) }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1' } }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ DialogSection: 'DialogSection', DialogSheet: 'DialogSheet', Notice: 'Notice', SheetButton: 'SheetButton' }));
-vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ radius: { lg: 12 }, colors: {}, typography: { footnote: { lineHeight: 16 } }, uiScale: 1 }) }));
+vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: { lg: 12 }, colors: {}, typography: { footnote: { lineHeight: 16 } }, uiScale: 1 }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', Skeleton: 'Skeleton', SkeletonSwap: 'SkeletonSwap', Text: 'Text', TextField: 'TextField' }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
-vi.mock('@/features/controller/ListeningBar', () => ({ ListeningBar: 'ListeningBar' }));
-vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
-vi.mock('@/features/voice/useVoiceDictation', () => ({ useVoiceDictation: () => ({ phase: 'idle', preview: '', audio: null, available: false }) }));
-vi.mock('@/features/voice/VoiceAudio', () => ({ VoiceAudio: 'VoiceAudio' }));
+vi.mock('@/features/approvals/ReplyBox', () => ({ ReplyBox: 'ReplyBox' }));
+vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => ({ receipts: [] }) }));
+// The phone's saved drafts, in memory.
+vi.mock('@/features/composer/composerDrafts', async () => {
+  const { DraftStore } = await import('@/features/composer/draftStore');
+  const saved = new Map<string, string>();
+  return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
+});
 
 const { shared, command } = vi.hoisted(() => {
   const secret: NotifyItem = {
@@ -53,8 +59,13 @@ const { shared, command } = vi.hoisted(() => {
     lease: { project: 'stripe', names: ['STRIPE_KEY'], references: { STRIPE_KEY: 'op://Dev/Stripe/key' }, lengthMs: 86_400_000, machine: 'devbox', memoryOnly: true },
     leaseError: '1Password is locked.',
   };
-  const shared: NotifySharedState = { machine: 'Work Mac', epoch: 'e1', revision: 1, enabled: true, queue: ['q-secret', 'q-trains', 'q-both', 'q-loop', 'q-lease'], hidden: [], items: [secret, trains, both, refreshed, lease] };
-  return { shared, command: { isPending: false, isError: false, mutate: vi.fn() } };
+  const words: NotifyItem = {
+    id: 'q-words', ui: 'options', title: 'Email the print shop?', state: 'waiting', createdAt: 5_000,
+    source: { paneId: 'pane-1', name: 'labels', agent: 'Claude' },
+    choices: [{ label: 'Send it', recommended: true }, { label: 'Change something', needsText: true }],
+  };
+  const shared: NotifySharedState = { machine: 'Work Mac', epoch: 'e1', revision: 1, enabled: true, queue: ['q-secret', 'q-trains', 'q-both', 'q-loop', 'q-lease'], hidden: [], items: [secret, trains, both, refreshed, lease, words] };
+  return { shared, command: { isPending: false, isError: false, mutate: vi.fn(), mutateAsync: vi.fn(() => Promise.resolve()) } };
 });
 vi.mock('./hooks', () => ({
   useNotifyShared: () => ({ data: shared, isPending: false, isError: false }),
@@ -99,11 +110,11 @@ describe('NotifySheet lease cards', () => {
   });
 
   it('sends Approve to the computer and keeps Decline', () => {
-    command.mutate.mockClear();
+    command.mutateAsync.mockClear();
     expect(byId('notify-approve')).toBeUndefined();
     expect(byId('notify-lease-approve-elsewhere')?.props.children).toBe('Approve on your computer: 1Password asks there.');
     (byId('notify-deny')?.props.onPress as () => void)();
-    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-lease', answer: { approved: false }, version: 1 }]);
+    expect(command.mutateAsync).toHaveBeenCalledWith([{ type: 'answer', id: 'q-lease', answer: { approved: false }, version: 1 }]);
   });
 });
 
@@ -125,12 +136,33 @@ describe('NotifySheet replies (P7)', () => {
     expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Two more deals']);
   });
 
-  it('keeps a tapped choice with nothing typed as today’s choice answer', () => {
-    command.mutate.mockClear();
-    const tree = elements(createElement(NotifySheet, { notifyId: 'q-trains' }));
-    (byId(tree, 'notify-choice-0')[0]?.props.onPress as () => void)();
+  it('picks a tapped option without sending it, sends it with Send, and forgets it once the computer took it', async () => {
+    command.mutateAsync.mockClear();
+    const sheet = () => elements(createElement(NotifySheet, { notifyId: 'q-trains' }));
+    const press = (testID: string) => (byId(sheet(), testID)[0]?.props.onPress as () => void)();
+    const picked = () => byId(sheet(), 'notify-choice-0')[0]?.props.accessibilityState;
+    const replyBox = () => byId(sheet(), 'notify-reply')[0];
+    expect(replyBox()?.props.canSend).toBe(false);
+    press('notify-choice-0');
+    expect(command.mutateAsync).not.toHaveBeenCalled();
+    expect(picked()).toEqual({ checked: true, disabled: false });
+    expect(replyBox()?.props.canSend).toBe(true);
+    (replyBox()?.props.onSend as () => void)();
     // q-trains is at its second version: the answer says which one the sheet showed.
-    expect(command.mutate).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { choice: 'Yes, turn it on' }, version: 2 }]);
+    expect(command.mutateAsync).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { picks: ['Yes, turn it on'] }, version: 2 }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(picked()).toEqual({ checked: false, disabled: false });
+  });
+
+  it('opens a picked option’s own box when it needs words, and holds Send until there are some', () => {
+    const sheet = () => elements(createElement(NotifySheet, { notifyId: 'q-words' }));
+    expect(byId(sheet(), 'notify-words-0')).toEqual([]);
+    (byId(sheet(), 'notify-choice-1')[0]?.props.onPress as () => void)();
+    const box = byId(sheet(), 'notify-words-0')[0];
+    expect(box?.props).toMatchObject({ label: 'Change something', canSend: false });
+    setBoxText(box?.props.card as string, 0, 'Say by Friday');
+    expect(byId(sheet(), 'notify-words-0')[0]?.props.canSend).toBe(true);
   });
 
   it('shows each of several questions with its choices, and how the last reply was taken', () => {
@@ -143,9 +175,8 @@ describe('NotifySheet replies (P7)', () => {
     // Each question's why sits under it; a question without one shows none.
     expect(text(byId(tree, 'notify-question-why-0')[0])).toBe('Trains cost money while on.');
     expect(byId(tree, 'notify-question-why-1')).toHaveLength(0);
-    // The first question starts on its recommended choice; the second has none, so Send waits.
-    expect(byId(tree, 'notify-choice-0-1')[0]?.props.accessibilityState).toEqual({ selected: true });
-    expect(byId(tree, 'notify-choice-0-0')[0]?.props.accessibilityState).toEqual({ selected: false });
-    expect(byId(tree, 'notify-send-reply')[0]?.props.disabled).toBe(true);
+    // Nothing starts picked, recommended or not, so Send waits.
+    expect(byId(tree, 'notify-choice-0-1')[0]?.props.accessibilityState).toEqual({ checked: false, disabled: false });
+    expect(byId(tree, 'notify-reply')[0]?.props.canSend).toBe(false);
   });
 });

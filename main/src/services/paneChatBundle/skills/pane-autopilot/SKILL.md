@@ -356,7 +356,8 @@ up and ask:
    lives on this machine. Pane files it under "Autopilot" in Approvals and shows
    it violet, "written by Autopilot". Pane builds its Explainer from the
    fields: a title of about 80 characters, context as why it matters, each
-   choice with what it does (`detail`) and one `recommended`, and links to
+   choice with what it does (`detail`) and one `recommended` (`"needsText":
+   true` on one that needs the person's words), and links to
    every reference, other approvals included
    (`{"label":"Q-12","approval":"<id|Q-n>"}`). Write it to decide on its own,
    as the pane skill's "Asking the person in Pane" says: each item named by

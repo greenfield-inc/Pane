@@ -5,27 +5,21 @@
  * key: this one, or the one the window shows. A tab's mic,
  * the Dictate key or a controller's R2 starts it. The words go into "the
  * box": the mic's own tab, or for the key and R2 the focused chat composer,
- * search field or answer box, or a terminal agent's input line as a paste
+ * reply box or search field, or a terminal agent's input line as a paste
  * with no Enter. Y sends.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mic } from 'lucide-react';
-import type {
-  VoiceStreamingFinalizeRequest,
-  VoiceTranscriptionMode,
-  VoiceTranscriptionRequest,
-  VoiceTranscriptionResult,
-} from '../../../shared/types/voiceTranscription';
+import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import { dictationForTerminal, pickDictationMode, type DictationPhase } from '../../../shared/voice/dictationMic';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
-import { openDictationStream } from '../utils/dictationStreamSocket';
 import { microphoneAdvice, type MicrophoneAccess, type MicrophoneFailure } from '../../../shared/voice/microphoneAccess';
 import { DictationProblemButtons } from '../components/dictation/DictationMic';
-import { loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem, type DictationProblemAction } from '../stores/dictationStore';
+import { dictationTransport, installDictationTransport, loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem, type DictationProblemAction, type DictationTransport } from '../stores/dictationStore';
 import { useConfigStore } from '../stores/configStore';
 import { ipcErrorCode, ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../utils/openSettings';
-import { controllerTargetFor, controllerTargetPresence, focusedControllerTarget, type ControllerTarget } from './controllerTargets';
+import { controllerTargetFor, controllerTargetPresence, focusedControllerTarget, focusedReplyTarget, type ControllerTarget } from './controllerTargets';
 import { isTerminalInput } from './controllerFocus';
 import { isMac, rendererPlatform } from '../utils/platformUtils';
 
@@ -39,6 +33,7 @@ const SEND_AFTER_PASTE_MS = 150;
 /** How often a recording checks that its tab is still on screen. */
 const TAB_WATCH_MS = 250;
 const LEFT_TAB_NOTE = 'Dictation stopped when you left this tab. The words it heard are here, not sent.';
+const LEFT_REPLY_NOTE = 'Dictation stopped when you left this approval. The words it heard are here, not sent.';
 const NO_WORDS_NOTE = 'No words were heard, so nothing was sent.';
 const TAB_CLOSED_NOTE = 'Dictation stopped because its tab closed. The words were not kept.';
 
@@ -56,7 +51,9 @@ function pickTarget(panelId?: string): DictationTarget | null {
     return own ? { kind: 'target', target: own } : null;
   }
   const active = document.activeElement;
-  // A text field other than a chat composer (search, an answer box) takes the words itself.
+  const reply = focusedReplyTarget();
+  if (reply) return { kind: 'target', target: reply };
+  // A text field other than a chat composer (search, a setting) takes the words itself.
   if (isTextField(active) && !active.hasAttribute('data-chat-composer')) return { kind: 'field', field: active };
   const target = focusedControllerTarget();
   return target ? { kind: 'target', target } : null;
@@ -72,10 +69,14 @@ function appendToField(field: HTMLInputElement | HTMLTextAreaElement, text: stri
 }
 
 const VOICE_SETTINGS: DictationProblemAction = { kind: 'voice-settings', label: 'Open Settings' };
+function voiceSettings(): DictationProblemAction | null {
+  return dictationTransport().opensSettings ? VOICE_SETTINGS : null;
+}
 const TRY_AGAIN: DictationProblemAction = { kind: 'retry', label: 'Try again' };
 const SETTINGS_DID_NOT_OPEN = 'Pane could not open your system settings. Open them yourself, then try again.';
 
-function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+/** Async, so a browser without the desktop's API rejects instead of throwing. */
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   return window.electronAPI.invoke(channel, ...args);
 }
 
@@ -97,7 +98,7 @@ async function microphoneAccess(ask: boolean): Promise<MicrophoneAccess> {
 /** The note for a microphone that did not open: what to change, and the settings page that changes it. */
 async function microphoneProblem(failure: MicrophoneFailure, panelId: string | null): Promise<DictationProblem> {
   const { text, page, label } = microphoneAdvice(failure, await microphoneAccess(false));
-  return { text, action: page && label ? { kind: 'system-settings', label, page } : null, panelId };
+  return { text, action: page && label && dictationTransport().opensSettings ? { kind: 'system-settings', label, page } : null, panelId };
 }
 
 export interface ControllerDictation {
@@ -130,6 +131,8 @@ export function useControllerDictation(): ControllerDictation {
   const [startedAt, setStartedAt] = useState(0);
   const releasedWhileStarting = useRef(false);
   const [stopOnceOpen, setStopOnceOpen] = useState(false);
+  /** ✕ was pressed while the microphone was opening: the recording is thrown away once it is open. */
+  const cancelWhenOpen = useRef(false);
   /** "Send when I stop": the tab whose text is sent once this recording has ended cleanly. */
   const sendWhenDone = useRef<ControllerTarget | null>(null);
   /** Send was pressed during this recording: the text goes when it ends, whatever "Send when I stop" says. */
@@ -153,7 +156,8 @@ export function useControllerDictation(): ControllerDictation {
         return;
       }
       // The tab as it is registered now: it is the tab that matters, not the registration made at the start.
-      const box = controllerTargetFor(into.target.panelId);
+      // A reply box's words go to its card's draft, so a card left meanwhile still keeps them.
+      const box = controllerTargetFor(into.target.panelId) ?? (into.target.kind === 'reply' ? into.target : null);
       // The tab closed while the text was on its way: there is no box left to put it in.
       if (!box) {
         setProblem({ text: TAB_CLOSED_NOTE, action: null, panelId: null });
@@ -163,11 +167,12 @@ export function useControllerDictation(): ControllerDictation {
       const words = box.kind === 'terminal' ? dictationForTerminal(text) : text.trim();
       if (!words) return;
       box.insertText(words);
-      if ((sendAsked.current || useDictationStore.getState().sendOnStop) && !leftTab.current && box.sendsOnStop()) sendWhenDone.current = box;
+      // An approval is answered only when the person presses Send (D-13), never because a recording ended.
+      if ((sendAsked.current || (box.kind !== 'reply' && useDictationStore.getState().sendOnStop)) && !leftTab.current && box.sendsOnStop()) sendWhenDone.current = box;
     },
-    onTranscribeAudio: (request: VoiceTranscriptionRequest) => invoke<VoiceTranscriptionResult>('voice:transcribe', request),
-    onCreateStreamingSocket: () => openDictationStream(window.electronAPI.dictationStream),
-    onFinalizeStreamingAudio: (request: VoiceStreamingFinalizeRequest) => invoke<VoiceTranscriptionResult>('voice:finalize-streaming', request),
+    onTranscribeAudio: request => dictationTransport().transcribe(request),
+    onCreateStreamingSocket: () => dictationTransport().openStream(),
+    onFinalizeStreamingAudio: request => dictationTransport().finalize(request),
   });
   const voiceRef = useRef(voice);
   useEffect(() => { voiceRef.current = voice; });
@@ -204,7 +209,7 @@ export function useControllerDictation(): ControllerDictation {
     const code = ipcErrorCode(new Error(voice.error));
     const text = ipcErrorMessage(voice.error, 'Dictation failed, and Pane did not say why. Try again.');
     const aboutTheKey = code ? VOICE_KEY_CODES.has(code) : /\bkeys?\b|unauthori[sz]ed|\b40[13]\b/i.test(text);
-    setProblem({ text, action: aboutTheKey ? VOICE_SETTINGS : null, panelId: panel });
+    setProblem({ text, action: aboutTheKey ? voiceSettings() : null, panelId: panel });
   }, [voice.error, voice.microphoneFailure]);
 
   // The bar at the bottom of the window belongs to no tab, and a pad has no pointer for Dismiss:
@@ -227,7 +232,7 @@ export function useControllerDictation(): ControllerDictation {
     if (asked && !send && !voice.error) setProblem(shown => shown ?? { text: NO_WORDS_NOTE, action: null, panelId: targetPanelId(target.current) });
     // Only into the tab the words went to, and only while it is the one on screen.
     if (!send || voice.error || controllerTargetPresence(send.panelId) !== 'shown') return;
-    if (send.kind === 'chat') {
+    if (send.kind !== 'terminal') {
       send.send();
       return;
     }
@@ -248,7 +253,8 @@ export function useControllerDictation(): ControllerDictation {
       if (presence === 'shown') return;
       leftTab.current = true;
       askToSend(false);
-      if (presence === 'hidden') setProblem({ text: LEFT_TAB_NOTE, action: null, panelId: into.target.panelId });
+      if (into.target.kind === 'reply') setProblem({ text: LEFT_REPLY_NOTE, action: null, panelId: into.target.panelId });
+      else if (presence === 'hidden') setProblem({ text: LEFT_TAB_NOTE, action: null, panelId: into.target.panelId });
       actions.current.stop();
     }, TAB_WATCH_MS);
     return () => window.clearInterval(timer);
@@ -268,6 +274,7 @@ export function useControllerDictation(): ControllerDictation {
     starting.current = true;
     setOpening(true);
     releasedWhileStarting.current = false;
+    cancelWhenOpen.current = false;
     // macOS asks once, in its own prompt, before the first recording; the recording starts on the answer.
     const allowed = isMac() ? microphoneAccess(true) : Promise.resolve();
     void allowed.then(() => voiceRef.current.start()).finally(() => {
@@ -283,7 +290,9 @@ export function useControllerDictation(): ControllerDictation {
     if (!stopOnceOpen) return;
     setStopOnceOpen(false);
     releasedWhileStarting.current = false;
-    if (voice.isRecording) void voice.stop();
+    if (!voice.isRecording) return;
+    if (cancelWhenOpen.current) voice.cancel();
+    else void voice.stop();
   }, [stopOnceOpen, voice]);
 
   // Once the voice keys are known, a start that was waiting for them goes ahead.
@@ -294,7 +303,7 @@ export function useControllerDictation(): ControllerDictation {
     if (affordance.availableModes.length === 0) {
       setProblem({
         text: 'Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.',
-        action: VOICE_SETTINGS,
+        action: voiceSettings(),
         panelId: waiting.panelId ?? targetPanelId(pickTarget()),
       });
       return;
@@ -327,6 +336,16 @@ export function useControllerDictation(): ControllerDictation {
     stop();
     return true;
   };
+  const cancel = (forPanel: string) => {
+    if (phase === 'idle' || targetPanelId(target.current) !== forPanel) return;
+    askToSend(false);
+    if (starting.current) {
+      releasedWhileStarting.current = true;
+      cancelWhenOpen.current = true;
+      return;
+    }
+    voiceRef.current.cancel();
+  };
   const dismiss = () => { setProblem(null); voice.clearError(); };
   const act = () => {
     const shown = problem;
@@ -348,8 +367,8 @@ export function useControllerDictation(): ControllerDictation {
       reason => after({ text: ipcErrorMessage(reason, SETTINGS_DID_NOT_OPEN), action: TRY_AGAIN }),
     );
   };
-  const actions = useRef({ toggle, dismiss, stop, act, finishAndSend });
-  useEffect(() => { actions.current = { toggle, dismiss, stop, act, finishAndSend }; });
+  const actions = useRef({ toggle, dismiss, stop, act, finishAndSend, cancel });
+  useEffect(() => { actions.current = { toggle, dismiss, stop, act, finishAndSend, cancel }; });
 
   // The mics read the recording from the store.
   useEffect(() => {
@@ -357,6 +376,7 @@ export function useControllerDictation(): ControllerDictation {
       ready: true,
       toggle: forPanel => actions.current.toggle(forPanel),
       finishAndSend: forPanel => actions.current.finishAndSend(forPanel),
+      cancel: forPanel => actions.current.cancel(forPanel),
       act: () => actions.current.act(),
       dismiss: () => actions.current.dismiss(),
     });
@@ -386,6 +406,18 @@ export function useControllerDictation(): ControllerDictation {
     act,
     dismiss,
   };
+}
+
+/**
+ * Dictation where no controller layer runs: a pop-up approval's window and the browser. Every mic
+ * there shows its own recording and problems, so this draws nothing.
+ */
+export function DictationLayer({ transport }: { transport: DictationTransport }) {
+  // Before the hook below first reads which voice keys there are.
+  useLayoutEffect(() => installDictationTransport(transport), [transport]);
+  useControllerDictation();
+  useEffect(() => { void loadDictationHost(); }, [transport]);
+  return null;
 }
 
 function targetPanelId(target: DictationTarget | null): string | null {

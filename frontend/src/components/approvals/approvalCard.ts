@@ -1,4 +1,5 @@
 import type { NotifyChoice, NotifyItem, NotifyLink, NotifySubQuestion, NotifyVersion } from '../../../../shared/types/notify';
+import { questionsOf } from '../../../../shared/approvalReply';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../../shared/sessionTodos';
 import { machineOfItem } from '../../../../shared/todoKey';
@@ -27,14 +28,6 @@ interface CardChoice extends NotifyChoice {
   mark?: 'new' | 'reworded';
   /** What it said before, for a reworded choice. */
   before?: { label: string; detail?: string };
-}
-
-/** The questions an item asks, with no marks: approve reads as Approve or Deny. */
-export function questionsOf(item: Pick<NotifyItem, 'ui' | 'title' | 'choices' | 'questions'>): NotifySubQuestion[] {
-  if (item.questions?.length) return item.questions;
-  if (item.ui === 'options' && item.choices?.length) return [{ title: item.title, choices: item.choices }];
-  if (item.ui === 'approve') return [{ title: item.title, choices: [{ label: 'Approve', recommended: false }, { label: 'Deny' }] }];
-  return [];
 }
 
 /** The version before this one, if the asker updated it. */
@@ -118,11 +111,6 @@ export function cardChip(item: NotifyItem): CardChip {
   return null;
 }
 
-/** The last reply reached its reader, which hasn't said how it took it yet. */
-export function replyBeingRead(item: NotifyItem): boolean {
-  return item.reply?.state === 'reading' && item.reply.deliveredAt !== undefined;
-}
-
 /** Being read or asked about: Send moves past it (J14). */
 export function isBeingRead(item: NotifyItem): boolean {
   return item.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question');
@@ -138,25 +126,6 @@ export function dotTone(item: NotifyItem | undefined, current: boolean): 'curren
 }
 
 /**
- * Whether Send can go: an answer needs one pick per question; anything typed is a reply. A
- * permission prompt takes only its options.
- */
-export function canSend(item: NotifyItem, picks: readonly string[], text: string): boolean {
-  if (item.state !== 'waiting') return false;
-  // One reply at a time with its reader (F-2): while it reads the last one, only picks can go.
-  if (text.trim() && !item.agentPrompt && !item.optionsOnly) return !replyBeingRead(item);
-  return picksAnswer(item, picks);
-}
-
-/**
- * Whether words typed with no pick can go on their own, as an answer or a question (D-245): not on
- * a permission prompt or an options-only question, and not while the asker reads the last reply.
- */
-export function canReplyAlone(item: NotifyItem): boolean {
-  return item.state === 'waiting' && !item.agentPrompt && !item.optionsOnly && !replyBeingRead(item);
-}
-
-/**
  * What ⇧↩ does on a waiting card (T-88): with nothing picked or typed, it answers with each
  * question's recommended option. Nothing starts picked (D-385), so this is the person's own key
  * press. `missing`: the questions (by index) with no recommendation, so nothing goes. Null: the
@@ -166,14 +135,9 @@ export function recommendedAnswer(item: NotifyItem, picks: readonly string[], te
   if (item.state !== 'waiting' || text.trim() || picks.some(Boolean)) return null;
   const questions = questionsOf(item);
   if (questions.length === 0) return null;
-  const send = questions.map((question) => question.choices.find((choice) => choice.recommended)?.label ?? '');
+  const send = questions.map((question) => question.choices.find((choice) => choice.recommended && !choice.needsText)?.label ?? '');
   const missing = send.flatMap((label, at) => (label ? [] : [at]));
   return missing.length ? { missing } : { send };
-}
-
-function picksAnswer(item: NotifyItem, picks: readonly string[]): boolean {
-  const questions = questionsOf(item);
-  return questions.length > 0 && picks.length >= questions.length && questions.every((_, index) => Boolean(picks[index]));
 }
 
 /** The column's tabs, in order (D-224): Decide, Explainer, each reference, the chat where it was asked. */

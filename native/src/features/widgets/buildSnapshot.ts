@@ -162,6 +162,7 @@ function choiceButton(choice: { label: string }, recommended: boolean): WidgetQu
 /**
  * Every answer one tap can give, for the watch app (`options` in widgetSnapshot.ts). A choice the
  * asker marked as recommended comes first; nothing says an unmarked first choice is preferred.
+ * A choice that needs the person's words is left out: it is answered on the card.
  */
 export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
   // An agent's own prompt (allow this command?) is never one tap: what is being allowed is in
@@ -171,7 +172,7 @@ export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
     return [{ label: 'Approve', value: 'approve', recommended: true }, { label: 'Deny', value: 'deny' }];
   }
   if (item.ui === 'options' && !item.questions) {
-    const choices = item.choices ?? [];
+    const choices = (item.choices ?? []).filter(choice => !choice.needsText);
     const marked = choices.filter(choice => choice.recommended);
     const preferred = marked.length === 1 ? marked[0] : undefined;
     return [...choices.filter(choice => choice === preferred), ...choices.filter(choice => choice !== preferred)].map(choice => choiceButton(choice, choice === preferred));
@@ -189,7 +190,7 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
   }
   if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
     const [first, second] = item.choices;
-    if (!first || !second) return [];
+    if (!first || !second || first.needsText || second.needsText) return [];
     // Only a choice the asker marked is filled, and it goes last, on the right. Nothing says the
     // first choice is the one to prefer.
     if (first.recommended && !second.recommended) return [choiceButton(second, false), choiceButton(first, true)];

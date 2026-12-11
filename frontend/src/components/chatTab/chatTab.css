@@ -210,6 +210,11 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-composer-actions[data-layout=phone] .chat-dictation-stop { width:34px; height:34px; }
 .chat-dictation-spinner { width:14px; height:14px; border-radius:999px; border:2px solid color-mix(in oklab,currentColor 25%,transparent); border-top-color:currentColor; animation:chat-spin 1s linear infinite; }
 @media (prefers-reduced-motion:reduce) { .chat-dictation-spinner { animation:none; } }
+/* Recording: a red dot and the time, in the place of the box's +. */
+.chat-dictation-recording { display:inline-flex; flex-shrink:0; align-items:center; align-self:center; gap:8px; min-width:30px; padding:0 4px 0 8px; }
+.chat-dictation-live { width:9px; height:9px; border-radius:999px; background:var(--chat-muted-foreground); }
+.chat-dictation-live[data-on] { background:var(--color-status-error); }
+.chat-dictation-time { font-size:14px; font-variant-numeric:tabular-nums; color:var(--chat-muted-foreground); }
 .chat-dictation-timer { flex-shrink:0; margin:0 4px 0 2px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-status-error); }
 /* A recording adds the stop key and the time to the row: in a narrow column the model menu gives way to them until it ends. */
 @container chat-composer (max-width:380px) { .chat-composer-actions[data-dictating] .chat-composer-end .chat-anchor { display:none; } }
