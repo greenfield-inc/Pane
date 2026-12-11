@@ -98,7 +98,7 @@ test.describe('Approvals in the main window', () => {
     await expect(queue.getByRole('heading', { name: 'Approvals' })).toBeVisible();
     await expect(queue.getByRole('tab', { name: 'Waiting 3' })).toHaveAttribute('aria-selected', 'true');
     // By Session until the person picks another sort.
-    await expect(queue.getByTestId('approvals-group')).toHaveText([/Launch\s*1/, /Not in a Session\s*Archive all\s*2/]);
+    await expect(queue.getByTestId('approvals-group')).toHaveText([/Launch\s*1/, /Not in a Session\s*2/]);
     await queue.getByTestId('approvals-sort').click();
     const bySession = page.getByRole('menuitemradio', { name: 'By Session' });
     await expect(bySession).toHaveAttribute('aria-checked', 'true');
@@ -175,7 +175,7 @@ test.describe('Approvals in the main window', () => {
     await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
   });
 
-  test("an Autopilot answer is overridden with a click on a choice, and its notes don't hide Send behind Details", async ({ page }) => {
+  test("an Autopilot answer is overridden with a pick and Send, and its notes don't hide Send behind Details", async ({ page }) => {
     const fixture = notifyFixture();
     const [options] = fixture.items;
     await boot(page, {
@@ -191,7 +191,50 @@ test.describe('Approvals in the main window', () => {
     await expect(selected.getByRole('button', { name: 'Details' })).toHaveCount(0);
     await expect(selected.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await selected.getByRole('button', { name: /Keep Redis/ }).click();
+    expect((await commands(page)).filter(command => command.type === 'override')).toEqual([]);
+    await selected.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => commands(page)).toContainEqual({ type: 'override', id: 'q-overridable', answer: { choice: 'Keep Redis' } });
+  });
+
+  test('an option that needs words opens its own box, and what is unsent survives a reload', async ({ page }) => {
+    const fixture = notifyFixture();
+    const change = { ...fixture, items: fixture.items.map(item => item.id === 'q-options' ? { ...item, choices: [...(item.choices ?? []), { label: 'Change something', needsText: true }, { label: 'Ask someone else', needsText: true }] } : item) };
+    await boot(page, change);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-option-words')).toHaveCount(0);
+    await column.getByRole('radio', { name: /Change something/ }).click();
+    const words = column.getByTestId('approval-option-words-text');
+    await expect(words).toBeFocused();
+    await expect(column.getByTestId('approval-send')).toBeDisabled();
+    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
+    await words.fill('Use SQLite on the laptop build');
+    await expect(column.getByTestId('approval-option-send')).toBeEnabled();
+    expect(await commands(page)).toEqual([]);
+
+    // Another option's box starts empty; the words stay with the option they were written for.
+    await column.getByRole('radio', { name: /Ask someone else/ }).click();
+    await expect(words).toHaveValue('');
+    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
+    await column.getByRole('radio', { name: /Change something/ }).click();
+    await expect(words).toHaveValue('Use SQLite on the laptop build');
+
+    await page.reload();
+    await page.getByTestId('approvals-nav').click();
+    await expect(column.getByRole('radio', { name: /Change something/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(words).toHaveValue('Use SQLite on the laptop build');
+    await column.getByTestId('approval-option-send').click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Change something'], text: 'Use SQLite on the laptop build' }, version: 1 }]);
+  });
+
+  test("a group's header holds its name, count and Archive all on one row", async ({ page }) => {
+    await boot(page);
+    await page.getByTestId('approvals-nav').click();
+    const header = page.getByTestId('approvals-queue').getByTestId('approvals-group').filter({ hasText: 'Not in a Session' });
+    await header.hover();
+    await header.getByTestId('approvals-group-menu').click();
+    await page.getByRole('menuitem', { name: 'Archive all' }).click();
+    await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(1);
   });
 
   test('a worker item shows its Pane in the column\'s origin tab', async ({ page }) => {
@@ -460,14 +503,32 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.screenshot({ path: testInfo.outputPath('t156-03-page-back-with-toast.png') });
   });
 
-  test('⇧↩ sends the recommended option and opens the next approval with focus kept (T-88)', async ({ page }, testInfo) => {
+  test('↩ picks the option with focus, and only ↩ on the picked one sends (D-13)', async ({ page }) => {
+    await bootWaiting(page);
+    const column = page.getByTestId('approval-column');
+    const option = (name: RegExp) => column.getByRole('radio', { name });
+    await option(/Postgres table/).focus();
+    await page.keyboard.press('Enter');
+    await expect(option(/Postgres table/)).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('j');
+    await page.keyboard.press('Enter');
+    await expect(option(/Keep Redis/)).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+  });
+
+  test('⇧↩ picks the recommended option, ↩ sends it and the next approval opens with focus kept (T-88)', async ({ page }, testInfo) => {
     const snapshot = await bootWaiting(page);
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
-    await expect(column.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
+    await expect(column.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
     await page.screenshot({ path: testInfo.outputPath('t88-shift-01-page-chip.png') });
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
     await page.keyboard.press('Shift+Enter');
+    await expect(column.getByRole('radio', { name: /Postgres table/ })).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
     const [options, approve, ask] = snapshot.items;
     await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, approve, ask], queue: [approve.id, ask.id] });
@@ -475,13 +536,13 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect(column.getByTestId('approval-sent-before')).toContainText('Sent “Postgres table” to auth-refactor');
     await expect.poll(() => focusInColumn(page)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath('t88-shift-02-page-next.png') });
-    // Approve or Deny recommends neither, so ⇧↩ sends nothing and says so.
+    // Approve or Deny recommends neither, so ⇧↩ picks nothing and says so.
     await page.keyboard.press('Shift+Enter');
     await expect(column.getByTestId('approval-reply-hint')).toContainText('Nothing here is recommended');
     expect(await commands(page)).toHaveLength(1);
   });
 
-  test('a held ⇧↩ answers one card: its repeats never answer the next, a fresh press does (T-88)', async ({ page }) => {
+  test('a held ↩ acts once: its repeats never send the pick or answer the next card (T-88)', async ({ page }) => {
     const snapshot = notifyFixture();
     const [options, approve, ask] = snapshot.items.filter(item => item.state === 'waiting');
     // The second card has a recommendation too, so a repeat could answer it.
@@ -494,10 +555,14 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.down('Shift');
     await page.keyboard.down('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
-    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, second, ask], queue: [second.id, ask.id] });
+    await page.keyboard.down('Enter');
+    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.up('Enter');
+    await page.keyboard.down('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, second, ask], queue: [second.id, ask.id] });
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
     await expect.poll(() => focusInColumn(page)).toBe(true);
     // Still held: the key repeats on the card it moved on to, and nothing is sent.
@@ -505,12 +570,12 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.waitForTimeout(300);
     expect(await commands(page)).toHaveLength(1);
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
-    // Let go, then a fresh press answers it.
+    // Let go, then fresh presses pick and send.
     await page.keyboard.up('Enter');
+    await page.keyboard.press('Shift+Enter');
     await page.keyboard.press('Enter');
-    await page.keyboard.up('Shift');
     await expect.poll(() => commands(page)).toEqual([
-      { type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 },
+      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 },
       { type: 'answer', id: 'q-approve', answer: { picks: ['Apply it'] }, version: 1 },
     ]);
   });

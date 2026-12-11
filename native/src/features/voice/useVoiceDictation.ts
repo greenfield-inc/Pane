@@ -76,7 +76,15 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
   const keepAlive = useRef<ReturnType<typeof setInterval> | null>(null);
   /** Why the voice socket closed mid-recording; the next tick stops and keeps the words. */
   const dropped = useRef<string | null>(null);
+  // A controller's R2, or a finish: 'released' when it came before the recording listened (even before 'starting'
+  // rendered); the recording stops as soon as it listens. A failed start clears it.
+  const pushToTalk = useRef<'off' | 'held' | 'released'>('off');
+  const startedOnce = useRef(false);
   const mounted = useRef(true);
+  /** Counts recordings, so the late work of one that was thrown away is ignored. */
+  const run = useRef(0);
+  /** Send was pressed while recording: the words go out with the box once they are in. */
+  const sendWhenDone = useRef(false);
   // The mode this recording started in; a save from the setup sheet can start one the affordances don't show yet.
   const activeMode = useRef<VoiceTranscriptionMode>('streaming');
 
@@ -121,6 +129,7 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
 
   /** With `confirmMs`, also waits that long for the host or Deepgram to refuse the key. */
   const startStreaming = async ({ stream }: VoiceAudioObjects, confirmMs: number) => {
+    const mine = run.current;
     const live = new LiveTranscript(Date.now());
     transcript.current = live;
     sentHeader.current = false;
@@ -130,8 +139,8 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
       serverError = live.receive(data, Date.now()) ?? serverError;
       setPreview(live.preview);
     });
-    if (!mounted.current) {
-      // The screen closed while the socket was opening.
+    if (!mounted.current || mine !== run.current) {
+      // The screen closed, or the recording was thrown away, while the socket was opening.
       ws.close();
       return;
     }
@@ -208,25 +217,50 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
   /** Stops and inserts the text so far; `notice` then shows in the error line. */
   const stop = async (notice?: string) => {
     if (phase !== 'listening') return;
+    const mine = run.current;
     clearTimers();
     setPhase('transcribing');
     try {
       const result = activeMode.current === 'streaming' ? await finishStreaming() : await finishRecording();
+      if (mine !== run.current) return;
       const text = result.text.trim();
       const shown = result.notice ?? notice;
-      const send = shouldSendOnStop({ sendOnStop: useDictationPreferences.getState().sendOnStop, text, notice: shown });
-      if (text) onText(text, send);
+      const asked = sendWhenDone.current;
+      // A Send pressed while recording sends what the box holds, even when nothing was heard. One pressed
+      // after the silence stop sends too: every word is in, unlike after a lost connection.
+      const send = asked ? !shown || shown === SILENCE_NOTICE : shouldSendOnStop({ sendOnStop: useDictationPreferences.getState().sendOnStop, text, notice: shown });
+      if (text || send) onText(text, send);
       releaseMic();
       setPhase('idle');
       setPreview('');
-      if (shown) setError(shown);
+      if (shown && !(asked && send)) setError(shown);
     } catch (cause) {
-      fail(cause);
+      if (mine === run.current) fail(cause);
     } finally {
-      socket.current?.close();
-      socket.current = null;
-      await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+      if (mine === run.current) {
+        sendWhenDone.current = false;
+        socket.current?.close();
+        socket.current = null;
+        await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+      }
     }
+  };
+  /** Throws the recording away: its words go nowhere, and the box stays as it was. */
+  const cancel = () => {
+    if (phase === 'idle') return;
+    run.current += 1;
+    sendWhenDone.current = false;
+    pushToTalk.current = 'off';
+    clearTimers();
+    const ws = socket.current;
+    socket.current = null;
+    ws?.close();
+    audio.current?.stream.stop();
+    if (activeMode.current === 'recorded' && phase === 'listening') void audio.current?.recorder.stop().catch(() => undefined);
+    releaseMic();
+    setPhase('idle');
+    setPreview('');
+    void setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
   };
   /** Returns true once it has stopped the recording. */
   const tick = useEffectEvent((): boolean => {
@@ -270,6 +304,9 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
     if (!startMode || phase !== 'idle') return 'Voice is not set up on this host.';
     if (!canStartDictation(useDictationOwner.getState().owner, id)) return RECORDING_ELSEWHERE;
     useDictationOwner.setState({ owner: id });
+    run.current += 1;
+    const mine = run.current;
+    sendWhenDone.current = false;
     activeMode.current = startMode;
     setError(null);
     setPreview('');
@@ -277,27 +314,30 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
     try {
       const objects = await audioObjects();
       const permission = await requestRecordingPermissionsAsync();
+      if (mine !== run.current) return null;
       if (!permission.granted) throw new Error(MIC_PERMISSION_MESSAGE);
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (mine !== run.current) return null;
       const now = Date.now();
       setStartedAt(now);
       silence.current = new SilenceWatch(now);
       cuedCountdown.current = false;
       if (startMode === 'streaming') await startStreaming(objects, confirmMs);
       else await startRecording(objects);
+      if (mine !== run.current) {
+        if (startMode === 'recorded') await objects.recorder.stop();
+        return null;
+      }
       setPhase('listening');
       return null;
     } catch (cause) {
+      if (mine !== run.current) return null;
       audio.current?.stream.stop();
       fail(cause);
       return cause instanceof Error ? cause.message : String(cause);
     }
   };
 
-  // A controller's R2: 'released' when it came up before the recording listened (even before 'starting'
-  // rendered); the recording stops as soon as it listens. A failed start clears it.
-  const pushToTalk = useRef<'off' | 'held' | 'released'>('off');
-  const startedOnce = useRef(false);
   useEffect(() => {
     if (phase !== 'idle') startedOnce.current = true;
   }, [phase]);
@@ -341,6 +381,20 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
     error,
     clearError: () => setError(null),
     toggle: () => void (phase === 'listening' ? stop() : start()),
+    cancel,
+    /**
+     * Ends the recording and keeps its words, even one that is still starting. `send` also sends
+     * the box once they are in; nothing is sent when the words could not be read.
+     */
+    finish: (send = false) => {
+      if (phase === 'idle') return;
+      sendWhenDone.current = send;
+      if (phase === 'listening') void stop();
+      else if (phase === 'starting') {
+        startedOnce.current = true;
+        pushToTalk.current = 'released';
+      }
+    },
     /** Push to talk (a controller's R2): starts listening, unless it already is. */
     hold: () => {
       // Another box is recording: this push to talk never starts, so its release has nothing to stop.

@@ -387,7 +387,9 @@ call through the CLI:
 \`info\`. On \`waiting\`, run \`runpane notify --resume <id> --json\`; on
 \`unavailable\`, ask in the terminal. Related questions go in one options card:
 \`--questions '[{"title":"<question>","choices":[...]},...]'\` (2 to 4, one
-pick each) instead of \`--choices\`.
+pick each) instead of \`--choices\`. An option that needs the person's
+words, such as "Change something", takes \`"needsText":true\`: picking it
+opens a text box, and the words come back as a reply with the pick.
 
 ### Reading a reply
 

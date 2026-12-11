@@ -193,16 +193,6 @@ export function cardState(item: NotifyItem | undefined): CardState {
   }
 }
 
-/**
- * The approval screen's bottom bar: the options as buttons (two or fewer), "Pick one above"
- * (more), a text field (an open question), or nothing to press.
- */
-export function answerBar(model: DecisionModel, state: CardState): 'buttons' | 'pick' | 'text' | 'none' {
-  if (state.kind !== 'open' || !model.answerable) return 'none';
-  if (model.freeText) return 'text';
-  return model.options.length <= 2 ? 'buttons' : 'pick';
-}
-
 /** The document screen's back label: the item's Q-n, or its kind. */
 export function docBackLabel(model: DecisionModel | undefined): string {
   return model?.qn ?? model?.kind ?? 'Back';

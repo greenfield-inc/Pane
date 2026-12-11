@@ -315,7 +315,7 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry.register('orchestration-sessions:activity-list', () => invokeSafely(async () => requireManager().liveActivity.snapshot()));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:activity-list');
   commandRegistry.register('orchestration-sessions:overview', async (value: PaneCommandValue) => {
-    return invokeSafely(() => requireManager().overview(decodeSelector(value)));
+    return invokeSafely(() => requireManager().boardOverview(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:overview');
 

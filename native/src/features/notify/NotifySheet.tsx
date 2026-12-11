@@ -4,24 +4,24 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
+import { needsText, optionBox, questionsOf, shownBoxes } from '@shared/approvalReply';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
 
 import { useHostsStore } from '@/auth/hostsStore';
 import { useDaemon } from '@/daemon';
 
 import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/panes/PaneKit';
-import { monoFontFamily, useTheme } from '@/theme';
+import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
-import { forgetReplyDrafts, keepReplyDraft, replyDraft } from './replyDrafts';
+import { addBoxPath, setBoxText, useApprovalReply } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
-import { type AnsweredHere, initialPicks, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, optionsAnswer, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { type AnsweredHere, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { summaryItemId } from '@/features/approvals/approvals';
+import { ReplyBox } from '@/features/approvals/ReplyBox';
+import { useCardVoice } from '@/features/approvals/ReplyVoice';
 import { Focusable } from '@/features/controller/Focusable';
-import { ListeningBar } from '@/features/controller/ListeningBar';
-import { useControllerActions } from '@/features/controller/useControllerActions';
-import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
-import { VoiceAudio } from '@/features/voice/VoiceAudio';
-import { insertAtSelection } from '@/features/composer/insertText';
+import { useUploads } from '@/features/upload/useUploads';
 
 /**
  * One Notify question, drawn like the desktop card (frontend/src/components/notify/NotifyCard.tsx) in the app's sheet chrome.
@@ -86,7 +86,7 @@ export function NotifySheet({ notifyId, host }: { notifyId: string; host?: strin
     );
   }
 
-  const answer = (value: NotifyAnswer) => command.mutate([notifyAnswerCommand(state.item, value)]);
+  const answer: SendAnswer = value => accepted(command.mutateAsync([notifyAnswerCommand(state.item, value)]));
   return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} otherMachine={Boolean(other)} answer={answer} busy={command.isPending} error={error} onClose={close} />;
 }
 
@@ -96,13 +96,13 @@ function QuestionSheet({ item, machine, otherMachine, answer, busy, error, onClo
   machine: string;
   /** It is not the machine the phone is on. */
   otherMachine: boolean;
-  answer: (value: NotifyAnswer) => void;
+  answer: SendAnswer;
   busy: boolean;
   error: string | null;
   onClose: () => void;
 }) {
   return (
-    <QuestionForm key={questionFormKey(item)} item={item} answer={answer} busy={busy}>
+    <QuestionForm item={item} answer={answer} busy={busy} otherHost={otherMachine}>
       {({ fields, actions }) => (
         <DialogSheet
           testID="notify-sheet"
@@ -162,110 +162,89 @@ export interface QuestionAction {
   loading?: boolean;
 }
 
+/** Sends an answer; resolves to whether the computer took it, so an unsent reply is kept. */
+export type SendAnswer = (answer: NotifyAnswer) => Promise<boolean>;
+
+/** A command's promise as `SendAnswer` wants it; the mutation itself holds the error for the card to show. */
+export const accepted = (sent: Promise<unknown>): Promise<boolean> => sent.then(() => true, () => false);
+
 /**
- * A question's answer controls, shared by the sheet and the approval card: `fields` (choices,
- * the detail disclosure, suggestions, the answer or note field) and `actions` (Approve and Deny,
- * or Send; none for a choice, which answers when tapped).
+ * A question's answer controls, shared by the sheet, the approval card and Autopilot's card:
+ * `fields` (options, the detail disclosure, suggestions, the reply box with its mic and Send) and
+ * `actions` (a secret's and a lease's buttons, or Send where there is no box to hold it). An option
+ * is picked with a tap and goes only with Send; one that needs words opens its own box.
  */
-export function QuestionForm({ item, answer: sendAnswer, busy, children }: {
+export function QuestionForm({ item, answer, busy, override = false, otherHost = false, children }: {
   item: NotifyItem;
-  answer: (value: NotifyAnswer) => void;
+  answer: SendAnswer;
   busy: boolean;
+  /** Answers an answered card again: a fresh draft, with the words as a note on the pick. */
+  override?: boolean;
+  /** The question is another saved machine's, so this connection can't copy files to it. */
+  otherHost?: boolean;
   children: (parts: { fields: ReactNode; actions: QuestionAction[] }) => ReactNode;
 }) {
   const theme = useTheme();
-  // What was typed goes with the answer, so the kept copy is forgotten: answering this card again
-  // (Override, Deny) never opens with the old note. This form keeps its text if the send fails.
-  const answer = (value: NotifyAnswer) => {
-    forgetReplyDrafts(item.id);
-    sendAnswer(value);
-  };
-  // Kept past this card, so a flip to another approval and back doesn't drop a reply. Never a secret.
-  const [note, setNote] = useKeptDraft(`${item.id}:${questionFormKey(item)}:note`);
-  const [text, setText] = useKeptDraft(item.ui === 'secret' ? null : `${item.id}:${questionFormKey(item)}:text`);
+  const reply = useApprovalReply(item, override);
+  const [secret, setSecret] = useState('');
   const [showDetail, setShowDetail] = useState(false);
-  // Several questions: one pick each, sent together with Send. Each starts on its recommended choice (J1).
-  const [picks, setPicks] = useState<string[]>(() => initialPicks(item));
-  const trimmedNote = note.trim();
-  // A permission prompt stays options only: its note rides on the choice, never as a reply.
-  // A permission prompt and a choice-only chat question take only their options (F-10).
-  const replies = item.ui === 'options' && !item.agentPrompt && !item.optionsOnly;
-  const choose = (label: string) => {
-    if (!replies) return answer(withNote({ choice: label }));
-    const value = optionsAnswer(item, [label], note);
-    if (value) answer(value);
+  const uploads = useUploads(item.source.paneId ?? '', path => addBoxPath(reply.card, path));
+  const lease = item.ui === 'approve' && item.lease;
+  // A permission prompt and a choice-only question take only their options (F-10).
+  const replies = !lease && item.ui !== 'secret' && item.ui !== 'info' && !item.agentPrompt && !item.optionsOnly;
+  // A file is copied into the asking Pane's folder, so it needs one, on the computer the phone is on.
+  const attaches = replies && item.source.paneId !== undefined && summaryItemId(item) !== null && !otherHost;
+  // A copy still on its way has no path to send yet.
+  const copying = uploads.receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
+  const deliver = () => {
+    const { answer: value, sent } = reply.read();
+    if (value && !busy && !copying) void answer(value).then(took => { if (took) reply.clear(sent); });
   };
-  const several = replies ? optionsAnswer(item, picks, note) : null;
-  // A controller's R2 dictates into the answer box (or the note riding on a choice); never into a secret.
-  const append = (current: string, words: string) => insertAtSelection(current, null, words).text;
-  const voice = useVoiceDictation(words => (item.ui === 'ask' ? setText(current => append(current, words)) : setNote(current => append(current, words))));
-  useControllerActions('sheet', {
-    'dictate-hold': event => {
-      if (item.ui === 'secret' || !voice.available) return false;
-      if (event.phase === 'start') voice.hold();
-      else voice.release();
-    },
-  });
-  const withNote = <T extends object>(value: T) => (trimmedNote ? { ...value, note: trimmedNote } : value);
+  const voice = useCardVoice(reply.card, shownBoxes(item, reply.picks), deliver);
+  // Every Send on the card goes through here, once a dictation's words and the files are in.
+  const canSend = !copying && voice.phase !== 'starting' && (reply.canSend || voice.phase !== 'idle');
+  const send = () => { if (canSend && !voice.finishAndSend()) deliver(); };
+  const questions = lease ? [] : questionsOf(item);
   const block = { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised };
 
   let actions: QuestionAction[] = [];
-  if (item.ui === 'approve' && item.lease) {
+  if (lease) {
     // Only a desktop starts a lease (1Password asks there), so the phone can only decline.
-    actions = [{ testID: 'notify-deny', variant: 'danger', title: 'Decline', disabled: busy, onPress: () => answer(withNote({ approved: false })) }];
-  } else if (item.ui === 'approve') {
-    actions = [
-      { testID: 'notify-deny', variant: 'danger', title: 'Deny', disabled: busy, onPress: () => answer(withNote({ approved: false })) },
-      { testID: 'notify-approve', variant: 'primary', title: 'Approve', disabled: busy, onPress: () => answer(withNote({ approved: true })) },
-    ];
+    actions = [{ testID: 'notify-deny', variant: 'danger', title: 'Decline', disabled: busy, onPress: () => void answer({ approved: false }) }];
   } else if (item.ui === 'secret') {
     actions = [
-      { testID: 'notify-decline', title: 'Decline', disabled: busy, onPress: () => { setText(''); answer({ approved: false }); } },
+      { testID: 'notify-decline', title: 'Decline', disabled: busy, onPress: () => { setSecret(''); void answer({ approved: false }); } },
       // Sent as typed, then dropped from this sheet's state.
-      { testID: 'notify-save-secret', variant: 'primary', title: 'Save securely', loading: busy, disabled: !text, onPress: () => { answer({ text }); setText(''); } },
+      { testID: 'notify-save-secret', variant: 'primary', title: 'Save securely', loading: busy, disabled: !secret, onPress: () => { void answer({ text: secret }); setSecret(''); } },
     ];
-  } else if (replies && (item.questions || trimmedNote)) {
-    // Typed text with no pick goes as a reply; several questions send their picks together.
-    const reply = item.questions ? several : optionsAnswer(item, [], note);
-    actions = [{ testID: 'notify-send-reply', variant: 'primary', title: `Send to ${item.source.agent}`, loading: busy, disabled: busy || !reply, onPress: () => { if (reply) answer(reply); } }];
-  } else if (item.ui === 'ask') {
-    // A typed answer is a reply its asker reads as an answer or a question (J19).
-    actions = [{ testID: 'notify-send', variant: 'primary', title: `Send to ${item.source.agent}`, loading: busy, disabled: !text.trim(), onPress: () => answer({ picks: [], text: text.trim() }) }];
+  } else if (!replies && item.ui !== 'info') {
+    actions = [{ testID: 'notify-send', variant: 'primary', title: `Send to ${item.source.agent}`, loading: busy, disabled: busy || !canSend, onPress: send }];
   }
 
   const fields = (
     <>
-      {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
-      <ListeningBar phase={voice.phase} preview={voice.preview} />
-      {item.ui === 'options' && item.questions ? (
-        item.questions.map((question, questionIndex) => (
-          <View key={`${questionIndex}:${question.title}`} testID={`notify-question-${questionIndex}`} style={styles.choices}>
-            <Text variant="footnote" tone="muted">{`Question ${questionIndex + 1} of ${item.questions?.length ?? 0}`}</Text>
-            <Text variant="callout" style={styles.bold} selectable>{question.title}</Text>
-            {question.why?.trim() ? <Text testID={`notify-question-why-${questionIndex}`} variant="footnote" tone="secondary" selectable>{question.why.trim()}</Text> : null}
-            {question.choices.map((choice, index) => (
-              <ChoiceRow
-                key={choice.label}
-                testID={`notify-choice-${questionIndex}-${index}`}
-                choice={choice}
-                selected={picks[questionIndex] === choice.label}
-                disabled={busy}
-                onPress={() => setPicks(current => {
-                  const next = [...current];
-                  next[questionIndex] = current[questionIndex] === choice.label ? '' : choice.label;
-                  return next;
-                })}
-              />
-            ))}
-          </View>
-        ))
-      ) : item.ui === 'options' ? (
-        <View style={styles.choices}>
-          {(item.choices ?? []).map((choice, index) => (
-            <ChoiceRow key={choice.label} testID={`notify-choice-${index}`} choice={choice} disabled={busy} onPress={() => choose(choice.label)} />
-          ))}
+      {questions.map((question, at) => (
+        <View key={`${at}:${question.title}`} testID={`notify-question-${at}`} accessibilityRole="radiogroup" style={styles.choices}>
+          {item.questions?.length ? (
+            <>
+              <Text variant="footnote" tone="muted">{`Question ${at + 1} of ${questions.length}`}</Text>
+              <Text variant="callout" style={styles.bold} selectable>{question.title}</Text>
+              {question.why?.trim() ? <Text testID={`notify-question-why-${at}`} variant="footnote" tone="secondary" selectable>{question.why.trim()}</Text> : null}
+            </>
+          ) : null}
+          {question.choices.map((choice, index) => {
+            const selected = reply.picks[at] === choice.label;
+            return (
+              <ChoiceRow key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
+                choice={choice} selected={selected} disabled={busy} onPress={() => reply.pick(at, selected ? '' : choice.label)}>
+                {selected && needsText(item, at, choice.label) ? (
+                  <ReplyBox testID={`notify-words-${at}`} card={reply.card} box={optionBox(item, at, choice.label)} label={choice.label} placeholder="What should change?" canSend={canSend} busy={busy} onSend={send} autoFocus />
+                ) : null}
+              </ChoiceRow>
+            );
+          })}
         </View>
-      ) : null}
+      ))}
 
       {item.ui === 'approve' && item.lease ? <LeaseLines lease={item.lease} error={item.leaseError} /> : null}
 
@@ -286,8 +265,8 @@ export function QuestionForm({ item, answer: sendAnswer, busy, children }: {
           <TextField
             testID="notify-secret"
             placeholder="Type the secret"
-            value={text}
-            onChangeText={setText}
+            value={secret}
+            onChangeText={setSecret}
             secureTextEntry
             autoCorrect={false}
             autoCapitalize="none"
@@ -312,35 +291,28 @@ export function QuestionForm({ item, answer: sendAnswer, busy, children }: {
           {/* A secure field on the phone is one line, so a pasted value loses its line breaks. */}
           <Text testID="notify-secret-one-line" variant="footnote" tone="muted">Takes one line. Answer a multi-line value, such as a PEM key, on your computer.</Text>
         </>
-      ) : item.ui === 'ask' ? (
-        <>
-          {(item.suggestions ?? []).length > 0 ? (
-            <View style={styles.chips}>
-              {(item.suggestions ?? []).map((suggestion, index) => (
-                <Pressable
-                  key={suggestion}
-                  testID={`notify-suggestion-${index}`}
-                  accessibilityRole="button"
-                  // A suggestion is a starting point: it fills the field, and Send answers.
-                  onPress={() => setText(suggestion)}
-                  style={({ pressed }) => [styles.chip, block, pressed && { backgroundColor: theme.colors.surfacePressed }]}
-                >
-                  <Text variant="subhead">{suggestion}</Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
-          <TextField testID="notify-text" placeholder="Type your answer" value={text} onChangeText={setText} multiline editable={!busy} />
-        </>
-      ) : item.ui === 'info' ? null : (
-        <TextField
-          testID="notify-note"
-          placeholder={item.ui === 'approve' ? `Reason or note for ${item.source.agent} (optional)` : replies ? `Reply or ask ${item.source.agent} (optional)` : `Add a note for ${item.source.agent} (optional)`}
-          value={note}
-          onChangeText={setNote}
-          editable={!busy}
-        />
-      )}
+      ) : null}
+
+      {item.ui === 'ask' && item.suggestions?.length ? (
+        <View style={styles.chips}>
+          {item.suggestions.map((suggestion, index) => (
+            <Pressable
+              key={suggestion}
+              testID={`notify-suggestion-${index}`}
+              accessibilityRole="button"
+              // A suggestion is a starting point: it fills the box, and Send answers.
+              onPress={() => setBoxText(reply.card, 'reply', suggestion)}
+              style={({ pressed }) => [styles.chip, block, pressed && { backgroundColor: theme.colors.surfacePressed }]}
+            >
+              <Text variant="subhead">{suggestion}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {replies ? (
+        <ReplyBox testID="notify-reply" card={reply.card} box="reply" label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
+          canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} dictatesByController />
+      ) : null}
     </>
   );
   return children({ fields, actions });
@@ -367,51 +339,40 @@ function LeaseLines({ lease, error }: { lease: NotifyLeaseTarget; error?: string
   );
 }
 
-/** One choice: tapped to answer (one question) or to pick (several). A reworded one says what it was. */
-function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: NotifyChoice; testID: string; selected?: boolean; disabled: boolean; onPress: () => void }) {
+/** One option: a tap picks it, Send sends it. `children` is the picked option's own box. A reworded one says what it was. */
+function ChoiceRow({ choice, testID, selected, disabled, onPress, children }: { choice: NotifyChoice; testID: string; selected: boolean; disabled: boolean; onPress: () => void; children?: ReactNode }) {
   const theme = useTheme();
-  const highlighted = selected || choice.recommended;
+  const { colors } = theme;
   return (
-    <Focusable preferred={choice.recommended} enabled={!disabled} onActivate={onPress}>
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={choice.recommended ? `${choice.label}, recommended` : choice.label}
-      accessibilityState={selected === undefined ? undefined : { selected }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [styles.choice, {
-        borderRadius: theme.radius.lg,
-        borderColor: selected ? theme.colors.accent : theme.colors.border,
-        backgroundColor: pressed ? theme.colors.surfacePressed : highlighted ? theme.colors.selected : theme.colors.surfaceRaised,
-      }]}
-    >
-      <View style={styles.fill}>
-        <Text variant="callout" style={choice.recommended || selected ? styles.bold : undefined}>{choice.label}</Text>
-        {choice.detail ? <Text variant="footnote" tone="muted">{choice.detail}</Text> : null}
-        {choice.was !== undefined ? <Text variant="footnote" tone="muted">{choice.was === choice.label ? 'Reworded' : `Reworded, was “${choice.was}”`}</Text> : null}
-      </View>
-      {selected ? <Icon ios="checkmark" android="check" size={14} color={theme.colors.accentText} /> : choice.recommended ? <Text variant="caption" tone="muted">Recommended</Text> : null}
-    </Pressable>
-    </Focusable>
+    <View style={[styles.choice, { borderRadius: theme.radius.lg, borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.selected : colors.surfaceRaised }]}>
+      <Focusable preferred={choice.recommended} enabled={!disabled} onActivate={onPress}>
+        <Pressable
+          testID={testID}
+          accessibilityRole="radio"
+          accessibilityLabel={choice.recommended ? `${choice.label}, recommended` : choice.label}
+          accessibilityState={{ checked: selected, disabled }}
+          disabled={disabled}
+          onPress={onPress}
+          style={({ pressed }) => [styles.choiceRow, pressed && { backgroundColor: colors.surfacePressed }]}
+        >
+          <View style={styles.fill}>
+            <View style={styles.choiceLabel}>
+              {/* One weight picked or not, so a pick never re-wraps the label. */}
+              <Text variant="callout" style={[styles.shrink, styles.bold]}>{choice.label}</Text>
+              {choice.recommended ? (
+                <View style={[styles.pill, { backgroundColor: withAlpha(colors.success, 0.14) }]}><Text variant="caption" style={{ color: colors.success }}>Recommended</Text></View>
+              ) : null}
+            </View>
+            {choice.detail ? <Text variant="footnote" tone="muted">{choice.detail}</Text> : null}
+            {choice.was !== undefined ? <Text variant="footnote" tone="muted">{choice.was === choice.label ? 'Reworded' : `Reworded, was “${choice.was}”`}</Text> : null}
+          </View>
+          {/* Fixed box: the check comes and goes without moving the label. */}
+          <View style={styles.check14}>{selected ? <Icon ios="checkmark" android="check" size={14} color={colors.accentText} /> : null}</View>
+        </Pressable>
+      </Focusable>
+      {children ? <View style={styles.words}>{children}</View> : null}
+    </View>
   );
-}
-
-/** A text field's state that outlives its card (`replyDrafts`); a null key keeps nothing. */
-function useKeptDraft(key: string | null): [string, (next: string | ((current: string) => string)) => void] {
-  const [value, setValue] = useState(() => (key ? replyDraft(key) : ''));
-  useEffect(() => {
-    if (key) keepReplyDraft(key, value);
-  }, [key, value]);
-  return [value, setValue];
-}
-
-/**
- * A fresh form for each reply and version: a reply the host has taken clears the field, and a
- * new version's choices start unpicked. A failed send keeps what was typed.
- */
-export function questionFormKey(item: NotifyItem): string {
-  return `${item.version ?? 1}:${item.reply?.id ?? ''}`;
 }
 
 /**
@@ -477,7 +438,13 @@ const styles = StyleSheet.create({
   headlineBone: { marginVertical: 3 },
   subheadBone: { marginVertical: 3 },
   choices: { gap: 8, marginTop: 4 },
-  choice: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1 },
+  choice: { borderWidth: 1, overflow: 'hidden' },
+  choiceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10 },
+  choiceLabel: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  shrink: { flexShrink: 1 },
+  pill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
+  check14: { width: 14, height: 14 },
+  words: { paddingHorizontal: 10, paddingBottom: 10 },
   block: { padding: 12, borderWidth: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1 },

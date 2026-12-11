@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
+import type { NotifyChoice, NotifyItem, NotifySharedState } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOT_MS } from '@shared/types/statusHistory';
 
 import type { MachineFeed, MachineSnapshot } from '@/features/allMachines/allMachinesList';
@@ -8,7 +8,7 @@ import type { AgentStatusSnapshot } from '@/features/panes/agentStatus';
 
 import { FIXTURES, withAgentText, type Fixture } from '../../../../main/src/test/compactFixtures';
 
-import { buildWidgetSnapshot, stripAt, type WidgetComputer } from './buildSnapshot';
+import { buildWidgetSnapshot, oneTapAnswers, stripAt, type WidgetComputer } from './buildSnapshot';
 import type { WidgetSnapshot } from './widgetSnapshot';
 
 const NOW = Date.parse('2026-11-30T10:24:00Z');
@@ -107,6 +107,21 @@ describe('buildWidgetSnapshot', () => {
       { id: 'devbox:question:q-1', kind: 'approval', from: 'offline-collapse', question: 'Merge now that CI result is green?', title: 'Merge #1812 now that CI result is green?', at: NOW - 4 * 60_000, choices: ['Merge', 'Wait', 'Ask'], quick: [], options: ['Merge', 'Wait', 'Ask', 'Later'].map(label => ({ label, value: `choice:${label}::v1` })), reply: false, headline: 'Merge now that CI result is green?', subhead: null, words: ['Merge', 'Wait', 'Ask', 'Later'], open: 'Open · 4 choices', revision: 1, answerable: false, link: 'pane://approval/q-1?host=devbox' },
       { id: 'devbox:pane:apk', kind: 'terminal', from: 'apk-build-cache', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: NOW - 9 * 60_000, choices: [], quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false, link: 'pane://pane/apk?host=devbox' },
     ]);
+  });
+
+  it('gives no one-tap button to a choice that needs the person\'s words', () => {
+    const answers = oneTapAnswers({ ui: 'options', choices: [{ label: 'Ship it' }, { label: 'Change something', needsText: true }] });
+    expect(answers.map(answer => answer.label)).toEqual(['Ship it']);
+  });
+
+  it('gives the watch the other choices, and the iPhone for the one that needs words', () => {
+    const watchButtons = (choices: NotifyChoice[]) => {
+      const asked = notify([{ id: 'q-1', title: 'Ship the order page?', paneId: 'collapse', choices: [] }]);
+      const feed: MachineFeed = { ...devbox, snapshot: { ...devboxSnapshot, notify: { ...asked, items: asked.items.map(item => ({ ...item, choices })) } } };
+      return build({ computers: [{ feed, color: violet, history: null }] }).waiting[0]?.options;
+    };
+    expect(watchButtons([{ label: 'Ship it' }, { label: 'Change something', needsText: true }])).toEqual([{ label: 'Ship it', value: 'choice:Ship it::v1' }, { label: 'Open on iPhone', value: 'open' }]);
+    expect(watchButtons([{ label: 'Ship it' }, { label: 'Wait' }])?.map(answer => answer.label)).toEqual(['Ship it', 'Wait']);
   });
 
   it('turns a permission request into a row that opens its Pane', () => {

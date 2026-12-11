@@ -117,28 +117,34 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-commands-hint { position:sticky; bottom:-4px; margin:4px 0 -4px; padding-block:8px; border-top:1px solid var(--chat-border); background:var(--chat-background); font-size:12px; }
 /* The name keeps its room; its folder or description gives way first. */
 .chat-command-description { flex:0 9999 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--chat-muted-foreground); }
-/* The composer's base: the input, then a row of actions (the approval reply box). The chat's own is one line, below. */
+/* The composer: the text, two lines tall until it needs more, over a row of buttons that never moves. Attachments sit on top. */
 .chat-tab .chat-composer { gap:4px; padding:10px 10px 8px; border-radius:20px; background:var(--chat-background); box-shadow:0 1px 2px color-mix(in oklab,var(--chat-foreground) 6%,transparent); }
-.chat-tab .chat-input { min-height:24px; max-height:max(192px, calc(var(--chat-height, 0px) * .4)); padding:2px 6px; font-size:15px; }
+.chat-tab .chat-input { min-height:52px; max-height:max(192px, calc(var(--chat-height, 0px) * .4)); padding:2px 6px; font-size:15px; }
 .chat-tab .chat-composer-actions { justify-content:flex-start; flex-wrap:nowrap; gap:2px; min-width:0; }
 .chat-composer-end { display:flex; flex:0 1 auto; justify-content:flex-end; align-items:center; gap:4px; min-width:0; margin-left:auto; }
-/* The chat's composer is one line: +, the text, the mic, send. It grows upward with the text while the
-   buttons stay at the bottom; attachments sit on top. */
-.chat-tab .chat-composer-line { margin:0; padding:8px 10px; }
-.chat-composer-line .chat-composer-actions { align-items:flex-end; gap:6px; }
-.chat-composer-line .chat-input-box { flex:1 1 0; min-width:0; }
-.chat-composer-line .chat-composer-end { gap:6px; flex-shrink:0; margin-left:0; }
-.chat-composer-line .chat-input { min-height:28px; }
-/* The empty box is one line: a hint too long for it is cut short instead of growing the box. */
-.chat-composer-line .chat-input:placeholder-shown { max-height:28px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* A hint too long for a narrow box is cut short instead of growing it. */
+.chat-tab .chat-input:placeholder-shown { max-height:52px; overflow:hidden; }
 .chat-composer-actions .chat-icon,.chat-composer-actions .chat-send { flex-shrink:0; }
-/* A window dragged very narrow (QA of D-120): the line keeps send (or Stop) and drops the mic, then +. */
-@container chat-composer (max-width:260px) { .chat-composer-line :is(.chat-dictation-setup,.chat-anchor-dictation) { display:none; } }
-@container chat-composer (max-width:200px) { .chat-composer-line .chat-composer-actions > .chat-icon { display:none; } }
-@container chat-composer (max-width:140px) { .chat-composer-line .chat-composer-end .chat-icon { display:none; } }
+/* The box's row: the paperclip and the mode at the left; the context ring, the model, the mic and the one button at the right.
+   Short of room the model's name is cut first; at phone width the effort goes and the mode keeps only its shield;
+   then the model shows an icon instead of its names and a recording's time goes, then the ring; then the paperclip,
+   a mode that is safe, and any mode while recording; then any mode (QA of D-120: a window can be dragged very
+   narrow). The model menu, the mic (or ✕ and ✓) and the one button always stay. */
 .chat-anchor { display:flex; min-width:0; flex:0 1 auto; }
-/* Model and mode, in the row under the box: their names are cut short before anything overflows. */
-.chat-anchor-mode { flex-shrink:2; }
+.chat-anchor-model { flex-shrink:1000; }
+.chat-composer-actions .chat-anchor-mode,.chat-composer-end > :not(.chat-anchor-model) { flex-shrink:0; }
+/* While recording or finishing, the model and the ring can't be used: the time, ✕ and ✓ take their room, and the left side stays put. */
+.chat-composer-actions[data-dictating] :is(.chat-context-anchor,.chat-anchor-model) { display:none; }
+@container chat-composer (max-width:420px) { :is(.chat-mode .chat-chip-label,.chat-model-effort) { display:none; } }
+.chat-model-icon { display:none; }
+@container chat-composer (max-width:300px) {
+  .chat-composer-actions :is(.chat-model-name,.chat-model-effort,.chat-dictation-recording) { display:none; }
+  .chat-composer-actions .chat-model-icon { display:block; }
+  .chat-composer-actions :is(.chat-model,.chat-anchor-model) { min-width:0; }
+}
+@container chat-composer (max-width:260px) { .chat-composer-actions .chat-context-anchor { display:none; } }
+@container chat-composer (max-width:200px) { .chat-composer-actions > .chat-icon,.chat-composer-actions :is(.chat-anchor-mode:not(:has([data-tone=warning])),[data-dictating] .chat-anchor-mode) { display:none; } }
+@container chat-composer (max-width:140px) { .chat-composer-actions .chat-anchor-mode { display:none; } }
 .chat-chip { display:inline-flex; align-items:center; gap:6px; height:28px; min-width:0; max-width:16rem; padding:0 7px; border-radius:8px; font-size:13px; color:var(--chat-foreground); }
 .chat-chip:hover:not(:disabled),.chat-chip[aria-expanded=true] { background:var(--chat-muted); }
 .chat-chip:disabled { opacity:.5; }
@@ -162,15 +168,12 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-fields[data-layout=phone] { grid-template-columns:minmax(0,max-content) minmax(8rem,1fr); gap:8px 12px; font-size:14px; }
 .chat-fields[data-layout=phone] select { height:44px; font-size:16px; }
 .chat-fields-rule { grid-column:1/-1; width:100%; border:0; border-top:1px solid var(--color-border-primary); margin:0; }
-/* Phone width (D-118): the same line, with 44px targets around buttons drawn at their usual size. */
-.chat-tab .chat-composer-line:has([data-layout=phone]) { padding:1px; }
-.chat-composer-line:has([data-layout=phone]) > :not(.chat-composer-actions,.chat-commands) { padding:8px 8px 0; }
+/* Phone width (D-118): the same box, with 44px targets around buttons drawn at their usual size. */
+.chat-tab .chat-composer:has([data-layout=phone]) { gap:0; padding:10px 1px 1px; }
+.chat-composer:has([data-layout=phone]) > :not(.chat-composer-actions,.chat-commands) { margin-inline:9px; }
 .chat-composer-actions[data-layout=phone],.chat-composer-actions[data-layout=phone] .chat-composer-end { gap:0; }
 .chat-composer-actions[data-layout=phone] .chat-icon { width:44px; height:44px; border-radius:999px; color:var(--chat-foreground); }
 .chat-composer-actions[data-layout=phone] .chat-send { width:44px; height:44px; padding:8px; background-clip:content-box; }
-.chat-composer-actions[data-layout=phone] .chat-dictation-timer { line-height:44px; }
-.chat-composer-actions[data-layout=phone] .chat-input { min-height:44px; padding:10px 2px; }
-.chat-composer-actions[data-layout=phone] .chat-input:placeholder-shown { max-height:44px; }
 .chat-risk { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; color:var(--color-status-warning); }
 .chat-risk svg { width:15px; height:15px; }
 .chat-turn-stopped { font-size:13px; font-style:italic; color:var(--chat-muted-foreground); }
@@ -190,15 +193,17 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-input-box > textarea { position:relative; }
 .chat-input-box > .chat-input-highlight { position:absolute; top:0; left:0; min-height:0; max-height:none; overflow:hidden; color:transparent; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; }
 .chat-input-box > .chat-queue-input.chat-input-highlight { top:1px; left:1px; border:0; background:transparent; }
-/* Dictation: the mic sits right of the text. Mic, stop key and spinner share one 28px box, so the row never shifts between them. */
+/* Dictation: the mic sits left of the one Send, Stop or Queue button; ✕ and ✓ take its place while it records. */
 .chat-dictation-mic:disabled { opacity:.5; }
 .chat-dictation-mic:hover:not(:disabled) { background:var(--chat-muted); color:var(--chat-foreground); }
-.chat-dictation-stop { display:flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:999px; background:var(--color-status-error); color:var(--color-text-on-status-error); }
-.chat-dictation-mic[data-look=stop]:hover { background:transparent; }
 .chat-dictation-spinner { width:14px; height:14px; border-radius:999px; border:2px solid color-mix(in oklab,currentColor 25%,transparent); border-top-color:currentColor; animation:chat-spin 1s linear infinite; }
 @media (prefers-reduced-motion:reduce) { .chat-dictation-spinner { animation:none; } }
-.chat-dictation-timer { line-height:28px; flex-shrink:0; margin:0 4px 0 2px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-status-error); }
-/* No voice key: "Set up dictation" in a pill with its ×; a narrow line has the plain mic with an amber dot. */
+/* Recording: a red dot and the time, where the model and the ring were. */
+.chat-dictation-recording { display:inline-flex; flex-shrink:0; align-items:center; gap:8px; height:28px; padding:0 4px 0 8px; }
+.chat-dictation-live { width:9px; height:9px; border-radius:999px; background:var(--chat-muted-foreground); }
+.chat-dictation-live[data-on] { background:var(--color-status-error); }
+.chat-dictation-time { font-size:14px; font-variant-numeric:tabular-nums; color:var(--chat-muted-foreground); }
+/* No voice key: "Set up dictation" in a pill with its ×; a narrow box has the plain mic with an amber dot. */
 .chat-anchor-dictation { display:flex; flex:0 0 auto; }
 .chat-dictation-setup { display:inline-flex; align-items:center; flex-shrink:0; gap:6px; height:28px; padding:0 4px 0 0; border:1px solid var(--chat-border); border-radius:999px; font-size:13px; color:var(--chat-muted-foreground); }
 .chat-dictation-setup-open { position:relative; display:inline-flex; align-items:center; gap:6px; height:26px; padding-left:10px; border-radius:999px 0 0 999px; }
@@ -208,6 +213,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-setup-hide:hover { background:color-mix(in oklab,var(--chat-foreground) 18%,var(--chat-background)); }
 .chat-dictation-glyph { position:relative; display:inline-flex; flex-shrink:0; }
 .chat-dictation-dot { display:none; position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
+.chat-dictation-mic .chat-dictation-dot { display:block; }
 @container chat-composer (max-width:560px) {
   .chat-dictation-setup { height:auto; padding:0; border:0; color:var(--chat-foreground); }
   .chat-dictation-setup-open { justify-content:center; width:28px; height:28px; padding:0; border-radius:8px; }
@@ -216,6 +222,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
   .chat-dictation-setup .chat-chip-icon { width:16px; height:16px; }
   .chat-dictation-dot { display:block; }
 }
+.chat-composer-actions[data-layout=phone] .chat-dictation-recording { height:44px; }
 .chat-composer-actions[data-layout=phone] .chat-dictation-setup-open { width:44px; height:44px; border-radius:999px; }
 /* While listening, the box shows the draft and the words heard so far; the text area keeps focus underneath, read-only. */
 .chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }
@@ -254,7 +261,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-tab .chat-column { padding-bottom:calc(var(--chat-dock-height, 0px) + 16px); }
 /* The dock floats over the conversation (T-137): only its cards, rows and input cover it, and
    the gaps around them show the conversation and let clicks and scrolling through. */
-.chat-tab .chat-composer-footer { position:absolute; left:0; right:0; bottom:0; z-index:10; background:transparent; pointer-events:none; }
+.chat-tab .chat-composer-footer { position:absolute; left:0; right:0; bottom:0; z-index:10; padding-bottom:12px; background:transparent; pointer-events:none; }
 .chat-tab .chat-composer-footer > :not(.chat-queue,[data-testid=session-approval-cards]),
 .chat-tab .chat-composer-footer :is(.chat-queue,[data-testid=session-approval-cards]) > * { pointer-events:auto; }
 .chat-tab .chat-composer-footer :is(.chat-queue li,.chat-notice) { background:var(--chat-background); border-radius:8px; }
@@ -356,16 +363,14 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-picker-keys kbd svg { width:11px; height:11px; }
 @media (max-width:480px) { .chat-picker-keys { display:none; } .chat-picker-foot { justify-content:flex-end; } }
 .chat-command-source { margin-left:auto; flex-shrink:0; font-size:11px; color:var(--chat-muted-foreground); }
-/* The row under the composer: what is going on at the left; model, mode and the context ring at the right. */
+/* The row under the composer, only while something is going on: agents working, the pull request, background tasks. */
 .chat-statusline { display:flex; align-items:center; gap:8px; min-width:0; height:28px; padding:0 7px; font-size:13px; line-height:20px; color:var(--chat-muted-foreground); }
+.chat-statusline > .chat-context-anchor { margin-left:auto; }
 .chat-status-items { display:flex; align-items:center; gap:2px; min-width:0; flex:0 1 auto; overflow-x:auto; scrollbar-width:none; }
 .chat-status-items::-webkit-scrollbar { display:none; }
 .chat-status-anchor { display:flex; flex-shrink:0; }
 .chat-status-item { display:inline-flex; align-items:center; flex-shrink:0; height:24px; padding:0 6px; border-radius:6px; white-space:nowrap; color:inherit; text-decoration:none; font-size:inherit; }
 a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-expanded=true] { background:var(--chat-muted); color:var(--chat-foreground); }
-.chat-status-end,.chat-status-settings { display:flex; align-items:center; min-width:0; }
-/* Short of room, the model's name is cut short before an item at the left is; the right side keeps at least 45%. */
-.chat-status-end { flex:0 1000 auto; justify-content:flex-end; min-width:45%; gap:2px; margin-left:auto; }
 .chat-context-ring { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; border-radius:8px; color:var(--chat-foreground); }
 .chat-context-ring:hover,.chat-context-ring[aria-expanded=true] { background:var(--chat-muted); }
 .chat-context-ring[data-tone=warning] { color:var(--color-status-warning); }
@@ -388,18 +393,12 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-status-button:hover { background:var(--color-surface-hover); }
 /* Phone (D-118 width): 44px targets in the same place. */
 .chat-statusline[data-layout=phone] { height:44px; padding:0 4px; }
-.chat-statusline[data-layout=phone] :is(.chat-status-item,.chat-chip,.chat-context-ring) { height:44px; }
-.chat-tab .chat-composer-footer { container:chat-footer / inline-size; }
-/* Little room: a risky mode keeps its shield alone, then the effort goes, then the left side, then the mode.
-   The model button always keeps the start of its name and its chevron. */
+.chat-statusline[data-layout=phone] .chat-status-item { height:44px; }
+.chat-composer-actions[data-layout=phone] :is(.chat-chip,.chat-context-ring) { height:44px; }
+.chat-composer-actions[data-layout=phone] :is(.chat-mode,.chat-context-ring) { min-width:44px; justify-content:center; }
+/* The model button always keeps the start of its name and its chevron. */
 .chat-model,.chat-anchor-model { min-width:48px; }
 .chat-mode,.chat-anchor-mode { min-width:28px; }
-.chat-statusline[data-layout=phone] :is(.chat-mode,.chat-anchor-mode) { min-width:44px; justify-content:center; }
-.chat-statusline[data-layout=phone] .chat-status-end { min-width:min(100%,max(45%,8rem)); }
-@container chat-footer (max-width:420px) { .chat-mode:has(svg) .chat-chip-label { display:none; } }
-@container chat-footer (max-width:340px) { .chat-statusline:has(.chat-status-items > :nth-child(2)) .chat-model-effort { display:none; } }
-@container chat-footer (max-width:260px) { .chat-status-items,.chat-model-effort { display:none; } }
-@container chat-footer (max-width:160px) { .chat-anchor-mode,.chat-risk { display:none; } }
 /* The row sits closer to the composer, and to the bottom, than the footer's other blocks do. */
 .chat-tab .chat-statusline { margin:-6px 0 -8px; }
 .chat-tab .chat-statusline[data-layout=phone] { margin:-14px 0 -10px; }

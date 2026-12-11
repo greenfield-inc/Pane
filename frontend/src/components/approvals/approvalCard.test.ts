@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { todoKey } from '../../../../shared/todoKey';
-import { bridgedFrom, canReplyAlone, canSend, cardChip, cardTabs, dockApprovals, dockKey, dotTone, firstToOpen, latestReplied, markedQuestions, readyCount, recommendedAnswer, replyLine, sessionApprovals, sessionColumnNext } from './approvalCard';
+import { canSendReply } from '../../../../shared/approvalReply';
+import { bridgedFrom, cardChip, cardTabs, dockApprovals, dockKey, dotTone, firstToOpen, latestReplied, markedQuestions, readyCount, recommendedAnswer, replyLine, sessionApprovals, sessionColumnNext } from './approvalCard';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -95,32 +96,33 @@ describe('the approval card', () => {
   });
 
   it('words typed with no pick go on their own, except on a prompt, an options-only question or while a reply is read (F-1)', () => {
-    expect(canReplyAlone(q20)).toBe(true);
-    expect(canSend(q20, [], 'Which one is reversible?')).toBe(true);
-    expect(canReplyAlone({ ...q20, optionsOnly: true })).toBe(false);
-    expect(canReplyAlone({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } })).toBe(false);
-    expect(canReplyAlone({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } })).toBe(false);
-    expect(canReplyAlone({ ...q20, state: 'answered' })).toBe(false);
+    expect(canSendReply(q20, [], [], 'why?')).toBe(true);
+    expect(canSendReply(q20, [], [], 'Which one is reversible?')).toBe(true);
+    expect(canSendReply({ ...q20, optionsOnly: true }, [], [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } }, [], [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, state: 'answered' }, [], [], 'why?')).toBe(false);
   });
 
   it('Send needs a pick per question, or something typed', () => {
-    expect(canSend(q20, ['Yes, turn it on'], '')).toBe(false);
-    expect(canSend(q20, ['Yes, turn it on', 'One train'], '')).toBe(true);
-    expect(canSend(q20, [], 'why?')).toBe(true);
-    expect(canSend({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
+    expect(canSendReply(q20, ['Yes, turn it on'], [], '')).toBe(false);
+    expect(canSendReply(q20, ['Yes, turn it on', 'One train'], [], '')).toBe(true);
+    expect(canSendReply(q20, [], [], 'why?')).toBe(true);
+    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], [], 'why?')).toBe(false);
   });
 
-  it('T-88: ⇧↩ answers with the recommended option of each question, only when nothing is picked or typed (D-385)', () => {
+  it('T-88: ⇧↩ picks the recommended option of each question, only when nothing is picked or typed (D-385)', () => {
     const single: NotifyItem = { ...q20, questions: undefined, choices: [{ label: 'Merge it', recommended: true }, { label: 'Wait' }] };
-    expect(recommendedAnswer(single, [], '')).toEqual({ send: ['Merge it'] });
+    expect(recommendedAnswer(single, [], '')).toEqual({ picks: ['Merge it'] });
     const both: NotifyItem = { ...q20, questions: [q20.questions![1], { title: 'Tag it?', choices: [{ label: 'No' }, { label: 'Yes', recommended: true }] }] };
-    expect(recommendedAnswer(both, ['', ''], '')).toEqual({ send: ['One train', 'Yes'] });
+    expect(recommendedAnswer(both, ['', ''], '')).toEqual({ picks: ['One train', 'Yes'] });
     // The person's own pick or words: ⇧↩ does nothing special, ⌘↩ sends theirs.
     expect(recommendedAnswer(both, ['', 'No'], '')).toBeNull();
     expect(recommendedAnswer(single, [], 'only after QA')).toBeNull();
     // A question with no recommendation: nothing goes, and it says which.
     expect(recommendedAnswer(q20, [], '')).toEqual({ missing: [0] });
     expect(recommendedAnswer({ ...q20, ui: 'approve', questions: undefined }, [], '')).toEqual({ missing: [0] });
+    expect(recommendedAnswer({ ...single, choices: [{ label: 'Change something', recommended: true, needsText: true }, { label: 'Keep it' }] }, [], '')).toEqual({ missing: [0] });
     expect(recommendedAnswer({ ...single, state: 'sent' }, [], '')).toBeNull();
   });
 

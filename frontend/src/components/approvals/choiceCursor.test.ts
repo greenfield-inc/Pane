@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { choiceStep, highlightedAnswer, highlightOf, initialHighlight, isChoiceEnter, stepHighlight, type ChoiceKeyPress } from './choiceCursor';
+import { choiceStep, highlightOf, initialHighlight, isChoiceEnter, stepHighlight, type ChoiceKeyPress } from './choiceCursor';
 
 // Node has no DOM: an element with the fields the typing check reads.
 class FakeElement extends EventTarget {
@@ -48,7 +48,7 @@ describe('isChoiceEnter (T-113)', () => {
 describe('the highlight (T-113)', () => {
   const choices = [{ label: 'A' }, { label: 'B', recommended: true }, { label: 'C' }];
 
-  it('starts on the recommended choice, else the first, so Enter equals ⇧↩', () => {
+  it('starts on the recommended choice, else the first', () => {
     expect(initialHighlight(choices)).toBe(1);
     expect(initialHighlight([{ recommended: false }, {}])).toBe(0);
     expect(initialHighlight([])).toBe(-1);
@@ -68,12 +68,5 @@ describe('the highlight (T-113)', () => {
     expect(stepHighlight(-1, 3, 1)).toBe(0);
     expect(stepHighlight(-1, 3, -1)).toBe(2);
     expect(stepHighlight(0, 0, 1)).toBe(-1);
-  });
-
-  it('Enter on several questions sends each pick, else each highlight', () => {
-    const questions = [{ choices }, { choices: [{ label: 'Yes' }, { label: 'No' }] }];
-    expect(highlightedAnswer(questions, [], [])).toEqual(['B', 'Yes']);
-    expect(highlightedAnswer(questions, ['', 'No'], [0, 0])).toEqual(['A', 'No']);
-    expect(highlightedAnswer([{ choices: [] }], [], [])).toEqual(['']);
   });
 });

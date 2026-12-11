@@ -782,6 +782,14 @@ describe('Notify alerts over the six real cards (V-N6)', () => {
     expect(iosAlert(sent[0]).notifyChoices).toEqual(['Fix first', 'Merge', 'Hold']);
   });
 
+  it('gives a choice that needs words no button, and says to open the card for it', async () => {
+    const { sender, sent } = await relaySender('ios');
+    const choices = [{ label: 'Send it' }, { label: 'Change it', needsText: true }];
+    await sender.observeQuestion({ item: { ...item(FIXTURES['Q-13'], true), choices }, open: true });
+    expect(iosAlert(sent[0]).notifyChoices).toEqual(['Send it']);
+    expect(iosAlert(sent[0]).aps.alert.body?.split('\n').at(-1)).toBe('Open · 2 choices');
+  });
+
   it('sends Android who asked as notifySubtitle, through the relay', async () => {
     const { sender, sent } = await relaySender('android');
     await sender.observeQuestion({ item: item(FIXTURES['Q-13'], true), open: true });

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { NotifyItem, NotifyLeaseTarget } from '../../../../shared/types/notify';
 import { NotifyCard, type NotifyCardProps } from './NotifyCard';
-import { acceleratorFromKeys, askedBy, cardAnswer, machineLabel, originOf, shortcutLabel, withMachineLabels } from './notifyFormat';
+import { acceleratorFromKeys, askedBy, machineLabel, originOf, shortcutLabel, withMachineLabels } from './notifyFormat';
 
 const base: Omit<NotifyItem, 'ui' | 'title'> = {
   id: 'q1',
@@ -94,7 +94,7 @@ describe('NotifyCard', () => {
     const docked = render(item, { form: 'docked' });
     expect(docked).not.toContain('aria-pressed="true"');
     expect(text(docked)).toContain('Recommended');
-    expect(docked.match(/<button[^>]*>Send<\/button>/)?.[0]).toContain('disabled');
+    expect(docked.match(/<button[^>]*aria-label="Send"[^>]*>/)?.[0]).toContain('disabled');
   });
 
   it('shows an approval as Deny and Approve with the detail behind a disclosure', () => {
@@ -154,7 +154,7 @@ describe('NotifyCard', () => {
 
   it('opens a pop-up card with details shown when the person last left them shown', () => {
     const choiceCard = text(render({ ...base, ui: 'options', title: 'Which store?', choices: [{ label: 'Postgres' }] }, { showDetails: true }));
-    expect(choiceCard).toContain('Click a choice ( J K move, ↩ sends) or type a reply, then Send');
+    expect(choiceCard).toContain('Pick a choice ( J K move, ↩ picks, then sends) or type a reply, then Send');
     expect(choiceCard).toContain('Hide details');
     const approval = text(render({ ...base, ui: 'approve', title: 'Deploy?', detail: 'fly deploy --app web' }, { showDetails: true }));
     expect(approval).toContain('fly deploy --app web');
@@ -171,7 +171,7 @@ describe('NotifyCard', () => {
     expect(text(markup)).toContain('Needs an answer');
     expect(text(markup)).toContain('Answer agents from anywhere');
     expect(markup).toContain('placeholder="Click to type your answer"');
-    expect(markup).toContain('aria-label="Send to Claude"');
+    expect(markup).toContain('aria-label="Send"');
   });
 
   it('asks for a secret in a masked field with Save securely and Decline, and says where it is saved', () => {
@@ -348,15 +348,5 @@ describe('receipts and actions on an inbox card', () => {
     expect(visible).not.toContain('stopped waiting');
     expect(text(render({ ...closed, closed: { by: 'pane', reason: 'Session archived', at: 1 } }, { form: 'inbox', view: 'expired' }))).not.toContain('Reopen');
     expect(text(render({ ...worker, state: 'expired' }, { form: 'inbox', view: 'expired' }))).toContain('Claude stopped waiting');
-  });
-
-  it('F-5: a floating card sends anything typed as a reply, a pick alone as the answer, and keeps a prompt\'s note a note', () => {
-    const options: NotifyItem = { ...base, ui: 'options', title: 'Ship?', choices: [{ label: 'Yes' }, { label: 'No' }] };
-    expect(cardAnswer(options, { choice: 'Yes' }, '')).toEqual({ choice: 'Yes' });
-    expect(cardAnswer(options, { choice: 'Yes' }, 'Can this be undone?')).toEqual({ picks: ['Yes'], text: 'Can this be undone?' });
-    expect(cardAnswer({ ...base, ui: 'ask', title: 'Which?' }, null, ' main ')).toEqual({ picks: [], text: 'main' });
-    expect(cardAnswer({ ...base, ui: 'approve', title: 'Apply?' }, { approved: false }, 'Not on Friday')).toEqual({ picks: ['Deny'], text: 'Not on Friday' });
-    expect(cardAnswer({ ...options, agentPrompt: { yes: 'Yes', no: 'No' } }, { choice: 'No' }, 'too broad')).toEqual({ choice: 'No', note: 'too broad' });
-    expect(cardAnswer({ ...options, optionsOnly: true }, null, 'Teal')).toBeNull();
   });
 });

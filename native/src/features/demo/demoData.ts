@@ -1,5 +1,6 @@
 import type { AgentState } from '@shared/types/agentStatus';
 import type { NotifyItem } from '@shared/types/notify';
+import type { OrchestrationPrChecks, SessionStatusFile } from '@shared/types/orchestrationSession';
 import type { PaneChatAgent } from '@shared/types/paneChat';
 import type { ToolPanelType } from '@shared/types/panels';
 import type { TailnetMachine } from '@shared/types/workspaceAccess';
@@ -177,6 +178,20 @@ export const DEMO_SESSION = {
     '',
     `${bold('>')} `,
   ),
+};
+
+/** What the sample Session's Overview shows beside its Panes: pull requests, and what its agent wrote to its status file. */
+export const DEMO_SESSION_BOARD: {
+  pulls: Record<string, { number: number; checks: OrchestrationPrChecks; openedMinutesAgo: number }>;
+  statusFile: SessionStatusFile;
+} = {
+  pulls: { 'demo-fix-checkout-race': { number: 128, checks: 'pending', openedMinutesAgo: 25 } },
+  statusFile: {
+    items: [],
+    done: [{ label: 'Sale banner copy', detail: 'live on the store' }],
+    decisions: [{ id: 'D-1', item: 'Sale banner', answer: 'Show it on every page', by: 'you', when: 'Mon 10:20' }],
+    pages: [{ label: 'Launch checklist', link: 'https://example.com/launch-checklist' }],
+  },
 };
 
 export function demoMachines(): TailnetMachine[] {
