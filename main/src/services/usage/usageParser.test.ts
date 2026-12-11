@@ -49,7 +49,26 @@ describe('parseClaudeLine', () => {
       cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 200 },
     });
 
-    expect(parseUsageLine('claude', line, FALLBACK_MS)?.cacheCreationTokens).toBe(500);
+    expect(parseUsageLine('claude', line, FALLBACK_MS)).toMatchObject({
+      cacheCreationTokens: 500,
+      cacheCreation1hTokens: 200,
+    });
+  });
+
+  it('records the 1-hour cache writes as part of the flat total', () => {
+    const line = claudeLine({}, {
+      cache_creation_input_tokens: 500,
+      cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 200 },
+    });
+
+    expect(parseUsageLine('claude', line, FALLBACK_MS)).toMatchObject({
+      cacheCreationTokens: 500,
+      cacheCreation1hTokens: 200,
+    });
+  });
+
+  it('skips the error turns Claude Code writes itself', () => {
+    expect(parseUsageLine('claude', claudeLine({ model: '<synthetic>' }), FALLBACK_MS)).toBeNull();
   });
 
   it('prefers the flat cache_creation_input_tokens when it is non-zero', () => {

@@ -27,6 +27,7 @@ import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/pan
 
 const USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
 ] as const;

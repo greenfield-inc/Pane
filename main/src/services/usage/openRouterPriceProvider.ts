@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { createPausableInterval, type PausableInterval } from '../../utils/pausableInterval';
 import { join, dirname } from 'path';
 import type { ModelPrice } from '../../../../shared/types/usage';
-import { setLivePrices } from './modelPricing';
+import { findBundledPrice, setLivePrices } from './modelPricing';
 
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
 const CACHE_FILENAME = 'openrouter-prices.json';
@@ -14,6 +14,7 @@ interface OpenRouterPricing {
   completion?: string | null;
   input_cache_read?: string | null;
   input_cache_write?: string | null;
+  input_cache_write_1h?: string | null;
 }
 
 interface OpenRouterModel {
@@ -46,6 +47,9 @@ export function normalizeOpenRouterId(id: string): string | null {
 /**
  * Convert OpenRouter's USD-per-token string prices to USD-per-MTok numbers.
  * Returns null when the model has no usable pricing.
+ *
+ * OpenRouter leaves `input_cache_read` out for some models. The bundled table's
+ * discount for that model applies then, and the full input rate when it has none.
  */
 export function convertPricing(
   bareId: string,
@@ -62,17 +66,28 @@ export function convertPricing(
 
   const cacheReadRaw = pricing.input_cache_read != null
     ? parseFloat(pricing.input_cache_read) : NaN;
-  const cacheReadPerMTok = isNaN(cacheReadRaw) ? inputPerMTok : cacheReadRaw * 1_000_000;
+  // A missing cache rate keeps the bundled ratio to input, or else equals input.
+  const bundled = findBundledPrice(bareId);
+  const ratio = (rate: number) => (bundled && bundled.inputPerMTok > 0 ? rate / bundled.inputPerMTok : 1);
+  const cacheReadPerMTok = isNaN(cacheReadRaw)
+    ? inputPerMTok * (bundled ? ratio(bundled.cacheReadPerMTok) : 1)
+    : cacheReadRaw * 1_000_000;
 
   const cacheWriteRaw = pricing.input_cache_write != null
     ? parseFloat(pricing.input_cache_write) : NaN;
-  const cacheWritePerMTok = isNaN(cacheWriteRaw) ? inputPerMTok : cacheWriteRaw * 1_000_000;
+  const cacheWritePerMTok = isNaN(cacheWriteRaw)
+    ? inputPerMTok * (bundled ? ratio(bundled.cacheWritePerMTok) : 1)
+    : cacheWriteRaw * 1_000_000;
 
-  if ([inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok].some(rate => rate < 0)) {
+  const cacheWrite1hRaw = pricing.input_cache_write_1h != null
+    ? parseFloat(pricing.input_cache_write_1h) : NaN;
+  const cacheWrite1h = isNaN(cacheWrite1hRaw) ? {} : { cacheWrite1hPerMTok: cacheWrite1hRaw * 1_000_000 };
+
+  if ([inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok, cacheWrite1h.cacheWrite1hPerMTok ?? 0].some(rate => rate < 0)) {
     return null;
   }
 
-  return { model: bareId, inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok };
+  return { model: bareId, inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok, ...cacheWrite1h };
 }
 
 /** Parse the full OpenRouter response into a deduplicated ModelPrice table. */

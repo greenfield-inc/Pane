@@ -73,7 +73,7 @@ import type {
   OrchestrationSessionView,
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
-import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult } from '../../../shared/types/leaderboard';
+import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
@@ -374,7 +374,7 @@ interface ElectronAPI {
     join: () => Promise<IPCResponse<LeaderboardSubmitResult>>;
     leave: () => Promise<IPCResponse>;
     sendNow: () => Promise<IPCResponse<LeaderboardSubmitResult>>;
-    fetch: () => Promise<IPCResponse<LeaderboardResponse>>;
+    fetch: (window?: LeaderboardWindow) => Promise<IPCResponse<LeaderboardResponse>>;
   };
 
   // Image export (save-to-file / OS share sheet)

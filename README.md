@@ -530,9 +530,12 @@ moved to `<pane-dir>/agent-logs/` for Usage & Limits. See
 [The scratch folder](docs/SESSIONS.md#the-scratch-folder).
 
 Leaderboard submissions use the selected runtime's last 30 days of agent usage,
-matching the Usage page's source. When connected to a remote backend, Pane submits that
-backend's totals under the desktop app's existing leaderboard identity. If the
-backend is unavailable, the submission fails rather than using desktop totals.
+split by UTC day and model, with a one-way hash that names the machine the usage is
+from, so each machine counts once however many Pane installs read it. Pane submits after
+a usage scan, at most every 15 minutes. When connected to a remote backend, it submits
+that backend's usage under the desktop app's existing leaderboard identity. If the
+backend is unavailable or older than this, the submission fails rather than using desktop
+usage. The server prices every submission from one table, so ranks compare like with like.
 
 ---
 

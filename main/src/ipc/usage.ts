@@ -5,6 +5,7 @@ import type { UsageReportRequest } from '../../../shared/types/usage';
 
 const DAEMON_USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
 ] as const;
@@ -26,6 +27,18 @@ export function registerUsageHandlers(
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to build usage report',
+      };
+    }
+  });
+
+  commandRegistry.register('usage:get-leaderboard-snapshot', async () => {
+    try {
+      return { success: true, data: await usageManager.getLeaderboardSnapshot() };
+    } catch (error) {
+      console.error('[Usage] Failed to build leaderboard snapshot:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to read usage for the leaderboard',
       };
     }
   });
