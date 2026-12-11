@@ -24,6 +24,7 @@ struct WatchAnswerOutcome: Equatable {
   /// watch app, which the tap opened, shows `message` in full.
   var short: String {
     if self == .unreachable { return "iPhone not reachable" }
+    if self == .outdated { return "Out of date. Not sent" }
     switch status {
     case "sent": return "Sent"
     case "opened": return "Look at your iPhone"
@@ -35,6 +36,7 @@ struct WatchAnswerOutcome: Equatable {
   }
 
   static let unreachable = WatchAnswerOutcome(status: "retry", message: "iPhone not reachable. Not sent.")
+  static let outdated = WatchAnswerOutcome(status: "retry", message: "This question may be out of date. Not sent. Answer on your iPhone.")
   static let noReply = WatchAnswerOutcome(status: "unconfirmed", message: "May have been sent. Check your iPhone.")
   /// The tap ran where there is no link to the iPhone: the answer is one tap away in the app.
   static let needsApp = WatchAnswerOutcome(status: "retry", message: "Not sent. Tap to open Pane.")

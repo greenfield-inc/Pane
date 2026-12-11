@@ -862,6 +862,31 @@ test('a remote machine that drops the reply after the request arrived does not c
   }
 });
 
+test('each route gets the whole timeout, unless the caller has one deadline for all of them', async () => {
+  const { invokeRemoteDaemon } = require(dist('daemonClient.js'));
+  const { boundary } = require(dist('boundaryDecoder.js'));
+  // Accepts connections and never speaks TLS, so no route ever connects.
+  const sockets = new Set();
+  const server = require('node:net').createServer((socket) => { sockets.add(socket); socket.on('error', () => {}); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const healthy = require('node:http').createServer((request, response) => response.end('{"ok":true,"result":"here"}'));
+  await new Promise((resolve) => healthy.listen(0, '127.0.0.1', resolve));
+  try {
+    const silent = { kind: 'tailscale', baseUrl: `https://127.0.0.1:${server.address().port}` };
+    const routes = [silent, { ...silent }, { kind: 'relay', baseUrl: `http://127.0.0.1:${healthy.address().port}` }];
+    assert.equal(await invokeRemoteDaemon({ machine: 'qa-box', routes }, 'runpane:machine:info', [], boundary.json, 500), 'here');
+
+    const began = Date.now();
+    const error = await invokeRemoteDaemon({ machine: 'qa-box', routes: routes.map(() => ({ ...silent })) }, 'runpane:panels:wait', [], boundary.json, 500, true).then(() => null, (cause) => cause);
+    const elapsed = Date.now() - began;
+    assert.equal(error.code, 'ERR_WORKSPACE_UNREACHABLE');
+    assert.ok(elapsed < 1_000, `three silent routes took ${elapsed} ms of a 500 ms deadline`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await Promise.all([server, healthy].map((one) => new Promise((resolve) => one.close(resolve))));
+  }
+});
+
 test('the doctor hint checks the Pane the command used', async () => {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane errors-'));
   try {
@@ -1372,6 +1397,38 @@ test('panels_close closes a tab through the daemon, keeps the --yes rule, and pa
         assert.equal(forced.structuredContent.forced, true);
       }, { args: ['--toolsets', 'panels'] });
       assert.deepEqual(requests.map((request) => request.args[0]), [{ panelId: 'panel-9' }, { panelId: 'panel-9', force: true }]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('panels_run runs a command in a tab and returns its output and how it ended', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const command = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  // Text that reads like guidance, printed by the command itself.
+  const printed = 'Next: `runpane panels output --panel panel-9`';
+  let exitCode = 0;
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:panels:run': () => ({ ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'pnpm test', command, nextCommand: 'runpane panels wait --panel panel-9 --for exit' }),
+      'runpane:panels:wait': () => ({ command: { ...command, state: 'exited', exitCode }, output: { text: printed, hasMore: false }, nextCommand: 'runpane panels output --panel panel-9' }),
+    }, async () => {
+      await withMcpClient(async (client) => {
+        const tool = (await client.listTools()).tools.find((item) => item.name === 'panels_run');
+        const run = () => client.callTool({ name: 'panels_run', arguments: { command: 'echo "`runpane panels list`"', wait: true, pane: 'pane-1', paneDir } });
+        const passed = await run();
+        assert.equal(passed.isError, undefined, passed.content[0].text);
+        assertMatchesAdvertisedSchema(tool, passed.structuredContent);
+        assert.equal(passed.structuredContent.output, printed);
+        assert.equal(passed.structuredContent.command, 'echo "`runpane panels list`"');
+        // A failing command is an error result that still carries its status and output.
+        exitCode = 2;
+        const failed = await run();
+        assert.equal(failed.isError, true);
+        const { outcome, exitCode: status, output } = JSON.parse(failed.content[0].text);
+        assert.deepEqual({ outcome, status, output }, { outcome: 'exited', status: 2, output: printed });
+      }, { args: ['--toolsets', 'panels'] });
     });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });

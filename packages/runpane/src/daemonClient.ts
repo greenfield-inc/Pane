@@ -76,6 +76,8 @@ interface InvokeOptions {
   thisMachine?: boolean;
   /** `Infinity` waits as long as the call takes, for requests that wait on a person. */
   timeoutMs?: number;
+  /** `timeoutMs` covers all of a machine's routes together. Otherwise each route gets that long. */
+  oneDeadline?: boolean;
   eventInclude?: string[] | null;
 }
 
@@ -383,7 +385,8 @@ function routeName(route: RemoteRoute): string {
 /**
  * Calls `channel` on another machine's Pane. Routes are tried in order: one that does not connect,
  * whose Pane is not running, or that refuses the credential gives way to the next. A request that
- * reached a Pane never goes to a second route, so nothing runs twice.
+ * reached a Pane never goes to a second route, so nothing runs twice. Each
+ * route gets `timeoutMs`, or with `oneDeadline` they share it.
  */
 export async function invokeRemoteDaemon<T>(
   target: RemoteDaemonTarget,
@@ -391,6 +394,7 @@ export async function invokeRemoteDaemon<T>(
   args: unknown[],
   resultSchema: BoundarySchema<T>,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  oneDeadline = false,
 ): Promise<T> {
   // The caller goes to other machines too, so their guard refuses what this tab may not do (D-66).
   const body: RemoteInvokeBody = { channel, args };
@@ -409,13 +413,14 @@ export async function invokeRemoteDaemon<T>(
       'Add a route in Pane: Settings › Remote Access › Computers › Add route.',
     );
   }
+  const deadline = Date.now() + timeoutMs;
   const missed: string[] = [];
   let refusal: PaneDaemonClientError | undefined;
   for (const [index, route] of routes.entries()) {
     const headers: InvokeHeaders = { 'Content-Type': 'application/json' };
     if (route.token) headers.Authorization = `Bearer ${route.token}`;
     const last = index === routes.length - 1;
-    const outcome = await postRoute(route, target.machine, headers, text, timeoutMs, last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
+    const outcome = await postRoute(route, target.machine, headers, text, oneDeadline ? Math.max(1, deadline - Date.now()) : timeoutMs, last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
     const answer = readRouteOutcome(target.machine, route, channel, timeoutMs, outcome);
     if (!('missed' in answer)) {
       answeredRoutes.set(target, route);
@@ -501,7 +506,7 @@ export async function invokeDaemon<T>(
   options: InvokeOptions = {},
 ): Promise<T> {
   if (routedTarget && !options.thisMachine) {
-    const result = await invokeRemoteDaemon(routedTarget, channel, args, boundary.optional(boundary.json), options.timeoutMs);
+    const result = await invokeRemoteDaemon(routedTarget, channel, args, boundary.optional(boundary.json), options.timeoutMs, options.oneDeadline);
     return decodeResult(channel, withRoutedMachineHints(result), resultSchema);
   }
   const appDirectory = resolvePaneDirectory(options.paneDir);

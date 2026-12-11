@@ -11,6 +11,7 @@ import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { parseReportOptions, type NotifyChoice, type NotifySubQuestion } from './notify';
 import { waitForMessageReply } from './messages';
+import { panelCommandSchema, type PanelCommand } from './run';
 import {
   CONVERSATION_ID_PATTERN,
   CONVERSATION_SOURCES,
@@ -853,6 +854,8 @@ interface PanelSummary {
   agentType?: string;
   agentDetection?: 'declared' | 'command' | 'process' | 'screen';
   launchCommand?: string;
+  /** On a `runpane run` tab: its command and how it stands. */
+  command?: PanelCommand;
   isCliPanel?: boolean;
   dock?: boolean;
   position?: number;
@@ -1063,6 +1066,7 @@ interface PanelScreenResult {
   hasMore: boolean;
   text: string;
   state: PanelStateSummary;
+  command?: PanelCommand;
   composer: {
     isPresent: boolean;
     hasUndeliveredText: boolean;
@@ -1116,6 +1120,7 @@ interface PanelWaitResult extends PanelReadiness {
   panelId: string;
   paneId?: string;
   stopped?: true;
+  command?: PanelCommand;
   screen: {
     source: PanelScreenResult['source'] | 'acpTranscript';
     text: string;
@@ -1520,6 +1525,7 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   agentType: boundary.optional(boundary.string),
   agentDetection: boundary.optional(boundary.enumeration('declared', 'command', 'process', 'screen')),
   launchCommand: boundary.optional(boundary.string),
+  command: boundary.optional(panelCommandSchema),
   isCliPanel: boundary.optional(boundary.boolean),
   dock: boundary.optional(boundary.boolean),
   position: boundary.optional(boundary.number),
@@ -2194,6 +2200,7 @@ export const panelScreenResultSchema: BoundarySchema<PanelScreenResult> = bounda
   hasMore: boundary.boolean,
   text: boundary.string,
   state: panelStateSchema,
+  command: boundary.optional(panelCommandSchema),
   composer: boundary.object({
     isPresent: boundary.boolean,
     hasUndeliveredText: boundary.boolean,
@@ -2248,6 +2255,7 @@ const panelWaitResultSchema: BoundarySchema<PanelWaitResult> = boundary.object({
   blocked: boundary.optional(panelBlockedSchema),
   reason: panelReadinessReasonSchema,
   stopped: boundary.optional(boundary.literal(true)),
+  command: boundary.optional(panelCommandSchema),
   nextCommand: boundary.optional(boundary.string),
   panelId: boundary.string,
   paneId: boundary.optional(boundary.string),
@@ -5736,6 +5744,12 @@ function printPanelResumeResult(result: PanelResumeResult): void {
   console.log(`Next: ${result.nextCommand}`);
 }
 
+/** `running`, `exited with status 2`, or why a command has no exit status. */
+function describePanelCommand(command: PanelCommand): string {
+  if (command.state === 'exited') return `exited with status ${command.exitCode}`;
+  return command.reason ? `${command.state} (${command.reason})` : command.state;
+}
+
 function printPanelWaitResult(result: PanelWaitResult): void {
   if (result.ok) {
     console.log(`Matched ${result.condition} for panel ${result.panelId} after ${result.elapsedMs}ms.`);
@@ -5749,6 +5763,7 @@ function printPanelWaitResult(result: PanelWaitResult): void {
     console.log(`Did not match ${result.condition} for panel ${result.panelId}.`);
   }
   if (result.reason) console.log(`Why: ${result.reason.message}`);
+  if (result.command) console.log(`Command: ${describePanelCommand(result.command)}`);
 
   const statusParts = [
     result.state.running === false ? 'stopped' : undefined,
@@ -5796,7 +5811,8 @@ function printPanelListResult(result: PanelListResult): void {
     const agent = panel.agentType ? ` ${panel.agentType}` : '';
     const detection = panel.agentDetection && panel.agentDetection !== 'command' ? ` (${panel.agentDetection})` : '';
     const resume = panel.resumeId ? ` resume ${panel.resumeId}` : '';
-    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${initialized}${stopped}${agent}${detection}${resume}`);
+    const state = panel.command ? ` command ${describePanelCommand(panel.command)}` : `${initialized}${stopped}`;
+    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${state}${agent}${detection}${resume}`);
   }
 }
 

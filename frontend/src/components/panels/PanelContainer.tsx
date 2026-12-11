@@ -4,8 +4,8 @@ import { PanelContainerProps } from '../../types/panelComponents';
 import { PanelLoadingFallback } from './PanelLoadingFallback';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { loadChatTabRoute, loadedChatTabRoute } from './chatTabRouteModule';
-import { PausedTerminalView } from './PausedTabView';
-import { pausedMarkOf } from '../../../../shared/types/panels';
+import { FinishedCommandView, PausedTerminalView } from './PausedTabView';
+import { commandOf, pausedMarkOf } from '../../../../shared/types/panels';
 import { isNotesEnabled, useConfigStore } from '../../stores/configStore';
 import { renderLog } from '../../utils/console';
 
@@ -86,6 +86,9 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
         return <NotesPanel paneId={panel.sessionId} viewId={panel.id} />;
       case 'terminal':
       {
+        // A tab whose command has ended shows its output and how it ended; only Run again starts it.
+        const command = commandOf(panel);
+        if (command?.finishedAt) return <FinishedCommandView panel={panel} command={command} finishedAt={command.finishedAt} />;
         // A paused tab never mounts its terminal, so nothing starts it: it shows its last screen.
         const paused = pausedMarkOf(panel);
         return paused ? <PausedTerminalView panel={panel} mark={paused} /> : <TerminalHost panel={panel} isActive={isActive} autoFocus={autoFocus} />;

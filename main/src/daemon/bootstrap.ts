@@ -764,6 +764,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const window = options.getMainWindow();
       return window?.isVisible() && !window.isMinimized() ? gitStatusManager.getActiveSessionId() ?? undefined : undefined;
     },
+    commandLive: panelId => terminalPanelManager.isCommandLive(panelId),
     heldByUpdate: panel => {
       // SAFETY: auto-pause only passes terminal panels; their custom state is TerminalPanelState.
       const hold = (panel.state.customState as TerminalPanelState | undefined)?.updateResumeHold;
