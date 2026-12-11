@@ -1423,6 +1423,103 @@ function runCliHoldingStdin(runtime, args, paneDir, extraEnv, holdMs) {
   });
 }
 
+/** `runpane run` in both CLIs, against a Pane that answers each call from `answers` (the last one repeats). */
+async function checkRunCommand() {
+  const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));
+  const ajv = new Ajv({ allErrors: true });
+  ajv.addSchema({ jsonSchemas: contract.jsonSchemas }, 'contract');
+  const validResult = ajv.compile({ $ref: 'contract#/jsonSchemas/runResult' });
+  const running = { line: 'echo hi; exit 3', state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  const ended = (state, extra) => ({ ...running, state, finishedAt: '2026-12-10T10:00:01.000Z', ...extra });
+  const wait = (command) => ({ result: { ok: command.state !== 'running', command } });
+  const exitedWith3 = wait(ended('exited', { exitCode: 3 }));
+  const tabClosed = { error: { code: 'ERR_RUNPANE_PANEL_NOT_FOUND', message: 'No Pane panel found with id panel-9.' } };
+  const tooOld = { error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'This Pane does not have that command. Nothing was changed.', next: 'Update Pane.' } };
+
+  for (const runtime of ['npm', 'pip']) {
+    const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-run-'));
+    const run = async (args, { start = running, waits = [exitedWith3], env = { PANE_SESSION_ID: 'pane-1', PANE_PANEL_ID: 'panel-own' }, fail } = {}) => {
+      const requests = [];
+      const answers = [...waits];
+      const result = await withFakeDaemon(paneDir, (frame) => {
+        requests.push({ channel: frame.channel, ...frame.args[0] });
+        if (fail) return fail;
+        if (frame.channel === 'runpane:panels:run') {
+          return { result: { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'echo hi', command: start, nextCommand: 'runpane panels wait --panel panel-9 --for exit' } };
+        }
+        if (frame.channel === 'runpane:panels:wait') return { delayMs: 20, ...(answers.length > 1 ? answers.shift() : answers[0]) };
+        if (frame.channel === 'runpane:panels:output') return { result: { ok: true, panelId: 'panel-9', limit: frame.args[0].limit, returnedCount: 1, hasMore: true, outputs: [], text: 'hi\n' } };
+        throw new Error(`unexpected channel ${frame.channel}`);
+      }, () => runCliOnce(runtime, ['run', ...args], paneDir, 20_000, env));
+      return { ...result, requests };
+    };
+    const json = (result) => {
+      const value = JSON.parse(result.stdout);
+      assert.ok(validResult(value), `${runtime} ${ajv.errorsText(validResult.errors)}`);
+      return value;
+    };
+    try {
+      // The words after -- become one line; the caller's own Pane takes the tab, in the background.
+      let result = await run(['--wait', '--', 'echo', 'hi;', 'exit 3'], { waits: [wait(running), exitedWith3] });
+      assert.strictEqual(result.code, 3, `${runtime} exits with the command's own status. stderr=${result.stderr}`);
+      assert.strictEqual(lf(result.stdout), 'hi\n', `${runtime} prints only the command's output on stdout`);
+      assertIncludes(result.stderr, 'earlier output not shown');
+      assert.deepStrictEqual(result.requests[0], { channel: 'runpane:panels:run', paneId: 'pane-1', command: 'echo hi; exit 3', callerPanelId: 'panel-own' });
+      assert.strictEqual(result.requests.filter(request => request.channel === 'runpane:panels:run').length, 1);
+
+      result = await run(['--wait', '--json', '--limit', '5', '--pane', 'pane-2', '--focus', '--title', 'T', '--', 'echo hi; exit 3']);
+      assert.strictEqual(result.code, 3);
+      const exited = json(result);
+      assert.deepStrictEqual([exited.ok, exited.outcome, exited.exitCode, exited.output, exited.outputTruncated], [false, 'exited', 3, 'hi\n', true]);
+      assert.deepStrictEqual([result.requests[0].paneId, result.requests[0].focus, result.requests[0].title], ['pane-2', true, 'T']);
+      assert.strictEqual(result.requests.at(-1).limit, 5);
+
+      result = await run(['--wait', '--', 'true'], { waits: [wait(ended('exited', { exitCode: 0 }))] });
+      assert.strictEqual(result.code, 0);
+
+      result = await run(['--wait', '--timeout', '200ms', '--json', '--', 'sleep 60'], { waits: [wait(running)] });
+      assert.strictEqual(result.code, 124, `${runtime} timeout. stderr=${result.stderr}`);
+      assert.deepStrictEqual([json(result).outcome, json(result).output], ['timeout', 'hi\n']);
+
+      for (const [outcome, options] of [
+        ['stopped', { waits: [wait(ended('stopped', { reason: 'Pane stopped it when Pane quit.' }))] }],
+        ['stopped', { waits: [tabClosed] }],
+        ['unknown', { waits: [wait(ended('unknown', { reason: 'Pane lost it.' }))] }],
+        ['failed-to-start', { start: { line: 'x', state: 'failed-to-start', reason: 'No shell.' } }],
+      ]) {
+        result = await run(['--wait', '--json', '--', 'x'], options);
+        assert.strictEqual(result.code, 125, `${runtime} ${outcome} has no exit status`);
+        assert.strictEqual(json(result).outcome, outcome);
+        assert.ok(json(result).reason, `${runtime} ${outcome} says why`);
+      }
+
+      // A Pane that restarts mid-wait answers again; the command is never started a second time.
+      result = await run(['--wait', '--', 'x'], { waits: [{ destroy: true }, { destroy: true }, exitedWith3] });
+      assert.strictEqual(result.code, 3, `${runtime} waits through a restart. stderr=${result.stderr}`);
+      assert.strictEqual(result.requests.filter(request => request.channel === 'runpane:panels:run').length, 1);
+
+      result = await run(['--json', '--', 'pnpm dev']);
+      assert.strictEqual(result.code, 0, `${runtime} without --wait returns once the command started`);
+      assert.deepStrictEqual([json(result).ok, json(result).outcome, json(result).output], [true, 'running', undefined]);
+      assert.strictEqual(result.requests.length, 1);
+
+      // Nothing ran: 125, so 1 always means the command's own status.
+      for (const [args, options, message] of [
+        [['--wait'], {}, 'needs a command'],
+        [['--wait', '--', 'x'], { env: { PANE_SESSION_ID: '', PANE_PANEL_ID: '' } }, '--pane <pane-id>'],
+        [['--wait', '--bogus', '--', 'x'], {}, '--bogus'],
+        [['--wait', '--', 'x'], { fail: tooOld }, 'Update Pane'],
+      ]) {
+        result = await run(args, options);
+        assert.strictEqual(result.code, 125, `${runtime} run ${args.join(' ')}`);
+        assertIncludes(result.stderr, message);
+      }
+    } finally {
+      fs.rmSync(paneDir, { recursive: true, force: true });
+    }
+  }
+}
+
 async function checkPanelsConversation() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
@@ -8584,6 +8681,7 @@ const checks = [
   checkWatchStreamParity,
   checkAutopilotParity,
   checkPanelsConversation,
+  checkRunCommand,
   checkWatchUntilEvent,
   checkNotifyParity,
   checkDispatchWait,

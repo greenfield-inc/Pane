@@ -6,6 +6,7 @@ import type { IpcMain } from 'electron';
 import type { AppServices } from '../ipc/types';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { commandOf, pausedMarkOf } from '../../../shared/types/panels';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { registerPanelHandlers } from '../ipc/panels';
 import { registerRunpaneHandlers } from '../ipc/runpane';
@@ -16,13 +17,6 @@ import { ConfigManager } from './configManager';
 import { databaseService } from './database';
 import { panelManager } from './panelManager';
 import { terminalPanelManager } from './terminalPanelManager';
-
-// A real Worker cannot load TypeScript sources; the emulator runs in-process instead.
-vi.mock('./terminalEmulatorClient', async importOriginal => {
-  const original = await importOriginal<typeof import('./terminalEmulatorClient')>();
-  let host: ReturnType<typeof inProcessEmulatorHost> | undefined;
-  return { ...original, sharedEmulatorThread: () => (host ??= inProcessEmulatorHost()) };
-});
 
 function partial<Contract>(value: Partial<Contract>): Contract {
   // SAFETY: Each fixture supplies every member read by the tested code.
@@ -37,6 +31,9 @@ describe('a tab that runs one command', () => {
   let folder: string;
 
   beforeEach(() => {
+    // A real Worker cannot load TypeScript sources, so the emulator runs in-process.
+    const emulatorHost = inProcessEmulatorHost();
+    Object.assign(terminalPanelManager, { emulatorHost: () => emulatorHost });
     // The terminal manager gets a stand-in here (vitest.config.ts); this file needs the real record.
     terminalsPanelManager.getPanel.mockImplementation(id => panelManager.getPanel(id));
     terminalsPanelManager.updatePanel.mockImplementation((id, updates) => panelManager.updatePanel(id, updates));
@@ -104,7 +101,7 @@ describe('a tab that runs one command', () => {
     const long = 'x'.repeat(200);
     const panel = await run(`printf 'name\\tsize\\n'; echo ${long}; printf 'one'; printf '\\rtwo\\n'`);
     await finished(panel);
-    const { data } = await registry.invoke('terminal:getScrollbackClean', [panel.id, 200]) as { data: { content: string } };
+    const { data } = decodeBoundary(await registry.invoke('terminal:getScrollbackClean', [panel.id, 200]), boundary.object({ data: boundary.object({ content: boundary.string }) }));
     expect(data.content.trimEnd().split('\n')).toEqual(['name    size', long, 'two']);
   }, 90_000);
 
@@ -149,7 +146,7 @@ describe('a tab that runs one command', () => {
   it('answers runpane with the result, and refuses to resume a finished command', async () => {
     const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'echo hi; exit 3', source: 'agent' }]);
     expect(started).toMatchObject({ ok: true, paneId: sessionId, title: 'echo hi; exit 3', command: { line: 'echo hi; exit 3' } });
-    const { panelId } = started as { panelId: string };
+    const { panelId } = decodeBoundary(started, boundary.object({ panelId: boundary.string }));
     const exited = { state: 'exited', exitCode: 3 };
     expect(await registry.invoke('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs: 60_000 }]))
       .toMatchObject({ ok: true, matched: true, command: exited, screen: { text: expect.stringMatching(/^hi\s*$/) } });
@@ -162,7 +159,7 @@ describe('a tab that runs one command', () => {
 
   it('answers a wait that runs out while the command keeps running', async () => {
     const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'sleep 600' }]);
-    const { panelId } = started as { panelId: string };
+    const { panelId } = decodeBoundary(started, boundary.object({ panelId: boundary.string }));
     expect(await registry.invoke('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs: 100 }]))
       .toMatchObject({ ok: false, matched: false, timedOut: true, command: { state: 'running' } });
     expect(terminalPanelManager.isCommandLive(panelId)).toBe(true);

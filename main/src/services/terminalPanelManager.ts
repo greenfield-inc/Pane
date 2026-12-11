@@ -2486,7 +2486,7 @@ export class TerminalPanelManager extends EventEmitter {
     // Pane's own runpane goes first on PATH (see runpaneShim.ts). WSL shells
     // get it from the rcfile getWSLShellSpawn passes, as a Linux path.
     // A command's shell reads no interactive startup files, so the PATH alone is enough there.
-    const launch = isWSL || typeof shellArgs === 'string' || command
+    const launch = isWSL || !Array.isArray(shellArgs) || command
       ? { args: shellArgs, env: isWSL ? roleEnv : withRunpaneBinOnPath(roleEnv) }
       : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
     shellArgs = launch.args;

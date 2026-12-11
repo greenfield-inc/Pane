@@ -15,6 +15,13 @@ interface ShellCommand {
   args: string[];
 }
 
+interface TabCommand {
+  shell: string;
+  name: string;
+  /** A string is cmd.exe's raw command line. */
+  args: string[] | string;
+}
+
 /**
  * Detects the user's default shell in a robust, cross-platform way
  */
@@ -247,7 +254,7 @@ export class ShellDetector {
    * with the command's own exit status. PowerShell's `-Command` turns most failures into 1, so its
    * line passes the program's status on; cmd.exe needs its line unescaped, so its arguments are raw.
    */
-  static getTabCommand(command: string, preferredShell?: string): { shell: string; name: string; args: string[] | string } {
+  static getTabCommand(command: string, preferredShell?: string): TabCommand {
     const shell = this.getDefaultShell(preferredShell);
     switch (shell.name) {
       case 'cmd':

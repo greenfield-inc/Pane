@@ -2088,15 +2088,33 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "panels wait",
-    "summary": "Wait for a terminal panel to initialize, become ready/idle, or contain text.",
+    "summary": "Wait for a terminal panel to initialize, become ready/idle, contain text, or exit.",
     "usage": [
-      "runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]"
+      "runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]"
     ],
     "toolsets": [
       "panels"
     ],
     "jsonSchemas": [
       "panelWaitResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "run",
+    "mcpName": "panels_run",
+    "summary": "Run a command in its own terminal tab that the person can watch, and with --wait get its output and exit status.",
+    "usage": [
+      "runpane run [--wait [--timeout <duration>]] [--pane <pane-id>] [--title <title>] [--limit <count>] [--focus] [--source user|agent] [--json] [--pane-dir <path>] -- <command>..."
+    ],
+    "mutates": true,
+    "additive": true,
+    "openWorld": true,
+    "toolsets": [
+      "panels"
+    ],
+    "jsonSchemas": [
+      "runResult"
     ],
     "localControl": true
   },
@@ -3846,7 +3864,7 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--for",
-      "value": "<initialized|ready|idle|text>",
+      "value": "<initialized|ready|idle|text|exit>",
       "description": "Panel wait condition."
     },
     {
@@ -3957,12 +3975,12 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--wait",
       "value": "<milliseconds>",
-      "description": "lock acquire: how long to wait for a held lock to come free; 0 (the default) returns at once. On panels submit, panels create and panes create, --wait takes no value: block until that panel reports, misses its report, waits on a prompt, or exits, then print one JSON result."
+      "description": "lock acquire: how long to wait for a held lock to come free; 0 (the default) returns at once. On panels submit, panels create and panes create, --wait takes no value: block until that panel reports, misses its report, waits on a prompt, or exits, then print one JSON result. On run, --wait takes no value either: block until the command ends, then exit with its status."
     },
     {
       "name": "--timeout",
       "value": "<duration>",
-      "description": "With --wait or --await-reply (or messages wait): give up after this long (30m, 2h; 0 waits without limit with --wait) and exit 124."
+      "description": "With --wait or --await-reply (or messages wait): give up after this long (30m, 2h; 0 waits without limit with --wait) and exit 124. On run, the command keeps running."
     },
     {
       "name": "--note",
@@ -4680,6 +4698,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panes archive --pane <pane-id> [--source user|agent] [--force] [--remove-worktree] [--dry-run] --yes",
       "  runpane panes archive --session <id|name> --merged [--closed] [--remove-worktree] [--dry-run] --yes",
       "  runpane panes pause|resume --pane <pane-id> --yes [--json]",
+      "  runpane run [--wait [--timeout <duration>]] [--json] -- <command>...",
       "  runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--source user|agent] [--focus|--no-focus] --yes",
       "  runpane panels list --pane <pane-id> [--json]",
       "  runpane panels output --panel <panel-id> [--limit <count>] [--json]",
@@ -4689,7 +4708,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
       "  runpane reply <message> (<text>|--input-file <path|->) [--json]",
       "  runpane messages list [--panel <panel-id>] [--all] | show <message> | wait <message> [--timeout <duration>] [--json]",
-      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--json]",
+      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
       "  runpane panels pause --panel <panel-id> --yes [--json]",
       "  runpane panels last-message --panel <panel-id> [--limit <count>] [--json]",
@@ -5345,7 +5364,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels input --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
-      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--json]",
+      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
       "  runpane panels pause --panel <panel-id> --yes [--json]",
       "  runpane panels last-message --panel <panel-id> [--limit <count>] [--json]",
@@ -5523,18 +5542,42 @@ const CONTRACT_SECTION_13 = {
     ],
     "panels wait": [
       "Usage:",
-      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json]",
+      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json]",
       "",
-      "Polls a terminal panel until it is initialized, ready, idle, or contains text. Output is intentionally small and includes next-step guidance.",
+      "Polls a terminal panel until it is initialized, ready, idle, contains text, or has exited. With --for exit, a `runpane run` tab also answers how its command ended, in `command`. Output is intentionally small and includes next-step guidance.",
       "",
       "Options:",
       "  --panel <panel-id>             Terminal panel id",
-      "  --for <condition>              initialized, ready, idle, or text; defaults to ready for CLI panels and idle otherwise",
+      "  --for <condition>              initialized, ready, idle, text, or exit; defaults to ready for CLI panels and idle otherwise",
       "  --contains <text>              Text required for --for text; implies --for text when omitted",
       "  --timeout-ms <milliseconds>    Wait timeout; defaults to 30000",
       "  --interval-ms <milliseconds>   Poll interval; defaults to 500",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
       "  --json                         Print machine-readable output"
+    ],
+    "run": [
+      "Usage:",
+      "  runpane run [--wait [--timeout <duration>]] [options] -- <command>...",
+      "",
+      "Runs the command in its own terminal tab in this Pane, in the shell Pane uses for terminals here. The tab stays open with the output, how the command ended and a Run again button. Pane never runs a finished command again by itself.",
+      "",
+      "Options:",
+      "  --wait                         Wait for the command to end, print its output and exit with its status",
+      "  --timeout <duration>           With --wait: stop waiting after this long (30s, 10m, 2h) and exit 124; the command keeps running",
+      "  --pane <pane-id>               Pane to open the tab in; defaults to the Pane this terminal is in",
+      "  --title <title>                Tab title; defaults to the command",
+      "  --limit <count>                With --wait: how many of the last output lines to print; defaults to 200",
+      "  --focus                        Show the new tab; without it the tab opens in the background",
+      "  --source user|agent            Who opened the tab; agent lets `panels close` close it later",
+      "  --pane-dir <path>              Connect to a specific Pane data directory",
+      "  --json                         Print machine-readable output, with the outcome, exit status and output",
+      "",
+      "Exit codes with --wait: the command's own status (128 plus the number for a signal, on macOS and Linux); 124 when the wait timed out; 125 when Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. Use --json to tell them from a command that exits 124 or 125 itself.",
+      "",
+      "Examples:",
+      "  runpane run --wait -- pnpm test",
+      "  runpane run --wait --timeout 10m --json -- make build",
+      "  runpane run --wait -- \"cd api && pnpm test\""
     ],
     "panels create": [
       "Create a terminal-backed tool panel inside an existing Pane session.",
@@ -7716,6 +7759,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panes archive --pane <pane-id> [--source user|agent] [--force] [--remove-worktree] [--dry-run] --yes",
       "  runpane panes archive --session <id|name> --merged [--closed] [--remove-worktree] [--dry-run] --yes",
       "  runpane panes pause|resume --pane <pane-id> --yes [--json]",
+      "  runpane run [--wait [--timeout <duration>]] [--json] -- <command>...",
       "  python -m runpane panels create --pane <pane-id> --agent <codex|claude|cursor|opencode|pi|agy> [--source user|agent] [--focus|--no-focus] --yes",
       "  runpane panels list --pane <pane-id> [--json]",
       "  runpane panels output --panel <panel-id> [--limit <count>] [--json]",
@@ -7725,7 +7769,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
       "  python -m runpane reply <message> (<text>|--input-file <path|->) [--json]",
       "  python -m runpane messages list [--panel <panel-id>] [--all] | show <message> | wait <message> [--timeout <duration>] [--json]",
-      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--json]",
+      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
       "  runpane panels pause --panel <panel-id> --yes [--json]",
       "  runpane panels last-message --panel <panel-id> [--limit <count>] [--json]",
@@ -8385,7 +8429,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels input --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
-      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--json]",
+      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
       "  runpane panels pause --panel <panel-id> --yes [--json]",
       "  runpane panels last-message --panel <panel-id> [--limit <count>] [--json]",
@@ -8545,18 +8589,42 @@ const CONTRACT_SECTION_13 = {
     ],
     "panels wait": [
       "Usage:",
-      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json]",
+      "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json]",
       "",
-      "Polls a terminal panel until it is initialized, ready, idle, or contains text. Output is intentionally small and includes next-step guidance.",
+      "Polls a terminal panel until it is initialized, ready, idle, contains text, or has exited. With --for exit, a `runpane run` tab also answers how its command ended, in `command`. Output is intentionally small and includes next-step guidance.",
       "",
       "Options:",
       "  --panel <panel-id>             Terminal panel id",
-      "  --for <condition>              initialized, ready, idle, or text; defaults to ready for CLI panels and idle otherwise",
+      "  --for <condition>              initialized, ready, idle, text, or exit; defaults to ready for CLI panels and idle otherwise",
       "  --contains <text>              Text required for --for text; implies --for text when omitted",
       "  --timeout-ms <milliseconds>    Wait timeout; defaults to 30000",
       "  --interval-ms <milliseconds>   Poll interval; defaults to 500",
       "  --pane-dir <path>              Connect to a specific Pane data directory",
       "  --json                         Print machine-readable output"
+    ],
+    "run": [
+      "Usage:",
+      "  python -m runpane run [--wait [--timeout <duration>]] [options] -- <command>...",
+      "",
+      "Runs the command in its own terminal tab in this Pane, in the shell Pane uses for terminals here. The tab stays open with the output, how the command ended and a Run again button. Pane never runs a finished command again by itself.",
+      "",
+      "Options:",
+      "  --wait                         Wait for the command to end, print its output and exit with its status",
+      "  --timeout <duration>           With --wait: stop waiting after this long (30s, 10m, 2h) and exit 124; the command keeps running",
+      "  --pane <pane-id>               Pane to open the tab in; defaults to the Pane this terminal is in",
+      "  --title <title>                Tab title; defaults to the command",
+      "  --limit <count>                With --wait: how many of the last output lines to print; defaults to 200",
+      "  --focus                        Show the new tab; without it the tab opens in the background",
+      "  --source user|agent            Who opened the tab; agent lets `panels close` close it later",
+      "  --pane-dir <path>              Connect to a specific Pane data directory",
+      "  --json                         Print machine-readable output, with the outcome, exit status and output",
+      "",
+      "Exit codes with --wait: the command's own status (128 plus the number for a signal, on macOS and Linux); 124 when the wait timed out; 125 when Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. Use --json to tell them from a command that exits 124 or 125 itself.",
+      "",
+      "Examples:",
+      "  python -m runpane run --wait -- pnpm test",
+      "  python -m runpane run --wait --timeout 10m --json -- make build",
+      "  python -m runpane run --wait -- \"cd api && pnpm test\""
     ],
     "panels create": [
       "Create a terminal-backed tool panel inside an existing Pane session.",
@@ -10590,7 +10658,8 @@ const CONTRACT_SECTION_14 = {
     "runpane watch --session <id|name> --follow --ready-settle 1m --blocked-settle 15s --min-interval 2m",
     "runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]",
     "runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]",
-    "runpane pr list [--pane <id>] [--json] [--pane-dir <path>]"
+    "runpane pr list [--pane <id>] [--json] [--pane-dir <path>]",
+    "runpane run --wait --timeout 10m --json -- pnpm test"
   ],
   "commandDescriptions": [
     "`runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.",
@@ -10624,6 +10693,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.",
     "`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
     "`runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.",
+    "`runpane run [--wait] -- <command>` runs a command in its own terminal tab in this Pane, where the person can watch it, with the same shell, folder, environment and WSL handling as other tabs. Everything after `--` becomes one line for that shell, joined with spaces. With `--wait` it prints the tab's text (stdout and stderr mixed, the last 200 lines unless `--limit` says otherwise, and it says when earlier lines were left out) and exits with the command's own status, or 128 plus the number for a signal on macOS and Linux. Exit 124 means the wait passed `--timeout` and the command is still running; 125 means Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. `--json` adds `outcome`: `exited`, `timeout`, `stopped`, `failed-to-start`, `unknown`, or `running` without `--wait`. The finished tab stays open with its output, how it ended and Run again. Only Run again starts the command a second time: showing the tab, resuming a Pane or Session, restarting Pane and recovering the terminal host never do, and `panels resume` refuses it. `panels list`, `panels screen` and `panels wait --for exit` return the same state in `command`.",
     "`runpane panels input` sends exact input bytes to one terminal panel. Prefer `--input-file` for newlines, Ctrl-C, quotes, or shell-sensitive text.",
     "`runpane panes create --prompt` is an alias for `--initial-input`; request JSON and daemon payloads should use the canonical `initialInput` field.",
     "`runpane panes create --branch <name>` creates the Pane's worktree on exactly that new branch, slashes included (for example `agents/w5a`). The name is checked with `git check-ref-format --branch`, creation fails if the branch already exists, and Pane never renames it to make it unique. `--worktree-name` still names the directory and defaults to `--name`. `--base` is an alias for `--base-branch`, and `--prompt-file` for `--initial-input-file`. `panes create --base <ref> --branch <name> --prompt-file <file>` replaces `git worktree add` plus `panes adopt`. When the base is a remote-tracking branch (the default `origin/main`, or one named with `--base`), Pane fetches it first, waiting at most about 10 seconds, so the Pane starts at the remote's current tip. Each created item reports `base` (`ref`, `commit`, `refresh`); if the fetch fails the Pane still starts, from the local ref, and `base.notice` says so and how to catch up.",
@@ -12538,6 +12608,27 @@ const CONTRACT_SECTION_15 = {
       "--session",
       "s1",
       "--json"
+    ],
+    [
+      "run",
+      "--wait",
+      "--timeout",
+      "10m",
+      "--pane",
+      "pane-1",
+      "--json",
+      "--",
+      "make",
+      "build",
+      "--wait"
+    ],
+    [
+      "run",
+      "--wait",
+      "--title",
+      "Tests",
+      "pnpm",
+      "test"
     ]
   ],
   "topLevelHelpIncludes": [
@@ -16466,6 +16557,9 @@ const CONTRACT_SECTION_16 = {
             "launchCommand": {
               "type": "string"
             },
+            "command": {
+              "$ref": "#/jsonSchemas/panelCommand"
+            },
             "isCliPanel": {
               "type": "boolean"
             },
@@ -16890,6 +16984,9 @@ const CONTRACT_SECTION_16 = {
         },
         "additionalProperties": false
       },
+      "command": {
+        "$ref": "#/jsonSchemas/panelCommand"
+      },
       "composer": {
         "type": "object",
         "required": [
@@ -17145,7 +17242,8 @@ const CONTRACT_SECTION_16 = {
           "initialized",
           "ready",
           "idle",
-          "text"
+          "text",
+          "exit"
         ]
       },
       "matched": {
@@ -17244,6 +17342,9 @@ const CONTRACT_SECTION_16 = {
         "const": true,
         "description": "The wait did not match and the panel's terminal is not running (ready and idle waits return this after a 2-second grace instead of timing out); nextCommand is `runpane panels resume`."
       },
+      "command": {
+        "$ref": "#/jsonSchemas/panelCommand"
+      },
       "screen": {
         "type": "object",
         "required": [
@@ -17269,6 +17370,120 @@ const CONTRACT_SECTION_16 = {
           }
         },
         "additionalProperties": false
+      },
+      "nextCommand": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "panelCommand": {
+    "type": "object",
+    "description": "A `runpane run` tab's command and how it stands. Omitted on every other tab.",
+    "required": [
+      "line",
+      "state"
+    ],
+    "properties": {
+      "line": {
+        "type": "string",
+        "description": "The shell line it runs."
+      },
+      "state": {
+        "enum": [
+          "running",
+          "exited",
+          "stopped",
+          "failed-to-start",
+          "unknown"
+        ],
+        "description": "`stopped`: Pane ended it. `unknown`: Pane lost it, for example by crashing while it ran."
+      },
+      "exitCode": {
+        "type": "number",
+        "description": "With `exited`: the command's own status; a signal counts as 128 plus its number."
+      },
+      "signal": {
+        "type": "number"
+      },
+      "startedAt": {
+        "type": "string"
+      },
+      "finishedAt": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why there is no exit status, when it ended without one."
+      }
+    },
+    "additionalProperties": false
+  },
+  "runResult": {
+    "type": "object",
+    "description": "What `runpane run` prints with --json. Exit codes with --wait: the command's own status, 124 for timeout, 125 for stopped, failed-to-start and unknown. Without --wait it returns at once with outcome running.",
+    "required": [
+      "ok",
+      "paneId",
+      "panelId",
+      "title",
+      "command",
+      "outcome"
+    ],
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "description": "The command exited 0, or, without --wait, it started."
+      },
+      "paneId": {
+        "type": "string"
+      },
+      "panelId": {
+        "type": "string",
+        "description": "The tab the command runs in; it stays open after the command ends."
+      },
+      "title": {
+        "type": "string"
+      },
+      "command": {
+        "type": "string",
+        "description": "The shell line that was run."
+      },
+      "outcome": {
+        "enum": [
+          "exited",
+          "timeout",
+          "stopped",
+          "failed-to-start",
+          "unknown",
+          "running"
+        ],
+        "description": "`timeout`: the wait ended first and the command is still running. `stopped`: its tab was closed or paused, or Pane quit. `unknown`: Pane lost it. `running`: started without --wait."
+      },
+      "exitCode": {
+        "type": "number",
+        "description": "With `exited`: the command's own status; a signal counts as 128 plus its number."
+      },
+      "signal": {
+        "type": "number"
+      },
+      "startedAt": {
+        "type": "string"
+      },
+      "finishedAt": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why there is no exit status."
+      },
+      "output": {
+        "type": "string",
+        "description": "The tab's text, stdout and stderr mixed: the last --limit lines. With --wait, unless the tab is gone."
+      },
+      "outputTruncated": {
+        "type": "boolean",
+        "description": "Earlier lines were left out of output; raise --limit, or read the tab with `runpane panels output`."
       },
       "nextCommand": {
         "type": "string"
@@ -24948,13 +25163,29 @@ const CONTRACT_SECTION_17 = {
       },
       {
         "name": "panels wait",
-        "summary": "Wait for terminal initialized, ready, idle, or text state with compact output.",
+        "summary": "Wait for terminal initialized, ready, idle, text, or exit state with compact output.",
         "arguments": [
           "--panel <panel-id>",
           "--for <condition>",
           "--contains <text>",
           "--timeout-ms <ms>",
           "--interval-ms <ms>",
+          "--json",
+          "--pane-dir <path>"
+        ]
+      },
+      {
+        "name": "run",
+        "summary": "Run a command in its own terminal tab the person can watch; with --wait, get its output and exit status.",
+        "arguments": [
+          "-- <command>",
+          "--wait",
+          "--timeout <duration>",
+          "--pane <pane-id>",
+          "--title <title>",
+          "--limit <count>",
+          "--focus",
+          "--source <user|agent>",
           "--json",
           "--pane-dir <path>"
         ]
@@ -27364,7 +27595,7 @@ const CONTRACT_SECTION_17 = {
     },
     "panels wait": {
       "name": "panels wait",
-      "summary": "Wait for a terminal panel to initialize, become ready/idle, or contain text.",
+      "summary": "Wait for a terminal panel to initialize, become ready/idle, contain text, or exit.",
       "details": "Use this to validate asynchronous terminal behavior without pulling large scrollback. It returns brief readiness state, blocker hints, a compact screen, and a next command. On a chat tab, a text wait (`--for text`) searches only what the agent writes after the wait starts, plus a reply still streaming then, never the person's prompts.",
       "requiresPaneDaemon": true,
       "mutates": false,
@@ -27377,9 +27608,9 @@ const CONTRACT_SECTION_17 = {
         },
         {
           "name": "--for",
-          "value": "<initialized|ready|idle|text>",
+          "value": "<initialized|ready|idle|text|exit>",
           "required": false,
-          "description": "Condition to wait for. Defaults to ready for CLI panels and idle otherwise."
+          "description": "Condition to wait for. Defaults to ready for CLI panels and idle otherwise. exit: a `runpane run` tab's command has ended, or any other tab's terminal has stopped."
         },
         {
           "name": "--contains",
@@ -27422,7 +27653,89 @@ const CONTRACT_SECTION_17 = {
         "If blocked is present, do not assume success. Use blocked.suggestedCommand or inspect `panels screen`.",
         "If stopped is true, the panel's terminal is not running (for example after a Pane restart); run nextCommand (`panels resume`) instead of waiting again.",
         "The default timeout and screen are intentionally small for agent context safety.",
-        "On a chat tab, status comes from the host ACP session (a turn that ended is ready, a pending approval or question is blocked) and the screen field has source=acpTranscript: transcript text, not a terminal screen."
+        "On a chat tab, status comes from the host ACP session (a turn that ended is ready, a pending approval or question is blocked) and the screen field has source=acpTranscript: transcript text, not a terminal screen.",
+        "With --for exit on a `runpane run` tab, `command` says how the command ended: its `state`, and `exitCode` when it exited by itself."
+      ]
+    },
+    "run": {
+      "name": "run",
+      "summary": "Run a command in its own terminal tab that the person can watch, and with --wait get its output and exit status.",
+      "details": "Opens a tab in this Pane whose program is the command itself, run by the shell Pane uses for terminals here, in the Pane's folder and with its environment. The person sees it live. When it ends the tab stays open with its output, how it ended and a Run again button, and Pane never runs it again by itself. Use it for a test run, build or server the person should be able to watch; run quick private commands in your own shell.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--wait",
+          "required": false,
+          "description": "Wait for the command to end, then print its output and exit with its status. Without it, return as soon as the command has started."
+        },
+        {
+          "name": "--timeout",
+          "value": "<duration>",
+          "required": false,
+          "description": "With --wait: stop waiting after this long (30s, 10m, 2h) and exit 124. The command keeps running."
+        },
+        {
+          "name": "--pane",
+          "value": "<pane-id>",
+          "required": false,
+          "description": "Pane to open the tab in. Defaults to the Pane this terminal is in (PANE_SESSION_ID)."
+        },
+        {
+          "name": "--title",
+          "value": "<title>",
+          "required": false,
+          "description": "Tab title. Defaults to the command."
+        },
+        {
+          "name": "--limit",
+          "value": "<count>",
+          "required": false,
+          "description": "With --wait: how many of the last output lines to return. Defaults to 200."
+        },
+        {
+          "name": "--focus",
+          "required": false,
+          "description": "Show the new tab. Without it the tab opens in the background."
+        },
+        {
+          "name": "--source",
+          "value": "<user|agent>",
+          "required": false,
+          "description": "Who opened the tab. Pass agent so `panels close` can close it later."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        },
+        {
+          "name": "-- <command>",
+          "required": true,
+          "description": "The command line, run by the tab's shell."
+        }
+      ],
+      "examples": [
+        "runpane run --wait -- pnpm test",
+        "runpane run --wait --timeout 10m --json -- make build",
+        "runpane run -- pnpm dev"
+      ],
+      "notes": [
+        "Exit codes with --wait: the command's own status (128 plus the number for a signal, on macOS and Linux); 124 when the wait timed out; 125 when Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. With --json, `outcome` tells them from a command that exits 124 or 125 itself.",
+        "Pass a command with pipes, quotes or && as one quoted string; several words after -- are joined with spaces, so their own quoting is lost.",
+        "Output is the tab's text, stdout and stderr mixed. `outputTruncated` says when earlier lines were left out; read more with `panels output --panel <id> --limit <count>`.",
+        "After a timeout, keep waiting with `panels wait --panel <id> --for exit`, or stop the command by closing its tab.",
+        "It asks for no --yes: the command you typed is the consent.",
+        "Pausing the tab, its Pane or its Session stops the command, and resuming does not run it again."
+      ],
+      "jsonSchemas": [
+        "runResult"
       ]
     },
     "panels last-message": {
