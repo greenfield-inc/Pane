@@ -36,9 +36,10 @@ beforeEach(() => {
       getProjectContext: () => ({ commandRunner: new CommandRunner({ path: worktree }) }),
     },
     gitStatusManager: { refreshSessionGitStatus: refreshGitStatus },
-  } as unknown as AppServices;
+  } as AppServices;
+  const ipcMain: Partial<IpcMain> = { handle: vi.fn() };
   // SAFETY: registration only uses the IpcMain handle method.
-  registerFileHandlers({ handle: vi.fn() } as unknown as IpcMain, services, registry);
+  registerFileHandlers(ipcMain as IpcMain, services, registry);
 });
 afterEach(() => fs.rmSync(worktree, { recursive: true, force: true }));
 

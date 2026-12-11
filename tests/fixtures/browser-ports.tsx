@@ -114,7 +114,7 @@ Object.assign(window, {
     invoke: (channel: string, ...args: unknown[]) => {
       if (channel === 'ports:list') return portLists.request();
       if (channel === 'browser-panel:open-devtools-inline') {
-        if (typeof args[0] === 'number') portsTest.devToolsOpenedFor.push(args[0]);
+        portsTest.devToolsOpenedFor.push(Number(args[0]));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
       }
       // This computer is the host, so a file page reads its own disk.

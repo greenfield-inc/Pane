@@ -98,7 +98,7 @@ async function openFilesTab(page: import('@playwright/test').Page, failing: stri
     initialUiState: { expandedProjects: [85] },
   });
   await page.addInitScript((failingSource) => {
-    const folders: Record<string, string[]> = { '': ['notes.md', 'todo.md'], assets: [] };
+    const folders = new Map([['', ['notes.md', 'todo.md']], ['assets', []]]);
     const mutations: TreeMutation[] = [];
     Object.assign(window, { treeMutations: mutations });
     const invoke = window.electronAPI.invoke;
@@ -106,7 +106,7 @@ async function openFilesTab(page: import('@playwright/test').Page, failing: stri
       if (channel === 'file:list') {
         // SAFETY: The public file:list IPC contract supplies a directory path.
         const { path } = args[0] as { path: string };
-        const files = (folders[path] ?? []).map(name => ({ name, path: path ? `${path}/${name}` : name, isDirectory: false }));
+        const files = (folders.get(path) ?? []).map(name => ({ name, path: path ? `${path}/${name}` : name, isDirectory: false }));
         return { success: true, files: path === '' ? [{ name: 'assets', path: 'assets', isDirectory: true }, ...files] : files };
       }
       if (channel === 'file:copy' || channel === 'file:move') {
@@ -115,8 +115,8 @@ async function openFilesTab(page: import('@playwright/test').Page, failing: stri
         mutations.push({ channel, sourcePath, targetDir });
         if (sourcePath === failingSource) return { success: false, error: 'the file is in use' };
         const name = sourcePath.split('/').pop() ?? sourcePath;
-        folders[targetDir] = [...(folders[targetDir] ?? []), name];
-        if (channel === 'file:move') folders[''] = folders[''].filter(existing => existing !== name);
+        folders.set(targetDir, [...(folders.get(targetDir) ?? []), name]);
+        if (channel === 'file:move') folders.set('', (folders.get('') ?? []).filter(existing => existing !== name));
         return { success: true };
       }
       return invoke(channel, ...args);

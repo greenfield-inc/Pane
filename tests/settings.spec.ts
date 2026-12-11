@@ -5,6 +5,7 @@ import type { ComputerRoute, RemoteComputer } from '../shared/types/remoteComput
 
 type SettingsMock = {
   getConfig: () => JsonObject;
+  setConnectionState: (updates: JsonObject) => void;
   getInvokeCalls: (channel: string) => Array<{ args: unknown[] }>;
   getProjectUpdates: () => Array<{ projectId: string; updates: JsonObject }>;
   getConfigUpdates: () => JsonObject[];
@@ -687,7 +688,7 @@ test.describe('Settings', () => {
 
     await page.evaluate(() => {
       // SAFETY: installElectronApiMock installs this control before the app loads.
-      (window as typeof window & { __paneTestElectronMock: { setConnectionState(state: object): void } }).__paneTestElectronMock.setConnectionState({
+      (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.setConnectionState({
         mode: 'remote', status: 'connected', activeProfileId: 'build-box', activeProfileLabel: 'build-box',
       });
     });
