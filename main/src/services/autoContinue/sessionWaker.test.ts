@@ -323,6 +323,23 @@ describe('SessionWaker', () => {
       expect(host.typed[1]).not.toContain('runpane watch');
     });
 
+    it('on: tells it to stop when it was between two watches and starts the next one late', async () => {
+      host.on = false;
+      restart();
+      await settled();
+      watchReceives(watch());
+      await wait(60_000);
+      host.on = true;
+      waker.sync();
+      await wait(60_000);
+      expect(host.typed).toEqual([]);
+
+      watch();
+      await wait(1_000);
+      expect(host.typed).toHaveLength(1);
+      expect(host.typed[0]).toContain('Stop the one you have running');
+    });
+
     it('off: hands the place back at the first update it has not typed, and says how to watch again', async () => {
       await settled();
       report('docs', 'ready');

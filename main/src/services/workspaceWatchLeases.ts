@@ -57,6 +57,8 @@ interface NamedWatch {
 export class WorkspaceWatchLeases {
   private readonly named = new Map<string, NamedWatch>();
   private readonly lastReleasedAt = new Map<string, number>();
+  /** Hears the name of each watch that started. */
+  onAcquired?: (name: string) => void;
   /** Hears the name of each watch that ended. */
   onReleased?: (name: string) => void;
 
@@ -84,6 +86,7 @@ export class WorkspaceWatchLeases {
       const reason = owner !== undefined && previous?.owner === owner ? 'replaced' : 'superseded';
       previous?.controller.abort(new WorkspaceWatchCancelledError(reason));
       this.named.set(name, { controller, owner });
+      this.onAcquired?.(name);
     }
     const disconnect = () => controller.abort(new WorkspaceWatchCancelledError('disconnected'));
     const release = () => {

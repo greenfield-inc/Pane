@@ -103,7 +103,7 @@ interface SessionState {
  * watch, so each event reaches the Session through one of them, and it types one message only at the
  * orchestrator's prompt. A live watch always wins.
  *
- * Nothing polls. Journal entries, an orchestrator going idle and a watch ending start a look; a timer
+ * Nothing polls. Journal entries, an orchestrator going idle and a watch starting or ending start a look; a timer
  * runs only while an update waits for something. With the switch off it only hands the saved place
  * back and tells each orchestrator it had taken over from, once.
  */
@@ -130,8 +130,9 @@ export class SessionWaker {
       journal.subscribe(entry => this.onEntry(entry)),
       journal.onAgentStatus(status => this.onStatus(status)),
     );
+    leases.onAcquired = name => this.onWatchStarted(name);
     leases.onReleased = name => this.onWatchEnded(name);
-    this.subscriptions.push(() => { leases.onReleased = undefined; });
+    this.subscriptions.push(() => { leases.onAcquired = undefined; leases.onReleased = undefined; });
     this.after(STARTUP_MS, () => { this.started = true; this.lookAtAll = true; this.look(); });
     this.after(STRANDED_MS, () => { void this.journalStranded().catch(error => this.options.host.log('[AutoContinue] Could not look for stopped workers', error instanceof Error ? error : undefined)); });
   }
@@ -180,6 +181,14 @@ export class SessionWaker {
       state.retryMs = RETRY_MS;
       void this.run(sessionId);
     }
+  }
+
+  /** One that was between two watches when the switch went on is told to stop at its next one. */
+  private onWatchStarted(name: string): void {
+    const place = this.options.cursors.get(name);
+    const sessionId = place?.session;
+    if (!sessionId || place.tell !== 'stop' || !this.started || !this.options.host.enabled()) return;
+    this.after(COALESCE_MS, () => { void this.run(sessionId); });
   }
 
   private onWatchEnded(name: string): void {
