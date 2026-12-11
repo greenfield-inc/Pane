@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, ExternalLink, KeyRound, Lock, MoreHorizontal, Plus } from 'lucide-react';
+import { AlertTriangle, ExternalLink, KeyRound, Lock, MoreHorizontal, Plus, Search } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { Button } from '../../ui/Button';
 import { Dropdown, type DropdownItem } from '../../ui/Dropdown';
@@ -483,6 +483,12 @@ function toggled(set: ReadonlySet<string>, value: string, on: boolean): Set<stri
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
+/** Whether a row's shown text (project, name, websites, 1Password address) contains the search, ignoring case. Never values. */
+function rowMatches(secret: PaneSecretSummary | PaneSecretReferenceSummary, query: string): boolean {
+  const shown = [secret.project, secret.name, ...(secret.sites ?? []), ...(secret.startSites ?? []), 'reference' in secret ? secret.reference : ''];
+  return shown.some((text) => text.toLowerCase().includes(query));
+}
+
 /** Start lease: the project's references and the machines to hold them, defaulting to all names on this desktop. */
 function StartLeaseForm({ project, references, machines, lengthMs, now, onStart, onCancel }: {
   project: string;
@@ -666,9 +672,10 @@ function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: str
 }
 
 /** One project: its typed secrets and 1Password references, its lease length, and Start lease. */
-function ProjectSection({ project, overview, now, run, edit, remove }: {
+function ProjectSection({ project, overview, query, now, run, edit, remove }: {
   project: string;
   overview: PaneSecretsOverview;
+  query: string;
   now: number;
   run: Run;
   edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<boolean>;
@@ -692,7 +699,7 @@ function ProjectSection({ project, overview, now, run, edit, remove }: {
   return (
     <SettingsSection title={project} icon={<KeyRound className="h-4 w-4" />} spacing="sm">
       <div className="divide-y divide-border-secondary">
-        {secrets.map((secret) => (
+        {secrets.filter((secret) => rowMatches(secret, query)).map((secret) => (
           <SecretRow
             key={`typed:${secret.name}`}
             secret={secret}
@@ -703,7 +710,7 @@ function ProjectSection({ project, overview, now, run, edit, remove }: {
             onMove={async () => (await run(() => window.electronAPI.paneSecrets.moveToOnePassword(project, secret.name), `Pane could not move ${paneSecretKey(project, secret.name)} to 1Password.`)).ok}
           />
         ))}
-        {references.map((reference) => (
+        {references.filter((reference) => rowMatches(reference, query)).map((reference) => (
           <ReferenceRow
             key={`ref:${reference.name}`}
             reference={reference}
@@ -760,6 +767,7 @@ export function SecretsSettings() {
   const [overview, setOverview] = useState<PaneSecretsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<'typed' | 'reference' | null>(null);
+  const [search, setSearch] = useState('');
   const now = useNow();
 
   const refresh = useCallback(async () => {
@@ -792,7 +800,10 @@ export function SecretsSettings() {
   const setReference = async (project: string, name: string, reference: string, website?: PaneSecretWebsite) =>
     (await run(() => window.electronAPI.paneSecrets.setReference(project, name, reference, website), `Pane could not add ${paneSecretKey(project, name)}.`)).ok;
 
-  const projects = [...new Set([...(overview?.secrets ?? []), ...(overview?.references ?? [])].map((secret) => secret.project))].sort((a, b) => a.localeCompare(b));
+  const listed = [...(overview?.secrets ?? []), ...(overview?.references ?? [])];
+  const projects = [...new Set(listed.map((secret) => secret.project))].sort((a, b) => a.localeCompare(b));
+  const query = search.trim().toLowerCase();
+  const shownProjects = projects.filter((project) => listed.some((secret) => secret.project === project && rowMatches(secret, query)));
 
   return (
     <SettingsPage title="Secrets" description="Values your agents asked for or you added, synced to every machine you saved in Pane.">
@@ -831,8 +842,24 @@ export function SecretsSettings() {
         {overview && projects.length === 0 && (
           <p className="text-sm text-text-tertiary">No secrets yet. When an agent asks you for one, or you add one, it shows here.</p>
         )}
-        {overview && projects.map((project) => (
-          <ProjectSection key={project} project={project} overview={overview} now={now} run={run} edit={edit} remove={remove} />
+        {projects.length > 0 && (
+          <div className="space-y-2">
+            <label className="flex h-8 items-center gap-1.5 rounded-md border border-transparent bg-field px-2 text-sm text-text-tertiary focus-within:border-border-focus pane-field-edge">
+              <Search className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search secrets"
+                placeholder="Search by name or website"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="min-w-0 flex-1 bg-transparent text-text-primary outline-none placeholder:text-text-tertiary"
+              />
+            </label>
+            {shownProjects.length === 0 && <p className="text-sm text-text-tertiary">No secrets match “{search.trim()}”.</p>}
+          </div>
+        )}
+        {overview && shownProjects.map((project) => (
+          <ProjectSection key={project} project={project} overview={overview} query={query} now={now} run={run} edit={edit} remove={remove} />
         ))}
         {overview && overview.leases.length > 0 && <ActiveLeases leases={overview.leases} now={now} run={run} />}
       </div>

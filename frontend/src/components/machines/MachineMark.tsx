@@ -6,6 +6,7 @@ import type { MachineOs, MachinePresence } from '../../utils/machineList';
 const SIZES = {
   logo: { tile: 14, one: 'text-[11px]', two: 'text-[9px]' },
   row: { tile: 18, one: 'text-[11px]', two: 'text-[9px]' },
+  rowCompact: { tile: 14, one: 'text-[9px]', two: 'text-[8px]' },
   sm: { tile: 20, one: 'text-[11px]', two: 'text-[9.5px]' },
   md: { tile: 28, one: 'text-[14px]', two: 'text-[12px]' },
   rail: { tile: 32, one: 'text-[15px]', two: 'text-[13px]' },
@@ -53,7 +54,7 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
       data-testid="machine-mark"
       className={cn(
         'pane-machine-mark inline-flex flex-none items-center justify-center overflow-hidden',
-        size === 'lg' ? 'rounded-lg' : size === 'logo' || size === 'row' ? 'rounded' : 'rounded-md',
+        size === 'lg' ? 'rounded-lg' : size === 'logo' || size === 'row' || size === 'rowCompact' ? 'rounded' : 'rounded-md',
         className,
       )}
       style={style}
@@ -64,15 +65,15 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
 }
 
 /**
- * A list row's machine as its 18px mark, read as "on travel-laptop" (the command palette's rows;
+ * A list row's machine as its 18px mark (14px with `compact`, the All machines sidebar's rows), read as "on travel-laptop" (the command palette's rows;
  * the All machines sidebar tints its rows instead). A machine that just stopped answering pulses
  * its mark and reads "on travel-laptop, reconnecting"; one gone longer dims it and reads
  * "on travel-laptop, offline". The rest of the row keeps its own look.
  */
-export function MachineRowMark({ machine, outage = null, className }: { machine: { name: string; letters: string; slot: number }; outage?: MarkOutage | null; className?: string }) {
+export function MachineRowMark({ machine, outage = null, compact = false, className }: { machine: { name: string; letters: string; slot: number }; outage?: MarkOutage | null; compact?: boolean; className?: string }) {
   return (
     <span role="img" aria-label={`on ${machine.name}${outage ? `, ${outage}` : ''}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
-      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : 'solid'} />
+      <MachineMark letters={machine.letters} slot={machine.slot} size={compact ? 'rowCompact' : 'row'} presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : 'solid'} />
     </span>
   );
 }
