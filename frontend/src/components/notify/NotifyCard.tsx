@@ -11,6 +11,7 @@ import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLi
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
+import { QuestionPicks } from './QuestionPicks';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
@@ -640,7 +641,7 @@ function QuestionCard({
         setCursor(stepHighlight(lit, shownChoices, step));
         return true;
       }
-      if (key !== 'Enter' || lit < 0) return false;
+      if (key !== 'Enter' || (lit < 0 && !item.questions?.length)) return false;
       // A held Enter never answers again (review F-1).
       if (event.repeat) return true;
       // ⇧↩ picks the recommended choice, as in the column, and shows it when it is under More. It never sends.
@@ -716,7 +717,7 @@ function QuestionCard({
   );
 
   let body: ReactNode = null;
-  if (item.ui === 'options' && expanded) {
+  if (item.ui === 'options' && expanded && !item.questions?.length) {
     body = (
       <>
         <div role="group" aria-label="Choices" className={cn('grid gap-x-3 gap-y-2.5 px-3.5 pb-4 pt-3', form === 'inbox' ? 'grid-cols-1' : narrow ? 'grid-cols-2' : 'grid-cols-3')}>
@@ -746,7 +747,12 @@ function QuestionCard({
     // An Override shows every choice already: nothing to open.
     const opensInPlace = form === 'inbox' && !onCancelOverride;
     const more = choices.length > visible.length ? 'More' : opensInPlace && choices.some((choice) => choice.detail) ? 'Details' : undefined;
-    body = (
+    body = item.questions?.length ? (
+      <>
+        <QuestionPicks item={item} reply={reply} className={form === 'inbox' ? 'px-3.5 py-2.5' : 'px-[22px] py-3'} />
+        <div className="px-4 pb-3.5">{takesReply ? replyBox('Reply, or ask about it') : sendButton}</div>
+      </>
+    ) : (
       <>
         <div role="group" aria-label="Choices" className={cn('flex flex-wrap items-center gap-2', actionsClass)}>
           {visible.map((choice, index) => (

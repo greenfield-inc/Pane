@@ -520,7 +520,9 @@ chat, the browser and the phone app.
   for a secret, a secret lease and the Mac's health keep their own buttons.
 - **An option that needs your words** (`needsText`, such as "Change something")
   opens its own text box when you pick it, and Send waits until it has words.
-  With several questions, each such option has its own box. The agent gets them
+  With several questions, each such option has its own box; the pop-up and
+  Answer all list each question with what is picked, and the options are in
+  Pane. The agent gets them
   as a reply with the pick, each named by its question when there are several.
   An alert and the Watch open the card for such an option.
   Pane refuses that option with no words (`ERR_NOTIFY_NEEDS_WORDS`), so an

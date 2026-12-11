@@ -195,3 +195,20 @@ test.describe('Answer all (T-113)', () => {
     expect(sent).not.toContain('In memory');
   });
 });
+
+for (const surface of ['strip', 'round']) {
+  test(`a card with several questions shows on the ${surface} what ⇧↩ picked, and only Enter sends it`, async ({ page }) => {
+    await page.goto(`/renderer-tests/notify-keys.html?surface=${surface}&several`);
+    const picks = page.getByTestId('notify-question-picks');
+    await expect(picks).toContainText('Redis is recommended');
+    if (surface === 'strip') await page.getByTestId('notify-card').hover();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Enter');
+    await expect(picks.getByText('Redis', { exact: true })).toBeVisible();
+    await expect(picks.getByText('After a day', { exact: true })).toBeVisible();
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    expect(JSON.stringify((await commands(page))[0])).toContain('["Redis","After a day"]');
+  });
+}

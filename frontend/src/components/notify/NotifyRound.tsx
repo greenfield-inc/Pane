@@ -12,6 +12,7 @@ import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCurso
 import { enterHeld, holdEnterUntilReleased } from '../approvals/heldEnter';
 import { LeaseRows, ShortcutCap, UnreachableNotice } from './NotifyCard';
 import { useNow } from './useNow';
+import { QuestionPicks } from './QuestionPicks';
 import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
 
@@ -123,6 +124,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   // choice, else the first. J/K move it and stop at the ends, but never pick (D-385): a pick is
   // only the person's own click, number or arrow.
   const choiceRows = !ask && !approval;
+  const several = Boolean(item.questions?.length);
   const [cursor, setCursor] = useState<number | null>(null);
   const box = needsText(item, 0, picked) ? optionBox(item, 0, picked) : 'reply';
   const [noteOpen, setNoteOpen] = useState(false);
@@ -257,7 +259,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
 
   const canSend = !item.unreachable && (secret ? text.trim().length > 0 : lease ? selected >= 0 : reply.canSend);
   const action = canSend ? (secret ? 'Save securely' : `Send to ${item.source.agent}`)
-    : ask ? 'Type your answer' : box !== 'reply' ? 'Say what to change' : approval ? 'Press Y or N' : 'Pick a choice';
+    : ask ? 'Type your answer' : box !== 'reply' ? 'Say what to change' : approval ? 'Press Y or N' : several ? 'Choose in Pane' : 'Pick a choice';
   const replyBox = (label: string, placeholder: string) => (
     <div className="px-[26px] pb-3">
       <ReplyBox key={box} card={reply.card} box={box} label={label} placeholder={box === 'reply' ? placeholder : 'What should change?'} boxRef={fieldRef}
@@ -299,8 +301,9 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       )}
 
       <div className="mt-2.5 border-t border-border-secondary px-[26px] pb-1.5 pt-3.5 text-[13px] text-text-tertiary">
-        {secret ? 'The secret' : ask ? 'Your answer' : 'Choose one'}
+        {secret ? 'The secret' : ask ? 'Your answer' : several ? 'Its questions' : 'Choose one'}
       </div>
+      <QuestionPicks item={item} reply={reply} className="px-[26px] pb-3.5" />
       {secret && (
         <div className="px-[26px] pb-2">
           <SecretValueInput
