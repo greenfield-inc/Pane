@@ -84,34 +84,101 @@ code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
 
 const NO_CONSEQUENCE = 'No consequence was sent.';
 
-/** One box per question: its number and title, the recommended pick and why, then the other options. */
-function questionBox(question: NotifySubQuestion, heading: string): string {
-  const pick = question.choices.find(choice => choice.recommended);
-  const others = question.choices.filter(choice => choice !== pick);
-  return `<section class="d">${heading}${question.why ? `<p class="why">${escape(question.why)}</p>` : ''}${
-    pick ? `<div class="pick"><b>Pick: ${escape(pick.label)}</b><div class="why">${pick.detail ? escape(pick.detail) : NO_CONSEQUENCE}</div></div>` : '<p class="noshot">No recommendation was sent.</p>'
-  }${others.length ? `<ul class="alt">${others.map(choice => `<li><b>${escape(choice.label)}</b>: ${choice.detail ? escape(choice.detail) : NO_CONSEQUENCE}</li>`).join('')}</ul>` : ''}</section>`;
+/** Text as paragraphs, split on blank lines, each escaped. */
+function paragraphs(text: string, className?: string): string {
+  return text.trim().split(/\n\s*\n/u).map(paragraph => `<p${className ? ` class="${className}"` : ''}>${escape(paragraph.trim())}</p>`).join('');
 }
 
-/** The page Pane writes when the asker sent none: the card, each option and its consequence, where it stands, references. */
+/**
+ * An agent wrote this card, so what it left out is its to give. Pane's own cards (a secret, a
+ * lease, machine health, a terminal prompt it mirrors) and updates that ask nothing are complete as they are.
+ */
+function askedByAgent(item: NotifyItem): boolean {
+  if (item.ui === 'info' || item.ui === 'secret' || item.lease || item.agentPrompt || item.machineHealth || item.summaryOf) return false;
+  return item.originKind !== 'pane' && item.originKind !== 'claude-prompt' && item.source.agent !== 'Pane';
+}
+
+/** What the asker left out, for the whole card: said once on the page, never once per option. */
+interface LeftOut {
+  background: boolean;
+  /** No option on the card has a consequence. */
+  consequences: boolean;
+  /** No question on the card has a recommendation. */
+  recommendation: boolean;
+}
+
+/** The one plain sentence saying what the asker left out and where its own words are; empty when nothing is missing. */
+function leftOutNotice(item: NotifyItem, leftOut: LeftOut, hasOptions: boolean): string {
+  const parts = [
+    leftOut.background ? 'no background' : '',
+    leftOut.consequences ? 'no consequence for any option' : '',
+    leftOut.recommendation ? 'no recommendation' : '',
+  ].filter(Boolean);
+  if (!parts.length) return '';
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  const sent = hasOptions && parts.length === 3 ? `sent only the question and its options: ${list}` : `sent ${list}`;
+  // Its tab holds what it wrote; an asker outside Pane has none to point to.
+  const where = item.source.panelId ? ` What it wrote is in its tab: ${escape(item.source.name)} (${escape(item.source.agent)}).` : '';
+  return `<p class="noshot">The agent that asked ${sent}.${where}</p>`;
+}
+
+/**
+ * One box per question: its number and title, the recommended pick and why, then the other
+ * options. What the whole card lacks (`leftOut`) is said once above the boxes, so here an option
+ * without a consequence is only its label; on a card where some options have one, the others say so.
+ */
+function questionBox(question: NotifySubQuestion, heading: string, leftOut: Pick<LeftOut, 'consequences' | 'recommendation'>): string {
+  const pick = question.choices.find(choice => choice.recommended);
+  const others = question.choices.filter(choice => choice !== pick);
+  const consequence = (detail: string | undefined) => (detail?.trim() ? escape(detail.trim()) : leftOut.consequences ? '' : NO_CONSEQUENCE);
+  const pickWhy = consequence(pick?.detail);
+  const pickBox = pick
+    ? `<div class="pick"><b>Pick: ${escape(pick.label)}</b>${pickWhy ? `<div class="why">${pickWhy}</div>` : ''}</div>`
+    : leftOut.recommendation ? '' : '<p class="noshot">No recommendation was sent.</p>';
+  const rows = others.map((choice) => {
+    const next = consequence(choice.detail);
+    return `<li><b>${escape(choice.label)}</b>${next ? `: ${next}` : ''}</li>`;
+  }).join('');
+  return `<section class="d">${heading}${question.why ? `<p class="why">${escape(question.why)}</p>` : ''}${pickBox}${others.length ? `<ul class="alt">${rows}</ul>` : ''}</section>`;
+}
+
+/**
+ * The page Pane writes when the asker sent none, as a TL;DR for someone who never saw the work,
+ * in the example page's order (docs/approval-page.html): what this is about and why now (the
+ * subtitle), each decision with the pick, its reason and what the other options lead to, the
+ * longer background (a to-do's question in full), where the work stands, then where to read more.
+ * Every part comes from what the asker gave. What it left out is said once, with where its own
+ * words are; Pane never writes a consequence, a reason or a recommendation of its own.
+ */
 function summaryTemplate(item: NotifyItem, theme: SummaryTheme, noPage = 'no Explainer was sent'): string {
   const asked = new Date(item.createdAt);
   const time = `${String(asked.getHours()).padStart(2, '0')}:${String(asked.getMinutes()).padStart(2, '0')}`;
   const qn = /^(Q-\d+)\b/u.exec(item.title)?.[1];
   const meta = [item.source.name, item.source.session?.name ?? (item.connected?.kind === 'session' ? item.connected.name : undefined), qn, `asked ${time}`].filter(Boolean).map(part => escape(String(part))).join(' · ');
   const questions: NotifySubQuestion[] = item.questions ?? (item.choices?.length ? [{ title: item.title, choices: item.choices }] : []);
-  // A single question's title is the page's own, so its box starts at the pick.
-  const boxes = questions.map((question, index) => questionBox(question, questions.length > 1 ? `<p class="q"><span class="n">${index + 1}</span><span>${escape(question.title)}</span></p>` : '')).join('');
   // The text the title and subtitle sum up (T-147), in full, paragraph by paragraph.
-  const sections = (item.summarySections ?? []).filter(section => section.text.trim()).map(section => `<section class="d"><h2>${escape(section.heading)}</h2>${section.text.trim().split(/\n\s*\n/u).map(paragraph => `<p>${escape(paragraph.trim())}</p>`).join('')}</section>`).join('');
+  const sections = (item.summarySections ?? []).filter(section => section.text.trim()).map(section => `<section class="d"><h2>${escape(section.heading)}</h2>${paragraphs(section.text)}</section>`).join('');
   const stands = whereItStands(item.statusFile);
-  const references = item.links?.length ? `<div class="group">References</div><section class="d"><ul class="refs">${item.links.map(referenceLine).join('')}</ul></section>` : '';
+  const choices = questions.flatMap(question => question.choices);
+  const leftOut: LeftOut = askedByAgent(item)
+    ? {
+      background: !item.context?.trim() && !sections && !stands && !questions.some(question => question.why?.trim()),
+      consequences: choices.length > 0 && !choices.some(choice => choice.detail?.trim()),
+      recommendation: questions.length > 0 && !questions.some(question => question.choices.some(choice => choice.recommended)),
+    }
+    : { background: false, consequences: false, recommendation: false };
+  // A single question's title is the page's own, so its box starts at the pick.
+  const boxes = questions.map((question, index) => questionBox(question, questions.length > 1 ? `<p class="q"><span class="n">${index + 1}</span><span>${escape(question.title)}</span></p>` : '', leftOut)).join('');
+  // Where to read more: the tab that asked, which holds its own words, then what it linked.
+  const askingTab = askedByAgent(item) && item.source.panelId ? `<li><strong>The asking tab</strong>: ${escape(item.source.name)} (${escape(item.source.agent)})</li>` : '';
+  const references = askingTab || item.links?.length ? `<div class="group">Read more</div><section class="d"><ul class="refs">${askingTab}${(item.links ?? []).map(referenceLine).join('')}</ul></section>` : '';
   const source = item.statusFile ? 'the approval’s fields and the worker’s status file' : 'the approval’s fields';
   return withSummaryPolicy(pageInTheme(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(item.title)}</title><style>
 ${APPROVAL_PAGE_STYLE}${PANE_PAGE_STYLE}</style></head><body><main>
 <h1>${escape(item.title)} <span class="state">${stateLabel(item)}</span></h1>
 <p class="meta">${meta}</p>
-${item.context ? `<p class="lede">${escape(item.context)}</p>` : ''}
+${item.context?.trim() ? paragraphs(item.context, 'lede') : ''}
+${leftOutNotice(item, leftOut, choices.length > 0)}
 ${boxes}
 ${sections}
 ${stands ? `<div class="end"><b>Where it stands.</b> ${escape(stands)}</div>` : ''}
