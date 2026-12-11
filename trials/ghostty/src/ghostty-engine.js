@@ -6,7 +6,7 @@ import { VtTerminal, exportsOf, mem, opaque, check } from './libghostty.js';
 const WRITE_SLICE_MS = 12; // xterm.js's own WriteBuffer yields after this long
 const decoder = new TextDecoder();
 
-export function attachGhostty(term, { scrollback, theme, windowsPty = false }) {
+export function attachGhostty(term, { scrollback, theme, windowsPty = false, graphemes = false }) {
   const x = exportsOf();
   const core = term._core;
   const buffers = core._bufferService.buffers;
@@ -17,7 +17,7 @@ export function attachGhostty(term, { scrollback, theme, windowsPty = false }) {
   const stats = { rowsRead: 0, updates: 0, readMs: 0, parseMs: 0 };
 
   const vt = new VtTerminal({
-    cols: term.cols, rows: term.rows, scrollback, theme, windowsPty,
+    cols: term.cols, rows: term.rows, scrollback, theme, windowsPty, graphemes,
     onReply: data => modes.triggerDataEvent(data),
   });
   const state = opaque(slot => x.ghostty_render_state_new(0, slot));

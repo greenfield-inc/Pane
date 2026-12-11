@@ -1,6 +1,6 @@
 // The one command: node trials/ghostty/run.mjs
 //   --engines xterm,ghostty-webgl,ghostty-web   which engines (also: ghostty-web-next, t3)
-//   --only keys,keys-busy,throughput,resize,sessions,memory,ten   which measurements
+//   --only keys,keys-busy,throughput,cat,resize,sessions,memory,ten   which measurements
 //   --runs 5        fresh Electron processes per engine and measurement
 //   --max-busy 40   wait while the machine is busier than this many percent ...
 //   --wait 20       ... but for at most this many minutes each time, then run and record the load
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? fallback : process.argv[i + 1]; };
 const engines = arg('engines', 'xterm,ghostty-webgl,ghostty-web').split(',');
-const only = arg('only', 'keys,keys-busy,throughput,resize,sessions,memory,ten').split(',');
+const only = arg('only', 'keys,keys-busy,throughput,cat,resize,sessions,memory,ten').split(',');
 const runs = Number(arg('runs', '5'));
 const maxBusy = Number(arg('max-busy', '40'));
 const waitMs = Number(arg('wait', '20')) * 60_000;
@@ -47,7 +47,8 @@ async function quietMachine() {
   while (level > maxBusy && Date.now() < deadline) { await sleep(5000); level = await busy(); }
   return level;
 }
-const sweep = () => { for (const f of readdirSync(raw)) if (f.startsWith('.profile-') || f.startsWith('.trace-')) try { rmSync(path.join(raw, f), { recursive: true, force: true }); } catch { /* still held: next sweep */ } };
+const resultsDir = path.join(here, 'results');
+const sweep = () => { for (const dir of [raw, resultsDir]) for (const f of readdirSync(dir)) if (/^\.(profile|trace|cat)-/.test(f)) try { rmSync(path.join(dir, f), { recursive: true, force: true }); } catch { /* still held: next sweep */ } };
 
 const once = (engine, scenario, file) => launch(['main.cjs', '--engine', engine, '--scenarios', scenario, '--out', file, ...(quick ? ['--quick'] : [])], 240_000);
 function launch([script, ...rest], limitMs) {
@@ -72,6 +73,7 @@ if (process.argv.includes('--correctness')) {
     const { code, errors } = await launch(['correctness.cjs', '--engine', engine, '--out', file, ...(scale ? ['--scale', scale] : [])], 900_000);
     const found = existsSync(file) ? Object.values(JSON.parse(readFileSync(file, 'utf8')).results) : [];
     console.log(`${engine}${scale ? ` at ${scale}` : ''}: ${found.filter(r => r.pass).length} of ${found.length} pass${code ? ` (exit ${code}) ${errors.slice(-300)}` : ''}`);
+    sweep();
   }
   process.exit(0);
 }

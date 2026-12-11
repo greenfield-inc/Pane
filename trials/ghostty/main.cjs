@@ -61,7 +61,7 @@ const usage = () => {
 class Pipeline {
   constructor(index) {
     this.index = index; this.pending = 0; this.buffer = ''; this.paused = false; this.timer = null; this.sent = 0; this.waiters = [];
-    this.onAck = (_event, i, bytes) => { if (i !== this.index) return; this.pending = Math.max(0, this.pending - bytes); if (this.paused && this.pending <= LOW_WATERMARK) { this.paused = false; this.resume?.(); } if (!this.pending && !this.buffer) this.waiters.splice(0).forEach(w => w()); };
+    this.onAck = (_event, i, bytes) => { if (i !== this.index) return; this.ackedAt = performance.now(); this.pending = Math.max(0, this.pending - bytes); if (this.paused && this.pending <= LOW_WATERMARK) { this.paused = false; this.resume?.(); } if (!this.pending && !this.buffer) this.waiters.splice(0).forEach(w => w()); };
     ipcMain.on('ack', this.onAck);
   }
   push(text) {
@@ -248,8 +248,38 @@ async function ten() {
   return { burst, flood, idlePercent, hiddenPercent };
 }
 
+/** A real `cat` in a real PTY, with Pane's flow control: time from start until the last byte is on screen. */
+async function cat() {
+  const pty = require(require.resolve('@lydell/node-pty', { paths: [__dirname, path.join(__dirname, '../../main')] }));
+  const result = {};
+  for (const workload of ['plain', 'colour', 'redraw']) {
+    await newWindow();
+    await js(`await trial.open('${ENGINE}');`);
+    await js(`await trial.throughput(0, '${workload}', 500_000, true);`); // warm up
+    const text = await js(`return trial.WORKLOADS.${workload}(${QUICK ? 1_000_000 : 5_000_000});`);
+    const file = path.join(path.dirname(OUT), `.cat-${process.pid}.txt`);
+    fs.writeFileSync(file, text);
+    const windows = process.platform === 'win32';
+    const pipeline = new Pipeline(0);
+    let received = 0;
+    let last = 0;
+    const before = await taskSeconds();
+    const started = performance.now();
+    const child = pty.spawn(windows ? 'cmd.exe' : 'cat', windows ? ['/d', '/c', 'type', file] : [file], { name: 'xterm-256color', cols: 120, rows: 40, ...(windows ? { useConpty: true, useConptyDll: true } : {}) });
+    const ended = new Promise(resolve => child.onExit(resolve));
+    child.onData(data => { received += data.length; last = performance.now(); pipeline.push(data); const wait = pipeline.ready(); if (wait) { child.pause(); void wait.then(() => child.resume()); } });
+    await ended;
+    while (performance.now() - last < 300 || pipeline.pending || pipeline.buffer) await sleep(5);
+    const after = await taskSeconds();
+    result[workload] = { fileBytes: Buffer.byteLength(text), received, ms: pipeline.ackedAt - started, mainThreadMs: (after.TaskDuration - before.TaskDuration) * 1000 };
+    pipeline.dispose();
+    fs.rmSync(file, { force: true });
+  }
+  return result;
+}
+
 const RUN = {
-  keys: () => keys(false), 'keys-busy': () => keys(true), throughput, resize, sessions, ten,
+  keys: () => keys(false), 'keys-busy': () => keys(true), throughput, cat, resize, sessions, ten,
   memory: async () => [await memory(1), await memory(10)],
 };
 

@@ -70,7 +70,7 @@ const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'whi
 
 /** One terminal: the parser, the screen and its scrollback. */
 export class VtTerminal {
-  constructor({ cols, rows, scrollback, theme, onReply, windowsPty = false }) {
+  constructor({ cols, rows, scrollback, theme, onReply, windowsPty = false, graphemes = false }) {
     this.handle = opaque(slot => x.ghostty_terminal_new(0, slot, cols, rows));
     this.scratch = x.ghostty_wasm_alloc(64);
     this.inputCap = 0;
@@ -78,6 +78,12 @@ export class VtTerminal {
     this.setU32(28, 0xffffffff); // no byte limit: lines decide, as in xterm.js
     this.setU32(29, scrollback);
     if (windowsPty) this.setBool(41, false); // RESIZE_PULL_SCROLLBACK: ConPTY keeps its own screen
+    if (graphemes) { // mode 2027 as the default, so a reset keeps it
+      const { dv } = mem();
+      dv.setUint16(this.scratch, 2027, true);
+      dv.setUint8(this.scratch + 2, 1);
+      check(x.ghostty_terminal_set(this.handle, 34, this.scratch), 'grapheme mode');
+    }
     this.setTheme(theme);
     ptyWriters.set(this.handle, onReply);
     x.ghostty_terminal_set(this.handle, 2, writePtyIndex);

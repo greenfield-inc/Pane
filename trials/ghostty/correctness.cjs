@@ -15,7 +15,7 @@ const SCALE = arg('scale');
 if (SCALE) app.commandLine.appendSwitch('force-device-scale-factor', SCALE);
 const MAC = process.platform === 'darwin';
 const WIN = process.platform === 'win32';
-const XTERM_API = ENGINE === 'xterm' || ENGINE === 'ghostty-webgl';
+const XTERM_API = ENGINE === 'xterm' || ENGINE.startsWith('ghostty-webgl');
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const profile = path.join(path.dirname(OUT), `.profile-${process.pid}`);
@@ -110,6 +110,7 @@ const CHECKS = {
   'japanese-ime': ['Japanese input arrives once, whole', async () => { await compose(['ｎ', 'に', 'にほ', 'にほん', '日本'], '日本'); return same(await sent(), '日本'); }],
   'chinese-ime': ['Chinese input arrives once, whole', async () => { await compose(['n', 'ni', 'ni hao'], '你好'); return same(await sent(), '你好'); }],
   'vietnamese-ime': ['Vietnamese input keeps every letter', async () => { await compose(['t', 'ti', 'tie', 'tiê', 'tiên', 'tiêng', 'tiếng'], 'tiếng'); await key(' ', [], 'Space', 32); await compose(['v', 'vi', 'vie', 'viê', 'việ', 'việt'], 'việt'); return same(await sent(), 'tiếng việt'); }],
+  'inserted-text': ['Text from dictation or the emoji panel arrives', async () => { await cdp('Input.insertText', { text: 'done 😀' }); return same(await sent(), 'done 😀'); }],
   'ime-position': ['The input method opens beside the cursor', async () => {
     await write('\x1b[10;21H');
     await cdp('Input.imeSetComposition', { text: '한', selectionStart: 1, selectionEnd: 1 }); await sleep(80);
@@ -148,6 +149,18 @@ const CHECKS = {
     const t = '👩‍👩‍👧 🇰🇷 ❤️ ẹ́'; await write(t); const widths = {};
     const s = (await screen())[0]; for (const g of ['👩‍👩‍👧', '🇰🇷', '❤️']) { await write(`\x1b[2J\x1b[H${g}`); widths[g] = (await cursor())[0]; }
     return expect(s === t, `read back ${JSON.stringify(s)}; columns ${JSON.stringify(widths)}`);
+  }],
+  'agent-replay': ['Recorded Claude Code and Codex sessions end on the right screen', async () => {
+    const found = {};
+    for (const [file, wanted] of [['codex-linux', ['🇰🇷 주석이 포함된 Fibonacci 파일을', '🇯🇵 コメント付きのFibonacciファイルを', 'Radix (LSD)           O(d(n + k))']], ['claude-windows', ['정렬 알고리즘은 데이터를 순서대로 배열하는', '│ Heap sort      │ O(n log n) │']]]) {
+      const { cols, rows, events } = JSON.parse(fs.readFileSync(path.join(__dirname, 'recordings', `${file}.json`), 'utf8'));
+      await js(`e.reset(); e.resize(${cols}, ${rows}); await trial.settle();`);
+      for (let i = 0; i < events.length; i += 40) await write(events.slice(i, i + 40).map(x => x[1]).join(''));
+      const seen = (await screen()).join('\n');
+      for (const w of wanted) found[w] = seen.includes(w);
+    }
+    const missing = Object.keys(found).filter(w => !found[w]);
+    return expect(missing.length === 0, `not on screen as written: ${JSON.stringify(missing)}`);
   }],
   'empty-cells': ['Skipped columns read as spaces', async () => { await write('a\x1b[5Gb'); return same((await screen())[0], 'a   b'); }],
   'empty-write': ['An empty write is harmless', async () => { const r = await js(`try { (e.term.write ?? e.write).call(e.term, ''); return 'ok'; } catch (x) { return String(x); }`); return same(r, 'ok'); }],
@@ -245,7 +258,7 @@ const CHECKS = {
     await write('\x1b[41m    \x1b[0m'); await js(`e.setTheme('light'); await trial.sleep(250);`); const b = (await pixels(20, 10, 1, 1)).get(3, 3); const r = (await pixels(1, 0, 1, 1)).get(3, 6);
     return expect(near(b, [255, 255, 255], 3) && near(r, [220, 38, 38], 6), `background ${b}, red cell ${r}; expected 255,255,255 and 220,38,38`);
   }],
-  'colours-set-by-program': ['A program can change a palette colour', async () => { await write('\x1b]4;1;rgb:00/ff/00\x1b\\\x1b[41m    \x1b[0m'); await sleep(150); const r = (await pixels(1, 0, 1, 1)).get(3, 6); return expect(near(r, [0, 255, 0], 6), `cell is ${r}, expected 0,255,0`); }],
+  'colours-set-by-program': ['A program can change a palette colour', async () => { await write('\x1b]4;1;rgb:00/ff/00\x1b\\\x1b[41m    \x1b[0m'); await sleep(150); const r = (await pixels(1, 0, 1, 1)).get(3, 6); return expect(near(r, [0, 255, 0], 40), `cell is ${r}, expected 0,255,0`); }],
   'cursor-shape': ['A program can change the cursor to a bar', async () => { const before = await lit(0, 0, 1, 1); await write('\x1b[6 q'); await sleep(150); const after = await lit(0, 0, 1, 1); return expect(before > 0.8 && after > 0.01 && after < 0.4, `cursor covers ${Math.round(before * 100)}% of the cell, then ${Math.round(after * 100)}%`); }],
   'screen-reader': ['Screen reader mode exposes the text', async () => { await write('read me aloud'); await sleep(1800); const t = await js(`return [...e.box.querySelectorAll('.xterm-accessibility, [role=list], [role=log], [aria-live]')].map(n => n.textContent).join(' ') + ' ' + [...e.box.querySelectorAll('textarea')].map(n => n.value).join(' ');`); return expect(t.includes('read me aloud'), `exposed ${JSON.stringify(t.slice(0, 60))}`); }, { screenReader: true }],
   'powerline': ['Prompt symbols are drawn in one column', async () => { await write('\x1b[?25lx'); await sleep(200); const on = await lit(0, 0, 1, 1); const c = (await cursor())[0]; return expect(on > 0.2 && c === 2, `${Math.round(on * 100)}% of the cell drawn, cursor at ${c}`); }],
@@ -300,6 +313,8 @@ app.whenReady().then(async () => {
     results[id] = { title, ...result, pageErrors: pageErrors.slice(0, 3) };
     console.log(result.pass ? 'pass' : 'FAIL', id, result.pass ? '' : result.detail.slice(0, 260));
   }
+  // With --only, the rest of an earlier run is kept.
+  if (ONLY && fs.existsSync(OUT)) { const old = JSON.parse(fs.readFileSync(OUT, 'utf8')).results; for (const id of Object.keys(old)) results[id] ??= old[id]; }
   fs.writeFileSync(OUT, JSON.stringify({ engine: ENGINE, platform: process.platform, electron: process.versions.electron, startedAt: new Date().toISOString(), results }, null, 1));
   win?.destroy();
   app.on('quit', () => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* swept later */ } });

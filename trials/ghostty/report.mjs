@@ -22,10 +22,13 @@ for (const t of ['plain', 'colour', 'unicode', 'redraw']) {
   add(`through-${t}`, 'throughput', 'MB/s', `Through Pane's output path, ${t}`, v => v[t].pane.chars / v[t].pane.ms / 1000);
   add(`raw-${t}`, 'throughput', 'MB/s', `Straight into the terminal, ${t}`, v => v[t].drawn.bytes / v[t].drawn.totalMs / 1000);
 }
+for (const t of ['plain', 'colour', 'redraw']) add(`cat-${t}`, 'cat', 's', `Printing a 5 MB file from a real shell, ${t}`, v => v[t].ms / 1000);
 add('resize', 'resize', 'ms', 'Resize with full scrollback', v => median(v.samples.map(x => x.frameMs)));
 add('session-claude', 'sessions', 'ms', 'Claude Code session, main-thread time', v => v['claude-windows'].mainThreadMs);
 add('session-codex', 'sessions', 'ms', 'Codex session, main-thread time', v => v['codex-linux'].mainThreadMs);
-const grown = m => (m.after.pagePrivateKB - m.before.pagePrivateKB + m.after.gpuKB - m.before.gpuKB) / 1024;
+// macOS reports no private figure, so its number is memory resident in RAM.
+const page = u => u.pagePrivateKB || u.pageKB;
+const grown = m => (page(m.after) - page(m.before) + m.after.gpuKB - m.before.gpuKB) / 1024;
 add('memory', 'memory', 'MB', 'Memory per terminal (10 open, full scrollback)', v => grown(v[1]) / 10);
 add('ten-frames', 'ten', 'fps', '10 terminals writing: frames per second', v => v.burst.frames / v.burst.ms * 1000);
 add('ten-gap', 'ten', 'ms', '10 terminals writing: longest pause', v => v.burst.longestGapMs);
@@ -35,7 +38,7 @@ add('idle', 'ten', '% of a core', '10 terminals idle', v => v.idlePercent);
 add('hidden', 'ten', '% of a core', '10 terminals hidden', v => v.hiddenPercent);
 
 const summary = {};
-for (const file of readdirSync(dir).filter(f => /^(windows|linux|linux-wslg|macos)\.json$/.test(f))) {
+for (const file of readdirSync(dir).filter(f => /^(windows|linux|linux-wslg|macos|windows-graphemes)\.json$/.test(f))) {
   const runs = JSON.parse(readFileSync(path.join(dir, file), 'utf8'));
   const system = file.replace('.json', '');
   const first = runs.find(r => r.cpu);

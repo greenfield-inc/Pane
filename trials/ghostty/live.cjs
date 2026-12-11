@@ -85,7 +85,12 @@ app.whenReady().then(async () => {
     if (step.type) for (const ch of step.type) { if (ch.codePointAt(0) > 126) await cdp('Input.insertText', { text: ch }); else await key(ch); await sleep(step.every ?? 25); }
     if (step.key) await key(step.key, step.mods);
     if (step.paste) await js(`trial.engines[0].paste(${JSON.stringify(step.paste)});`);
-    if (step.resize) { await js(`trial.engines[0].resize(${step.resize});`); child.resize(...step.resize); events.push([(performance.now() - started) / 1000, '', step.resize]); }
+    if (step.resize) {
+      // Pane resizes the terminal, then the PTY. --pty-first reverses that.
+      if (process.argv.includes('--pty-first')) child.resize(...step.resize);
+      await js(`trial.engines[0].resize(${step.resize});`);
+      if (!process.argv.includes('--pty-first')) child.resize(...step.resize);
+      events.push([(performance.now() - started) / 1000, '', step.resize]); }
     if (step.mouse) { const [x, y] = await point(step.mouse); for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1 }); }
     if (step.wheel) { const [x, y] = await point(step.at ?? [10, 10]); await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: step.wheel * 40 }); }
     if (step.shot) {

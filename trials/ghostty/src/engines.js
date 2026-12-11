@@ -65,7 +65,7 @@ async function createXterm(container, options, ghostty) {
   let engine = null;
   if (ghostty) {
     await loadGhostty('ghostty-vt.wasm', 'ghostty-write-pty.wasm');
-    engine = attachGhostty(term, { scrollback: SCROLLBACK, theme: THEMES.dark, windowsPty: options.windowsPty });
+    engine = attachGhostty(term, { scrollback: SCROLLBACK, theme: THEMES.dark, windowsPty: options.windowsPty, graphemes: options.graphemes });
   }
   term.onData(send);
   term.onBinary(send);
@@ -204,6 +204,8 @@ export function createEngine(kind, container, options) {
   const full = { cols: 120, rows: 40, fontSize: 14, windowsPty: platform === 'windows', ...options };
   if (kind === 'xterm') return createXterm(container, full, false);
   if (kind === 'ghostty-webgl') return createXterm(container, full, true);
+  // Mode 2027: a flag or joined emoji takes two columns, as the agents count it. Ghostty's library leaves it off.
+  if (kind === 'ghostty-webgl-2027') return createXterm(container, { ...full, graphemes: true }, true);
   if (kind === 'ghostty-web') return createGhosttyWeb(container, full, false);
   if (kind === 'ghostty-web-next') return createGhosttyWeb(container, full, true);
   if (kind === 't3') return createT3(container, full);
