@@ -333,7 +333,7 @@ export function useRemoteTerminal({
       const keyDisposable = terminal.onKey(({ domEvent }) => { if (typesInto(domEvent)) claimTerminalSize(); });
       // A tap, not a touch: scrolling another screen's terminal leaves its size alone.
       container.addEventListener('click', claimTerminalSize);
-      const ignoreTouches = followTouches(container, claimTerminalSize);
+      const ignoreTouches = followTouches(container, claimTerminalSize, () => terminal.buffer.active.type === 'alternate');
 
       const acknowledger = createTerminalOutputAcknowledger((bytes) => {
         if (disposed) return;

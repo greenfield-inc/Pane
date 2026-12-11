@@ -12,6 +12,7 @@ const DESKTOP = { cols: 125, rows: 30, viewerId: 'window', label: 'studio' };
 async function open(page: Page) {
   const calls: Call[] = [];
   let desktopOwns = false;
+  let desktop = DESKTOP;
   await openConnectedRemotePwa(page, { panelTitles: ['claude', 'shell'] });
   await page.route('http://anim-pane.test/**', async route => {
     // SAFETY: the test route receives the remote invoke envelope this client sends.
@@ -21,7 +22,7 @@ async function open(page: Page) {
     const [, cols, rows] = call.args;
     const options = decodeBoundary(call.args[3], optionsSchema);
     if (options.claim) desktopOwns = false;
-    const result = desktopOwns ? { ...DESKTOP, owned: false } : { cols, rows, viewerId: options.viewerId, label: 'phone', owned: true };
+    const result = desktopOwns ? { ...desktop, owned: false } : { cols, rows, viewerId: options.viewerId, label: 'phone', owned: true };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, result }) });
   });
   const tab = page.getByRole('tab', { name: 'shell', exact: true });
@@ -32,7 +33,11 @@ async function open(page: Page) {
   return {
     calls,
     panelId,
-    desktopTakesIt: async () => { desktopOwns = true; await emitRemoteHostEvent(page, 'terminal:size', { panelId, ...DESKTOP }); },
+    desktopTakesIt: async (rows = DESKTOP.rows) => {
+      desktopOwns = true;
+      desktop = { ...DESKTOP, rows };
+      await emitRemoteHostEvent(page, 'terminal:size', { panelId, ...desktop });
+    },
     claims: () => calls.filter(call => call.channel === 'terminal:resize' && call.args[0] === panelId).map(claimOf),
   };
 }
@@ -81,6 +86,26 @@ test('a finger takes the size back with a tap in the terminal, not with a swipe'
   await touch('touchEnd');
   await expect(line(page)).toHaveCount(0);
   expect(claims().slice(before)).toContain(true);
+});
+
+test('a finger pans up and down over a full-screen program taller than this screen', async ({ page }) => {
+  const { panelId, desktopTakesIt } = await open(page);
+  await desktopTakesIt(90);
+  await expect(line(page)).toBeVisible();
+  await page.waitForTimeout(500);
+  await emitRemoteHostEvent(page, 'terminal:output', { panelId, output: '\x1b[?1049h\x1b[Htop row' });
+  await expect.poll(() => page.locator('.xterm-rows').locator('visible=true').first().textContent()).toContain('top row');
+  const container = page.locator('.xterm').locator('visible=true').first().locator('xpath=..');
+  await expect.poll(() => container.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await container.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const bottom = await container.evaluate(element => element.scrollTop);
+  const cdp = await page.context().newCDPSession(page);
+  const box = (await container.boundingBox())!;
+  const at = (y: number) => [{ x: box.x + 100, y: box.y + y }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(100) });
+  for (const y of [140, 200, 300]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  expect(await container.evaluate(element => element.scrollTop)).toBeLessThan(bottom - 100);
 });
 
 test('a hidden page gives the size up and takes it again when it is back', async ({ page }) => {

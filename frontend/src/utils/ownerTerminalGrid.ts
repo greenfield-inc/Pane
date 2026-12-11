@@ -59,21 +59,25 @@ export function typesInto(event: KeyboardEvent): boolean {
 }
 
 /**
- * Calls `onTap` for a finger's tap on `container`, and lets a sideways swipe pan a grid wider than it.
- * xterm handles touches itself for its scrollback, so the browser sends no click and pans nothing.
+ * Calls `onTap` for a finger's tap on `container`, and lets a swipe pan a grid larger than it: sideways
+ * always, and up and down when `panVertically` says xterm has no scrollback to move instead (a
+ * full-screen program). xterm handles touches itself, so the browser sends no click and pans nothing.
  */
-export function followTouches(container: HTMLElement, onTap: () => void): () => void {
-  let from: { x: number; y: number; left: number } | null = null;
+export function followTouches(container: HTMLElement, onTap: () => void, panVertically: () => boolean): () => void {
+  let from: { x: number; y: number; left: number; top: number } | null = null;
   let moved = false;
   const start = ({ touches: [touch, second] }: TouchEvent) => {
-    from = touch && !second ? { x: touch.clientX, y: touch.clientY, left: container.scrollLeft } : null;
+    from = touch && !second ? { x: touch.clientX, y: touch.clientY, left: container.scrollLeft, top: container.scrollTop } : null;
     moved = false;
   };
   const move = ({ touches: [touch] }: TouchEvent) => {
     if (!from || !touch) return;
     const x = touch.clientX - from.x;
-    if (Math.hypot(x, touch.clientY - from.y) > TAP_SLOP_PX) moved = true;
-    if (moved) container.scrollLeft = from.left - x;
+    const y = touch.clientY - from.y;
+    if (Math.hypot(x, y) > TAP_SLOP_PX) moved = true;
+    if (!moved) return;
+    container.scrollLeft = from.left - x;
+    if (panVertically()) container.scrollTop = from.top - y;
   };
   const end = () => {
     if (from && !moved) onTap();
