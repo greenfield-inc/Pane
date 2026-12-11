@@ -74,6 +74,13 @@ export const MISSION_CONTROL_VIEWER_PREFIX = 'missionControl';
 export type MissionControlGrouping = 'project' | 'status' | 'agent' | 'none';
 /** Tiles per row. Lower density = larger tiles with more visible lines. */
 export type MissionControlDensity = 1 | 2 | 3 | 4;
+/** Grid: one tile per agent. Board: one card per Pane, in a column for where its work stands. */
+export type MissionControlLayout = 'grid' | 'board';
+/**
+ * Board columns, left to right. `up-next` (Linear issues with no Pane yet)
+ * arrives with the Linear integration; nothing is placed there until then.
+ */
+export type MissionControlBoardColumn = 'needs-you' | 'working' | 'in-review' | 'done';
 
 export interface MissionControlTileModel extends MissionControlAgentPanel {
   agentState: AgentState;
