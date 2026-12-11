@@ -21,6 +21,7 @@ const WAKE_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
 const BLOCKED_SETTLE_MS = 30_000;
 /** and reviews, comments and passing checks start at most one turn in this long. */
 const MIN_INTERVAL_MS = 10 * 60_000;
+const GROUPED_KINDS: readonly RunpaneWorkspaceEntryKind[] = ['pr.review', 'pr.comment', 'pr.checks'];
 /** Events this close together are read once. */
 const COALESCE_MS = 250;
 /** Tabs an app restart brings back settle first. */
@@ -35,6 +36,8 @@ const MAX_RETRY_MS = 30_000;
 const MAX_TRIES = 3;
 /** Turning the switch on never starts a turn for news older than this. */
 const ADOPT_MS = 24 * 60 * 60_000;
+
+type WakerTypeResult = MessageTypeResult | 'typing';
 
 export interface WakerSession {
   id: string;
@@ -57,7 +60,8 @@ export interface SessionWakerHost {
   resumePanel(panelId: string): Promise<boolean>;
   /** At its prompt: idle, with no turn running and no unsent text. */
   isAtPrompt(panelId: string): Promise<boolean>;
-  typeIntoTab(panelId: string, text: string): Promise<MessageTypeResult>;
+  /** `typing`: the person began to type there, so nothing was typed. */
+  typeIntoTab(panelId: string, text: string): Promise<WakerTypeResult>;
   /** Whether a worker whose process ended, or never came back, still needs its orchestrator. */
   needsLook(entry: RunpaneWorkspaceEntry): boolean;
   /** Workers that owe a report and aren't running. */
@@ -399,13 +403,13 @@ export class SessionWaker {
     return 'ready';
   }
 
-  private notTyped(session: WakerSession, state: SessionState, panelId: string, result: Exclude<MessageTypeResult, 'delivered'>): number | undefined {
+  private notTyped(session: WakerSession, state: SessionState, panelId: string, result: Exclude<WakerTypeResult, 'delivered'>): number | undefined {
     if (result === 'unsupported' || result === 'outdated') {
       this.options.host.log(`[AutoContinue] The orchestrator tab of "${session.name}" takes no typed text; it keeps its own watch`);
       state.untypable = panelId;
       return COALESCE_MS;
     }
-    if (result === 'gone') return this.backOff(state);
+    if (result === 'gone' || result === 'typing') return this.backOff(state);
     state.typingFailures += 1;
     // Pane can't tell whether a failed send arrived, so it never repeats one for long.
     if (state.typingFailures >= MAX_TRIES) return this.giveUp(session, state, panelId, 'type');
@@ -447,7 +451,7 @@ export class SessionWaker {
       if (place?.epoch !== journal.epoch) cursors.create(name, journal.oldestGeneration - 1, journal.epoch);
       state.reading = {
         gen: place?.epoch === journal.epoch ? place.gen : journal.oldestGeneration - 1,
-        cadence: new WatchCadence({ settleMs: 0, blockedSettleMs: BLOCKED_SETTLE_MS, minIntervalMs: MIN_INTERVAL_MS, emitKinds: WAKE_KINDS, key: sessionId }),
+        cadence: new WatchCadence({ settleMs: 0, blockedSettleMs: BLOCKED_SETTLE_MS, minIntervalMs: MIN_INTERVAL_MS, emitKinds: WAKE_KINDS, groupKinds: GROUPED_KINDS, key: sessionId }),
       };
     }
     const { reading } = state;

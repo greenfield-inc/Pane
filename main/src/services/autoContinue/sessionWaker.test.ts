@@ -4,7 +4,6 @@ import path from 'node:path';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunpaneAgentReport, RunpaneWorkspaceEntry } from '../../../../shared/types/runpaneOrchestration';
-import type { MessageTypeResult } from '../agentMessages/agentMessageService';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { SessionInbox } from '../sessionInbox';
 import { WorkspaceCursorStore } from '../workspaceCursorStore';
@@ -26,7 +25,7 @@ class FakeHost implements SessionWakerHost {
   down = false;
   /** Whether a restart brings the orchestrator back. */
   restarts = true;
-  result: MessageTypeResult = 'delivered';
+  result: Awaited<ReturnType<SessionWakerHost['typeIntoTab']>> = 'delivered';
   typed: string[] = [];
   attempts = 0;
   resumes = 0;
@@ -245,6 +244,27 @@ describe('SessionWaker', () => {
     await wait(60 * 60_000);
     expect(host.attempts).toBe(3);
     expect(host.asked).toEqual(['type']);
+  });
+
+  it('keeps waiting, without a card, while the person is typing', async () => {
+    await settled();
+    host.result = 'typing';
+    report('docs', 'ready');
+    await wait(10 * 60_000);
+    expect(host.asked).toEqual([]);
+    host.result = 'delivered';
+    await wait(60_000);
+    expect(host.typed).toHaveLength(1);
+  });
+
+  it('tells about a worker that exited at once, also just after another update', async () => {
+    await settled();
+    report('docs', 'ready');
+    await wait(1_000);
+    happens('api', { kind: 'panel.exited', panelId: 'api-1', exitCode: 1 });
+    await wait(1_000);
+    expect(host.typed).toHaveLength(2);
+    expect(host.typed[1]).toContain('EXITED · api-tab');
   });
 
   it('types nothing while the Session is paused, then delivers when it resumes', async () => {

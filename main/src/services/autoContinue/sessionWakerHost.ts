@@ -44,7 +44,8 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
     isPanelDown: tabs.isPanelDown,
     resumePanel: tabs.resumePanel,
     isAtPrompt: async panelId => (isIdle(panelId) || terminalPanelManager.restsWithBackgroundWork(panelId)) && !tabs.isMidTurn(panelId) && !await tabs.hasUnsentText(panelId),
-    typeIntoTab: (panelId, text) => typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true }),
+    typeIntoTab: async (panelId, text) => await terminalPanelManager.typeUndisturbed(panelId, async () =>
+      await tabs.hasUnsentText(panelId) ? undefined : typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true })) ?? 'typing',
 
     needsLook(entry) {
       // A worker on another machine: its tab can't be read from here, so its exit counts.

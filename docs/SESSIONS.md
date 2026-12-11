@@ -1728,8 +1728,10 @@ push (`pr.head`), an update the orchestrator already acknowledged, and anything
 its own live watch received.
 
 **When it types:** only while the orchestrator is at its prompt, with no turn
-running and no unsent text. A command it left running in the background does
-not count as a turn. Updates that arrive meanwhile wait and go out together. A
+running and, in a terminal, no unsent text. Keys pressed in the terminal while
+Pane types are kept and land in the box after the message is sent. In a chat
+tab the message is sent beside a draft and leaves it as it is. A command the
+orchestrator left running in the background does not count as a turn. Updates that arrive meanwhile wait and go out together. A
 paused Session gets them when it resumes, and an archived Session
 gets none. If the orchestrator is not running, Pane restarts it first. After
 three failed tries Pane posts one card in Approvals with **Try again**.
