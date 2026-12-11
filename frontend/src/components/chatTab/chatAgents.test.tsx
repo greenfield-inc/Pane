@@ -65,7 +65,7 @@ describe('a chat Pane approves for', () => {
 
   it('marks Full access like a mode that never asks: an amber chip, and the phone marker', () => {
     const on = arrangeComposerControls([mode, fullAccess(true)]);
-    const chip = renderToStaticMarkup(<ChatModeChip control={mode} risky={!!riskySetting(on)} disabled={false} configure={() => undefined} />);
+    const chip = renderToStaticMarkup(<ChatModeChip control={mode} risky={!!riskySetting(on)} phone={false} disabled={false} configure={() => undefined} />);
     expect(chip).toContain('data-tone="warning"');
     expect(renderToStaticMarkup(<ChatRiskyModeMarker setting={riskySetting(on)} />)).toContain('aria-label="Full access: On"');
   });

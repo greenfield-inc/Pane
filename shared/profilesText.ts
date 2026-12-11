@@ -16,9 +16,14 @@ function inline(tag: string): RegExp {
 }
 
 export function withProfilesText(text: string, profilesOn: boolean): string {
-  if (!text.includes('<!-- pane:profiles -->') && !text.includes('<!-- pane:no-profiles -->')) return text;
-  const keep = profilesOn ? TAGS.on : TAGS.off;
-  const drop = profilesOn ? TAGS.off : TAGS.on;
+  return withSideOfText(text, TAGS, profilesOn);
+}
+
+/** Keeps the parts of `text` marked for the switch's side, without their markers, and drops the other side's. */
+export function withSideOfText(text: string, tags: { on: string; off: string }, on: boolean): string {
+  if (!text.includes(`<!-- ${tags.on} -->`) && !text.includes(`<!-- ${tags.off} -->`)) return text;
+  const keep = on ? tags.on : tags.off;
+  const drop = on ? tags.off : tags.on;
   return text
     .replace(block(drop), '').replace(inline(drop), '')
     .replace(block(keep), '$1').replace(inline(keep), '$1');

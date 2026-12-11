@@ -410,18 +410,25 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
   return undefined;
 }
 
+/** How long a chat agent that can't take a message has to say so. */
+const CHAT_START_MS = 1_500;
+const CHAT_POLL_MS = 100;
+
 /**
  * Types text into this computer's tab, only at a live agent's prompt: an owed answer, or a to-do's
- * message (D-408). `busy` means try again later.
+ * message (D-408). `busy` means try again later. `withBackgroundWork` also counts an agent at its prompt
+ * that reports itself working because a command it left in the background still runs. `wanted` is asked
+ * again right before the send and before each Enter (submitOnlyToAgent); with it, a chat send the agent
+ * refuses at once is `busy` too.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string): Promise<TabTypeOutcome> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { withBackgroundWork = false, wanted }: { withBackgroundWork?: boolean; wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
   if (!panel) return 'gone';
   if (panel.type === 'chat') {
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
-    const status = terminalPanelManager.getAgentStatus(panelId);
+    const status = withBackgroundWork && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : terminalPanelManager.getAgentStatus(panelId);
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
     // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
@@ -430,13 +437,26 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit)), boundary.object({ ok: boundary.optional(boundary.boolean) }));
-    return result?.ok === false ? 'busy' : 'delivered';
+    if (wanted?.() === false) return 'busy';
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
+      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
+    if (result?.ok === false) return 'busy';
+    return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
     return 'busy';
   }
+}
+
+/** Whether the chat's agent failed or exited right after it was given this message. */
+async function chatRefused(panelId: string, operationId: string): Promise<boolean> {
+  for (let waited = 0; waited < CHAT_START_MS; waited += CHAT_POLL_MS) {
+    const state = getChatTabManager().receipt(panelId, operationId)?.state;
+    if (state !== 'accepted') return state === 'failed';
+    await new Promise(resolve => setTimeout(resolve, CHAT_POLL_MS));
+  }
+  return false;
 }
 
 export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyServices, commandRegistry: PaneCommandRegistry): NotifyService {

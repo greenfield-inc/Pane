@@ -154,19 +154,21 @@ const app = agent()
     if (session) session.ownTurnStopped = true;
     return { stopped: true };
   })
+  .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
+  .onRequest(methods.agent.session.prompt, async request => {
+    const session = sessions.get(request.params.sessionId);
+    session.running = true;
+    try { return await prompt(request); } finally { session.running = false; }
+  })
   // As claude-agent-acp and codex-acp: into a running turn, or promptRequired when none runs and the client opted in.
+  // Registered after the prompt, as theirs is: the SDK tries handlers in order, one async step each, so a steer
+  // read together with its prompt would otherwise overtake it and find no turn.
   .onRequest('_session/steering', { parse: value => value }, ({ params }) => {
     const session = sessions.get(params.sessionId);
     if (!session?.running) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
     if (process.env.SCRIPTED_AGENT_STEER_FAILS === '1') return { outcome: 'failed' };
     (session.steered ??= []).push(params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'));
     return { outcome: 'injected' };
-  })
-  .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
-  .onRequest(methods.agent.session.prompt, async request => {
-    const session = sessions.get(request.params.sessionId);
-    session.running = true;
-    try { return await prompt(request); } finally { session.running = false; }
   });
 
 async function prompt({ params, client }) {

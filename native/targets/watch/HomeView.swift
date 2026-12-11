@@ -17,32 +17,39 @@ struct HomeView: View {
   @State private var path: [WatchRoute] = []
   /// The id of the question the pager shows.
   @State private var shown: String?
+  /// The time every age is counted from, moved on each minute so ages keep
+  /// counting. Not a TimelineView: with one around the first screen, a cold
+  /// start could stay on the launch image for over a minute in the simulator.
+  @State private var now = Date()
+  @Environment(\.scenePhase) private var scenePhase
 
   private let look = WatchLook(fullColor: true)
 
   var body: some View {
     NavigationStack(path: $path) {
-      // Each screen redraws every minute so ages keep counting. The clock sits
-      // inside the stack: with the stack inside the clock, the first screen
-      // stayed on the launch image in the simulator.
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        root(now: context.date)
-      }
-      .navigationDestination(for: WatchRoute.self) { route in
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+      root(now: now)
+        .navigationDestination(for: WatchRoute.self) { route in
           switch route {
           case .needs:
-            NeedsListView(model: model, now: context.date, look: look, show: show)
+            NeedsListView(model: model, now: now, look: look, show: show)
           case .recents:
-            RecentsView(model: model, now: context.date, look: look, allClear: false, show: show, go: go)
+            RecentsView(model: model, now: now, look: look, allClear: false, show: show, go: go)
           case .status:
-            WatchStatusView(model: model, now: context.date, look: look)
+            WatchStatusView(model: model, now: now, look: look)
           }
         }
-      }
     }
     .overlay(alignment: .bottom) { WatchFlashLine(flash: model.flash, look: look) }
     .onAppear(perform: applyDebugScreen)
+    // Starts over as the app becomes active or dims, so the time is right at
+    // once. Dimmed (Always On), watchOS may not run it: what is shown can be
+    // old, and `PaneWatchDelegate.answer` checks the age again at the tap.
+    .task(id: scenePhase) {
+      while !Task.isCancelled {
+        now = Date()
+        try? await Task.sleep(for: .seconds(60))
+      }
+    }
     // The complication and the Smart Stack card open the app on what needs the person.
     .onOpenURL { url in
       WatchLog.note("opened from \(url.absoluteString)")

@@ -299,6 +299,32 @@ describe('TerminalPanelManager keyboard input', () => {
     expect(terminal.pty.write.mock.calls).toEqual([['claude\r'], ['pwd\r'], ['ls\r']]);
     disposeFlowControlRecord(terminal.flowControl);
   });
+
+  it('keeps what the person types while Pane pastes and presses Enter, and delivers it after', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal();
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+
+    const result = await manager.typeUndisturbed(terminal.panelId, async () => {
+      manager.writeToTerminal(terminal.panelId, 'update');
+      manager.writeViewerInput(terminal.panelId, 'my ');
+      manager.writeViewerInput(terminal.panelId, 'draft');
+      manager.writeToTerminal(terminal.panelId, '\r');
+      return 'delivered';
+    });
+    expect(result).toBe('delivered');
+    expect(terminal.pty.write.mock.calls).toEqual([['update'], ['\r'], ['my draft']]);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('types nothing just after the person pressed a key', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal();
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+    manager.writeViewerInput(terminal.panelId, 'm');
+    expect(await manager.typeUndisturbed(terminal.panelId, async () => 'delivered')).toBeUndefined();
+    disposeFlowControlRecord(terminal.flowControl);
+  });
 });
 
 describe('TerminalPanelManager terminal resize', () => {

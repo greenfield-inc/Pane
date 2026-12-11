@@ -2,15 +2,15 @@
  * The dictation mic on desktop, for a chat tab's composer row and a
  * terminal's hover toolbar. Both read one recording from the dictation store
  * and draw it the same way: the mic, a red stop key with the elapsed time
- * while listening, a spinner while the text is cleaned up, and the mic with
- * an amber dot when this machine has no voice key. A right-click (or a long
+ * while listening, a spinner while the text is cleaned up, and a way to set
+ * it up when this machine has no voice key. A right-click (or a long
  * press) on the mic opens its options.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Mic, Square } from 'lucide-react';
+import { Mic, Square, X } from 'lucide-react';
 import { dictationModeRows, dictationPreview, micState, type DictationPhase, type MicState } from '../../../../shared/voice/dictationMic';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
-import { setDictationMode, setDictationSendOnStop, useDictationStore, type DictationProblem } from '../../stores/dictationStore';
+import { hideDictationSetup, setDictationMode, setDictationSendOnStop, useDictationStore, type DictationProblem } from '../../stores/dictationStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { requestOpenSettings } from '../../utils/openSettings';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
@@ -135,21 +135,29 @@ function keepFocus(event: { preventDefault(): void }) {
 }
 
 /**
- * The chat composer's mic, after the mode chip. With no voice key it reads
- * "Set up dictation" and opens Settings › Integrations; the label gives way
- * to the amber dot when the row is narrow.
+ * The chat composer's mic, right of its text. With no voice key it reads
+ * "Set up dictation" and opens Settings › Integrations; its × hides it on this
+ * device until there is a key. A narrow row has the plain mic with an amber dot,
+ * and no ×.
+ * `onSetupHidden`: it was hidden from the keyboard, so focus needs a new home.
  */
-export function ChatDictationMic({ dictation }: { dictation: PanelDictation }) {
-  if (!dictation.ready) return null;
+export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: PanelDictation; onSetupHidden: () => void }) {
+  const setupHidden = useDictationStore(state => state.setupHidden && !state.host?.availableModes.length);
+  if (!dictation.ready || (setupHidden && dictation.phase === 'idle')) return null;
   const { mic, shortcut } = dictation;
   if (mic.look === 'setup') {
-    return <DictationOptions className="chat-anchor chat-anchor-dictation" position="top-left">
-      <button type="button" className="chat-chip chat-dictation-setup" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
+    return <span className="chat-dictation-setup"><DictationOptions className="chat-anchor-dictation" position="top-left">
+      <button type="button" className="chat-dictation-setup-open" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
         onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
         <span className="chat-dictation-glyph"><Mic className="chat-chip-icon" aria-hidden /><i className="chat-dictation-dot" aria-hidden /></span>
         <span className="chat-chip-label">{mic.label}</span>
       </button>
-    </DictationOptions>;
+    </DictationOptions>
+      <button type="button" className="chat-dictation-setup-hide" aria-label="Hide Set up dictation" title="Hide on this device. The mic comes back once you add a voice key in Settings › Integrations."
+        onMouseDown={keepFocus} onClick={event => { hideDictationSetup(); if (event.detail === 0) onSetupHidden(); }}>
+        <X aria-hidden />
+      </button>
+    </span>;
   }
   if (mic.look === 'busy') {
     return <span role="status" aria-label={mic.label} title={mic.label} className="chat-icon chat-dictation-mic" data-testid="chat-mic" data-look="busy"><i className="chat-dictation-spinner" aria-hidden /></span>;

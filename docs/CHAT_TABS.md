@@ -311,7 +311,7 @@ Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
 
 - **A session mode** (`chat.fullAccess.mode`: Claude `bypassPermissions`,
-  Codex `agent-full-access`): the agent's own permission mode chip sets it.
+  Codex `agent-full-access`): the agent's own permission mode menu sets it.
 - **A launch flag** (`chat.fullAccess.args`: Cursor, whose terminal
   `fullAccessArgs` are `--force`, and Antigravity, whose are
   `--dangerously-skip-permissions`): Pane adds a **Full access** On/Off setting
@@ -428,31 +428,35 @@ composer marks it in amber like a mode that never asks.
   AskUserQuestion off. Agents use it only for a quick question in this chat;
   anything else goes to an approval card
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
-- The composer is the input over one row of controls: attach image, the
-  permission mode chip, then one menu showing model and effort together
-  ("Opus 5.5 · Medium"; a trailing "(recommended)" and an effort of "Default"
-  are left off the button, never from the menu). A mode that never asks
-  (Bypass, Codex's Full access) shows its chip in amber, as does any mode chip
-  while Pane's own Full access setting is on; an agent with no mode chip shows
-  a small shield instead. The row never overflows a
-  narrow column: the model label truncates and the mode chip drops to its icon
-  first, while attach and send keep their size. In a window dragged very
-  narrow the row drops the model button, then attach, and keeps send. That menu also holds every other setting the agent
+- The composer is one line: **+** (attach), the text, the mic, then send. It
+  grows upward as the text grows, with attachments on top, and the buttons stay
+  at the bottom. While a turn runs **Stop** is always there, and the queue arrow
+  joins it only while there is a draft or an attachment; its tooltip names the
+  send-now keys. In a window dragged very narrow the line drops the mic, then
+  **+**, then the queue arrow, and keeps send or Stop.
+- The row under the composer ends with a menu showing model and effort together
+  ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
+  are left off the button, never from the menu) with a chevron, the permission
+  mode, and the context ring. A mode that never asks (Bypass, Codex's Full access) shows in
+  amber with an open shield, as does any mode while Pane's own Full access
+  setting is on; an agent with no mode shows a small shield instead. The row
+  never overflows a narrow column: an amber mode drops to its shield, the effort
+  goes, and names are cut short, while the model's chevron and the ring keep their size. That menu also holds every other setting the agent
   offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
   name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
   `thought_level`), or by its id when the agent sends none. At phone width
-  (the phone app, and the PWA when the composer is under 480px) the row is
-  sparer: **+**, then the model as plain text with its effort muted ("Opus 5.5
-  Medium"), then send. The permission mode moves into that button's sheet as
-  **Permissions**, below Model, Effort and the other settings; each choice shows
-  a check and On/Off settings are switches. A mode that never asks (Bypass), or
-  Pane's Full access when on, leaves a small shield on the row. **Stop** (or Esc in the composer) cancels the turn.
-  On desktop a **mic** follows the mode chip: it dictates into the message box with this computer's
+  (the PWA, and any chat whose composer is under 480px) it is the same menu with
+  44px fields, and the mode button and its choices are 44px too. The phone app has a row
+  of its own: **+**, the model with its effort muted, then send, with the mode in
+  that button's sheet. **Stop** (or Esc in the composer) cancels the turn.
+  On desktop a **mic** sits right of the text: it dictates into the message box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
   so far show dimmed after the draft, the mic is a red stop key with the elapsed time, and the mic,
   the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows and Linux) or Esc ends it; the cleaned-up
   text then joins the draft, unsent. With no voice key the mic reads **Set up dictation** and opens
-  Settings › Integrations. A message about the microphone or the voice service shows on a line above
+  Settings › Integrations; its **×** hides it on this device for good
+  (`pane-dictation-setup-hidden:v1` in local storage), and the mic comes back by itself once this
+  computer has a voice key. Where that label doesn't fit, it is the plain mic with an amber dot and no **×**. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
@@ -467,17 +471,15 @@ composer marks it in amber like a mode that never asks.
   Tab / Shift-Tab indent and outdent it by two spaces. Shift-Tab on a bullet
   with no indent left moves focus out of the input. Off a bullet, Enter sends
   as usual. The message is sent as the plain markdown you see.
-- The dock (approval and question cards, the status bar, the composer) floats
+- The dock (approval and question cards, the composer, the status row) floats
   over the conversation: only its cards and rows cover it, and the conversation
   shows, scrolls and takes clicks in the gaps around them. Every card, row and
   banner in it is opaque, tinted ones included, so the conversation never shows
   through one (`tests/chat-dock-opaque.spec.ts` fails a new one that isn't).
   Scrolled to the end, the last message sits fully above the dock.
-- **Status bar** (D-222, D-253, D-267, D-276): one muted line just above the composer,
-  items split by dots, each opening what it names:
-  - **Context left** ("Ctx 41%", amber at 20% or less) opens the tokens used,
-    a meter and **Clear conversation**; it is absent when the adapter reports no
-    usage;
+- **Status row** (D-222, D-253, D-276): the row under the composer. Its left side
+  says what is going on, each item there only when there is something to say and
+  opening what it names:
   - **Agents working** ("3 working"), in a Session orchestrator's chat and in
     Autopilot's: how many of the Session's agents are working right now (for
     Autopilot, across every Session it walks), counted from the Session
@@ -489,20 +491,15 @@ composer marks it in amber like a mode that never asks.
   - **Pull request** ("#1272 · Open", the chat's Pane's PR) opens it on GitHub;
     the PWA reads it from the host's git status;
   - **Background tasks** ("2 tasks") lists them, with Stop where the adapter
-    allows it;
-  - **Queued messages** ("2 queued") moves focus to the queue.
+    allows it.
 
-  Items with nothing to say stay out, and with none to show the bar takes no
-  row. **…** picks which items show: it sits on the composer's row, right of
-  the mic. Where that row can't hold it, it is on the bar instead, which then
-  shows even with no items: a row too narrow to fit it without cutting the
-  model's name short, a chat you only watch, and a read-only connection (which
-  hides the composer). The choice
-  is remembered on this device (`pane-chat-status-items:v1` in local storage),
-  and **Reset to default** brings all five back. While a turn runs a bar that is
-  showing ends with the send-now keys. At phone width it is compact (the percentage and PR
-  number alone) and scrolls sideways instead of wrapping. The phone app has no
-  status bar yet.
+  Its right side ends with the **context ring**, which is always there: it fills
+  as the context window does, is empty until the adapter reports usage, and turns
+  amber with 20% or less left. Clicking it opens the percentage left, the tokens
+  used, a meter and **Clear conversation**. A chat you only watch, and a read-only
+  connection, show the row without the model and mode menus. At phone width the
+  PR is its number alone, and a left side that doesn't fit scrolls sideways. The
+  phone app has no status row yet.
 - **Enter goes to the chat** (D-328): with a chat tab on screen and focus on
   no control (the page, a split, a scroll surface such as the commit history),
   Enter moves focus into its message box. Opening a Pane or Session with Enter
@@ -535,7 +532,7 @@ composer marks it in amber like a mode that never asks.
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the
   background tasks it runs (`tasks`, Claude's background shells and subagents;
   `chat-tab:stop-task` stops one). Usage is kept in memory, so a reopened chat has
-  none until its next turn, and the status bar shows nothing rather than a guess.
+  none until its next turn, and the context ring is empty rather than a guess.
 - **Copying**: message text can be selected and copied like any page. Each
   message and each finished response has a copy button (on hover with a mouse,
   always on touch) that copies what was written, as Markdown, without the

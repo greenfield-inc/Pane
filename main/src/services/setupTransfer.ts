@@ -81,7 +81,7 @@ const PREFERENCE_CONFIG_KEYS = [
   'htmlFileOpenMode', 'enableCommitFooter', 'gitAttributionEnabled', 'autoCheckUpdates',
   'keepAwakeWhileSessionsActive', 'keepAwakeWhilePluggedIn', 'keepAwakeOnBattery', 'backgroundActivity', 'terminalPowerMode',
   'resumePausedOnOpen', 'autoPauseEnabled', 'autoPauseAfterHours', 'chatIdleReleaseMinutes',
-  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'sessionProfilesEnabled',
+  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'autoContinueSessions', 'sessionProfilesEnabled',
   'sessionCreationPreferences',
 ] as const satisfies readonly (keyof SetupPreferences)[];
 
@@ -149,6 +149,7 @@ const FIELD_LABELS = {
   missionControlEnabled: 'Mission Control',
   notesEnabled: 'Notes',
   todosEnabled: 'To-dos',
+  autoContinueSessions: 'Auto-continue Sessions',
   sessionProfilesEnabled: 'Profiles',
   sessionCreationPreferences: 'New Pane defaults',
   auto_rename_sessions_to_pr: 'Rename Panes to their PR',
@@ -528,6 +529,7 @@ const sectionSchemas = {
     missionControlEnabled: booleanField,
     notesEnabled: booleanField,
     todosEnabled: booleanField,
+    autoContinueSessions: booleanField,
     sessionProfilesEnabled: booleanField,
     sessionCreationPreferences: boundary.optional(boundary.object({
       sessionCount: boundary.optional(boundary.number),

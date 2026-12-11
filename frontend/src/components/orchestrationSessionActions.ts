@@ -24,17 +24,18 @@ interface ArchivedSessionToast {
 }
 
 /**
- * What to archive. `keep` archives the Session and its Panes without work in progress, keeping any
- * that have some (the plain confirm, with none, sends `keep`); `archive` takes those Panes too.
+ * What to archive. `session` archives the Session alone, and every Pane stays open under its project;
+ * `keep` also archives its Panes without work in progress, keeping any that have some; `archive`
+ * takes those Panes too.
  */
-type ArchiveChoice = 'keep' | 'archive';
+type ArchiveChoice = 'session' | 'keep' | 'archive';
 
 /** Archiving a Session waits on the person's choice here. */
 export interface SessionArchiveConfirm {
   sessionName: string;
   /** "standup runs here daily at 7:30 AM. …": what archiving does to the loops that send here. */
   loopNote?: string;
-  /** Every Pane the archive would take along; `blocked` marks the ones with work in progress. */
+  /** Every Pane the archive can take along; `blocked` marks the ones with work in progress. */
   panes: OrchestrationSessionArchivePane[];
   choose: (choice: ArchiveChoice | null) => void;
 }
@@ -78,9 +79,9 @@ function loopArchiveNote(loops: readonly Loop[]): string | undefined {
 }
 
 /**
- * Archives a Session with its Panes and offers Undo. The person confirms first; when a Pane has work
- * in progress (an agent mid-turn or waiting, unsent input, unsaved work), they choose to archive it
- * too or keep it open, or cancel. The host archives only the Panes the person approved, and keeps one
+ * Archives a Session and offers Undo. The person confirms first: the Session only, or its Panes too.
+ * When a Pane has work in progress (an agent mid-turn or waiting, unsent input, unsaved work), they
+ * can also keep just those open. The host archives only the Panes the person approved, and keeps one
  * that was safe in the preview but no longer is. Archiving the open Session lands on Home first,
  * never on a Session the server or the auto-selection picks, so a person who opens something else
  * while the request is in flight keeps what they opened. Throws when the host refuses.
@@ -101,7 +102,7 @@ export async function archiveOrchestrationSession(sessionId: string, sessionName
     useNavigationStore.getState().navigateToSessions();
   }
   const response = await API.orchestrationSessions.archive({ sessionId }, {
-    archivePaneIds: panes.filter(pane => !pane.blocked).map(pane => pane.paneId),
+    archivePaneIds: choice === 'session' ? [] : panes.filter(pane => !pane.blocked).map(pane => pane.paneId),
     forcePaneIds: choice === 'archive' ? panes.filter(pane => pane.blocked).map(pane => pane.paneId) : [],
   });
   if (!response.success || !response.data) throw new Error(response.error ?? 'Failed to archive Session');

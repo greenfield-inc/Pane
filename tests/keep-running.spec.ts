@@ -72,7 +72,7 @@ test('agents, terminals and run scripts outlive a quit, and all stop when asked'
     app.process().stdout?.on('data', (chunk: Buffer) => { log += chunk.toString(); });
     await page.evaluate(() => { void window.electronAPI.window.quitAndStopAgents(); });
     // A second quit while the first one waits for agents to finish must not cut it short.
-    await expect.poll(() => log, slow).toContain('Waiting for');
+    await expect.poll(() => log, slow).toContain('sending Ctrl+C to all terminals');
     await quit();
     expect(await exit).toBe(0);
     expect(log).toContain('Graceful shutdown complete');

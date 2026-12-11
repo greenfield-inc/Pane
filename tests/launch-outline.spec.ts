@@ -61,7 +61,8 @@ async function recordLaunchBox(page: Page): Promise<void> {
     // SAFETY: test-only records read back by the spec.
     const record = window as typeof window & { __launchBox?: number[]; __gaps?: number[][] };
     record.__gaps = [];
-    const rectOf = (element: Element) => { const { x, y, width, height } = element.getBoundingClientRect(); return [x, y, width, height]; };
+    // The box itself, and where its text starts. The text's width is the app's to settle: the mic beside it depends on the voice key.
+    const rectOf = (element: Element) => { const box = element.closest('.chat-composer')!.getBoundingClientRect(); const { x, y, height } = element.getBoundingClientRect(); return [box.x, box.y, box.width, box.height, x, y, height]; };
     const tick = () => {
       const box = document.querySelector('textarea[data-launch-composer]');
       const chat = document.querySelector('textarea[data-chat-composer]');
@@ -76,10 +77,7 @@ async function recordLaunchBox(page: Page): Promise<void> {
   });
 }
 
-const rectOf = (page: Page) => chatBox(page).evaluate(element => {
-  const { x, y, width, height } = element.getBoundingClientRect();
-  return [x, y, width, height];
-});
+const rectOf = (page: Page) => chatBox(page).evaluate(element => { const box = element.closest('.chat-composer')!.getBoundingClientRect(); const { x, y, height } = element.getBoundingClientRect(); return [box.x, box.y, box.width, box.height, x, y, height]; });
 // SAFETY: written by recordLaunchBox.
 const recordedLaunchBox = (page: Page) => page.evaluate(() => (window as typeof window & { __launchBox?: number[] }).__launchBox);
 

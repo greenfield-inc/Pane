@@ -17,6 +17,7 @@ import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
 // ?labels=default uses the "Default (recommended)" model, as Autopilot showed (D-120); ?labels=long a very long one.
+// ?labels=codex names the settings as Codex does; ?labels=claude has Claude's five.
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'dark' ? ['dark', 'dusk', 'dusk-oled'] : ['light', 'folio'];
 document.documentElement.classList.add(...theme);
@@ -27,8 +28,13 @@ const option = (value: string, name: string) => ({ value, name });
 const controls: AgentChatConfigOption[] = [
   { id: 'mode', name: 'Mode', category: 'mode', currentValue: params.get('mode') ?? 'bypassPermissions', options: [option('default', 'Default'), option('acceptEdits', 'Accept edits'), option('plan', 'Plan mode'), option('bypassPermissions', 'Bypass permissions'), option('agent-full-access', 'Full access')] },
   { id: 'model', name: 'Model', category: 'model', currentValue: longLabels ? 'default' : labels === 'long' ? 'long' : 'opus', options: [option('default', 'Default (recommended)'), option('opus', 'Opus 5.5'), option('sonnet', 'Sonnet 5.5'), option('long', 'Claude Opus 5.5 with the extended one-million-token context window')] },
-  { id: 'effort', name: 'Effort', category: 'thought_level', currentValue: longLabels ? 'default' : 'medium', options: [option('default', 'Default'), option('low', 'Low'), option('medium', 'Medium'), option('high', 'High')] },
+  { id: 'effort', name: labels === 'codex' ? 'Reasoning effort' : 'Effort', category: 'thought_level', currentValue: longLabels ? 'default' : 'medium', options: [option('default', 'Default'), option('low', 'Low'), option('medium', 'Medium'), option('high', 'High')] },
   { id: 'fast_mode', name: 'Fast mode', category: 'model_config', currentValue: 'off', options: [option('on', 'On'), option('off', 'Off')] },
+  ...(labels === 'codex' ? [{ id: 'collaboration_mode', name: 'Collaboration mode', category: 'collaboration_mode', currentValue: 'default', options: [option('default', 'Default'), option('plan', 'Plan')] }] : []),
+  ...(labels === 'claude' ? [
+    { id: 'ultracode', name: 'Ultracode', category: 'model_config', currentValue: 'off', options: [option('on', 'On'), option('off', 'Off')] },
+    { id: 'agent', name: 'Agent', category: 'model_config', currentValue: 'default', options: [option('default', 'Default'), option('explorer', 'explorer')] },
+  ] : []),
 ];
 const view: ChatTabView = {
   panelId: 'composer', agent: 'claude', generation: 1, status: params.has('working') ? 'working' : 'idle', canAttachImages: true, commands: [], permissions: [], questions: [], queue: [], messageCount: 1, controls,

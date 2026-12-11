@@ -19913,6 +19913,10 @@ const CONTRACT_SECTION_16 = {
               "items": {
                 "type": "string"
               }
+            },
+            "toldAt": {
+              "type": "string",
+              "description": "When Auto-continue Sessions told the orchestrator about this item; absent while it is off."
             }
           },
           "additionalProperties": false

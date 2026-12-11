@@ -669,16 +669,16 @@ async function openComposer(page: Page, query: string): Promise<void> {
 const calls = (page: Page) => page.evaluate(() => window.qaCalls);
 
 test.describe('the chat composer\'s mic', () => {
-  test('sits after the mode chip and starts dictation into this chat', async ({ page }, testInfo) => {
+  test('sits between the text and send, and starts dictation into this chat', async ({ page }, testInfo) => {
     await openComposer(page, 'width=640&dictation=key');
     const mic = page.getByTestId('chat-mic');
     await expect(mic).toHaveAccessibleName('Dictate');
-    const mode = await page.getByRole('button', { name: /^Mode:/ }).boundingBox();
-    const model = await page.getByRole('button', { name: /Model and options/ }).boundingBox();
+    const input = await page.getByRole('textbox', { name: /^Message / }).boundingBox();
+    const send = await page.getByRole('button', { name: 'Send message' }).boundingBox();
     const micBox = await mic.boundingBox();
-    if (!mode || !model || !micBox) throw new Error('The composer row is missing a control');
-    expect(micBox.x).toBeGreaterThanOrEqual(mode.x + mode.width);
-    expect(micBox.x + micBox.width).toBeLessThanOrEqual(model.x);
+    if (!input || !send || !micBox) throw new Error('The composer row is missing a control');
+    expect(micBox.x).toBeGreaterThanOrEqual(input.x + input.width);
+    expect(micBox.x + micBox.width).toBeLessThanOrEqual(send.x);
     await page.locator('.chat-composer').screenshot({ path: testInfo.outputPath('chat-1-idle.png') });
     await mic.click();
     expect(await calls(page)).toEqual(['dictate:composer']);
@@ -715,7 +715,7 @@ test.describe('the chat composer\'s mic', () => {
 
   test('with no voice key reads "Set up dictation" and opens Settings › Integrations', async ({ page }, testInfo) => {
     await openComposer(page, 'width=760&dictation=no-key');
-    const setup = page.getByRole('button', { name: 'Set up dictation' });
+    const setup = page.getByRole('button', { name: 'Set up dictation', exact: true });
     await expect(setup).toBeVisible();
     await expect(setup).toContainText('Set up dictation');
     await page.locator('.chat-composer').screenshot({ path: testInfo.outputPath('chat-5-no-key.png') });
@@ -773,17 +773,37 @@ test.describe('the chat composer\'s mic', () => {
     await expect(page.getByTestId('chat-mic')).toBeDisabled();
   });
 
-  test('in a narrow column the model menu gives way to the stop key and the time, and comes back after', async ({ page }) => {
-    await openComposer(page, 'width=340&dictation=listening');
-    const model = page.getByRole('button', { name: /Model and options/ });
-    await expect(page.getByTestId('dictation-timer')).toBeVisible();
-    await expect(model).toBeHidden();
+  test('× hides "Set up dictation" on this device, and the mic comes back once there is a voice key', async ({ page }) => {
+    await openComposer(page, 'width=760&dictation=no-key');
+    const hide = page.getByRole('button', { name: 'Hide Set up dictation' });
+    // From the keyboard, focus goes to the box, not to nothing.
+    await hide.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('chat-mic')).toHaveCount(0);
+    await expect(hide).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: /^Message / })).toBeFocused();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+    await expect(page.getByTestId('chat-mic')).toHaveCount(0);
     await page.evaluate(() => window.qaDictation('key'));
-    await expect(model).toBeVisible();
-    // A wide column keeps it throughout.
-    await openComposer(page, 'width=640&dictation=listening');
-    await expect(model).toBeVisible();
+    await expect(page.getByTestId('chat-mic')).toHaveAccessibleName('Dictate');
   });
+
+  for (const [width, size] of [[320, 44], [390, 44], [520, 28]]) {
+    test(`with no voice key a ${width}px column has the plain mic with a dot, which opens setup`, async ({ page }) => {
+      await openComposer(page, `width=${width}&dictation=no-key`);
+      const mic = page.getByTestId('chat-mic');
+      await expect(mic).toHaveAccessibleName('Set up dictation');
+      await expect(mic.locator('.chat-dictation-dot')).toBeVisible();
+      await expect(mic.locator('.chat-chip-label')).toBeHidden();
+      await expect(page.getByRole('button', { name: 'Hide Set up dictation' })).toHaveCount(0);
+      const box = await mic.boundingBox();
+      expect([box?.width, box?.height]).toEqual([size, size]);
+      const opened = page.evaluate(() => new Promise<boolean>(resolve => window.addEventListener('pane:open-settings', () => resolve(true), { once: true })));
+      await mic.click();
+      expect(await opened).toBe(true);
+    });
+  }
 
   test('draws no mic where no dictation layer runs', async ({ page }) => {
     await openComposer(page, 'width=640');

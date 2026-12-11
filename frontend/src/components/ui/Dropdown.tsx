@@ -312,7 +312,7 @@ export function Dropdown({
       if (alignLeft) {
         pos.left = Math.max(8, Math.min(rect.left, viewportWidth - 8 - menuWidth));
       } else {
-        pos.right = Math.max(8, viewportWidth - rect.right);
+        pos.right = Math.max(8, Math.min(viewportWidth - rect.right, viewportWidth - 8 - menuWidth));
       }
       // When width="full", match the trigger's width instead of using CSS w-full
       // (portal renders to body, so w-full = viewport width, not trigger width)
