@@ -118,7 +118,8 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'));
     window?.setContentSize(1500, 950);
-  });
+    // Electron can drop an evaluate's result after running it.
+  }).catch(() => undefined);
   return { app, page };
 }
 
