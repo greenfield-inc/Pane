@@ -193,6 +193,7 @@ function LegendEntry({ dot, label }: { dot: ReactNode; label: string }) {
 function WorkRow({ row, now }: { row: BoardRow; now: number }) {
   const { colors } = useTheme();
   const at = SESSION_BOARD_STEPS.indexOf(row.step);
+  const ahead = withAlpha(colors.neutral, 0.5);
   const since = row.since === undefined ? '' : boardDuration(row.since, now);
   return (
     <Pressable
@@ -211,8 +212,8 @@ function WorkRow({ row, now }: { row: BoardRow; now: number }) {
         {SESSION_BOARD_STEPS.map((step, index) => (
           <View key={step} style={styles.step}>
             {/* The line runs through the dots: green up to the step it is on, plain after it. */}
-            <View style={[styles.line2, { backgroundColor: index === 0 ? 'transparent' : index <= at ? colors.success : colors.border }]} />
-            <View style={[styles.line2, styles.lineAfter, { backgroundColor: index === SESSION_BOARD_STEPS.length - 1 ? 'transparent' : index < at ? colors.success : colors.border }]} />
+            <View style={[styles.line2, { backgroundColor: index === 0 ? 'transparent' : index <= at ? colors.success : ahead }]} />
+            <View style={[styles.line2, styles.lineAfter, { backgroundColor: index === SESSION_BOARD_STEPS.length - 1 ? 'transparent' : index < at ? colors.success : ahead }]} />
             <Dot waitsOn={index === at ? row.waitsOn : index < at ? 'done' : 'ahead'} size={index === at ? 16 : 10} />
           </View>
         ))}
@@ -228,7 +229,7 @@ function dotColor(waitsOn: BoardWaitsOn | 'done' | 'ahead', { colors }: ReturnTy
     case 'agent': return colors.info;
     case 'you': return colors.warning;
     case 'stuck': return colors.danger;
-    case 'ahead': return colors.border;
+    case 'ahead': return withAlpha(colors.neutral, 0.5);
     default: return colors.neutral;
   }
 }
@@ -237,7 +238,9 @@ function Dot({ waitsOn, size }: { waitsOn: BoardWaitsOn | 'done' | 'ahead'; size
   const theme = useTheme();
   const color = dotColor(waitsOn, theme);
   const hollow = waitsOn === 'idle' || waitsOn === 'ahead';
-  return <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: hollow ? theme.colors.surface : color }} />;
+  // Stuck is a diamond, so it reads apart from Agent working where a theme's blue is a red (Folio) and without color.
+  const shape = waitsOn === 'stuck' ? { borderRadius: 2, transform: [{ rotate: '45deg' }, { scale: 0.85 }] } : { borderRadius: size / 2 };
+  return <View style={[shape, { width: size, height: size, borderWidth: 2, borderColor: color, backgroundColor: hollow ? theme.colors.surface : color }]} />;
 }
 
 /** A closed line at the board's end that opens in place. */

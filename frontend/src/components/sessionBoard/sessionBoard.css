@@ -22,7 +22,8 @@
 .session-board-dot[data-waits='done'] { border-color: var(--color-status-success); background: var(--color-status-success); }
 .session-board-dot[data-waits='agent'] { border-color: var(--color-status-info); background: var(--color-status-info); }
 .session-board-dot[data-waits='you'] { border-color: var(--color-status-warning); background: var(--color-status-warning); }
-.session-board-dot[data-waits='stuck'] { border-color: var(--color-status-error); background: var(--color-status-error); }
+/* A diamond, so it reads apart from the others where a theme's blue is a red (Folio) and without color. */
+.session-board-dot[data-waits='stuck'] { border-radius: 2px; transform: rotate(45deg) scale(0.85); border-color: var(--color-status-error); background: var(--color-status-error); }
 .session-board-dot[data-waits='github'] { border-color: var(--color-status-neutral); background: var(--color-status-neutral); }
 [data-at='now'] > .session-board-dot[data-waits='idle'],
 .session-board-dot[data-waits='idle'] { border: 2px solid var(--color-status-neutral); background: var(--color-surface-primary); }
