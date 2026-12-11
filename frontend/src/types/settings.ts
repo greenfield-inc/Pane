@@ -40,6 +40,7 @@ export type SettingsSettingId =
   | 'check-updates-now'
   | 'send-feedback'
   | 'start-on-login'
+  | 'when-i-quit'
   | 'keep-awake'
   | 'keep-awake-plugged-in'
   | 'keep-awake-on-battery'

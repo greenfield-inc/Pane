@@ -2810,6 +2810,8 @@ describe('TerminalPanelManager wrapper launches', () => {
 
 type DetectionAccess = AgentStatusAccess & {
   getForegroundProcess(panelId: string): { name: string; isShell: boolean } | undefined;
+  countRunning(): Promise<{ agents: number; programs: number }>;
+  readShellsWithJobs: () => Promise<Set<number>>;
   readForegroundAgent(panelId: string): Promise<boolean | undefined>;
 };
 
@@ -2986,6 +2988,58 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       expect(await manager.readForegroundAgent(terminal.panelId)).toBeUndefined();
       manager.destroyTerminal(terminal.panelId);
     });
+  });
+
+  it.skipIf(process.platform === 'win32')('counts what would end with Pane: open agents, idle ones too, and commands, never an empty shell', async () => {
+    const atPrompt = new Set([1, 4, 6]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager(undefined, undefined, async pid => atPrompt.has(pid) ? pid : pid + 1000));
+    manager.readShellsWithJobs = async () => new Set([6]);
+    const open = (pid: number, foreground: string, agentType?: 'claude' | 'codex') => {
+      const terminal = createTerminal({ panelId: `panel-${pid}`, shellProcessName: 'zsh', agentType });
+      terminal.pty.process = foreground;
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    };
+    open(1, '-zsh'); // an empty shell
+    open(2, 'node'); // a dev server
+    open(3, 'claude', 'claude');
+    open(4, '-zsh', 'codex'); // Codex exited back to the shell
+    open(5, 'zsh'); // a zsh script, in a group of its own
+    open(6, '-zsh', 'claude'); // Claude exited, and a server started with & still runs
+
+    expect(await manager.countRunning()).toEqual({ agents: 1, programs: 3 });
+    manager.terminals.clear();
+  });
+
+  it('counts commands in WSL that Pane started, `runpane run` ones included, and not a plain WSL shell', async () => {
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    manager.readShellsWithJobs = async () => new Set();
+    const open = (panelId: string, started: { launchCommandWrittenAt?: number; runsCommand?: boolean }) => {
+      manager.terminals.set(panelId, createTerminal({ panelId, isWSL: true, ...started }));
+    };
+    open('wsl-server', { launchCommandWrittenAt: Date.parse('2026-12-10T10:00:00Z') });
+    open('wsl-run', { runsCommand: true });
+    open('wsl-shell', {});
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 2 });
+    manager.terminals.clear();
+  });
+
+  it.runIf(process.platform === 'win32')('still counts the other tabs when one shell ended before the process table was read', async () => {
+    const table = vi.spyOn(processTree, 'readProcessTable').mockResolvedValue([
+      { pid: 2, parentPid: 1, uid: null, executable: 'C:\\Windows\\System32\\cmd.exe' },
+      { pid: 20, parentPid: 2, uid: null, executable: 'C:\\Program Files\\nodejs\\node.exe' },
+    ]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    for (const pid of [2, 3]) {
+      const terminal = createTerminal({ panelId: `panel-${pid}` });
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    }
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 1 });
+    manager.terminals.clear();
+    table.mockRestore();
   });
 
   it('cannot name the foreground process of a ptyHost terminal', () => {

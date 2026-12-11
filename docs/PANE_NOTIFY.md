@@ -507,7 +507,8 @@ asker stopped waiting").
   Esc closes.
 - **The menu bar or tray icon** shows an amber dot while questions wait. Its
   menu lists them and holds Show outside Pane, Pause for 1 hour, a way into
-  Approvals, and its settings.
+  Approvals, and its settings. It also shows how many agents run, with Open Pane
+  and Quit and stop agents ([Keep agents running](KEEP_RUNNING.md)).
 
 ### Picking, typing and sending
 

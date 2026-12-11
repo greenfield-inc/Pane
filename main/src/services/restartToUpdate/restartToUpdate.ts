@@ -1,4 +1,4 @@
-import { isTestUpdatesEnabled } from '../../utils/env';
+import { isAppImage, isTestUpdatesEnabled } from '../../utils/env';
 import { app, powerMonitor, type BrowserWindow } from 'electron';
 import { PaneError } from '../../../../shared/paneError';
 import type {
@@ -12,6 +12,7 @@ import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus
 import { getAppDirectory } from '../../utils/appDirectory';
 import { getAutoUpdater } from '../../autoUpdater';
 import { terminalPanelManager } from '../terminalPanelManager';
+import { getChatTabManager } from '../chatTabs';
 import { scriptExecutionTracker } from '../scriptExecutionTracker';
 import type { ArchiveProgressManager } from '../archiveProgressManager';
 import type { AnalyticsManager } from '../analyticsManager';
@@ -20,6 +21,9 @@ import type { SessionManager } from '../sessionManager';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { DEFAULT_UPDATE_IDLE_TIMING, UpdateIdleGate, type UpdateIdleTiming } from './updateIdleGate';
+import { quitWithoutAsking } from '../quit/quitWithoutAsking';
+import { readRunningWork } from '../quit/runningWork';
+import { logsManager } from '../panels/logPanel/logsManager';
 import { discardRestoreNote, takeRestoreNote, writeRestoreNote } from './restoreNote';
 
 interface RestartToUpdateDeps {
@@ -39,6 +43,7 @@ interface RestoreDeps {
 let gate: UpdateIdleGate | null = null;
 let readNavigation: () => RestoredNavigation | null = () => null;
 let restoreTaken = false;
+let inBackground = false;
 
 /** Shortened timers and the Tonight window, for local update testing only. */
 function testTiming(): UpdateIdleTiming {
@@ -65,9 +70,10 @@ function isBusyAgentState(state: string | undefined): boolean {
 
 function readBusy(archiveProgressManager?: ArchiveProgressManager): UpdateBusyState | null {
   const agentCount = terminalPanelManager.getAllPanelIds()
-    .filter(panelId => isBusyAgentState(terminalPanelManager.getAgentStatus(panelId))).length;
+    .filter(panelId => isBusyAgentState(terminalPanelManager.getAgentStatus(panelId))).length
+    + getChatTabManager().runningPanelIds().filter(panelId => getChatTabManager().busy(panelId)).length;
   if (agentCount > 0) return { reason: 'agents', agentCount };
-  if (scriptExecutionTracker.getRunningScript()) return { reason: 'run-script', agentCount };
+  if (logsManager.runningCount() > 0) return { reason: 'run-script', agentCount };
   if (archiveProgressManager?.hasActiveTasks()) return { reason: 'archive', agentCount };
   return null;
 }
@@ -79,6 +85,7 @@ export function startRestartToUpdate({ getMainWindow, configManager, readNavigat
   const idleGate = new UpdateIdleGate({
     now: Date.now,
     readBusy: () => readBusy(archiveProgressManager),
+    programsRunning: async () => (await readRunningWork()).programs > 0,
     systemIdleSeconds: () => powerMonitor.getSystemIdleTime(),
     restartTonight: () => {
       try {
@@ -108,6 +115,15 @@ export function startRestartToUpdate({ getMainWindow, configManager, readNavigat
 function requireGate(): UpdateIdleGate {
   if (!gate) throw new PaneError('UPDATE_NOT_STARTED', 'Restart to update is not ready yet because Pane is still starting.', 'Try again in a few seconds.');
   return gate;
+}
+
+/**
+ * Pane now runs without its window, or has it back. An AppImage starts the new version before the old
+ * one has quit, and Pane's single-instance check can then end the new one, so it never restarts itself.
+ */
+export function setRunningInBackground(background: boolean): void {
+  inBackground = background;
+  gate?.setBackground(background && !isAppImage());
 }
 
 export function setUpdateReady(version: string): void {
@@ -146,11 +162,11 @@ export function restartToUpdate(source: RestartToUpdateSource): void {
       'Open Settings and choose Check Now.',
     );
   }
-  writeRestoreNote(getAppDirectory(), { source, fromVersion: app.getVersion(), toVersion, navigation: readNavigation() });
+  writeRestoreNote(getAppDirectory(), { source, fromVersion: app.getVersion(), toVersion, navigation: readNavigation(), background: inBackground });
   if (!app.isPackaged && isTestUpdatesEnabled()) {
     // A dev build cannot install the update, so it relaunches in place to exercise the restore.
     app.relaunch();
-    app.quit();
+    quitWithoutAsking();
     return;
   }
   getAutoUpdater().quitAndInstall(false, true);

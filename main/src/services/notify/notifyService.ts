@@ -36,7 +36,7 @@ import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed, type M
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { canFloatOverOtherApps, NotifyWindows } from './notifyWindows';
-import { NotifyTray, taskbarDot } from './notifyTray';
+import { NotifyTray, taskbarDot, type PaneTrayApp } from './notifyTray';
 import { syncNotifyInstructions, syncWslNotifyInstructions } from './notifyInstructions';
 import { isPaneHomeSkillEnabled } from '../paneHomeSkill';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -761,6 +761,16 @@ export class NotifyService {
     if (!this.deps.headless) this.showBadge(0);
     this.tray.destroy();
     this.windows.destroy();
+  }
+
+  /** Puts Pane itself in the tray menu: agents running, Open Pane, Quit and stop agents. */
+  showAppInTray(app: PaneTrayApp): void {
+    this.tray.setApp(app);
+  }
+
+  /** Pane runs without its window, so the tray icon shows even while Approvals is off. */
+  setRunningInBackground(background: boolean): void {
+    this.tray.setBackground(background);
   }
 
   private openRound(itemId?: string): void {

@@ -1218,6 +1218,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: async (): Promise<boolean> => decodeBoundary(await invokeIpc('app:consume-unclean-shutdown'), boundary.boolean),
+    /** More › Quit and stop agents, where Pane has no native menu: quits even when set to keep running. */
+    quitAndStopAgents: (): Promise<void> => invokeIpc('app:quit-and-stop-agents'),
     isFocused: async (): Promise<boolean> => decodeBoundary(await invokeIpc('window:is-focused'), boundary.boolean),
     reportVisibility: (visible: boolean): void => {
       ipcRenderer.send('window:visibility-changed', visible);

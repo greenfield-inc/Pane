@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { takeRestoreNote, writeRestoreNote } from './restoreNote';
+import { startsInBackground, takeRestoreNote, writeRestoreNote } from './restoreNote';
 
 describe('restore note', () => {
   let directory: string;
@@ -30,6 +30,16 @@ describe('restore note', () => {
     writeRestoreNote(directory, { source: 'tonight', fromVersion: '2.4.202', toVersion: '2.4.203', navigation: null }, writtenAt);
     expect(takeRestoreNote(directory, writtenAt + 60 * 60_000 + 1)).toBeNull();
     expect(fs.readdirSync(directory)).toEqual([]);
+  });
+
+  it('starts in the background only after a restart from there, and leaves the note to restore from', () => {
+    expect(startsInBackground(directory)).toBe(false);
+    const note = { source: 'tonight' as const, fromVersion: '2.4.202', toVersion: '2.4.203', navigation: null };
+    writeRestoreNote(directory, { ...note, background: false });
+    expect(startsInBackground(directory)).toBe(false);
+    writeRestoreNote(directory, { ...note, background: true });
+    expect(startsInBackground(directory)).toBe(true);
+    expect(takeRestoreNote(directory)).toMatchObject({ source: 'tonight', toVersion: '2.4.203' });
   });
 
   it('returns nothing when there is no note', () => {

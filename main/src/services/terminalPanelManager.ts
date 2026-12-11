@@ -40,7 +40,7 @@ import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { createShellStartupPromptWatcher } from './shellStartupPrompts';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
-import { isProcessAlive, listProgramsUnderShell, waitForProcessesToExit } from '../utils/processTree';
+import { isProcessAlive, listProgramsUnderShell, programsUnderShell, readProcessTable, waitForProcessesToExit } from '../utils/processTree';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity } from './archiveProcessTracker';
 import {
   type FlowControlRecord,
@@ -177,7 +177,7 @@ import {
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
 import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from './agents/agentScreenSignature';
-import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, type ForegroundGroup } from '../utils/foregroundProcess';
+import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
 import {
@@ -3930,6 +3930,47 @@ export class TerminalPanelManager extends EventEmitter {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     throw new Error('The exact resume command was launched, but the harness did not confirm its conversation identity and readiness. Inspect the panel; no prompt was sent.');
+  }
+
+  /** Tabs with an agent open, idle ones included. Reads no process table, so on Windows an agent that exited back to its shell still counts. */
+  openAgentCount(): number {
+    return [...this.terminals.values()].filter(terminal =>
+      terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true).length;
+  }
+
+  private readShellsWithJobs: () => Promise<Set<number>> = readShellsWithJobs;
+
+  /**
+   * What ends with Pane: tabs with an agent open, idle ones included, and tabs whose terminal still
+   * runs a command, in the background of its shell too. Where that can't be read (WSL, a ptyHost
+   * outside Windows), a tab counts when it holds an agent or Pane started a command in it.
+   */
+  async countRunning(): Promise<{ agents: number; programs: number }> {
+    const terminals = [...this.terminals.values()].filter(terminal => !terminal.destroying);
+    const table = process.platform === 'win32' && terminals.length > 0 ? await readProcessTable() : [];
+    const shellsWithJobs = process.platform !== 'win32' && terminals.length > 0 ? await this.readShellsWithJobs().catch((error) => {
+      console.warn('[TerminalPanelManager] Could not read which shells have background jobs:', error);
+      return undefined;
+    }) : undefined;
+    const running = await Promise.all(terminals.map(async (terminal): Promise<boolean | 'job' | undefined> => {
+      if (terminal.runsCommand) return true;
+      if (terminal.isWSL) return undefined;
+      if (process.platform === 'win32') {
+        // The table can be unreadable, and a shell can end while it is read.
+        if (!table.some(row => row.pid === terminal.pty.pid)) return this.terminals.get(terminal.panelId) === terminal ? undefined : false;
+        return programsUnderShell(table, terminal.pty.pid).length > 0;
+      }
+      if (!this.readForegroundProcessName(terminal)) return undefined;
+      if (!await this.isOwnShellInForeground(terminal)) return true;
+      if (!shellsWithJobs) return undefined;
+      return shellsWithJobs.has(terminal.pty.pid) ? 'job' : false;
+    }));
+    const isAgent = (index: number) => terminals[index].agentType !== undefined;
+    return {
+      agents: running.filter((runs, index) => isAgent(index) && (runs === true || runs === undefined)).length,
+      programs: running.filter((runs, index) => runs === 'job' || (!isAgent(index)
+        && (runs === true || (runs === undefined && terminals[index].launchCommandWrittenAt !== undefined)))).length,
+    };
   }
 
   async hasLaunchCommandExited(panelId: string): Promise<boolean> {

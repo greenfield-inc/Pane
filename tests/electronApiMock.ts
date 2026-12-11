@@ -1720,6 +1720,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           uncleanShutdownPending = false;
           return Promise.resolve(detected);
         },
+        quitAndStopAgents: () => Promise.resolve(),
         isFocused: () => Promise.resolve(mockOptions.initialWindowFocused !== false),
         reportVisibility: () => {},
         answerStartLink: (answer: JsonObject) => {
