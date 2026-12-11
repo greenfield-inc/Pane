@@ -1,5 +1,5 @@
 import type { DeviceInput } from '../../shared/types/devices';
-import type { SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
+import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { LoopInput } from '../../shared/types/loop';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
@@ -383,10 +383,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
   paneSecrets: {
     list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
-    set: (project: string, name: string, value: string, sites?: string[]): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, sites),
-    setSites: (project: string, name: string, sites: string[]): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-sites', project, name, sites),
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website),
+    edit: (project: string, name: string, edit: PaneSecretEdit): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:edit', project, name, edit),
     delete: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:delete', project, name),
-    setReference: (project: string, name: string, reference: string, sites?: string[]): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, sites),
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website),
     startLease: (request: SecretLeaseStartRequest): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:start-lease', request),
     endLease: (leaseId: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-lease', leaseId),
     endAllLeases: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-all-leases'),

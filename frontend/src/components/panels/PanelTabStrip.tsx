@@ -7,12 +7,13 @@
 
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import React, { useCallback, useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
-import { Pause, Pencil, Play, Radio, X } from 'lucide-react';
+import { Pause, Pencil, Play, Radio, Square, X } from 'lucide-react';
 import { cn } from '../../utils/cn';
-import { ToolPanel, LogsPanelState, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
+import { ToolPanel, LogsPanelState, commandOf, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
 import { offersViewLive, streamChoices, streamingKey, viewLive } from '../../../../shared/utils/streamChoice';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
 import { runPauseAction } from '../../utils/pause';
+import { runCommandAgain } from '../../utils/runCommandAgain';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Tooltip } from '../ui/Tooltip';
@@ -363,6 +364,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         const isPreviewTab = editorPanelState(panel)?.isPreview === true;
         const pausedMark = pausedMarkOf(panel);
         const isPaused = pausedMark !== undefined;
+        const command = commandOf(panel);
         // A tab its Session's move stopped starts again only through the move.
         const movePaused = pausedMark?.by === 'move';
         const shortcutHint = shortcutHints[index];
@@ -419,7 +421,11 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
           ...(panel.type === 'browser' ? [expandMenuItem(browserExpandId(panel.id), () => onPanelSelect(panel))] : []),
           ...(!isPermanent && !isDiffPanel ? [{ id: 'rename', label: 'Rename tab…', icon: Pencil, onClick: () => startRename(panel) }] : []),
           ...switchToChatMenuItems(panel, chatTabsEnabled, chatAgents, () => setSwitchingPanel(panel)),
-          ...(panel.type === 'terminal' && !movePaused ? [isPaused
+          ...(panel.type === 'terminal' && !movePaused ? [command?.finishedAt
+            ? { id: 'run-again', label: 'Run again', icon: FilledPlay, onClick: () => void runCommandAgain(panel) }
+            : command
+            ? { id: 'pause', label: 'Stop command', icon: Square, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, true) }
+            : isPaused
             ? { id: 'resume', label: 'Resume tab', icon: FilledPlay, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, false) }
             : { id: 'pause', label: 'Pause tab', icon: Pause, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, true) }] : []),
           ...(!isPermanent ? [{ id: 'close', label: 'Close tab', icon: X, separatorBefore: true, onClick: () => closePanel(panel) }] : []),
@@ -489,7 +495,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                 isPaused && !isActive && "opacity-60",
               )}>
                 {(panel.type === 'terminal' || panel.type === 'chat') && (
-                  <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} paused={tabShowsPaused(panel)} />
+                  <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} paused={tabShowsPaused(panel)} ended={Boolean(commandOf(panel)?.finishedAt)} />
                 )}
                 {presentation?.icon ?? (panel.type === 'chat'
                   ? <ChatTabIcon panel={panel} size={compact ? 14 : 16} fallback={getPanelIcon(panel.type, panel, compact ? 'w-3.5 h-3.5 flex-shrink-0' : 'w-4 h-4 flex-shrink-0')} />

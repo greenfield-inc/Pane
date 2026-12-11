@@ -124,8 +124,8 @@ describe('the approval card', () => {
     expect(recommendedAnswer({ ...single, state: 'sent' }, [], '')).toBeNull();
   });
 
-  it('J13: tabs are Q&A, Summary, each reference, then the origin unless you are in it', () => {
-    expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Summary', 'doozy-overhaul status', 'PR #2480', "doozy-overhaul's tab"]);
+  it('J13: tabs are Q&A, Explainer, each reference, then the origin unless you are in it', () => {
+    expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Explainer', 'doozy-overhaul status', 'PR #2480', "doozy-overhaul's tab"]);
     expect(cardTabs(q20, 'w1').map(tab => tab.kind)).toEqual(['qa', 'summary', 'link', 'link']);
   });
 

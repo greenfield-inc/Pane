@@ -287,9 +287,9 @@ test.describe('the Approvals screen (D-381)', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('approvals-beside').getByRole('radio').first()).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Alt+BracketRight');
-    await expect(page.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true');
-    // Focus moves to the tab shown, out of the Summary's frame, so the next tab key still reaches Pane.
-    await expect(page.getByRole('tab', { name: 'Summary' })).toBeFocused();
+    await expect(page.getByRole('tab', { name: 'Explainer' })).toHaveAttribute('aria-selected', 'true');
+    // Focus moves to the tab shown, out of the Explainer's frame, so the next tab key still reaches Pane.
+    await expect(page.getByRole('tab', { name: 'Explainer' })).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Alt+BracketLeft');
     await expect(page.getByRole('tab', { name: 'Decide' })).toHaveAttribute('aria-selected', 'true');
   });

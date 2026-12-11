@@ -102,6 +102,7 @@ from .todos_feature import is_todo_command, todos_disabled_error, todos_on, with
 from .pairing_link import run_link
 from .todos import run_todos
 from .messages import run_messages
+from .run import EXIT_NOT_RUN, run_command_in_tab
 from .secrets import (
     run_secrets_delete,
     run_secrets_exec,
@@ -213,6 +214,7 @@ FLAG_OWNERS = {
     "--because": ("autopilot answer",),
     "--reason": ("secrets request", "secrets lease", "autopilot close", "todos drop"),
     "--id": ("secrets lease end",),
+    "--site": ("secrets set",),
     "--kind": ("machine cleanup", "todos attach"),
     "--done-when": ("todos create", "todos update"),
     "--parent": ("todos create", "panels create"),
@@ -307,6 +309,8 @@ class ParsedArgs:
     # secrets lease: the secret names, given as words; secrets lease end --id: the lease to end.
     secret_names: Optional[List[str]] = None
     lease_id: Optional[str] = None
+    # secrets set --site: where agents start with the secret.
+    secret_sites: Optional[List[str]] = None
     reason: Optional[str] = None
     kind: Optional[str] = None
     exec_command: Optional[List[str]] = None
@@ -506,7 +510,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         own_args = effective_argv[: effective_argv.index("--")] if "--" in effective_argv else effective_argv
         print_failure(error, "--json" in own_args)
-        return 1
+        # `runpane run` keeps 1 for the command's own status.
+        return EXIT_NOT_RUN if is_run_argv(effective_argv) else 1
+
+
+def is_run_argv(argv: List[str]) -> bool:
+    """Whether argv is a `runpane run`, even when its options do not parse."""
+    args = list(argv)
+    take_leading_pane_dir(args)
+    return args[:1] == ["run"]
 
 
 def hook_words(argv: List[str]) -> List[str]:
@@ -733,8 +745,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     del args[:len(tokens)]
 
     parsed = ParsedArgs(command=command)
-    if parsed.command == "secrets exec":
-        parsed.exec_command = take_exec_command(args)
+    if parsed.command in {"secrets exec", "run"}:
+        parsed.exec_command = take_exec_command(args, parsed.command)
     if parsed.command == "secrets lease":
         parsed.secret_names = take_secret_names(args)
     if parsed.command == "relay":
@@ -845,18 +857,19 @@ def take_secret_names(args: List[str]) -> Optional[List[str]]:
     return names or None
 
 
-def take_exec_command(args: List[str]) -> Optional[List[str]]:
-    """`--` (or else the first word after exec's options) takes the rest of the line, like the npm CLI."""
+def take_exec_command(args: List[str], command_name: str) -> Optional[List[str]]:
+    """`--` (or else the first word after the command's options) takes the rest of the line, like the npm CLI."""
     if "--" in args:
         separator = args.index("--")
         command = args[separator + 1:]
         del args[separator:]
         return command
     # PowerShell drops `--` before a .ps1 shim sees it, so the first word that is not one of
-    # exec's own options (or its value) starts the command.
+    # the command's own options (or its value) starts the command line. On `run`, `--wait` is a switch.
+    value_flags = LOCAL_VALUE_FLAGS - {"--wait"} if command_name == "run" else LOCAL_VALUE_FLAGS
     start = 0
     while start < len(args) and args[start].startswith("-"):
-        start += 2 if args[start] in LOCAL_VALUE_FLAGS else 1
+        start += 2 if args[start] in value_flags else 1
     if start >= len(args):
         return None
     command = args[start:]
@@ -870,8 +883,8 @@ def validate_stack_push_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane autopilot stack push needs exactly one of --item <id>, --file <path>, --url <url>, or --session <id|name>.")
 
 
-# The commands that dispatch work and accept `--wait` for its result.
-WAIT_FOR_RESULT_COMMANDS = {"panels submit", "panels create", "panes create"}
+# The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end.
+WAIT_FOR_RESULT_COMMANDS = {"panels submit", "panels create", "panes create", "run"}
 
 
 def validate_wait_for_result_args(parsed: ParsedArgs) -> None:
@@ -880,7 +893,7 @@ def validate_wait_for_result_args(parsed: ParsedArgs) -> None:
     # --await-reply and `messages wait` bound their wait for a reply.
     if parsed.wait_timeout_ms is not None and not parsed.wait_for_result and not parsed.await_reply and parsed.command != "messages wait":
         raise ValueError("--timeout only applies with --wait or --await-reply.")
-    if not parsed.wait_for_result:
+    if not parsed.wait_for_result or parsed.command == "run":
         return
     if parsed.expect_report is False:
         raise ValueError("--wait waits for the worker's report, so it cannot be combined with --no-expect-report.")
@@ -1097,7 +1110,7 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
                 raise ValueError("--tab requires a value.")
             parsed.stack_tabs.append(value)
         elif is_local_command and arg == "--wait" and parsed.command in WAIT_FOR_RESULT_COMMANDS:
-            # `lock acquire --wait <ms>` takes a value; on a dispatch command `--wait` is a switch.
+            # `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
             parsed.wait_for_result = True
         elif is_local_command and arg in FLAG_OWNERS and parsed.command not in FLAG_OWNERS[arg]:
             raise ValueError(f"{arg} is only valid with runpane {' or runpane '.join(FLAG_OWNERS[arg])}.")
@@ -1479,6 +1492,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--env-remove":
         parsed.env_remove = [*(parsed.env_remove or []), *split_list(value)]
         return
+    if flag == "--site":
+        parsed.secret_sites = [*(parsed.secret_sites or []), *split_list(value)]
+        return
     if flag == "--only":
         parsed.only = [*(parsed.only or []), *split_list(value)]
         return
@@ -1534,8 +1550,8 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         parsed.limit = limit
         return
     if flag == "--for":
-        if value not in {"initialized", "ready", "idle", "text"}:
-            raise ValueError("--for must be one of: initialized, ready, idle, text.")
+        if value not in {"initialized", "ready", "idle", "text", "exit"}:
+            raise ValueError("--for must be one of: initialized, ready, idle, text, exit.")
         parsed.wait_condition = value
         return
     if flag == "--contains":
@@ -1766,6 +1782,9 @@ def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:
 def read_value(args: List[str], index: int, flag: str, literal_values: Set[int]) -> str:
     if index in literal_values:
         return args[index]
+    # --site "" clears the saved website.
+    if flag == "--site" and index < len(args) and args[index] == "":
+        return ""
     # repos update settings take any text, and an empty value clears the setting.
     # A bare long flag (--json) means the value was left out; --flag=value passes one literally.
     clearable = flag in REPO_SETTING_FLAGS
@@ -2126,6 +2145,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "messages wait": lambda parsed, context: run_messages(parsed),
     "panels submit-composer": lambda parsed, context: run_panels_submit_composer(parsed),
     "panels wait": lambda parsed, context: run_panels_wait(parsed),
+    "run": lambda parsed, context: run_command_in_tab(parsed),
     "panels resume": lambda parsed, context: run_panels_resume(parsed),
     "panels pause": lambda parsed, context: run_pause(parsed, "panel", "pause"),
     "panels last-message": lambda parsed, context: run_panels_last_message(parsed),

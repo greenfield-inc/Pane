@@ -1847,6 +1847,27 @@
       "--session",
       "s1",
       "--json"
+    ],
+    [
+      "run",
+      "--wait",
+      "--timeout",
+      "10m",
+      "--pane",
+      "pane-1",
+      "--json",
+      "--",
+      "make",
+      "build",
+      "--wait"
+    ],
+    [
+      "run",
+      "--wait",
+      "--title",
+      "Tests",
+      "pnpm",
+      "test"
     ]
   ],
   "help": {

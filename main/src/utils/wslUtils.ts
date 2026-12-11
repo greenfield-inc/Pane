@@ -189,22 +189,25 @@ export const RUNPANE_WSL_PATH_FUNCTIONS = [
 ];
 
 /**
- * Get shell spawn info for opening an interactive WSL terminal.
- * Returns shape compatible with ShellDetector's ShellInfo.
+ * Get shell spawn info for opening an interactive WSL terminal, or for one that runs `command` as
+ * its own program. Returns shape compatible with ShellDetector's ShellInfo.
  */
-export function getWSLShellSpawn(distro: string, cwd?: string, windowsRcFile?: string): WSLShellSpawn {
+export function getWSLShellSpawn(distro: string, cwd?: string, windowsRcFile?: string, command?: string): WSLShellSpawn {
   // Use bash -c "cd ... && exec bash" instead of --cd flag.
   // The --cd flag is broken on many WSL versions (e.g., 2.5.9.0) for Linux paths.
   // --exec runs bash directly; `--` would pass the command line through the
   // user's default shell first, which re-parses the quoting.
   const args = ['-d', distro, '--exec', 'bash'];
+  // The command gets an interactive terminal's environment (nvm and the like live in ~/.bashrc),
+  // then runs in a plain `bash -c`: an interactive one prints "exit" into its output.
+  const run = command === undefined ? '' : `c ${escapeForBash('exec bash -c "$1"')} pane ${escapeForBash(command)}`;
   // A Windows rcfile (Pane's runpane PATH setup) replaces the login shell when the distro can read it.
   const shell = windowsRcFile
-    ? `{ rc=$(${WSLPATH} -u ${escapeForBash(windowsRcFile)} 2>/dev/null) && [ -r "$rc" ] && exec bash --rcfile "$rc" -i; exec bash --login; }`
-    : 'exec bash --login';
+    ? `{ rc=$(${WSLPATH} -u ${escapeForBash(windowsRcFile)} 2>/dev/null) && [ -r "$rc" ] && exec bash --rcfile "$rc" -i${run}; exec bash --login${run && ` -i${run}`}; }`
+    : `exec bash --login${run && ` -i${run}`}`;
   if (cwd) {
     args.push('-c', `cd ${escapeForBash(cwd)} && ${shell}`);
-  } else if (windowsRcFile) {
+  } else if (windowsRcFile || command !== undefined) {
     args.push('-c', shell);
   } else {
     args.push('--login');

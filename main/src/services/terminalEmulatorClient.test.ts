@@ -16,6 +16,7 @@ describe('RemoteTerminalEmulator', () => {
       oscTitle: 'agent title',
       oscProgress: '',
       programStatus: { state: 'working', app: 'cargo' },
+      scrollbackFull: false,
     }));
     emulator.dispose();
   });

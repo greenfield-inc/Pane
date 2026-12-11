@@ -794,6 +794,20 @@ describe('RemotePaneClient writes through a drop', () => {
     await client.disconnect();
   });
 
+  it('never resends a command, since a host that restarted would run it a second time', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    server.deduplicateRequestIds();
+    const client = new RemotePaneClient(profileFor(server, 'run-again'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
+    await client.connect();
+    server.truncateInvoke();
+
+    await expect(client.invoke('runpane:panels:run-again', [{ panelId: 'panel-1', startedAt: null }])).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    await sleep(300);
+    expect(server.getInvokes()).toHaveLength(1);
+    await client.disconnect();
+  });
+
   it('sends a write issued while reconnecting once the host is back', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);

@@ -1423,6 +1423,244 @@ function runCliHoldingStdin(runtime, args, paneDir, extraEnv, holdMs) {
   });
 }
 
+/** `runpane run` in both CLIs, against a Pane that answers each call from `answers` (the last one repeats). */
+async function checkRunCommand() {
+  const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));
+  const ajv = new Ajv({ allErrors: true });
+  ajv.addSchema({ jsonSchemas: contract.jsonSchemas }, 'contract');
+  const validResult = ajv.compile({ $ref: 'contract#/jsonSchemas/runResult' });
+  const running = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  const ended = (state, extra) => ({ ...running, state, finishedAt: '2026-12-10T10:00:01.000Z', ...extra });
+  const wait = (command) => ({ result: { ok: command.state !== 'running', command, output: { text: 'hi\n', hasMore: true }, nextCommand: 'runpane panels output --panel panel-9' } });
+  const exitedWith3 = wait(ended('exited', { exitCode: 3 }));
+  const tabClosed = { error: { code: 'ERR_RUNPANE_PANEL_NOT_FOUND', message: 'No Pane panel found with id panel-9.' } };
+  const tooOld = { error: { code: 'ERR_UNKNOWN_CHANNEL', message: 'This Pane does not have that command. Nothing was changed.', next: 'Update Pane.' } };
+
+  for (const runtime of ['npm', 'pip']) {
+    const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-run-'));
+    const run = async (args, { start = running, waits = [exitedWith3], env = { PANE_SESSION_ID: 'pane-1', PANE_PANEL_ID: 'panel-own' }, fail } = {}) => {
+      const requests = [];
+      const answers = [...waits];
+      let startedAt = 0;
+      const result = await withFakeDaemon(paneDir, (frame) => {
+        startedAt ||= Date.now();
+        requests.push({ channel: frame.channel, ...frame.args[0] });
+        if (fail) return fail;
+        if (frame.channel === 'runpane:panels:run') {
+          return { result: { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'echo hi', command: start, nextCommand: 'runpane panels wait --panel panel-9 --for exit' } };
+        }
+        if (frame.channel === 'runpane:panels:wait') return { delayMs: 20, ...(answers.length > 1 ? answers.shift() : answers[0]) };
+        throw new Error(`unexpected channel ${frame.channel}`);
+      }, async () => {
+        const ended = await runCliOnce(runtime, ['run', ...args], paneDir, 20_000, env);
+        return { ...ended, waitedMs: Date.now() - startedAt };
+      });
+      return { ...result, requests };
+    };
+    const json = (result) => {
+      const value = JSON.parse(result.stdout);
+      assert.ok(validResult(value), `${runtime} ${ajv.errorsText(validResult.errors)}`);
+      return value;
+    };
+    try {
+      // The words after -- become one line; the caller's own Pane takes the tab, in the background.
+      let result = await run(['--wait', '--', 'echo', 'hi;', 'exit 3'], { waits: [wait(running), exitedWith3] });
+      assert.strictEqual(result.code, 3, `${runtime} exits with the command's own status. stderr=${result.stderr}`);
+      assert.strictEqual(lf(result.stdout), 'hi\n', `${runtime} prints only the command's output on stdout`);
+      assertIncludes(result.stderr, 'earlier output not shown');
+      assert.deepStrictEqual(result.requests[0], { channel: 'runpane:panels:run', paneId: 'pane-1', command: 'echo hi; exit 3', callerPanelId: 'panel-own' });
+      assert.strictEqual(result.requests.filter(request => request.channel === 'runpane:panels:run').length, 1);
+
+      result = await run(['--wait', '--json', '--limit', '5', '--pane', 'pane-2', '--focus', '--title', 'T', '--', 'echo hi; exit 3']);
+      assert.strictEqual(result.code, 3);
+      const exited = json(result);
+      assert.deepStrictEqual([exited.ok, exited.outcome, exited.exitCode, exited.output, exited.outputTruncated], [false, 'exited', 3, 'hi\n', true]);
+      assert.deepStrictEqual([result.requests[0].paneId, result.requests[0].focus, result.requests[0].title], ['pane-2', true, 'T']);
+      assert.deepStrictEqual([result.requests.at(-1).startedAt, result.requests.at(-1).outputLimit], [running.startedAt, 5], `${runtime} waits for its own run, output included`);
+
+      // A command's leading and trailing spaces are its own.
+      result = await run(['--wait', '--', ' echo hi; exit 3 ']);
+      assert.strictEqual(result.requests[0].command, ' echo hi; exit 3 ');
+
+      result = await run(['--wait', '--', 'true'], { waits: [wait(ended('exited', { exitCode: 0 }))] });
+      assert.strictEqual(result.code, 0);
+
+      result = await run(['--wait', '--timeout', '200ms', '--json', '--', 'sleep 60'], { waits: [wait(running)] });
+      assert.strictEqual(result.code, 124, `${runtime} timeout. stderr=${result.stderr}`);
+      assert.deepStrictEqual([json(result).outcome, json(result).output], ['timeout', 'hi\n']);
+
+      // --timeout holds while Pane is out of reach.
+      result = await run(['--wait', '--timeout', '600ms', '--json', '--', 'sleep 60'], { waits: [{ destroy: true }] });
+      assert.deepStrictEqual([result.code, json(result).outcome], [124, 'timeout'], `${runtime} stops waiting on time. stderr=${result.stderr}`);
+
+      // It also holds when Pane takes the call and never answers; output from an earlier answer is kept.
+      const silent = { result: {}, delayMs: 60_000 };
+      for (const [waits, output] of [[[silent], undefined], [[wait(running), silent], 'hi\n']]) {
+        result = await run(['--wait', '--timeout', '500ms', '--json', '--', 'sleep 60'], { waits });
+        assert.deepStrictEqual([result.code, json(result).outcome, json(result).output], [124, 'timeout', output], `${runtime} with an unanswered wait. stderr=${result.stderr}`);
+        assert.ok(result.waitedMs >= 400 && result.waitedMs < 1_500, `${runtime} waited ${result.waitedMs} ms of a 500 ms --timeout`);
+      }
+
+      for (const [outcome, options] of [
+        ['stopped', { waits: [wait(ended('stopped', { reason: 'Pane stopped it when Pane quit.' }))] }],
+        ['stopped', { waits: [tabClosed] }],
+        ['unknown', { waits: [wait(ended('unknown', { reason: 'Pane lost it.' }))] }],
+        ['failed-to-start', { start: { state: 'failed-to-start', reason: 'No shell.' } }],
+      ]) {
+        result = await run(['--wait', '--json', '--', 'x'], options);
+        assert.strictEqual(result.code, 125, `${runtime} ${outcome} has no exit status`);
+        assert.strictEqual(json(result).outcome, outcome);
+        assert.ok(json(result).reason, `${runtime} ${outcome} says why`);
+      }
+
+      // A Pane that restarts mid-wait answers again; the command is never started a second time.
+      result = await run(['--wait', '--', 'x'], { waits: [{ destroy: true }, { destroy: true }, exitedWith3] });
+      assert.strictEqual(result.code, 3, `${runtime} waits through a restart. stderr=${result.stderr}`);
+      assert.strictEqual(result.requests.filter(request => request.channel === 'runpane:panels:run').length, 1);
+
+      result = await run(['--json', '--', 'pnpm dev']);
+      assert.strictEqual(result.code, 0, `${runtime} without --wait returns once the command started`);
+      assert.deepStrictEqual([json(result).ok, json(result).outcome, json(result).output], [true, 'running', undefined]);
+      assert.strictEqual(result.requests.length, 1);
+
+      // Nothing ran: 125, so 1 always means the command's own status.
+      for (const [args, options, message] of [
+        [['--wait'], {}, 'needs a command'],
+        [['--wait', '--', 'x'], { env: { PANE_SESSION_ID: '', PANE_PANEL_ID: '' } }, '--pane <pane-id>'],
+        [['--wait', '--bogus', '--', 'x'], {}, '--bogus'],
+        [['--wait', '--', 'x'], { fail: tooOld }, 'Update Pane'],
+      ]) {
+        result = await run(args, options);
+        assert.strictEqual(result.code, 125, `${runtime} run ${args.join(' ')}`);
+        assertIncludes(result.stderr, message);
+      }
+    } finally {
+      fs.rmSync(paneDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/**
+ * Every way out of `run --wait`, through both CLIs' own loops on a clock that only their calls and
+ * pauses move. Each wait call takes the next step, and the last step repeats: `silent` uses up the
+ * time the call was given, `gone` is refused at once, and an answer arrives after a second.
+ */
+async function checkRunWaitExits() {
+  const running = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  const said = (command, text) => ({ ok: true, command: { ...running, ...command }, output: { text, hasMore: false }, nextCommand: 'next' });
+  const early = said({}, 'early');
+  const exited = said({ state: 'exited', exitCode: 3 }, 'all of it');
+  const lostByPane = said({ state: 'unknown', reason: 'Pane lost it while it was running.' }, 'saved part');
+  const cases = [
+    { name: 'quiet to the limit', timeout: 60_000, steps: [early, 'silent'], want: [124, 'timeout', 'early', 60_000] },
+    { name: 'quiet for an hour', timeout: 3_600_000, steps: [early, 'silent'], want: [124, 'timeout', 'early', 3_600_000] },
+    { name: 'never answers', timeout: 60_000, steps: ['silent'], want: [124, 'timeout', undefined, 60_000] },
+    { name: 'quiet, then answers', timeout: 60_000, steps: [early, 'silent', exited], want: [3, 'exited', 'all of it'] },
+    { name: 'quiet, then quits', timeout: 60_000, steps: [early, 'silent', 'gone'], want: [125, 'unknown', 'early'] },
+    { name: 'quits', timeout: 60_000, steps: [early, 'gone'], want: [125, 'unknown', 'early', 6_000] },
+    { name: 'quits just before the limit', timeout: 3_000, steps: [early, 'gone'], want: [124, 'timeout', 'early', 3_000] },
+    { name: 'restarts and knows the result', timeout: 60_000, steps: [early, 'gone', 'gone', 'gone', exited], want: [3, 'exited', 'all of it'] },
+    { name: 'restarts and lost the command', timeout: 60_000, steps: [early, 'gone', 'gone', lostByPane], want: [125, 'unknown', 'saved part'] },
+    { name: 'tab closed', timeout: 60_000, steps: [early, 'closed'], want: [125, 'stopped', 'early', 1_000] },
+    { name: 'no limit, ends', steps: [early, early, exited], want: [3, 'exited', 'all of it'] },
+    { name: 'no limit, quiet once', steps: [early, 'silent', exited], want: [3, 'exited', 'all of it'] },
+    // With no limit to wait for, a Pane that stays quiet ends the wait, so it always ends.
+    { name: 'no limit, stays quiet', steps: [early, 'silent'], want: [125, 'unknown', 'early'] },
+    { name: 'no limit, quits', steps: [early, 'gone'], want: [125, 'unknown', 'early', 6_000] },
+    { name: 'no limit, tab closed', steps: [early, 'closed'], want: [125, 'stopped', 'early', 1_000] },
+  ];
+  const started = { ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'x', command: running, nextCommand: 'next' };
+  const input = JSON.stringify({ cases, started });
+  const npmLoop = `
+const dist = ${JSON.stringify(path.join(rootDir, 'packages', 'runpane', 'dist'))};
+const client = require(dist + '/daemonClient.js');
+const { cases, started } = JSON.parse(process.argv[1]);
+let now = 0;
+Date.now = () => now;
+globalThis.setTimeout = (done, ms) => { now += ms; setImmediate(done); };
+const fail = (message, code) => { throw new client.PaneDaemonClientError(message, code); };
+(async () => {
+  const { runCommandInTab } = require(dist + '/run.js');
+  const results = [];
+  for (const { timeout, steps } of cases) {
+    now = 0;
+    let call = 0;
+    client.invokeDaemon = async (channel, args, schema, options) => {
+      if (channel === 'runpane:panels:run') return started;
+      const step = steps[Math.min(call++, steps.length - 1)];
+      if (step === 'silent') { now += options.timeoutMs; fail('no answer', 'ERR_RUNPANE_DAEMON_TIMEOUT'); }
+      if (step === 'gone') fail('refused', 'ECONNREFUSED');
+      if (step === 'closed') fail('no such tab', 'ERR_RUNPANE_PANEL_NOT_FOUND');
+      now += 1000;
+      return step;
+    };
+    let printed = '';
+    const log = console.log;
+    console.log = (text) => { printed = text; };
+    const code = await runCommandInTab({ execCommand: ['x'], paneId: 'pane-1', waitForResult: true, waitTimeoutMs: timeout, json: true });
+    console.log = log;
+    const { outcome, output } = JSON.parse(printed);
+    results.push([code, outcome, output, now]);
+  }
+  console.log(JSON.stringify(results));
+})();`;
+  const pipLoop = `
+import contextlib, io, json, sys, types
+from runpane import run
+from runpane.daemon_client import PaneDaemonClientError
+data = json.loads(sys.argv[1])
+now = 0.0
+def sleep(seconds):
+    global now
+    now += seconds
+run.time = types.SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+results = []
+for case in data["cases"]:
+    now = 0.0
+    calls = []
+    def invoke(channel, args, pane_dir=None, timeout_ms=None):
+        global now
+        if channel == "runpane:panels:run":
+            return data["started"]
+        calls.append(channel)
+        step = case["steps"][min(len(calls), len(case["steps"])) - 1]
+        if step == "silent":
+            now += timeout_ms / 1000
+            raise PaneDaemonClientError("no answer", "ERR_RUNPANE_DAEMON_TIMEOUT")
+        if step == "gone":
+            raise PaneDaemonClientError("refused", "ERR_RUNPANE_DAEMON_CONNECT_FAILED")
+        if step == "closed":
+            raise PaneDaemonClientError("no such tab", "ERR_RUNPANE_PANEL_NOT_FOUND")
+        now += 1
+        return step
+    run.invoke_daemon = invoke
+    parsed = types.SimpleNamespace(exec_command=["x"], pane_id="pane-1", title=None, focus=False, source=None, pane_dir=None, wait_for_result=True, wait_timeout_ms=case.get("timeout"), limit=None, json=True)
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        code = run.run_command_in_tab(parsed)
+    result = json.loads(printed.getvalue())
+    results.append([code, result["outcome"], result.get("output"), round(now * 1000)])
+print(json.dumps(results))`;
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-wait-exits-'));
+  try {
+    for (const [runtime, printed] of [
+      ['npm', childProcess.execFileSync(process.execPath, ['-e', npmLoop, input], { encoding: 'utf8' })],
+      ['pip', await runControlProcess('pip', ['-c', pipLoop, input], paneDir)],
+    ]) {
+      const results = JSON.parse(printed);
+      assert.strictEqual(results.length, cases.length);
+      for (const [index, { name, want: [code, outcome, output, endsAt] }] of cases.entries()) {
+        const [gotCode, gotOutcome, gotOutput, gotEnd] = results[index];
+        assert.deepStrictEqual([gotCode, gotOutcome, gotOutput ?? undefined], [code, outcome, output], `${runtime}: ${name}`);
+        // A quarter second of retry pause, and the last call's own rounding.
+        if (endsAt !== undefined) assert.ok(gotEnd >= endsAt && gotEnd <= endsAt + 250, `${runtime}: ${name} ended at ${gotEnd} ms, not ${endsAt}`);
+      }
+    }
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 async function checkPanelsConversation() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
@@ -5065,7 +5303,7 @@ async function checkSecretsParity() {
   const respond = (frame) => {
     const [request] = frame.args;
     if (frame.channel === 'runpane:secrets:list') return listResult;
-    if (frame.channel === 'runpane:secrets:set') return { ok: true, replaced: true, secret };
+    if (frame.channel === 'runpane:secrets:set') return { ok: true, replaced: true, secret: request.sites ? { ...secret, project: request.project, name: request.name, startSites: request.sites } : secret };
     if (frame.channel === 'runpane:secrets:delete') return { ok: true, deleted: { project: request.project, name: request.name } };
     if (frame.channel === 'runpane:secrets:resolve') {
       const names = request.names ?? Object.keys(values);
@@ -5107,6 +5345,10 @@ async function checkSecretsParity() {
     { args: ['secrets', 'lease', 'end', '--id', 'lease-a', '--yes'] },
     { args: ['secrets', 'lease', 'end', '--id', 'lease-gone', '--yes', '--json'] },
     { args: ['secrets', 'lease', 'end', '--id', 'old-pane', '--yes', '--json'] },
+    // Nothing on stdin: only the website changes.
+    { args: ['secrets', 'set', '--project', 'shop', '--name', 'PASSWORD', '--site', 'https://shop.example,https://admin.shop.example', '--yes'], input: '' },
+    // An empty website clears the saved one, also next to a new value.
+    { args: ['secrets', 'set', '--project', 'shop', '--name', 'PASSWORD', '--site', '', '--yes'], input: 'new_canary' },
   ];
   const outputs = { npm: [], pip: [] };
   const frames = { npm: [], pip: [] };
@@ -5132,7 +5374,7 @@ async function checkSecretsParity() {
   }
   assert.deepStrictEqual(outputs.pip, outputs.npm, 'Python and Node secrets commands printed different output');
   assert.deepStrictEqual(frames.pip, frames.npm, 'Python and Node secrets commands sent different requests');
-  const [list, listJson, set, setJson, deleted, exec, execAll, saved, declined, leased, leaseDeclined, ended, notEnded, oldPane] = outputs.npm;
+  const [list, listJson, set, setJson, deleted, exec, execAll, saved, declined, leased, leaseDeclined, ended, notEnded, oldPane, siteOnly] = outputs.npm;
   assert.strictEqual(list.stdout, [
     'stripe/STRIPE_SECRET_KEY  set 2026-11-04T10:00:00.000Z on studio',
     'stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until 2026-11-05T15:00:00.000Z',
@@ -5153,8 +5395,9 @@ async function checkSecretsParity() {
   assert.deepStrictEqual(JSON.parse(declined.stdout), { status: 'declined' });
   assert.deepStrictEqual(leased, {
     code: 0,
-    stdout: 'Leased stripe/STRIPE_LIVE_KEY, STRIPE_RESTRICTED_KEY until 2026-11-05T12:00:00.000Z on studio, devbox. Lease lease-a. Use them with `runpane secrets exec --project stripe -- <command>`, and logins with `runpane browser fill`.\n',
+    stdout: 'Leased stripe/STRIPE_LIVE_KEY, STRIPE_RESTRICTED_KEY until 2026-11-05T12:00:00.000Z on studio, devbox. Lease lease-a. Use them with `runpane secrets exec --project stripe -- <command>`, or on a website with `runpane browser fill`.\n',
   });
+  assert.deepStrictEqual(siteOnly, { code: 0, stdout: 'Kept the value of shop/PASSWORD  starts at https://shop.example, https://admin.shop.example\n' });
   assert.deepStrictEqual(leaseDeclined, { code: 0, stdout: 'The person declined the lease.\n' });
   assert.deepStrictEqual(ended, { code: 0, stdout: 'Ended lease lease-a.\n' });
   assert.deepStrictEqual(JSON.parse(notEnded.stdout), { ok: true, ended: false });
@@ -5196,6 +5439,8 @@ async function checkSecretsParity() {
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-a' }] },
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-gone' }] },
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'old-pane' }] },
+    { channel: 'runpane:secrets:set', args: [{ project: 'shop', name: 'PASSWORD', sites: ['https://shop.example', 'https://admin.shop.example'] }] },
+    { channel: 'runpane:secrets:set', args: [{ project: 'shop', name: 'PASSWORD', value: 'new_canary', sites: ['*'] }] },
   ]);
   for (const { stdout } of [...outputs.npm.slice(0, 5), ...outputs.npm.slice(7)]) {
     assert.ok(!stdout.includes('canary'), `runpane printed a secret value: ${stdout}`);
@@ -8584,6 +8829,8 @@ const checks = [
   checkWatchStreamParity,
   checkAutopilotParity,
   checkPanelsConversation,
+  checkRunCommand,
+  checkRunWaitExits,
   checkWatchUntilEvent,
   checkNotifyParity,
   checkDispatchWait,
