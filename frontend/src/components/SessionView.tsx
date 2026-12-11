@@ -17,7 +17,6 @@ import { SshView } from './SshView';
 import { LiveRegion } from './ui/LiveRegion';
 import '@xterm/xterm/css/xterm.css';
 import { useSessionView } from '../hooks/useSessionView';
-import { useGitActionsBesideAgent } from '../hooks/useAgentStatus';
 import { DetailPanel } from './DetailPanel';
 import { GitErrorDialog } from './session/GitErrorDialog';
 import { CommitMessageDialog } from './session/CommitMessageDialog';
@@ -1758,7 +1757,7 @@ export const SessionView = memo(() => {
   });
 
   // Create branch actions for the panel bar
-  const branchActions = useGitActionsBesideAgent(activeSession?.id, (() => {
+  const branchActions = (() => {
     if (!activeSession) return [];
     const busyReason = hook.isMerging
       ? 'Git operation already in progress'
@@ -1903,7 +1902,7 @@ export const SessionView = memo(() => {
         disabledReason: busyReason ?? ((!activeSession.gitStatus?.totalCommits || activeSession.gitStatus?.totalCommits === 0 || activeSession.gitStatus?.ahead === 0) ? 'No commits to merge' : undefined),
       }
     ];
-  })());
+  })();
 
   // Removed unused variables - now handled by panels
 

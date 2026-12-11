@@ -1,9 +1,6 @@
 import { usePanelStore } from '../stores/panelStore';
 import { rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
-import type { SessionContextValue } from '../contexts/sessionContextValue';
-
-type GitActions = NonNullable<SessionContextValue['gitBranchActions']>;
 
 /**
  * Session-level at-a-glance status for the sidebar / session list: the panels'
@@ -18,21 +15,6 @@ export function useSessionAgentDisplayStatus(sessionId: string): AgentDisplaySta
   const raw = usePanelStore((s) => rollupSessionAgentState(s.agentStatus, s.agentStatusSession, sessionId));
   const unseen = usePanelStore((s) => Boolean(s.unviewedCompletedActivity[sessionId]));
   return toAgentDisplayStatus(raw, unseen);
-}
-
-/** Whether any agent tab in the Pane is working, even while another tab there waits on the user. */
-export function useSessionAgentWorking(sessionId: string | null | undefined): boolean {
-  return usePanelStore((s) => Object.keys(s.agentStatus).some(panelId => s.agentStatus[panelId] === 'working' && s.agentStatusSession[panelId] === sessionId));
-}
-
-export const AGENT_WORKING_REASON = 'An agent is working in this Pane';
-
-/** Turns off a Pane's Git actions while an agent works there, except the two that leave its files and commits alone. */
-export function useGitActionsBesideAgent(sessionId: string | null | undefined, actions: GitActions): GitActions {
-  const working = useSessionAgentWorking(sessionId);
-  return working
-    ? actions.map(action => action.id === 'fetch' || action.id === 'push' ? action : { ...action, disabled: true, disabledReason: AGENT_WORKING_REASON })
-    : actions;
 }
 
 /** Per-panel display status for pane tabs. */

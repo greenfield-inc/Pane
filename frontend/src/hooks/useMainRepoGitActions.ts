@@ -4,7 +4,6 @@ import { API } from '../utils/api';
 import type { GitCommands, Session } from '../types/session';
 import { useConfigStore } from '../stores/configStore';
 import { useErrorStore } from '../stores/errorStore';
-import { useGitActionsBesideAgent } from './useAgentStatus';
 
 interface GitOperationResponse {
   success: boolean;
@@ -173,7 +172,7 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
       ? 'Session is currently running'
       : undefined;
   const gitStatus = session?.gitStatus;
-  const actions = useGitActionsBesideAgent(sessionId, useMemo(() => [
+  const actions = useMemo(() => [
     {
       id: 'fetch', label: 'Fetch', icon: RefreshCw, onClick: handleFetch,
       disabled: actionsBusy, variant: 'default' as const,
@@ -234,7 +233,7 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
         ? 'Checking remote tracking branch'
         : currentUpstream && !gitStatus?.ahead ? 'No commits to push' : undefined),
     },
-  ], [actionsBusy, busyReason, currentUpstream, gitCommands?.currentBranch, gitStatus, handleFetch, handlePull, handlePush, handleSoftReset, handleStash, handleStashPop, hasStash, isUpstreamLoaded]));
+  ], [actionsBusy, busyReason, currentUpstream, gitCommands?.currentBranch, gitStatus, handleFetch, handlePull, handlePush, handleSoftReset, handleStash, handleStashPop, hasStash, isUpstreamLoaded]);
 
   return {
     actions,
