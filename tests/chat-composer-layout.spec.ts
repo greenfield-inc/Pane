@@ -53,7 +53,7 @@ for (const width of [300, 360, 440, 520, 640]) {
 
 // QA of D-120: a window can be dragged down to ~100px. The row then keeps send and drops the rest,
 // instead of overlapping controls.
-// A working agent adds Queue and Stop to the row (F-18).
+// While the agent works the one button is Stop, and Queue once something is typed (F-18).
 for (const working of [false, true]) for (const width of [120, 150, 170, 200, 240, 260, 280, 300, 360]) {
   test(`no two controls overlap in a ${width}px column${working ? ' while the agent works' : ''}, and ${working ? 'Stop' : 'send'} is always there`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
@@ -96,7 +96,7 @@ for (const working of [false, true]) for (const width of [300, 360, 440, 520, 64
     const controls = await rowControls(page);
     const names = controls.map(control => control.name);
     expect(names).toContain('Dictate');
-    // Nothing is typed, so a working agent's row has Stop and no queue arrow.
+    // Nothing is typed, so a working agent's row has Stop and no Queue.
     expect(names).toEqual(['Attach image', 'Dictate', working ? 'Stop agent turn' : 'Send message']);
     for (const control of controls) {
       expect(control.x, `${control.name} starts inside`).toBeGreaterThanOrEqual(composer.x);
@@ -146,18 +146,21 @@ test('a mode that never asks is amber on the desktop row (D-267)', async ({ page
   await expect(page.getByRole('button', { name: /Mode: Accept edits/ })).not.toHaveAttribute('data-tone', 'warning');
 });
 
-test('while the agent works Stop is always there, and the queue arrow only with something to queue', async ({ page }) => {
+test('the one button is Stop while the agent works, then Queue in the same place once there is something to queue', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await open(page, 'width=640&working=1', 'Stop agent turn');
   const input = page.locator('textarea[data-chat-composer]');
   const queue = page.getByRole('button', { name: 'Queue message' });
+  const stop = page.getByRole('button', { name: 'Stop agent turn' });
   await expect(queue).toHaveCount(0);
+  const before = await stop.boundingBox();
   await input.fill('Then open the PR');
-  await expect(queue).toBeVisible();
+  await expect(stop).toHaveCount(0);
+  expect(await queue.boundingBox()).toEqual(before);
   await expect(queue).toHaveAttribute('title', /Send now \((⌘|Ctrl)/);
-  await expect(page.getByRole('button', { name: 'Stop agent turn' })).toBeVisible();
   await input.fill('');
   await expect(queue).toHaveCount(0);
+  await expect(stop).toBeVisible();
 });
 
 test('a draft keeps its last line in view when the chat gets narrower', async ({ page }) => {

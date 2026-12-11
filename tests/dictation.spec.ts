@@ -669,15 +669,18 @@ async function openComposer(page: Page, query: string): Promise<void> {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.setViewportSize({ width: 1000, height: 700 });
   await page.goto(`/chat-tab-composer.html?theme=dark&labels=opus&mode=acceptEdits&conversation=1&${query}`);
-  await expect(page.getByRole('button', { name: /^(Send|Queue) message$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^((Send|Queue) message|Stop agent turn)$/ })).toBeVisible();
 }
 
 const calls = (page: Page) => page.evaluate(() => window.qaCalls);
+/** The box's mic, whichever look it has. While it records, ✕ and ✓ stand in its place. */
+const chatMic = (page: Page) => page.getByTestId(/^(chat|dictation)-mic$/);
+const keep = (page: Page) => page.getByRole('button', { name: 'Put the words in the box' });
 
 test.describe('the chat composer\'s mic', () => {
   test('sits between the text and send, and starts dictation into this chat', async ({ page }, testInfo) => {
     await openComposer(page, 'width=640&dictation=key');
-    const mic = page.getByTestId('chat-mic');
+    const mic = chatMic(page);
     await expect(mic).toHaveAccessibleName('Dictate');
     const input = await page.getByRole('textbox', { name: /^Message / }).boundingBox();
     const send = await page.getByRole('button', { name: 'Send message' }).boundingBox();
@@ -690,14 +693,15 @@ test.describe('the chat composer\'s mic', () => {
     expect(await calls(page)).toEqual(['dictate:composer']);
   });
 
-  test('shows the words heard so far dimmed in the box after the draft, with a stop key and the time', async ({ page }, testInfo) => {
+  test('shows the words heard so far dimmed in the box after the draft, with ✕, ✓ and the time', async ({ page }, testInfo) => {
     await openComposer(page, 'width=640&dictation=key');
     const input = page.getByRole('textbox', { name: /^Message / });
     await input.fill('Before you push:');
     await page.evaluate(() => window.qaDictation('listening'));
     const preview = page.getByTestId('chat-dictation-preview');
     await expect(preview).toHaveText('Before you push: run the tests again and show me only the failures');
-    await expect(page.getByTestId('chat-mic')).toHaveAccessibleName('Stop dictation');
+    await expect(chatMic(page)).toHaveCount(0);
+    await expect(keep(page)).toBeVisible();
     await expect(page.getByTestId('dictation-timer')).toHaveText(/^0:0[7-9]$/);
     // The draft is untouched and can't be edited until the words land.
     await expect(input).toHaveValue('Before you push:');
@@ -710,7 +714,7 @@ test.describe('the chat composer\'s mic', () => {
     expect(await calls(page)).toEqual(['dictate:composer']);
 
     await page.evaluate(() => window.qaDictation('finishing'));
-    await expect(page.getByTestId('chat-mic')).toHaveAccessibleName('Finishing dictation');
+    await expect(page.getByRole('status', { name: 'Finishing dictation' })).toBeVisible();
     await expect(preview).toBeVisible();
     await page.locator('.chat-composer').screenshot({ path: testInfo.outputPath('chat-3-transcribing.png') });
 
@@ -774,9 +778,9 @@ test.describe('the chat composer\'s mic', () => {
 
   test('is dimmed and takes no press while another tab records or the voice setup is still loading', async ({ page }) => {
     await openComposer(page, 'width=640&dictation=elsewhere');
-    await expect(page.getByTestId('chat-mic')).toBeDisabled();
+    await expect(chatMic(page)).toBeDisabled();
     await page.evaluate(() => window.qaDictation('loading'));
-    await expect(page.getByTestId('chat-mic')).toBeDisabled();
+    await expect(chatMic(page)).toBeDisabled();
   });
 
   test('× hides "Set up dictation" on this device, and the mic comes back once there is a voice key', async ({ page }) => {
@@ -785,20 +789,20 @@ test.describe('the chat composer\'s mic', () => {
     // From the keyboard, focus goes to the box, not to nothing.
     await hide.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('chat-mic')).toHaveCount(0);
+    await expect(chatMic(page)).toHaveCount(0);
     await expect(hide).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: /^Message / })).toBeFocused();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
-    await expect(page.getByTestId('chat-mic')).toHaveCount(0);
+    await expect(chatMic(page)).toHaveCount(0);
     await page.evaluate(() => window.qaDictation('key'));
-    await expect(page.getByTestId('chat-mic')).toHaveAccessibleName('Dictate');
+    await expect(chatMic(page)).toHaveAccessibleName('Dictate');
   });
 
   for (const [width, size] of [[320, 44], [390, 44], [520, 28]]) {
     test(`with no voice key a ${width}px column has the plain mic with a dot, which opens setup`, async ({ page }) => {
       await openComposer(page, `width=${width}&dictation=no-key`);
-      const mic = page.getByTestId('chat-mic');
+      const mic = chatMic(page);
       await expect(mic).toHaveAccessibleName('Set up dictation');
       await expect(mic.locator('.chat-dictation-dot')).toBeVisible();
       await expect(mic.locator('.chat-chip-label')).toBeHidden();
@@ -813,7 +817,7 @@ test.describe('the chat composer\'s mic', () => {
 
   test('draws no mic where no dictation layer runs', async ({ page }) => {
     await openComposer(page, 'width=640');
-    await expect(page.getByTestId('chat-mic')).toHaveCount(0);
+    await expect(chatMic(page)).toHaveCount(0);
   });
 
   for (const state of ['key', 'no-key', 'listening', 'finishing']) for (const width of [300, 360, 440, 520, 640]) {
@@ -862,13 +866,13 @@ test.describe('recording into a chat', () => {
   test('puts the cleaned-up words after the draft and leaves them to review', async ({ page }) => {
     await openRecordingComposer(page);
     const input = page.getByRole('textbox', { name: /^Message / });
-    const mic = page.getByTestId('chat-mic');
+    const mic = chatMic(page);
     await input.fill('Before you push:');
     await mic.click();
-    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await expect(keep(page)).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await expect(page.getByTestId('chat-dictation-preview')).toHaveText('Before you push: run the tests again');
-    await mic.click();
+    await keep(page).click();
     await expect(input).toHaveValue('Before you push: ' + CLEANED);
     await expect(mic).toHaveAccessibleName('Dictate');
     expect(await sentTexts(page)).toEqual([]);
@@ -879,11 +883,12 @@ test.describe('recording into a chat', () => {
 
   test('"Send when I stop" sends the message as soon as the words are in', async ({ page }) => {
     await openRecordingComposer(page, { dictation_send_on_stop: 'true' });
-    const mic = page.getByTestId('chat-mic');
+    const mic = chatMic(page);
     await mic.click();
-    await expect(mic).toHaveAccessibleName('Stop dictation');
+    const stop = page.getByRole('button', { name: 'Stop and send' });
+    await expect(stop).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
-    await mic.click();
+    await stop.click();
     await expect.poll(() => sentTexts(page)).toEqual([CLEANED]);
     await expect(page.getByRole('textbox', { name: /^Message / })).toHaveValue('');
   });
@@ -891,7 +896,7 @@ test.describe('recording into a chat', () => {
   test('a blocked microphone leads to the system\'s settings and back: the note offers Try again, and it records', async ({ page }) => {
     await openRecordingComposer(page, {}, { microphone: 'denied' });
     const input = page.getByRole('textbox', { name: /^Message / });
-    const mic = page.getByTestId('chat-mic');
+    const mic = chatMic(page);
     const note = page.getByTestId('chat-dictation-note');
     await input.fill('Before you push:');
     await mic.click();
@@ -902,18 +907,34 @@ test.describe('recording into a chat', () => {
 
     await page.evaluate(() => { window.__voice.microphone = 'open'; });
     await note.getByRole('button', { name: 'Try again' }).click();
-    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await expect(keep(page)).toBeVisible();
     await expect(note).toHaveCount(0);
     await page.evaluate(() => window.__voice.say('run the tests again', true));
-    await mic.click();
+    await keep(page).click();
     await expect(input).toHaveValue('Before you push: ' + CLEANED);
+  });
+
+  test('✕ throws the words away and leaves the draft as it was', async ({ page }) => {
+    await openRecordingComposer(page);
+    const input = page.getByRole('textbox', { name: /^Message / });
+    await input.fill('Before you push:');
+    await chatMic(page).click();
+    await expect(keep(page)).toBeVisible();
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await expect(page.getByTestId('chat-dictation-preview')).toContainText('run the tests again');
+    await page.getByRole('button', { name: 'Throw the words away' }).click();
+    await expect(chatMic(page)).toHaveAccessibleName('Dictate');
+    await expect(page.getByTestId('chat-dictation-preview')).toHaveCount(0);
+    await expect(input).toHaveValue('Before you push:');
+    expect(await page.evaluate(() => window.__voice.microphonesLive())).toBe(0);
+    expect(await sentTexts(page)).toEqual([]);
   });
 
   test('after the options menu closes, typing goes to the message box again', async ({ page }) => {
     await openRecordingComposer(page);
     const input = page.getByRole('textbox', { name: /^Message / });
     await input.click();
-    await page.getByTestId('chat-mic').click({ button: 'right' });
+    await chatMic(page).click({ button: 'right' });
     const options = page.getByRole('menu', { name: 'Dictation options' });
     await expect(options).toBeVisible();
     await page.keyboard.press('Escape');
@@ -957,13 +978,13 @@ test.describe('Send while dictating', () => {
     test(`${name}: the words, the typed text and the image go as one message`, async ({ page }) => {
       await openRecordingComposer(page, {}, { query });
       const input = page.getByRole('textbox', { name: /^Message / });
-      const mic = page.getByTestId('chat-mic');
+      const mic = chatMic(page);
       await input.fill(draft);
       await pasteImage(page);
       await mic.click();
-      await expect(mic).toHaveAccessibleName('Stop dictation');
+      await expect(keep(page)).toBeVisible();
       await page.evaluate(() => window.__voice.say('run the tests again', true));
-      if (stopFirst) await mic.click();
+      if (stopFirst) await keep(page).click();
       await press(page);
       // The wait shows, and a second press adds nothing to it.
       await expect(page.getByRole('button', { name: 'Sending once your words are ready' })).toBeVisible();
@@ -978,9 +999,9 @@ test.describe('Send while dictating', () => {
 
   test('with an empty box, Send works while the words are on their way', async ({ page }) => {
     await openRecordingComposer(page);
-    const mic = page.getByTestId('chat-mic');
+    const mic = chatMic(page);
     await mic.click();
-    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await expect(keep(page)).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect.poll(() => sentTexts(page)).toEqual([CLEANED]);
@@ -994,11 +1015,11 @@ test.describe('Send while dictating', () => {
       await openRecordingComposer(page, {}, { modes });
       await page.evaluate(next => { window.__voice.transcribe = next; }, transcribe);
       const input = page.getByRole('textbox', { name: /^Message / });
-      const mic = page.getByTestId('chat-mic');
+      const mic = chatMic(page);
       await input.fill(draft);
       await pasteImage(page);
       await mic.click();
-      await expect(mic).toHaveAccessibleName('Stop dictation');
+      await expect(keep(page)).toBeVisible();
       await page.getByRole('button', { name: 'Send message' }).click();
       await expect(page.getByTestId('chat-dictation-note')).toContainText(reason);
       await expect(input).toHaveValue(draft);
@@ -1013,9 +1034,9 @@ test.describe('Send while dictating', () => {
   test('leaving the tab cancels the wait: the words stay in the box, unsent', async ({ page }) => {
     await openRecordingComposer(page);
     const input = page.getByRole('textbox', { name: /^Message / });
-    const mic = page.getByTestId('chat-mic');
+    const mic = chatMic(page);
     await mic.click();
-    await expect(mic).toHaveAccessibleName('Stop dictation');
+    await expect(keep(page)).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await page.getByRole('button', { name: 'Send message' }).click();
     const column = page.getByTestId('column');

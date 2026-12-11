@@ -132,10 +132,9 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 /* The empty box is one line: a hint too long for it is cut short instead of growing the box. */
 .chat-composer-line .chat-input:placeholder-shown { max-height:28px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .chat-composer-actions .chat-icon,.chat-composer-actions .chat-send { flex-shrink:0; }
-/* A window dragged very narrow (QA of D-120): the line keeps send (or Stop) and drops the mic, then +. */
+/* A window dragged very narrow (QA of D-120): the line keeps its send button and drops the mic, then +. */
 @container chat-composer (max-width:260px) { .chat-composer-line :is(.chat-dictation-setup,.chat-anchor-dictation) { display:none; } }
 @container chat-composer (max-width:200px) { .chat-composer-line .chat-composer-actions > .chat-icon { display:none; } }
-@container chat-composer (max-width:140px) { .chat-composer-line .chat-composer-end .chat-icon { display:none; } }
 .chat-anchor { display:flex; min-width:0; flex:0 1 auto; }
 /* Model and mode, in the row under the box: their names are cut short before anything overflows. */
 .chat-anchor-mode { flex-shrink:2; }
@@ -168,7 +167,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-composer-actions[data-layout=phone],.chat-composer-actions[data-layout=phone] .chat-composer-end { gap:0; }
 .chat-composer-actions[data-layout=phone] .chat-icon { width:44px; height:44px; border-radius:999px; color:var(--chat-foreground); }
 .chat-composer-actions[data-layout=phone] .chat-send { width:44px; height:44px; padding:8px; background-clip:content-box; }
-.chat-composer-actions[data-layout=phone] .chat-dictation-timer { line-height:44px; }
 .chat-composer-actions[data-layout=phone] .chat-input { min-height:44px; padding:10px 2px; }
 .chat-composer-actions[data-layout=phone] .chat-input:placeholder-shown { max-height:44px; }
 .chat-risk { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; color:var(--color-status-warning); }
@@ -190,19 +188,16 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-input-box > textarea { position:relative; }
 .chat-input-box > .chat-input-highlight { position:absolute; top:0; left:0; min-height:0; max-height:none; overflow:hidden; color:transparent; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; }
 .chat-input-box > .chat-queue-input.chat-input-highlight { top:1px; left:1px; border:0; background:transparent; }
-/* Dictation: the mic sits right of the text. Mic, stop key and spinner share one 28px box, so the row never shifts between them. */
+/* Dictation: the mic sits right of the text, left of the one Send, Stop or Queue button; ✕ and ✓ take its place while it records. */
 .chat-dictation-mic:disabled { opacity:.5; }
 .chat-dictation-mic:hover:not(:disabled) { background:var(--chat-muted); color:var(--chat-foreground); }
-.chat-dictation-stop { display:flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:999px; background:var(--color-status-error); color:var(--color-text-on-status-error); }
-.chat-dictation-mic[data-look=stop]:hover { background:transparent; }
 .chat-dictation-spinner { width:14px; height:14px; border-radius:999px; border:2px solid color-mix(in oklab,currentColor 25%,transparent); border-top-color:currentColor; animation:chat-spin 1s linear infinite; }
 @media (prefers-reduced-motion:reduce) { .chat-dictation-spinner { animation:none; } }
 /* Recording: a red dot and the time, in the place of the box's +. */
-.chat-dictation-recording { display:inline-flex; flex-shrink:0; align-items:center; align-self:center; gap:8px; min-width:30px; padding:0 4px 0 8px; }
+.chat-dictation-recording { display:inline-flex; flex-shrink:0; align-items:center; align-self:flex-end; gap:8px; height:28px; padding:0 4px 0 8px; }
 .chat-dictation-live { width:9px; height:9px; border-radius:999px; background:var(--chat-muted-foreground); }
 .chat-dictation-live[data-on] { background:var(--color-status-error); }
 .chat-dictation-time { font-size:14px; font-variant-numeric:tabular-nums; color:var(--chat-muted-foreground); }
-.chat-dictation-timer { line-height:28px; flex-shrink:0; margin:0 4px 0 2px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-status-error); }
 /* No voice key: "Set up dictation" in a pill with its ×; a narrow line has the plain mic with an amber dot. */
 .chat-anchor-dictation { display:flex; flex:0 0 auto; }
 .chat-dictation-setup { display:inline-flex; align-items:center; flex-shrink:0; gap:6px; height:28px; padding:0 4px 0 0; border:1px solid var(--chat-border); border-radius:999px; font-size:13px; color:var(--chat-muted-foreground); }
@@ -213,6 +208,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-setup-hide:hover { background:color-mix(in oklab,var(--chat-foreground) 18%,var(--chat-background)); }
 .chat-dictation-glyph { position:relative; display:inline-flex; flex-shrink:0; }
 .chat-dictation-dot { display:none; position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
+.chat-dictation-mic .chat-dictation-dot { display:block; }
 @container chat-composer (max-width:560px) {
   .chat-dictation-setup { height:auto; padding:0; border:0; color:var(--chat-foreground); }
   .chat-dictation-setup-open { justify-content:center; width:28px; height:28px; padding:0; border-radius:8px; }
@@ -221,6 +217,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
   .chat-dictation-setup .chat-chip-icon { width:16px; height:16px; }
   .chat-dictation-dot { display:block; }
 }
+.chat-composer-actions[data-layout=phone] .chat-dictation-recording { height:44px; }
 .chat-composer-actions[data-layout=phone] .chat-dictation-setup-open { width:44px; height:44px; border-radius:999px; }
 /* While listening, the box shows the draft and the words heard so far; the text area keeps focus underneath, read-only. */
 .chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }

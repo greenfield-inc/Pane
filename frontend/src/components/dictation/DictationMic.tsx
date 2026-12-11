@@ -1,10 +1,10 @@
 /**
- * The dictation mic on desktop, for a chat tab's composer row and a
- * terminal's hover toolbar. Both read one recording from the dictation store
- * and draw it the same way: the mic, a red stop key with the elapsed time
- * while listening, a spinner while the text is cleaned up, and a way to set
- * it up when this machine has no voice key. A right-click (or a long
- * press) on the mic opens its options.
+ * The dictation mic on desktop, for a chat's message box, an approval's reply
+ * boxes and a terminal's hover toolbar. All read one recording from the
+ * dictation store. While it listens a box has ✕ and ✓ in the mic's place, and
+ * the terminal a red stop key with the elapsed time; both show a spinner while
+ * the text is cleaned up, and a way to set it up when this machine has no voice
+ * key. A right-click (or a long press) on the mic opens its options.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Check, Mic, Square, X } from 'lucide-react';
@@ -156,8 +156,8 @@ function keepFocus(event: { preventDefault(): void }) {
 export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: PanelDictation; onSetupHidden: () => void }) {
   const setupHidden = useDictationStore(state => state.setupHidden && !state.host?.availableModes.length);
   if (!dictation.ready || (setupHidden && dictation.phase === 'idle')) return null;
-  const { mic, shortcut } = dictation;
-  if (mic.look === 'setup') {
+  const { mic } = dictation;
+  if (mic.look === 'setup' && dictationTransport().opensSettings) {
     return <span className="chat-dictation-setup"><DictationOptions className="chat-anchor-dictation" position="top-left">
       <button type="button" className="chat-dictation-setup-open" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
         onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
@@ -171,41 +171,26 @@ export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: Pane
       </button>
     </span>;
   }
-  if (mic.look === 'busy') {
-    return <span role="status" aria-label={mic.label} title={mic.label} className="chat-icon chat-dictation-mic" data-testid="chat-mic" data-look="busy"><i className="chat-dictation-spinner" aria-hidden /></span>;
-  }
-  if (mic.look === 'stop') {
-    return <>
-      <button type="button" className="chat-icon chat-dictation-mic" data-testid="chat-mic" data-look="stop" aria-label={mic.label} title={withShortcut('Stop', shortcut)}
-        onMouseDown={keepFocus} onClick={dictation.toggle}>
-        <span className="chat-dictation-stop"><Square className="h-3 w-3 fill-current" aria-hidden /></span>
-      </button>
-      <DictationTimer startedAt={dictation.startedAt} className="chat-dictation-timer" />
-    </>;
-  }
-  return <DictationOptions className="chat-anchor-dictation" position="top-left">
-    <button type="button" className="chat-icon chat-dictation-mic" data-testid="chat-mic" data-look="mic" aria-label={mic.label} title={withShortcut(mic.label, shortcut)} disabled={mic.dimmed}
-      onMouseDown={keepFocus} onClick={dictation.toggle}>
-      <Mic className="h-4 w-4" aria-hidden />
-    </button>
-  </DictationOptions>;
+  return <DictationControls dictation={dictation} />;
 }
 
 /**
  * A box's dictation, left of its Send: the mic, or while it records ✕ (throw the words away) and
- * ✓ (put them in the box). Send ends the recording too, and sends the words. With no voice key the
+ * ✓ (put them in the box, or send them with "Send when I stop" on). Send ends the recording too, and sends the words. With no voice key the
  * mic carries an amber dot, and a press says how to add one.
  */
 export function DictationControls({ dictation, sendsOnStop = true }: { dictation: PanelDictation; /** "Send when I stop" applies to this box, so its options list it. */ sendsOnStop?: boolean }) {
+  const stopSends = useDictationStore(state => state.sendOnStop) && sendsOnStop;
   if (!dictation.ready) return null;
   const { mic, phase, shortcut } = dictation;
+  const finish = stopSends ? 'Stop and send' : 'Put the words in the box';
   if (phase !== 'idle') {
     return <>
       <button type="button" className="chat-icon" data-testid="dictation-cancel" aria-label="Throw the words away" title="Throw the words away" onMouseDown={keepFocus} onClick={dictation.cancel}>
         <X className="h-4 w-4" aria-hidden />
       </button>
       {phase === 'listening'
-        ? <button type="button" className="chat-icon" data-testid="dictation-finish" aria-label="Put the words in the box" title={withShortcut('Put the words in the box', shortcut)} onMouseDown={keepFocus} onClick={dictation.toggle}>
+        ? <button type="button" className="chat-icon" data-testid="dictation-finish" aria-label={finish} title={withShortcut(finish, shortcut)} onMouseDown={keepFocus} onClick={dictation.toggle}>
           <Check className="h-4 w-4" aria-hidden />
         </button>
         : <span role="status" aria-label={mic.label} title={mic.label} className="chat-icon"><i className="chat-dictation-spinner" aria-hidden /></span>}
@@ -226,7 +211,10 @@ export function DictationRecording({ dictation }: { dictation: PanelDictation })
   if (dictation.phase === 'idle') return null;
   return <span className="chat-dictation-recording" data-testid="dictation-recording">
     <i className="chat-dictation-live" data-on={dictation.phase === 'listening' || undefined} aria-hidden />
-    {dictation.phase === 'listening' && <DictationTimer startedAt={dictation.startedAt} className="chat-dictation-time" />}
+    {dictation.phase === 'listening'
+      ? <DictationTimer startedAt={dictation.startedAt} className="chat-dictation-time" />
+      // Its space stays while the words are read, so the text beside it doesn't move.
+      : <span className="chat-dictation-time invisible" aria-hidden>0:00</span>}
   </span>;
 }
 

@@ -4,7 +4,7 @@ import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, ThreadPrimitive,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
-import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, LoaderCircle, Paperclip, Plus, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, ListPlus, LoaderCircle, Paperclip, Plus, Square, X } from 'lucide-react';
 import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
@@ -24,7 +24,7 @@ import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
-import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
+import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
@@ -92,11 +92,22 @@ function Attachment() {
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
-/** Send, or Queue while the agent works. During a dictation it is on even with an empty box: the words are on their way. */
-function SendButton({ label, title, className, dictation, disabled, onSend }: { label: string; title: string; className: string; dictation: PanelDictation; disabled: boolean; onSend: (event: FormEvent | MouseEvent) => void }) {
-  if (dictation.phase === 'idle') return <ComposerPrimitive.Send aria-label={label} title={title} className={className} onClick={onSend}><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>;
-  if (dictation.sending) return <button type="submit" aria-label="Sending once your words are ready" title="Sending once your words are ready" aria-busy className={className}><i className="chat-dictation-spinner" aria-hidden /></button>;
-  return <button type="submit" aria-label={label} title={title} disabled={disabled} className={className}><ArrowUp className="h-4 w-4" /></button>;
+/**
+ * The message box's one button, the same place and size in every state: Send; Stop while the agent
+ * works and there is nothing to send; Queue, what Enter does then, once there is. During a
+ * dictation it is on even with an empty box: the words are on their way.
+ */
+function SendStopQueueButton({ working, steers, dictation, disabled, onSend, onStop }: { working: boolean; steers?: boolean; dictation: PanelDictation; disabled: boolean; onSend: (event: FormEvent | MouseEvent) => void; onStop: () => void }) {
+  const empty = useAuiState(state => state.composer.isEmpty);
+  const dictating = dictation.phase !== 'idle';
+  if (working && empty && !dictating) return <button type="button" aria-label="Stop agent turn" title="Stop" className="chat-send" onClick={onStop}><Square className="h-3.5 w-3.5 fill-current" /></button>;
+  if (dictation.sending) return <button type="submit" aria-label="Sending once your words are ready" title="Sending once your words are ready" aria-busy className="chat-send"><i className="chat-dictation-spinner" aria-hidden /></button>;
+  const label = working ? 'Queue message' : 'Send message';
+  const title = working ? `Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(steers)}` : label;
+  const icon = working ? <ListPlus className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />;
+  return dictating
+    ? <button type="submit" aria-label={label} title={title} disabled={disabled} className="chat-send">{icon}</button>
+    : <ComposerPrimitive.Send aria-label={label} title={title} className="chat-send" onClick={onSend}>{icon}</ComposerPrimitive.Send>;
 }
 
 /** A window scrolled back from the newest message reads the newest window again first. */
@@ -904,7 +915,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
           <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
           <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
+            {dictation.phase !== 'idle' ? <DictationRecording dictation={dictation} /> : attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
@@ -973,12 +984,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           </div>
             {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
             <div className="chat-composer-end">
-              {working
-                ? <>
-                  <SendButton label="Queue message" title={`Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(view?.sendNowSteers)}`} className="chat-icon" dictation={dictation} disabled={sendDisabled} onSend={onSend} />
-                  <button type="button" aria-label="Stop agent turn" title="Stop" className="chat-send" onClick={() => void act(() => client.cancel(panelId))}><Square className="h-3.5 w-3.5 fill-current" /></button>
-                </>
-                : <SendButton label="Send message" title="Send message" className="chat-send" dictation={dictation} disabled={sendDisabled} onSend={onSend} />}
+              <SendStopQueueButton working={working} steers={view?.sendNowSteers} dictation={dictation} disabled={sendDisabled} onSend={onSend} onStop={() => void act(() => client.cancel(panelId))} />
             </div>
           </div>
         </ComposerPrimitive.Root>}

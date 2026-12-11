@@ -430,10 +430,11 @@ composer marks it in amber like a mode that never asks.
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
 - The composer is one line: **+** (attach), the text, the mic, then send. It
   grows upward as the text grows, with attachments on top, and the buttons stay
-  at the bottom. While a turn runs **Stop** is always there, and the queue arrow
-  joins it only while there is a draft or an attachment; its tooltip names the
-  send-now keys. In a window dragged very narrow the line drops the mic, then
-  **+**, then the queue arrow, and keeps send or Stop.
+  at the bottom. The last button is the one thing to do next, always in the same
+  place: **Send**; **Stop** while a turn runs and the box is empty; **Queue**
+  (a list with a plus, what Enter does then) once there is a draft or an
+  attachment, its tooltip naming the send-now keys. In a window dragged very
+  narrow the line drops the mic, then **+**, and keeps that button.
 - The row under the composer ends with a menu showing model and effort together
   ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
   are left off the button, never from the menu) with a chevron, the permission
@@ -447,13 +448,13 @@ composer marks it in amber like a mode that never asks.
   `thought_level`), or by its id when the agent sends none. At phone width
   (the PWA, and any chat whose composer is under 480px) it is the same menu with
   44px fields, and the mode button and its choices are 44px too. The phone app has a row
-  of its own: **+**, the model with its effort muted, then send, with the mode in
-  that button's sheet. **Stop** (or Esc in the composer) cancels the turn.
+  of its own: **+**, the model with its effort muted, the mic, then the same one
+  button, with the mode in the model button's sheet. **Stop** (or Esc in the composer) cancels the turn.
   On desktop a **mic** sits right of the text: it dictates into the message box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
-  so far show dimmed after the draft, the mic is a red stop key with the elapsed time, and the mic,
-  the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows and Linux) or Esc ends it; the cleaned-up
-  text then joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
+  so far show dimmed after the draft, a red dot with the elapsed time stands where **+** was, and **✕** and
+  **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
+  Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
   ends the recording, and the message goes once its words are in the box; the button spins until then. When
   no words come back, nothing is sent and the line above the box says why. With no voice key the mic reads **Set up dictation** and opens
   Settings › Integrations; its **×** hides it on this device for good
@@ -463,7 +464,7 @@ composer marks it in amber like a mode that never asks.
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
   to another tab stops the recording; its words wait in this chat's box, unsent. The web client's chat
-  tab has no mic. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
+  tab has the same mic, using the voice keys of the computer it is connected to. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
   `frontend/src/controller/ControllerDictation.tsx` owns.
   What `@`, `$` and `/` open is under [Files and skills in a message](#files-and-skills-in-a-message).
 - The input grows with its text to about 40% of the chat's height (never less
