@@ -126,6 +126,9 @@ export function chatTabLastMessage(manager: ChatTabManager, panel: ToolPanel, li
 
 /** `ready`/`idle`: a turn ended and nothing is queued. A pending approval or question returns at once as blocked. */
 export async function waitForChatTab(manager: ChatTabManager, panel: ToolPanel, request: RunpanePanelWaitRequest): Promise<RunpanePanelWaitResult> {
+  if (request.condition === 'exit') {
+    throw new PaneError('ERR_RUNPANE_CHAT_HAS_NO_EXIT', `Panel ${panel.id} is a chat tab: its agent stays open after each answer, so there is no exit to wait for.`, `Wait for its answer with \`runpane panels wait --panel ${panel.id} --for idle\`.`);
+  }
   const started = Date.now();
   const timeout = request.timeoutMs ?? 30_000;
   const interval = Math.max(25, request.intervalMs ?? 250);

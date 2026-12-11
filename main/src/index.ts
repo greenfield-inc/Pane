@@ -2041,18 +2041,8 @@ if (launchRemoteSetup) {
     const shutdownStartTime = Date.now();
     logToFile('Phase 1: sending Ctrl+C to all terminals');
     console.log('[Main] Graceful shutdown: sending Ctrl+C to all terminals...');
-    const signaledPanels = terminalPanelManager.sendCtrlCToAll();
+    const signaledPanels = await terminalPanelManager.interruptAllTerminals();
     logToFile(`Signaled ${signaledPanels.length} terminals: ${signaledPanels.join(', ')}`);
-    if (signaledPanels.length > 0) {
-      // Send a second Ctrl+C after a short delay to ensure Claude exits
-      await new Promise(resolve => setTimeout(resolve, 200));
-      terminalPanelManager.sendCtrlCToAll();
-      logToFile('Sent second Ctrl+C, waiting 2s...');
-      // Wait for Claude to fully exit and release session locks
-      console.log(`[Main] Waiting for ${signaledPanels.length} terminal(s) to exit (2s)...`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      logToFile('2s wait complete');
-    }
 
     // Phase 2: Save terminal states and mark CLI agent terminals as interrupted
     logToFile('Phase 2: saving terminal states');
