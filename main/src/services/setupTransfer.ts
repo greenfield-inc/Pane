@@ -452,7 +452,7 @@ const sectionSchemas = {
     defaultSessionResume: resumeField,
     defaultSessionProfile: stringField,
     defaultSessionPinned: booleanField,
-    defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore')),
+    defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore', 'auto')),
     defaultModel: stringField,
   }),
   customCommands: boundary.array(boundary.object({

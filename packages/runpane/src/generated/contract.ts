@@ -153,6 +153,10 @@ const CONTRACT_SECTION_9 = {
         "fullAccessArgs": [
           "--dangerously-skip-permissions"
         ],
+        "autoModeArgs": [
+          "--permission-mode",
+          "auto"
+        ],
         "hotkey": "mod+alt+3",
         "promptArgument": true,
         "configDir": ".claude",

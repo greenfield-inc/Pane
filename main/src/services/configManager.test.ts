@@ -57,6 +57,16 @@ describe('ConfigManager appearance persistence', () => {
     expect(relaunched.getConfig().keymapNotice).toBe('seen');
   });
 
+  it('keeps the Claude auto permission mode across a restart, and ignore stays the default', async () => {
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().defaultPermissionMode).toBe('ignore');
+    await manager.updateConfig({ defaultPermissionMode: 'auto' });
+    const relaunched = new ConfigManager();
+    await relaunched.initialize();
+    expect(relaunched.getConfig().defaultPermissionMode).toBe('auto');
+  });
+
   it('drops hand-edited custom links that Settings › Links could not show', async () => {
     const jira = { enabled: true, id: 'jira', label: 'Jira', pattern: 'PROJ-\\d+', urlTemplate: 'https://example.atlassian.net/browse/$0' };
     await fs.writeFile(configPath, JSON.stringify({ customLinks: [jira, { id: 'half', pattern: 'X-\\d+' }] }));

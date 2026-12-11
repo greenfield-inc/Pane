@@ -58,6 +58,17 @@ export interface AnalyticsIdentity {
 export type HtmlFileOpenMode = 'preview' | 'source';
 
 /**
+ * How Pane launches Claude Code. `ignore` (the default) passes
+ * `--dangerously-skip-permissions`; `auto` makes the Claude terminal tabs Pane
+ * launches pass `--permission-mode auto` instead, Claude Code's auto mode;
+ * `approve` routes the headless Claude panel's permission requests through Pane
+ * (terminal tabs treat it as `ignore`). The per-Pane and per-session
+ * `permissionMode` values stay `'approve' | 'ignore'`: they set the headless
+ * panel, which has no auto mode.
+ */
+export type DefaultPermissionMode = 'approve' | 'ignore' | 'auto';
+
+/**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
  */
@@ -87,8 +98,8 @@ export interface AppConfig {
   systemPromptAppend?: string;
   // Custom claude executable path (for when it's not in PATH)
   claudeExecutablePath?: string;
-  // Permission mode for all sessions
-  defaultPermissionMode?: 'approve' | 'ignore';
+  // How Pane launches Claude: see DefaultPermissionMode
+  defaultPermissionMode?: DefaultPermissionMode;
   // Default model for new sessions
   defaultModel?: string;
   // Default agent used by the global Pane Chat orchestrator terminal
@@ -280,7 +291,7 @@ export interface UpdateConfigRequest {
   voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: DefaultPermissionMode;
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;

@@ -249,7 +249,7 @@ export interface CliPanelSettings {
   /** Default model to use */
   defaultModel?: string;
   
-  /** Default permission mode */
+  /** Default permission mode for a Pane's headless panel: a per-Pane value, which never holds the global `auto` (DefaultPermissionMode). */
   defaultPermissionMode?: 'approve' | 'ignore';
   
   /** Whether to show tool calls */

@@ -19,6 +19,12 @@ import { SessionImportSettingsRow } from '../../sessionImport/SessionImportSetti
 const paneChatAgentOptions = visibleAgentPresets().map(({ id }) => ({ id, label: PANE_CHAT_AGENT_LABELS[id] }));
 
 type McpToolsetChoice = 'core' | 'all';
+type ClaudePermissionChoice = 'ignore' | 'auto';
+const claudePermissionOptions: { id: ClaudePermissionChoice; label: string }[] = [
+  { id: 'ignore', label: 'Skip prompts' },
+  { id: 'auto', label: 'Auto mode' },
+];
+
 const mcpToolsetOptions: { id: McpToolsetChoice; label: string }[] = [
   { id: 'core', label: 'Core' },
   { id: 'all', label: 'All' },
@@ -193,6 +199,19 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
       </SettingsSection>
 
       <SettingsSection title="Claude CLI">
+        <SettingRow
+          settingId="claude-permission-mode"
+          label="Claude permission mode"
+          description="How Pane starts Claude Code in its tabs, including Session tabs. Skip prompts passes --dangerously-skip-permissions, which Claude Code asks you to accept before it starts. Auto mode passes --permission-mode auto: Claude works on routine steps without asking and checks riskier ones first. Auto mode needs a Claude Code version and plan that offer it (claude --help lists auto under --permission-mode); if tabs fail to start, choose Skip prompts and restart them. Applies the next time each Claude tab starts or restarts. A custom command you wrote runs as you wrote it."
+          saveState={persistence.saveStates['claude-permission-mode']}
+        >
+          <SegmentedControl<ClaudePermissionChoice>
+            label="Claude permission mode"
+            value={config.defaultPermissionMode === 'auto' ? 'auto' : 'ignore'}
+            options={claudePermissionOptions}
+            onChange={(value) => void persistence.saveConfig('claude-permission-mode', { defaultPermissionMode: value })}
+          />
+        </SettingRow>
         <SettingRow
           settingId="claude-executable"
           label="Custom Claude executable"

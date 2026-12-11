@@ -149,5 +149,9 @@ their names from Pane's `config.json`; run scripts use `build_script`,
 `user_preferences` keys `auto_rename_sessions_to_pr`, `sidebar_pane_row_layout`,
 `sidebar_attention_inbox`, `at_terminal_paste_mode` and `at_terminal_line_count`.
 Readers ignore sections and keys they don't know, so a new section keeps
-`version: 1`; the version changes only for a breaking change. The code is in
+`version: 1`; the version changes only for a breaking change. A new value in a
+key they do know is different: a Pane from before the Claude permission mode's
+Auto mode refuses a file whose Agent presets hold `defaultPermissionMode: "auto"`
+(the section is malformed, and nothing is imported). Choose Skip prompts before
+exporting, or update Pane on the other computer. The code is in
 `main/src/services/setupTransfer.ts` and `shared/types/setupTransfer.ts`.

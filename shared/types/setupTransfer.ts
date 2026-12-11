@@ -7,6 +7,7 @@ import type { AppearanceMode, Theme } from './appearance';
 import type { SessionRetention } from './orchestrationSession';
 import type { CustomLink } from './customLinks';
 import type { TerminalOptionAsMeta } from '../terminal/terminalKeyPolicy';
+import type { DefaultPermissionMode } from './config';
 
 /**
  * A Pane setup file (`pane-setup-YYYY-MM-DD.json`): an allowlisted copy of one
@@ -50,7 +51,7 @@ export interface SetupAgentPresets {
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
   defaultSessionPinned?: boolean;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: DefaultPermissionMode;
   defaultModel?: string;
 }
 

@@ -85,6 +85,7 @@ export type SettingsSettingId =
   | 'agent-skill'
   | 'agent-context'
   | 'session-defaults'
+  | 'claude-permission-mode'
   | 'claude-executable'
   | 'session-import'
   | 'commit-footer'
