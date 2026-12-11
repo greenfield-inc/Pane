@@ -80,6 +80,10 @@ interface ResolvedReportRange {
   bucket: 'hour' | 'day';
 }
 
+function providerOf(row: TokenRow): UsageProvider {
+  return row.provider === 'codex' ? 'codex' : 'claude';
+}
+
 function emptyTotals(): UsageTotals {
   return {
     inputTokens: 0,
@@ -138,7 +142,7 @@ function foldPaneSlice(rows: TokenRow[]) {
   const byModel = rows
     .map(row => ({
       model: row.model,
-      provider: row.provider === 'codex' ? 'codex' as const : 'claude' as const,
+      provider: providerOf(row),
       ...foldTotals([row]),
     }))
     .sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd);
@@ -197,7 +201,7 @@ export class UsageAggregator {
 
     return rows.map(row => ({
       model: row.model,
-      provider: row.provider === 'codex' ? 'codex' as const : 'claude' as const,
+      provider: providerOf(row),
       ...foldTotals([row]),
     })).sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd || b.totalTokens - a.totalTokens);
   }
@@ -450,7 +454,7 @@ export class UsageAggregator {
       if (daily.at(-1)?.date !== date) daily.push({ date, models: [] });
       daily.at(-1)!.models.push({
         model: row.model,
-        provider: row.provider === 'codex' ? 'codex' : 'claude',
+        provider: providerOf(row),
         inputTokens: row.input_tokens,
         outputTokens: row.output_tokens,
         cacheReadTokens: row.cache_read_tokens,

@@ -209,7 +209,7 @@
   },
   "main/src/services/usage/usageAggregator.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
-    "count": 6
+    "count": 3
   },
   "main/src/services/usage/usageManager.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
