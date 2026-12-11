@@ -54,7 +54,7 @@ irm https://runpane.com/install.ps1 | iex
 <div align="center">
 
 <a href="https://runpane.com" title="Click on this image to see more themes and demo">
-  <img src="assets/readme-remote-pane.png" alt="Pane desktop app and Remote Pane mobile browser app" title="Pane desktop app and Remote Pane mobile browser app" width="100%">
+  <img src="assets/readme-remote-pane.png" alt="Pane on a Mac: a Session asks which dark mode to ship, with both looks open in Pane's browser. The same question is open in Pane for Android." title="Pane on desktop and phone" width="100%">
 </a>
 
 [![AGPL-3.0 License](https://img.shields.io/badge/License-AGPL--3.0-555555.svg?labelColor=333333&color=666666)](./LICENSE)
