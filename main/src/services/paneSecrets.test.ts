@@ -7,7 +7,7 @@ import { paneSecretReferenceProblem } from '../../../shared/types/paneSecrets';
 import { LoginUseLog } from './paneLogins';
 import { SecretLeaseStore } from './secretLeases';
 import { macKeychain, type SecurityRunner } from './keychain';
-import { fileSecretBackend, keychainSecretBackend, PaneSecretStore, type SecretEncryption } from './paneSecrets';
+import { fileSecretBackend, keychainSecretBackend, PaneSecretStore, type SecretEncryption, type SecretValueBackend } from './paneSecrets';
 
 const tempDirs: string[] = [];
 
@@ -264,7 +264,6 @@ describe('PaneSecretStore logins', () => {
   it('moves a plain secret onto its sites: filled there, in no command, and listed with no value', async () => {
     const { store, config, file } = await loginStore();
     await store.set('bank', 'PIN', VALUE);
-    await expect(store.readLogin('bank', 'PIN')).rejects.toMatchObject({ code: 'SECRET_NOT_LOGIN' });
 
     await store.setSites('bank', 'PIN', [SITE]);
 
@@ -405,6 +404,122 @@ describe('PaneSecretStore logins', () => {
     await two.store.applyReferencesFromSync(exported);
     expect(two.store.sitesOf('bank', 'PIN')).toEqual([SITE]);
     expect(two.store.referenceOf('bank', 'PIN')).toBe('op://Private/Bank/pin');
+  });
+});
+
+describe('PaneSecretStore normal secrets on websites', () => {
+  const VALUE = 'canary-normal-8d41';
+  const SITE = 'https://shop.example';
+
+  async function machine(values?: (backend: SecretValueBackend) => SecretValueBackend, aheadMs = 0) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-normal-'));
+    tempDirs.push(dir);
+    const config = memoryConfig();
+    const backend = fileSecretBackend(path.join(dir, 'secrets.json'), fakeEncryption(true));
+    const leases = new SecretLeaseStore({ directory: dir, values: backend });
+    const store = new PaneSecretStore(config, values?.(backend) ?? backend, () => 'studio', () => new Date(Date.now() + aheadMs), () => undefined, () => leases);
+    return { store, config, leases };
+  }
+
+  it('fills a secret saved before websites existed, on any site, and still gives it to commands', async () => {
+    const { store } = await machine();
+    await store.set('shop', 'PASSWORD', VALUE);
+    expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [], anySite: true });
+    expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
+  });
+
+  it('keeps a saved website as where it starts, through a new value, until it is cleared or the secret is deleted', async () => {
+    const { store } = await machine();
+    await store.set('shop', 'PASSWORD', VALUE, ['shop.example/login']);
+    expect(store.list()).toMatchObject([{ name: 'PASSWORD', startSites: [SITE] }]);
+    await store.set('shop', 'PASSWORD', 'newer');
+    expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: 'newer', sites: [SITE], anySite: true });
+    await store.setStartSites('shop', 'PASSWORD', ['*']);
+    expect(store.fillSites('shop', 'PASSWORD')).toEqual({ sites: [], anySite: true });
+    await store.setStartSites('shop', 'PASSWORD', [SITE]);
+    await store.delete('shop', 'PASSWORD');
+    await store.set('shop', 'PASSWORD', VALUE);
+    expect(store.fillSites('shop', 'PASSWORD')).toEqual({ sites: [], anySite: true });
+  });
+
+  it('turns strict on and off with the same value, keeping the website as where it starts', async () => {
+    const { store } = await machine();
+    await store.set('shop', 'PASSWORD', VALUE);
+    await store.setSites('shop', 'PASSWORD', [SITE]);
+    await expect(store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+    await expect(store.setStartSites('shop', 'PASSWORD', ['https://evil.test'])).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+
+    await store.setNormal('shop', 'PASSWORD', [SITE]);
+    expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
+    expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE], anySite: true });
+  });
+
+  it('loses no value, and stays strict, when turning strict off fails partway', async () => {
+    for (const broken of ['write', 'remove'] as const) {
+      let failing = false;
+      const { store } = await machine(backend => ({
+        ...backend,
+        [broken]: async (key: string, value: string) => {
+          if (failing) throw new Error('keychain locked');
+          return broken === 'write' ? backend.write(key, value) : backend.remove(key);
+        },
+      }));
+      await store.setLogin('shop', 'PASSWORD', VALUE, [SITE]);
+      failing = true;
+      await expect(store.setNormal('shop', 'PASSWORD', [SITE])).rejects.toMatchObject({ code: 'SECRET_WRITE_FAILED' });
+      expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE] });
+      await expect(store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+      failing = false;
+      await store.setNormal('shop', 'PASSWORD', [SITE]);
+      expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
+    }
+  });
+
+  it('carries the website, and strict turned off, to another machine, and the secret to one that ignores the website', async () => {
+    // Strict is turned on where the clock runs ahead, and off where it doesn't: the later change still wins.
+    const [one, two, older] = [await machine(), await machine(undefined, 120_000), await machine()];
+    const sync = async (from: typeof one) => {
+      const secrets = await from.store.exportForSync();
+      const logins = await from.store.exportLoginsForSync();
+      for (const { store } of [one, two, older]) {
+        await store.applyFromSync(secrets);
+        await store.applyLoginsFromSync(logins);
+      }
+      // The older machine drops the field it doesn't know.
+      for (const { store } of [one, two]) await store.applyStartSitesFromSync(from.store.exportStartSitesForSync());
+    };
+    await one.store.set('shop', 'PASSWORD', VALUE);
+    await sync(one);
+    await two.store.setSites('shop', 'PASSWORD', [SITE]);
+    await sync(two);
+    await expect(one.store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+    await one.store.setNormal('shop', 'PASSWORD', [SITE]);
+    await sync(one);
+    expect(await two.store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE], anySite: true });
+    expect(await older.store.read('shop', 'PASSWORD')).toBe(VALUE);
+    expect(JSON.stringify(one.store.exportStartSitesForSync())).not.toContain(VALUE);
+  });
+
+  it('from 1Password, fills under its live lease, and a lease started while strict keeps it strict', async () => {
+    const { store, leases } = await machine();
+    const reference = 'op://Dev/Shop/password';
+    const lease = (sites?: string[]) => leases.grant({ project: 'shop', secrets: [{ name: 'PASSWORD', reference, value: VALUE, sites }], expiresInMs: 60_000, requestedBy: 'test', grantedOn: 'studio' });
+    await store.setReference('shop', 'PASSWORD', reference);
+    await store.setStartSites('shop', 'PASSWORD', [SITE]);
+    await expect(store.readLogin('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_LEASE_ENDED' });
+    await lease();
+    expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE], anySite: true });
+    await leases.endAll();
+
+    await store.setSites('shop', 'PASSWORD', [SITE]);
+    await lease([SITE]);
+    await store.setNormal('shop', 'PASSWORD', [SITE]);
+    expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE] });
+    await expect(store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN', next: expect.stringContaining('runpane secrets lease --project shop PASSWORD') });
+    await leases.endAll();
+    await lease();
+    expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
+    leases.dispose();
   });
 });
 

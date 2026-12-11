@@ -1,6 +1,6 @@
 /**
- * Pane secrets: named values any agent on the person's hosts can use through
- * `runpane secrets exec`, addressed as `<project>/<NAME>`. Every saved host keeps
+ * Pane secrets: named values any agent on the person's hosts can use in commands
+ * (`runpane secrets exec`) and in web pages (`runpane browser fill`), addressed as `<project>/<NAME>`. Every saved host keeps
  * a copy; values live only in the host's OS store, never in config.json.
  */
 import { PaneError } from '../paneError';
@@ -14,8 +14,16 @@ export interface PaneSecretSummary {
   updatedAt: string;
   /** Name of the host where it was last set. */
   machine: string;
-  /** Present on a login: the exact origins it may be filled on. A login is never in a command's environment. */
+  /** Present on a strict secret (a login): the only origins it may be filled on. It is never in a command's environment. */
   sites?: string[];
+  /** Where agents start with a normal secret. It works on other sites and in commands too. */
+  startSites?: string[];
+}
+
+/** The website the person saves with a secret in Settings. `strict` keeps the secret to it. */
+export interface PaneSecretWebsite {
+  sites: string[];
+  strict: boolean;
 }
 
 /** Where this host keeps secret values. */
@@ -52,7 +60,7 @@ export function parsePaneSecretKey(key: string): { project: string; name: string
   return paneSecretProjectProblem(project) || paneSecretNameProblem(name) ? null : { project, name };
 }
 
-/** A login's sites, at most. */
+/** A secret's sites, at most. */
 const MAX_LOGIN_SITES = 10;
 
 /** This computer's own names, where a page may be plain http: nothing on a network can stand in for it. */
@@ -60,9 +68,14 @@ function isLoopbackHost(host: string): boolean {
   return host === 'localhost' || host.endsWith('.localhost') || /^127(\.\d{1,3}){3}$/.test(host) || host === '[::1]';
 }
 
+/** Whether a page at `origin` may take a normal secret without the agent confirming: it arrives encrypted, or never leaves this computer. */
+export function isPrivateOrigin(origin: string): boolean {
+  return loginSiteOrigin(origin) === origin;
+}
+
 /**
  * The exact origin a typed site means (`bank.example/login` is `https://bank.example`), or null when it
- * names none a login may use: not https (or http on this computer), a pattern, or a URL with a user in it.
+ * names none a secret may save: not https (or http on this computer), a pattern, or a URL with a user in it.
  */
 export function loginSiteOrigin(typed: string): string | null {
   const text = typed.trim();
@@ -77,15 +90,15 @@ export function loginSiteOrigin(typed: string): string | null {
   return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname)) ? url.origin : null;
 }
 
-/** Why `sites` can't be a login's sites, or null when they can. Each entry must already be an exact origin. */
+/** Why `sites` can't be a secret's sites, or null when they can. Each entry must already be an exact origin. */
 export function loginSitesProblem(sites: readonly string[]): string | null {
-  if (sites.length === 0) return 'A login needs at least one site.';
-  if (sites.length > MAX_LOGIN_SITES) return `A login has at most ${MAX_LOGIN_SITES} sites.`;
+  if (sites.length === 0) return 'Name at least one website.';
+  if (sites.length > MAX_LOGIN_SITES) return `A secret has at most ${MAX_LOGIN_SITES} websites.`;
   const bad = sites.find(site => loginSiteOrigin(site) !== site);
-  return bad === undefined ? null : `"${bad}" is not a site a login can be filled on: use an https address, such as https://bank.example, or http on this computer (http://localhost:3000).`;
+  return bad === undefined ? null : `"${bad}" is not a website Pane can save: use an https address, such as https://bank.example, or http on this computer (http://localhost:3000).`;
 }
 
-/** One time Pane filled a saved login for an agent. Never a value. */
+/** One time Pane filled a secret for an agent. Never a value. */
 export interface PaneLoginUse {
   project: string;
   name: string;
@@ -120,11 +133,12 @@ export interface PaneSecretReferenceSummary {
   reference: string;
   updatedAt: string;
   machine: string;
-  /** Present on a login, as on a typed one. */
+  /** As on a typed secret. */
   sites?: string[];
+  startSites?: string[];
 }
 
-/** A lease's secret as the person approves it: where its value comes from and, for a login, its sites. */
+/** A lease's secret as the person approves it: where its value comes from and, for a strict one, its sites. A machine on an older Pane compares this text, so it stays as it is. */
 export function leaseReferenceText(reference: string, sites: readonly string[] | null | undefined): string {
   return sites ? `${reference} (login for ${sites.join(', ')})` : reference;
 }
@@ -202,7 +216,7 @@ export interface PaneSecretsOverview {
   leaseLengths: Record<string, number>;
   /** The vault "Move to 1Password" writes into, or null until the person picks one. */
   moveVault: string | null;
-  /** The newest uses of saved logins on this desktop and each machine that answered, newest first. */
+  /** The newest fills on this desktop and each machine that answered, newest first. */
   loginUses: PaneLoginUse[];
 }
 

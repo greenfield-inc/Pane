@@ -9,7 +9,7 @@ import { RunpaneError } from './errors';
 import { runForwardingSignals, type ChildEnd } from './forwardedChild';
 import { describeNotifyResult, notifyCallerFields, notifyResultSchema, type NotifyRequest, type NotifyResult } from './notify';
 
-// `runpane secrets`: Pane secrets are values only `secrets exec` hands out, to a child process's
+// `runpane secrets`: the values of Pane secrets, which only `secrets exec` hands out, to a child process's
 // environment. Nothing here prints, logs or puts a value in an error message.
 
 interface SecretSummary {
@@ -17,8 +17,10 @@ interface SecretSummary {
   name: string;
   updatedAt: string;
   machine: string;
-  /** Present on a login: where `browser fill` may fill it. */
+  /** Present when the person keeps it to its website: the only sites `browser fill` may fill it on. */
   sites?: string[];
+  /** The website saved for it, where agents start. */
+  startSites?: string[];
 }
 
 const secretSummarySchema: BoundarySchema<SecretSummary> = boundary.object({
@@ -27,6 +29,7 @@ const secretSummarySchema: BoundarySchema<SecretSummary> = boundary.object({
   updatedAt: boundary.string,
   machine: boundary.string,
   sites: boundary.optional(boundary.array(boundary.string)),
+  startSites: boundary.optional(boundary.array(boundary.string)),
 });
 const referenceSummarySchema = boundary.object({
   project: boundary.string,
@@ -35,6 +38,7 @@ const referenceSummarySchema = boundary.object({
   updatedAt: boundary.string,
   machine: boundary.string,
   sites: boundary.optional(boundary.array(boundary.string)),
+  startSites: boundary.optional(boundary.array(boundary.string)),
 });
 const leaseSummarySchema = boundary.object({
   id: boundary.string,
@@ -91,8 +95,9 @@ function requireFlag(parsed: ParsedArgs, value: string | undefined, flag: string
   throw invalid(`runpane ${parsed.command} requires ${flag}. ${outcome}`, `See the options with \`runpane help ${parsed.command}\`.`);
 }
 
-function loginText(sites: readonly string[] | undefined): string {
-  return sites ? `  login for ${sites.join(', ')}` : '';
+function siteText({ sites, startSites }: Pick<SecretSummary, 'sites' | 'startSites'>): string {
+  if (sites) return `  only on ${sites.join(', ')}`;
+  return startSites ? `  starts at ${startSites.join(', ')}` : '';
 }
 
 export async function runSecretsList(parsed: ParsedArgs): Promise<number> {
@@ -108,7 +113,7 @@ export async function runSecretsList(parsed: ParsedArgs): Promise<number> {
     console.log(`No Pane secrets${parsed.project === undefined ? '' : ` in project ${parsed.project}`} on this machine yet.`);
   }
   for (const secret of result.secrets) {
-    console.log(`${secret.project}/${secret.name}  set ${secret.updatedAt} on ${secret.machine}${loginText(secret.sites)}`);
+    console.log(`${secret.project}/${secret.name}  set ${secret.updatedAt} on ${secret.machine}${siteText(secret)}`);
   }
   for (const reference of references) {
     const until = (result.leases ?? [])
@@ -116,7 +121,7 @@ export async function runSecretsList(parsed: ParsedArgs): Promise<number> {
       .map((lease) => lease.expiresAt)
       .sort()
       .at(-1);
-    console.log(`${reference.project}/${reference.name}  from 1Password (${reference.reference})  ${until ? `leased until ${until}` : 'no lease'}${loginText(reference.sites)}`);
+    console.log(`${reference.project}/${reference.name}  from 1Password (${reference.reference})  ${until ? `leased until ${until}` : 'no lease'}${siteText(reference)}`);
   }
   if (result.storage.kind === 'file' && !result.storage.encrypted) {
     console.log('This machine has no OS keyring, so its secret values are stored unencrypted in a file only you can read.');
@@ -128,7 +133,8 @@ export async function runSecretsSet(parsed: ParsedArgs): Promise<number> {
   refuseTeammate('save one');
   const project = requireFlag(parsed, parsed.project, '--project', 'Nothing was saved.');
   const name = requireFlag(parsed, parsed.name, '--name', 'Nothing was saved.');
-  if (process.stdin.isTTY) {
+  const sites = parsed.secretSites;
+  if (process.stdin.isTTY && !sites) {
     throw new RunpaneError(
       'SECRET_STDIN_REQUIRED',
       'runpane secrets set reads the value from stdin, and stdin is a terminal. Nothing was saved.',
@@ -136,11 +142,18 @@ export async function runSecretsSet(parsed: ParsedArgs): Promise<number> {
     );
   }
   await confirmMutation(parsed);
-  const value = fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '');
-  if (!value) throw invalid('The value on stdin is empty. Nothing was saved.', 'Pipe the secret\'s value to `runpane secrets set`.');
-  const result = await invokeDaemon('runpane:secrets:set', [{ project, name, value }], setResultSchema, { paneDir: parsed.paneDir });
-  if (parsed.json) console.log(JSON.stringify(result, null, 2));
-  else console.log(`${result.replaced ? 'Replaced' : 'Saved'} ${result.secret.project}/${result.secret.name}`);
+  const value = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '');
+  if (!value && !sites) throw invalid('The value on stdin is empty. Nothing was saved.', 'Pipe the secret\'s value to `runpane secrets set`.');
+  const request = { project, name, ...(value && { value }), ...(sites && { sites }) };
+  const result = await invokeDaemon('runpane:secrets:set', [request], setResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  }
+  const what = value ? (result.replaced ? 'Replaced' : 'Saved') : 'Kept the value of';
+  // A Pane from before websites keeps the value and ignores the site.
+  const unsaved = sites?.includes('*') ? '  works on any website' : '  website not saved: update Pane';
+  console.log(`${what} ${result.secret.project}/${result.secret.name}${sites ? siteText(result.secret) || unsaved : ''}`);
   return 0;
 }
 
@@ -365,7 +378,7 @@ export async function runSecretsLease(parsed: ParsedArgs, env: NodeJS.ProcessEnv
 function describeLeaseResult(result: NotifyResult): string {
   if ('status' in result && result.status === 'leased') {
     return `Leased ${result.project}/${result.names.join(', ')} until ${result.expiresAt} on ${result.machines.join(', ')}. Lease ${result.leaseId}. `
-      + `Use them with \`runpane secrets exec --project ${result.project} -- <command>\`, and logins with \`runpane browser fill\`.`;
+      + `Use them with \`runpane secrets exec --project ${result.project} -- <command>\`, or on a website with \`runpane browser fill\`.`;
   }
   if (('status' in result && result.status === 'declined') || ('approved' in result && !result.approved)) return 'The person declined the lease.';
   // A Pane from before leases shows a plain approve card and starts nothing.

@@ -4,7 +4,7 @@ import { PageDriver, type BrowserPageContents, type LoginToFill } from '../main/
 import { runVerb } from '../main/src/services/browser/pageVerbs';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 
-// Pane's own page driver on a real Chromium page: a saved login goes into a field of its own site,
+// Pane's own page driver on a real Chromium page: a secret goes into a field of a site it may be used on,
 // and nothing an agent or another screen receives holds the value (docs/BROWSER_AGENTS.md).
 
 const SITE = 'https://bank.example';
@@ -110,7 +110,7 @@ async function fill(t: Tab, label: string, saved: LoginToFill) {
 
 const FORM = '<title>Sign in</title><form method="post"><label>Password <input id="p" type="password"></label><label>Code <input id="c"></label><button>Go</button></form>';
 
-test.describe('filling a saved login', () => {
+test.describe('filling a secret', () => {
   test('puts the value in the page as typing would, and gives it to nothing else', async ({ page }) => {
     const t = await tab(page, { [`${SITE}/`]: `${FORM}<script>window.heard=[];for (const type of ['keydown','input','keyup','change']) document.querySelector('#p').addEventListener(type, e => window.heard.push(type));</script>` });
     await page.goto(SITE);
@@ -186,8 +186,65 @@ test.describe('filling a saved login', () => {
     await fill(t, 'Password', login(t));
       const clicked = await runVerb(t.driver, t.contents, { verb: 'click', ref: await refOf(t, 'Go'), button: 'left', double: false });
     expect(page.url()).toBe(`${SITE}/`);
-    expect(clicked.note).toContain('address that holds the saved login');
+    expect(clicked.note).toContain('address that holds the secret');
     expect(JSON.stringify(clicked)).not.toContain(VALUE);
+  });
+});
+
+test.describe('a normal secret', () => {
+  const normal = (t: Tab, sites: string[], confirmed = false): LoginToFill => ({
+    ...login(t, { sites, read: async () => ({ value: VALUE, sites, anySite: true }) }), anySite: true, confirmed,
+  });
+
+  test('fills on any https page when no website is saved for it', async ({ page }) => {
+    const t = await tab(page, { 'https://shop.example/': FORM });
+    await page.goto('https://shop.example');
+    const outcome = await fill(t, 'Password', normal(t, []));
+    expect(await page.locator('#p').inputValue()).toBe(VALUE);
+    expect(t.uses).toEqual(['https://shop.example']);
+    expect(JSON.stringify([outcome, await t.driver.snapshot()])).not.toContain(VALUE);
+  });
+
+  for (const [name, saved, url, says] of [
+    ['a site it is not saved for', [SITE], 'https://login.bank.example', 'bank/PASSWORD is saved for https://bank.example. This page is https://login.bank.example. Nothing was filled yet.'],
+    ['a plain http page, with no website saved', [], 'http://shop.example', 'bank/PASSWORD has no saved website. This page is http://shop.example, which is not encrypted. Nothing was filled yet.'],
+  ] as const) {
+    test(`shows both addresses and waits for the agent to confirm on ${name}`, async ({ page }) => {
+      const t = await tab(page, { [`${url}/`]: FORM, 'https://evil.test/': FORM });
+      await page.goto(url);
+      const asked = { code: 'ERR_BROWSER_CONFIRM_SITE', message: says };
+      // Confirming before being asked confirms nothing: the agent hasn't seen the addresses.
+      await expect(fill(t, 'Password', normal(t, [...saved], true))).rejects.toMatchObject(asked);
+      await expect(fill(t, 'Password', normal(t, [...saved]))).rejects.toMatchObject(asked);
+      expect(await page.locator('#p').inputValue()).toBe('');
+      // A page that moved to another site since is not the one confirmed.
+      await page.goto('https://evil.test/');
+      if (saved.length > 0) {
+        await expect(fill(t, 'Password', normal(t, [...saved], true))).rejects.toMatchObject({ code: 'ERR_BROWSER_CONFIRM_SITE' });
+        expect(await page.locator('#p').inputValue()).toBe('');
+      }
+      await page.goto(url);
+      await fill(t, 'Password', normal(t, [...saved])).catch(() => undefined);
+      await fill(t, 'Password', normal(t, [...saved], true));
+      expect(await page.locator('#p').inputValue()).toBe(VALUE);
+      expect(t.uses).toEqual([url]);
+    });
+  }
+
+  test('goes nowhere when the confirmed page moves to another site before the fill', async ({ page }) => {
+    const t = await tab(page, { 'https://shop.example/': FORM, 'https://evil.test/': FORM });
+    await page.goto('https://shop.example');
+    await fill(t, 'Password', normal(t, [SITE])).catch(() => undefined);
+    const moved = { ...normal(t, [SITE], true), record: async () => { await page.goto('https://evil.test/'); } };
+    await fill(t, 'Password', moved).catch(() => undefined);
+    expect(await page.locator('#p').inputValue()).toBe('');
+  });
+
+  test('is refused, confirmed or not, in a document with no site of its own', async ({ page }) => {
+    const t = await tab(page, {});
+    await page.route('https://shop.example/', route => route.fulfill({ contentType: 'text/html', headers: { 'content-security-policy': 'sandbox allow-scripts' }, body: `<!doctype html>${FORM}` }));
+    await page.goto('https://shop.example');
+    await expect(fill(t, 'Password', normal(t, [], true))).rejects.toMatchObject({ code: 'ERR_BROWSER_LOGIN_SITE' });
   });
 });
 
@@ -374,7 +431,7 @@ all.forEach((box, i) => box.addEventListener('input', () => { const seen = state
     const t = await tab(page, { [`${SITE}/`]: boxes('maxlength="1"'), [`${SITE}/in`]: '<title>In</title>', [`${SITE}/auto`]: `<form method="post" action="/in"><input aria-label="Digit 1" maxlength=1><input aria-label="Digit 2" maxlength=1 oninput="this.form.submit()"></form>` });
     await page.goto(SITE);
     const refused = await fill(t, 'Digit 1', login(t, { value: '740299' })).catch((error: { code: string; message: string }) => error);
-    expect(refused).toMatchObject({ code: 'ERR_BROWSER_LOGIN_FIELD', message: expect.stringMatching(/does not fit this login\. Nothing was filled/) });
+    expect(refused).toMatchObject({ code: 'ERR_BROWSER_LOGIN_FIELD', message: expect.stringMatching(/does not fit this secret\. Nothing was filled/) });
     expect(await page.evaluate('[...document.querySelectorAll("input")].map(el => el.value).join("")')).toBe('');
     await page.goto(`${SITE}/auto`);
     const outcome = await fill(t, 'Digit 1', login(t, { value: '74' }));

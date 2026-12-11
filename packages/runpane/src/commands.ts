@@ -97,6 +97,8 @@ export interface ParsedArgs {
   secretFiles?: string[];
   /** `secrets lease`: the secret names, given as words. */
   secretNames?: string[];
+  /** `secrets set --site`: where agents start with the secret. */
+  secretSites?: string[];
   /** `secrets lease end --id`: the lease to end. */
   leaseId?: string;
   reason?: string;
@@ -367,6 +369,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--because', ['autopilot answer']],
   ['--reason', ['secrets request', 'secrets lease', 'autopilot close', 'todos drop']],
   ['--id', ['secrets lease end']],
+  ['--site', ['secrets set']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
   ['--wait-ms', ['devices run']],
@@ -1426,6 +1429,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--env-remove') {
     (parsed.envRemove ??= []).push(...splitList(value));
+    return;
+  }
+  if (flag === '--site') {
+    (parsed.secretSites ??= []).push(...splitList(value));
     return;
   }
   if (flag === '--only') {

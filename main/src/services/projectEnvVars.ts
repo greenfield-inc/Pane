@@ -116,10 +116,10 @@ export class ProjectEnvService {
         try {
           env[variable.key] = await this.secrets().read(variable.project, variable.name);
         } catch (error) {
-          // A 1Password secret without a live lease, or a login: setting a value is not the next step.
+          // A 1Password secret without a live lease, or one kept to its website: setting a value is not the next step.
           const code = error instanceof PaneError ? error.code : undefined;
           const ownNext = error instanceof PaneError && code === 'SECRET_LEASE_ENDED' ? error.next
-            : code === 'SECRET_IS_LOGIN' ? 'Agents fill a login in a browser tab. Point the variable at another secret in Project Settings → Environment Variables.'
+            : code === 'SECRET_IS_LOGIN' ? 'It works only on its website, in a browser tab. Point the variable at another secret in Project Settings → Environment Variables.'
               : undefined;
           warnings.push(
             `Pane did not set ${variable.key}: it could not read Pane secret ${variable.project}/${variable.name} (${reasonOf(error)}). `

@@ -5065,7 +5065,7 @@ async function checkSecretsParity() {
   const respond = (frame) => {
     const [request] = frame.args;
     if (frame.channel === 'runpane:secrets:list') return listResult;
-    if (frame.channel === 'runpane:secrets:set') return { ok: true, replaced: true, secret };
+    if (frame.channel === 'runpane:secrets:set') return { ok: true, replaced: true, secret: request.sites ? { ...secret, project: request.project, name: request.name, startSites: request.sites } : secret };
     if (frame.channel === 'runpane:secrets:delete') return { ok: true, deleted: { project: request.project, name: request.name } };
     if (frame.channel === 'runpane:secrets:resolve') {
       const names = request.names ?? Object.keys(values);
@@ -5107,6 +5107,8 @@ async function checkSecretsParity() {
     { args: ['secrets', 'lease', 'end', '--id', 'lease-a', '--yes'] },
     { args: ['secrets', 'lease', 'end', '--id', 'lease-gone', '--yes', '--json'] },
     { args: ['secrets', 'lease', 'end', '--id', 'old-pane', '--yes', '--json'] },
+    // Nothing on stdin: only the website changes.
+    { args: ['secrets', 'set', '--project', 'shop', '--name', 'PASSWORD', '--site', 'https://shop.example,https://admin.shop.example', '--yes'], input: '' },
   ];
   const outputs = { npm: [], pip: [] };
   const frames = { npm: [], pip: [] };
@@ -5132,7 +5134,7 @@ async function checkSecretsParity() {
   }
   assert.deepStrictEqual(outputs.pip, outputs.npm, 'Python and Node secrets commands printed different output');
   assert.deepStrictEqual(frames.pip, frames.npm, 'Python and Node secrets commands sent different requests');
-  const [list, listJson, set, setJson, deleted, exec, execAll, saved, declined, leased, leaseDeclined, ended, notEnded, oldPane] = outputs.npm;
+  const [list, listJson, set, setJson, deleted, exec, execAll, saved, declined, leased, leaseDeclined, ended, notEnded, oldPane, siteOnly] = outputs.npm;
   assert.strictEqual(list.stdout, [
     'stripe/STRIPE_SECRET_KEY  set 2026-11-04T10:00:00.000Z on studio',
     'stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until 2026-11-05T15:00:00.000Z',
@@ -5153,8 +5155,9 @@ async function checkSecretsParity() {
   assert.deepStrictEqual(JSON.parse(declined.stdout), { status: 'declined' });
   assert.deepStrictEqual(leased, {
     code: 0,
-    stdout: 'Leased stripe/STRIPE_LIVE_KEY, STRIPE_RESTRICTED_KEY until 2026-11-05T12:00:00.000Z on studio, devbox. Lease lease-a. Use them with `runpane secrets exec --project stripe -- <command>`, and logins with `runpane browser fill`.\n',
+    stdout: 'Leased stripe/STRIPE_LIVE_KEY, STRIPE_RESTRICTED_KEY until 2026-11-05T12:00:00.000Z on studio, devbox. Lease lease-a. Use them with `runpane secrets exec --project stripe -- <command>`, or on a website with `runpane browser fill`.\n',
   });
+  assert.deepStrictEqual(siteOnly, { code: 0, stdout: 'Kept the value of shop/PASSWORD  starts at https://shop.example, https://admin.shop.example\n' });
   assert.deepStrictEqual(leaseDeclined, { code: 0, stdout: 'The person declined the lease.\n' });
   assert.deepStrictEqual(ended, { code: 0, stdout: 'Ended lease lease-a.\n' });
   assert.deepStrictEqual(JSON.parse(notEnded.stdout), { ok: true, ended: false });
@@ -5196,6 +5199,7 @@ async function checkSecretsParity() {
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-a' }] },
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-gone' }] },
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'old-pane' }] },
+    { channel: 'runpane:secrets:set', args: [{ project: 'shop', name: 'PASSWORD', sites: ['https://shop.example', 'https://admin.shop.example'] }] },
   ]);
   for (const { stdout } of [...outputs.npm.slice(0, 5), ...outputs.npm.slice(7)]) {
     assert.ok(!stdout.includes('canary'), `runpane printed a secret value: ${stdout}`);

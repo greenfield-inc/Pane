@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, ExternalLink, KeyRound, Plus } from 'lucide-react';
+import { AlertTriangle, ExternalLink, KeyRound, Lock, MoreHorizontal, Plus } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { Button } from '../../ui/Button';
+import { Dropdown, type DropdownItem } from '../../ui/Dropdown';
 import { Input } from '../../ui/Input';
 import { SecretValueInput } from '../../ui/SecretValueInput';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/Select';
 import { SettingsSection } from '../../ui/SettingsSection';
+import { Toggle } from '../../ui/Toggle';
 import { SettingsPage } from '../SettingRow';
 import { settingDomId } from '../catalog';
 import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
@@ -26,6 +28,7 @@ import {
   type PaneSecretReferenceSummary,
   type PaneSecretsOverview,
   type PaneSecretSummary,
+  type PaneSecretWebsite,
   type SecretLeaseMachine,
   type SecretLeaseOnMachine,
   type SecretLeaseStartRequest,
@@ -50,37 +53,6 @@ function lengthLabel(ms: number): string {
 type Outcome<T> = { ok: true; data: T | undefined } | { ok: false };
 type Run = <T>(change: () => Promise<{ success: boolean; data?: T; error?: string }>, failure: string) => Promise<Outcome<T>>;
 
-/** A masked value field with Save and Cancel. The typed value leaves state once it is sent. */
-function ValueForm({ label, onSave, onCancel }: { label: string; onSave: (value: string) => Promise<boolean>; onCancel: () => void }) {
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!value) return;
-    setBusy(true);
-    const sent = value;
-    setValue('');
-    await onSave(sent);
-    setBusy(false);
-  };
-  return (
-    <form className="flex items-center gap-2" onSubmit={(event) => void submit(event)}>
-      <div className="min-w-0 flex-1">
-        <SecretValueInput
-          autoFocus
-          aria-label={label}
-          placeholder="New value"
-          value={value}
-          onValueChange={setValue}
-          className="w-full font-mono text-sm"
-        />
-      </div>
-      <Button type="submit" size="sm" disabled={!value || busy}>Save</Button>
-      <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-    </form>
-  );
-}
-
 function ConfirmBar({ label, text, action, onConfirm, onCancel }: { label: string; text: string; action: string; onConfirm: () => void; onCancel: () => void }) {
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-surface-secondary px-3 py-2 text-sm text-text-secondary" role="group" aria-label={label}>
@@ -96,71 +68,151 @@ interface ReadSites {
   problem: string | null;
 }
 
-/** Typed sites, separated by spaces, commas or lines, as the exact origins a login may be filled on. */
+/** Typed websites, separated by spaces, commas or lines, as exact origins. */
 function readSites(typed: string): ReadSites {
   const parts = typed.split(/[\s,]+/).filter(Boolean);
   const bad = parts.find((part) => loginSiteOrigin(part) === null);
-  if (bad) return { sites: [], problem: `"${bad}" can't be a login's site. Use an https address, such as https://bank.example.` };
+  if (bad) return { sites: [], problem: `"${bad}" can't be saved as a website. Use an https address, such as https://shop.example.` };
   const sites = [...new Set(parts.flatMap((part) => loginSiteOrigin(part) ?? []))];
   return { sites, problem: sites.length === 0 ? null : loginSitesProblem(sites) };
 }
 
-/** Where a login may be filled, and the exact origins that means. Empty is allowed only where a plain secret is too. */
-function SitesInput({ value, onChange, autoFocus, label }: { value: string; onChange: (value: string) => void; autoFocus?: boolean; label: string }) {
-  const { sites, problem } = readSites(value);
+/** What the website fields hold while a form is open. */
+interface WebsiteDraft {
+  saved: boolean;
+  typed: string;
+  strict: boolean;
+}
+
+const NO_WEBSITE: WebsiteDraft = { saved: false, typed: '', strict: false };
+
+/** The website a draft means, or null while what is typed can't be saved. */
+function websiteOf(draft: WebsiteDraft): PaneSecretWebsite | null {
+  if (!draft.saved) return { sites: [], strict: false };
+  const { sites, problem } = readSites(draft.typed);
+  return sites.length > 0 && !problem ? { sites, strict: draft.strict } : null;
+}
+
+/** What an Add form sends: nothing when no website was picked, so adding over a saved name keeps its website. */
+function savedWebsite(draft: WebsiteDraft): PaneSecretWebsite | undefined {
+  return draft.saved ? websiteOf(draft) ?? undefined : undefined;
+}
+
+function SwitchRow({ label, description, name, checked, onChange }: { label: string; description: string; name: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <Input
-      aria-label={label}
-      placeholder="Sign-in site, e.g. https://bank.example"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      error={problem ?? undefined}
-      helperText={sites.length > 0 ? `A login. Agents can fill it on ${sites.join(', ')} and nowhere else, and no command gets it.` : 'Add a site to save a password or PIN as a login that agents fill in browser tabs.'}
-      className="font-mono text-sm"
-      autoFocus={autoFocus}
-      fullWidth
-    />
+    <div className="flex items-start gap-3">
+      <Toggle size="sm" className="mt-0.5 shrink-0" aria-label={name} checked={checked} onChange={onChange} />
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-text-primary">{label}</p>
+        <p className="text-xs text-text-tertiary">{description}</p>
+      </div>
+    </div>
   );
 }
 
-function SitesForm({ address, sites, onSave, onCancel }: { address: string; sites: string[] | undefined; onSave: (sites: string[]) => Promise<boolean>; onCancel: () => void }) {
-  const [value, setValue] = useState(sites?.join(' ') ?? '');
+/** "Save a website" and, once it is on, the website and "Only on this website". `address` names the fields for screen readers. */
+function WebsiteFields({ address, draft, onChange }: { address: string; draft: WebsiteDraft; onChange: (draft: WebsiteDraft) => void }) {
+  const { sites, problem } = readSites(draft.typed);
+  // A pasted address is saved as its site, and a lookalike shows as the address it really is.
+  const means = sites.join(' ');
+  return (
+    <div className="space-y-3">
+      <SwitchRow
+        label="Save a website"
+        description={draft.saved ? 'Agents start here when they need this secret.' : 'Off: it works on any website.'}
+        name={`Save a website for ${address}`}
+        checked={draft.saved}
+        onChange={(saved) => onChange({ ...draft, saved })}
+      />
+      {draft.saved && (
+        <div className="space-y-3 border-l border-border-secondary pl-4">
+          <Input
+            aria-label={`Website for ${address}`}
+            placeholder="https://shop.example"
+            value={draft.typed}
+            onChange={(event) => onChange({ ...draft, typed: event.target.value })}
+            error={problem ?? undefined}
+            helperText={means && means !== draft.typed.trim() ? `Saved as ${means}` : undefined}
+            className="font-mono text-sm"
+            fullWidth
+          />
+          <SwitchRow
+            label="Only on this website"
+            description={draft.strict
+              ? "Agents can fill it here and nowhere else. Commands can't use it, and only you can change it."
+              : 'Off: it also works on other websites and in commands.'}
+            name={`Only on this website for ${address}`}
+            checked={draft.strict}
+            onChange={(strict) => onChange({ ...draft, strict })}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Edit: a new value (typed secrets only) and the website. `onSave` gets no value when the saved one stays. */
+function EditForm({ secret, leased, onSave, onCancel }: {
+  secret: PaneSecretSummary | PaneSecretReferenceSummary;
+  leased?: boolean;
+  onSave: (website: PaneSecretWebsite, value?: string) => Promise<boolean>;
+  onCancel: () => void;
+}) {
+  const address = paneSecretKey(secret.project, secret.name);
+  const typedHere = !('reference' in secret);
+  const current = secret.sites ?? secret.startSites ?? [];
+  const [value, setValue] = useState('');
+  const [draft, setDraft] = useState<WebsiteDraft>({ saved: current.length > 0, typed: current.join(' '), strict: Boolean(secret.sites) });
   const [busy, setBusy] = useState(false);
-  const read = readSites(value);
-  const ready = read.sites.length > 0 && !read.problem;
+  const website = websiteOf(draft);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!ready) return;
+    if (!website) return;
     setBusy(true);
-    const saved = await onSave(read.sites);
+    const saved = await onSave(website, value || undefined);
     setBusy(false);
     if (saved) onCancel();
   };
   return (
-    <form className="mt-2 space-y-2" onSubmit={(event) => void submit(event)} aria-label={`Sites for ${address}`}>
-      <SitesInput label={`Sign-in sites for ${address}`} value={value} onChange={setValue} autoFocus />
-      {!sites && <p className="text-xs text-text-tertiary">Commands that use {address} now stop getting it.</p>}
+    <form className="mt-3 space-y-3" onSubmit={(event) => void submit(event)} aria-label={`Edit ${address}`}>
+      {typedHere && (
+        <label className="block space-y-1">
+          <span className="text-xs font-medium text-text-secondary">New value</span>
+          <SecretValueInput
+            autoFocus
+            aria-label={`New value for ${address}`}
+            placeholder="Leave empty to keep the current one"
+            value={value}
+            onValueChange={setValue}
+            className="text-sm"
+          />
+        </label>
+      )}
+      <WebsiteFields address={address} draft={draft} onChange={setDraft} />
+      {leased && <p className="text-xs text-text-tertiary">The lease running now keeps its rules, except that a removed website stops at once. The rest starts with the next lease.</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" size="sm" disabled={!ready || busy}>{sites ? 'Save sites' : 'Use as a login'}</Button>
+        <Button type="submit" size="sm" disabled={!website || busy}>Save</Button>
       </div>
     </form>
   );
 }
 
-/** A login's sites and its latest use. */
-function LoginLine({ sites, uses }: { sites: string[]; uses: PaneLoginUse[] }) {
-  const last = uses[0];
+/** Where a secret works, when it was set, and its latest fills. */
+function SecretDetails({ secret, uses }: { secret: PaneSecretSummary | PaneSecretReferenceSummary; uses: PaneLoginUse[] }) {
   return (
-    <div className="mt-1 space-y-0.5 text-xs text-text-tertiary" data-testid="pane-secret-login">
-      <p className="break-all">Login for <span className="font-mono text-text-secondary">{sites.join(', ')}</span></p>
-      {last
-        ? uses.slice(0, 3).map((use) => (
-          <p key={`${use.at}:${use.machine ?? ''}`} className="break-words">
-            {use.agent} in {use.pane} filled it on <span className="font-mono">{use.site}</span>{use.machine ? ` on ${use.machine}` : ''} {formatDistanceToNow(use.at)}
-          </p>
-        ))
-        : <p>No recent fills.</p>}
+    <div className="mt-1 space-y-0.5 text-xs text-text-tertiary">
+      <p className="break-words" data-testid="pane-secret-site">
+        {secret.sites && <><Lock className="mr-1 inline h-3 w-3 align-[-1px] text-text-secondary" aria-hidden="true" /><span className="text-text-secondary">Only on <span className="break-all font-mono">{secret.sites.join(', ')}</span></span></>}
+        {!secret.sites && secret.startSites && <span className="text-text-secondary">Starts at <span className="break-all font-mono">{secret.startSites.join(', ')}</span></span>}
+        {!secret.sites && !secret.startSites && 'Any website'}
+        <span title={`Set on ${secret.machine}`}> · set {formatDistanceToNow(secret.updatedAt)}</span>
+      </p>
+      {uses.slice(0, 3).map((use) => (
+        <p key={`${use.at}:${use.machine ?? ''}`} className="break-words" data-testid="pane-secret-use">
+          {use.agent} in {use.pane} filled it on <span className="font-mono">{use.site}</span>{use.machine ? ` on ${use.machine}` : ''} {formatDistanceToNow(use.at)}
+        </p>
+      ))}
     </div>
   );
 }
@@ -169,64 +221,66 @@ function usesOf(uses: readonly PaneLoginUse[], secret: { project: string; name: 
   return uses.filter((use) => use.project === secret.project && use.name === secret.name);
 }
 
-function SecretRow({ secret, uses, moveVault, onSet, onSites, onDelete, onMove }: {
+/** Edit and the ⋯ menu at the end of a secret's line. */
+function RowActions({ address, busy, items, onEdit }: { address: string; busy?: boolean; items: DropdownItem[]; onEdit: () => void }) {
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-1 [&_button]:h-8">
+      <Button type="button" variant="secondary" size="sm" disabled={busy} aria-label={`Edit ${address}`} onClick={onEdit}>Edit</Button>
+      <Dropdown
+        menuLabel={`More for ${address}`}
+        position="bottom-right"
+        width="lg"
+        trigger={(
+          <Button type="button" variant="ghost" size="sm" aria-label={`More for ${address}`} disabled={busy} loading={busy}>
+            {!busy && <MoreHorizontal className="h-4 w-4" aria-hidden="true" />}
+          </Button>
+        )}
+        items={items}
+      />
+    </span>
+  );
+}
+
+function SecretRow({ secret, uses, moveVault, onSave, onDelete, onMove }: {
   secret: PaneSecretSummary;
   uses: PaneLoginUse[];
   moveVault: string | null;
-  onSites: (sites: string[]) => Promise<boolean>;
-  onSet: (value: string) => Promise<boolean>;
+  onSave: (website: PaneSecretWebsite, value?: string) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
   onMove: () => Promise<boolean>;
 }) {
-  const [mode, setMode] = useState<'idle' | 'replace' | 'sites' | 'confirm-delete' | 'moving'>('idle');
+  const [mode, setMode] = useState<'idle' | 'edit' | 'confirm-delete' | 'moving'>('idle');
   const address = paneSecretKey(secret.project, secret.name);
+  const move: DropdownItem = {
+    id: 'move',
+    label: 'Move to 1Password',
+    description: moveVault ? `Writes the value into a new item in ${moveVault}, then reads it from there` : 'Pick a 1Password vault for moved secrets first',
+    disabled: !moveVault,
+    onClick: () => {
+      setMode('moving');
+      void onMove().then(() => setMode('idle'));
+    },
+  };
   return (
     <div className="py-3" data-testid="pane-secret-row" data-secret={address}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-mono text-sm text-text-primary">{secret.name}</span>
-        <span className="font-mono text-xs tracking-widest text-text-muted" aria-hidden="true">••••••••</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-text-tertiary">
-          Set on {secret.machine} {formatDistanceToNow(secret.updatedAt)}
-        </span>
+        <span className="min-w-0 flex-1 font-mono text-xs tracking-widest text-text-muted" aria-hidden="true">••••••••</span>
         {(mode === 'idle' || mode === 'moving') && (
-          <span className="flex shrink-0 gap-1">
-            {/* A login from 1Password is added with its own reference, so a login has no Move. */}
-            {!secret.sites && <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!moveVault || mode === 'moving'}
-              loading={mode === 'moving'}
-              className="min-w-[10.5rem]"
-              title={moveVault ? `Writes the value into a new item in ${moveVault}, then reads it from there` : 'Pick a 1Password vault for moved secrets first'}
-              onClick={() => {
-                setMode('moving');
-                void onMove().then(() => setMode('idle'));
-              }}
-            >
-              Move to 1Password
-            </Button>}
-            <Button type="button" variant="ghost" size="sm" disabled={mode === 'moving'} onClick={() => setMode('sites')}>{secret.sites ? 'Edit sites' : 'Use as a login'}</Button>
-            <Button type="button" variant="secondary" size="sm" disabled={mode === 'moving'} onClick={() => setMode('replace')}>Replace</Button>
-            <Button type="button" variant="ghost" size="sm" disabled={mode === 'moving'} onClick={() => setMode('confirm-delete')}>Delete</Button>
-          </span>
+          <RowActions
+            address={address}
+            busy={mode === 'moving'}
+            onEdit={() => setMode('edit')}
+            items={[
+              // A strict secret's value never leaves Pane for a command, and op is one.
+              ...(secret.sites ? [] : [move]),
+              { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => setMode('confirm-delete') },
+            ]}
+          />
         )}
       </div>
-      {secret.sites && <LoginLine sites={secret.sites} uses={uses} />}
-      {mode === 'sites' && <SitesForm address={address} sites={secret.sites} onSave={onSites} onCancel={() => setMode('idle')} />}
-      {mode === 'replace' && (
-        <div className="mt-2">
-          <ValueForm
-            label={`New value for ${address}`}
-            onSave={async (value) => {
-              const saved = await onSet(value);
-              if (saved) setMode('idle');
-              return saved;
-            }}
-            onCancel={() => setMode('idle')}
-          />
-        </div>
-      )}
+      <SecretDetails secret={secret} uses={uses} />
+      {mode === 'edit' && <EditForm secret={secret} onSave={onSave} onCancel={() => setMode('idle')} />}
       {mode === 'confirm-delete' && (
         <ConfirmBar
           label={`Delete ${address}`}
@@ -241,45 +295,42 @@ function SecretRow({ secret, uses, moveVault, onSet, onSites, onDelete, onMove }
 }
 
 /** A 1Password reference: its address, never a value, and whether this desktop holds a lease on it. */
-function ReferenceRow({ reference, uses, leasedUntil, now, onSites, onDelete }: {
+function ReferenceRow({ reference, uses, leasedUntil, now, onSave, onDelete }: {
   reference: PaneSecretReferenceSummary;
   uses: PaneLoginUse[];
-  onSites: (sites: string[]) => Promise<boolean>;
+  onSave: (website: PaneSecretWebsite) => Promise<boolean>;
   leasedUntil: number | null;
   now: number;
   onDelete: () => Promise<boolean>;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [mode, setMode] = useState<'idle' | 'edit' | 'confirm-remove'>('idle');
   const address = paneSecretKey(reference.project, reference.name);
   return (
     <div className="py-3" data-testid="pane-secret-reference-row" data-secret={address}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-mono text-sm text-text-primary">{reference.name}</span>
         <span className="shrink-0 text-xs text-text-secondary">from 1Password</span>
         <span className="min-w-0 max-w-[18rem] truncate font-mono text-xs text-text-tertiary" title={reference.reference}>{reference.reference}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-text-tertiary" data-testid="pane-secret-lease-state">
           {leasedUntil ? `leased until ${leaseEndLabel(leasedUntil, now)}` : 'no lease'}
         </span>
-        {!confirming && !editing && (
-          <span className="flex shrink-0 gap-1">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(true)}>{reference.sites ? 'Edit sites' : 'Use as a login'}</Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(true)}>Remove</Button>
-          </span>
+        {mode === 'idle' && (
+          <RowActions
+            address={address}
+            onEdit={() => setMode('edit')}
+            items={[{ id: 'remove', label: 'Remove', variant: 'danger', onClick: () => setMode('confirm-remove') }]}
+          />
         )}
       </div>
-      {reference.sites && <LoginLine sites={reference.sites} uses={uses} />}
-      {editing && (
-        <SitesForm address={address} sites={reference.sites} onSave={onSites} onCancel={() => setEditing(false)} />
-      )}
-      {editing && leasedUntil !== null && <p className="mt-1 text-xs text-text-tertiary">A new site works from the next lease; a removed one stops now.</p>}
-      {confirming && (
+      <SecretDetails secret={reference} uses={uses} />
+      {mode === 'edit' && <EditForm secret={reference} leased={leasedUntil !== null} onSave={onSave} onCancel={() => setMode('idle')} />}
+      {mode === 'confirm-remove' && (
         <ConfirmBar
           label={`Remove ${address}`}
           text={`Remove ${address} from all your machines? Agents that use it stop getting it. The 1Password item stays.`}
           action="Remove"
-          onConfirm={() => void onDelete().then((removed) => { if (!removed) setConfirming(false); })}
-          onCancel={() => setConfirming(false)}
+          onConfirm={() => void onDelete().then((removed) => { if (!removed) setMode('idle'); })}
+          onCancel={() => setMode('idle')}
         />
       )}
     </div>
@@ -288,27 +339,27 @@ function ReferenceRow({ reference, uses, leasedUntil, now, onSites, onDelete }: 
 
 function AddReferenceForm({ typed, onAdd, onCancel }: {
   typed: PaneSecretSummary[];
-  onAdd: (project: string, name: string, reference: string, sites?: string[]) => Promise<boolean>;
+  onAdd: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const [project, setProject] = useState('');
   const [name, setName] = useState('');
   const [reference, setReference] = useState('');
-  const [sites, setSites] = useState('');
-  const chosen = readSites(sites);
+  const [draft, setDraft] = useState(NO_WEBSITE);
+  const website = websiteOf(draft);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const projectProblem = project ? paneSecretProjectProblem(project.trim()) : null;
   const nameProblem = name ? paneSecretNameProblem(name.trim()) : null;
   const referenceProblem = reference ? paneSecretReferenceProblem(reference.trim()) : null;
-  const ready = project.trim() && name.trim() && reference.trim() && !projectProblem && !nameProblem && !referenceProblem && !chosen.problem;
+  const ready = project.trim() && name.trim() && reference.trim() && !projectProblem && !nameProblem && !referenceProblem && website;
   const replacesTyped = typed.some((secret) => secret.project === project.trim() && secret.name === name.trim());
   const address = paneSecretKey(project.trim(), name.trim());
   const add = async () => {
     setBusy(true);
     let added = false;
     try {
-      added = await onAdd(project.trim(), name.trim(), reference.trim(), chosen.sites.length > 0 ? chosen.sites : undefined);
+      added = await onAdd(project.trim(), name.trim(), reference.trim(), savedWebsite(draft));
     } finally {
       setBusy(false);
     }
@@ -340,7 +391,7 @@ function AddReferenceForm({ typed, onAdd, onCancel }: {
         className="font-mono text-sm"
         fullWidth
       />
-      <SitesInput label="Reference sign-in site" value={sites} onChange={setSites} />
+      <WebsiteFields address="the new reference" draft={draft} onChange={setDraft} />
       {confirming ? (
         <ConfirmBar
           label={`Replace ${address}`}
@@ -546,23 +597,23 @@ function ActiveLeases({ leases, now, run }: { leases: SecretLeaseOnMachine[]; no
   );
 }
 
-function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: string, value: string, sites?: string[]) => Promise<boolean>; onCancel: () => void }) {
+function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<boolean>; onCancel: () => void }) {
   const [project, setProject] = useState('');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
-  const [sites, setSites] = useState('');
-  const chosen = readSites(sites);
+  const [draft, setDraft] = useState(NO_WEBSITE);
+  const website = websiteOf(draft);
   const [busy, setBusy] = useState(false);
   const projectProblem = project ? paneSecretProjectProblem(project.trim()) : null;
   const nameProblem = name ? paneSecretNameProblem(name.trim()) : null;
-  const ready = project.trim() && name.trim() && value && !projectProblem && !nameProblem && !chosen.problem;
+  const ready = project.trim() && name.trim() && value && !projectProblem && !nameProblem && website;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
     setBusy(true);
     const sent = value;
     setValue('');
-    const added = await onAdd(project.trim(), name.trim(), sent, chosen.sites.length > 0 ? chosen.sites : undefined);
+    const added = await onAdd(project.trim(), name.trim(), sent, savedWebsite(draft));
     setBusy(false);
     if (added) onCancel();
   };
@@ -577,7 +628,7 @@ function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: str
         </div>
       </div>
       <SecretValueInput aria-label="Secret value" placeholder="Value" value={value} onValueChange={setValue} className="font-mono text-sm" />
-      <SitesInput label="Secret sign-in site" value={sites} onChange={setSites} />
+      <WebsiteFields address="the new secret" draft={draft} onChange={setDraft} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!ready || busy}>Save securely</Button>
@@ -587,13 +638,13 @@ function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: str
 }
 
 /** One project: its typed secrets and 1Password references, its lease length, and Start lease. */
-function ProjectSection({ project, overview, now, run, set, setSites, remove }: {
+function ProjectSection({ project, overview, now, run, set, setWebsite, remove }: {
   project: string;
   overview: PaneSecretsOverview;
   now: number;
   run: Run;
-  set: (project: string, name: string, value: string) => Promise<boolean>;
-  setSites: (project: string, name: string, sites: string[]) => Promise<boolean>;
+  set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<boolean>;
+  setWebsite: (project: string, name: string, website: PaneSecretWebsite) => Promise<boolean>;
   remove: (project: string, name: string) => Promise<boolean>;
 }) {
   const [leasing, setLeasing] = useState(false);
@@ -620,8 +671,7 @@ function ProjectSection({ project, overview, now, run, set, setSites, remove }: 
             secret={secret}
             uses={usesOf(overview.loginUses, secret)}
             moveVault={overview.moveVault}
-            onSites={(sites) => setSites(project, secret.name, sites)}
-            onSet={(value) => set(project, secret.name, value)}
+            onSave={(website, value) => (value ? set(project, secret.name, value, website) : setWebsite(project, secret.name, website))}
             onDelete={() => remove(project, secret.name)}
             onMove={async () => (await run(() => window.electronAPI.paneSecrets.moveToOnePassword(project, secret.name), `Pane could not move ${paneSecretKey(project, secret.name)} to 1Password.`)).ok}
           />
@@ -631,7 +681,7 @@ function ProjectSection({ project, overview, now, run, set, setSites, remove }: 
             key={`ref:${reference.name}`}
             reference={reference}
             uses={usesOf(overview.loginUses, reference)}
-            onSites={(sites) => setSites(project, reference.name, sites)}
+            onSave={(website) => setWebsite(project, reference.name, website)}
             leasedUntil={leasedUntil(reference.name)}
             now={now}
             onDelete={() => remove(project, reference.name)}
@@ -706,14 +756,14 @@ export function SecretsSettings() {
     await refresh();
     return response.success ? { ok: true, data: response.data } : { ok: false };
   };
-  const set = async (project: string, name: string, value: string, sites?: string[]) =>
-    (await run(() => window.electronAPI.paneSecrets.set(project, name, value, sites), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
+  const set = async (project: string, name: string, value: string, website?: PaneSecretWebsite) =>
+    (await run(() => window.electronAPI.paneSecrets.set(project, name, value, website), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
   const remove = async (project: string, name: string) =>
     (await run(() => window.electronAPI.paneSecrets.delete(project, name), `Pane could not delete ${paneSecretKey(project, name)}.`)).ok;
-  const setSites = async (project: string, name: string, sites: string[]) =>
-    (await run(() => window.electronAPI.paneSecrets.setSites(project, name, sites), `Pane could not save the sites for ${paneSecretKey(project, name)}.`)).ok;
-  const setReference = async (project: string, name: string, reference: string, sites?: string[]) =>
-    (await run(() => window.electronAPI.paneSecrets.setReference(project, name, reference, sites), `Pane could not add ${paneSecretKey(project, name)}.`)).ok;
+  const setWebsite = async (project: string, name: string, website: PaneSecretWebsite) =>
+    (await run(() => window.electronAPI.paneSecrets.setWebsite(project, name, website), `Pane could not save the website for ${paneSecretKey(project, name)}.`)).ok;
+  const setReference = async (project: string, name: string, reference: string, website?: PaneSecretWebsite) =>
+    (await run(() => window.electronAPI.paneSecrets.setReference(project, name, reference, website), `Pane could not add ${paneSecretKey(project, name)}.`)).ok;
 
   const projects = [...new Set([...(overview?.secrets ?? []), ...(overview?.references ?? [])].map((secret) => secret.project))].sort((a, b) => a.localeCompare(b));
 
@@ -722,8 +772,8 @@ export function SecretsSettings() {
       <div id={settingDomId('pane-secrets')} data-setting-id="pane-secrets" tabIndex={-1} className="space-y-6 outline-none">
         <div className="space-y-2">
           <p className="text-sm text-text-secondary">
-            Any agent on your machines can use these with <code className="font-mono text-text-primary">runpane secrets exec</code>. Values are never shown again.
-            A login is the exception: agents can only fill it in a browser tab, on the sites you choose.
+            Any agent on your machines can use these, in a command or to sign in to a website. Values are never shown again.
+            One marked <Lock className="inline h-3 w-3 align-[-1px]" aria-label="with a lock" /> works only on its website, not in commands.
             A 1Password secret has a value only while a lease you start is active.{' '}
             <button type="button" className="inline-flex items-center gap-1 text-interactive hover:underline" onClick={() => void window.electronAPI.openExternal(DOCS_URL)}>
               How secrets work <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -755,7 +805,7 @@ export function SecretsSettings() {
           <p className="text-sm text-text-tertiary">No secrets yet. When an agent asks you for one, or you add one, it shows here.</p>
         )}
         {overview && projects.map((project) => (
-          <ProjectSection key={project} project={project} overview={overview} now={now} run={run} set={set} setSites={setSites} remove={remove} />
+          <ProjectSection key={project} project={project} overview={overview} now={now} run={run} set={set} setWebsite={setWebsite} remove={remove} />
         ))}
         {overview && overview.leases.length > 0 && <ActiveLeases leases={overview.leases} now={now} run={run} />}
       </div>

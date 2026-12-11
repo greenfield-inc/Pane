@@ -787,21 +787,27 @@ test.describe('Settings → Secrets', () => {
   // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
   const secretCalls = (page: Page) => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getPaneSecretCalls(): JsonObject[] } }).__paneTestElectronMock.getPaneSecretCalls());
 
+  /** Picks `item` in a secret's ⋯ menu. */
+  const more = async (page: Page, address: string, item: string) => {
+    await page.getByRole('button', { name: `More for ${address}` }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+
   test('lists secrets by project, and adds, replaces and deletes them', async ({ page }) => {
     await boot(page, notifyFixture(), {}, { secrets, storage: { kind: 'keychain', encrypted: true } });
     await openSecrets(page);
-    await expect(page.getByText('Any agent on your machines can use these with runpane secrets exec. Values are never shown again.')).toBeVisible();
+    await expect(page.getByText('Any agent on your machines can use these, in a command or to sign in to a website. Values are never shown again.')).toBeVisible();
     await expect(page.getByTestId('pane-secrets-unencrypted')).toHaveCount(0);
     const row = (address: string) => page.locator(`[data-secret="${address}"]`);
-    await expect(row('stripe/STRIPE_SECRET_KEY')).toContainText('Set on mac-studio 2 days ago');
-    await expect(row('qa/UIVERIFY')).toContainText('Set on parsa-devbox 1 hour ago');
+    await expect(row('stripe/STRIPE_SECRET_KEY')).toContainText('Any website · set 2 days ago');
+    await expect(row('qa/UIVERIFY')).toContainText('Any website · set 1 hour ago');
 
-    await row('qa/UIVERIFY').getByRole('button', { name: 'Replace' }).click();
+    await row('qa/UIVERIFY').getByRole('button', { name: 'Edit' }).click();
     await row('qa/UIVERIFY').getByLabel('New value for qa/UIVERIFY').fill('new-value');
     await row('qa/UIVERIFY').getByRole('button', { name: 'Save' }).click();
-    await expect(row('qa/UIVERIFY')).toContainText('Set on this-mac');
+    await expect(row('qa/UIVERIFY')).toContainText('set just now');
 
-    await row('stripe/STRIPE_SECRET_KEY').getByRole('button', { name: 'Delete' }).click();
+    await more(page, 'stripe/STRIPE_SECRET_KEY', 'Delete');
     await expect(row('stripe/STRIPE_SECRET_KEY')).toContainText('Delete stripe/STRIPE_SECRET_KEY from all your machines?');
     await row('stripe/STRIPE_SECRET_KEY').getByRole('group').getByRole('button', { name: 'Delete' }).click();
     await expect(row('stripe/STRIPE_SECRET_KEY')).toHaveCount(0);
@@ -813,56 +819,90 @@ test.describe('Settings → Secrets', () => {
     await page.getByRole('button', { name: 'Save securely' }).click();
     await expect(row('openai/OPENAI_API_KEY')).toBeVisible();
     expect(await secretCalls(page)).toEqual([
-      { action: 'set', project: 'qa', name: 'UIVERIFY' },
+      { action: 'set', project: 'qa', name: 'UIVERIFY', website: { sites: [], strict: false } },
       { action: 'delete', project: 'stripe', name: 'STRIPE_SECRET_KEY' },
       { action: 'set', project: 'openai', name: 'OPENAI_API_KEY' },
     ]);
   });
 
-  test('makes a login for exact sites only, edits them, and shows who filled it, where and when', async ({ page }) => {
+  test('saves a website, keeps a secret to it and lets it go again, and shows who filled it, where and when', async ({ page }) => {
     const now = Date.now();
+    const set = { updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio' };
     await boot(page, notifyFixture(), {}, {
       secrets: [
-        { project: 'bank', name: 'PIN', updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio', sites: ['https://bank.example'] },
-        { project: 'bank', name: 'PASSWORD', updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio' },
+        { project: 'bank', name: 'PIN', sites: ['https://bank.example'], ...set },
+        { project: 'shop', name: 'PASSWORD', ...set },
       ],
+      references: [{ project: 'shop', name: 'ADMIN', reference: 'op://Dev/Shop/admin', startSites: ['https://admin.shop.example'], ...set }],
       loginUses: [{ project: 'bank', name: 'PIN', site: 'https://bank.example', agent: 'Claude', pane: 'billing', at: new Date(now - 300_000).toISOString(), machine: 'parsa-devbox' }],
     });
     await openSecrets(page);
     const row = (address: string) => page.locator(`[data-secret="${address}"]`);
-    await expect(row('bank/PIN').getByTestId('pane-secret-login')).toHaveText('Login for https://bank.exampleClaude in billing filled it on https://bank.example on parsa-devbox 5 minutes ago');
-    // A login is never written into 1Password from here, and never shown as a plain secret.
-    await expect(row('bank/PIN').getByRole('button', { name: 'Move to 1Password' })).toHaveCount(0);
+    const site = (address: string) => row(address).getByTestId('pane-secret-site');
+    await expect(site('bank/PIN')).toHaveText('Only on https://bank.example · set 1 hour ago');
+    await expect(row('bank/PIN').getByTestId('pane-secret-use')).toHaveText('Claude in billing filled it on https://bank.example on parsa-devbox 5 minutes ago');
+    await expect(site('shop/PASSWORD')).toHaveText('Any website · set 1 hour ago');
+    await expect(site('shop/ADMIN')).toHaveText('Starts at https://admin.shop.example · set 1 hour ago');
+    // A strict secret's value goes to no command, 1Password's included.
+    await page.getByRole('button', { name: 'More for bank/PIN' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Move to 1Password' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
-    await row('bank/PASSWORD').getByRole('button', { name: 'Use as a login' }).click();
-    const sites = page.getByLabel('Sign-in sites for bank/PASSWORD');
-    const save = row('bank/PASSWORD').getByRole('form').getByRole('button', { name: 'Use as a login' });
-    await sites.fill('http://bank.example');
-    await expect(row('bank/PASSWORD')).toContainText('"http://bank.example" can\'t be a login\'s site.');
-    await expect(save).toBeDisabled();
-    await sites.fill('b\u0430nk.example');
+    // The website and the strict switch stay hidden until a website is wanted.
+    const edit = (address: string) => page.getByRole('button', { name: `Edit ${address}` }).click();
+    const save = (address: string) => row(address).getByRole('button', { name: 'Save', exact: true });
+    await edit('shop/PASSWORD');
+    const website = page.getByLabel('Website for shop/PASSWORD', { exact: true });
+    const strict = page.getByRole('switch', { name: 'Only on this website for shop/PASSWORD' });
+    await expect(website).toHaveCount(0);
+    await expect(strict).toHaveCount(0);
+    await page.getByRole('switch', { name: 'Save a website for shop/PASSWORD' }).click();
+    await expect(strict).toHaveAttribute('aria-checked', 'false');
+    await website.fill('http://shop.example');
+    await expect(row('shop/PASSWORD')).toContainText('"http://shop.example" can\'t be saved as a website.');
+    await expect(save('shop/PASSWORD')).toBeDisabled();
+    await website.fill('shоp.example');
     // A lookalike shows as the address it really is.
-    await expect(row('bank/PASSWORD')).toContainText('https://xn--bnk-6cd.example');
-    await sites.fill('bank.example/login https://bank.example:8443');
-    await expect(row('bank/PASSWORD')).toContainText('Agents can fill it on https://bank.example, https://bank.example:8443 and nowhere else');
-    await save.click();
-    await expect(row('bank/PASSWORD').getByTestId('pane-secret-login')).toContainText('No recent fills.');
+    await expect(row('shop/PASSWORD')).toContainText('Saved as https://xn--shp-ted.example');
+    await website.fill('shop.example/login https://shop.example:8443');
+    await expect(row('shop/PASSWORD')).toContainText('Saved as https://shop.example https://shop.example:8443');
+    await save('shop/PASSWORD').click();
+    await expect(site('shop/PASSWORD')).toContainText('Starts at https://shop.example, https://shop.example:8443');
 
-    await row('bank/PIN').getByRole('button', { name: 'Edit sites' }).click();
-    await page.getByLabel('Sign-in sites for bank/PIN').fill('https://login.bank.example');
-    await row('bank/PIN').getByRole('button', { name: 'Save sites' }).click();
+    await edit('shop/PASSWORD');
+    await strict.click();
+    await expect(row('shop/PASSWORD')).toContainText("Commands can't use it, and only you can change it.");
+    await save('shop/PASSWORD').click();
+    await expect(site('shop/PASSWORD')).toContainText('Only on https://shop.example, https://shop.example:8443');
+
+    await edit('bank/PIN');
+    await page.getByRole('switch', { name: 'Only on this website for bank/PIN' }).click();
+    await save('bank/PIN').click();
+    await expect(site('bank/PIN')).toContainText('Starts at https://bank.example');
+
+    // A 1Password secret gets the same form, with no value to type.
+    await edit('shop/ADMIN');
+    await expect(page.getByLabel('New value for shop/ADMIN')).toHaveCount(0);
+    await page.getByRole('switch', { name: 'Save a website for shop/ADMIN' }).click();
+    await save('shop/ADMIN').click();
+    await expect(site('shop/ADMIN')).toContainText('Any website');
 
     await page.getByRole('button', { name: 'Add secret' }).click();
     await page.getByLabel('Secret project').fill('shop');
     await page.getByLabel('Secret name').fill('PIN');
     await page.getByLabel('Secret value').fill('0000');
-    await page.getByLabel('Secret sign-in site').fill('shop.example');
+    await page.getByRole('switch', { name: 'Save a website for the new secret' }).click();
+    await page.getByLabel('Website for the new secret', { exact: true }).fill('shop.example');
     await page.getByRole('button', { name: 'Save securely' }).click();
-    await expect(row('shop/PIN').getByTestId('pane-secret-login')).toContainText('Login for https://shop.example');
+    await expect(site('shop/PIN')).toContainText('Starts at https://shop.example');
+    const both = ['https://shop.example', 'https://shop.example:8443'];
     expect(await secretCalls(page)).toEqual([
-      { action: 'setSites', project: 'bank', name: 'PASSWORD', sites: ['https://bank.example', 'https://bank.example:8443'] },
-      { action: 'setSites', project: 'bank', name: 'PIN', sites: ['https://login.bank.example'] },
-      { action: 'set', project: 'shop', name: 'PIN', sites: ['https://shop.example'] },
+      { action: 'setWebsite', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: false } },
+      { action: 'setWebsite', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: true } },
+      { action: 'setWebsite', project: 'bank', name: 'PIN', website: { sites: ['https://bank.example'], strict: false } },
+      { action: 'setWebsite', project: 'shop', name: 'ADMIN', website: { sites: [], strict: false } },
+      { action: 'set', project: 'shop', name: 'PIN', website: { sites: ['https://shop.example'], strict: false } },
     ]);
   });
 
@@ -881,7 +921,9 @@ test.describe('Settings → Secrets', () => {
     const reference = (address: string) => page.locator(`[data-testid="pane-secret-reference-row"][data-secret="${address}"]`);
     await expect(reference('stripe/DATABASE_URL')).toContainText('from 1Password');
     await expect(reference('stripe/DATABASE_URL')).toContainText('no lease');
-    await expect(page.locator('[data-secret="stripe/STRIPE_SECRET_KEY"]').getByRole('button', { name: 'Move to 1Password' })).toBeDisabled();
+    await page.getByRole('button', { name: 'More for stripe/STRIPE_SECRET_KEY' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Move to 1Password' })).toBeDisabled();
+    await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Add from 1Password' }).click();
     await page.getByLabel('Reference project').fill('stripe');

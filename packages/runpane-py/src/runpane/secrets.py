@@ -59,6 +59,12 @@ def print_json(value: Any) -> None:
     print(json.dumps(value, indent=2))
 
 
+def site_text(secret: Dict[str, Any]) -> str:
+    if secret.get("sites"):
+        return f"  only on {', '.join(secret['sites'])}"
+    return f"  starts at {', '.join(secret['startSites'])}" if secret.get("startSites") else ""
+
+
 def run_secrets_list(parsed: Any) -> int:
     refuse_teammate("list them")
     request = {} if parsed.project is None else {"project": parsed.project}
@@ -72,7 +78,7 @@ def run_secrets_list(parsed: Any) -> int:
         scope = "" if parsed.project is None else f" in project {parsed.project}"
         print(f"No Pane secrets{scope} on this machine yet.")
     for secret in result["secrets"]:
-        print(f"{secret['project']}/{secret['name']}  set {secret['updatedAt']} on {secret['machine']}")
+        print(f"{secret['project']}/{secret['name']}  set {secret['updatedAt']} on {secret['machine']}{site_text(secret)}")
     for reference in references:
         ends = sorted(
             lease["expiresAt"]
@@ -80,7 +86,7 @@ def run_secrets_list(parsed: Any) -> int:
             if lease["project"] == reference["project"] and reference["name"] in lease["names"]
         )
         until = f"leased until {ends[-1]}" if ends else "no lease"
-        print(f"{reference['project']}/{reference['name']}  from 1Password ({reference['reference']})  {until}")
+        print(f"{reference['project']}/{reference['name']}  from 1Password ({reference['reference']})  {until}{site_text(reference)}")
     storage = result.get("storage") or {}
     if storage.get("kind") == "file" and not storage.get("encrypted"):
         print("This machine has no OS keyring, so its secret values are stored unencrypted in a file only you can read.")
@@ -91,7 +97,8 @@ def run_secrets_set(parsed: Any) -> int:
     refuse_teammate("save one")
     project = require_flag(parsed, parsed.project, "--project", "Nothing was saved.")
     name = require_flag(parsed, parsed.name, "--name", "Nothing was saved.")
-    if sys.stdin.isatty():
+    sites = parsed.secret_sites
+    if sys.stdin.isatty() and not sites:
         raise RunpaneError(
             "SECRET_STDIN_REQUIRED",
             "runpane secrets set reads the value from stdin, and stdin is a terminal. Nothing was saved.",
@@ -99,15 +106,20 @@ def run_secrets_set(parsed: Any) -> int:
             "To have the person enter it, use Settings > Secrets in Pane or `runpane secrets request`.",
         )
     confirm_mutation(parsed)
-    value = re.sub(r"\r?\n\Z", "", sys.stdin.buffer.read().decode("utf-8", errors="replace"))
-    if not value:
+    value = "" if sys.stdin.isatty() else re.sub(r"\r?\n\Z", "", sys.stdin.buffer.read().decode("utf-8", errors="replace"))
+    if not value and not sites:
         raise invalid("The value on stdin is empty. Nothing was saved.", "Pipe the secret's value to `runpane secrets set`.")
-    result = invoke_daemon("runpane:secrets:set", [{"project": project, "name": name, "value": value}], pane_dir=parsed.pane_dir)
+    request = {"project": project, "name": name, **({"value": value} if value else {}), **({"sites": sites} if sites else {})}
+    result = invoke_daemon("runpane:secrets:set", [request], pane_dir=parsed.pane_dir)
     if parsed.json:
         print_json(result)
     else:
         secret = result["secret"]
-        print(f"{'Replaced' if result.get('replaced') else 'Saved'} {secret['project']}/{secret['name']}")
+        what = ("Replaced" if result.get("replaced") else "Saved") if value else "Kept the value of"
+        # A Pane from before websites keeps the value and ignores the site.
+        unsaved = "  works on any website" if "*" in (sites or []) else "  website not saved: update Pane"
+        where = (site_text(secret) or unsaved) if sites else ""
+        print(f"{what} {secret['project']}/{secret['name']}{where}")
     return 0
 
 
@@ -350,7 +362,7 @@ def describe_lease_result(result: Dict[str, Any]) -> str:
     if result.get("status") == "leased":
         return (
             f"Leased {result['project']}/{', '.join(result['names'])} until {result['expiresAt']} on {', '.join(result['machines'])}. "
-            f"Lease {result['leaseId']}. Use them with `runpane secrets exec --project {result['project']} -- <command>`, and logins with `runpane browser fill`."
+            f"Lease {result['leaseId']}. Use them with `runpane secrets exec --project {result['project']} -- <command>`, or on a website with `runpane browser fill`."
         )
     if result.get("status") == "declined" or result.get("approved") is False:
         return "The person declined the lease."

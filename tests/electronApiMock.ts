@@ -22,7 +22,7 @@ import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearanceConfig } from '
 import type { DiffManifest, DiffScope, FileDiffResult } from '../shared/types/gitDiff';
 import type { SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../shared/types/setupTransfer';
 import type { NotifyCommand, NotifySnapshot, NotifyWindowSize } from '../shared/types/notify';
-import type { PaneSecretsOverview, SecretLeaseStartRequest } from '../shared/types/paneSecrets';
+import type { PaneSecretsOverview, PaneSecretWebsite, SecretLeaseStartRequest } from '../shared/types/paneSecrets';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { RelayPairingInfo, RelayStatus } from '../shared/types/relay';
 import type { ComputerRoute, ComputerRoutesReport, RemoteComputer } from '../shared/types/remoteComputers';
@@ -1184,9 +1184,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     });
     /** What Settings asked of paneSecrets; values are never recorded. */
     type PaneSecretCall =
-      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; sites?: string[] }
-      | { action: 'setReference'; project: string; name: string; reference: string }
-      | { action: 'setSites'; project: string; name: string; sites: string[] }
+      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; website?: PaneSecretWebsite }
+      | { action: 'setReference'; project: string; name: string; reference: string; website?: PaneSecretWebsite }
+      | { action: 'setWebsite'; project: string; name: string; website: PaneSecretWebsite }
       | { action: 'startLease'; request: SecretLeaseStartRequest }
       | { action: 'endLease'; leaseId: string }
       | { action: 'endAllLeases' | 'listVaults' }
@@ -1194,28 +1194,33 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       | { action: 'setMoveVault'; vault: string };
     const paneSecretCalls: PaneSecretCall[] = [];
     const sameSecret = (project: string, name: string) => (secret: { project: string; name: string }) => secret.project === project && secret.name === name;
-    const addReference = (project: string, name: string, reference: string) => {
+    /** A website as a listing shows it: `sites` when the secret is kept to it, `startSites` when it only starts there. */
+    const listedSites = (website?: PaneSecretWebsite) => ({
+      sites: website?.strict ? website.sites : undefined,
+      startSites: website && !website.strict && website.sites.length > 0 ? website.sites : undefined,
+    });
+    const addReference = (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
       paneSecrets.secrets = paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret));
       paneSecrets.references = [
         ...paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret)),
-        { project, name, reference, updatedAt: new Date().toISOString(), machine: 'this-mac' },
+        { project, name, reference, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
       ];
     };
     let leaseCount = 0;
     const paneSecretsApi = {
       list: () => Promise.resolve({ success: true, data: clone(paneSecrets) }),
-      set: (project: string, name: string, _value: string, sites?: string[]) => {
-        paneSecretCalls.push(sites ? { action: 'set', project, name, sites } : { action: 'set', project, name });
+      set: (project: string, name: string, _value: string, website?: PaneSecretWebsite) => {
+        paneSecretCalls.push(website ? { action: 'set', project, name, website } : { action: 'set', project, name });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
         paneSecrets.secrets = [
           ...paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret)),
-          { project, name, sites, updatedAt: new Date().toISOString(), machine: 'this-mac' },
+          { project, name, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
         ];
         return Promise.resolve({ success: true, data: replaced });
       },
-      setSites: (project: string, name: string, sites: string[]) => {
-        paneSecretCalls.push({ action: 'setSites', project, name, sites });
-        const withSites = <T extends { project: string; name: string }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, sites } : secret);
+      setWebsite: (project: string, name: string, website: PaneSecretWebsite) => {
+        paneSecretCalls.push({ action: 'setWebsite', project, name, website });
+        const withSites = <T extends { project: string; name: string }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, ...listedSites(website) } : secret);
         paneSecrets.secrets = paneSecrets.secrets.map(withSites);
         paneSecrets.references = paneSecrets.references.map(withSites);
         return Promise.resolve({ success: true, data: true });
@@ -1226,10 +1231,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         paneSecrets.references = paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret));
         return Promise.resolve({ success: true, data: true });
       },
-      setReference: (project: string, name: string, reference: string) => {
-        paneSecretCalls.push({ action: 'setReference', project, name, reference });
+      setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
+        paneSecretCalls.push(website ? { action: 'setReference', project, name, reference, website } : { action: 'setReference', project, name, reference });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
-        addReference(project, name, reference);
+        addReference(project, name, reference, website);
         return Promise.resolve({ success: true, data: replaced });
       },
       startLease: (request: SecretLeaseStartRequest) => {

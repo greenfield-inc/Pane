@@ -10,7 +10,7 @@ import {
   type SecretLeaseEvent,
   type SecretLeaseSummary,
 } from '../../../shared/types/paneSecrets';
-import { decodeLogin, encodeLogin, secretIsLogin, type StoredLogin } from './paneLogins';
+import { decodeLogin, encodeLogin, type StoredLogin } from './paneLogins';
 import type { SecretValueBackend } from './paneSecrets';
 
 /** One lease as this machine keeps it. Never holds a value: values live in the value backend or in memory. */
@@ -82,6 +82,15 @@ function secretLeaseEnded(project: string, name: string, endedAt: string | null)
       ? `${key} comes from 1Password, and its lease on this machine ended at ${endedAt}. Nothing was run.`
       : `${key} comes from 1Password and has no active lease on this machine. Nothing was run.`,
     leaseEndedNext(project, [name]),
+  );
+}
+
+/** A lease started while the secret was strict keeps it strict, even after the person turns that off. */
+function leasedAsLogin(project: string, name: string): PaneError {
+  return new PaneError(
+    'SECRET_IS_LOGIN',
+    `The lease on ${paneSecretKey(project, name)} keeps it to its website, so commands can't use it. Nothing was run.`,
+    `Fill it on its website with \`runpane browser fill\`. If the person has since let commands use it, run \`${secretLeaseRenewCommand(project, [name])}\` for a new lease.`,
   );
 }
 
@@ -359,7 +368,7 @@ export class SecretLeaseStore {
   /** The leased value of `project/name`. Throws SECRET_LEASE_ENDED when no live lease covers it, SECRET_IS_LOGIN when it is a login. */
   async read(project: string, name: string): Promise<string> {
     const { login, text } = await this.readStored(project, name);
-    if (login) throw secretIsLogin(project, name);
+    if (login) throw leasedAsLogin(project, name);
     return text;
   }
 
