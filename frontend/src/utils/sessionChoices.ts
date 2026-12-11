@@ -21,6 +21,9 @@ export interface SessionChoice {
   profileRef?: string;
   /** Why it can't start here now; it stays listed so the person sees it. */
   disabledReason?: string;
+  /** A profile's model and effort, which the profile sets (D-511, D-514); absent for an agent on its own. */
+  model?: string;
+  effort?: string;
 }
 
 const WORD = /^[a-z]+$/;
@@ -65,6 +68,8 @@ export function sessionChoices({ agents, profiles, profilesUnavailable, pins = [
       key: `profile:${entry.ref}`, group: 'profiles', label: profileEntryName(entry), detail: `${entry.description ?? entry.ref} · ${agentLabel(entry.harness)}`,
       agent: entry.harness, profileRef: entry.ref,
     };
+    if (entry.model) choice.model = entry.model;
+    if (entry.effort) choice.effort = entry.effort;
     if (profilesUnavailable) choice.disabledReason = profilesUnavailable;
     return choice;
   });

@@ -578,6 +578,11 @@ export class OrchestrationSessionManager extends EventEmitter {
         updatedAt: now,
       };
       if (agentProfile) record.agentProfile = agentProfile;
+      // New Session's model and effort (T-203); a profile the person picked sets its own (D-511, D-514).
+      const choices = input.initialChoices;
+      if (choices && !explicitProfile && !sourcePanel && choices.agent === sessionAgent && (choices.model || choices.effort)) {
+        record.initialChoices = { agent: choices.agent, ...(choices.model && { model: choices.model }), ...(choices.effort && { effort: choices.effort }) };
+      }
       // How it starts is kept (D-510): a Session started through Agent Farm keeps its private CODEX_HOME.
       const started = this.chatLaunch(record);
       record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
@@ -2217,12 +2222,17 @@ export class OrchestrationSessionManager extends EventEmitter {
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
       const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
       if (opening) state.initialInput = opening;
+      // Only the agent New Session picked them for; a choice it no longer offers is left out rather than stopping the start.
+      const choices = !switched && record.initialChoices?.agent === record.agent ? record.initialChoices : undefined;
+      if (choices) state.initialChoices = { ...(choices.model && { model: choices.model }), ...(choices.effort && { effort: choices.effort }), ifOffered: true };
       if (switched) state.dividers = [switched.divider];
       const panel = await panelManager.createPanel({
         id: panelId, sessionId: record.internalSessionId, type: 'chat',
         title: `${record.name} · ${configuredAgent(record.agent).title}`,
         initialState: { customState: state }, metadata: { permanent: true },
       });
+      // The chat's own state carries them now: a chat made again later keeps what the person chose since (#1990 review).
+      if (choices) this.forgetInitialChoices(record);
       void this.chatTabs().ensure(panel.id).catch(error => console.warn(`[Sessions] ${record.name}'s chat did not start: ${error instanceof Error ? error.message : String(error)}`));
       return panel;
     }
@@ -2552,6 +2562,16 @@ export class OrchestrationSessionManager extends EventEmitter {
     this.store.write({
       ...data,
       sessions: data.sessions.map(session => session.id === record.id ? { ...session, openingPrompt: undefined } : session),
+    });
+  }
+
+  /** New Session's model and effort went into the Session's chat; the record drops them so no later chat applies them again. */
+  private forgetInitialChoices(record: OrchestrationSessionRecord): void {
+    delete record.initialChoices;
+    const data = this.store.read();
+    this.store.write({
+      ...data,
+      sessions: data.sessions.map(session => session.id === record.id ? { ...session, initialChoices: undefined } : session),
     });
   }
 

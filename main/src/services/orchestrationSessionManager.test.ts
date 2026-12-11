@@ -363,6 +363,24 @@ describe('OrchestrationSessionManager', () => {
       expect(JSON.stringify(fromDialog.panel.state.customState)).not.toContain('snapshot');
     }));
 
+    // T-203: New Session's model and effort start a plain agent's chat; a profile the person picked sets its own (D-511, D-514).
+    it('starts a plain Session\'s chat on the model and effort New Session picked, and never a picked profile\'s', async () => withChatTabs(async (fixture) => {
+      const plain = await fixture.manager.create({ name: 'Picked model', agent: 'claude', initialChoices: { agent: 'claude', model: 'fable', effort: 'max' } });
+      expect(plain.panel.type).toBe('chat');
+      // Left out rather than stopping the start when the agent no longer offers one.
+      expect(plain.panel.state.customState).toMatchObject({ initialChoices: { model: 'fable', effort: 'max', ifOffered: true } });
+      // Once the chat carries them, the record drops them, so a chat made again later keeps what was chosen since (#1990 review).
+      expect(plain.session.initialChoices).toBeUndefined();
+      expect(fixture.store.read().sessions.find(session => session.id === plain.session.id)?.initialChoices).toBeUndefined();
+      const profile = await fixture.manager.create({ name: 'Profile decides', agentProfile: 'greenfield/orchestrator', initialChoices: { agent: 'claude', model: 'haiku' } });
+      expect(profile.session.initialChoices).toBeUndefined();
+      expect(profile.panel.state.customState).not.toHaveProperty('initialChoices');
+      // Choices made for another agent don't reach this one.
+      const other = await fixture.manager.create({ name: 'Codex', agent: 'codex', initialChoices: { agent: 'claude', model: 'fable' } });
+      expect(other.session.initialChoices).toBeUndefined();
+      expect(other.panel.state.customState).not.toHaveProperty('initialChoices');
+    }));
+
     // T-110 (D-4): every Profiles-on Session gets one snapshot, and its lead starts from it.
     it('saves a snapshot in a new Session\'s folder and starts its lead from it', async () => withChatTabs(async (fixture, port) => {
       const created = await fixture.manager.create({ name: 'Frozen', agentProfile: 'greenfield/orchestrator' });

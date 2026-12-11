@@ -1027,10 +1027,10 @@ test('clicking the To picker\'s chevron opens and closes its list and keeps focu
   await expect(to(page)).toHaveValue('Claude');
 });
 
-test('a profile hides the model, which it decides; plain Claude and Codex show theirs (build 17)', async ({ page }) => {
+test('a profile shows its model read-only, since it decides it; plain Claude and Codex show theirs (build 17, D-511, D-514)', async ({ page }) => {
   await openApp(page, { agentFarmProfiles: { profiles: [
     ...PROFILES.profiles,
-    profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'quick', model: 'claude-haiku-5-5' }] }),
+    profile('greenfield/researcher', 'claude', { title: 'Researcher', model: 'claude-opus-5-5', effort: 'high', defaultVariant: 'deep', variants: [{ name: 'deep', model: 'claude-opus-5-5' }, { name: 'quick', model: 'claude-haiku-5-5' }] }),
   ] } });
   await page.getByTestId('new-orchestration-session').click();
   const model = dialog(page).getByTestId('create-new-model');
@@ -1038,19 +1038,115 @@ test('a profile hides the model, which it decides; plain Claude and Codex show t
   await page.keyboard.type('researcher');
   await page.keyboard.press('Enter');
   await expect(to(page)).toHaveValue('Researcher');
-  await expect(model).toHaveCount(0);
+  // The profile's model, as text: no menu, and the tooltip says the profile sets it.
+  await expect(model).toHaveText('Opus 5.5 · High');
+  await expect(model).toHaveAttribute('data-readonly', 'true');
+  await expect(model).toHaveAttribute('title', "Researcher's profile sets its model. Change it in the profile.");
+  await expect(model).not.toHaveRole('button');
   await expect(dialog(page).getByRole('combobox', { name: 'Model' })).toHaveCount(0);
   await to(page).fill('codex');
   await to(page).press('Enter');
   await expect(to(page)).toHaveValue('Codex');
   await expect(model).toBeVisible();
+  await expect(model).not.toHaveAttribute('data-readonly', 'true');
   await to(page).fill('researcher');
   await to(page).press('Enter');
-  await expect(model).toHaveCount(0);
+  await expect(model).toHaveAttribute('data-readonly', 'true');
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
-  // The profile's own default runs: no variant rides on its ref.
-  expect((await createInputs(page))[0]).toMatchObject({ agentProfile: 'greenfield/researcher' });
+  // The profile's own default runs: no variant rides on its ref, and no model or effort of New Session's.
+  const [input] = await createInputs(page);
+  expect(input).toMatchObject({ agentProfile: 'greenfield/researcher' });
+  expect(input).not.toHaveProperty('initialChoices');
+});
+
+const CLAUDE_MODELS = {
+  claude: {
+    model: { id: 'model', name: 'Model', category: 'model', currentValue: 'opus', options: [{ value: 'default', name: 'Default' }, { value: 'opus', name: 'Opus 5.5' }, { value: 'fable', name: 'Fable 5.2' }, { value: 'haiku', name: 'Haiku 5.5' }] },
+    efforts: {
+      opus: { id: 'effort', name: 'Effort', category: 'thought_level', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+      fable: { id: 'effort', name: 'Effort', category: 'thought_level', currentValue: 'medium', options: [{ value: 'medium', name: 'Medium' }, { value: 'max', name: 'Max' }] },
+    },
+  },
+};
+
+test('plain Claude picks its model and effort with the chat\'s own menu, starts on them, and New Session remembers them (T-203)', async ({ page }) => {
+  await openApp(page, { agentModelChoices: CLAUDE_MODELS });
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(to(page)).toHaveValue('Claude');
+  const model = dialog(page).getByTestId('create-new-model');
+  // The agent's own model, as its chats name it, with that model's effort.
+  await expect(model).toHaveText(/Opus 5\.5 · Medium/);
+  await model.click();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toHaveValue('opus');
+  await page.getByRole('combobox', { name: 'Model' }).selectOption('fable');
+  // Fable offers other efforts; Medium is one of them, so it stays.
+  await expect(page.getByRole('combobox', { name: 'Effort' })).toHaveValue('medium');
+  await page.getByRole('combobox', { name: 'Effort' }).selectOption('max');
+  await model.click();
+  await expect(page.getByRole('combobox', { name: 'Model' })).toHaveCount(0);
+  await expect(model).toHaveText(/Fable 5\.2 · Max/);
+  await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Plan the Spanner to Postgres migration');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  const [input] = await createInputs(page);
+  expect(input).toMatchObject({ agent: 'claude', nameFromFirstMessage: true, initialChoices: { agent: 'claude', model: 'fable', effort: 'max' } });
+
+  // Next time it opens on the same pick.
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(dialog(page).getByTestId('create-new-model')).toHaveText(/Fable 5\.2 · Max/);
+});
+
+test('with nothing picked, plain Claude starts on what the label shows; Codex with no chat run yet shows its model as text (T-203, #1990 review)', async ({ page }) => {
+  await openApp(page, { agentModelChoices: CLAUDE_MODELS });
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(dialog(page).getByTestId('create-new-model')).toHaveText(/Opus 5\.5 · Medium/);
+  await to(page).fill('codex');
+  await to(page).press('Enter');
+  const model = dialog(page).getByTestId('create-new-model');
+  await expect(model).toHaveText('GPT-6 Astra');
+  await expect(model).not.toHaveRole('button');
+  await to(page).fill('claude');
+  await to(page).press('Enter');
+  await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Tidy the README');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  // The label is the truth: Opus at Medium starts, though nothing was picked.
+  expect((await createInputs(page))[0]).toMatchObject({ agent: 'claude', initialChoices: { agent: 'claude', model: 'opus', effort: 'medium' } });
+  // Nothing was picked, so nothing is remembered.
+  expect(await page.evaluate(() => window.localStorage.getItem('pane.new.model.claude'))).toBeNull();
+});
+
+// Codex's settings as codex-acp offers them on session/new (recorded live, Dec 9).
+const CODEX_MODELS = {
+  codex: {
+    model: { id: 'model', name: 'Model', category: 'model', currentValue: 'gpt-6.2-sol', options: [{ value: 'gpt-6.2-sol', name: '6.2 Sol' }, { value: 'gpt-6.2-astra', name: '6.2 Astra' }, { value: 'gpt-6-astra', name: '6 Astra' }, { value: 'gpt-6-luna', name: '6 Luna' }] },
+    efforts: {
+      'gpt-6-astra': { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Xhigh' }] },
+      'gpt-6.2-sol': { id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+    },
+  },
+};
+
+test('plain Codex picks its model and reasoning effort with its own settings and starts on them (T-203, #1990 review)', async ({ page }) => {
+  await openApp(page, { agentModelChoices: CODEX_MODELS });
+  await page.getByTestId('new-orchestration-session').click();
+  await to(page).fill('codex');
+  await to(page).press('Enter');
+  await expect(to(page)).toHaveValue('Codex');
+  const model = dialog(page).getByTestId('create-new-model');
+  // Its Agent Farm model (gpt-6-astra), with that model's effort.
+  await expect(model).toHaveText(/6 Astra · Low/);
+  await model.click();
+  await page.getByRole('combobox', { name: 'Model' }).selectOption('gpt-6.2-sol');
+  await expect(page.getByRole('combobox', { name: 'Reasoning effort' })).toHaveValue('low');
+  await page.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('high');
+  await model.click();
+  await expect(model).toHaveText(/6\.2 Sol · High/);
+  await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Add rate limiting to the API');
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await createInputs(page))[0]).toMatchObject({ agent: 'codex', initialChoices: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high' } });
 });
 
 test('going elsewhere from the sidebar leaves the page, and a recent Session opens from it', async ({ page }) => {

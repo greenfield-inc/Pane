@@ -23,6 +23,24 @@ describe('orchestration-sessions:create', () => {
 
     expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: 'New chat', nameFromFirstMessage: true, isPinned: true }));
   });
+
+  it('passes New Session\'s model and effort through, and refuses an unknown agent for them (T-203)', async () => {
+    const create = vi.fn(async () => ({}));
+    const registry = new PaneCommandRegistry();
+    registerOrchestrationSessionHandlers(
+      // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
+      { handle: () => undefined } as IpcMain,
+      // SAFETY: The create channel reads only orchestrationSessionManager.create.
+      { orchestrationSessionManager: { create } } as AppServices,
+      registry,
+    );
+
+    await registry.invokeRemote('orchestration-sessions:create', [{ name: 'New chat', agent: 'claude', initialChoices: { agent: 'claude', model: 'fable', effort: 'max' } }]);
+    expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ initialChoices: { agent: 'claude', model: 'fable', effort: 'max' } }));
+    const refused = await registry.invokeRemote('orchestration-sessions:create', [{ name: 'New chat', initialChoices: { agent: 'no-such-agent', model: 'x' } }]);
+    expect(refused).toMatchObject({ success: false, error: expect.stringContaining('initialChoices.agent') });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('orchestration-sessions:runtimes', () => {

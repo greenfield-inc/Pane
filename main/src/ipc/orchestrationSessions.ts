@@ -52,6 +52,7 @@ const createSchema = boundary.object({
   wslDistribution: boundary.optional(boundary.nonEmptyString),
   name: boundary.nonEmptyString,
   nameFromFirstMessage: boundary.optional(boundary.boolean),
+  initialChoices: boundary.optional(boundary.object({ agent: configuredAgentSchema, model: boundary.optional(boundary.nonEmptyString), effort: boundary.optional(boundary.nonEmptyString) })),
   isPinned: boundary.optional(boundary.boolean),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),

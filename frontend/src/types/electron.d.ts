@@ -312,6 +312,8 @@ interface ElectronAPI {
     removeAgent(id: string): Promise<import('../../../shared/types/agentRegistry').RegistryAgentList>;
     /** The Agent Farm profiles a Session can start with on this computer; Pane's plain ones are marked hidden. */
     profiles(): Promise<import('../../../shared/types/agentFarmProfiles').AgentFarmProfileList>;
+    /** The model and effort choices this agent's chats last offered (T-203); null before any has run. Absent on a host from before it. */
+    modelChoices?(agent: string): Promise<import('../../../shared/types/chatTab').AgentModelChoices | null>;
   };
 
   paneChat: {

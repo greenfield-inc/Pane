@@ -95,6 +95,8 @@ export type SessionFixtureOptions = {
   sessionActivity?: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }>;
   /** This computer's Agent Farm profiles, for the New Session palette (T-63). */
   agentFarmProfiles?: ElectronApiMockOptions['agentFarmProfiles'];
+  /** The model and effort choices this computer's chats last offered, for New Session's model menu (T-203). */
+  agentModelChoices?: ElectronApiMockOptions['agentModelChoices'];
   profileEditor?: ElectronApiMockOptions['profileEditor'];
 };
 
@@ -194,6 +196,7 @@ export async function installSessionsFixture(
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
     agentFarmProfiles: fixtureOptions.agentFarmProfiles,
+    agentModelChoices: fixtureOptions.agentModelChoices,
     profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,
   });

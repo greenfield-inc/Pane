@@ -543,6 +543,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setKey: (agent: string, key: string | null) => invokeIpc('chat-tab:set-key', agent, key),
     agents: () => invokeIpc('chat-tab:agents'),
     profiles: () => invokeIpc('chat-tab:profiles'),
+    modelChoices: (agent: string) => invokeIpc('chat-tab:model-choices', agent),
     registry: (refresh?: boolean) => invokeIpc('chat-tab:registry', refresh ?? false),
     installAgent: (id: string, options?: { allowUnverified?: boolean }) => invokeIpc('chat-tab:install-agent', id, options ?? {}),
     removeAgent: (id: string) => invokeIpc('chat-tab:remove-agent', id),

@@ -66,7 +66,10 @@ import {
   type ImageAttachment,
 } from './createNewMemory';
 import { ToField } from './ToField';
-import { imagesBlocked, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { imagesBlocked, opensInChat, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { changePick, pickerControls, rememberedModelPick, rememberModelPick, type ModelPick } from './sessionModel';
+import { ChatModelMenu } from '../chatTab/ChatComposerControls';
+import type { AgentModelChoices } from '../../../../shared/types/chatTab';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
@@ -128,6 +131,22 @@ function useMachineRuntimes(machine: NewMachine | undefined): SessionRuntimes | 
     return () => { live = false; };
   }, [machineId, machineName, current]);
   return read && read.machineId === machineId ? read.runtimes : null;
+}
+
+/**
+ * The model and effort choices this computer's chats last offered for `agent` (T-203), which New
+ * Session's model menu offers; null until read, or when no chat with that agent has run here yet.
+ */
+function useAgentModelChoices(agent: string | undefined): AgentModelChoices | null {
+  const [read, setRead] = useState<{ agent: string; choices: AgentModelChoices | null } | null>(null);
+  useEffect(() => {
+    const ask = window.electronAPI?.chatTab?.modelChoices;
+    if (!agent || !ask) return;
+    let live = true;
+    ask(agent).then(choices => { if (live) setRead({ agent, choices: choices ?? null }); }, () => { if (live) setRead({ agent, choices: null }); });
+    return () => { live = false; };
+  }, [agent]);
+  return read && read.agent === agent ? read.choices : null;
 }
 
 /** Opens the first new Pane once it is listed; one still being set up opens itself when it arrives. */
@@ -371,7 +390,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // While the profiles are still being read, a remembered profile shows as itself rather than
   // Claude; its agent comes from the profile when the Session is created.
   const profilesLoading = profilesRead === null || (!profilesRead.list && !profilesRead.error);
-  const rememberedProfile = profilesLoading && toKey?.startsWith('profile:') && !profilesUnavailable
+  const rememberedProfile: SessionChoice | undefined = profilesLoading && toKey?.startsWith('profile:') && !profilesUnavailable
     ? { key: toKey, group: 'profiles' as const, label: profileDisplayName(toKey.slice('profile:'.length)), detail: toKey.slice('profile:'.length), agent: '', profileRef: toKey.slice('profile:'.length) }
     : undefined;
   const to = usable(choices.find(choice => choice.key === toKey))
@@ -410,6 +429,14 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     here: !onOtherMachine, machineName: machine?.name ?? 'the machine', runtimes, chatTabsHere: config?.chatTabsEnabled === true, wsl, agent,
     profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? shownLaunch.launchCommand, customResume: launch.customResume ?? null,
   };
+  // Model (T-203): plain Claude or Codex starting in a chat on this computer picks from the model and
+  // effort choices its chats offer, with the chat's own menu; a pick is remembered per agent. Elsewhere,
+  // or in a terminal, the model shows as text. A profile sets its own model (D-511, D-514).
+  const modelChoices = useAgentModelChoices(to && !to.profileRef && !onOtherMachine ? agent : undefined);
+  const [modelPick, setModelPick] = useState<{ agent: string; pick: ModelPick } | null>(null);
+  const pickedModel = modelPick?.agent === agent ? modelPick.pick : rememberedModelPick(agent);
+  const modelControls = to && !to.profileRef && !onOtherMachine && modelChoices && opensInChat(deliveryTarget)
+    ? pickerControls(modelChoices, pickedModel, shownModel) : undefined;
   // Images go with the first message through the new Session's chat; text rides on the create.
   const attachBlocked = imagesBlocked(deliveryTarget);
   const createBlocked = machineUnavailable
@@ -501,6 +528,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       input.runtime = 'wsl';
       input.wslDistribution = wslDistribution;
     }
+    // What the model label shows is what the Session starts on (#1990 review): the pick, or with none the
+    // label's own default. A choice the agent no longer offers is left out when its chat starts (ifOffered).
+    const pick = modelControls ? { model: modelControls.model?.currentValue, effort: modelControls.effort?.currentValue } : undefined;
+    if (pick && isConfiguredAgent(agent)) input.initialChoices = { agent, ...(pick.model && { model: pick.model }), ...(pick.effort && { effort: pick.effort }) };
     // A message with images goes through the chat once it's open; text alone rides with the create.
     const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
     if (opening) input.openingPrompt = opening;
@@ -524,6 +555,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName });
       rememberNewMachine(machine.id);
       rememberTo(to.key);
+      // Remembered only once someone has picked, so an unpicked label keeps following the agent's own model.
+      if (pick && pickedModel) rememberModelPick(agent, pick);
       // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
       const defaults: Partial<AppConfig> = {};
       if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
@@ -672,12 +705,24 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   } : {};
 
   const pickTo = (choice: SessionChoice) => { setToKey(choice.key); setError(null); };
-  // The model plain Claude or Codex runs, as quiet text; a profile decides its own, so none shows.
-  const modelChip = to && shownModel && (
+  // The model: plain Claude or Codex picks it with the chat's own menu where it can (T-203), else shows it
+  // as quiet text; a profile's model shows read-only, since the profile sets it (D-511, D-514).
+  const shownProfileModel = to?.profileRef && to.model ? modelDisplayName(to.model) : undefined;
+  const modelChip = to && (modelControls && modelChoices ? (
+    <div className="agent-chat chat-tab" style={{ background: 'transparent' }}>
+      <ChatModelMenu arranged={modelControls} disabled={busy} position="bottom-right" testId="create-new-model"
+        title={`The model and effort ${agentLabel(to.agent)} starts on`}
+        configure={(id, value) => setModelPick({ agent, pick: changePick(modelControls, id, value, modelChoices) })} />
+    </div>
+  ) : shownProfileModel ? (
+    <span data-testid="create-new-model" data-readonly="true" title={`${to.label}'s profile sets its model. Change it in the profile.`} className="inline-flex h-8 cursor-default items-center px-2 text-[13px] text-text-tertiary">
+      {[shownProfileModel, to.effort && to.effort.charAt(0).toUpperCase() + to.effort.slice(1)].filter(Boolean).join(' · ')}
+    </span>
+  ) : shownModel && (
     <span data-testid="create-new-model" title={`${agentLabel(to.agent)} runs ${modelDisplayName(shownModel)}`} className="inline-flex h-8 items-center px-2 text-[13px] text-text-tertiary">
       {modelDisplayName(shownModel)}
     </span>
-  );
+  ));
 
   const sessionMain = (
     <div className="space-y-3">
