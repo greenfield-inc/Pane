@@ -58,10 +58,11 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
 
     async strandedWorkers() {
       const owed = services.expectedReportTracker?.outstanding() ?? [];
+      const workerPanes = new Set(manager.autoContinueSessions().flatMap(session => session.paneIds));
       const stranded: Awaited<ReturnType<SessionWakerHost['strandedWorkers']>> = [];
       for (const { panelId, since } of owed) {
         const panel = panelManager.getPanel(panelId);
-        if (!panel || pausedMarkOf(panel) || chatPausedMarkOf(panel) || !await tabs.isPanelDown(panelId)) continue;
+        if (!panel || !workerPanes.has(panel.sessionId) || pausedMarkOf(panel) || chatPausedMarkOf(panel) || !await tabs.isPanelDown(panelId)) continue;
         const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
         stranded.push({ since, entry: { paneId: panel.sessionId, panelId, panelTitle: panel.title, agentType: snapshot?.agentType } });
       }
