@@ -1,5 +1,7 @@
 import { createContext, use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 
+import { Keyboard } from 'react-native';
+
 import type { ReplyBoxName } from '@shared/approvalReply';
 
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
@@ -87,7 +89,12 @@ export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
   const mine = target !== null && nameOf(target) === name;
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });
   useEffect(() => () => leave(), [name]);
-  const claim = () => { if (voice.phase === 'idle') take(here); };
+  const claim = () => {
+    if (voice.phase !== 'idle') return;
+    take(here);
+    // The heard words take the text field's place. Closed while that still has focus: Android leaves its keyboard up over them after.
+    Keyboard.dismiss();
+  };
   return {
     ...voice,
     phase: mine ? voice.phase : 'idle',

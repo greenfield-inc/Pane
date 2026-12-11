@@ -226,13 +226,14 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
       const text = result.text.trim();
       const shown = result.notice ?? notice;
       const asked = sendWhenDone.current;
-      // A Send pressed while recording sends what the box holds, even when nothing was heard.
-      const send = asked ? !shown : shouldSendOnStop({ sendOnStop: useDictationPreferences.getState().sendOnStop, text, notice: shown });
+      // A Send pressed while recording sends what the box holds, even when nothing was heard. One pressed
+      // after the silence stop sends too: every word is in, unlike after a lost connection.
+      const send = asked ? !shown || shown === SILENCE_NOTICE : shouldSendOnStop({ sendOnStop: useDictationPreferences.getState().sendOnStop, text, notice: shown });
       if (text || send) onText(text, send);
       releaseMic();
       setPhase('idle');
       setPreview('');
-      if (shown) setError(shown);
+      if (shown && !(asked && send)) setError(shown);
     } catch (cause) {
       if (mine === run.current) fail(cause);
     } finally {
