@@ -43,7 +43,7 @@ describe('TerminalSession.restore', () => {
 
     expect(host.calls).toEqual([
       { channel: 'panels:checkInitialized', args: ['panel-1'] },
-      { channel: 'terminal:resize', args: ['panel-1', 48, 30] },
+      { channel: 'terminal:resize', args: ['panel-1', 48, 30, { force: false, claim: true, viewerId: 'viewer-1' }] },
       { channel: 'terminal:setVisibility', args: ['panel-1', true, 'viewer-1'] },
       { channel: 'terminal:getState', args: ['panel-1'] },
     ]);
@@ -81,7 +81,7 @@ describe('TerminalSession.restore', () => {
 
     await host.session.restore({ cols: 48, rows: 30 });
 
-    expect(host.calls.find(call => call.channel === 'terminal:resize')?.args).toEqual(['panel-1', 48, 30]);
+    expect(host.calls.find(call => call.channel === 'terminal:resize')?.args).toEqual(['panel-1', 48, 30, { force: false, claim: true, viewerId: 'viewer-1' }]);
     expect(host.channels().indexOf('terminal:resize')).toBeLessThan(host.channels().indexOf('terminal:getState'));
   });
 
@@ -178,7 +178,7 @@ describe('TerminalSession.restore', () => {
 
     expect(host.screen).toEqual(['[reset]claude frame']);
     expect(host.channels()).not.toContain('panels:initialize');
-    expect(host.calls.at(-1)).toEqual({ channel: 'terminal:resize', args: ['panel-1', 48, 30, { force: true }] });
+    expect(host.calls.at(-1)).toEqual({ channel: 'terminal:resize', args: ['panel-1', 48, 30, { force: true, claim: false, viewerId: 'viewer-1' }] });
   });
 
   it('joins a legacy array scrollback', async () => {
@@ -284,6 +284,78 @@ describe('TerminalSession output', () => {
       { channel: 'terminal:ack', args: ['panel-1', 100] },
       { channel: 'terminal:ack', args: ['panel-1', 50] },
     ]);
+  });
+});
+
+describe('TerminalSession size ownership', () => {
+  const desktop = { panelId: 'panel-1', cols: 125, rows: 30, viewerId: 'window', label: 'studio' };
+
+  /** A host that gives the size to whoever claims it, as `terminalSizeOwners.ts` does. */
+  async function opened(alternate = false) {
+    let owned = false;
+    const host = fakeHost({
+      'panels:checkInitialized': () => true,
+      'terminal:getState': () => ({ grid: { cols: 48, rows: 30 }, isAlternateScreen: alternate, serializedBuffer: 'frame', scrollbackBuffer: '$ ' }),
+      'terminal:resize': args => {
+        owned ||= (args[3] as { claim: boolean }).claim;
+        return owned ? { cols: args[1], rows: args[2], viewerId: 'viewer-1', label: 'iPhone', owned } : { ...desktop, owned };
+      },
+    });
+    await host.session.restore({ cols: 48, rows: 30 });
+    host.calls.length = 0;
+    return { ...host, desktopTakesIt: async () => { owned = false; host.session.receiveSize(desktop); await tick(); } };
+  }
+  const claims = (calls: Call[]) => calls.filter(call => call.channel === 'terminal:resize').map(call => (call.args[3] as { claim: boolean }).claim);
+
+  it('redraws at the size of the screen that took the terminal, without taking it back', async () => {
+    const host = await opened(true);
+    await host.desktopTakesIt();
+
+    expect(claims(host.calls)).toEqual([false]);
+    expect(host.channels()).toContain('terminal:getState');
+    expect(host.screen).toEqual(['[reset]frame']);
+  });
+
+  it('takes the size back when the person types or taps, and only then', async () => {
+    const host = await opened();
+    host.session.claimSize();
+    await tick();
+    expect(host.calls).toEqual([]);
+
+    await host.desktopTakesIt();
+    host.calls.length = 0;
+    host.session.claimSize();
+    await tick();
+    expect(claims(host.calls)).toEqual([true]);
+  });
+
+  it('leaves the size alone on a reconnect, and takes it on a return to the app', async () => {
+    const host = await opened();
+    await host.session.restore({ cols: 48, rows: 30 });
+    expect(claims(host.calls)).toEqual([false]);
+
+    host.session.detach();
+    host.calls.length = 0;
+    await host.session.restore({ cols: 48, rows: 30 });
+    expect(claims(host.calls)).toEqual([true]);
+  });
+
+  it('reports no size once it has left, which would take the terminal back', async () => {
+    const host = await opened();
+    host.session.detach();
+    host.calls.length = 0;
+    host.session.resize({ cols: 90, rows: 20 });
+    host.session.receiveSize(desktop);
+    await tick();
+    expect(host.calls).toEqual([]);
+  });
+
+  it('ignores the announcement of its own size and of other terminals', async () => {
+    const host = await opened();
+    host.session.receiveSize({ ...desktop, viewerId: 'viewer-1' });
+    host.session.receiveSize({ ...desktop, panelId: 'panel-2' });
+    await tick();
+    expect(host.calls).toEqual([]);
   });
 });
 

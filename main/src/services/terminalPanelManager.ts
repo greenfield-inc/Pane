@@ -391,7 +391,7 @@ class PtyHandleShim implements pty.IPty {
 }
 
 /** The size a terminal has, or is being given. */
-function currentSize({ pty }: TerminalProcess): { cols: number; rows: number } {
+function currentSize({ pty }: TerminalProcess) {
   const { cols, rows } = (pty instanceof PtyHandleShim ? pty.pendingSize : null) ?? pty;
   return { cols, rows };
 }
@@ -4017,6 +4017,8 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   destroyTerminal(panelId: string, options: { saveState?: boolean } = {}): Promise<void> {
+    // Closed for good, unlike a tab whose process is stopped or restarted.
+    if (options.saveState === false) this.sizeOwners.forget(panelId);
     const terminal = this.terminals.get(panelId);
     if (!terminal) return Promise.resolve();
     terminal.destroying ??= { finished: this.finishDestroyTerminal(terminal, options.saveState !== false) };
@@ -4103,7 +4105,7 @@ export class TerminalPanelManager extends EventEmitter {
       // An exit or close counts as output: a server the terminal ran may have stopped listening.
       this.lastRetiredAt = Date.now();
       this.visibleViewersByPanel.delete(panelId);
-      this.sizeOwners.forget(panelId);
+      // Its owner stays: a process restarted in this tab starts at that screen's size.
       this.announcedSizes.delete(panelId);
       this.serializedBuffers.delete(panelId);
       this.maybeStopAgentStatusPoll();

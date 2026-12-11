@@ -11,7 +11,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { quoteShellWord } from './agents/shellWord';
 import type { ConfigManager } from './configManager';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '../core/runtime';
-import { createFanoutEventSink } from '../core/eventSink';
+import { createFanoutEventSink, type PaneEventArgument } from '../core/eventSink';
 import { createFlowControlRecord, disposeFlowControlRecord, type FlowControlRecord } from '../ptyHost/flowControl';
 import type { RemoteTerminalEmulator } from './terminalEmulatorClient';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
@@ -336,7 +336,7 @@ describe('TerminalPanelManager size ownership', () => {
 
   afterEach(() => resetPaneRuntimeForTests());
 
-  function onEvent(send: (channel: string, payload: unknown) => void): void {
+  function onEvent(send: (channel: string, payload: PaneEventArgument) => void): void {
     setPaneRuntime({
       eventSink: { send }, daemonEventSink: { send: vi.fn() },
       getConfigManager: () => createConfigManagerStub(),
@@ -350,7 +350,7 @@ describe('TerminalPanelManager size ownership', () => {
     // The fake PTY takes each size at once, as node-pty does.
     terminal.pty.resize.mockImplementation((cols: number, rows: number) => { Object.assign(terminal.pty, { cols, rows }); });
     testAccess<ResizeAccess>(manager).terminals.set(terminal.panelId, terminal);
-    const sizes: unknown[] = [];
+    const sizes: PaneEventArgument[] = [];
     onEvent((channel, payload) => { if (channel === 'terminal:size') sizes.push(payload); });
     const size = () => `${terminal.pty.cols}x${terminal.pty.rows}`;
     const desktop = (claim: boolean, cols = 125, rows = 30) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: DESKTOP, claim, label: 'studio' });

@@ -55,6 +55,8 @@ import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '
 import { keepsFocusOnActivation } from './terminalActivationFocus';
 import type { InterceptorState, TerminalSuggestion } from '../../services/terminalInterceptor/types';
 import { markPaneTerminalShown, markPanelOutput, startSendPrompt } from '../../utils/journeyTimings';
+import { SCREEN_ANNOUNCE_MS, terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeEvent } from '../../../../shared/types/terminalSize';
+import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
 import { markTerminalRevealed, wasTerminalRevealed } from '../../utils/revealedTerminals';
@@ -209,6 +211,15 @@ function waitForNextPaint(): Promise<void> {
  * Context loss keeps its existing DOM-renderer fallback. Never call
  * `clearTextureAtlas()` here: the atlas is shared across terminals.
  *
+ * SIZE: several screens can show one terminal, and main keeps which one sets its
+ * size: the one the person last used (`terminalSizeOwners.ts`). `resizePtyToFit`
+ * always reports this window's fitted size; only a claim takes the terminal, and
+ * the person makes one by activating the tab, clicking or typing here. While
+ * another screen owns it, this grid is drawn at that screen's size, a line at the
+ * bottom says so, and every change of size is a masked full refresh. Never claim
+ * from an observer, a timer or a reconnect: the terminal would jump back from the
+ * phone in the person's hand.
+ *
  * PERSISTENCE: main owns the raw scrollback log plus a headless emulator that
  * renders every PTY byte; the renderer serializes a formatting-preserving
  * snapshot on hide (throttled to SNAPSHOT_MIN_INTERVAL_MS) and on unmount,
@@ -328,6 +339,13 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const [isCliReady, setIsCliReady] = useState(!!terminalState?.isCliReady);
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
   const readOnly = useReadOnlyHost();
+  /** The screen that sets this terminal's size while it isn't this window; null when it is. */
+  const [sizeOwner, setSizeOwner] = useState<Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null>(null);
+  const sizeOwnerRef = useRef(sizeOwner);
+  /** The person just used this terminal here, so the next resize takes its size. */
+  const claimSizeRef = useRef(false);
+  /** The host announces every size, so a watched terminal needn't ask for it. */
+  const sizesAnnouncedRef = useRef(false);
   /** A watched tab that isn't running shows one line saying so. */
   const notRunningRef = useRef(false);
   const isCliPanelRef = useRef(isCliPanel);
@@ -337,14 +355,21 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   useControllerTarget(terminalRef, {
     panelId: panel.id,
     kind: 'terminal',
-    insertText: text => pasteTextRef.current?.(text),
+    insertText: text => {
+      claimTerminalSize();
+      pasteTextRef.current?.(text);
+    },
     send: () => {
+      claimTerminalSize();
       sendTerminalInput(panel.id, '\r');
       noteSendConfirmed(panel.id);
     },
     sendsOnStop: () => isCliPanel,
     jumpToBottom: () => xtermRef.current?.scrollToBottom(),
-    pressKey: key => sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false)),
+    pressKey: key => {
+      claimTerminalSize();
+      sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
+    },
   });
 
   // ptyId for the current PTY behind this panel, delivered via
@@ -638,10 +663,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     }
     const refreshTimer = setInterval(() => {
       window.electronAPI.invoke('terminal:setVisibility', panel.id, true, TERMINAL_VISIBILITY_VIEWER_ID);
-    }, TERMINAL_VISIBILITY_REFRESH_MS);
+    }, isRemoteMode ? SCREEN_ANNOUNCE_MS : TERMINAL_VISIBILITY_REFRESH_MS);
 
     return () => clearInterval(refreshTimer);
-  }, [effectiveVisible, panel.id, isInitialized]);
+  }, [effectiveVisible, panel.id, isInitialized, isRemoteMode]);
 
   // WebGL policy: a hide that will take a hot activation keeps WebGL (up to
   // MAX_KEPT_HIDDEN_WEBGL_RENDERERS); other hides detach immediately. App blur
@@ -785,28 +810,50 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     terminalScrollSurfaceRef(element);
   }, [terminalScrollSurfaceRef]);
 
-  const resizePtyToFit = useCallback(async (force = false): Promise<void> => {
-    if (!fitAddonRef.current || !terminalRef.current) return;
+  /** Draws at another screen's size, or with null gets ready to fit this window again. True when the grid changed. */
+  const followSizeOwner = useCallback((owner: Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null): boolean => {
+    sizeOwnerRef.current = owner;
+    setSizeOwner(owner);
+    // Set here, not by a render: the next fit measures the container at once.
+    if (terminalRef.current) terminalRef.current.style.overflow = owner ? 'auto' : '';
+    const terminal = xtermRef.current;
+    if (!owner || !terminal || (terminal.cols === owner.cols && terminal.rows === owner.rows)) return false;
+    terminal.resize(owner.cols, owner.rows);
+    return true;
+  }, []);
+
+  /**
+   * Reports this window's fitted size, and fits the grid unless another screen sets the size.
+   * True when the grid changed to another screen's size, so what it shows must be replayed.
+   */
+  const resizePtyToFit = useCallback(async (force = false): Promise<boolean> => {
+    if (!fitAddonRef.current || !terminalRef.current) return false;
     // Guard before fit(): the renderer grid is the damage point, not just the IPC.
     // Width only: wrap junk is a cols problem, and a stacked pane at Allotment's
     // 120px minSize minus tab-bar chrome leaves a legitimately <100px-tall container.
     const rect = terminalRef.current.getBoundingClientRect();
-    if (rect.width < MIN_VIABLE_RECT_PX) return;
+    if (rect.width < MIN_VIABLE_RECT_PX) return false;
     const terminal = xtermRef.current;
     const prevCols = terminal?.cols;
     const prevRows = terminal?.rows;
     if (isReadOnlyHost()) {
       if (terminal && await adoptOwnerGrid(panel.id, terminal) && terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
-      return;
+      return false;
     }
-    fitAddonRef.current.fit();
+    const claim = claimSizeRef.current;
+    claimSizeRef.current = false;
+    if (claim && sizeOwnerRef.current) followSizeOwner(null);
+    // Scrollbars over another screen's grid would count against this window's size.
+    if (sizeOwnerRef.current) terminalRef.current.style.overflow = 'hidden';
+    else fitAddonRef.current.fit();
     const dimensions = fitAddonRef.current.proposeDimensions();
+    if (sizeOwnerRef.current) terminalRef.current.style.overflow = 'auto';
     if (
       !dimensions ||
       !Number.isInteger(dimensions.cols) || !Number.isInteger(dimensions.rows) ||
       dimensions.cols < MIN_PTY_COLS || dimensions.rows < MIN_PTY_ROWS
     ) {
-      return;
+      return false;
     }
 
     // A dims change invalidates the renderer's cached rows; repaint the whole
@@ -820,14 +867,15 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     // the foreground app receives a real SIGWINCH, and its intermediate frame
     // is overwritten by the final repaint. Doing the round trip here as well
     // used to stack up to four SIGWINCHes per activation.
-    await window.electronAPI.invoke(
-      'terminal:resize',
-      panel.id,
-      dimensions.cols,
-      dimensions.rows,
-      { force },
+    const options: TerminalResizeOptions = { force, claim, viewerId: TERMINAL_VISIBILITY_VIEWER_ID };
+    const answer = decodeOptionalBoundary(
+      await window.electronAPI.invoke('terminal:resize', panel.id, dimensions.cols, dimensions.rows, options),
+      terminalSizeAnswerSchema,
     );
-  }, [panel.id]);
+    // An older host answers nothing: there, every resize is applied.
+    if (!answer || xtermRef.current !== terminal) return false;
+    return followSizeOwner(answer.owned ? null : answer);
+  }, [panel.id, followSizeOwner]);
 
   // The terminal instance lives for the lifetime of a panel. Event handlers installed
   // during initialization read changing session/config values through this ref so those
@@ -904,10 +952,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       const state = await window.electronAPI.invoke('terminal:getState', panel.id);
       if (xtermRef.current !== terminal) return;
       const watching = isReadOnlyHost();
+      sizesAnnouncedRef.current = state?.grid !== undefined;
       if (isRemoteMode && !state && !watching) throw new Error('The host did not return this terminal snapshot.');
       setRefreshError(null);
-      // A read-only viewer can't ask the app to redraw, so its screen is replayed like a normal buffer's.
-      if (state?.isAlternateScreen && !watching) {
+      // A viewer that doesn't set the size can't ask the app to redraw, so its screen is replayed like a normal buffer's.
+      const replayScreen = watching || sizeOwnerRef.current !== null;
+      if (state?.isAlternateScreen && !replayScreen) {
         const restore = selectTerminalRestoreContent(state);
         if (terminal.buffer.active.type !== 'alternate' && restore && restore.source !== 'scrollback') {
           // The program's full-screen frame was never replayed into this
@@ -954,9 +1004,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
       };
 
-      if (watching) {
+      if (watching || state?.isAlternateScreen) {
         // Its first output, when someone starts it, replaces the line.
-        notRunningRef.current = !state;
+        notRunningRef.current = watching && !state;
         const content = state ? selectTerminalRestoreContent(state)?.content : '\x1b[90mThis tab is not running.\x1b[0m';
         if (content) await new Promise<void>((resolve) => { pendingReplayWritesRef.current += 1; terminal.write(content, () => { pendingReplayWritesRef.current -= 1; resolve(); }); });
       } else if (state?.scrollbackBuffer) {
@@ -992,6 +1042,57 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     }
   }, [handleRefreshTerminal, refreshMask]);
 
+  // One redraw at a time: two replays at once would write the screen twice.
+  const sizeRedrawRef = useRef<Promise<void> | null>(null);
+  const redrawAtNewSize = useCallback(() => {
+    const queued = (sizeRedrawRef.current ?? Promise.resolve()).then(handleManualRefresh).finally(() => {
+      if (sizeRedrawRef.current === queued) sizeRedrawRef.current = null;
+    });
+    sizeRedrawRef.current = queued;
+  }, [handleManualRefresh]);
+
+  const redrawAtNewSizeRef = useRef(redrawAtNewSize);
+  useEffect(() => {
+    redrawAtNewSizeRef.current = redrawAtNewSize;
+  }, [redrawAtNewSize]);
+
+  /** The person clicked or typed here while another screen set the size: this window takes it back. */
+  const claimTerminalSize = useCallback(() => {
+    if (!sizeOwnerRef.current || claimSizeRef.current || isReadOnlyHost()) return;
+    claimSizeRef.current = true;
+    redrawAtNewSize();
+  }, [redrawAtNewSize]);
+
+  useEffect(() => {
+    if (!terminalInstance) return;
+    const typed = terminalInstance.onKey(claimTerminalSize);
+    return () => typed.dispose();
+  }, [terminalInstance, claimTerminalSize]);
+
+  useEffect(() => window.electronAPI.events.onTerminalSize(size => {
+    const terminal = xtermRef.current;
+    if (size.panelId !== panel.id || !terminal) return;
+    if (isReadOnlyHost()) {
+      if (terminal.cols === size.cols && terminal.rows === size.rows) return;
+      terminal.resize(size.cols, size.rows);
+    } else {
+      const mine = size.viewerId === TERMINAL_VISIBILITY_VIEWER_ID;
+      const was = sizeOwnerRef.current;
+      // Its own resize, which has already fitted the grid.
+      if (mine && !was) return;
+      // Output keeps arriving while the tab is hidden, so the grid changes now either way.
+      const changed = followSizeOwner(size);
+      if (mine) followSizeOwner(null);
+      else if (!changed && was) return;
+    }
+    if (activationVisible) {
+      redrawAtNewSize();
+      return;
+    }
+    needsFullActivationRefreshRef.current = true;
+    hotActivationEligibleRef.current = false;
+  }), [panel.id, activationVisible, followSizeOwner, redrawAtNewSize]);
+
   // Main restarted this tab's process in place (a failed Switch to chat, Resume). The old process took
   // this viewer's registration with it, so main holds the new launch's output as hidden until the tab
   // registers again. Register first, then rebuild from main's snapshot behind the loading overlay: now
@@ -1012,12 +1113,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     await handleManualRefresh();
   }), [panel.id, isRemoteMode, activationVisible, handleManualRefresh]);
 
-  // The owner's window decides a watched terminal's size, and says nothing when it changes: check while shown.
+  // The owner's window decides a watched terminal's size. A host from before `terminal:size` says nothing when it changes: check while shown.
   useEffect(() => {
     if (!readOnly || !activationVisible || !isInitialized) return;
     const timer = setInterval(() => {
       const terminal = xtermRef.current;
-      if (terminal) void ownerGridChanged(panel.id, terminal).then((changed) => { if (changed && xtermRef.current === terminal) return handleManualRefresh(); });
+      if (terminal && !sizesAnnouncedRef.current) void ownerGridChanged(panel.id, terminal).then((changed) => { if (changed && xtermRef.current === terminal) return handleManualRefresh(); });
     }, OWNER_GRID_CHECK_MS);
     return () => clearInterval(timer);
   }, [readOnly, activationVisible, isInitialized, panel.id, handleManualRefresh]);
@@ -1035,9 +1136,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     const distanceFromBottom = Math.max(0, buffer.baseY - buffer.viewportY);
     const wasNearBottom = isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS;
 
-    await resizePtyToFit();
+    const followed = await resizePtyToFit();
     // A refocus refresh may finish after switching to another session's terminal.
     if (xtermRef.current !== terminal) return;
+    if (followed) redrawAtNewSize();
     if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
 
     if (wasNearBottom) {
@@ -1049,7 +1151,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       isNearBottomRef.current = false;
       setShowScrollDown(true);
     }
-  }, [resizePtyToFit]);
+  }, [resizePtyToFit, redrawAtNewSize]);
 
   const repaintTerminal = useCallback(() => {
     void reconcileMountedTerminal();
@@ -1487,7 +1589,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             // Same hidden-container guard as the mount fit: a 0-width fit would
             // mangle the grid.
             if (!isReadOnlyHost() && (terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
-              fitAddon.fit();
+              if (!sizeOwnerRef.current) fitAddon.fit();
             }
           }
 
@@ -1650,7 +1752,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                 setTerminalFontObservation(newFontFamily);
                 terminal.options.fontSize = newFontSize;
                 // Hidden-container guard (see mount fit): defer to the activation fit
-                if (fitAddon && !isReadOnlyHost() && (terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
+                if (fitAddon && !isReadOnlyHost() && !sizeOwnerRef.current && (terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
                   fitAddon.fit();
                 }
               });
@@ -1765,7 +1867,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           const debouncedResize = () => {
             if (resizeTimer) clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => {
-              if (!disposed) void terminalRuntimeRef.current.resizePtyToFit();
+              if (disposed) return;
+              void terminalRuntimeRef.current.resizePtyToFit().then(followed => { if (followed && !disposed) redrawAtNewSizeRef.current(); });
             }, 150);
           };
 
@@ -1903,6 +2006,16 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // previously completed the full path and output remained ungated.
   // Performance-mode refocus of any duration stays a silent repaint.
   // Declared after WebGL policy effects so the delayed backstop covers attach races.
+  // Showing the tab, or coming back to the window, is using the terminal here: its first fit takes the
+  // size. Kept apart from the refresh below, which also re-runs when nobody switched to anything.
+  useLayoutEffect(() => {
+    if (!isInitialized || !activationVisible) return;
+    claimSizeRef.current = true;
+    if (!sizeOwnerRef.current) return;
+    needsFullActivationRefreshRef.current = true;
+    hotActivationEligibleRef.current = false;
+  }, [isInitialized, activationVisible]);
+
   useLayoutEffect(() => {
     if (!isInitialized || !fitAddonRef.current || !xtermRef.current) return;
     if (!activationVisible) {
@@ -2078,6 +2191,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       data-terminal-panel-id={panel.id}
       className="h-full w-full relative group/terminal"
       onMouseMove={onMouseMove}
+      onPointerDownCapture={claimTerminalSize}
+      onPasteCapture={claimTerminalSize}
+      onCompositionStartCapture={claimTerminalSize}
     >
       {/* ph-no-capture keeps xterm out of session recordings: its WebGL canvas
           never replays, and replaying scrollback rewrites the scrollbar
@@ -2085,6 +2201,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       <div ref={terminalRef} className={`ph-no-capture h-full w-full${readOnly ? ' overflow-auto' : ''}`} data-terminal-font={terminalFontObservation} data-window-focused={windowFocused ? "true" : "false"} />
       {/* The bottom lines lie over the terminal's last rows and never resize it (no refit). */}
       <div className="absolute bottom-0 inset-x-0 z-30">
+        {!readOnly && sizeOwner && <TerminalSizeOwnerLine label={sizeOwner.label} onFit={claimTerminalSize} />}
         {!readOnly && <TerminalDictationLine dictation={dictation} />}
         {refreshError && <div role="status" className="bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
           Terminal restoration needs attention: {refreshError}

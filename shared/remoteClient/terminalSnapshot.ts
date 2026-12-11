@@ -4,6 +4,8 @@ export interface HostTerminalSnapshot {
   alternateScreenBuffer?: string;
   isAlternateScreen?: boolean;
   serializedBuffer?: string;
+  /** Only from a host that announces each size (`terminal:size`). */
+  grid?: { cols: number; rows: number };
 }
 
 /** The text a fresh remote terminal writes to show what the host's terminal shows now. */

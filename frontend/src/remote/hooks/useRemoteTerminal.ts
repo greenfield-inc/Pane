@@ -1,8 +1,9 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged } from '../../utils/ownerTerminalGrid';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SCREEN_ANNOUNCE_MS, terminalSizeEventSchema, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
@@ -18,7 +19,11 @@ import { resolveTerminalActionBindings } from '../../../../shared/utils/keyboard
 import { copyTerminalSelectionInPage } from '../../utils/terminalClipboard';
 import { terminalKeyboardSettings } from '../../../../shared/terminal/terminalKeyPolicy';
 
+type OtherScreen = Pick<TerminalSizeAnswer, 'cols' | 'rows' | 'label'>;
+
 interface UseRemoteTerminalOptions {
+  /** This tab is the selected one; its terminal is fitted to this screen only while it is. */
+  active: boolean;
   adapter: RemoteRuntimeAdapter;
   panel: ToolPanel;
   sessionId: string;
@@ -35,13 +40,18 @@ const terminalOutputPayloadSchema = boundary.object({
   output: boundary.string,
 });
 
-const VISIBILITY_REFRESH_MS = 60_000;
 const TERMINAL_VIEWER_ID = getTerminalViewerId();
 
 /** Where the phone's terminal is: loading (a skeleton shows), ready, or stopped by a problem the person should read. */
 type RemoteTerminalStatus = { kind: 'loading' } | { kind: 'ready' } | { kind: 'problem'; message: string };
 
+function onPageVisibility(changed: () => void): () => void {
+  document.addEventListener('visibilitychange', changed);
+  return () => document.removeEventListener('visibilitychange', changed);
+}
+
 export function useRemoteTerminal({
+  active,
   adapter,
   panel,
   sessionId,
@@ -64,9 +74,58 @@ export function useRemoteTerminal({
     terminalRef.current?.focus();
   };
 
+  // A locked phone or a tab in the background shows nothing, so it lets another screen have the size.
+  const pageVisible = useSyncExternalStore(onPageVisibility, () => document.visibilityState !== 'hidden');
+  const shown = active && pageVisible;
+  const shownRef = useRef(false);
+  /** The screen that sets this terminal's size while it isn't this one. */
+  const [sizeOwner, setSizeOwner] = useState<OtherScreen | null>(null);
+  const sizeOwnerRef = useRef<OtherScreen | null>(null);
+  /** The person just opened or used this terminal here, so the next resize takes its size. */
+  const claimSizeRef = useRef(false);
+  const lastReportedRef = useRef<string | null>(null);
+  /** The host announces every size, so a watched terminal needn't ask for it. */
+  const sizesAnnouncedRef = useRef(false);
+
   const readOnly = useReadOnlyHost();
   const notRunningRef = useRef(false);
-  const sendInput = useCallback(async (data: string) => {
+
+  /** Draws at another screen's size, or with null gets ready to fit this one. True when the grid changed. */
+  const followSizeOwner = useCallback((owner: OtherScreen | null): boolean => {
+    sizeOwnerRef.current = owner;
+    setSizeOwner(owner);
+    if (containerRef.current) containerRef.current.style.overflow = owner ? 'auto' : '';
+    const terminal = terminalRef.current;
+    if (!owner || !terminal || (terminal.cols === owner.cols && terminal.rows === owner.rows)) return false;
+    terminal.resize(owner.cols, owner.rows);
+    return true;
+  }, []);
+
+  /** Reports the size that fits this screen. True when the host answered with another screen's, so the content must be replayed. */
+  const reportSize = useCallback(async ({ force = false, onlyChanges = false } = {}): Promise<boolean> => {
+    const terminal = terminalRef.current;
+    const fitAddon = fitAddonRef.current;
+    const container = containerRef.current;
+    if (!terminal || !fitAddon || !container || container.clientWidth <= 0 || container.clientHeight <= 0 || isReadOnlyHost()) return false;
+    // A report says this screen shows the terminal, so one sent after leaving would take the size back.
+    if (!shownRef.current) return false;
+    const claim = claimSizeRef.current;
+    if (claim && sizeOwnerRef.current) followSizeOwner(null);
+    const following = sizeOwnerRef.current !== null;
+    if (!following) fitAddon.fit();
+    const grid = following ? fitAddon.proposeDimensions() : terminal;
+    if (!grid || !Number.isInteger(grid.cols) || !Number.isInteger(grid.rows)) return false;
+    const key = `${grid.cols}x${grid.rows}`;
+    if (onlyChanges && !claim && key === lastReportedRef.current) return false;
+    const answer = await adapter.resizeTerminal(panel.id, grid.cols, grid.rows, { force, claim, viewerId: TERMINAL_VIEWER_ID });
+    // Only a delivered claim is spent: one a dropped connection lost is made again once it is back.
+    if (claim) claimSizeRef.current = false;
+    lastReportedRef.current = key;
+    if (!answer || terminalRef.current !== terminal) return false;
+    return followSizeOwner(answer.owned ? null : answer);
+  }, [adapter, followSizeOwner, panel.id]);
+
+  const deliverInput = useCallback(async (data: string) => {
     if (isReadOnlyHost()) return;
     try {
       await adapter.sendTerminalInput(panel.id, data);
@@ -104,8 +163,13 @@ export function useRemoteTerminal({
     // A read-only viewer starts nothing, and draws at the owner's size.
     const watching = isReadOnlyHost();
     if (watching) await adoptOwnerGrid(panel.id, terminal, adapter.terminalSnapshots);
-    else if (!await adapter.checkPanelInitialized(panel.id)) {
-      await adapter.initializePanel(panel.id, { sessionId, cols: terminal.cols, rows: terminal.rows });
+    else {
+      if (!await adapter.checkPanelInitialized(panel.id)) {
+        await adapter.initializePanel(panel.id, { sessionId, cols: terminal.cols, rows: terminal.rows });
+      }
+      if (!owns()) return false;
+      // Before the snapshot, so it is drawn at the size this screen shows it at.
+      await reportSize();
     }
     if (!owns()) return false;
     // Before the snapshot is read: once a device has said which terminals it shows, the host sends
@@ -116,14 +180,41 @@ export function useRemoteTerminal({
     const hydrated = await hydrateRemoteTerminalSnapshot(terminal, async () => {
       const state = await adapter.getTerminalState(panel.id);
       fullScreen = state?.isAlternateScreen === true;
+      sizesAnnouncedRef.current = state?.grid !== undefined;
       // Its first output, when someone starts it, replaces this line.
       notRunningRef.current = watching && !state;
       return watching && !state ? '\x1b[90mThis tab is not running.\x1b[0m' : terminalSnapshotText(state);
     }, () => terminalRef.current === terminal && owns());
     // A full-screen app's frame was drawn for the host's size; a forced resize makes the app repaint at this one.
-    if (hydrated && fullScreen && !watching) await adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows, { force: true });
+    if (hydrated && fullScreen && !watching && !sizeOwnerRef.current) await reportSize({ force: true });
     return hydrated;
-  }, [adapter, panel.id, sessionId]);
+  }, [adapter, panel.id, reportSize, sessionId]);
+
+  /** Replays the terminal, and tells the host this screen shows it. A newer replay replaces an older one. */
+  const showTerminal = useCallback(async (aborted: () => boolean = () => false) => {
+    const terminal = terminalRef.current;
+    if (!terminal) return;
+    const generation = ++snapshotGenerationRef.current;
+    const owns = () => !aborted() && shownRef.current && terminalRef.current === terminal && snapshotGenerationRef.current === generation;
+    try {
+      if (await hydrateTerminal(terminal, owns) && owns()) setStatus({ kind: 'ready' });
+    } catch (error) {
+      if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
+    }
+  }, [adapter, hydrateTerminal, panel.id]);
+  const showTerminalRef = useCommittedRef(showTerminal);
+
+  /** The person tapped or typed here while another screen set the size: this one takes it back. */
+  const claimTerminalSize = useCallback(() => {
+    if (!sizeOwnerRef.current || claimSizeRef.current || isReadOnlyHost()) return;
+    claimSizeRef.current = true;
+    void showTerminalRef.current();
+  }, [showTerminalRef]);
+
+  const sendInput = useCallback((data: string) => {
+    claimTerminalSize();
+    return deliverInput(data);
+  }, [claimTerminalSize, deliverInput]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -206,28 +297,12 @@ export function useRemoteTerminal({
       terminalRef.current = terminal;
       fitAddonRef.current = fitAddon;
 
-      let lastFittedWidth = container.clientWidth;
-      let lastFittedHeight = container.clientHeight;
-      let lastSentCols = terminal.cols;
-      let lastSentRows = terminal.rows;
-
       const fitTerminal = () => {
         pendingFitRaf = 0;
         if (disposed || !container.isConnected) return;
-        const width = container.clientWidth;
-        const height = container.clientHeight;
-        if (width <= 0 || height <= 0) return;
-        if (isReadOnlyHost()) return;
-        if (width !== lastFittedWidth || height !== lastFittedHeight) {
-          lastFittedWidth = width;
-          lastFittedHeight = height;
-          fitAddon.fit();
-        }
-        if (terminal.cols !== lastSentCols || terminal.rows !== lastSentRows) {
-          lastSentCols = terminal.cols;
-          lastSentRows = terminal.rows;
-          void adapter.resizeTerminal(panel.id, terminal.cols, terminal.rows).catch(() => {});
-        }
+        // The first report goes with the first replay.
+        if (!shownRef.current || lastReportedRef.current === null) return;
+        void reportSize({ onlyChanges: true }).then(followed => { if (followed) return showTerminalRef.current(); }).catch(() => {});
       };
 
       const scheduleFit = () => {
@@ -247,8 +322,12 @@ export function useRemoteTerminal({
       const inputDisposable = terminal.onData(data => {
         // Keys typed while the terminal is dimmed are dropped, as the input bar is disabled then.
         if (!connectedRef.current) return;
-        void sendInput(data).catch(() => {});
+        // The terminal's own replies to programs come this way too: only a key is a use (below).
+        void deliverInput(data).catch(() => {});
       });
+      const keyDisposable = terminal.onKey(claimTerminalSize);
+      // A tap, not a touch: scrolling another screen's terminal leaves its size alone.
+      container.addEventListener('click', claimTerminalSize);
 
       const acknowledger = createTerminalOutputAcknowledger((bytes) => {
         if (disposed) return;
@@ -256,6 +335,20 @@ export function useRemoteTerminal({
       });
 
       const unsubscribe = adapter.onEvent(event => {
+        if (event.channel === 'terminal:size') {
+          const size = decodeOptionalBoundary(event.args[0], terminalSizeEventSchema);
+          if (!size || size.panelId !== panel.id || !shownRef.current) return;
+          const mine = size.viewerId === TERMINAL_VIEWER_ID;
+          const followed = sizeOwnerRef.current;
+          // Its own resize, which has already fitted the grid.
+          if (mine && !followed) return;
+          if (isReadOnlyHost()) {
+            if (terminal.cols === size.cols && terminal.rows === size.rows) return;
+          } else if (mine) followSizeOwner(null);
+          else if (!followSizeOwner(size) && followed) return;
+          void showTerminalRef.current();
+          return;
+        }
         if (event.channel !== 'terminal:output') return;
         const payload: TerminalOutputPayload | undefined = decodeOptionalBoundary(
           event.args[0],
@@ -272,45 +365,27 @@ export function useRemoteTerminal({
         });
       });
 
-      const visibilityTimer = window.setInterval(() => {
-        void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
-      }, VISIBILITY_REFRESH_MS);
-
       teardown = () => {
         if (pendingFitRaf) window.cancelAnimationFrame(pendingFitRaf);
         acknowledger.dispose();
-        window.clearInterval(visibilityTimer);
         unsubscribe();
         inputDisposable.dispose();
+        keyDisposable.dispose();
+        container.removeEventListener('click', claimTerminalSize);
         resizeObserver.disconnect();
         window.removeEventListener('resize', scheduleFit);
         window.removeEventListener('orientationchange', scheduleFit);
         visualViewport?.removeEventListener('resize', scheduleFit);
         visualViewport?.removeEventListener('scroll', scheduleFit);
-        void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
         terminal.dispose();
         terminalRef.current = null;
         fitAddonRef.current = null;
+        lastReportedRef.current = null;
+        followSizeOwner(null);
       };
 
-      const initialize = async () => {
-        const generation = ++snapshotGenerationRef.current;
-        const owns = () => !disposed && snapshotGenerationRef.current === generation;
-        try {
-          if (!await hydrateTerminal(terminal, owns)) return;
-          if (!owns()) return;
-          fitTerminal();
-          if (owns()) {
-            setStatus({ kind: 'ready' });
-          }
-        } catch (error) {
-          if (owns()) {
-            setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal failed to initialize' });
-          }
-        }
-      };
-
-      void initialize();
+      // Shown before it was built: the effect below had no terminal to fill yet.
+      if (shownRef.current) void showTerminalRef.current();
     };
 
     openRaf = window.requestAnimationFrame(mountTerminal);
@@ -321,43 +396,51 @@ export function useRemoteTerminal({
       if (openRaf) window.cancelAnimationFrame(openRaf);
       teardown?.();
     };
-  }, [adapter, panel.id, sessionId, sendInput, hydrateTerminal]);
+  }, [adapter, panel.id, sendInput, deliverInput, claimTerminalSize, followSizeOwner, reportSize]);
+
+  // Opening the tab, or coming back to it, fits the terminal to this screen; leaving it gives the size
+  // back. The host sends a hidden terminal no output, so each return replays it.
+  useEffect(() => {
+    if (!shown) return;
+    shownRef.current = true;
+    claimSizeRef.current = true;
+    void showTerminalRef.current();
+    const announce = window.setInterval(() => {
+      void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
+    }, SCREEN_ANNOUNCE_MS);
+    return () => {
+      shownRef.current = false;
+      window.clearInterval(announce);
+      void adapter.setTerminalVisibility(panel.id, false, TERMINAL_VIEWER_ID).catch(() => {});
+    };
+  }, [adapter, panel.id, shown, showTerminalRef]);
 
   const loading = status.kind === 'loading';
-  // The owner's window decides a watched terminal's size, and says nothing when it changes.
+  // The owner's window decides a watched terminal's size. A host from before `terminal:size` says nothing when it changes.
   useEffect(() => {
     if (!readOnly || loading) return;
     const timer = window.setInterval(() => {
       const terminal = terminalRef.current;
-      if (!terminal) return;
+      if (!terminal || sizesAnnouncedRef.current || !shownRef.current) return;
       void ownerGridChanged(panel.id, terminal, adapter.terminalSnapshots).then((changed) => {
-        if (!changed || terminalRef.current !== terminal) return;
-        const generation = ++snapshotGenerationRef.current;
-        return hydrateTerminal(terminal, () => terminalRef.current === terminal && snapshotGenerationRef.current === generation);
+        if (changed && terminalRef.current === terminal) return showTerminalRef.current();
       }).catch(() => undefined);
     }, OWNER_GRID_CHECK_MS);
     return () => window.clearInterval(timer);
-  }, [adapter, hydrateTerminal, loading, panel.id, readOnly]);
+  }, [adapter, loading, panel.id, readOnly, showTerminalRef]);
 
   useEffect(() => adapter.onRestore(async signal => {
-    const terminal = terminalRef.current;
-    if (!terminal || signal.aborted) return;
-    const generation = ++snapshotGenerationRef.current;
-    const owns = () => !signal.aborted && terminalRef.current === terminal && snapshotGenerationRef.current === generation;
+    // A hidden tab is replayed when it is shown.
+    if (!terminalRef.current || signal.aborted || !shownRef.current) return;
     setStatus({ kind: 'loading' });
-    try {
-      if (!await hydrateTerminal(terminal, owns)) return;
-      if (owns()) setStatus({ kind: 'ready' });
-    } catch (error) {
-      if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
-    }
-  }), [adapter, panel.id, hydrateTerminal]);
+    await showTerminalRef.current(() => signal.aborted);
+  }), [adapter, showTerminalRef]);
 
   const previousConnectionStatusRef = useRef<RemotePaneConnectionStatus>(connectionStatus);
   useEffect(() => {
     const prev = previousConnectionStatusRef.current;
     previousConnectionStatusRef.current = connectionStatus;
-    if (connectionStatus !== 'connected' || prev === 'connected' || !terminalRef.current) return;
+    if (connectionStatus !== 'connected' || prev === 'connected' || !terminalRef.current || !shownRef.current) return;
     void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
   }, [adapter, connectionStatus, panel.id]);
 
@@ -365,6 +448,7 @@ export function useRemoteTerminal({
     containerRef,
     loading,
     problem: status.kind === 'problem' ? status.message : null,
+    sizeOwner, claimTerminalSize,
     focusTerminal, sendInput, resetTerminal, scrollLines, scrollToBottom,
   };
 }

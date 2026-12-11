@@ -15,6 +15,7 @@ import type {
 } from '../../../../shared/types/orchestrationSession';
 import { SESSION_LIST_SUMMARY } from '../../../../shared/types/orchestrationSession';
 import type { ToolPanel } from '../../../../shared/types/panels';
+import { terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
 import type { FileDiffRequest } from '../../../../shared/types/gitDiff';
 import { BRANCH_SCOPE, decodeFileDiff, decodeManifest, type ChangeList } from '../../../../shared/gitDiffClient';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
@@ -402,8 +403,10 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('terminal:clearScrollback', [panelId]);
   }
 
-  resizeTerminal(panelId: string, cols: number, rows: number, options?: { force?: boolean }): Promise<void> {
-    return this.invoke<void>('terminal:resize', options ? [panelId, cols, rows, options] : [panelId, cols, rows]);
+  /** Null from a host older than `terminal:size`, which applies every size it is sent. */
+  async resizeTerminal(panelId: string, cols: number, rows: number, options: TerminalResizeOptions): Promise<TerminalSizeAnswer | null> {
+    const answer = await this.invoke<JsonValue>('terminal:resize', [panelId, cols, rows, { ...options }]);
+    return decodeOptionalBoundary(answer, terminalSizeAnswerSchema) ?? null;
   }
 
   setTerminalVisibility(panelId: string, visible: boolean, viewerId: string): Promise<void> {

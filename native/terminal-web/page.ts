@@ -45,7 +45,7 @@ terminal.onData(data => post({ type: 'input', data }));
 /** The font the phone asked for, and the smallest one a fixed grid shrinks to before it pans. */
 let baseFontSize = 12;
 const MIN_GRID_FONT_SIZE = 8;
-/** The owner's size while watching a terminal this phone may not resize; null fits the terminal to the phone. */
+/** Another screen's size while that screen sets it; null fits the terminal to the phone. */
 let grid: { cols: number; rows: number } | null = null;
 
 /** Draws the fixed grid in the largest font that fits its width, panning what doesn't fit at the smallest. */
@@ -180,6 +180,17 @@ window.paneTerminal = {
       case 'grid':
         grid = { cols: command.cols, rows: command.rows };
         layoutGrid(grid);
+        break;
+      case 'fit':
+        if (!grid) break;
+        grid = null;
+        container.style.overflow = '';
+        if (terminal.element) {
+          terminal.element.style.width = '';
+          terminal.element.style.height = '';
+        }
+        terminal.options.fontSize = baseFontSize;
+        refit();
         break;
       case 'pan':
         pan(command.dx, command.dy);

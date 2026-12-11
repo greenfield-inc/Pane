@@ -5,6 +5,7 @@ import type { WebView, WebViewMessageEvent } from 'react-native-webview';
 
 import { CONNECTION_GRACE_MS } from '@shared/remoteClient';
 import type { MissionControlSnapshotResult } from '@shared/types/missionControl';
+import { SCREEN_ANNOUNCE_MS } from '@shared/types/terminalSize';
 
 import { isReadOnlyProfile } from '@/auth/access';
 import { invokeChannel, useDaemon, useDaemonEvent, useReadOnlyHost } from '@/daemon';
@@ -15,15 +16,13 @@ import { connectionMark, perfMark } from '../perf/perfMarks';
 
 import { parsePageEvent, type TerminalCommand } from './bridge';
 import { HeldOutput, HOLD_MAX_MS } from './heldOutput';
-import { TerminalSession, type TerminalSize } from './terminalSession';
+import { TerminalSession, type SizeOwner, type TerminalSize } from './terminalSession';
 import { keepScreen, keptScreen as keptScreenOf } from './keptScreens';
 import { lastTerminalSize, rememberTerminalSize } from './terminalSize';
 
-/** The host forgets viewers after a few minutes; the web app re-announces every minute too. */
-const VISIBILITY_REFRESH_MS = 60_000;
 /** Keyboard and rotation animations resize the view every frame; tell the PTY once it settles. */
 const RESIZE_SETTLE_MS = 150;
-/** A watched terminal's owner may resize it at any time, and nothing announces it. */
+/** A watched terminal's owner may resize it at any time, and a host from before `terminal:size` doesn't say so. */
 const OWNER_SIZE_CHECK_MS = 10_000;
 /** After a fold or a turn reaches the computer, how long the screen stays covered for its redraw. */
 const REDRAW_WAIT_MS = 400;
@@ -66,8 +65,9 @@ export function useTerminal(panelId: string, sessionId: string) {
   const pageLoads = useRef(0);
   // The last restore found the tab not running, with nothing this phone may start.
   const notRunning = useRef(false);
-  // While this phone only watches: the size the terminal runs at on its computer.
+  // While another screen sets the terminal's size, or this phone only watches: the size to draw at.
   const ownerSize = useRef<TerminalSize | null>(null);
+  const [sizeOwner, setSizeOwner] = useState<SizeOwner | null>(null);
   const pendingScreen = useRef<string | null>(null);
 
   // Output arrives in bursts of small events; hand it to xterm once per frame (heldOutput.ts).
@@ -100,7 +100,7 @@ export function useTerminal(panelId: string, sessionId: string) {
 
   /** Draws a screen read from the host: the terminal now matches the computer. */
   const showScreen = (data: string) => {
-    if (ownerSize.current) send({ type: 'grid', cols: ownerSize.current.cols, rows: ownerSize.current.rows });
+    send(ownerSize.current ? { type: 'grid', cols: ownerSize.current.cols, rows: ownerSize.current.rows } : { type: 'fit' });
     send({ type: 'reset', data });
     // A screen read after a return, open or switch.
     connectionMark('terminal-screen', { repeat: true });
@@ -140,6 +140,10 @@ export function useTerminal(panelId: string, sessionId: string) {
     beforeSnapshot: async () => {
       if (isReadOnlyProfile(profile)) ownerSize.current = await readOwnerSize() ?? ownerSize.current;
     },
+    onSizeOwner: owner => {
+      ownerSize.current = owner;
+      setSizeOwner(owner);
+    },
     onStart: () => setStartedAt(Date.now()),
     onNotRunning: () => {
       notRunning.current = true;
@@ -162,6 +166,7 @@ export function useTerminal(panelId: string, sessionId: string) {
       if (size) void session.restore(size);
     }
   });
+  useDaemonEvent('terminal:size', event => session.receiveSize(event.args[0]));
   useDaemonEvent('terminal:cliReady', event => {
     if ((event.args[0] as { panelId?: unknown } | undefined)?.panelId !== panelId) return;
     perfMark('terminal', 'agent-ready');
@@ -210,7 +215,7 @@ export function useTerminal(panelId: string, sessionId: string) {
   }, [measured, client, session]);
 
   useEffect(() => {
-    const keepAlive = setInterval(() => session.keepAlive(), VISIBILITY_REFRESH_MS);
+    const keepAlive = setInterval(() => session.keepAlive(), SCREEN_ANNOUNCE_MS);
     // Only a real trip to the background detaches. Notification Center, Face ID and permission
     // prompts pass through 'inactive' and leave the screen live. The client reconnects on return,
     // and its restore listener reads the screen again.
@@ -227,6 +232,7 @@ export function useTerminal(panelId: string, sessionId: string) {
   }, [session]);
 
   const checkOwnerSize = useEffectEvent(async () => {
+    if (session.announcesSizes) return;
     const shown = ownerSize.current;
     const now = await readOwnerSize();
     if (now && size && session.isLive && (now.cols !== shown?.cols || now.rows !== shown.rows)) await session.restore(size);
@@ -355,16 +361,21 @@ export function useTerminal(panelId: string, sessionId: string) {
     // Typed while the connection comes back: wait for it, up to the grace window, then send once.
     // Keys typed meanwhile share one wait, so they all go out in order or none do.
     sendInput: (data: string) => {
+      session.claimSize();
       const wait = connectionWait.current ??= client.whenConnected(CONNECTION_GRACE_MS).finally(() => { connectionWait.current = null; });
       return wait.then(() => session.sendInput(data));
     },
+    /** The screen that sets the terminal's size while it isn't this phone. */
+    sizeOwner,
+    /** Fits the terminal to this phone again; nothing to do while it already does. */
+    fitToPhone: () => session.claimSize(),
     /** Clears the scrollback on the host, then redraws the screen from the host's copy. */
     clearScrollback: async () => {
       await invokeChannel(client, 'terminal:clearScrollback', [panelId]);
       if (size) await session.restore(size);
     },
     scrollLines: (lines: number) => send({ type: 'scroll', lines }),
-    /** Watching: moves the view over the owner's grid. */
+    /** Moves the view over another screen's grid. */
     pan: (dx: number, dy: number) => send({ type: 'pan', dx, dy }),
     scrollToBottom: () => send({ type: 'scrollToBottom' }),
   };
