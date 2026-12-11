@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SESSION_BOARD_STEPS, type SessionStatusFile } from '../../../shared/types/orchestrationSession';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /** A Session's status file is agent-written: a huge one, or one with thousands of entries, must not slow every overview read. */
 const MAX_FILE_BYTES = 1_000_000;
@@ -38,7 +38,7 @@ const doneSchema = boundary.object({ label: required, link: lenient(boundary.str
 const decisionSchema = boundary.object({ id: words, item: words, answer: required, by: words, when: words });
 const pageSchema = boundary.object({ label: required, link: boundary.string, note: words, group: words });
 
-function entries<Value>(list: unknown, schema: BoundarySchema<Value>): Value[] {
+function entries<Value>(list: JsonValue | undefined, schema: BoundarySchema<Value>): Value[] {
   if (!Array.isArray(list)) return [];
   return list.slice(0, MAX_ENTRIES).map(entry => decodeOptionalBoundary(entry, schema)).filter(entry => entry !== undefined);
 }
@@ -50,7 +50,7 @@ function paneOf(link: string | undefined): string | undefined {
 }
 
 /** "#1234", "1234", 1234, or the pull request's own URL. */
-function prOf(pr: unknown, link: string | undefined): number | undefined {
+function prOf(pr: JsonValue | undefined, link: string | undefined): number | undefined {
   const match = /^#?(\d{1,9})$/.exec(String(pr ?? '').trim()) ?? /\/pull\/(\d{1,9})/.exec(link ?? '');
   return match ? Number(match[1]) : undefined;
 }

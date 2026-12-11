@@ -50,14 +50,14 @@ const snapshot = (items: NotifyItem[]): NotifySnapshot => ({
   pausedUntil: null, shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [],
 });
 
-async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[]; facts?: UiOverviewFacts; items?: NotifyItem[]; theme?: 'light' | 'dark' } = {}) {
+async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[]; facts?: UiOverviewFacts; items?: NotifyItem[] } = {}) {
   const panes = options.panes ?? SHOP_PANES;
-  await page.emulateMedia({ colorScheme: options.theme ?? 'dark' });
+  await page.emulateMedia({ colorScheme: 'dark' });
   await installSessionsFixture(page, [
     sessionFixture(SHOP, 'Shop · Order page launch', 'Launch the new order page.', '', ago(600), panes.map(pane => ({ paneId: pane.paneId, panelIds: [], attachedAt: ago(500) }))),
   ], panes.map(pane => paneFixture(pane.paneId, pane.name)), {
     overviewPanes: { [SHOP]: panes }, overviewFacts: { [SHOP]: options.facts ?? SHOP_FACTS },
-    notifySnapshot: snapshot(options.items ?? []), ...(options.theme && { initialConfig: { theme: options.theme } }),
+    notifySnapshot: snapshot(options.items ?? []),
   });
   await gotoApp(page);
   await dismissStartupDialogs(page);

@@ -119,7 +119,7 @@ function desktopTransport(opensSettings: boolean): DictationTransport {
 }
 
 /** The main window's. */
-export const MAIN_WINDOW_DICTATION = desktopTransport(true);
+const MAIN_WINDOW_DICTATION = desktopTransport(true);
 /** A pop-up approval's window: the same computer, but Settings opens only in the main window. */
 export const POPUP_DICTATION = desktopTransport(false);
 

@@ -19,9 +19,9 @@ function storage(): Storage | null {
   }
 }
 
-function readAll(): Record<string, ApprovalDraft> {
+function readAll(): ApprovalDraftState['drafts'] {
   const kept = storage();
-  const drafts: Record<string, ApprovalDraft> = {};
+  const drafts: ApprovalDraftState['drafts'] = {};
   if (!kept) return drafts;
   for (const key of Object.keys(kept)) {
     if (!key.startsWith(STORAGE_PREFIX)) continue;

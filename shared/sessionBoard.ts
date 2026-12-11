@@ -1,5 +1,6 @@
 import type { NotifyItem } from './types/notify';
 import { SESSION_BOARD_STEPS, type OrchestrationActivity, type OrchestrationPaneOverview, type OrchestrationPrChecks, type OrchestrationSessionOverview, type SessionBoardStep, type SessionStatusFile } from './types/orchestrationSession';
+import { boundary, decodeOptionalBoundary } from './validation/boundaryDecoder';
 
 /*
  * The live board's rules: what a Session's Overview says about each piece of work, read from facts
@@ -249,7 +250,7 @@ function newsSince(overview: OrchestrationSessionOverview, activity: readonly Or
     const when = timeOf(entry.at);
     if (entry.kind === 'associated') add(entry.id, when, `${name}: joined the Session`);
     else if (entry.kind === 'report' && when !== undefined) {
-      if (/^Worker reported blocked/.test(entry.message)) questions.push({ paneId: entry.paneId, at: when });
+      if (entry.message.startsWith('Worker reported blocked')) questions.push({ paneId: entry.paneId, at: when });
       add(entry.id, when, `${name}: ${reportNews(entry.message)}`);
     }
   }
@@ -285,13 +286,13 @@ function askerName(approval: NotifyItem): string {
   return approval.source.session?.orchestrator ? 'Orchestrator' : approval.source.name;
 }
 
+const statusFailureSchema = boundary.object({ failure: boundary.string });
+
 /** A summary sent as a status file is JSON for the orchestrator: only its `failure` is for a person. */
 function plainSummary(summary: string | undefined): string | undefined {
   if (!summary?.trimStart().startsWith('{')) return summary;
   try {
-    // SAFETY: Only a string `failure` is used, checked below.
-    const { failure } = JSON.parse(summary) as { failure?: unknown };
-    return typeof failure === 'string' ? failure : undefined;
+    return decodeOptionalBoundary(JSON.parse(summary), statusFailureSchema)?.failure;
   } catch {
     return undefined;
   }

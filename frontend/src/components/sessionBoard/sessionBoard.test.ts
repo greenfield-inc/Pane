@@ -16,7 +16,7 @@ const pr = (number: number, more: Partial<NonNullable<OrchestrationPaneOverview[
   ({ pr: { number, url: `https://github.com/acme/shop/pull/${number}`, state: 'open', ...more } });
 const entry = (paneId: string, kind: OrchestrationActivity['kind'], time: string, message = ''): OrchestrationActivity =>
   ({ id: `${paneId}-${kind}-${time}`, kind, message, at: at(time), source: 'agent', paneId, panelId: `${paneId}-agent` });
-const report = (paneId: string, state: 'ready' | 'blocked' | 'failed' | 'done', time: string, more: object = {}) =>
+const report = (paneId: string, state: 'ready' | 'blocked' | 'failed' | 'done', time: string, more: Partial<NonNullable<OrchestrationPaneOverview['report']>> = {}) =>
   ({ report: { state, reportedAt: at(time), panelId: `${paneId}-agent`, ...more } });
 const approval = (id: string, title: string, time: string, source: Partial<NotifyItem['source']>): NotifyItem =>
   ({ id, ui: 'options', title, state: 'waiting', createdAt: ms(time), source: { name: 'worker', agent: 'Claude', ...source } });

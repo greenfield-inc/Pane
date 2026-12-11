@@ -7,7 +7,7 @@ const card = (extra: Partial<NotifyItem>): NotifyItem => ({
   choices: [{ label: 'Send it', recommended: true }, { label: 'Change something', detail: 'Nothing goes out.', needsText: true }],
   source: { agent: 'Claude', name: 'shop' },
   ...extra,
-} as NotifyItem);
+});
 
 describe('an option that needs words', () => {
   it('sends nothing until there are words, then sends them with the pick', () => {
@@ -40,7 +40,7 @@ describe('a draft after the card was updated', () => {
   const updated = (detail: string) => card({
     version: 2,
     choices: [{ label: 'Send it' }, { label: 'Wait', detail }],
-    versions: [{ version: 1, title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Wait', detail: 'Until Monday' }] }] as NotifyItem['versions'],
+    versions: [{ version: 1, at: 0, title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Wait', detail: 'Until Monday' }] }],
   });
   it('keeps a pick whose option reads the same, and drops one that was reworded', () => {
     expect(standingPicks(updated('Until Monday'), { picks: ['Wait'], text: '', version: 1 })).toEqual(['Wait']);
