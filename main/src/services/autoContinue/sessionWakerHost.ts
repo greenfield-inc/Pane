@@ -1,6 +1,7 @@
 import { chatPausedMarkOf, pausedMarkOf } from '../../../../shared/types/panels';
 import { autoContinueEnabled } from '../../../../shared/autoContinue';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
+import { typeIntoLocalTab } from '../../ipc/notify';
 import type { AppServices } from '../../ipc/types';
 import { createAgentMessageHost } from '../agentMessages/agentMessageHost';
 import { readPanelAgentReport } from '../agentReport';
@@ -43,8 +44,8 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
     orchestratorPanel: tabs.orchestratorPanel,
     isPanelDown: tabs.isPanelDown,
     resumePanel: tabs.resumePanel,
-    isAtPrompt: async panelId => isIdle(panelId) && !tabs.isMidTurn(panelId) && !await tabs.hasUnsentText(panelId),
-    typeIntoTab: tabs.typeIntoTab,
+    isAtPrompt: async panelId => (isIdle(panelId) || terminalPanelManager.restsWithBackgroundWork(panelId)) && !tabs.isMidTurn(panelId) && !await tabs.hasUnsentText(panelId),
+    typeIntoTab: (panelId, text) => typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true }),
 
     needsLook(entry) {
       // A worker on another machine: its tab can't be read from here, so its exit counts.

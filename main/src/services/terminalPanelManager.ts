@@ -52,7 +52,7 @@ import {
 import { sharedEmulatorThread, type RemoteTerminalEmulator, type TerminalEmulatorHostConnection } from './terminalEmulatorClient';
 import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
-import { runpaneWaits, terminalMidTurn } from './agentStatus/midTurn';
+import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
@@ -3252,6 +3252,14 @@ export class TerminalPanelManager extends EventEmitter {
       screenChangedAt: terminal.screenChangedAt,
       waiting: runpaneWaits.isWaiting(panelId),
     }, now);
+  }
+
+  /** Whether the agent is at its prompt with only background work left, which it may report as working. */
+  restsWithBackgroundWork(panelId: string, now: number = Date.now()): boolean {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying || !terminal.lastStatusScan) return false;
+    const { detection, screen } = terminal.lastStatusScan;
+    return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
   }
 
   private emitActivityStatus(terminal: TerminalProcess): void {
