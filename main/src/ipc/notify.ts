@@ -29,6 +29,7 @@ import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
 import { assertCompact, compactWarnings, staleHeadlineWarning } from '../services/notify/compactCheck';
 import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
+import { relayedChoices, relayedQuestions } from '../services/notify/relayCard';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
 import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
@@ -1018,10 +1019,12 @@ function smallTextOf(request: NotifyRequest, stored: CardFields | undefined): Co
  */
 function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   const card: CardFields = { title: request.title?.trim() ? request.title : stored.title };
-  const context = request.context ?? stored.context;
+  // A relay's blank subtitle keeps the worker's, and the options it repeats keep the worker's consequences (relayCard.ts).
+  const relay = request.relays !== undefined;
+  const context = (relay && !request.context?.trim() ? undefined : request.context) ?? stored.context;
   if (context !== undefined) card.context = context;
-  if (request.questions) card.questions = request.questions;
-  else if (request.choices) card.choices = request.choices;
+  if (request.questions) card.questions = relay ? relayedQuestions(stored.questions, request.questions) : request.questions;
+  else if (request.choices) card.choices = relay ? relayedChoices(stored.choices, request.choices) : request.choices;
   else {
     if (stored.choices) card.choices = stored.choices;
     if (stored.questions) card.questions = stored.questions;

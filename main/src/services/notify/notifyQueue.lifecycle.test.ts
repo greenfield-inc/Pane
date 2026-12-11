@@ -233,6 +233,41 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, 'in-1')?.decision).toBe('D-147');
   });
 
+  describe("a relay keeps the worker's background", () => {
+    const asked = { id: 'in-1', question: 'Q-39: run?', source: worker, at: 0, context: 'The migration is written and tested on a copy; running it locks the orders table for about a minute.', summaryPage: '/w/explainer.html', statusFile: '/w/status.json',
+      choices: [{ label: 'Run', detail: 'Applies it now, during the quiet hour.', recommended: true }, { label: 'Stop', detail: 'Leaves the table as it is; the release waits.', short: 'Stop' }] };
+    const relayed = (question: NotifyQuestion) => {
+      const queue = queueWith();
+      queue.addWorkerQuestion({ ...asked, at: Date.now() });
+      void queue.ask({ relays: 'in-1', question, source: orchestrator });
+      return item(queue, 'in-1');
+    };
+
+    it('when the relay gives a title only: the subtitle, each consequence, the pick and the Explainer page stay', () => {
+      // A request decoded from the CLI carries the fields it did not give as undefined.
+      expect(relayed({ ui: 'options', title: 'Q-39: run the migration tonight?', context: undefined, choices: undefined, links: undefined, summaryPage: undefined })).toMatchObject({
+        title: 'Q-39: run the migration tonight?', ui: 'options', context: asked.context, choices: asked.choices, summaryPage: '/w/explainer.html', statusFile: '/w/status.json',
+      });
+    });
+
+    it('when the relay asks in words: the worker\'s buttons stay', () => {
+      expect(relayed({ ui: 'ask', title: 'Q-39: run the migration tonight?' })).toMatchObject({ ui: 'options', choices: asked.choices, context: asked.context });
+    });
+
+    it('when the relay gives an empty subtitle: the worker\'s stays', () => {
+      expect(relayed({ ui: 'ask', title: 'Q-39: run?', context: '  ' })?.context).toBe(asked.context);
+    });
+
+    it('when the relay repeats the options as bare labels: each keeps its consequence, and the pick stays', () => {
+      expect(relayed({ ui: 'options', title: 'Q-39: run?', choices: [{ label: 'Run' }, { label: 'Stop' }, { label: 'Ask me tomorrow' }] })?.choices).toEqual([...asked.choices, { label: 'Ask me tomorrow' }]);
+    });
+
+    it("the relay's own consequence and pick win over the worker's", () => {
+      expect(relayed({ ui: 'options', title: 'Q-39: run?', choices: [{ label: 'Run', detail: 'Locks orders for a minute.' }, { label: 'Stop', recommended: true }] })?.choices)
+        .toEqual([{ label: 'Run', detail: 'Locks orders for a minute.' }, { label: 'Stop', detail: 'Leaves the table as it is; the release waits.', short: 'Stop', recommended: true }]);
+    });
+  });
+
   it("a relay call that ends lets go of the worker's card, which keeps waiting and still answers the worker", async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });

@@ -965,6 +965,21 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
+  it("keeps a worker's subtitle, consequences and pick when its orchestrator relays with a new title and the same options as bare labels", async () => {
+    const at = Date.now();
+    const choices = [{ label: 'Id', detail: 'Stable across reissues; old links keep working.', recommended: true }, { label: 'Number', detail: 'Matches the printed invoice; reissued invoices get new files.' }];
+    const pane = await startWithSessions(inboxOf([{ ...blocked(at), report: { state: 'blocked', question: 'Id or number in the PDF filename?', summary: 'Invoice PDFs are named today by a counter that restarts each year.', choices, reportedAt: new Date(at).toISOString() } }]));
+    await flush();
+    const relay = { relays: 'in-1', ui: 'options', title: 'Q-3: Name invoice PDFs by id or by number?', choices: [{ label: 'Id' }, { label: 'Number' }], caller: { paneId: 'session-pane', panelId: 'orchestrator-panel' } };
+    // The check reads the card as the relay leaves it: nothing is missing, so nothing is warned about.
+    const { warnings } = await pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [relay]);
+    expect(warnings.filter(warning => /consequence|recommended|subtitle/iu.test(warning))).toEqual([]);
+    void pane.registry.invoke('runpane:notify', [relay]);
+    await flush();
+    expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', title: 'Q-3: Name invoice PDFs by id or by number?', context: 'Invoice PDFs are named today by a counter that restarts each year.', choices });
+    pane.notify.dispose();
+  });
+
   it("takes a card's Explainer page as its explainer: a needs_you summary, or the worker's page on a relay", async () => {
     // A worker that reported with --summary-file explainer.html: that page is its card's Explainer.
     const at = Date.now();

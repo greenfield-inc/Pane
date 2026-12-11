@@ -29,6 +29,7 @@ import type {
 } from '../../../../shared/types/notify';
 import { mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
+import { relayedChoices, relayedQuestions } from './relayCard';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
@@ -832,8 +833,16 @@ export class NotifyQueue extends EventEmitter {
     if (!entry) {
       return Promise.resolve({ unavailable: `There's no waiting worker question ${id}: it was answered or closed, or its worker moved on. Nothing was shown.`, next: 'Check runpane inbox for the answer.' });
     }
-    const { title, ...improved } = question;
-    // The orchestrator's card replaces the worker's: its buttons and Show as sent, not both.
+    const { title, ...given } = question;
+    // Only what the relay gives changes the card: a field it left out, or a blank subtitle, keeps the worker's.
+    const improved: Partial<Omit<NotifyQuestion, 'title'>> = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined));
+    if (!improved.context?.trim()) delete improved.context;
+    // Options it repeats keep the worker's consequence and pick unless it gives its own (relayCard.ts).
+    if (improved.choices) improved.choices = relayedChoices(entry.item.choices, improved.choices);
+    if (improved.questions) improved.questions = relayedQuestions(entry.item.questions, improved.questions);
+    // A relay asked in words keeps the worker's buttons.
+    if (improved.ui === 'ask' && !improved.choices && !improved.questions && (entry.item.choices?.length || entry.item.questions?.length)) improved.ui = 'options';
+    // The orchestrator's buttons replace the worker's: its buttons and Show as sent, not both.
     if (improved.questions) delete entry.item.choices;
     if (improved.choices) delete entry.item.questions;
     if (!improved.asSent) delete entry.item.asSent;
