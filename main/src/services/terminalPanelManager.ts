@@ -23,7 +23,7 @@ import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntime
 import { panelManager } from './panelManager';
 import { resolveTerminalPanelKind } from './terminalPanelKind';
 import * as path from 'path';
-import { promises as fs } from 'fs';
+import { closeSync, constants, openSync, promises as fs } from 'fs';
 import * as os from 'os';
 import { randomUUID } from 'crypto';
 import { getShellPath, warmShellPath } from '../utils/shellPath';
@@ -379,6 +379,23 @@ class PtyHandleShim implements pty.IPty {
     this.handle.resume().catch((err) => {
       console.warn('[ptyHost] resume failed', err);
     });
+  }
+}
+
+/**
+ * Linux: reading a terminal stops at the hangup its program's exit causes, which drops whatever was
+ * still unread after the first 4 KB. With the terminal open here too, the hangup waits, so node-pty
+ * reads the rest before it reports the exit (200 ms later).
+ */
+function holdOpenUntilExit(terminal: pty.IPty): void {
+  // SAFETY: node-pty's Unix terminal has ptsName, the terminal's device path; its types leave it out.
+  const { ptsName } = terminal as pty.IPty & { ptsName?: string };
+  if (!ptsName) return;
+  try {
+    const held = openSync(ptsName, constants.O_RDWR | constants.O_NOCTTY);
+    terminal.onExit(() => closeSync(held));
+  } catch (error) {
+    console.warn('[TerminalPanelManager] Could not hold a command\'s terminal open; its last output may be cut:', error);
   }
 }
 
@@ -2579,6 +2596,7 @@ export class TerminalPanelManager extends EventEmitter {
       } else {
         ptyProcess = pty.spawn(shellPath, shellArgs, options);
       }
+      if (command && process.platform === 'linux') holdOpenUntilExit(ptyProcess);
     }
 
     // Another initialization can finish while the ptyHost spawn is awaited.
