@@ -1552,6 +1552,42 @@ describe('runpane IPC handlers', () => {
     });
   });
 
+  it("carries an orchestrator's new watch on from the place Auto-continue left", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-runpane-place-test-'));
+    tempDirs.push(directory);
+    const workspaceJournal = new WorkspaceJournal({
+      resolveSessionMembership: () => ({ panes: new Map([['worker', []]]), ownPaneIds: new Set(), ownPanelIds: new Set(['boss']) }),
+    });
+    const workspaceCursorStore = new WorkspaceCursorStore(path.join(directory, 'cursors.json'));
+    workspaceCursorStore.create('session-s1', workspaceJournal.generation, workspaceJournal.epoch);
+    workspaceCursorStore.setOwner('session-s1', 's1', { readBy: 'pane' });
+    const unread = workspaceJournal.append({ kind: 'agent.report', paneId: 'worker', paneName: 'Worker', panelId: 'worker-1', source: 'agent', report: { state: 'ready', reportedAt: '2026-12-10T12:00:00.000Z' } });
+    const registry = createRegistry(createServices({
+      workspaceJournal,
+      workspaceCursorStore,
+      // SAFETY: the wait reads only these.
+      orchestrationSessionManager: {
+        get: async () => ({ id: 's1', name: 'One' }),
+        todoSessionInfo: () => ({ orchestratorPanelId: 'boss' }),
+        memberSessionIds: () => [],
+        workspaceMembership: () => ({ panes: new Map([['worker', []]]), ownPaneIds: new Set(), ownPanelIds: new Set(['boss']) }),
+      } as never,
+    }));
+    const watchFrom = (panelId: string, as: string) => registry.invokeConnected(
+      'runpane:workspace:wait', [{ session: 's1', as, timeoutMs: 0, kinds: ['agent.report'] }], new AbortController().signal, { paneId: 'chat', panelId },
+    );
+
+    // Someone else watching the same Session starts from now, as before.
+    expect((await watchFrom('other', 'visitor')).entries.filter((entry: { replay?: boolean }) => !entry.replay)).toEqual([]);
+    expect(workspaceCursorStore.forSession('s1')?.name).toBe('session-s1');
+
+    // A new name's first read only says where it starts; the next one reads on from there.
+    expect(await watchFrom('boss', 'my-watch')).toMatchObject({ entries: [], reset: { reason: 'first-use' } });
+    const result = await watchFrom('boss', 'my-watch');
+    expect(result.entries.map((entry: { gen: number }) => entry.gen)).toContain(unread.gen);
+    expect(workspaceCursorStore.forSession('s1')?.name).toBe('my-watch');
+  });
+
   describe('stopped panels after a restart', () => {
     function stopPanel(): void {
       // After a daemon restart the panel record survives but its terminal process does not.

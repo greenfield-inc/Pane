@@ -57,6 +57,8 @@ interface NamedWatch {
 export class WorkspaceWatchLeases {
   private readonly named = new Map<string, NamedWatch>();
   private readonly lastReleasedAt = new Map<string, number>();
+  /** Hears the name of each watch that ended. */
+  onReleased?: (name: string) => void;
 
   /**
    * A `--follow` watcher re-polls right after each poll returns, so it counts as
@@ -90,6 +92,7 @@ export class WorkspaceWatchLeases {
       if (name !== undefined && this.named.get(name)?.controller === controller) {
         this.named.delete(name);
         this.lastReleasedAt.set(name, Date.now());
+        this.onReleased?.(name);
       }
     };
     const timer = setTimeout(() => {

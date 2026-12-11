@@ -67,6 +67,7 @@ const itemSchema = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   reason: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  toldAt: boundary.optional(boundary.string),
 });
 /** The session-inbox.json that older builds kept, read once by the import. */
 const inboxFileSchema = boundary.object({
@@ -220,6 +221,13 @@ export class SessionInbox {
     this.replace([...this.items, ...arriving]);
     // Saved above; a row an earlier stay here acknowledged is open again.
     for (const item of arriving) this.store.reopenInboxItem(item.id);
+  }
+
+  /** Auto-continue told the orchestrator about these items at `at`; they stay until it acknowledges them. */
+  markTold(ids: readonly string[], at: string): void {
+    this.ensureLoaded();
+    const told = new Set(ids);
+    if (this.items.some(item => told.has(item.id))) this.replace(this.items.map(item => told.has(item.id) ? { ...item, toldAt: at } : item));
   }
 
   /** Clears every item of a Session. */

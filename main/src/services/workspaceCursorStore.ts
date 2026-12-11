@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { sessionWatchCursorName } from '../../../packages/runpane/src/watchCursor';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 export interface WorkspaceCursor {
@@ -8,7 +9,16 @@ export interface WorkspaceCursor {
   epoch: string;
   pendingGen?: number;
   updatedAt: string;
+  /** The Session whose orchestrator reads with this cursor. */
+  session?: string;
+  /** Set while Auto-continue reads from this place instead of the orchestrator's own watch. */
+  readBy?: 'pane';
+  /** The line Pane still owes the orchestrator: stop watching, or watch again. */
+  tell?: 'stop' | 'watch';
 }
+
+/** Who reads a Session's place and what its orchestrator is still to be told. */
+export type SessionPlaceOwner = Pick<WorkspaceCursor, 'readBy' | 'tell'>;
 
 interface CursorFile {
   version: 1;
@@ -16,11 +26,15 @@ interface CursorFile {
 }
 
 const CURSOR_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const SAVE_SOON_MS = 100;
 const workspaceCursorSchema = boundary.object({
   gen: boundary.number,
   epoch: boundary.string,
   pendingGen: boundary.optional(boundary.number),
   updatedAt: boundary.string,
+  session: boundary.optional(boundary.string),
+  readBy: boundary.optional(boundary.literal('pane')),
+  tell: boundary.optional(boundary.enumeration('stop', 'watch')),
 });
 const cursorFileSchema = boundary.object({
   version: boundary.literal(1),
@@ -28,6 +42,8 @@ const cursorFileSchema = boundary.object({
 });
 
 export class WorkspaceCursorStore {
+  private deferring = false;
+  private saveTimer?: ReturnType<typeof setTimeout>;
   private loaded = false;
   private cursors = new Map<string, WorkspaceCursor>();
 
@@ -44,7 +60,39 @@ export class WorkspaceCursorStore {
 
   create(name: string, gen: number, epoch: string): void {
     this.ensureLoaded();
-    this.cursors.set(name, { gen, epoch, updatedAt: new Date(this.now()).toISOString() });
+    this.cursors.set(name, { ...sessionFields(this.cursors.get(name)), gen, epoch, updatedAt: new Date(this.now()).toISOString() });
+    this.persist();
+  }
+
+  /** The place a Session's orchestrator reads from, under the name its watch last used. */
+  forSession(session: string): (WorkspaceCursor & { name: string }) | undefined {
+    this.ensureLoaded();
+    for (const [name, cursor] of this.cursors) if (cursor.session === session) return { ...cursor, name };
+    // A watch from before cursors named their Session.
+    const name = sessionWatchCursorName(session);
+    const cursor = this.cursors.get(name);
+    return cursor && cursor.session === undefined ? { ...cursor, name } : undefined;
+  }
+
+  /** The orchestrator of `session` watches as `name`: that is the Session's place from now on. */
+  bindSession(name: string, session: string): void {
+    const previous = this.forSession(session);
+    const current = this.cursors.get(name);
+    if (!current || current.session === session) return;
+    if (previous && previous.name !== name) {
+      const { name: previousName, session: _session, readBy: _readBy, tell: _tell, ...place } = previous;
+      this.cursors.set(previousName, place);
+    }
+    this.cursors.set(name, { ...current, session, readBy: previous?.readBy, tell: previous?.tell });
+    this.persist();
+  }
+
+  /** Records who reads `name` for `session`, and the line its orchestrator is owed. */
+  setOwner(name: string, session: string, owner: SessionPlaceOwner): void {
+    this.ensureLoaded();
+    const current = this.cursors.get(name);
+    if (!current) return;
+    this.cursors.set(name, { ...current, session, readBy: owner.readBy, tell: owner.tell });
     this.persist();
   }
 
@@ -54,6 +102,7 @@ export class WorkspaceCursorStore {
     const committedGeneration = current?.epoch === epoch ? current.gen : gen;
     const latestGeneration = Math.max(gen, current?.epoch === epoch ? current.pendingGen ?? current.gen : gen);
     const next: WorkspaceCursor = {
+      ...sessionFields(current),
       gen: pending ? committedGeneration : latestGeneration,
       epoch,
       pendingGen: pending ? latestGeneration : undefined,
@@ -68,6 +117,7 @@ export class WorkspaceCursorStore {
     const current = this.cursors.get(name);
     if (current?.pendingGen === undefined) return current ? { ...current } : undefined;
     const committed = {
+      ...sessionFields(current),
       gen: current.pendingGen,
       epoch: current.epoch,
       updatedAt: new Date(this.now()).toISOString(),
@@ -107,7 +157,27 @@ export class WorkspaceCursorStore {
     }
   }
 
+  /**
+   * Makes `change` now and saves it with any others a moment later: Auto-continue may move many
+   * Sessions' places at once. A crash before the save repeats a message, which orchestrators expect.
+   */
+  saveSoon(change: () => void): void {
+    this.deferring = true;
+    try { change(); } finally { this.deferring = false; }
+  }
+
+  /** Saves what `saveSoon` still holds. */
+  flush(): void {
+    if (this.saveTimer) this.persist();
+  }
+
   private persist(): void {
+    if (this.deferring) {
+      this.saveTimer ??= setTimeout(() => this.persist(), SAVE_SOON_MS);
+      return;
+    }
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const temporaryPath = `${this.filePath}.tmp-${process.pid}-${randomUUID()}`;
     const payload: CursorFile = { version: 1, cursors: Object.fromEntries(this.cursors) };
@@ -119,6 +189,10 @@ export class WorkspaceCursorStore {
       if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
     }
   }
+}
+
+function sessionFields(cursor: WorkspaceCursor | undefined): Pick<WorkspaceCursor, 'session' | 'readBy' | 'tell'> {
+  return cursor ? { session: cursor.session, readBy: cursor.readBy, tell: cursor.tell } : {};
 }
 
 function isValidCursor(value: WorkspaceCursor): boolean {

@@ -2395,6 +2395,8 @@ export function registerRunpaneHandlers(
           .filter(workspaceJournal.matcher(filter))
           .map(entry => ({ ...projectWorkspaceEntry(entry, filter), replay: true as const }));
 
+        // The Session whose orchestrator runs this watch for its workers' reports; Auto-continue shares its place.
+        const watchesSession = session && isOrchestratorWatch(services, session.id, normalized) ? session.id : undefined;
         if (normalized.as) {
           const evicted = workspaceCursorStore.evictStale();
           for (const name of evicted) consumerRuntime.delete(name);
@@ -2402,7 +2404,7 @@ export function registerRunpaneHandlers(
           if (!named) {
             cursor = normalized.from === 'earliest'
               ? Math.max(0, workspaceJournal.oldestGeneration - 1)
-              : workspaceJournal.generation;
+              : (watchesSession ? autoContinuePlace(workspaceCursorStore, watchesSession, workspaceJournal.epoch) : undefined) ?? workspaceJournal.generation;
             workspaceCursorStore.create(normalized.as, cursor, workspaceJournal.epoch);
             reset = { reason: evicted.includes(normalized.as) ? 'unknown-consumer' : 'first-use' };
           } else if (named.epoch !== workspaceJournal.epoch) {
@@ -2413,6 +2415,7 @@ export function registerRunpaneHandlers(
             named = workspaceCursorStore.commitPending(normalized.as) ?? named;
             cursor = named.gen;
           }
+          if (watchesSession) workspaceCursorStore.bindSession(normalized.as, watchesSession);
         }
 
         if (normalized.epoch !== undefined && normalized.epoch !== workspaceJournal.epoch) {
@@ -2603,6 +2606,20 @@ export function registerRunpaneHandlers(
       return previewLoopSchedule(cron, Date.now());
     });
   });
+}
+
+/** An orchestrator's own watch for its workers: named, over the whole Session, hearing reports. */
+function isOrchestratorWatch(services: AppServices, sessionId: string, request: RunpaneWorkspaceWaitRequest): boolean {
+  if (!request.as || request.excludePaneIds?.length || request.repo || request.nameContains) return false;
+  if (request.kinds && !request.kinds.includes('agent.report')) return false;
+  const panelId = paneCommandCaller()?.panelId;
+  return panelId !== undefined && services.orchestrationSessionManager?.todoSessionInfo(sessionId)?.orchestratorPanelId === panelId;
+}
+
+/** Where Auto-continue stopped reading for this Session, so a watch under a new name misses nothing it holds. */
+function autoContinuePlace(cursors: WorkspaceCursorStore, sessionId: string, epoch: string): number | undefined {
+  const place = cursors.forSession(sessionId);
+  return place?.readBy === 'pane' && place.epoch === epoch ? place.gen : undefined;
 }
 
 function requireLoopManager(services: AppServices): LoopManager {

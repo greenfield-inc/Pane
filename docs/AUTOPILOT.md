@@ -229,7 +229,9 @@ is on, and the walk bar says how many Sessions it keeps moving.
   `[Pane · Sentinel check]` line (hidden in the chat).
 - It answers orchestrators' questions that a plan, a decision or a clear
   recommendation settles, citing the source; works approvals by the rules
-  above; nudges a Session that has been quiet 10 minutes with open work (at
+  above; nudges a Session that has been quiet 10 minutes with open work,
+  counted from when Pane told its orchestrator if
+  [Auto-continue](SESSIONS.md#auto-continue) is on (at
   most 2 per Session per hour, then it asks you); and sends everything else to
   you as its own approval, which pushes to your phone. It never answers
   permission prompts, merges, archives or creates Sessions.

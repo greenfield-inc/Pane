@@ -111,6 +111,10 @@ import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
+import { autoContinueEnabled } from '../../../shared/autoContinue';
+import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
+import { SessionWaker } from '../services/autoContinue/sessionWaker';
+import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import type { GitStatus } from '../../../shared/types/session';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
@@ -201,6 +205,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const configManager = new ConfigManager();
   await configManager.initialize();
   readTodosSwitchFrom(() => configManager.getConfig());
+  readAutoContinueFrom({
+    config: () => configManager.getConfig(),
+    tabType: panelId => {
+      const type = panelManager.getPanel(panelId)?.type;
+      return type === 'chat' || type === 'terminal' ? type : undefined;
+    },
+  });
   // Outside edits to config.json (by hand, a script, an agent) reload at once.
   configManager.startWatching();
   installPaneRuntime(rendererEventSink, configManager, options.getPtyHostRuntime, getWebviewContextMap);
@@ -366,6 +377,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
         ? applyManagedAgentsMdSetting(config, { all: () => databaseService.getAllProjects(), active: () => sessionManager.getActiveProject() })
         : Promise.resolve(true),
     ]).catch(error => logger.warn('[Todos] Could not rewrite agent instructions after To-dos was turned on or off', error instanceof Error ? error : undefined));
+  });
+  // Auto-continue Sessions: the bundled guides say who starts an orchestrator's next turn.
+  let guidesHadAutoContinue = autoContinueEnabled(configManager.getConfig());
+  configManager.on('config-updated', (config: AppConfig) => {
+    if (autoContinueEnabled(config) === guidesHadAutoContinue) return;
+    guidesHadAutoContinue = autoContinueEnabled(config);
+    void skillCacheManager.ensurePaneChatGuide()
+      .catch(error => logger.warn('[AutoContinue] Could not rewrite the Pane Chat guides after the switch changed', error instanceof Error ? error : undefined));
   });
   // Bundled Agent Farm: set up greenfield and the other bundled plugins in Pane's own Agent Farm
   // config root, without delaying startup. It never touches the person's own Agent Farm.
@@ -706,6 +725,31 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     agentMessageTimer = setInterval(flushMessages, 3_000);
     terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
   }
+  // Auto-continue Sessions: starts an orchestrator's next turn when its workers or their PRs have news.
+  const sessionWaker = duties.housekeeping && services.sessionInbox && services.workspaceWatchLeases
+    ? new SessionWaker({
+      journal: workspaceJournal,
+      cursors: workspaceCursorStore,
+      leases: services.workspaceWatchLeases,
+      inbox: services.sessionInbox,
+      host: createSessionWakerHost(services, commandRegistry, orchestrationSessionManager),
+    })
+    : undefined;
+  sessionWaker?.start();
+  // What each Session's AGENTS.md says depends on the switch and, for terminals, on the isolated PTY host.
+  const sessionTextState = () => {
+    const config = configManager.getConfig();
+    return autoContinueEnabled(config) ? `on:${config.usePtyHost === true}` : 'off';
+  };
+  let sessionFoldersSay = sessionTextState();
+  configManager.on('config-updated', () => {
+    const next = sessionTextState();
+    if (next === sessionFoldersSay) return;
+    sessionFoldersSay = next;
+    void orchestrationSessionManager.refreshSessionInstructions()
+      .catch(error => logger.warn('[AutoContinue] Could not rewrite Session folders after the switch changed', error instanceof Error ? error : undefined))
+      .finally(() => sessionWaker?.sync());
+  });
   let todoTimer: ReturnType<typeof setInterval> | undefined;
   let todoLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   if (duties.housekeeping) {
@@ -1208,6 +1252,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       configManager.stopWatching();
       await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
+      sessionWaker?.dispose();
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();
       remoteHostTailnetMonitor.stop();

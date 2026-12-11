@@ -1735,6 +1735,8 @@ export interface RunpaneInboxItem {
   reason?: string;
   /** A `blocked` item's prompt lines. */
   screenLines?: string[];
+  /** When Auto-continue told the orchestrator about it; absent while the switch is off. */
+  toldAt?: string;
 }
 
 export interface RunpaneInboxListRequest {
