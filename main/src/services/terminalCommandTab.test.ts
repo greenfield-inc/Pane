@@ -68,12 +68,12 @@ describe('a tab that runs one command', () => {
   });
 
   afterEach(async () => {
-    for (const panelId of terminalPanelManager.getActiveTerminals()) await terminalPanelManager.destroyTerminal(panelId);
+    // Waits for the commands to be gone: Windows can't remove a folder a live process works in.
+    await terminalPanelManager.terminateSessionTerminals(sessionId);
     resetPaneRuntimeForTests();
     for (const method of [terminalsPanelManager.getPanel, terminalsPanelManager.updatePanel, terminalsPanelManager.commitPaused, terminalsPanelManager.updateCommand]) method.mockReset();
-    // Windows holds a stopped command's working folder until its last process is gone.
-    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
+    fs.rmSync(folder, { recursive: true, force: true });
+  }, 30_000);
 
   async function run(line: string): Promise<ToolPanel> {
     const panel = await panelManager.createPanel({ sessionId, type: 'terminal', title: line, activate: false, initialState: { command: { line } } });
