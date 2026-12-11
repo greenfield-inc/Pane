@@ -58,11 +58,11 @@ Agents can operate all of this themselves, through the [`runpane` command](#agen
 
 ## How Pane compares
 
-Last checked December 10, 2026, against each product's own site and docs.
+Last checked December 10, 2026, against each product's own site, docs and public statements.
 
 | | **Pane** | **[T3 Code](https://runpane.com/compare/t3-code)** | **[Rex](https://runpane.com/compare/rex)** | **[Capy](https://capy.ai)** | **[Paradev (formerly Superset)](https://runpane.com/compare/superset)** | **[Conductor](https://runpane.com/compare/conductor)** |
 |---|---|---|---|---|---|---|
-| **What it is** | Desktop app for running coding agents on all your computers | Desktop, web and phone app that runs agents as chat threads | Terminal app, with a server on each machine you use | Agents in Capy's cloud or on your computers | Desktop app for agents, with cloud workspaces on paid plans | Mac app for agents, with cloud workspaces on paid plans |
+| **What it is** | Desktop app for running coding agents on all your computers | Desktop, web and phone app that runs agents as chat threads | Terminal app, with a server on each machine you use | Agents in Capy's cloud or on your computers | Desktop app for agents, with cloud workspaces from the Team plan up | Mac app for agents, with cloud workspaces on paid plans |
 | **Desktop** | Windows, macOS, Linux, and repos inside WSL | Windows, macOS, Linux, and WSL | macOS. Windows app in alpha | Windows, macOS, Linux | macOS. Linux build is experimental | macOS |
 | **Agents you can run** | Any CLI agent, including your own. Claude Code, Codex, Cursor, OpenCode, Pi and Antigravity are built in | Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent | Any program that runs in a terminal | Capy's own agent, on the model you pick | Claude Code, Codex, Cursor and other CLI agents | Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity |
 | **How you work with them** | Each agent's real terminal, or a chat | Chat, with a terminal drawer | Real terminals | Chat | Real terminals, or a chat | Chat, with terminal tabs |
@@ -70,12 +70,12 @@ Last checked December 10, 2026, against each product's own site and docs.
 | **More than one computer** | All your computers in one sidebar, over Pane's encrypted relay, Tailscale or SSH | Local network, Tailscale, SSH or T3 Connect | Any machine running a Rex server, over its encrypted relay, Tailscale or SSH | Your computers and Capy's cloud. Work can move between them | Remote access on Pro | Your Mac, plus cloud workspaces on Pro |
 | **Away from your desk** | iPhone and Android apps, any phone's browser, and smart glasses | iPhone and Android apps, and a web app | iPhone and iPad app | Your phone's browser | iPhone, iPad and Android apps, on Pro | iPhone app |
 | **Agents try the app they built** | A browser tab signed in as you, iOS simulators and Android emulators | Browser preview, iOS simulators, Android emulators and Android phones | Your own tools, in the terminal | A browser on its cloud machine. Cloud phones on Pro | Browser tab agents can drive. Desktop apps through an add-on | Browser tab in each workspace |
-| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account | Free on your own computers, with an account. Paid plans from $20 a month | Free for one person. Pro is $20 per person a month | Free on your Mac. Cloud needs a paid plan |
+| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account | Free on your own computers, with an account. Paid plans from $20 a month, billed monthly | Free for one person. Pro is $20 per person a month | Free on your Mac. Cloud needs a paid plan |
 | **Source code** | Open source, AGPL-3.0 | Open source, MIT | Not published | Closed | Open source, MIT | Closed |
 
 Read more: [Pane and T3 Code](https://runpane.com/compare/t3-code) · [Pane and Rex](https://runpane.com/compare/rex) · [Pane and Conductor](https://runpane.com/compare/conductor) · [Pane and Paradev](https://runpane.com/compare/superset) · [all comparisons](https://runpane.com/alternatives)
 
-<sub>For AI agents: the same page in Markdown is at [runpane.com/index.md](https://runpane.com/index.md), and the full index is at [runpane.com/llms.txt](https://runpane.com/llms.txt).</sub>
+<sub>For AI agents: [runpane.com/index.md](https://runpane.com/index.md) describes Pane in Markdown, and the full index is at [runpane.com/llms.txt](https://runpane.com/llms.txt).</sub>
 
 ---
 
