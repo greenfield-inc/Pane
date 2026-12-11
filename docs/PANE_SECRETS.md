@@ -260,8 +260,9 @@ Secrets are managed on the machine itself: `runpane workspace <machine> secrets 
 is refused. From your own devices, run `runpane workspace <machine> exec -- runpane secrets …`
 instead.
 
-Deleting a secret in Settings → Secrets deletes it on every machine, also where it was
-kept to its website, let go or moved to 1Password before that machine heard of the delete.
+Deleting a secret in Settings → Secrets deletes it on every machine, also on one that was
+offline and had kept it to its website, let it go or moved it to 1Password before the delete.
+A change made after the delete wins, and the secret stays.
 `runpane secrets delete` deletes the secret as that machine lists it: one you have since kept
 to its website on another machine stays. A delete made on a machine with an older Pane covers
 only the kinds that Pane knows.
