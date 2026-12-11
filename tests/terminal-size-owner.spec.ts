@@ -74,7 +74,7 @@ async function open(page: Page, platform: 'darwin' | 'win32' = 'darwin'): Promis
       mine = { ...mine, cols: Number(args[1]), rows: Number(args[2]), viewerId: options.viewerId };
       if (options.claim) phoneOwns = false;
       resizes.push({ cols: mine.cols, rows: mine.rows, claim: options.claim, owned: !phoneOwns });
-      return Promise.resolve({ ...(phoneOwns ? phone : mine), owned: !phoneOwns });
+      return { ...(phoneOwns ? phone : mine), owned: !phoneOwns };
     };
   }, { panelId: main.id, sessionId: session.id, phone: PHONE });
   await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
