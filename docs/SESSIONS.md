@@ -1,6 +1,6 @@
 # Sessions
 
-Sessions are named, ongoing Pane Chats where work intent lives. Each Session
+A Session is a chat with a lead agent that runs your other agents. Each Session
 opens one chat, and its sidebar row can expand to show associated Panes. The
 **Overview** tab beside the chat keeps the Session name, associated Panes, and
 recent activity together while the chat remains the focused work surface. A tab

@@ -1,11 +1,31 @@
 <p align="center">
-  <img src="frontend/src/assets/pane-logo.png" alt="Pane" width="120" height="120">
+  <img src="frontend/src/assets/pane-logo.png" alt="Pane" width="96" height="96">
 </p>
 
+<h1 align="center">Pane</h1>
+
 <p align="center">
-  <strong>Run any coding agent, on any OS, from desktop <a href="#remote-pane">or phone</a>.</strong><br>
-  <em>just terminals. no abstractions.</em>
+  <strong>Your coding agents do the work. You make the decisions, from anywhere.</strong>
 </p>
+
+Pane is a free, open-source desktop app for running AI coding agents on Windows, macOS and Linux. Tell one agent what you want built. It starts the others, gives each feature its own branch, and comes back to you with the decisions. You can answer from your desk, another computer or your phone.
+
+Two words to know. A **Session** is a chat with a lead agent that runs your other agents. A **Pane** is a workspace for one feature, with its own branch and agents.
+
+It's built on real terminals, so it runs Claude Code, Codex, Cursor, OpenCode and any other command-line agent, including your own. Prefer a chat? Claude Code, Codex, Cursor, OpenCode and Antigravity can also run in a chat tab.
+
+**[Download](https://runpane.com)** · [iPhone](https://apps.apple.com/app/id6808839038) · [Android](https://runpane.com/download/android) · [Docs](https://runpane.com/docs) · [How Pane compares](#how-pane-compares) · [Discord](https://discord.gg/BdMyubeAZn)
+
+```bash
+# macOS and Linux
+curl -fsSL https://runpane.com/install.sh | sh
+
+# macOS, with Homebrew
+brew install --cask greenfield-inc/tap/pane
+
+# Windows (PowerShell)
+irm https://runpane.com/install.ps1 | iex
+```
 
 <div align="center">
 
@@ -13,89 +33,49 @@
   <img src="assets/readme-remote-pane.png" alt="Pane desktop app and Remote Pane mobile browser app" title="Pane desktop app and Remote Pane mobile browser app" width="100%">
 </a>
 
-Appearance follows your OS — see [Appearance](docs/APPEARANCE.md).
-
 [![AGPL-3.0 License](https://img.shields.io/badge/License-AGPL--3.0-555555.svg?labelColor=333333&color=666666)](./LICENSE)
 [![Downloads](https://img.shields.io/endpoint?url=https://runpane.com/api/badge/downloads&labelColor=333333&color=666666)](https://github.com/greenfield-inc/Pane/releases?utm_source=github)
-[![GitHub](https://img.shields.io/badge/GitHub-source-555555?labelColor=333333&color=666666&logo=github&logoColor=white)](https://github.com/greenfield-inc/Pane)
 [![Latest Release](https://img.shields.io/badge/Release-latest-555555?labelColor=333333&color=666666)](https://github.com/greenfield-inc/Pane/releases/latest?utm_source=github)
 [![Changelog](https://img.shields.io/badge/Changelog-runpane.com-555555?labelColor=333333&color=666666)](https://runpane.com/changelog)
 [![Active Users](https://img.shields.io/endpoint?url=https://runpane.com/api/badge/installs&labelColor=333333)](https://runpane.com)
 [![Discord](https://img.shields.io/badge/Discord-join-%235462eb?labelColor=%235462eb&logo=discord&logoColor=%23f5f5f5)](https://discord.gg/BdMyubeAZn)
 
-<br />
-
-**Made possible by our amazing contributors**
-
-<a href="https://github.com/greenfield-inc/Pane/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=greenfield-inc/Pane" alt="Pane contributors">
-</a>
-
-<sub><a href="./CONTRIBUTING.md">Join them</a> and help make Pane better.</sub>
-
-<br />
-<br />
-
-**Quick install (recommended)**
-
-<sub>Mac / Linux</sub><br />
-<pre><code>curl -fsSL https://runpane.com/install.sh | sh</code></pre>
-
-<sub>Windows (PowerShell)</sub><br />
-<pre><code>irm https://runpane.com/install.ps1 | iex</code></pre>
-
-<sub><em>Bypasses the macOS Gatekeeper / Windows SmartScreen prompts on direct downloads.</em></sub>
-
-<br />
-<br />
-
-<sub>or download the installer directly</sub><br />
-<br />
-
-<a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=arm64&amp;format=dmg&amp;source=gh-readme">
-  <img src="https://img.shields.io/badge/Download_for_macOS-000?style=for-the-badge&logo=apple&logoColor=white" height="40" alt="Download for macOS (Apple Silicon)">
-</a>
-<a href="https://runpane.com/api/download?version=latest&amp;platform=windows&amp;arch=x64&amp;format=exe&amp;source=gh-readme">
-  <img src="https://img.shields.io/badge/Download_for_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white" height="40" alt="Download for Windows (x64)">
-</a>
-<a href="https://runpane.com/api/download?version=latest&amp;platform=linux&amp;arch=x64&amp;format=appimage&amp;source=gh-readme">
-  <img src="https://img.shields.io/badge/Download_for_Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black" height="40" alt="Download for Linux (x64 AppImage)">
-</a>
-<br />
-<sub>Other builds: <a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=x64&amp;format=dmg&amp;source=gh-readme">macOS (Intel)</a> · <a href="https://runpane.com/api/download?version=latest&amp;platform=windows&amp;arch=arm64&amp;format=exe&amp;source=gh-readme">Windows (ARM64)</a> · <a href="https://runpane.com/api/download?version=latest&amp;platform=linux&amp;arch=arm64&amp;format=appimage&amp;source=gh-readme">Linux ARM64 AppImage</a> · Linux .deb (<a href="https://runpane.com/api/download?version=latest&amp;platform=linux&amp;arch=x64&amp;format=deb&amp;source=gh-readme">x64</a>, <a href="https://runpane.com/api/download?version=latest&amp;platform=linux&amp;arch=arm64&amp;format=deb&amp;source=gh-readme">ARM64</a>)</sub>
-
-<br />
-<br />
-
-<details>
-<summary><sub>Other install methods: npx, pnpm, and pipx</sub></summary>
-<br />
-
-<pre><code># Guided setup via npm
-npx --yes runpane@latest
-
-# pnpm one-shot
-pnpm dlx runpane@latest
-
-# Python tools one-shot
-pipx run runpane
-
-# Persistent npm install
-npm i -g runpane
-runpane setup</code></pre>
-
-</details>
-
-<br />
-<br />
-
-[Installation](#installation) · [What Flying Feels Like](#what-flying-feels-like) · [Remote Pane](#remote-pane) · [Workspaces](#pane-workspaces) · [Handoff](#hand-off-a-task) · [Pane Chat](#pane-chat) · [Agent-Operable CLI](#agent-operable-cli) · [Keyboard Shortcuts](#keyboard-shortcuts) · [Building from Source](#building-from-source)
-
 </div>
 
-Not an IDE. Not a terminal emulator. **Vim for agent management.**
+## What you can do with Pane
 
-Pane manages AI coding agents without replacing them. If it runs in a terminal, it runs in Pane — instantly, with zero integration. Claude Code, Codex, Cursor Agent, Aider, Goose, or any CLI tool. No plugins, no SDK, no waiting for support.
+- **Hand over a whole feature.** Open a Session and describe what you want. The lead agent plans the work, starts the others, can have them review each other, and brings you the decisions.
+- **Use the agents you already pay for.** Run Claude Code, Codex, Cursor, OpenCode, Pi, Antigravity or any other command-line agent, side by side, with your existing logins.
+- **Run ten things at once.** Every feature gets its own folder, branch and ports, with your `.env` files copied in, so agents on different features stay out of each other's way.
+- **Walk away.** Your agents keep working on your computer while you're away from it, and your phone shows when one needs you. Answer from the iPhone or Android app, any browser, or smart glasses. For overnight runs, turn on **Keep awake** in Settings, or [run Pane on an always-on machine](#remote-pane).
+- **Use every computer you own.** Your Mac, your Windows PC and your Linux server share one sidebar. An agent on one can start work on another, and a dev server running there opens at `localhost` here.
+- **Let agents test what they build.** They open your app in a browser tab that's already signed in as you, or boot an iOS simulator or Android emulator. You watch, and you can take over with a click.
+- **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back, without opening a tab.
+- **Keep API keys out of the chat.** An agent asks for a key on a masked card, then uses it without seeing the value. It works with 1Password too.
+- **Review and ship in the same window.** Read the diff, then commit, rebase and merge from the keyboard.
+
+Agents can operate all of this themselves, through the [`runpane` command](#agent-operable-cli) and an [MCP server](docs/PANE_MCP.md).
+
+## How Pane compares
+
+Last checked December 10, 2026, against each product's own site and docs.
+
+| | **Pane** | **[T3 Code](https://runpane.com/compare/t3-code)** | **[Rex](https://runpane.com/compare/rex)** | **[Capy](https://capy.ai)** | **[Paradev (formerly Superset)](https://runpane.com/compare/superset)** | **[Conductor](https://runpane.com/compare/conductor)** |
+|---|---|---|---|---|---|---|
+| **What it is** | Desktop app for running coding agents on all your computers | Desktop, web and phone app that runs agents as chat threads | Terminal app, with a server on each machine you use | Agents in Capy's cloud or on your computers | Desktop app for agents, with cloud workspaces on paid plans | Mac app for agents, with cloud workspaces on paid plans |
+| **Desktop** | Windows, macOS, Linux, and repos inside WSL | Windows, macOS, Linux, and WSL | macOS. Windows app in alpha | Windows, macOS, Linux | macOS. Linux build is experimental | macOS |
+| **Agents you can run** | Any CLI agent, including your own. Claude Code, Codex, Cursor, OpenCode, Pi and Antigravity are built in | Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any ACP agent | Any program that runs in a terminal | Capy's own agent, on the model you pick | Claude Code, Codex, Cursor and other CLI agents | Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity |
+| **How you work with them** | Each agent's real terminal, or a chat | Chat, with a terminal drawer | Real terminals | Chat | Real terminals, or a chat | Chat, with terminal tabs |
+| **Agents that run agents** | Talk to one agent in a Session. It starts the others, on any linked computer, and brings you the decisions | An agent hands tasks to others on any provider, and to linked computers (beta) | Agents start, watch and message other agents on any host | A Captain directs a crew of threads in one project | Claude Code or Codex coordinates workers in other workspaces | Agents create workspaces, start other agents and wait for replies |
+| **More than one computer** | All your computers in one sidebar, over Pane's encrypted relay, Tailscale or SSH | Local network, Tailscale, SSH or T3 Connect | Any machine running a Rex server, over its encrypted relay, Tailscale or SSH | Your computers and Capy's cloud. Work can move between them | Remote access on Pro | Your Mac, plus cloud workspaces on Pro |
+| **Away from your desk** | iPhone and Android apps, any phone's browser, and smart glasses | iPhone and Android apps, and a web app | iPhone and iPad app | Your phone's browser | iPhone, iPad and Android apps, on Pro | iPhone app |
+| **Agents try the app they built** | A browser tab signed in as you, iOS simulators and Android emulators | Browser preview, iOS simulators, Android emulators and Android phones | Your own tools, in the terminal | A browser on its cloud machine. Cloud phones on Pro | Browser tab agents can drive. Desktop apps through an add-on | Browser tab in each workspace |
+| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account | Free on your own computers, with an account. Paid plans from $20 a month | Free for one person. Pro is $20 per person a month | Free on your Mac. Cloud needs a paid plan |
+| **Source code** | Open source, AGPL-3.0 | Open source, MIT | Not published | Closed | Open source, MIT | Closed |
+
+Read more: [Pane and T3 Code](https://runpane.com/compare/t3-code) · [Pane and Rex](https://runpane.com/compare/rex) · [Pane and Conductor](https://runpane.com/compare/conductor) · [Pane and Paradev](https://runpane.com/compare/superset) · [all comparisons](https://runpane.com/alternatives)
+
+<sub>For AI agents: the same page in Markdown is at [runpane.com/index.md](https://runpane.com/index.md), and the full index is at [runpane.com/llms.txt](https://runpane.com/llms.txt).</sub>
 
 ---
 
@@ -109,7 +89,7 @@ Managing AI agents right now feels like air traffic control with a walkie-talkie
 
 And then there's git worktrees. Everyone agrees worktrees are the right way to run parallel agents — isolated branches, no conflicts, clean separation. But actually using them? It's miserable. `git worktree add`, `git worktree remove`, remembering paths, tracking which worktree is on which branch, cleaning up stale ones, rebasing back to main, squashing commits before merging. Even experienced developers fumble the workflow. It's powerful infrastructure with terrible UX.
 
-Pane makes worktrees invisible. You create a session, Pane creates the worktree. You delete a session, Pane cleans it up. You hit a shortcut, Pane rebases from main. You never type `git worktree` again. All the isolation benefits, none of the pain.
+Pane makes worktrees invisible. Create a Pane, and Pane makes the worktree. Archive it, and Pane cleans it up. You hit a shortcut, Pane rebases from main. You never type `git worktree` again. All the isolation benefits, none of the pain.
 
 ---
 
@@ -119,9 +99,9 @@ Each of these is a small thing. Together they compound fast.
 
 | Feature | | |
 |---|---|---|
-| **Pane Chat** | A global orchestrator terminal that starts in the Pane data directory, reads local orchestration instructions, and can coordinate Claude, Codex, Cursor, OpenCode, Pi, or Antigravity across repositories, panes, tabs, worktrees, and review loops. Pi and Antigravity drive Pane through the `runpane` CLI, without the `pane` MCP tools or Pane's skills. | <a href="#pane-chat">Details</a> |
+| **Pane Chat** | A global orchestrator terminal that starts in the Pane data directory, reads local orchestration instructions, and can coordinate Claude, Codex, Cursor, OpenCode, Pi, or Antigravity across repositories, panes, tabs, worktrees, and review loops. | <a href="#pane-chat">Details</a> |
 | **Remote Pane** | Run panes, worktrees, terminals, files, git state, and approval prompts on a self-hosted remote machine while controlling them from desktop Pane or the browser app at [runpane.com/app](https://runpane.com/app/). | <a href="#remote-pane">Setup</a> |
-| **Pane Workspaces** | Let an agent on one of your machines read files, run commands, and drive Pane on another over Tailscale. Hand off a task with its branch and a written note; a handoff to the same agent continues your own session there. | [Workspaces](#pane-workspaces) · [Handoff](#hand-off-a-task) |
+| **Pane Workspaces** | Let an agent on one of your machines read files, run commands, and drive Pane on another over Pane's relay, Tailscale or SSH. Hand off a task with its branch and a written note; a handoff to the same agent continues your own session there. | [Workspaces](#pane-workspaces) · [Handoff](#hand-off-a-task) |
 | **Agent-Operable CLI** | Pane ships with `runpane agent-context`, `runpane repos add`, and `runpane panes create`, so a coding agent can discover Pane's command schema, register a repo, open a Pane for each new issue, and add agent tabs to existing Panes for review and fixes (one Pane per feature). Claude Code, Codex, and Cursor get the same commands as MCP tools, and Claude can also get them, with Pane's skills, from the [Pane Claude plugin](claude-plugin/README.md). | [Contract](docs/RUNPANE_CLI_CONTRACT.md) · [MCP](docs/PANE_MCP.md) |
 | **Open in Pane links** | Put a button on a web page, in docs or in a chat message that starts Claude, Codex or another agent on your prompt in Pane. The person sees the prompt and presses Start; without Pane installed, the link offers the download. Build one with `runpane links create --prompt "..." --web` or **Create Open in Pane link…** in the Command Palette. | [Open in Pane links](docs/OPEN_IN_PANE_LINKS.md) |
 | **Approvals** | Agents ask you through the `notify` MCP tool instead of waiting in their terminal. Inside Pane, an Approvals row in the sidebar opens everything that waits on you, newest first, or by Session or project, beside that Session's live tabs; in the background, a system notification and the app badge tell you, or turn on floating cards to answer over other apps. ⌃⇧Space answers the whole queue by keyboard. In a Session, workers relay to their orchestrator, which posts for them. A Pane desktop shows the questions of every machine it has saved, and your phone gets an alert. | [Approvals](docs/PANE_NOTIFY.md) |
@@ -129,8 +109,8 @@ Each of these is a small thing. Together they compound fast.
 | **Game controllers** | Drive Pane on desktop or the phone with an Xbox, PlayStation or Switch-style pad: the stick moves a focus ring, + opens the next thing that needs you, holding R2 dictates into the box, and Y sends. Letters follow what is printed on your pad. | [Game controllers](docs/CONTROLLERS.md) |
 | **Pane on Even G2 glasses** | See every Notify card from all your computers on Even Realities G2 glasses, answer with the R1 ring or your voice, and open any Pane's live terminal to read it and dictate into it. Pair once from the Pane phone app. | [Even G2 glasses](docs/EVEN_G2_GLASSES.md) |
 | **Machine health** | Pane watches free disk, memory pressure and every process it started, on this computer and each one you linked. It removes its own leftovers by itself, asks once before archiving finished Panes or clearing agent temp files, and warns about a likely memory leak. Resources, the gauge beside the machine switcher, shows what each Pane costs and frees it in one click, and lists the other apps on the machine with a stop button for each; agents clean up with `runpane machine cleanup`. | [Machine health](docs/MACHINE_HEALTH.md) |
-| **To-dos** | One list of the work you want agents to do. Each to-do you start gets its own Session and orchestrator, carries its plans, PRs and findings as attachments, and asks for your review when it is done. Pane keeps an in-progress to-do moving (it reminds, then restarts, then asks you) and holds new to-do agents while the machine is busy. | [To-dos](docs/TODOS.md) |
-| **Loops** | Run an agent or command on a cron schedule, such as a nightly bug sweep. Each run is a new Pane in a fresh worktree, ready to review. Loops are for large recurring jobs and run at most once an hour. | [Loops](docs/LOOPS.md) |
+| **To-dos** | (experimental, turn it on in Settings) One list of the work you want agents to do. Each to-do you start gets its own Session and orchestrator, carries its plans, PRs and findings as attachments, and asks for your review when it is done. Pane keeps an in-progress to-do moving (it reminds, then restarts, then asks you) and holds new to-do agents while the machine is busy. | [To-dos](docs/TODOS.md) |
+| **Loops** | Run an agent or command on a schedule, such as a nightly bug sweep. Each run is a new Pane in a fresh worktree, ready to review. | [Loops](docs/LOOPS.md) |
 | **@mention Terminals** | Type `@` in any terminal to pull the last 500 lines from another pane's terminal directly into your context, no copy-paste required. Turn it off in Settings → Terminal. | <img src="images/qol-at-mention.png" alt="Cross-terminal @mention picker" width="420"> |
 | **Clipboard Shortcuts** | `Cmd+Option+[key]` on macOS (`Ctrl+Alt+[key]` on Windows and Linux) pastes any saved text snippet instantly, so your most-used prompts are one keystroke away forever. | <img src="images/qol-clipboard.png" alt="Terminal clipboard shortcuts popover" width="280"> |
 | **Terminal Popover** | Highlight any text in a terminal and an intelligent popover offers the right action: copy, open in browser, or show in explorer. Right-click offers the same actions, plus Paste and Select All. Prefer copy on select? Turn it on in Settings → Terminal. | <img src="images/qol-terminal-popover.png" alt="Terminal text selection popover" width="420"> |
@@ -423,7 +403,19 @@ pnpm dlx runpane@latest install client
 pipx run runpane install client
 ```
 
-The shell installers and the other one-shot commands are at the top of this README.
+The other one-shot commands:
+
+```bash
+pnpm dlx runpane@latest
+pipx run runpane
+```
+
+Or keep the command installed:
+
+```bash
+npm i -g runpane
+runpane setup
+```
 
 ### Direct Download
 
@@ -515,17 +507,7 @@ backend is unavailable, the submission fails rather than using desktop totals.
 
 ## The Windows Problem
 
-The Windows developer experience for AI coding tools is broken across the board:
-
-- **Claude Desktop on Windows** crashes repeatedly. Requires manual Hyper-V and Container feature enablement. Windows App Runtime dependencies aren't auto-installed.
-- **Claude Code on Windows** is non-functional when your Windows username contains a period — standard in enterprise Active Directory environments.
-- **Conductor** is Mac-only. No Windows version exists. The founder publicly said Windows support is "hopefully soon-ish."
-- **Claude Squad** has a hard dependency on tmux, which doesn't exist on Windows.
-- **Claude Code Agent Teams** requires tmux or iTerm2 for split panes. Explicitly not supported in VS Code terminal or Windows Terminal.
-
-Windows has roughly 70% of the developer desktop market. Linux has another 5-10%. Mac has about 25%. The entire AI coding tool ecosystem is building for that 25%.
-
-Pane is for the other 75%. And for Mac developers who want to choose their own agents.
+You shouldn't have to change computers to run coding agents. Pane is the same app on Windows, macOS and Linux. On Windows it runs your agents in real Windows terminals, and opens your repos inside WSL beside the ones on your Windows drives.
 
 ---
 
@@ -536,32 +518,6 @@ Pane is for the other 75%. And for Mac developers who want to choose their own a
 - **Keyboard-driven developers** who want Superhuman-level speed in their AI-assisted coding workflow
 - **Teams** where different engineers use different agents and need a consistent workflow layer
 - **Anyone tired of juggling terminal windows**, alt-tabbing between diff viewers and git clients, or waiting for agents one at a time
-
-## What Pane Is Not
-
-Pane is not your editor. Not your terminal. Not your agent.
-
-It replaces the chaos. The twelve terminal windows. The alt-tabbing. The mental overhead of tracking which agent is on which branch. The frustration of tools that don't work on your OS.
-
-Pane replaces the mess with a single, fast, keyboard-driven surface. It's the thing you wish tmux was.
-
----
-
-## How Pane Is Different
-
-| | Pane | Superset | Conductor | Claude Squad | Cursor/Windsurf |
-|---|---|---|---|---|---|
-| **Platform** | Win + Mac + Linux | Mac (unofficial Win/Linux) | Mac (Apple Silicon only) | Unix (tmux) | Win + Mac |
-| **Agents** | Any CLI | Any CLI | Claude + Codex | Any (tmux) | Built-in only |
-| **Diff Viewer** | Built-in, syntax-highlighted | Built-in | Built-in | None | Editor-level |
-| **Git Workflow** | Commit, push, rebase, squash, merge — all keyboard | Worktrees + merge | Worktrees + PR | Worktrees only | Editor-level |
-| **Keyboard-First** | Every action | Partial | Partial | Terminal only | IDE shortcuts |
-| **Open Source** | Yes (AGPL-3.0) | Yes (Apache-2.0) | No | Yes | No |
-| **Session Persistence** | Yes | Yes | Yes | No | N/A |
-
-Every tool in the AI coding space either only works on Mac, only works with one agent, is a terminal hack that requires tmux, treats Windows as an afterthought, or wants to be your editor, your terminal, and your agent all at once.
-
-Pane is the only tool that is a real desktop app, agent-agnostic, cross-platform with every OS as a first-class citizen, keyboard-first, and git-native. That combination doesn't exist anywhere else.
 
 ---
 
@@ -622,6 +578,18 @@ Maintainers: see [RUNBOOK.md](RUNBOOK.md).
 [AGPL-3.0](LICENSE) — Free to use, modify, and distribute. If you deploy a modified version (including as a service), you must open source your changes.
 
 ---
+
+<div align="center">
+
+**Made possible by our amazing contributors**
+
+<a href="https://github.com/greenfield-inc/Pane/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=greenfield-inc/Pane" alt="Pane contributors">
+</a>
+
+<sub><a href="./CONTRIBUTING.md">Join them</a> and help make Pane better.</sub>
+
+</div>
 
 <p align="center">
   <sub>Built by <a href="https://dcouple.ai">Dcouple Inc</a></sub>
