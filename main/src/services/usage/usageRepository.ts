@@ -35,14 +35,16 @@ const codexContextSchema = boundary.object({
   model: boundary.nullable(boundary.string),
   sessionId: boundary.nullable(boundary.string),
   cwd: boundary.nullable(boundary.string),
-  lastTotalUsageKey: boundary.nullable(boundary.string),
+  // Absent in contexts stored before parser version 5.
+  lastTotalUsageKey: boundary.optional(boundary.nullable(boundary.string)),
 });
 
 /** A stored context, or null if the column is empty or no longer parses. */
 function readParseContext(raw: string | null | undefined): CodexContextSnapshot | null {
   if (!raw) return null;
   try {
-    return decodeOptionalBoundary(JSON.parse(raw), codexContextSchema) ?? null;
+    const context = decodeOptionalBoundary(JSON.parse(raw), codexContextSchema);
+    return context ? { ...context, lastTotalUsageKey: context.lastTotalUsageKey ?? null } : null;
   } catch {
     return null;
   }
@@ -84,12 +86,15 @@ export class UsageRepository {
    * Claude writes one line per streamed part of a message, all under one id and
    * possibly with growing counts, so a larger reading replaces the stored one.
    * It is a delete and an insert because the rollup triggers fire on those.
+   * With `replaceExisting`, the file's stored events are dropped in the same
+   * transaction, so a failed re-read leaves them in place.
    * Returns how many events are new.
    */
   commitFile(
     cursor: UsageFileCursor,
     events: Array<{ event: UsageEvent; byteOffset: number }>,
-    nowMs: number
+    nowMs: number,
+    { replaceExisting = false } = {}
   ): number {
     const insert = this.db.prepare(`
       INSERT OR IGNORE INTO usage_events (
@@ -123,6 +128,7 @@ export class UsageRepository {
     `);
 
     const run = this.db.transaction(() => {
+      if (replaceExisting) this.db.prepare('DELETE FROM usage_events WHERE source_path = ?').run(cursor.path);
       let inserted = 0;
       for (const { event, byteOffset } of events) {
         const id = usageEventId(event, cursor.path, byteOffset);

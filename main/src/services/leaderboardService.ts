@@ -1,6 +1,5 @@
 import { app } from 'electron';
 import { execFileSync } from 'child_process';
-import { randomBytes } from 'crypto';
 import * as os from 'os';
 import { usageManager } from './usage/usageManager';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
@@ -25,6 +24,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** The server's limits on one submission. */
 const MAX_MODELS = 50;
 const MAX_MODEL_NAME_LENGTH = 80;
+const SCAN_RETRY_MS = 15_000;
+const SCAN_RETRY_ATTEMPTS = 20;
 
 const usageTotalsFields = {
   totalTokens: boundary.number,
@@ -41,7 +42,7 @@ const modelFields = { model: boundary.string, provider: boundary.enumeration('cl
 // Decode only the aggregate fields used in the submission.
 const snapshotSchema: BoundarySchema<LeaderboardSnapshot> = boundary.object({
   machineId: boundary.string,
-  submitSecret: boundary.optional(boundary.string),
+  submitSecret: boundary.string,
   totals: boundary.object({ ...usageTotalsFields, cacheCreation1hTokens: boundary.number }),
   byModel: boundary.array(boundary.object({ ...usageTotalsFields, ...modelFields })),
   daily: boundary.array(boundary.object({
@@ -98,6 +99,7 @@ function resolveDoNotTrack(): boolean {
 
 /** There is nothing to send yet. Automatic submissions pass over it; the person sees the message. */
 class UsageNotReadyError extends Error {}
+class UsageScanningError extends UsageNotReadyError {}
 
 /** Custom model ids can be long resource paths; the model's name is at the end. */
 function modelName(model: string): string {
@@ -156,6 +158,8 @@ export class LeaderboardService {
   private queue: Promise<unknown> = Promise.resolve();
   /** When this app last changed the board; its reads after that skip the copy the CDN holds. */
   private changedAtMs: number | null = null;
+  /** Checks again while the selected runtime, maybe a remote one, is still scanning. */
+  private scanRetry: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private configManager: ConfigManager, private readonly dependencies: {
     usage?: Pick<typeof usageManager, 'getLeaderboardSnapshot' | 'getStatus'>;
@@ -177,7 +181,7 @@ export class LeaderboardService {
 
     const status = await runtime.invoke('usage:get-status', [], async () => ({ success: true, data: usage.getStatus() }));
     if (readUsageResponse(decodeBoundary(status, usageResponseSchema), usageStatusSchema).scanning) {
-      throw new UsageNotReadyError('Pane is still reading your agent usage. Try again when the scan finishes.');
+      throw new UsageScanningError('Pane is still reading your agent usage. Try again when the scan finishes.');
     }
 
     const response = await runtime.invoke('usage:get-leaderboard-snapshot', [], async () => ({
@@ -216,9 +220,17 @@ export class LeaderboardService {
     return this.enqueue(() => this.submitInternal());
   }
 
-  /** Runs after every usage scan. Says nothing to the person: the next scan tries again. */
-  submitAfterScan(): Promise<void> {
+  /**
+   * Runs after every usage scan: retries an unconfirmed removal, then submits
+   * when due. Says nothing to the person: the next scan tries again. While the
+   * selected runtime is still scanning, it checks again every 15 seconds for
+   * up to 5 minutes.
+   */
+  submitAfterScan(attempt = 0): Promise<void> {
+    if (this.scanRetry) clearTimeout(this.scanRetry);
+    this.scanRetry = null;
     return this.enqueue(async () => {
+      await this.sendPendingLeave();
       const config = this.configManager.getConfig().leaderboard;
       if (this.doNotTrack || !config?.optIn) return;
       if (!leaderboardAutoSubmitDue(config.lastSubmittedAtMs, Date.now())) return;
@@ -226,34 +238,42 @@ export class LeaderboardService {
         await this.submitInternal();
         console.log('[Leaderboard] Submitted after a usage scan');
       } catch (error) {
-        if (!(error instanceof UsageNotReadyError)) console.warn('[Leaderboard] Submission after a usage scan failed:', error);
+        if (error instanceof UsageScanningError) {
+          if (attempt < SCAN_RETRY_ATTEMPTS) {
+            this.scanRetry = setTimeout(() => void this.submitAfterScan(attempt + 1), SCAN_RETRY_MS);
+            this.scanRetry.unref?.();
+          }
+        } else if (!(error instanceof UsageNotReadyError)) {
+          console.warn('[Leaderboard] Submission after a usage scan failed:', error);
+        }
       }
     });
   }
 
+  /** Stops submitting at once; the entry stays queued for removal until the server confirms it. */
   leave(): Promise<void> {
     return this.enqueue(async () => {
       const { analytics, leaderboard } = this.configManager.getConfig();
-      if (analytics?.installId) {
-        try {
-          const response = await request('/submit', {
-            method: 'DELETE',
-            body: {
-              installId: analytics.installId,
-              machineId: leaderboard?.lastMachineId,
-              submitSecret: leaderboard?.lastSubmitSecret,
-            },
-          });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        } catch (error) {
-          console.warn('[Leaderboard] DELETE failed (row will expire):', error);
-        }
-        this.changedAtMs = Date.now();
-      }
-      await this.configManager.updateConfigWith(current => ({
-        leaderboard: { optIn: false, submitSecret: current.leaderboard?.submitSecret },
-      }));
+      const removal = analytics?.installId
+        ? { installId: analytics.installId, machineId: leaderboard?.lastMachineId, submitSecret: leaderboard?.lastSubmitSecret }
+        : undefined;
+      await this.configManager.updateConfigWith(() => ({ leaderboard: { optIn: false, pendingLeave: removal } }));
+      await this.sendPendingLeave();
     });
+  }
+
+  private async sendPendingLeave(): Promise<void> {
+    const removal = this.configManager.getConfig().leaderboard?.pendingLeave;
+    if (!removal) return;
+    try {
+      const response = await request('/submit', { method: 'DELETE', body: { ...removal } });
+      if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      console.warn('[Leaderboard] Removal failed; it is retried after the next usage scan:', error);
+      return;
+    }
+    this.changedAtMs = Date.now();
+    await this.updateLeaderboard({ pendingLeave: undefined });
   }
 
   private async submitInternal({ allowUnopted = false } = {}): Promise<LeaderboardSubmitResult> {
@@ -266,13 +286,8 @@ export class LeaderboardService {
 
     const snapshot = await this.readUsage();
     const installId = await this.configManager.getOrCreateAnalyticsInstallId();
-    const { analytics, leaderboard } = this.configManager.getConfig();
-    let submitSecret = snapshot.submitSecret ?? leaderboard?.submitSecret;
-    if (!submitSecret) {
-      // Saved before it is sent: the server refuses every later change without it.
-      submitSecret = randomBytes(32).toString('hex');
-      await this.updateLeaderboard({ submitSecret });
-    }
+    const { analytics } = this.configManager.getConfig();
+    const { submitSecret } = snapshot;
 
     const response = await request('/submit', {
       method: 'POST',
@@ -290,7 +305,7 @@ export class LeaderboardService {
     const nowMs = Date.now();
     this.changedAtMs = nowMs;
     await this.updateLeaderboard({
-      ...(allowUnopted && { optIn: true, joinedAtMs: nowMs }),
+      ...(allowUnopted && { optIn: true, joinedAtMs: nowMs, pendingLeave: undefined }),
       lastSubmittedAtMs: nowMs,
       lastRank: result.rank,
       lastDisplayName: result.displayName,

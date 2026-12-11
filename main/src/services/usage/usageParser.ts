@@ -291,7 +291,8 @@ export function parseCodexLine(
 
   const total = asObject(info?.total_token_usage);
   if (context && total) {
-    const totalUsageKey = JSON.stringify(total);
+    const totalUsageKey = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens',
+      'reasoning_output_tokens', 'total_tokens'].map(field => asNumber(total[field])).join(':');
     if (totalUsageKey === context.lastTotalUsageKey) return null;
     context.lastTotalUsageKey = totalUsageKey;
   }

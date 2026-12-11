@@ -101,7 +101,7 @@ function JoinedBanner({
   sending,
 }: {
   status: LeaderboardStatus;
-  rank: number | null;
+  rank: { value: number; windowDays: number } | null;
   onLeave: () => void;
   onSendNow: () => void;
   leaving: boolean;
@@ -113,7 +113,7 @@ function JoinedBanner({
         <h3 className="text-sm font-medium text-text-primary">
           You're on the leaderboard
           {rank != null && (
-            <span className="tabular-nums"> · ranked #{rank} over 30 days</span>
+            <span className="tabular-nums"> · ranked #{rank.value} ({rank.windowDays}d)</span>
           )}
           {status.lastDisplayName && (
             <span> as <code className="font-mono text-[11px]">{status.lastDisplayName}</code></span>
@@ -285,8 +285,11 @@ export function LeaderboardTab() {
   // The other span's board stays up, under its own heading, until the chosen one arrives.
   const board = boards[span] ?? boards[span === '7d' ? '30d' : '7d'];
   const ownName = status?.lastDisplayName ?? null;
-  // The banner's rank is the 30-day one, live when the board shows this person.
-  const rank = (ownName && boards['30d']?.entries.find(entry => entry.displayName === ownName)?.rank) || (status?.lastRank ?? null);
+  // The banner's rank is live from the board shown, or else the 30-day rank of the last submission.
+  const liveRank = ownName ? board?.entries.find(entry => entry.displayName === ownName)?.rank : undefined;
+  const rank = liveRank != null && board
+    ? { value: liveRank, windowDays: board.windowDays }
+    : status?.lastRank != null ? { value: status.lastRank, windowDays: 30 } : null;
 
   const loadBoard = useCallback(async (wanted: LeaderboardWindow) => {
     const res = await API.leaderboard.fetch(wanted);

@@ -66,14 +66,18 @@ export function convertPricing(
 
   const cacheReadRaw = pricing.input_cache_read != null
     ? parseFloat(pricing.input_cache_read) : NaN;
+  // A missing cache rate keeps the bundled ratio to input, or else equals input.
   const bundled = findBundledPrice(bareId);
+  const ratio = (rate: number) => (bundled && bundled.inputPerMTok > 0 ? rate / bundled.inputPerMTok : 1);
   const cacheReadPerMTok = isNaN(cacheReadRaw)
-    ? inputPerMTok * (bundled ? bundled.cacheReadPerMTok / bundled.inputPerMTok : 1)
+    ? inputPerMTok * (bundled ? ratio(bundled.cacheReadPerMTok) : 1)
     : cacheReadRaw * 1_000_000;
 
   const cacheWriteRaw = pricing.input_cache_write != null
     ? parseFloat(pricing.input_cache_write) : NaN;
-  const cacheWritePerMTok = isNaN(cacheWriteRaw) ? inputPerMTok : cacheWriteRaw * 1_000_000;
+  const cacheWritePerMTok = isNaN(cacheWriteRaw)
+    ? inputPerMTok * (bundled ? ratio(bundled.cacheWritePerMTok) : 1)
+    : cacheWriteRaw * 1_000_000;
 
   const cacheWrite1hRaw = pricing.input_cache_write_1h != null
     ? parseFloat(pricing.input_cache_write_1h) : NaN;

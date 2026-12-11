@@ -214,7 +214,7 @@ test('rows mark incomplete costs, unverified figures and several machines', asyn
   await expect(page.locator('tr').filter({ hasText: '@testuser' }).getByTitle('GitHub verified')).toBeVisible();
 });
 
-test('the 7d and 30d windows show their own boards, and the banner keeps the 30-day rank', async ({ page }, testInfo) => {
+test('the 7d and 30d windows show their own boards, and the banner rank follows the window', async ({ page }, testInfo) => {
   await openLeaderboard(page, {
     initialLeaderboardStatus: joined(Date.now()),
     initialLeaderboard: leaderboardEntries,
@@ -231,11 +231,12 @@ test('the 7d and 30d windows show their own boards, and the banner keeps the 30-
   await expect(page.getByRole('columnheader', { name: 'Est. cost (7d)' })).toBeVisible();
   await expect(page.getByText('$77.70')).toBeVisible();
   await expect(page.getByText('@jdoe')).toBeHidden();
-  await expect(page.getByText('ranked #3 over 30 days')).toBeVisible();
+  await expect(page.getByText('ranked #1 (7d)')).toBeVisible();
   await capture(page, testInfo, '05-seven-days.png');
 
   await windows.getByRole('button', { name: '30d' }).click();
   await expect(page.getByText('@jdoe')).toBeVisible();
+  await expect(page.getByText('ranked #3 (30d)')).toBeVisible();
 });
 
 test('opening the tab sends usage again once the last submission is 15 minutes old', async ({ page }) => {

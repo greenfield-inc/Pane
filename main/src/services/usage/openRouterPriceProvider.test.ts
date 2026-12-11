@@ -71,6 +71,11 @@ describe('convertPricing', () => {
     })?.cacheWrite1hPerMTok).toBe(8);
   });
 
+  it('keeps the bundled cache write ratio when cache_write is missing', () => {
+    // Bundled claude-opus-5-5 writes its 5-minute cache at 1.25 times input.
+    expect(convertPricing('claude-opus-5.5', { prompt: '0.000006', completion: '0.00003' })?.cacheWritePerMTok).toBeCloseTo(7.5, 9);
+  });
+
   it('defaults missing cache_write to the input rate (OpenAI convention)', () => {
     const price = convertPricing('gpt-5', {
       prompt: '0.00000125',

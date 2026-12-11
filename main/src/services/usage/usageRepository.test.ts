@@ -216,6 +216,12 @@ describe('UsageRepository.commitFile', () => {
     expect(totals()).toMatchObject({ outputTokens: 80, inputTokens: 10, cacheCreationTokens: 100, messageCount: 1 });
   });
 
+  it('reads a Codex context stored before repeats were tracked', () => {
+    db.prepare(`INSERT INTO usage_files (path, provider, size_bytes, mtime_ms, offset_bytes, last_scanned_ms, parser_version, parse_context)
+      VALUES ('/c.jsonl', 'codex', 1, 1, 1, 1, 4, '{"model":"gpt-5","sessionId":"s","cwd":"/w"}')`).run();
+    expect(repo.getFileCursor('/c.jsonl')?.parseContext).toEqual({ model: 'gpt-5', sessionId: 's', cwd: '/w', lastTotalUsageKey: null });
+  });
+
   it('adds the 1-hour cache column to an older database without losing its events', () => {
     const old = createDb();
     old.exec(`

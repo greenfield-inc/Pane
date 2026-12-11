@@ -196,6 +196,15 @@ describe('scanJsonlFile carries Codex attribution across passes', () => {
     expect(first.rateLimits[0].usedPercent).toBe(2);
   });
 
+  it('recognises a repeat whose running total lists its fields in another order', async () => {
+    const line = (total: Record<string, number>) => JSON.stringify({
+      type: 'event_msg', timestamp: '2026-05-01T10:00:00.000Z',
+      payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 10, output_tokens: 2 }, total_token_usage: total } },
+    });
+    await writeFile(file, `${line({ input_tokens: 10, output_tokens: 2 })}\n${line({ output_tokens: 2, input_tokens: 10 })}\n`, 'utf8');
+    expect((await scanJsonlFile(file, 'codex', 0, FALLBACK_MS)).events).toHaveLength(1);
+  });
+
   it('reports no context for Claude, whose lines each carry their own', async () => {
     await writeFile(file, `${assistantLine}\n`, 'utf8');
     const result = await scanJsonlFile(file, 'claude', 0, FALLBACK_MS);

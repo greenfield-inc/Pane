@@ -16,6 +16,8 @@ const mocks = {
   invoke: vi.fn(),
 };
 
+const MACHINE_SECRET = 'b'.repeat(64);
+
 function snapshot(tokens: number, machineId = 'a'.repeat(64)): LeaderboardSnapshot {
   const counts = {
     inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
@@ -24,6 +26,7 @@ function snapshot(tokens: number, machineId = 'a'.repeat(64)): LeaderboardSnapsh
   const totals = { ...counts, totalTokens: tokens, estimatedCostUsd: 1, costIncomplete: false, cacheSavingsUsd: 0 };
   return {
     machineId,
+    submitSecret: MACHINE_SECRET,
     totals: { ...totals, cacheCreation1hTokens: 0 },
     byModel: tokens > 0 ? [{ ...totals, model: 'gpt-5', provider: 'codex' }] : [],
     daily: tokens > 0
@@ -148,28 +151,10 @@ describe('LeaderboardService', () => {
   describe('joining and leaving', () => {
     beforeEach(() => configManager.updateConfig({ leaderboard: undefined }));
 
-    it('opts in once the server accepts, with one saved random secret when the machine has none', async () => {
+    it("opts in once the server accepts, sending the machine's own secret", async () => {
       await service.join();
       expect(leaderboard()).toMatchObject({ optIn: true, lastRank: 4 });
-      await service.submit();
-
-      const secret = sent(0).body.submitSecret;
-      expect(secret).toMatch(/^[0-9a-f]{64}$/);
-      expect(sent(1).body.submitSecret).toBe(secret);
-      expect(leaderboard()?.submitSecret).toBe(secret);
-    });
-
-    it("sends the machine's own secret, and leaves with it while the machine is unreachable", async () => {
-      const machineSecret = 'b'.repeat(64);
-      runtimeAnswers({ ...snapshot(1200), submitSecret: machineSecret });
-      await service.join();
-      expect(sent(0).body.submitSecret).toBe(machineSecret);
-      expect(leaderboard()?.submitSecret).toBeUndefined();
-
-      mocks.invoke.mockRejectedValue(new Error('Remote Pane client is not connected'));
-      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-      await service.leave();
-      expect(sent(1)).toMatchObject({ method: 'DELETE', body: { machineId: 'a'.repeat(64), submitSecret: machineSecret } });
+      expect(sent(0).body.submitSecret).toBe(MACHINE_SECRET);
     });
 
     it('stays out when the first submission fails', async () => {
@@ -195,8 +180,31 @@ describe('LeaderboardService', () => {
         method: 'DELETE', body: { installId: INSTALL_ID, machineId: 'a'.repeat(64), submitSecret },
       });
       expect(service.getStatus()).toMatchObject({ optIn: false, lastRank: null, lastDisplayName: null, lastSubmittedAtMs: null });
-      // Joining again must be able to update the same entry.
-      expect(leaderboard()?.submitSecret).toBe(submitSecret);
+      expect(leaderboard()?.pendingLeave).toBeUndefined();
+    });
+
+    it('keeps a removal the server did not confirm, and retries it after the next scan', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await service.join();
+      fetchMock.mockResolvedValue(new Response('down', { status: 503 }));
+      await service.leave();
+      expect(leaderboard()).toMatchObject({ optIn: false, pendingLeave: { machineId: 'a'.repeat(64), submitSecret: MACHINE_SECRET } });
+
+      fetchMock.mockResolvedValue(new Response(null, { status: 404 }));
+      await service.submitAfterScan();
+      expect(sent(2)).toMatchObject({ method: 'DELETE', body: { installId: INSTALL_ID, machineId: 'a'.repeat(64) } });
+      expect(leaderboard()?.pendingLeave).toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops a pending removal on joining again', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await service.join();
+      fetchMock.mockResolvedValueOnce(new Response('down', { status: 503 }));
+      await service.leave();
+      await service.join();
+      expect(leaderboard()).toMatchObject({ optIn: true });
+      expect(leaderboard()?.pendingLeave).toBeUndefined();
     });
 
     it('stays out when leaving overlaps a submission in flight', async () => {
@@ -219,10 +227,8 @@ describe('LeaderboardService', () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it('passes quietly over a machine still scanning or without usage, and tries again next time', async () => {
+    it('passes quietly over a machine without usage, and tries again next time', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      runtimeAnswers(snapshot(1200), true);
-      await service.submitAfterScan();
       runtimeAnswers(snapshot(0));
       await service.submitAfterScan();
       expect(fetchMock).not.toHaveBeenCalled();
@@ -231,6 +237,32 @@ describe('LeaderboardService', () => {
       runtimeAnswers(snapshot(1200));
       await service.submitAfterScan();
       expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it('checks again every 15 seconds while the selected machine is still scanning', async () => {
+      vi.useFakeTimers();
+      runtimeAnswers(snapshot(1200), true);
+      await service.submitAfterScan();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      runtimeAnswers(snapshot(1200));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(leaderboard()?.lastRank).toBe(4));
+    });
+
+    it('stops checking after 5 minutes', async () => {
+      vi.useFakeTimers();
+      runtimeAnswers(snapshot(1200), true);
+      await service.submitAfterScan();
+      await vi.advanceTimersByTimeAsync(10 * MINUTE_MS);
+      const checks = mocks.invoke.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10 * MINUTE_MS);
+      expect(mocks.invoke.mock.calls.length).toBe(checks);
+      expect(checks).toBe(21);
     });
 
     it('does not reject when the backend is unavailable', async () => {

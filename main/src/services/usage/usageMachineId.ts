@@ -1,8 +1,10 @@
 import { execFile } from 'child_process';
-import { createHash } from 'crypto';
-import { readFile } from 'fs/promises';
+import { createHash, randomBytes } from 'crypto';
+import { readFile, writeFile } from 'fs/promises';
+import { join } from 'path';
 import { homedir, hostname } from 'os';
 import { promisify } from 'util';
+import { getAppDirectory } from '../../utils/appDirectory';
 import { windowsSystemProgram } from '../../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
@@ -39,10 +41,23 @@ export function hashLeaderboardSecret(platformId: string, home: string): string 
   return createHash('sha256').update(`pane-leaderboard-secret-v1:${platformId}:${home}`).digest('hex');
 }
 
+/**
+ * A random secret saved in `directory`, for a computer without an id of its own.
+ * Every Pane that reads usage on this computer through that directory, local or
+ * remote, gets the same one.
+ */
+export async function savedHostSecret(directory: string): Promise<string> {
+  const path = join(directory, 'leaderboard-host-secret');
+  const saved = (await readFile(path, 'utf8').catch(() => '')).trim();
+  if (/^[0-9a-f]{64}$/.test(saved)) return saved;
+  const secret = randomBytes(32).toString('hex');
+  await writeFile(path, secret, { mode: 0o600 });
+  return secret;
+}
+
 export interface UsageMachineIdentity {
   machineId: string;
-  /** Undefined when the computer has no id of its own and the hostname stands in. */
-  submitSecret?: string;
+  submitSecret: string;
 }
 
 let identity: Promise<UsageMachineIdentity> | undefined;
@@ -51,12 +66,12 @@ let identity: Promise<UsageMachineIdentity> | undefined;
  * Names the transcripts this Pane reads, so the leaderboard counts them once:
  * every Pane install that reads this home folder gets the same id and secret,
  * and another computer or user gets different ones. A hostname is public, so
- * no secret is derived from it.
+ * without a computer id the secret is a random one saved on this computer.
  */
 export function getUsageMachineIdentity(): Promise<UsageMachineIdentity> {
   identity ??= platformMachineId().then(platformId => {
     const home = homedir();
-    if (!platformId) return { machineId: hashUsageMachineId(hostname(), home) };
+    if (!platformId) return savedHostSecret(getAppDirectory()).then(submitSecret => ({ machineId: hashUsageMachineId(hostname(), home), submitSecret }));
     return { machineId: hashUsageMachineId(platformId, home), submitSecret: hashLeaderboardSecret(platformId, home) };
   });
   return identity;
