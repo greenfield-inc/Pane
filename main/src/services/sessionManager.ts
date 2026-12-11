@@ -1697,8 +1697,8 @@ export class SessionManager extends EventEmitter {
         console.warn(`[SessionManager] Session ${sessionId} stays interrupted: ${failedPanelCount} panel(s) failed to resume`);
         continue;
       }
-      // Update session status to running
-      this.updateSession(sessionId, { status: 'running' });
+      // Stored as a new agent Pane is: its live status follows its terminals, so an idle one never reads as running.
+      this.updateSession(sessionId, { status: 'stopped' });
       console.log(`[SessionManager] Resumed session ${sessionId}: ${resumedPanelCount} panels`);
     }
     return { failedSessionIds };
