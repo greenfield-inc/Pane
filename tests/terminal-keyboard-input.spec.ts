@@ -280,7 +280,7 @@ test('CLI panel alternate-screen refresh restores ?1049h and ?2004h so splash re
           serializedBuffer: '\x1b[?1049h\x1b[Hsplash\x1b[?2004h',
         });
       }
-      if (channel === 'terminal:resize' && args[0] === panelId && JSON.stringify(args[3]) === '{"force":true}') {
+      if (channel === 'terminal:resize' && args[0] === panelId && args[3] instanceof Object && 'force' in args[3] && args[3].force === true) {
         mock.emitPanelTerminalOutput(sessionId, panelId, 'SPLASH_LINE_1\r\nSPLASH_LINE_2\r\n');
       }
       if (channel === 'terminal:getAltScreenState') return Promise.resolve({ isAlternateScreen: false });

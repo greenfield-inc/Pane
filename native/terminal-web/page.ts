@@ -45,8 +45,21 @@ terminal.onData(data => post({ type: 'input', data }));
 /** The font the phone asked for, and the smallest one a fixed grid shrinks to before it pans. */
 let baseFontSize = 12;
 const MIN_GRID_FONT_SIZE = 8;
-/** The owner's size while watching a terminal this phone may not resize; null fits the terminal to the phone. */
+/** Another screen's size while that screen sets it; null fits the terminal to the phone. */
 let grid: { cols: number; rows: number } | null = null;
+/** Points at the bottom covered by the phone's own notice; a fixed grid pans that much further so its last rows clear it. */
+let bottomInset = 0;
+const insetSpacer = document.createElement('div');
+insetSpacer.style.display = 'none';
+container.appendChild(insetSpacer);
+
+let lastSize = { cols: 0, rows: 0 };
+/** Tells the phone the grid that fits it; while another screen sets the size, the phone reports it without taking the size. */
+function reportSize(cols: number, rows: number): void {
+  if (cols === lastSize.cols && rows === lastSize.rows) return;
+  lastSize = { cols, rows };
+  post({ type: 'resize', ...lastSize });
+}
 
 /** Draws the fixed grid in the largest font that fits its width, panning what doesn't fit at the smallest. */
 function layoutGrid({ cols, rows }: { cols: number; rows: number }): void {
@@ -55,6 +68,11 @@ function layoutGrid({ cols, rows }: { cols: number; rows: number }): void {
   if (!element || !screen || container.clientWidth <= 0) return;
   const atEnd = container.scrollTop + container.clientHeight >= container.scrollHeight - 1;
   if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows);
+  // Measured at the phone's own font: after a turn or a fold, taking the size back then
+  // resizes the program once, to the grid that fits now, not first to the old one.
+  if (terminal.options.fontSize !== baseFontSize) terminal.options.fontSize = baseFontSize;
+  const fits = fit.proposeDimensions();
+  if (fits && Number.isFinite(fits.cols) && Number.isFinite(fits.rows)) reportSize(fits.cols, fits.rows);
   for (let size = baseFontSize; size >= MIN_GRID_FONT_SIZE; size -= 0.5) {
     if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
     if (screen.offsetWidth <= container.clientWidth) break;
@@ -62,6 +80,8 @@ function layoutGrid({ cols, rows }: { cols: number; rows: number }): void {
   container.style.overflow = 'hidden';
   element.style.width = `${screen.offsetWidth}px`;
   element.style.height = `${screen.offsetHeight}px`;
+  insetSpacer.style.display = '';
+  insetSpacer.style.height = `${bottomInset}px`;
   // The prompt sits at the end, so a grid taller than the phone opens there and stays there.
   if (atEnd) container.scrollTop = container.scrollHeight;
 }
@@ -84,7 +104,6 @@ function pan(dx: number, dy: number): void {
   if (lines !== 0) terminal.scrollLines(lines);
 }
 
-let lastSize = { cols: 0, rows: 0 };
 function refit(): void {
   if (grid) {
     layoutGrid(grid);
@@ -92,9 +111,7 @@ function refit(): void {
   }
   if (container.clientWidth <= 0 || container.clientHeight <= 0) return;
   fit.fit();
-  if (terminal.cols === lastSize.cols && terminal.rows === lastSize.rows) return;
-  lastSize = { cols: terminal.cols, rows: terminal.rows };
-  post({ type: 'resize', ...lastSize });
+  reportSize(terminal.cols, terminal.rows);
 }
 new ResizeObserver(() => requestAnimationFrame(refit)).observe(container);
 
@@ -180,6 +197,22 @@ window.paneTerminal = {
       case 'grid':
         grid = { cols: command.cols, rows: command.rows };
         layoutGrid(grid);
+        break;
+      case 'fit':
+        if (!grid) break;
+        grid = null;
+        container.style.overflow = '';
+        insetSpacer.style.display = 'none';
+        if (terminal.element) {
+          terminal.element.style.width = '';
+          terminal.element.style.height = '';
+        }
+        terminal.options.fontSize = baseFontSize;
+        refit();
+        break;
+      case 'inset':
+        bottomInset = command.bottom;
+        if (grid) layoutGrid(grid);
         break;
       case 'pan':
         pan(command.dx, command.dy);

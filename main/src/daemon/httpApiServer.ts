@@ -1931,6 +1931,23 @@ export class PaneRemoteHttpApiServer {
       // The second argument is server-owned: a sender can't answer in another device's name.
       return [args[0] ?? null, { device: this.senderDevice(auth, request, invokeRequest.runtimeId) }];
     }
+    if (invokeRequest.channel === 'terminal:resize' || invokeRequest.channel === 'panels:resize-terminal') {
+      // The fourth argument is server-owned: whose screen asks, and its device's name. A client from
+      // before terminal sizes had owners names no viewer, so its connection stands for it and every
+      // resize counts as using the terminal.
+      const asked = decodeOptionalBoundary(args[3], resizeOptionsSchema);
+      const prefix = this.getRemoteVisibilityViewerPrefix(
+        auth.client?.id ?? null,
+        auth.client?.tokenHash ?? null,
+        getRemoteRuntimeIdFromRequest(request, invokeRequest.runtimeId),
+      );
+      return [args[0] ?? null, args[1] ?? null, args[2] ?? null, {
+        force: asked?.force ?? false,
+        viewerId: asked?.viewerId ? `${prefix}:viewer:${sanitizeVisibilityViewerPart(asked.viewerId)}` : prefix,
+        claim: asked?.viewerId ? asked.claim ?? false : true,
+        label: this.senderDevice(auth, request, invokeRequest.runtimeId),
+      }];
+    }
     if (invokeRequest.channel !== 'terminal:setVisibility' && invokeRequest.channel !== 'terminal:ack') {
       return args;
     }
@@ -2034,6 +2051,12 @@ export class PaneRemoteHttpApiServer {
     });
   }
 }
+
+const resizeOptionsSchema = boundary.object({
+  force: boundary.optional(boundary.boolean),
+  viewerId: boundary.optional(boundary.nonEmptyString),
+  claim: boundary.optional(boundary.boolean),
+});
 
 const terminalOutputPanelIdSchema = boundary.object({
   panelId: boundary.nonEmptyString,

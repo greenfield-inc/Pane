@@ -747,6 +747,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (prop === 'onTerminalOutput') {
           return (callback: MockEventCallback) => subscribe('terminal-output', callback);
         }
+        if (prop === 'onTerminalSize') {
+          return (callback: MockEventCallback) => subscribe('terminal:size', callback);
+        }
         if (prop === 'onTerminalCliReady') {
           return (callback: MockEventCallback) => subscribe('terminal:cliReady', callback);
         }
@@ -2850,6 +2853,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         emitPanelTerminalOutput(sessionId: string, panelId: string, output: string) {
           emit('terminal-output', { sessionId, panelId, output });
+        },
+        emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }) {
+          emit('terminal:size', size);
         },
         emitTerminalCliReady(panelId: string) {
           emit('terminal:cliReady', { panelId });

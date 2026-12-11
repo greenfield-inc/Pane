@@ -85,6 +85,7 @@ import { boundary, decodeBoundary, type JsonObject } from '../../shared/validati
 import { decodeAppearanceSnapshotArg, type ThemeChoice } from '../../shared/types/appearance';
 import { decodeLaunchChatArg } from '../../shared/types/hostNavigation';
 import type { CustomThemeState } from '../../shared/types/customTheme';
+import type { TerminalSizeEvent } from '../../shared/types/terminalSize';
 
 interface LogEntry {
   timestamp: string;
@@ -1027,6 +1028,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onTerminalOutput: on<[output: TerminalOutputEvent]>('terminal:output'),
 
     onTerminalRelaunched: on<[data: { sessionId: string; panelId: string }]>('terminal:relaunched'),
+
+    onTerminalSize: on<[size: TerminalSizeEvent]>('terminal:size'),
 
     onTerminalCliReady: on<[data: { panelId: string }]>('terminal:cliReady'),
 

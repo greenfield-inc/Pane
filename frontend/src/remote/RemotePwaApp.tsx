@@ -1446,6 +1446,7 @@ export function RemotePwaApp() {
                   className={selected ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : undefined}
                 >
                   <RemoteTerminalPanel
+                    active={selected}
                     adapter={adapter}
                     panel={panel}
                     sessionId={selectedSession.id}

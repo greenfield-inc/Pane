@@ -17,6 +17,7 @@ import { databaseService } from '../services/database';
 import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
 import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import type { AppServices } from './types';
+import type { TerminalResizeOptions } from '../../../shared/types/terminalSize';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { getAppSubdirectory } from '../utils/appDirectory';
@@ -850,9 +851,9 @@ export function registerPanelHandlers(
 
   
   // Panel-specific terminal handlers (called via panels: namespace from frontend)
-  commandRegistry.register('panels:resize-terminal', async (panelId: string, cols: number, rows: number) => {
+  commandRegistry.register('panels:resize-terminal', async (panelId: string, cols: number, rows: number, options?: TerminalResizeOptions) => {
     try {
-      await terminalPanelManager.resizeTerminal(panelId, cols, rows);
+      await terminalPanelManager.resizeTerminal(panelId, cols, rows, options);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to resize terminal:', error);
@@ -890,7 +891,7 @@ export function registerPanelHandlers(
     panelId: string,
     cols: number,
     rows: number,
-    options?: { force?: boolean },
+    options?: TerminalResizeOptions & { label?: string },
   ) => {
     return terminalPanelManager.resizeTerminal(panelId, cols, rows, options);
   });

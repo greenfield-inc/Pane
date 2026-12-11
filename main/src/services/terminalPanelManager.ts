@@ -59,6 +59,9 @@ import { detectionFromProgramStatus, programStatusQueryReply } from './agentStat
 import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
 import { isProgramResumeCommand, newProgramResumeToken, PROGRAM_RESUME_TOKEN_ENV, ProgramResumeRecords } from './programResume/programResume';
 import { displayProgramResumeCommand, prepareProgramResumeLaunch } from './programResume/resumeLaunch';
+import { MAX_TERMINAL_GRID, type TerminalResizeOptions, type TerminalSizeAnswer, type TerminalSizeEvent } from '../../../shared/types/terminalSize';
+import { thisMachineName } from './approvals/approvalStore';
+import { TerminalSizeOwners } from './terminalSizeOwners';
 import type { AgentDetectionResult, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { PaneEventArgument } from '../core/eventSink';
 import { STREAM_FRAME_MS } from '../../../shared/constants/streamCadence';
@@ -123,6 +126,14 @@ const MAX_SCROLLBACK_BUFFER_SIZE = 500_000; // 500KB of normal shell history
 const MAX_ALTERNATE_SCREEN_BUFFER_SIZE = 100_000; // 100KB of recent TUI redraw state
 const MIN_PTY_COLS = 20;
 const MIN_PTY_ROWS = 5;
+/** How often the host looks for remote screens that went silent. */
+const SILENT_SCREEN_CHECK_MS = 5_000;
+/** Reads of a snapshot whose terminal keeps changing size before it is sent as is. */
+const SNAPSHOT_SIZE_READS = 3;
+
+function sameSize(a: { cols: number; rows: number }, b: { cols: number; rows: number }): boolean {
+  return a.cols === b.cols && a.rows === b.rows;
+}
 const FORCED_REDRAW_TRANSITION_MS = 50;
 const FORCED_REDRAW_SETTLE_MS = 80;
 const SHELL_PROMPT_SETTLE_MS = 300;
@@ -312,6 +323,8 @@ class PtyHandleShim implements pty.IPty {
   private readonly handle: PtyHandleLike;
   /** Monotonic resize ordinal; only the latest call may confirm cols/rows. */
   private resizeSeq = 0;
+  /** The size of a resize the host has not confirmed yet. */
+  pendingSize: { cols: number; rows: number } | null = null;
 
   constructor(handle: PtyHandleLike, cols: number, rows: number) {
     this.handle = handle;
@@ -342,12 +355,15 @@ class PtyHandleShim implements pty.IPty {
     // in-flight resize from overwriting a newer confirmed size when promises
     // resolve out of order.
     const seq = ++this.resizeSeq;
+    this.pendingSize = { cols: columns, rows };
     this.handle.resize(columns, rows).then(() => {
       if (seq === this.resizeSeq) {
         this.cols = columns;
         this.rows = rows;
+        this.pendingSize = null;
       }
     }).catch((err) => {
+      if (seq === this.resizeSeq) this.pendingSize = null;
       console.warn('[ptyHost] resize failed', err);
     });
   }
@@ -382,6 +398,12 @@ class PtyHandleShim implements pty.IPty {
       console.warn('[ptyHost] resume failed', err);
     });
   }
+}
+
+/** The size a terminal has, or is being given. */
+function currentSize({ pty }: TerminalProcess) {
+  const { cols, rows } = (pty instanceof PtyHandleShim ? pty.pendingSize : null) ?? pty;
+  return { cols, rows };
 }
 
 /**
@@ -618,6 +640,12 @@ export class TerminalPanelManager extends EventEmitter {
   private sessionTerminations = new Map<string, Promise<void>>();
   private serializedBuffers = new Map<string, string>();
   private readonly visibleViewersByPanel = new Map<string, Map<string, number>>();
+  /** Which screen sets each terminal's size. Every size a terminal gets while it runs comes from here. */
+  private readonly sizeOwners = new TerminalSizeOwners();
+  private silentScreenTimer: ReturnType<typeof setInterval> | undefined;
+  private stopForgetting: (() => void) | undefined;
+  /** The size and owner each terminal's screens were last told. */
+  private readonly announcedSizes = new Map<string, TerminalSizeEvent>();
   private readonly MAX_SCROLLBACK_LINES = 10000;
   private analyticsManager: AnalyticsManager | null = null;
 
@@ -1854,6 +1882,10 @@ export class TerminalPanelManager extends EventEmitter {
     if (terminal) {
       this.applyVisibilityState(terminal, (visibleViewers?.size ?? 0) > 0);
     }
+
+    if (isVisible) this.sizeOwners.seen(panelId, normalizedViewerId);
+    else this.sizeOwners.gone(panelId, normalizedViewerId, visibleViewers?.keys() ?? []);
+    this.settleTerminalSize(panelId);
   }
 
   clearVisibilityViewer(viewerId: string): void {
@@ -1862,6 +1894,28 @@ export class TerminalPanelManager extends EventEmitter {
 
   clearVisibilityViewersByPrefix(prefix: string): void {
     this.clearVisibilityViewers((candidate) => this.visibilityViewerMatchesPrefix(candidate, prefix));
+    for (const panelId of this.sizeOwners.goneByPrefix(prefix)) this.settleTerminalSize(panelId);
+  }
+
+  /** Gives back the size of every terminal whose owner went silent: a phone that lost its network says nothing. */
+  releaseSilentScreens(): void {
+    for (const panelId of this.sizeOwners.expire()) this.settleTerminalSize(panelId);
+    if (!this.sizeOwners.hasRemoteScreens()) this.stopWatchingForSilentScreens();
+  }
+
+  /**
+   * One check for the whole host while any remote screen is remembered. It doesn't wait on that
+   * screen's event stream: a resize that arrives after its last stream closed is still released.
+   */
+  private watchForSilentScreens(): void {
+    if (this.silentScreenTimer || !this.sizeOwners.hasRemoteScreens()) return;
+    this.silentScreenTimer = setInterval(() => this.releaseSilentScreens(), SILENT_SCREEN_CHECK_MS);
+    this.silentScreenTimer.unref?.();
+  }
+
+  private stopWatchingForSilentScreens(): void {
+    clearInterval(this.silentScreenTimer);
+    this.silentScreenTimer = undefined;
   }
 
   pruneVisibilityViewersByPrefix(prefix: string, staleAfterMs: number): void {
@@ -2686,6 +2740,8 @@ export class TerminalPanelManager extends EventEmitter {
 
     // Install lifetime guards before any launch-state persistence can yield.
     this.setupTerminalHandlers(terminalProcess);
+    // A screen that opened this tab before it ran already said what size it needs.
+    this.settleTerminalSize(panel.id);
 
     // Begin at-a-glance status detection for AI/CLI agent panels.
     this.registerAgentStatusPanel(terminalProcess);
@@ -3091,40 +3147,88 @@ export class TerminalPanelManager extends EventEmitter {
     terminal.lastActivity = new Date();
   }
   
+  /**
+   * A screen reports the size it would like. The terminal takes it only when that screen owns the
+   * terminal's size (`TerminalSizeOwners`); the answer says which size it has and whose.
+   */
   async resizeTerminal(
     panelId: string,
     cols: number,
     rows: number,
-    options: { force?: boolean } = {},
-  ): Promise<void> {
-    const terminal = this.terminals.get(panelId);
-    if (terminal?.destroying) return;
-    if (!terminal) {
-      console.warn(`[TerminalPanelManager] Terminal ${panelId} not found for resize`);
-      return;
-    }
-
-    // Reject non-integers (NaN/Infinity/floats) and mid-layout garbage
+    options: TerminalResizeOptions & { label?: string } = {},
+  ): Promise<TerminalSizeAnswer | null> {
+    // Reject non-integers (NaN/Infinity/floats), mid-layout garbage, and grids too large for the
+    // other screens to draw: every screen is told this size.
     if (
       !Number.isInteger(cols) ||
       !Number.isInteger(rows) ||
       cols < MIN_PTY_COLS ||
-      rows < MIN_PTY_ROWS
+      rows < MIN_PTY_ROWS ||
+      cols > MAX_TERMINAL_GRID.cols ||
+      rows > MAX_TERMINAL_GRID.rows
     ) {
       console.warn(`[TerminalPanelManager] Rejecting invalid resize ${cols}x${rows} for ${panelId}`);
-      return;
+      return null;
     }
 
-    const isSameSize = terminal.pty.cols === cols && terminal.pty.rows === rows;
+    // A resize still on its way when the tab closed, or while its terminal shuts down, would bring
+    // the closed tab back: what a screen asks of a terminal on its way out is never recorded.
+    if (this.terminals.get(panelId)?.destroying || (!this.terminals.has(panelId) && !panelManager.getPanel(panelId))) return null;
+    // A tab deleted for good, by its close button or by a Pane moving away, forgets its screens.
+    this.stopForgetting ??= panelManager.onPanelDeleted(deleted => this.sizeOwners.forget(deleted));
+    const viewerId = this.normalizeVisibilityViewerId(options.viewerId ?? '');
+    this.sizeOwners.report(panelId, viewerId, {
+      grid: { cols, rows },
+      claim: options.claim ?? options.viewerId === undefined,
+      label: options.label ?? thisMachineName(),
+    });
+    this.watchForSilentScreens();
+
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying) return null;
+    const owned = this.sizeOwners.owner(panelId)?.id === viewerId;
+    await this.applyOwnedSize(terminal, options.force === true && owned);
+    const owner = this.sizeOwners.owner(panelId);
+    return owner && { ...this.sizeOf(owner), owned: owner.id === viewerId };
+  }
+
+  /** Brings a running terminal to its owner's size, after its owner or that size may have changed. */
+  private settleTerminalSize(panelId: string): void {
+    const terminal = this.terminals.get(panelId);
+    if (terminal && !terminal.destroying) void this.applyOwnedSize(terminal, false);
+  }
+
+  private sizeOf(owner: { id: string; grid: { cols: number; rows: number }; label: string }): Omit<TerminalSizeEvent, 'panelId'> {
+    // Only the part a client made up itself: the rest of a remote id names its device and token.
+    const viewerId = /^local:(.*)$/u.exec(owner.id)?.[1] ?? owner.id.split(':viewer:')[1] ?? '';
+    return { ...owner.grid, viewerId, label: owner.label };
+  }
+
+  private async applyOwnedSize(terminal: TerminalProcess, force: boolean): Promise<void> {
+    const { panelId } = terminal;
+    const owner = this.sizeOwners.owner(panelId);
+    if (!owner) return;
+    const size: TerminalSizeEvent = { panelId, ...this.sizeOf(owner) };
+    const announced = this.announcedSizes.get(panelId);
+    if (announced?.cols !== size.cols || announced.rows !== size.rows || announced.viewerId !== size.viewerId || announced.label !== size.label) {
+      this.announcedSizes.set(panelId, size);
+      // What was drawn for the old size goes out first, so each screen changes size between the two.
+      this.flushOutputBuffer(terminal);
+      this.sendRendererEvent('terminal:size', size);
+    }
+
+    const { cols, rows } = owner.grid;
+    const current = currentSize(terminal);
+    const isSameSize = current.cols === cols && current.rows === rows;
     // Normal layout traffic stays deduplicated. A forced redraw must make the
     // kernel observe an actual size transition; repeating TIOCSWINSZ with the
     // same dimensions is not guaranteed to signal the foreground process group.
-    if (!options.force && isSameSize) {
+    if (!force && isSameSize) {
       return;
     }
 
     try {
-      if (options.force && isSameSize) {
+      if (force && isSameSize) {
         // Single repaint nudge: toggle ROWS (not cols) so the normal buffer never
         // reflows, and keep the headless emulator in step so the intermediate
         // frame is parsed at the geometry it was drawn for.
@@ -3136,9 +3240,12 @@ export class TerminalPanelManager extends EventEmitter {
         await new Promise(resolve => setTimeout(resolve, FORCED_REDRAW_TRANSITION_MS));
       }
       if (this.terminals.get(panelId) !== terminal || terminal.destroying) return;
+      // Another screen took the size during the wait: that resize has already run, and stands.
+      const latest = this.sizeOwners.owner(panelId)?.grid;
+      if (latest && (latest.cols !== cols || latest.rows !== rows)) return;
       terminal.pty.resize(cols, rows);
       terminal.screenEmulator?.resize(cols, rows);
-      if (options.force) {
+      if (force) {
         // Let the final application redraw reach our output batch before the
         // renderer removes its activation mask.
         await new Promise(resolve => setTimeout(resolve, FORCED_REDRAW_SETTLE_MS));
@@ -3328,7 +3435,15 @@ export class TerminalPanelManager extends EventEmitter {
     // replaces it with the snapshot instead of drawing it again after.
     if (!terminal.isVisible) this.flushPendingHiddenOutputToDaemon(terminal);
 
-    const restore = await terminal.screenEmulator?.restoreSnapshot();
+    // The model takes each resize in order with the output, so a snapshot taken while the size
+    // stayed put was drawn at that size: the grid sent with it. One that changed is read again.
+    let grid = currentSize(terminal);
+    let restore = await terminal.screenEmulator?.restoreSnapshot();
+    for (let reads = 1; reads < SNAPSHOT_SIZE_READS && !sameSize(grid, currentSize(terminal)); reads++) {
+      if (this.terminals.get(panelId) !== terminal) return null;
+      grid = currentSize(terminal);
+      restore = await terminal.screenEmulator?.restoreSnapshot();
+    }
     if (this.terminals.get(panelId) !== terminal) return null;
 
     const isAlternateScreen = restore?.isAlternateScreen ?? terminal.isAlternateScreen;
@@ -3343,6 +3458,7 @@ export class TerminalPanelManager extends EventEmitter {
     );
     return {
       isInitialized: true,
+      grid,
       cwd: terminalCustomState(panelManager.getPanel(panelId)?.state ?? { isActive: false }).cwd,
       shellType: process.env.SHELL || 'bash',
       scrollbackBuffer: cappedScrollback,
@@ -4145,6 +4261,8 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   destroyTerminal(panelId: string, options: { saveState?: boolean } = {}): Promise<void> {
+    // Closed for good, unlike a tab whose process is stopped or restarted.
+    if (options.saveState === false) this.sizeOwners.forget(panelId);
     const terminal = this.terminals.get(panelId);
     return terminal ? this.teardownTerminal(terminal, options.saveState !== false) : Promise.resolve();
   }
@@ -4239,6 +4357,8 @@ export class TerminalPanelManager extends EventEmitter {
       // An exit or close counts as output: a server the terminal ran may have stopped listening.
       this.lastRetiredAt = Date.now();
       this.visibleViewersByPanel.delete(panelId);
+      // Its owner stays: a process restarted in this tab starts at that screen's size.
+      this.announcedSizes.delete(panelId);
       this.serializedBuffers.delete(panelId);
       this.maybeStopAgentStatusPoll();
     }
