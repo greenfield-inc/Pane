@@ -21,6 +21,7 @@ struct HomeView: View {
   /// counting. Not a TimelineView: with one around the first screen, a cold
   /// start could stay on the launch image for over a minute in the simulator.
   @State private var now = Date()
+  @Environment(\.scenePhase) private var scenePhase
 
   private let look = WatchLook(fullColor: true)
 
@@ -40,7 +41,10 @@ struct HomeView: View {
     }
     .overlay(alignment: .bottom) { WatchFlashLine(flash: model.flash, look: look) }
     .onAppear(perform: applyDebugScreen)
-    .task {
+    // Starts over as the app becomes active or dims, so the time is right at
+    // once. Dimmed (Always On), watchOS may not run it: what is shown can be
+    // old, and `PaneWatchDelegate.answer` checks the age again at the tap.
+    .task(id: scenePhase) {
       while !Task.isCancelled {
         now = Date()
         try? await Task.sleep(for: .seconds(60))
