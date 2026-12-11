@@ -92,6 +92,8 @@ interface SecretPlaces { sites: readonly string[]; anySite?: true }
 export interface LoginToFill extends SecretPlaces {
   /** `<project>/<NAME>`, for messages. */
   key: string;
+  /** The tab of the agent that fills it. */
+  agent: string;
   /** The agent says the site it was last asked about is the right one. */
   confirmed?: boolean;
   read(): Promise<{ value: string } & SecretPlaces>;
@@ -105,7 +107,7 @@ const refusalSchema = boundary.object({ stale: boundary.optional(boundary.string
 const pointSchema = boundary.object({ x: boundary.number, y: boundary.number });
 const loginCheckSchema = boundary.object({ origin: boundary.string, problem: boundary.optional(boundary.string) });
 const loginFillSchema = boundary.object({ problem: boundary.optional(boundary.string), partly: boundary.optional(boundary.boolean) });
-const frameTreeSchema = boundary.object({ frameTree: boundary.object({ frame: boundary.object({ id: boundary.string }) }) });
+const frameTreeSchema = boundary.object({ frameTree: boundary.object({ frame: boundary.object({ id: boundary.string, loaderId: boundary.string }) }) });
 const worldSchema = boundary.object({ executionContextId: boundary.number });
 const handleSchema = boundary.object({ result: boundary.object({ objectId: boundary.string }) });
 const returnedSchema = boundary.object({ result: boundary.object({ value: boundary.json }) });
@@ -229,7 +231,7 @@ export class PageDriver {
   private scripted = false;
   /** A login was filled in this page's life; its documents say whether they hold it (pageScript's holdsLogin). */
   private filled = false;
-  /** The secret and site an agent was last asked to confirm, as `<key> <origin>`: only that one counts as confirmed. */
+  /** What an agent was last asked to confirm: the agent, secret, page load and address. Confirming it counts once. */
   private askedSite: string | undefined;
   /** Stops the page putting a filled login in an address, until the document that holds it goes. */
   private addressGuard: ((url: string) => boolean) | undefined;
@@ -726,18 +728,22 @@ export class PageDriver {
     await this.attach();
     const token = `pane-${randomUUID()}`;
     await this.withRef(ref, () => this.page('mark', ref, LOGIN_MARK, token));
-    let world: string;
+    let world: { handle: string; pageLoad: string };
     let found: { origin: string; problem?: string };
     try {
       world = await this.loginWorld();
-      found = decodeBoundary(await this.callLogin(world, 'check', [LOGIN_MARK, token]), loginCheckSchema);
+      found = decodeBoundary(await this.callLogin(world.handle, 'check', [LOGIN_MARK, token]), loginCheckSchema);
     } catch {
       throw new PaneError('ERR_BROWSER_LOGIN_FIELD', 'The page changed while Pane checked the field. Nothing was filled.', 'Call browser_snapshot, then try again.');
     }
-    this.checkSite(login, login, found.origin);
+    const asking = [login.agent, login.key, world.pageLoad, found.origin].join(' ');
+    const confirmed = login.confirmed === true && this.askedSite === asking;
+    if (confirmed) this.askedSite = undefined;
+    const check = (places: SecretPlaces) => this.checkSite(login.key, places, found.origin, confirmed, asking);
+    check(login);
     if (found.problem) throw refusedField(ref, found.problem, 'Nothing was filled.');
     const { value, ...places } = await login.read();
-    this.checkSite(login, places, found.origin);
+    check(places);
     await login.record(found.origin);
     // From here the document counts as holding the login, whatever becomes of the fill.
     this.filled = true;
@@ -750,7 +756,7 @@ export class PageDriver {
     let cutOff = false;
     const outcome = await this.input(async () => {
       try {
-        ({ problem, partly } = decodeBoundary(await this.callLogin(world, 'fill', [value, [found.origin]]), loginFillSchema));
+        ({ problem, partly } = decodeBoundary(await this.callLogin(world.handle, 'fill', [value, [found.origin]]), loginFillSchema));
       } catch {
         // The page left partway (a PIN that submits itself), or it stopped answering. The cause is never shown: it can quote the call.
         cutOff = true;
@@ -765,14 +771,12 @@ export class PageDriver {
    * Throws unless the secret may go to a page at `origin`. A normal secret goes on its saved sites, or on any
    * https page when it has none; anywhere else the agent is shown both addresses and has to confirm this one.
    */
-  private checkSite({ key, confirmed }: LoginToFill, { sites, anySite }: SecretPlaces, origin: string): void {
+  private checkSite(key: string, { sites, anySite }: SecretPlaces, origin: string, confirmed: boolean, asking: string): void {
     if (sites.includes(origin)) return;
     if (!anySite || !/^https?:/.test(origin)) throw refusedSite(key, origin, sites, anySite === true);
     const encrypted = isPrivateOrigin(origin);
-    if (encrypted && sites.length === 0) return;
-    const asked = `${key} ${origin}`;
-    if (confirmed && this.askedSite === asked) return;
-    this.askedSite = asked;
+    if (confirmed || (encrypted && sites.length === 0)) return;
+    this.askedSite = asking;
     throw new PaneError(
       'ERR_BROWSER_CONFIRM_SITE',
       `${sites.length > 0 ? `${key} is saved for ${sites.join(', ')}.` : `${key} has no saved website.`} This page is ${origin}${encrypted ? '' : ', which is not encrypted'}. Nothing was filled yet.`,
@@ -785,11 +789,11 @@ export class PageDriver {
     throw new PaneError('ERR_BROWSER_LOGIN_SCRIPTED', 'An agent ran a script in this tab, and that script could read a secret filled here. Nothing was filled.', 'Open the page in a new tab (browser_close this one if you opened it, then browser_open), and fill the secret there before any browser_evaluate.');
   }
 
-  /** A handle to a fresh isolated world in the page's current document, gone once that document is. */
-  private async loginWorld(): Promise<string> {
-    const frameId = decodeBoundary(await this.send('Page.getFrameTree'), frameTreeSchema).frameTree.frame.id;
+  /** A handle to a fresh isolated world in the page's current document, gone once that document is, and that document's load. */
+  private async loginWorld(): Promise<{ handle: string; pageLoad: string }> {
+    const { id: frameId, loaderId } = decodeBoundary(await this.send('Page.getFrameTree'), frameTreeSchema).frameTree.frame;
     const contextId = decodeBoundary(await this.send('Page.createIsolatedWorld', { frameId, worldName: 'pane-login' }), worldSchema).executionContextId;
-    return decodeBoundary(await this.send('Runtime.evaluate', { contextId, expression: loginWorldScript() }), handleSchema).result.objectId;
+    return { handle: decodeBoundary(await this.send('Runtime.evaluate', { contextId, expression: loginWorldScript() }), handleSchema).result.objectId, pageLoad: loaderId };
   }
 
   private async callLogin(world: string, method: 'check' | 'fill', args: readonly (string | string[])[]): Promise<JsonValue> {

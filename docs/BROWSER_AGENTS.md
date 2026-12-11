@@ -99,8 +99,8 @@ runpane browser fill --ref e7 --project bank --name PIN
 - **The agent confirms a new site.** A secret fills at once on the website saved for it, or on any
   `https` page when none is saved. On another site, or an `http` page that isn't on this computer,
   Pane fills nothing and returns both addresses (`ERR_BROWSER_CONFIRM_SITE`). The agent runs it again
-  with `--confirm-site` (`confirmSite: true`) if the page is the right one. That counts only for the
-  secret and address Pane just asked about.
+  with `--confirm-site` (`confirmSite: true`) if the page is the right one. That counts once,
+  for the agent Pane asked, and only for that secret and address while the page stays loaded.
 - **A secret kept to its website goes nowhere else**, confirmed or not (`ERR_BROWSER_LOGIN_SITE`):
   the person turned on [Only on this website](PANE_SECRETS.md#only-on-this-website). A subdomain, a
   lookalike, `http` for an `https` site and another port are all other sites.

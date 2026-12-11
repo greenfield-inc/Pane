@@ -5109,6 +5109,8 @@ async function checkSecretsParity() {
     { args: ['secrets', 'lease', 'end', '--id', 'old-pane', '--yes', '--json'] },
     // Nothing on stdin: only the website changes.
     { args: ['secrets', 'set', '--project', 'shop', '--name', 'PASSWORD', '--site', 'https://shop.example,https://admin.shop.example', '--yes'], input: '' },
+    // An empty website clears the saved one, also next to a new value.
+    { args: ['secrets', 'set', '--project', 'shop', '--name', 'PASSWORD', '--site', '', '--yes'], input: 'new_canary' },
   ];
   const outputs = { npm: [], pip: [] };
   const frames = { npm: [], pip: [] };
@@ -5200,6 +5202,7 @@ async function checkSecretsParity() {
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'lease-gone' }] },
     { channel: 'runpane:secrets:lease:end', args: [{ leaseId: 'old-pane' }] },
     { channel: 'runpane:secrets:set', args: [{ project: 'shop', name: 'PASSWORD', sites: ['https://shop.example', 'https://admin.shop.example'] }] },
+    { channel: 'runpane:secrets:set', args: [{ project: 'shop', name: 'PASSWORD', value: 'new_canary', sites: ['*'] }] },
   ]);
   for (const { stdout } of [...outputs.npm.slice(0, 5), ...outputs.npm.slice(7)]) {
     assert.ok(!stdout.includes('canary'), `runpane printed a secret value: ${stdout}`);

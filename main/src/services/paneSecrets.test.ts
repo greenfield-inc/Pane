@@ -434,9 +434,11 @@ describe('PaneSecretStore normal secrets on websites', () => {
     expect(store.list()).toMatchObject([{ name: 'PASSWORD', startSites: [SITE] }]);
     await store.set('shop', 'PASSWORD', 'newer');
     expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: 'newer', sites: [SITE], anySite: true });
-    await store.setStartSites('shop', 'PASSWORD', ['*']);
-    expect(store.fillSites('shop', 'PASSWORD')).toEqual({ sites: [], anySite: true });
-    await store.setStartSites('shop', 'PASSWORD', [SITE]);
+    for (const none of [['*'], []]) {
+      await store.setStartSites('shop', 'PASSWORD', none);
+      expect(store.fillSites('shop', 'PASSWORD')).toEqual({ sites: [], anySite: true });
+      await store.setStartSites('shop', 'PASSWORD', [SITE]);
+    }
     await store.delete('shop', 'PASSWORD');
     await store.set('shop', 'PASSWORD', VALUE);
     expect(store.fillSites('shop', 'PASSWORD')).toEqual({ sites: [], anySite: true });
@@ -452,27 +454,6 @@ describe('PaneSecretStore normal secrets on websites', () => {
     await store.setNormal('shop', 'PASSWORD', [SITE]);
     expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
     expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE], anySite: true });
-  });
-
-  it('loses no value, and stays strict, when turning strict off fails partway', async () => {
-    for (const broken of ['write', 'remove'] as const) {
-      let failing = false;
-      const { store } = await machine(backend => ({
-        ...backend,
-        [broken]: async (key: string, value: string) => {
-          if (failing) throw new Error('keychain locked');
-          return broken === 'write' ? backend.write(key, value) : backend.remove(key);
-        },
-      }));
-      await store.setLogin('shop', 'PASSWORD', VALUE, [SITE]);
-      failing = true;
-      await expect(store.setNormal('shop', 'PASSWORD', [SITE])).rejects.toMatchObject({ code: 'SECRET_WRITE_FAILED' });
-      expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE] });
-      await expect(store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
-      failing = false;
-      await store.setNormal('shop', 'PASSWORD', [SITE]);
-      expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
-    }
   });
 
   it('carries the website, and strict turned off, to another machine, and the secret to one that ignores the website', async () => {
@@ -520,6 +501,173 @@ describe('PaneSecretStore normal secrets on websites', () => {
     await lease();
     expect(await store.read('shop', 'PASSWORD')).toBe(VALUE);
     leases.dispose();
+  });
+});
+
+describe('PaneSecretStore changes that fail or meet a sync partway', () => {
+  const VALUE = 'canary-change-3b7a';
+  const SITE = 'https://shop.example';
+  const REFERENCE = 'op://Dev/Shop/password';
+  type Step = 'read' | 'write' | 'save' | 'remove';
+
+  /** A host whose store and config fail at the steps named, and whose next write can be held open. */
+  async function host(clock = { now: Date.parse('2026-12-01T12:00:00Z') }) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-change-'));
+    tempDirs.push(dir);
+    const backend = fileSecretBackend(path.join(dir, 'secrets.json'), fakeEncryption(true));
+    const failing = new Set<Step>();
+    let held: Promise<void> | null = null;
+    const step = (name: Step) => { if (failing.has(name)) throw new Error(`${name} refused`); };
+    const inner = memoryConfig();
+    const config = {
+      getConfig: inner.getConfig,
+      updateConfigWith: async (update: Parameters<typeof inner.updateConfigWith>[0]) => { step('save'); return inner.updateConfigWith(update); },
+    };
+    const values: SecretValueBackend = {
+      storage: () => backend.storage(),
+      read: async key => { step('read'); return backend.read(key); },
+      write: async (key, value) => { step('write'); await backend.write(key, value); await held; },
+      remove: async key => { step('remove'); return backend.remove(key); },
+    };
+    const store = new PaneSecretStore(config, values, () => 'studio', () => {
+      clock.now += 1_000;
+      return new Date(clock.now);
+    });
+    /** Holds the next writes open after they land, until the returned function is called. */
+    const hold = () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return () => {
+        held = null;
+        resolve();
+      };
+    };
+    /** Everything the other machines, and the person, can see of it. */
+    const seen = async () => ({
+      secrets: store.list(), references: store.listReferences(),
+      plain: await store.exportForSync(), logins: await store.exportLoginsForSync(), refs: store.exportReferencesForSync(), sites: store.exportStartSitesForSync(),
+    });
+    return { store, failing, hold, seen, clock };
+  }
+  type Host = Awaited<ReturnType<typeof host>>;
+  const strict = ({ store }: Host) => store.setLogin('shop', 'PASSWORD', VALUE, [SITE]);
+  const normal = async ({ store }: Host) => { await store.set('shop', 'PASSWORD', VALUE); };
+
+  const changes: Array<{ name: string; start: (h: Host) => Promise<void>; change: (h: Host) => Promise<void>; steps: Step[]; after: (h: Host) => Promise<void> }> = [
+    { name: 'turning strict off', start: strict, change: h => h.store.setNormal('shop', 'PASSWORD', [SITE]), steps: ['read', 'write', 'save'],
+      after: async h => { expect(await h.store.read('shop', 'PASSWORD')).toBe(VALUE); expect(h.store.list()).toMatchObject([{ name: 'PASSWORD', startSites: [SITE] }]); } },
+    { name: 'turning strict on', start: normal, change: h => h.store.setSites('shop', 'PASSWORD', [SITE]), steps: ['read', 'write', 'save'],
+      after: async h => { expect(await h.store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE] }); await expect(h.store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' }); } },
+    { name: 'moving to 1Password', start: normal, change: h => h.store.moveToReference('shop', 'PASSWORD', REFERENCE, VALUE), steps: ['read', 'save'],
+      after: async h => { expect(h.store.list()).toEqual([]); expect(h.store.referenceOf('shop', 'PASSWORD')).toBe(REFERENCE); } },
+    { name: 'changing a strict secret\'s website', start: strict, change: h => h.store.setSites('shop', 'PASSWORD', ['https://new.example']), steps: ['read', 'write', 'save'],
+      after: async h => { expect(await h.store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: ['https://new.example'] }); } },
+    { name: 'a new value with a website', start: normal, change: async h => { await h.store.set('shop', 'PASSWORD', 'newer', [SITE]); }, steps: ['write', 'save'],
+      after: async h => { expect(await h.store.readLogin('shop', 'PASSWORD')).toEqual({ value: 'newer', sites: [SITE], anySite: true }); } },
+  ];
+  for (const { name, start, change, steps, after } of changes) {
+    for (const step of steps) {
+      it(`${name}: a failed ${step} leaves the secret as it was, here and for every sync, and the change works when tried again`, async () => {
+        const h = await host();
+        await start(h);
+        const before = await h.seen();
+        h.failing.add(step);
+        await expect(change(h)).rejects.toThrow();
+        h.failing.clear();
+        expect(await h.seen()).toEqual(before);
+        expect((await h.store.readLogin('shop', 'PASSWORD')).value).toBe(VALUE);
+        await change(h);
+        await after(h);
+      });
+    }
+    it(`${name}: stands when the old value can't be removed afterwards`, async () => {
+      const h = await host();
+      await start(h);
+      h.failing.add('remove');
+      await change(h);
+      await after(h);
+    });
+  }
+
+  it('shows no sync a half-made change, and keeps a newer strict value that arrives during one', async () => {
+    const h = await host();
+    await strict(h);
+    const newer = { 'shop/PASSWORD': { value: JSON.stringify({ sites: [SITE], value: 'newer-strict' }), updatedAt: new Date(h.clock.now + 60_000).toISOString(), source: 'mac' } };
+    const release = h.hold();
+    const letGo = h.store.setNormal('shop', 'PASSWORD', [SITE]);
+    const exported = h.store.exportForSync();
+    const arrived = h.store.applyLoginsFromSync(newer);
+    release();
+    await Promise.all([letGo, arrived]);
+    // The read waited for the whole change, so it saw the normal copy only once the strict one was gone from the list.
+    expect((await exported)['shop/PASSWORD']).toMatchObject({ value: VALUE });
+    expect(await h.store.readLogin('shop', 'PASSWORD')).toEqual({ value: 'newer-strict', sites: [SITE] });
+    await expect(h.store.read('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+  });
+
+  it('leaves a secret typed when its value changed while 1Password was saving the old one', async () => {
+    const h = await host();
+    await normal(h);
+    await h.store.set('shop', 'PASSWORD', 'newer');
+    await expect(h.store.moveToReference('shop', 'PASSWORD', REFERENCE, VALUE)).rejects.toMatchObject({ code: 'SECRET_CHANGED' });
+    expect(await h.store.read('shop', 'PASSWORD')).toBe('newer');
+  });
+
+  /** Both hosts give each other everything, as a sync does. */
+  async function sync(one: Host, two: Host) {
+    for (const [from, to] of [[one, two], [two, one]]) {
+      await to.store.applyFromSync(await from.store.exportForSync());
+      await to.store.applyReferencesFromSync(from.store.exportReferencesForSync());
+      await to.store.applyLoginsFromSync(await from.store.exportLoginsForSync());
+      await to.store.applyStartSitesFromSync(from.store.exportStartSitesForSync());
+    }
+  }
+  for (const { name, start, change } of changes.slice(0, 3)) {
+    it(`a later delete by the person wins over ${name} on a host that was out of reach`, async () => {
+      const clock = { now: Date.parse('2026-12-01T12:00:00Z') };
+      const [one, two] = [await host(clock), await host(clock)];
+      await start(one);
+      await sync(one, two);
+      await change(one);
+      await two.store.delete('shop', 'PASSWORD');
+      await sync(one, two);
+      for (const { store } of [one, two]) {
+        expect([store.list(), store.listReferences()]).toEqual([[], []]);
+        await expect(store.readLogin('shop', 'PASSWORD')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+      }
+      // The name is free again.
+      await two.store.set('shop', 'PASSWORD', 'fresh');
+      await sync(one, two);
+      expect(await one.store.read('shop', 'PASSWORD')).toBe('fresh');
+    });
+  }
+
+  it('an agent\'s delete on a host that missed it never removes what the person made strict', async () => {
+    const clock = { now: Date.parse('2026-12-01T12:00:00Z') };
+    const [one, two] = [await host(clock), await host(clock)];
+    await normal(one);
+    await sync(one, two);
+    await one.store.setSites('shop', 'PASSWORD', [SITE]);
+    await two.store.delete('shop', 'PASSWORD', 'agent');
+    await sync(one, two);
+    for (const { store } of [one, two]) expect(await store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE] });
+  });
+
+  it('refuses an edit of a website that changed since it was shown, and a new value alone changes neither it nor strict', async () => {
+    const h = await host();
+    await normal(h);
+    const shown = { sites: [], strict: false };
+    await h.store.setSites('shop', 'PASSWORD', [SITE]);
+    await expect(h.store.setNormal('shop', 'PASSWORD', ['https://other.example'], 'typed', shown)).rejects.toMatchObject({ code: 'SECRET_CHANGED' });
+    await expect(h.store.setLogin('shop', 'PASSWORD', 'typed', ['https://other.example'], shown)).rejects.toMatchObject({ code: 'SECRET_CHANGED' });
+    await expect(h.store.setSites('shop', 'PASSWORD', ['https://other.example'], shown)).rejects.toMatchObject({ code: 'SECRET_CHANGED' });
+    expect(await h.store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE] });
+    await h.store.replaceValue('shop', 'PASSWORD', 'typed', true);
+    expect(await h.store.readLogin('shop', 'PASSWORD')).toEqual({ value: 'typed', sites: [SITE] });
+    await h.store.setNormal('shop', 'PASSWORD', [], undefined, { sites: [SITE], strict: true });
+    expect(await h.store.read('shop', 'PASSWORD')).toBe('typed');
+    await h.store.delete('shop', 'PASSWORD');
+    await expect(h.store.replaceValue('shop', 'PASSWORD', 'typed', true)).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
   });
 });
 

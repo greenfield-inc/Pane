@@ -25,6 +25,7 @@ import {
   paneSecretReferenceProblem,
   SECRET_LEASE_DEFAULT_MS,
   type PaneLoginUse,
+  type PaneSecretEdit,
   type PaneSecretReferenceSummary,
   type PaneSecretsOverview,
   type PaneSecretSummary,
@@ -152,27 +153,53 @@ function WebsiteFields({ address, draft, onChange }: { address: string; draft: W
   );
 }
 
-/** Edit: a new value (typed secrets only) and the website. `onSave` gets no value when the saved one stays. */
+/** A listed secret's website, as its Edit form shows it. */
+function listedWebsite(secret: PaneSecretSummary | PaneSecretReferenceSummary): PaneSecretWebsite {
+  return { sites: secret.sites ?? secret.startSites ?? [], strict: Boolean(secret.sites) };
+}
+
+const sameWebsite = (a: PaneSecretWebsite, b: PaneSecretWebsite) => a.strict === b.strict && a.sites.join(' ') === b.sites.join(' ');
+
+/**
+ * Edit: a new value (typed secrets only) and the website. It sends only what the person changed. The website
+ * follows the saved one until they touch it. If it then changes elsewhere, saving is refused and the form
+ * shows what is saved now, keeping a typed value.
+ */
 function EditForm({ secret, leased, onSave, onCancel }: {
   secret: PaneSecretSummary | PaneSecretReferenceSummary;
   leased?: boolean;
-  onSave: (website: PaneSecretWebsite, value?: string) => Promise<boolean>;
+  onSave: (edit: PaneSecretEdit) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const address = paneSecretKey(secret.project, secret.name);
   const typedHere = !('reference' in secret);
-  const current = secret.sites ?? secret.startSites ?? [];
+  const current = listedWebsite(secret);
   const [value, setValue] = useState('');
-  const [draft, setDraft] = useState<WebsiteDraft>({ saved: current.length > 0, typed: current.join(' '), strict: Boolean(secret.sites) });
+  const [touched, setTouched] = useState<{ draft: WebsiteDraft; was: PaneSecretWebsite } | null>(null);
+  const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The list is fresh by the time a refused save returns here.
+  if (refused) {
+    setRefused(false);
+    if (touched && !sameWebsite(touched.was, current)) setTouched(null);
+  }
+  const draft = touched?.draft ?? { saved: current.sites.length > 0, typed: current.sites.join(' '), strict: current.strict };
   const website = websiteOf(draft);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!website) return;
+    const edit: PaneSecretEdit = {};
+    if (value) edit.value = value;
+    if (touched && !sameWebsite(touched.was, website)) edit.website = { ...website, was: touched.was };
+    if (!edit.value && !edit.website) {
+      onCancel();
+      return;
+    }
     setBusy(true);
-    const saved = await onSave(website, value || undefined);
+    const saved = await onSave(edit);
     setBusy(false);
     if (saved) onCancel();
+    else setRefused(true);
   };
   return (
     <form className="mt-3 space-y-3" onSubmit={(event) => void submit(event)} aria-label={`Edit ${address}`}>
@@ -189,7 +216,7 @@ function EditForm({ secret, leased, onSave, onCancel }: {
           />
         </label>
       )}
-      <WebsiteFields address={address} draft={draft} onChange={setDraft} />
+      <WebsiteFields address={address} draft={draft} onChange={(changed) => setTouched({ draft: changed, was: touched?.was ?? current })} />
       {leased && <p className="text-xs text-text-tertiary">The lease running now keeps its rules, except that a removed website stops at once. The rest starts with the next lease.</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
@@ -246,7 +273,7 @@ function SecretRow({ secret, uses, moveVault, onSave, onDelete, onMove }: {
   secret: PaneSecretSummary;
   uses: PaneLoginUse[];
   moveVault: string | null;
-  onSave: (website: PaneSecretWebsite, value?: string) => Promise<boolean>;
+  onSave: (edit: PaneSecretEdit) => Promise<boolean>;
   onDelete: () => Promise<boolean>;
   onMove: () => Promise<boolean>;
 }) {
@@ -299,7 +326,7 @@ function SecretRow({ secret, uses, moveVault, onSave, onDelete, onMove }: {
 function ReferenceRow({ reference, uses, leasedUntil, now, onSave, onDelete }: {
   reference: PaneSecretReferenceSummary;
   uses: PaneLoginUse[];
-  onSave: (website: PaneSecretWebsite) => Promise<boolean>;
+  onSave: (edit: PaneSecretEdit) => Promise<boolean>;
   leasedUntil: number | null;
   now: number;
   onDelete: () => Promise<boolean>;
@@ -639,13 +666,12 @@ function AddSecretForm({ onAdd, onCancel }: { onAdd: (project: string, name: str
 }
 
 /** One project: its typed secrets and 1Password references, its lease length, and Start lease. */
-function ProjectSection({ project, overview, now, run, set, setWebsite, remove }: {
+function ProjectSection({ project, overview, now, run, edit, remove }: {
   project: string;
   overview: PaneSecretsOverview;
   now: number;
   run: Run;
-  set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<boolean>;
-  setWebsite: (project: string, name: string, website: PaneSecretWebsite) => Promise<boolean>;
+  edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<boolean>;
   remove: (project: string, name: string) => Promise<boolean>;
 }) {
   const [leasing, setLeasing] = useState(false);
@@ -672,7 +698,7 @@ function ProjectSection({ project, overview, now, run, set, setWebsite, remove }
             secret={secret}
             uses={usesOf(overview.loginUses, secret)}
             moveVault={overview.moveVault}
-            onSave={(website, value) => (value ? set(project, secret.name, value, website) : setWebsite(project, secret.name, website))}
+            onSave={(changes) => edit(project, secret.name, changes)}
             onDelete={() => remove(project, secret.name)}
             onMove={async () => (await run(() => window.electronAPI.paneSecrets.moveToOnePassword(project, secret.name), `Pane could not move ${paneSecretKey(project, secret.name)} to 1Password.`)).ok}
           />
@@ -682,7 +708,7 @@ function ProjectSection({ project, overview, now, run, set, setWebsite, remove }
             key={`ref:${reference.name}`}
             reference={reference}
             uses={usesOf(overview.loginUses, reference)}
-            onSave={(website) => setWebsite(project, reference.name, website)}
+            onSave={(changes) => edit(project, reference.name, changes)}
             leasedUntil={leasedUntil(reference.name)}
             now={now}
             onDelete={() => remove(project, reference.name)}
@@ -761,8 +787,8 @@ export function SecretsSettings() {
     (await run(() => window.electronAPI.paneSecrets.set(project, name, value, website), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
   const remove = async (project: string, name: string) =>
     (await run(() => window.electronAPI.paneSecrets.delete(project, name), `Pane could not delete ${paneSecretKey(project, name)}.`)).ok;
-  const setWebsite = async (project: string, name: string, website: PaneSecretWebsite) =>
-    (await run(() => window.electronAPI.paneSecrets.setWebsite(project, name, website), `Pane could not save the website for ${paneSecretKey(project, name)}.`)).ok;
+  const edit = async (project: string, name: string, changes: PaneSecretEdit) =>
+    (await run(() => window.electronAPI.paneSecrets.edit(project, name, changes), `Pane could not save ${paneSecretKey(project, name)}.`)).ok;
   const setReference = async (project: string, name: string, reference: string, website?: PaneSecretWebsite) =>
     (await run(() => window.electronAPI.paneSecrets.setReference(project, name, reference, website), `Pane could not add ${paneSecretKey(project, name)}.`)).ok;
 
@@ -806,7 +832,7 @@ export function SecretsSettings() {
           <p className="text-sm text-text-tertiary">No secrets yet. When an agent asks you for one, or you add one, it shows here.</p>
         )}
         {overview && projects.map((project) => (
-          <ProjectSection key={project} project={project} overview={overview} now={now} run={run} set={set} setWebsite={setWebsite} remove={remove} />
+          <ProjectSection key={project} project={project} overview={overview} now={now} run={run} edit={edit} remove={remove} />
         ))}
         {overview && overview.leases.length > 0 && <ActiveLeases leases={overview.leases} now={now} run={run} />}
       </div>

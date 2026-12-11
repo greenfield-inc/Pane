@@ -1927,6 +1927,8 @@ const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script'
 function readValue(args: string[], index: number, flag: string, literalValues: Set<number>): string {
   const value = args[index];
   if (literalValues.has(index)) return value;
+  // --site "" clears the saved website.
+  if (flag === '--site' && value === '') return value;
   // repos update settings take any text, and an empty value clears the setting.
   // A bare long flag (--json) means the value was left out; --flag=value passes one literally.
   const clearable = REPO_SETTING_FLAGS.includes(flag);

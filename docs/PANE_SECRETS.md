@@ -91,7 +91,9 @@ and no value it saves the [website](#websites), as for any secret.
 
 **Move to 1Password** on a typed secret writes its value into 1Password, turns the
 secret into a reference to that new item, and deletes the typed copies on every
-host. The first move asks which vault to use; later moves use the same vault.
+host. The first move asks which vault to use; later moves use the same vault. If the
+move fails after 1Password saved the item, the secret stays as it was and the error names
+the item.
 
 ## Websites
 
@@ -106,6 +108,9 @@ fill again with `--confirm-site` if the page is the right one.
 A website is an exact origin: `https://bank.example` covers that host on its usual
 port (443), and no subdomain. Write a port to save it (`https://bank.example:8443`). `http`
 works only for this computer (`http://localhost:3000`). Separate several with spaces.
+
+If a secret's website changes on another machine while you edit it in Settings → Secrets,
+Pane saves nothing and shows the new one. Typing only a new value never changes the website.
 
 Agents type a username or email with `browser_type`, not `browser_fill`. Sites often put
 those in a page address, and Pane stops a filled secret from going into one.
@@ -246,7 +251,7 @@ machine only when you start it.
 | Settings → Secrets | Typed secrets and references by project, with when and where each was set, where each works, and its latest fills; Add, Add from 1Password, Edit (the value and the website), Move to 1Password and Delete; live leases per machine with End now and End all; lease length per project. Values are never shown again. |
 | `runpane secrets list [--project P] [--json]` | Typed secrets with their updated time, machine and website (`starts at …`, or `only on …`), then references with when their lease ends, such as `stripe/STRIPE_LIVE_KEY  from 1Password (op://Dev/Stripe/live key)  leased until <time>` or `no lease`. MCP: `secrets_list` in the `secrets` toolset. |
 | `runpane secrets set --project P --name N --yes` | Reads the value from stdin only, so it never lands in your shell history or a process list. There is no MCP tool for it. |
-| `runpane secrets set --project P --name N --site URL --yes < /dev/null` | Saves the website agents start at, and keeps the value. Pipe a value in to save both; `--site '*'` means any website. |
+| `runpane secrets set --project P --name N --site URL --yes < /dev/null` | Saves the website agents start at, and keeps the value. Pipe a value in to save both; `--site ''` (or `'*'`) means any website. |
 | `runpane secrets delete --project P --name N --yes` | MCP: `secrets_delete` in the `secrets` toolset. |
 | `runpane secrets lease --project P NAME...` | Asks for a lease on a card. MCP: `secrets_lease`, in the default toolset. |
 | `runpane secrets lease end --id ID --yes` | Ends a lease on this machine. MCP: `secrets_lease_end` in the `secrets` toolset. |
@@ -254,6 +259,12 @@ machine only when you start it.
 Secrets are managed on the machine itself: `runpane workspace <machine> secrets …`
 is refused. From your own devices, run `runpane workspace <machine> exec -- runpane secrets …`
 instead.
+
+Deleting a secret in Settings → Secrets deletes it on every machine, also where it was
+kept to its website, let go or moved to 1Password before that machine heard of the delete.
+`runpane secrets delete` deletes the secret as that machine lists it: one you have since kept
+to its website on another machine stays. A delete made on a machine with an older Pane covers
+only the kinds that Pane knows.
 
 A project's environment variables can point at a Pane secret instead of holding
 their own copy: see [Project environment variables](PROJECT_ENV_VARS.md).

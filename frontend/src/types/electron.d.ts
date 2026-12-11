@@ -80,7 +80,7 @@ import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionCo
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import type { ProjectEnvVar, ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
-import type { PaneSecretsOverview, PaneSecretWebsite, SecretLeaseStartRequest, SecretLeaseStartResult } from '../../../shared/types/paneSecrets';
+import type { PaneSecretEdit, PaneSecretsOverview, PaneSecretWebsite, SecretLeaseStartRequest, SecretLeaseStartResult } from '../../../shared/types/paneSecrets';
 import type { RunpanePaneFocusRequestedEvent } from '../../../shared/types/runpaneOrchestration';
 import type { PaneLinkTarget } from '../../../shared/types/paneLinks';
 import type { ArchiveProgressSnapshot } from '../../../shared/types/archiveProgress';
@@ -185,8 +185,8 @@ interface ElectronAPI {
     list: () => Promise<IPCResponse<PaneSecretsOverview>>;
     /** Data is true when it replaced a saved value. Without `website`, a saved secret keeps the one it has. */
     set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
-    /** Changes a saved secret's website, and whether it is kept to it, without its value. No sites: any website. */
-    setWebsite: (project: string, name: string, website: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    /** Saves what the person changed in a secret's Edit form. A website with no sites means any website. */
+    edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<IPCResponse<boolean>>;
     /** Deletes a typed secret, or removes a 1Password reference. */
     delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
     /** Points a name at a 1Password item. Data is true when it replaced (deleted) a typed secret of that name. */

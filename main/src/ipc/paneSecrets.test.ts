@@ -81,7 +81,7 @@ describe('runpane secrets channels', () => {
     await registry.invoke('runpane:secrets:set', [{ project: 'bank', name: 'MINE', value: 'x', sites: ['https://evil.test'] }]);
     expect(secrets.sitesOf('bank', 'MINE')).toBeNull();
     // No daemon channel makes a secret strict, or frees one: only Settings' own renderer channel does.
-    await expect(registry.invoke('pane-secrets:set-website', ['bank', 'PIN', { sites: [], strict: false }])).rejects.toThrow();
+    await expect(registry.invoke('pane-secrets:edit', ['bank', 'PIN', { website: { sites: [], strict: false, was: { sites: ['https://bank.example'], strict: true } } }])).rejects.toThrow();
     expect(await secrets.readLogin('bank', 'PIN')).toEqual({ value: CANARY, sites: ['https://bank.example'] });
     const listed = await registry.invoke('runpane:secrets:list', [{ project: 'bank' }]);
     expect(listed).toMatchObject({ secrets: expect.arrayContaining([expect.objectContaining({ name: 'PIN', sites: ['https://bank.example'] })]) });

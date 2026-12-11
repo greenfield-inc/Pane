@@ -90,6 +90,7 @@ function login(t: Tab, overrides: Partial<LoginToFill> & { value?: string } = {}
   const sites = overrides.sites ?? [SITE];
   return {
     key: 'bank/PASSWORD',
+    agent: overrides.agent ?? 'claude-tab',
     sites,
     read: overrides.read ?? (async () => ({ value: overrides.value ?? VALUE, sites })),
     record: overrides.record ?? (async site => { t.uses.push(site); }),
@@ -225,6 +226,9 @@ test.describe('a normal secret', () => {
       }
       await page.goto(url);
       await fill(t, 'Password', normal(t, [...saved])).catch(() => undefined);
+      // Nor is the same address loaded again.
+      await page.reload();
+      await expect(fill(t, 'Password', normal(t, [...saved], true))).rejects.toMatchObject(asked);
       await fill(t, 'Password', normal(t, [...saved], true));
       expect(await page.locator('#p').inputValue()).toBe(VALUE);
       expect(t.uses).toEqual([url]);

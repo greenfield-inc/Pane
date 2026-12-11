@@ -925,6 +925,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       key: paneSecretKey(project, name),
       // Not listed here: read says so, or has a lease that came before its reference.
       ...places(logins.sites(project, name) ?? await logins.read(project, name)),
+      agent: callerTab.id,
       confirmed: confirmSite === true,
       read: () => logins.read(project, name),
       record: async (site) => {

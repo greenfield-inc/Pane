@@ -133,7 +133,8 @@ export async function runSecretsSet(parsed: ParsedArgs): Promise<number> {
   refuseTeammate('save one');
   const project = requireFlag(parsed, parsed.project, '--project', 'Nothing was saved.');
   const name = requireFlag(parsed, parsed.name, '--name', 'Nothing was saved.');
-  const sites = parsed.secretSites;
+  // --site with nothing in it clears the website, as `*` does.
+  const sites = parsed.secretSites?.length === 0 ? ['*'] : parsed.secretSites;
   if (process.stdin.isTTY && !sites) {
     throw new RunpaneError(
       'SECRET_STDIN_REQUIRED',

@@ -97,7 +97,8 @@ def run_secrets_set(parsed: Any) -> int:
     refuse_teammate("save one")
     project = require_flag(parsed, parsed.project, "--project", "Nothing was saved.")
     name = require_flag(parsed, parsed.name, "--name", "Nothing was saved.")
-    sites = parsed.secret_sites
+    # --site with nothing in it clears the website, as `*` does.
+    sites = ["*"] if parsed.secret_sites == [] else parsed.secret_sites
     if sys.stdin.isatty() and not sites:
         raise RunpaneError(
             "SECRET_STDIN_REQUIRED",

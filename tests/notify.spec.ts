@@ -838,7 +838,7 @@ test.describe('Settings → Secrets', () => {
     await page.getByRole('button', { name: 'Save securely' }).click();
     await expect(row('openai/OPENAI_API_KEY')).toBeVisible();
     expect(await secretCalls(page)).toEqual([
-      { action: 'set', project: 'qa', name: 'UIVERIFY', website: { sites: [], strict: false } },
+      { action: 'edit', project: 'qa', name: 'UIVERIFY', newValue: true },
       { action: 'delete', project: 'stripe', name: 'STRIPE_SECRET_KEY' },
       { action: 'set', project: 'openai', name: 'OPENAI_API_KEY' },
     ]);
@@ -917,12 +917,47 @@ test.describe('Settings → Secrets', () => {
     await expect(site('shop/PIN')).toContainText('Starts at https://shop.example');
     const both = ['https://shop.example', 'https://shop.example:8443'];
     expect(await secretCalls(page)).toEqual([
-      { action: 'setWebsite', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: false } },
-      { action: 'setWebsite', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: true } },
-      { action: 'setWebsite', project: 'bank', name: 'PIN', website: { sites: ['https://bank.example'], strict: false } },
-      { action: 'setWebsite', project: 'shop', name: 'ADMIN', website: { sites: [], strict: false } },
+      { action: 'edit', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: false, was: { sites: [], strict: false } } },
+      { action: 'edit', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: true, was: { sites: both, strict: false } } },
+      { action: 'edit', project: 'bank', name: 'PIN', website: { sites: ['https://bank.example'], strict: false, was: { sites: ['https://bank.example'], strict: true } } },
+      { action: 'edit', project: 'shop', name: 'ADMIN', website: { sites: [], strict: false, was: { sites: ['https://admin.shop.example'], strict: false } } },
       { action: 'set', project: 'shop', name: 'PIN', website: { sites: ['https://shop.example'], strict: false } },
     ]);
+  });
+
+  test('keeps a change made elsewhere while a secret is being edited', async ({ page }) => {
+    const set = { project: 'shop', name: 'PASSWORD', updatedAt: new Date().toISOString(), machine: 'mac-studio' };
+    await boot(page, notifyFixture(), {}, { secrets: [set] });
+    await openSecrets(page);
+    const row = page.locator('[data-secret="shop/PASSWORD"]');
+    const strict = page.getByRole('switch', { name: 'Only on this website for shop/PASSWORD' });
+    const website = page.getByLabel('Website for shop/PASSWORD', { exact: true });
+    const value = page.getByLabel('New value for shop/PASSWORD');
+    const save = row.getByRole('button', { name: 'Save', exact: true });
+    const elsewhere = (secret: PaneSecretSummary, announce: boolean) => page.evaluate(([next, tell]) =>
+      // SAFETY: boot() installed the mock, whose syncPaneSecrets takes exactly these arguments.
+      (window as typeof window & { __paneTestElectronMock: { syncPaneSecrets(secrets: PaneSecretSummary[], announce: boolean): void } }).__paneTestElectronMock.syncPaneSecrets([next], tell), [secret, announce] as const);
+
+    // Made strict elsewhere while only a value is typed: the form follows, and only the value is sent.
+    await page.getByRole('button', { name: 'Edit shop/PASSWORD' }).click();
+    await value.fill('0000');
+    await elsewhere({ ...set, sites: ['https://shop.example'] }, true);
+    await expect(strict).toHaveAttribute('aria-checked', 'true');
+    await save.click();
+    await expect(value).toHaveCount(0);
+    expect(await secretCalls(page)).toEqual([{ action: 'edit', project: 'shop', name: 'PASSWORD', newValue: true }]);
+
+    // Changed elsewhere after the person touched the website: nothing is saved, and the form shows what is saved now.
+    await page.getByRole('button', { name: 'Edit shop/PASSWORD' }).click();
+    await value.fill('1111');
+    await strict.click();
+    await elsewhere({ ...set, sites: ['https://new.shop.example'] }, false);
+    await save.click();
+    await expect(page.getByRole('alert')).toContainText('shop/PASSWORD was changed somewhere else in the meantime. Nothing was saved.');
+    await expect(website).toHaveValue('https://new.shop.example');
+    await expect(strict).toHaveAttribute('aria-checked', 'true');
+    await expect(value).toHaveValue('1111');
+    await expect(row.getByTestId('pane-secret-site')).toContainText('Only on https://new.shop.example');
   });
 
   test('adds a 1Password reference over a typed secret, leases it to the machines picked, and ends the lease', async ({ page }) => {

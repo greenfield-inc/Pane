@@ -26,6 +26,13 @@ export interface PaneSecretWebsite {
   strict: boolean;
 }
 
+/** What the person changed in a secret's Edit form; what is left out stays as it is. */
+export interface PaneSecretEdit {
+  value?: string;
+  /** `was` is the website the form showed: when it has changed since, nothing is saved. */
+  website?: PaneSecretWebsite & { was: PaneSecretWebsite };
+}
+
 /** Where this host keeps secret values. */
 export interface PaneSecretStorage {
   kind: 'keychain' | 'file';

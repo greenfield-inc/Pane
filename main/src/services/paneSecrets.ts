@@ -16,6 +16,7 @@ import {
   type PaneSecretReferenceSummary,
   type PaneSecretStorage,
   type PaneSecretSummary,
+  type PaneSecretWebsite,
 } from '../../../shared/types/paneSecrets';
 import type { SharedCredential } from '../../../shared/types/sharedCredentials';
 import { SecretLeaseStore } from './secretLeases';
@@ -52,6 +53,19 @@ export interface PaneLoginMeta extends PaneSecretMeta {
 /** Where agents start with a normal secret, typed or from 1Password, kept in config.json under `paneSecretSites`. It limits nothing. */
 export interface PaneSecretSitesMeta extends PaneSecretMeta {
   sites?: string[];
+}
+
+/** The config.json indexes that can hold a secret of one name: typed, typed and strict, or from 1Password. */
+const SECRET_KINDS = ['paneSecrets', 'paneLogins', 'paneSecretReferences'] as const;
+type SecretKind = (typeof SECRET_KINDS)[number];
+type TypedKind = Exclude<SecretKind, 'paneSecretReferences'>;
+
+/** One change to a secret, made whole by one config write. */
+interface SecretChange {
+  /** What the secret is from now on, and the text to store for a typed one. Absent when only its website changes. */
+  to?: { kind: TypedKind; stored: string; sites?: string[] } | { kind: 'paneSecretReferences'; reference: string; sites?: string[] };
+  /** Where agents start with it from now on; absent keeps what is saved. */
+  start?: string[];
 }
 
 /** Where a secret may be filled: only on `sites`, or on any site with `sites` as where it starts. */
@@ -279,6 +293,7 @@ function usableReference(reference: string | undefined): reference is string {
 
 /** Where a typed login's value is kept. No project has a colon, so it never meets a plain secret's. */
 const loginValueKey = (key: string) => `login:${key}`;
+const typedValueKey = (kind: TypedKind, key: string) => (kind === 'paneLogins' ? loginValueKey(key) : key);
 
 /** Sites read back from config.json or a sync, when they are ones a login can have. */
 function usableSites(sites: readonly string[] | undefined): string[] | null {
@@ -297,6 +312,11 @@ function decodeReference(text: string): { reference: string; sites?: string[] } 
   return loginSitesProblem(sites) ? null : { reference, sites };
 }
 
+/** The websites a normal secret starts at; none means any website. */
+function startingSites(sites: readonly string[]): string[] {
+  return sites.length > 0 ? checkedSites(sites) : [];
+}
+
 function checkedSites(sites: readonly string[]): string[] {
   const unique = [...new Set(sites)];
   const problem = loginSitesProblem(unique);
@@ -304,9 +324,9 @@ function checkedSites(sites: readonly string[]): string[] {
   return unique;
 }
 
-/** Websites as an agent typed them, as exact origins. `*` alone means any website, which saves none. */
+/** Websites as an agent typed them, as exact origins. None, or `*` alone, means any website, which saves none. */
 function typedSites(typed: readonly string[]): string[] {
-  if (typed.length === 1 && typed[0].trim() === '*') return [];
+  if (typed.length === 0 || (typed.length === 1 && typed[0].trim() === '*')) return [];
   return checkedSites(typed.map(site => loginSiteOrigin(site) ?? site));
 }
 
@@ -333,6 +353,10 @@ function secretIsReference(project: string, name: string): PaneError {
     `${paneSecretKey(project, name)} comes from 1Password, so Pane does not store a value for it. Nothing was changed.`,
     `Run \`${secretLeaseRenewCommand(project, [name])}\` to use it, or remove the reference in Settings → Secrets first.`,
   );
+}
+
+function secretChanged(project: string, name: string): PaneError {
+  return new PaneError('SECRET_CHANGED', `${paneSecretKey(project, name)} was changed somewhere else in the meantime. Nothing was saved.`, 'Check what it says now, then make your change again.');
 }
 
 export function validatePaneSecretAddress(project: string, name: string): void {
@@ -397,37 +421,118 @@ export class PaneSecretStore {
 
   /**
    * Points `project/name` at a 1Password item. Only the person does this, from Settings. A typed
-   * secret of the same name is deleted here and, through sync, on every host: that is "Move to 1Password".
-   * `sites` makes it strict and null makes it normal; without it, a strict secret stays strict.
+   * secret of the same name is deleted here and, through sync, on every host. `sites` makes it strict and
+   * `start` makes it normal, starting there; with neither, a strict secret stays strict.
    */
-  async setReference(project: string, name: string, reference: string, sites?: readonly string[] | null): Promise<{ replacedTyped: boolean }> {
+  async setReference(project: string, name: string, reference: string, sites?: readonly string[], start?: readonly string[]): Promise<{ replacedTyped: boolean }> {
     validatePaneSecretAddress(project, name);
     const problem = paneSecretReferenceProblem(reference);
     if (problem) throw invalidSecret(problem);
-    const chosen = sites ? checkedSites(sites) : sites === null ? null : this.sitesOf(project, name);
-    const replacedTyped = this.has(project, name) && !this.referenceOf(project, name);
-    if (replacedTyped) await this.deleteTypedCopies(project, name);
+    const strict = sites && checkedSites(sites);
+    const website = start && startingSites(start);
     return this.serial(async () => {
       const key = paneSecretKey(project, name);
-      const meta: PaneSecretReferenceMeta = { ...this.stamp(this.referenceIndex()[key]), reference };
-      if (chosen) meta.sites = chosen;
-      await this.config.updateConfigWith(config => ({ paneSecretReferences: { ...config.paneSecretReferences, [key]: meta } }));
-      this.onLocalChange();
+      const replacedTyped = this.has(project, name) && !this.referenceOf(project, name);
+      const kept = strict ?? (website ? null : this.sitesOf(project, name));
+      await this.commit(key, { to: { kind: 'paneSecretReferences', reference, ...(kept && { sites: kept }) }, start: website });
       return { replacedTyped };
     });
   }
 
-  private async deleteReference(project: string, name: string): Promise<void> {
+  /** Move to 1Password, once `value` is in the item at `reference`. Refused when the secret has changed since it was read for that. */
+  async moveToReference(project: string, name: string, reference: string, value: string): Promise<void> {
+    const problem = paneSecretReferenceProblem(reference);
+    if (problem) throw invalidSecret(problem);
     return this.serial(async () => {
       const key = paneSecretKey(project, name);
-      const meta: PaneSecretReferenceMeta = { ...this.stamp(this.referenceIndex()[key]), deleted: true };
-      await this.config.updateConfigWith(config => ({ paneSecretReferences: { ...config.paneSecretReferences, [key]: meta } }));
-      this.onLocalChange();
+      const same = !this.sitesOf(project, name) && !this.referenceOf(project, name) && this.isLive('paneSecrets', key) && await this.readPlain(key) === value;
+      if (!same) throw secretChanged(project, name);
+      await this.commit(key, { to: { kind: 'paneSecretReferences', reference } });
     });
   }
 
   private loginIndex(): Record<string, PaneLoginMeta> {
     return this.config.getConfig().paneLogins ?? {};
+  }
+
+  private isLive(kind: SecretKind, key: string): boolean {
+    const meta = this.config.getConfig()[kind]?.[key];
+    return Boolean(meta && !meta.deleted);
+  }
+
+  /**
+   * Makes one change whole. The new value is stored first, where nothing lists it yet. Then one config write
+   * lists it, marks every other copy of the name deleted and sets the website. The replaced value goes last,
+   * when nothing lists it any more. A failure before the config write leaves the secret as it was, and no sync
+   * sees a step of it: a sync's reads and writes wait in the same queue. Call it only inside `serial`.
+   */
+  private async commit(key: string, { to, start }: SecretChange): Promise<void> {
+    const records: Partial<Record<SecretKind | 'paneSecretSites', PaneSecretReferenceMeta>> = {};
+    const config = this.config.getConfig();
+    const replaced = to ? SECRET_KINDS.filter(kind => kind !== to.kind && this.isLive(kind, key)) : [];
+    for (const kind of replaced) records[kind] = { ...this.stamp(config[kind]?.[key]), deleted: true };
+    if (start && JSON.stringify(start) !== JSON.stringify(this.startSitesOf(key))) {
+      records.paneSecretSites = { ...this.stamp(this.siteIndex()[key]), ...(start.length > 0 ? { sites: start } : { deleted: true }) };
+    }
+    let undo: (() => Promise<void>) | null = null;
+    if (to) {
+      const record: PaneSecretReferenceMeta = this.stamp(config[to.kind]?.[key]);
+      if (to.sites) record.sites = to.sites;
+      if (to.kind === 'paneSecretReferences') record.reference = to.reference;
+      else undo = await this.stage(to.kind, key, to.stored);
+      records[to.kind] = record;
+      if (to.kind === 'paneSecrets') this.known.delete(key);
+    }
+    if (Object.keys(records).length === 0) return;
+    try {
+      await this.writeRecords(key, records);
+    } catch (error) {
+      // A listener of the saved config can throw after it is saved: the change stands, and undoing it would lose the value.
+      const saved = to && this.config.getConfig()[to.kind]?.[key]?.updatedAt === records[to.kind]?.updatedAt;
+      if (!saved) await undo?.();
+      throw error;
+    }
+    if (to?.kind === 'paneSecrets') this.known.set(key, { updatedAt: records.paneSecrets?.updatedAt ?? '', value: to.stored });
+    this.onLocalChange();
+    for (const kind of replaced) {
+      if (kind === 'paneSecretReferences') continue;
+      if (kind === 'paneSecrets') this.known.delete(key);
+      await this.values.remove(typedValueKey(kind, key)).catch(error => {
+        console.warn(`[PaneSecrets] Could not remove the replaced value of ${key}; nothing uses it: ${reasonOf(error)}`);
+      });
+    }
+  }
+
+  /** One config write for every record of `key` that changes. */
+  private async writeRecords(key: string, records: Partial<Record<SecretKind | 'paneSecretSites', PaneSecretReferenceMeta>>): Promise<void> {
+    await this.config.updateConfigWith(config => {
+      const updates: Partial<AppConfig> = {};
+      for (const index of [...SECRET_KINDS, 'paneSecretSites'] as const) {
+        const record = records[index];
+        if (record) updates[index] = { ...config[index], [key]: record };
+      }
+      return updates;
+    });
+  }
+
+  /** Stores `text` as the value of `key`; returns what puts back the value it replaced, if the change then fails. */
+  private async stage(kind: TypedKind, key: string, text: string): Promise<() => Promise<void>> {
+    const account = typedValueKey(kind, key);
+    const before = await this.values.read(account).catch(() => null);
+    try {
+      await this.values.write(account, text);
+    } catch (error) {
+      throw this.writeFailed(key, reasonOf(error));
+    }
+    return async () => {
+      try {
+        if (before !== null) await this.values.write(account, before);
+        // A listed value that could not be read before keeps the new one, which is better than none.
+        else if (!this.isLive(kind, key)) await this.values.remove(account);
+      } catch (error) {
+        console.warn(`[PaneSecrets] Could not undo a failed change to ${key}: ${reasonOf(error)}`);
+      }
+    };
   }
 
   /** This host and now, or just after `current` when a host whose clock runs ahead made it, so a change here still beats it. */
@@ -479,92 +584,85 @@ export class PaneSecretStore {
   /** Saves where agents start with a normal secret; none clears it. Refused for a strict one, whoever asks. */
   async setStartSites(project: string, name: string, typed: readonly string[]): Promise<PaneSecretSummary> {
     validatePaneSecretAddress(project, name);
-    if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
-    if (!this.has(project, name)) throw secretNotFound(project, name);
-    await this.writeStartSites(project, name, typedSites(typed));
-    return this.summaryOf(project, name);
+    const start = typedSites(typed);
+    return this.serial(async () => {
+      if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
+      if (!this.has(project, name)) throw secretNotFound(project, name);
+      await this.commit(paneSecretKey(project, name), { start });
+      return this.summaryOf(project, name);
+    });
   }
 
-  private async writeStartSites(project: string, name: string, sites: string[]): Promise<void> {
-    const key = paneSecretKey(project, name);
-    if (JSON.stringify(sites) === JSON.stringify(this.startSitesOf(key))) return;
-    return this.serial(async () => {
-      const stamped = this.stamp(this.siteIndex()[key]);
-      const meta: PaneSecretSitesMeta = sites.length > 0 ? { ...stamped, sites } : { ...stamped, deleted: true };
-      await this.config.updateConfigWith(config => ({ paneSecretSites: { ...config.paneSecretSites, [key]: meta } }));
-      this.onLocalChange();
-    });
+  /** Refuses an edit of a website that is no longer what the person saw when they made it. */
+  private checkWebsite(project: string, name: string, was: PaneSecretWebsite | undefined): void {
+    if (!was) return;
+    const strict = this.sitesOf(project, name);
+    const sites = strict ?? this.startSitesOf(paneSecretKey(project, name));
+    if (!this.has(project, name) || was.strict !== Boolean(strict) || JSON.stringify(was.sites) !== JSON.stringify(sites)) throw secretChanged(project, name);
   }
 
   /**
    * Saves `project/name` as a normal secret that starts at `sites`, with a new `value` or the one it has.
-   * Only the person does this, from Settings: it is how a strict secret stops being one. The plain copy is
-   * stored before the strict one is deleted, so a failure partway leaves the secret strict and whole.
+   * Only the person does this, from Settings: it is how a strict secret stops being one. `was` is the
+   * website they edited.
    */
-  async setNormal(project: string, name: string, sites: readonly string[], value?: string): Promise<void> {
+  async setNormal(project: string, name: string, sites: readonly string[], value?: string, was?: PaneSecretWebsite): Promise<void> {
     validatePaneSecretAddress(project, name);
-    const start = sites.length > 0 ? checkedSites(sites) : [];
-    const key = paneSecretKey(project, name);
-    const reference = this.referenceOf(project, name);
-    if (reference) {
-      if (value !== undefined) throw secretIsReference(project, name);
-      await this.writeStartSites(project, name, start);
-      if (this.sitesOf(project, name)) await this.setReference(project, name, reference, null);
-      return;
-    }
+    const start = startingSites(sites);
     if (value !== undefined) checkValue(value);
-    const strict = this.typedLoginSites(key) !== null;
-    if (value === undefined && !strict && !this.hasPlain(key)) throw secretNotFound(project, name);
-    const plain = value ?? (strict ? (await this.readTypedLogin(project, name)).value : undefined);
-    if (plain !== undefined) await this.writePlain(project, name, plain);
-    await this.writeStartSites(project, name, start);
-    if (strict) await this.deleteTyped(project, name, 'paneLogins');
+    return this.serial(async () => {
+      this.checkWebsite(project, name, was);
+      const key = paneSecretKey(project, name);
+      const reference = this.referenceOf(project, name);
+      const strict = this.sitesOf(project, name) !== null;
+      if (reference) {
+        if (value !== undefined) throw secretIsReference(project, name);
+        await this.commit(key, { to: strict ? { kind: 'paneSecretReferences', reference } : undefined, start });
+        return;
+      }
+      if (value === undefined && !this.has(project, name)) throw secretNotFound(project, name);
+      const stored = value ?? (strict ? (await this.readTypedLogin(project, name)).value : undefined);
+      await this.commit(key, { to: stored === undefined ? undefined : { kind: 'paneSecrets', stored }, start });
+    });
   }
 
   /**
    * Makes `project/name` a login for exactly `sites`, or changes a login's sites. Only the person does
    * this, from Settings. A plain secret moves: its copies are deleted here and, through sync, on every
-   * host, so no command gets it any more. A reference takes the sites with its next lease.
+   * host, so no command gets it any more. A reference takes the sites with its next lease. `was` is the
+   * website they edited.
    */
-  async setSites(project: string, name: string, sites: readonly string[]): Promise<void> {
+  async setSites(project: string, name: string, sites: readonly string[], was?: PaneSecretWebsite): Promise<void> {
     validatePaneSecretAddress(project, name);
-    const reference = this.referenceOf(project, name);
-    if (reference) {
-      await this.setReference(project, name, reference, sites);
-      return;
-    }
-    const key = paneSecretKey(project, name);
-    const typed = this.typedLoginSites(key) !== null;
-    const value = typed ? (await this.readTypedLogin(project, name)).value : await this.read(project, name);
-    await this.setLogin(project, name, value, sites);
-  }
-
-  /** Saves a typed login, replacing any plain secret of that name. Only the person does this. */
-  async setLogin(project: string, name: string, value: string, sites: readonly string[]): Promise<void> {
-    const chosen = this.checkedLogin(project, name, value, sites);
-    await this.writeLogin(project, name, value, chosen);
-    if (this.hasPlain(paneSecretKey(project, name))) await this.deletePlain(project, name);
-  }
-
-  private checkedLogin(project: string, name: string, value: string, sites: readonly string[]): string[] {
-    validatePaneSecretAddress(project, name);
-    if (this.referenceOf(project, name)) throw secretIsReference(project, name);
-    checkValue(value);
-    return checkedSites(sites);
-  }
-
-  private writeLogin(project: string, name: string, value: string, sites: string[]): Promise<void> {
+    const chosen = checkedSites(sites);
     return this.serial(async () => {
+      this.checkWebsite(project, name, was);
       const key = paneSecretKey(project, name);
-      try {
-        await this.values.write(loginValueKey(key), encodeLogin({ sites, value }));
-      } catch (error) {
-        throw this.writeFailed(key, reasonOf(error));
+      const reference = this.referenceOf(project, name);
+      if (reference) {
+        await this.commit(key, { to: { kind: 'paneSecretReferences', reference, sites: chosen } });
+        return;
       }
-      const meta: PaneLoginMeta = { ...this.stamp(this.loginIndex()[key]), sites };
-      await this.config.updateConfigWith(config => ({ paneLogins: { ...config.paneLogins, [key]: meta } }));
-      this.onLocalChange();
+      if (!this.has(project, name)) throw secretNotFound(project, name);
+      const value = this.isLive('paneLogins', key) ? (await this.readTypedLogin(project, name)).value : await this.readPlain(key);
+      await this.commitLogin(key, value, chosen);
     });
+  }
+
+  /** Saves a typed login, replacing any plain secret of that name. Only the person does this. `was` is the website they edited. */
+  async setLogin(project: string, name: string, value: string, sites: readonly string[], was?: PaneSecretWebsite): Promise<void> {
+    validatePaneSecretAddress(project, name);
+    checkValue(value);
+    const chosen = checkedSites(sites);
+    return this.serial(async () => {
+      this.checkWebsite(project, name, was);
+      if (this.referenceOf(project, name)) throw secretIsReference(project, name);
+      await this.commitLogin(paneSecretKey(project, name), value, chosen);
+    });
+  }
+
+  private commitLogin(key: string, value: string, sites: string[]): Promise<void> {
+    return this.commit(key, { to: { kind: 'paneLogins', stored: encodeLogin({ sites, value }), sites } });
   }
 
   private writeFailed(key: string, reason: string): PaneError {
@@ -615,7 +713,7 @@ export class PaneSecretStore {
       return { value: leased.value, sites };
     }
     if (!listed) {
-      if (!this.hasPlain(key)) throw secretNotFound(project, name);
+      if (!this.isLive('paneSecrets', key)) throw secretNotFound(project, name);
       return { value: await this.readPlain(key), ...start };
     }
     const login = await this.readTypedLogin(project, name);
@@ -635,11 +733,6 @@ export class PaneSecretStore {
     const run = this.queue.then(work, work);
     this.queue = run.catch(() => undefined);
     return run;
-  }
-
-  private hasPlain(key: string): boolean {
-    const meta = this.index()[key];
-    return Boolean(meta && !meta.deleted);
   }
 
   /** Live typed secrets and logins, sorted by project then name. A login hides a plain secret of its name. */
@@ -665,17 +758,26 @@ export class PaneSecretStore {
   /** Whether `project/name` exists here: typed, a login, or as a 1Password reference. */
   has(project: string, name: string): boolean {
     const key = paneSecretKey(project, name);
-    return this.hasPlain(key) || this.typedLoginSites(key) !== null || this.referenceOf(project, name) !== null;
+    return this.isLive('paneSecrets', key) || this.typedLoginSites(key) !== null || this.referenceOf(project, name) !== null;
   }
 
-  /** The person's own new value for `project/name`: a login keeps its sites, anything else is `set`. */
-  async replaceValue(project: string, name: string, value: string): Promise<{ replaced: boolean }> {
-    const key = paneSecretKey(project, name);
-    const sites = this.referenceOf(project, name) ? null : this.typedLoginSites(key);
-    if (!sites) return this.set(project, name, value);
+  /**
+   * The person's own new value for `project/name`: a login keeps its sites, anything else is `set`.
+   * `existing` refuses one deleted since they opened it, so an edit never brings it back.
+   */
+  async replaceValue(project: string, name: string, value: string, existing = false): Promise<{ replaced: boolean }> {
+    validatePaneSecretAddress(project, name);
     checkValue(value);
-    await this.writeLogin(project, name, value, sites);
-    return { replaced: true };
+    return this.serial(async () => {
+      const key = paneSecretKey(project, name);
+      const replaced = this.has(project, name);
+      if (existing && !replaced) throw secretNotFound(project, name);
+      if (this.referenceOf(project, name)) throw secretIsReference(project, name);
+      const sites = this.typedLoginSites(key);
+      if (sites) await this.commitLogin(key, value, sites);
+      else await this.commit(key, { to: { kind: 'paneSecrets', stored: value } });
+      return { replaced };
+    });
   }
 
   /**
@@ -685,72 +787,52 @@ export class PaneSecretStore {
   async set(project: string, name: string, value: string, sites?: readonly string[]): Promise<{ replaced: boolean; secret: PaneSecretSummary }> {
     validatePaneSecretAddress(project, name);
     checkValue(value);
-    if (this.referenceOf(project, name)) throw secretIsReference(project, name);
-    if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
     const start = sites && typedSites(sites);
-    const replaced = this.has(project, name);
-    await this.writePlain(project, name, value);
-    if (start) await this.writeStartSites(project, name, start);
-    return { replaced, secret: this.summaryOf(project, name) };
-  }
-
-  private writePlain(project: string, name: string, value: string): Promise<void> {
     return this.serial(async () => {
-      const key = paneSecretKey(project, name);
-      try {
-        await this.values.write(key, value);
-      } catch (error) {
-        throw this.writeFailed(key, reasonOf(error));
-      }
-      const meta = this.stamp(this.index()[key]);
-      await this.config.updateConfigWith(config => ({ paneSecrets: { ...config.paneSecrets, [key]: meta } }));
-      this.known.set(key, { updatedAt: meta.updatedAt, value });
-      this.onLocalChange();
+      if (this.referenceOf(project, name)) throw secretIsReference(project, name);
+      if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
+      const replaced = this.has(project, name);
+      await this.commit(paneSecretKey(project, name), { to: { kind: 'paneSecrets', stored: value }, start });
+      return { replaced, secret: this.summaryOf(project, name) };
     });
   }
 
-  /** Delete `project/name` here; the deletion reaches other hosts on the next sync. */
-  async delete(project: string, name: string): Promise<void> {
+  /**
+   * Delete `project/name` here; the deletion reaches other hosts on the next sync. The person's delete covers
+   * every kind, known here or not, so it also removes a copy that a host out of reach has since made strict,
+   * normal or a 1Password one. An agent's covers only the copy this host lists, and never a strict one.
+   */
+  async delete(project: string, name: string, by: 'person' | 'agent' = 'person'): Promise<void> {
     validatePaneSecretAddress(project, name);
-    if (!this.has(project, name)) throw secretNotFound(project, name);
-    if (this.referenceOf(project, name)) await this.deleteReference(project, name);
-    else await this.deleteTypedCopies(project, name);
-    // So a new secret of this name starts with no website.
-    await this.writeStartSites(project, name, []);
-  }
-
-  private async deleteTypedCopies(project: string, name: string): Promise<void> {
-    const key = paneSecretKey(project, name);
-    const login = this.typedLoginSites(key) !== null;
-    // The plain copy too, when one is left under a login's name, so deleting the login never brings it back.
-    if (this.hasPlain(key)) await this.deletePlain(project, name);
-    if (login) await this.deleteTyped(project, name, 'paneLogins');
-  }
-
-  private deletePlain(project: string, name: string): Promise<void> {
-    return this.deleteTyped(project, name, 'paneSecrets');
-  }
-
-  private async deleteTyped(project: string, name: string, index: 'paneSecrets' | 'paneLogins'): Promise<void> {
     return this.serial(async () => {
       const key = paneSecretKey(project, name);
-      // The value first, so a refused removal leaves the secret listed and the delete can be retried.
-      try {
-        await this.values.remove(index === 'paneLogins' ? loginValueKey(key) : key);
-      } catch (error) {
-        throw new PaneError(
-          'SECRET_WRITE_FAILED',
-          `Pane could not delete ${key}: ${reasonOf(error)}. The secret is still saved.`,
-          this.values.storage().kind === 'keychain'
-            ? 'Unlock the login keychain in Keychain Access, then delete it again.'
-            : 'Check that Pane can write to its data directory, then delete it again.',
-        );
-      }
-      const meta: PaneSecretMeta = { ...this.stamp(this.config.getConfig()[index]?.[key]), deleted: true };
-      await this.config.updateConfigWith(config => ({ [index]: { ...config[index], [key]: meta } }));
-      if (index === 'paneSecrets') this.known.delete(key);
+      // Deleting a strict secret and saving a normal one of its name would take it off its sites.
+      if (by === 'agent' && this.sitesOf(project, name)) throw secretIsLogin(project, name);
+      if (!this.has(project, name)) throw secretNotFound(project, name);
+      const kinds = SECRET_KINDS.filter(kind => by === 'person' || this.isLive(kind, key));
+      for (const kind of kinds) if (kind !== 'paneSecretReferences') await this.removeValue(kind, key);
+      // The website too, so a new secret of this name starts with none.
+      const records = Object.fromEntries([...kinds, 'paneSecretSites' as const].map(index => [index, { ...this.stamp(this.config.getConfig()[index]?.[key]), deleted: true as const }]));
+      await this.writeRecords(key, records);
+      this.known.delete(key);
       this.onLocalChange();
     });
+  }
+
+  /** Removes a deleted secret's value before its listing goes, so a refused removal leaves it listed and the delete can be retried. */
+  private async removeValue(kind: TypedKind, key: string): Promise<void> {
+    try {
+      await this.values.remove(typedValueKey(kind, key));
+    } catch (error) {
+      if (!this.isLive(kind, key)) return;
+      throw new PaneError(
+        'SECRET_WRITE_FAILED',
+        `Pane could not delete ${key}: ${reasonOf(error)}. The secret is still saved.`,
+        this.values.storage().kind === 'keychain'
+          ? 'Unlock the login keychain in Keychain Access, then delete it again.'
+          : 'Check that Pane can write to its data directory, then delete it again.',
+      );
+    }
   }
 
   /**
@@ -864,23 +946,25 @@ export class PaneSecretStore {
 
   /** Typed logins, each with its sites and value together, and their deletions. Only a login whose stored sites match its list syncs. */
   async exportLoginsForSync(): Promise<Record<string, SharedCredential>> {
-    const records: Record<string, SharedCredential> = {};
-    for (const [key, meta] of Object.entries(this.loginIndex())) {
-      const address = parsePaneSecretKey(key);
-      if (!address) continue;
-      if (meta.deleted) {
-        records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
-        continue;
+    return this.serial(async () => {
+      const records: Record<string, SharedCredential> = {};
+      for (const [key, meta] of Object.entries(this.loginIndex())) {
+        const address = parsePaneSecretKey(key);
+        if (!address) continue;
+        if (meta.deleted) {
+          records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
+          continue;
+        }
+        try {
+          const login = await this.readTypedLogin(address.project, address.name);
+          if (JSON.stringify(login.sites) !== JSON.stringify(meta.sites)) throw new Error('its sites were edited outside Pane');
+          records[key] = { value: encodeLogin(login), updatedAt: meta.updatedAt, source: meta.source };
+        } catch (error) {
+          console.warn(`[PaneSecrets] Not sharing the login ${key}: ${reasonOf(error)}`);
+        }
       }
-      try {
-        const login = await this.readTypedLogin(address.project, address.name);
-        if (JSON.stringify(login.sites) !== JSON.stringify(meta.sites)) throw new Error('its sites were edited outside Pane');
-        records[key] = { value: encodeLogin(login), updatedAt: meta.updatedAt, source: meta.source };
-      } catch (error) {
-        console.warn(`[PaneSecrets] Not sharing the login ${key}: ${reasonOf(error)}`);
-      }
-    }
-    return records;
+      return records;
+    });
   }
 
   /** Saves each login newer than this host's copy. Returns the keys that changed. */
@@ -913,23 +997,25 @@ export class PaneSecretStore {
 
   /** Every live record with its value, and every deletion, for the other hosts. Unreadable values are left out. */
   async exportForSync(): Promise<Record<string, SharedCredential>> {
-    const records: Record<string, SharedCredential> = {};
-    await Promise.all(Object.entries(this.index()).map(async ([key, meta]) => {
-      if (!parsePaneSecretKey(key)) return;
-      if (meta.deleted) {
-        records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
-        return;
-      }
-      try {
-        const known = this.known.get(key);
-        const value = known?.updatedAt === meta.updatedAt ? known.value : await this.values.read(key);
-        this.known.set(key, { updatedAt: meta.updatedAt, value });
-        records[key] = { value, updatedAt: meta.updatedAt, source: meta.source };
-      } catch (error) {
-        console.warn(`[PaneSecrets] Not sharing ${key}: its value could not be read (${reasonOf(error)})`);
-      }
-    }));
-    return records;
+    return this.serial(async () => {
+      const records: Record<string, SharedCredential> = {};
+      await Promise.all(Object.entries(this.index()).map(async ([key, meta]) => {
+        if (!parsePaneSecretKey(key)) return;
+        if (meta.deleted) {
+          records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
+          return;
+        }
+        try {
+          const known = this.known.get(key);
+          const value = known?.updatedAt === meta.updatedAt ? known.value : await this.values.read(key);
+          this.known.set(key, { updatedAt: meta.updatedAt, value });
+          records[key] = { value, updatedAt: meta.updatedAt, source: meta.source };
+        } catch (error) {
+          console.warn(`[PaneSecrets] Not sharing ${key}: its value could not be read (${reasonOf(error)})`);
+        }
+      }));
+      return records;
+    });
   }
 
   /** Save each record newer than this host's copy. Returns the keys that changed. */

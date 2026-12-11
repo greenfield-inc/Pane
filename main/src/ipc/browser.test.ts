@@ -72,7 +72,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
         if (method === 'Page.captureScreenshot') return { data: pngOf(780, 1688).toString('base64') };
         if (method === 'Runtime.evaluate' && JSON.stringify(given).includes('innerWidth')) return { result: { value: { width: 800, height: 600, x: 0, y: 120, ratio: 2 } } };
         if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width: 800, height: 600 }, cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } };
-        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'load-1' } } };
         if (method === 'Page.createIsolatedWorld') return { executionContextId: 9 };
         if (method === 'Runtime.evaluate') return { result: { objectId: 'login-world' } };
         if (method === 'Runtime.callFunctionOn') return { result: { value: JSON.stringify(given).includes('this.check') ? { origin: new URL(url).origin } : {} } };
@@ -1124,6 +1124,17 @@ describe('browser tools: filling a secret', () => {
     expect(used).toEqual([]);
     expect(await call(fixture, 'fill', { ...request, confirmSite: true })).toMatchObject({ ok: true });
     expect(used).toMatchObject([{ site: 'https://login.bank.example' }]);
+    // A confirmation counts once.
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }))).toBe('ERR_BROWSER_CONFIRM_SITE');
+  });
+
+  it('takes no agent\'s confirmation for a question another agent was asked in the person\'s tab', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('persons', 'pane-a', undefined, 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }, codexInA))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true }, codexInA)).toMatchObject({ ok: true });
   });
 
   it('is only for agents that may act on the tab, in its own Pane, while the tools are on, and never for a teammate', async () => {

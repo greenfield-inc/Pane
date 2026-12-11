@@ -1772,6 +1772,9 @@ def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:
 def read_value(args: List[str], index: int, flag: str, literal_values: Set[int]) -> str:
     if index in literal_values:
         return args[index]
+    # --site "" clears the saved website.
+    if flag == "--site" and index < len(args) and args[index] == "":
+        return ""
     # repos update settings take any text, and an empty value clears the setting.
     # A bare long flag (--json) means the value was left out; --flag=value passes one literally.
     clearable = flag in REPO_SETTING_FLAGS

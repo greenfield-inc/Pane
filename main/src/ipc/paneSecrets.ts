@@ -55,6 +55,14 @@ const listSchema = boundary.object({ project: boundary.optional(boundary.string)
 const addressSchema = boundary.object({ project: boundary.string, name: boundary.string });
 const setSchema = boundary.object({ project: boundary.string, name: boundary.string, value: boundary.optional(boundary.string), sites: boundary.optional(boundary.array(boundary.string)) });
 const websiteSchema = boundary.object({ sites: boundary.array(boundary.string), strict: boundary.boolean });
+const editSchema = boundary.object({
+  project: boundary.string,
+  name: boundary.string,
+  edit: boundary.object({
+    value: boundary.optional(boundary.string),
+    website: boundary.optional(boundary.object({ sites: boundary.array(boundary.string), strict: boundary.boolean, was: websiteSchema })),
+  }),
+});
 const resolveSchema = boundary.object({ project: boundary.string, names: boundary.optional(boundary.array(boundary.string)) });
 const leaseIdSchema = boundary.object({ leaseId: boundary.nonEmptyString });
 const trustedSchema = boundary.object({ clientId: boundary.nonEmptyString });
@@ -164,9 +172,7 @@ export function registerPaneSecretHandlers(
   commandRegistry.register('runpane:secrets:delete', async (request: PaneCommandValue): Promise<PaneSecretDeleteResult> => {
     refuseRemote();
     const { project, name } = decode(request, addressSchema);
-    // Deleting a strict secret and saving a normal one of its name would take it off its sites.
-    if (secrets().sitesOf(project, name)) throw secretIsLogin(project, name);
-    await secrets().delete(project, name);
+    await secrets().delete(project, name, 'agent');
     return { ok: true, deleted: { project, name } };
   });
 
@@ -239,16 +245,22 @@ function registerSettingsChannels(ipcMain: Pick<IpcMain, 'handle'>, secrets: () 
   ipcMain.handle('pane-secrets:set-reference', (_event, project: PaneCommandValue, name: PaneCommandValue, reference: PaneCommandValue, website: PaneCommandValue) => respond(async () => {
     const request = decode({ project, name, reference, website }, boundary.object({ project: boundary.string, name: boundary.string, reference: boundary.string, website: boundary.optional(websiteSchema) }));
     const { sites, strict } = request.website ?? {};
-    const { replacedTyped } = await secrets().setReference(request.project, request.name, request.reference.trim(), strict ? sites : undefined);
-    if (sites && !strict) await secrets().setNormal(request.project, request.name, sites);
-    return replacedTyped;
+    return (await secrets().setReference(request.project, request.name, request.reference.trim(), strict ? sites : undefined, strict ? undefined : sites)).replacedTyped;
   }));
-  // A secret becomes strict, or stops being, only here: a renderer channel, which no agent, CLI or other machine reaches.
-  ipcMain.handle('pane-secrets:set-website', (_event, project: PaneCommandValue, name: PaneCommandValue, website: PaneCommandValue) => respond(async () => {
-    const request = decode({ project, name, website }, boundary.object({ project: boundary.string, name: boundary.string, website: websiteSchema }));
-    const { sites, strict } = request.website;
-    if (strict) await secrets().setSites(request.project, request.name, sites);
-    else await secrets().setNormal(request.project, request.name, sites);
+  // Edit: what the person changed, and nothing else. A secret becomes strict, or stops being, only here and in
+  // Add: renderer channels, which no agent, CLI or other machine reaches.
+  ipcMain.handle('pane-secrets:edit', (_event, project: PaneCommandValue, name: PaneCommandValue, edit: PaneCommandValue) => respond(async () => {
+    const { project: inProject, name: named, edit: { value, website } } = decode({ project, name, edit }, editSchema);
+    const store = secrets();
+    if (!website) {
+      if (value === undefined) throw invalidRequest();
+      await store.replaceValue(inProject, named, value, true);
+      return true;
+    }
+    const { sites, strict, was } = website;
+    if (!strict) await store.setNormal(inProject, named, sites, value, was);
+    else if (value === undefined) await store.setSites(inProject, named, sites, was);
+    else await store.setLogin(inProject, named, value, sites, was);
     return true;
   }));
   ipcMain.handle('pane-secrets:start-lease', (_event, request: PaneCommandValue) => respond(async () => {
@@ -297,7 +309,8 @@ function registerSettingsChannels(ipcMain: Pick<IpcMain, 'handle'>, secrets: () 
 
 /**
  * Move to 1Password: writes the typed value into a new item in the picked vault (one prompt), then
- * points the name at it, which deletes the typed copy here and, through sync, on every host.
+ * points the name at it, which deletes the typed copy here and, through sync, on every host. If that
+ * fails, the typed secret stays and the error names the item, so the person can use or delete it.
  */
 async function moveToOnePassword(store: PaneSecretStore, project: string, name: string): Promise<{ reference: string }> {
   const vault = getRuntimeConfigManager().getConfig().onePasswordMoveVault;
@@ -310,7 +323,15 @@ async function moveToOnePassword(store: PaneSecretStore, project: string, name: 
   // `read` refuses a strict secret: the person adds one from 1Password with its own reference.
   const value = await store.read(project, name);
   const reference = await onePassword().createItem(vault, `${project}/${name} (Pane)`, value);
-  await store.setReference(project, name, reference);
+  try {
+    await store.moveToReference(project, name, reference, value);
+  } catch (error) {
+    throw new PaneError(
+      error instanceof PaneError ? error.code : 'SECRET_WRITE_FAILED',
+      `Pane saved ${project}/${name} in 1Password at ${reference}, but did not switch to it: ${reasonOf(error)}. The secret here is as it was.`,
+      'Delete that 1Password item and move the secret again, or use Add from 1Password with its reference.',
+    );
+  }
   return { reference };
 }
 
