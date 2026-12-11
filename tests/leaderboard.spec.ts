@@ -14,8 +14,8 @@ const leaderboardEntries = {
   windowDays: 30 as const,
   total: 3,
   entries: [
-    { rank: 1, displayName: '@jdoe', verified: true, estimatedCostUsd: 1204.10, costIncomplete: false, outputTokens: 41_200_000, messageCount: 6102, topModel: 'claude-opus-4', installs: 1, updatedAtMs: Date.now() },
-    { rank: 2, displayName: 'quiet-heron-91c0', verified: false, estimatedCostUsd: 688.55, costIncomplete: false, outputTokens: 22_000_000, messageCount: 3880, topModel: 'claude-opus-4', installs: 1, updatedAtMs: Date.now() },
+    { rank: 1, displayName: '@jdoe', githubUsername: 'jdoe', verified: false, estimatedCostUsd: 1204.10, costIncomplete: false, outputTokens: 41_200_000, messageCount: 6102, topModel: 'claude-opus-4', installs: 1, updatedAtMs: Date.now() },
+    { rank: 2, displayName: 'quiet-heron-91c0', verified: false, suspect: true, estimatedCostUsd: 688.55, costIncomplete: true, outputTokens: 22_000_000, messageCount: 3880, topModel: 'claude-opus-4', installs: 2, updatedAtMs: Date.now() - 2 * 3_600_000 },
     { rank: 3, displayName: '@testuser', verified: true, estimatedCostUsd: 312.40, costIncomplete: false, outputTokens: 14_200_000, messageCount: 18204, topModel: 'claude-sonnet-5', installs: 1, updatedAtMs: Date.now() },
   ],
   generatedAtMs: Date.now(),
@@ -31,6 +31,27 @@ async function openUsageAndLimits(page: Page): Promise<void> {
   await page.getByRole('navigation', { name: 'Settings categories' })
     .getByRole('button', { name: 'Usage & Limits', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Usage & limits' })).toBeVisible();
+}
+
+async function openLeaderboard(page: Page, options: Parameters<typeof installElectronApiMock>[1]): Promise<void> {
+  await installElectronApiMock(page, { initialProjects: [project], activeProjectId: project.id, ...options });
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await gotoApp(page);
+  await openUsageAndLimits(page);
+  await page.getByRole('tab', { name: 'Leaderboard' }).click();
+}
+
+function joined(lastSubmittedAtMs: number) {
+  return { optIn: true, lastRank: 3, lastDisplayName: '@testuser', lastSubmittedAtMs, doNotTrack: false };
+}
+
+function sendNowCalls(page: Page): Promise<number> {
+  return page.evaluate(() => (
+    // SAFETY: The Electron API mock installs this test-only accessor before navigation.
+    window as typeof window & {
+      __paneTestElectronMock: { getInvokeCalls: (channel: string) => unknown[] };
+    }
+  ).__paneTestElectronMock.getInvokeCalls('leaderboard:send-now').length);
 }
 
 async function capture(page: Page, testInfo: TestInfo, filename: string): Promise<void> {
@@ -87,7 +108,7 @@ test('leaderboard tab shows joined banner when opted in', async ({ page }, testI
     activeProjectId: project.id,
     initialLeaderboardStatus: {
       optIn: true,
-      lastRank: 3,
+      lastRank: 8,
       lastDisplayName: '@testuser',
       lastSubmittedAtMs: Date.now() - 60_000,
       doNotTrack: false,
@@ -100,10 +121,10 @@ test('leaderboard tab shows joined banner when opted in', async ({ page }, testI
   await openUsageAndLimits(page);
   await page.getByRole('tab', { name: 'Leaderboard' }).click();
 
-  // Joined banner — sendNow auto-fires on tab visit and the mock returns rank 1
+  // The banner shows the rank the board has now, not the one saved with the last submission
   const banner = page.getByText("You're on the leaderboard");
   await expect(banner).toBeVisible();
-  await expect(page.getByText('ranked #1')).toBeVisible();
+  await expect(page.getByText('ranked #3')).toBeVisible();
 
   // Send now and Leave buttons
   await expect(page.getByRole('button', { name: 'Send now' })).toBeVisible();
@@ -113,6 +134,9 @@ test('leaderboard tab shows joined banner when opted in', async ({ page }, testI
   const userRow = page.locator('tr').filter({ hasText: 'you' });
   await expect(userRow).toBeVisible();
   await expect(userRow.getByText('@testuser')).toBeVisible();
+
+  // Sent a minute ago, so opening the tab does not send again
+  expect(await sendNowCalls(page)).toBe(0);
 
   await capture(page, testInfo, '02-leaderboard-joined.png');
 });
@@ -171,4 +195,66 @@ test('DO_NOT_TRACK disables join button', async ({ page }, testInfo) => {
   await expect(page.getByText('DO_NOT_TRACK is set')).toBeVisible();
 
   await capture(page, testInfo, '04-do-not-track.png');
+});
+
+test('rows mark incomplete costs, unverified figures and several machines', async ({ page }) => {
+  await openLeaderboard(page, { initialLeaderboard: leaderboardEntries });
+
+  const row = page.locator('tr').filter({ hasText: 'quiet-heron-91c0' });
+  await expect(row.getByText('$688.55')).toBeVisible();
+  await expect(row.getByTitle('Some models have no published API price')).toHaveText('~');
+  await expect(row.getByRole('img', { name: 'Unverified figures' })).toBeVisible();
+  await expect(row.getByText('2 machines')).toBeVisible();
+  await expect(row).toHaveAttribute('title', 'updated 2h ago');
+
+  // A GitHub name links to its profile either way; only a verified one gets the check mark
+  const unverified = page.locator('tr').filter({ hasText: '@jdoe' });
+  await expect(unverified.getByRole('button', { name: '@jdoe', exact: true })).toBeVisible();
+  await expect(unverified.getByTitle('GitHub verified')).toBeHidden();
+  await expect(page.locator('tr').filter({ hasText: '@testuser' }).getByTitle('GitHub verified')).toBeVisible();
+});
+
+test('the 7d and 30d windows show their own boards, and the banner keeps the 30-day rank', async ({ page }, testInfo) => {
+  await openLeaderboard(page, {
+    initialLeaderboardStatus: joined(Date.now()),
+    initialLeaderboard: leaderboardEntries,
+    initialLeaderboard7d: {
+      ...leaderboardEntries,
+      windowDays: 7,
+      entries: [{ ...leaderboardEntries.entries[2], rank: 1, estimatedCostUsd: 77.7 }],
+    },
+  });
+  const windows = page.getByRole('group', { name: 'Leaderboard window' });
+  await expect(windows.getByRole('button', { name: '30d' })).toHaveAttribute('aria-pressed', 'true');
+
+  await windows.getByRole('button', { name: '7d', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Est. cost (7d)' })).toBeVisible();
+  await expect(page.getByText('$77.70')).toBeVisible();
+  await expect(page.getByText('@jdoe')).toBeHidden();
+  await expect(page.getByText('ranked #3 over 30 days')).toBeVisible();
+  await capture(page, testInfo, '05-seven-days.png');
+
+  await windows.getByRole('button', { name: '30d' }).click();
+  await expect(page.getByText('@jdoe')).toBeVisible();
+});
+
+test('opening the tab sends usage again once the last submission is 15 minutes old', async ({ page }) => {
+  await openLeaderboard(page, {
+    initialLeaderboardStatus: joined(Date.now() - 16 * 60_000),
+    initialLeaderboard: leaderboardEntries,
+  });
+  // React's dev build mounts the tab twice, so the count can be two
+  await expect.poll(() => sendNowCalls(page)).toBeGreaterThan(0);
+});
+
+test('leaving takes the person off the table at once', async ({ page }) => {
+  await openLeaderboard(page, {
+    initialLeaderboardStatus: joined(Date.now()),
+    initialLeaderboard: leaderboardEntries,
+    leaderboardAfterLeave: { ...leaderboardEntries, total: 2, entries: leaderboardEntries.entries.slice(0, 2) },
+  });
+  await expect(page.locator('tr').filter({ hasText: '@testuser' })).toBeVisible();
+  await page.getByRole('button', { name: 'Leave' }).click();
+  await expect(page.getByRole('heading', { name: 'Join the leaderboard' })).toBeVisible();
+  await expect(page.locator('tr').filter({ hasText: '@testuser' })).toBeHidden();
 });

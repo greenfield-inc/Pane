@@ -58,6 +58,19 @@ describe('convertPricing', () => {
     expect(price?.cacheWritePerMTok).toBe(30);
   });
 
+  it('keeps the bundled cache discount when cache_read is missing', () => {
+    // Bundled claude-opus-5-5 reads its cache at 5% of input.
+    const price = convertPricing('claude-opus-5.5', { prompt: '0.000006', completion: '0.00003' });
+    expect(price?.cacheReadPerMTok).toBeCloseTo(0.3, 9);
+    expect(convertPricing('some-new-model', { prompt: '0.000006', completion: '0.00003' })?.cacheReadPerMTok).toBe(6);
+  });
+
+  it('reads the 1-hour cache write rate', () => {
+    expect(convertPricing('claude-opus-5.5', {
+      prompt: '0.000004', completion: '0.00002', input_cache_write_1h: '0.000008',
+    })?.cacheWrite1hPerMTok).toBe(8);
+  });
+
   it('defaults missing cache_write to the input rate (OpenAI convention)', () => {
     const price = convertPricing('gpt-5', {
       prompt: '0.00000125',

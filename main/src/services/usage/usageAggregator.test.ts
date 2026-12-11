@@ -49,12 +49,13 @@ function seed(options: {
   output?: number;
   cacheRead?: number;
   cacheWrite?: number;
+  cacheWrite1h?: number;
   cwd?: string | null;
 }) {
   seq += 1;
   db.prepare(`
-    INSERT INTO usage_events (id, provider, timestamp_ms, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cwd, source_path)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO usage_events (id, provider, timestamp_ms, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, cwd, source_path)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     `e${seq}`,
     options.provider ?? 'claude',
@@ -64,6 +65,7 @@ function seed(options: {
     options.output ?? 0,
     options.cacheRead ?? 0,
     options.cacheWrite ?? 0,
+    options.cacheWrite1h ?? 0,
     options.cwd ?? null,
     '/t.jsonl'
   );
@@ -398,5 +400,43 @@ describe('resolveReportRange', () => {
   it('never returns an inverted range', () => {
     const range = resolveReportRange({ fromMs: NOW, toMs: NOW - DAY_MS }, NOW, 30);
     expect(range.fromMs).toBeLessThanOrEqual(range.toMs);
+  });
+});
+
+describe('getByModel order', () => {
+  it('puts the costliest model first, counting cache tokens', () => {
+    seed({ timestampMs: NOW, model: 'claude-haiku-4-5', input: 1_000 });
+    seed({ timestampMs: NOW, model: 'claude-opus-5', input: 1, cacheRead: 50_000_000 });
+    seed({ timestampMs: NOW, model: 'unpriced-small', input: 1 });
+    seed({ timestampMs: NOW, model: 'unpriced-large', cacheRead: 9 });
+
+    expect(aggregator.getByModel(NOW - DAY_MS, NOW).map(row => row.model))
+      .toEqual(['claude-opus-5', 'claude-haiku-4-5', 'unpriced-large', 'unpriced-small']);
+  });
+});
+
+describe('getLeaderboardUsage', () => {
+  it('splits the last 30 UTC days by date and model, and the totals cover exactly those days', () => {
+    // NOW is noon on 15 May, so the window opens at midnight on 16 April.
+    const windowStart = Date.UTC(2026, 3, 16);
+    seed({ timestampMs: windowStart - 1, input: 5_000 });
+    seed({ timestampMs: windowStart, input: 10, output: 1 });
+    seed({ timestampMs: Date.UTC(2026, 4, 14, 23, 59, 59, 999), input: 20, cwd: '/a' });
+    seed({ timestampMs: Date.UTC(2026, 4, 14, 1), input: 30, cwd: '/b' });
+    seed({ timestampMs: NOW - 1, provider: 'codex', model: 'gpt-5', output: 7, cacheRead: 3 });
+    seed({ timestampMs: NOW - 2, cacheWrite: 100, cacheWrite1h: 40 });
+
+    const { daily, totals, byModel } = aggregator.getLeaderboardUsage(NOW, 30);
+
+    expect(daily).toEqual([
+      { date: '2026-04-16', models: [expect.objectContaining({ model: 'claude-sonnet-5', provider: 'claude', inputTokens: 10, outputTokens: 1, messageCount: 1 })] },
+      { date: '2026-05-14', models: [expect.objectContaining({ inputTokens: 50, messageCount: 2 })] },
+      { date: '2026-05-15', models: [
+        expect.objectContaining({ cacheCreationTokens: 100, cacheCreation1hTokens: 40 }),
+        expect.objectContaining({ model: 'gpt-5', provider: 'codex', outputTokens: 7, cacheReadTokens: 3 }),
+      ] },
+    ]);
+    expect(totals).toMatchObject({ inputTokens: 60, totalTokens: 171, cacheCreation1hTokens: 40, messageCount: 5 });
+    expect(byModel.reduce((sum, row) => sum + row.totalTokens, 0)).toBe(171);
   });
 });

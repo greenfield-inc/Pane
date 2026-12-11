@@ -57,6 +57,11 @@ function readCacheCreation(usage: JsonObject): number {
   return 0;
 }
 
+/** The 1-hour part of the cache writes; only the breakdown object states it. */
+function readCacheCreation1h(usage: JsonObject, cacheCreationTokens: number): number {
+  return Math.min(asNumber(asObject(usage.cache_creation)?.ephemeral_1h_input_tokens), cacheCreationTokens);
+}
+
 function buildEvent(
   provider: UsageProvider,
   usage: JsonObject,
@@ -78,6 +83,7 @@ function buildEvent(
     outputTokens,
     cacheReadTokens,
     cacheCreationTokens,
+    cacheCreation1hTokens: readCacheCreation1h(usage, cacheCreationTokens),
     agentSessionId: meta.agentSessionId,
     messageId: meta.messageId,
     cwd: meta.cwd,
@@ -97,6 +103,8 @@ export function parseClaudeLine(value: JsonValue, fallbackTimestampMs: number): 
 
   const message = asObject(record.message);
   if (!message) return null;
+  // Claude Code writes its own error notices as assistant turns; no model ran.
+  if (message.model === '<synthetic>') return null;
 
   const usage = asObject(message.usage);
   if (!usage) return null;
@@ -122,6 +130,8 @@ export interface CodexParseContext {
   model: string | null;
   sessionId: string | null;
   cwd: string | null;
+  /** The session's running total at the last counted event, to recognise a repeat of it. */
+  lastTotalUsageKey: string | null;
   /** Newest quota state seen in this file, keyed by `${limitId}:${scope}`. */
   rateLimits: Map<string, UsageRateLimitSample>;
 }
@@ -141,6 +151,7 @@ export interface CodexContextSnapshot {
   model: string | null;
   sessionId: string | null;
   cwd: string | null;
+  lastTotalUsageKey: string | null;
 }
 
 export function createCodexContext(seed?: CodexContextSnapshot | null): CodexParseContext {
@@ -148,13 +159,19 @@ export function createCodexContext(seed?: CodexContextSnapshot | null): CodexPar
     model: seed?.model ?? null,
     sessionId: seed?.sessionId ?? null,
     cwd: seed?.cwd ?? null,
+    lastTotalUsageKey: seed?.lastTotalUsageKey ?? null,
     rateLimits: new Map(),
   };
 }
 
 /** What a later pass needs to attribute usage the same way this one did. */
 export function snapshotCodexContext(context: CodexParseContext): CodexContextSnapshot {
-  return { model: context.model, sessionId: context.sessionId, cwd: context.cwd };
+  return {
+    model: context.model,
+    sessionId: context.sessionId,
+    cwd: context.cwd,
+    lastTotalUsageKey: context.lastTotalUsageKey,
+  };
 }
 
 /**
@@ -235,7 +252,9 @@ function collectCodexRateLimits(
  *
  * **`total_token_usage` is cumulative for the session** — summing it would
  * multiply the real figure many times over. Only `last_token_usage`, the delta
- * for the turn that just finished, may be accumulated.
+ * for the turn that just finished, may be accumulated. Codex also writes the
+ * event again when only the quota changed; the running total has not moved then,
+ * so the repeat is not counted.
  *
  * OpenAI reports `input_tokens` inclusive of `cached_input_tokens`, so the
  * cached part is subtracted out to keep the two priced separately.
@@ -269,6 +288,13 @@ export function parseCodexLine(
   const info = asObject(payload.info);
   const last = asObject(info?.last_token_usage);
   if (!last) return null;
+
+  const total = asObject(info?.total_token_usage);
+  if (context && total) {
+    const totalUsageKey = JSON.stringify(total);
+    if (totalUsageKey === context.lastTotalUsageKey) return null;
+    context.lastTotalUsageKey = totalUsageKey;
+  }
 
   const cachedInput = asNumber(last.cached_input_tokens);
   const totalInput = asNumber(last.input_tokens);

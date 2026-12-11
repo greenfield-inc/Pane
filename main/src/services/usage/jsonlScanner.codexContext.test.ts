@@ -123,6 +123,7 @@ describe('scanJsonlFile carries Codex attribution across passes', () => {
       model: 'gpt-5.1-codex',
       sessionId: 'sess-1',
       cwd: '/repo/alpha',
+      lastTotalUsageKey: null,
     });
   });
 
@@ -149,6 +150,7 @@ describe('scanJsonlFile carries Codex attribution across passes', () => {
       model: 'gpt-5.3-codex',
       sessionId: 'sess-1',
       cwd: '/repo/beta',
+      lastTotalUsageKey: null,
     });
   });
 
@@ -160,12 +162,38 @@ describe('scanJsonlFile carries Codex attribution across passes', () => {
     );
 
     // What a rotated file's stored cursor would have offered.
-    const stale = { model: 'gpt-5-codex', sessionId: 'sess-old', cwd: '/repo/gone' };
+    const stale = { model: 'gpt-5-codex', sessionId: 'sess-old', cwd: '/repo/gone', lastTotalUsageKey: null };
     const result = await scanJsonlFile(file, 'codex', 0, FALLBACK_MS, stale);
 
     expect(attribution(result)).toEqual([
       { model: 'gpt-5.1-codex', agentSessionId: 'sess-new', cwd: '/repo/alpha', inputTokens: 10 },
     ]);
+  });
+
+  it('counts a repeated token_count once, also when the repeat lands in the next pass', async () => {
+    const turn = (input: number, total: number, usedPercent: number) => JSON.stringify({
+      type: 'event_msg',
+      timestamp: '2026-05-01T10:00:00.000Z',
+      payload: {
+        type: 'token_count',
+        info: {
+          last_token_usage: { input_tokens: input, output_tokens: 2 },
+          total_token_usage: { input_tokens: total, output_tokens: 2, total_tokens: total + 2 },
+        },
+        rate_limits: { limit_id: 'codex', primary: { used_percent: usedPercent, window_minutes: 300 } },
+      },
+    });
+    await writeFile(file, `${turn(10, 10, 1)}\n${turn(10, 10, 2)}\n`, 'utf8');
+    const first = await scanJsonlFile(file, 'codex', 0, FALLBACK_MS);
+    expect(first.events.map(({ event }) => event.inputTokens)).toEqual([10]);
+
+    // The last turn has the same size as the first but moves the running total, so it counts.
+    await appendFile(file, `${turn(10, 10, 3)}\n${turn(10, 20, 4)}\n`, 'utf8');
+    const second = await scanJsonlFile(file, 'codex', first.nextOffsetBytes, FALLBACK_MS, first.context);
+    expect(second.events.map(({ event }) => event.inputTokens)).toEqual([10]);
+
+    // A repeat still carries the newest quota reading.
+    expect(first.rateLimits[0].usedPercent).toBe(2);
   });
 
   it('reports no context for Claude, whose lines each carry their own', async () => {

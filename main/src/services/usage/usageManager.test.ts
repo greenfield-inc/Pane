@@ -324,4 +324,30 @@ describe('usage polling', () => {
     expect(manager.getStatus().lastScanFinishedMs).toBeGreaterThan(finished!);
     expect(repository.countEvents()).toBe(2);
   });
+
+  it('reports each finished scan, also one that skipped a file, and not one that was stopped', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const entered = deferred();
+    const release = deferred();
+    let hold = false;
+    manager = createManager(async () => {
+      if (hold) { entered.resolve(); await release.promise; }
+      throw new Error('unreadable');
+    });
+    await transcript('.claude/projects/p/a.jsonl', 'claude');
+    const scanningWhenTold: boolean[] = [];
+    manager.onScanComplete(() => scanningWhenTold.push(manager.getStatus().scanning));
+
+    await manager.rescan();
+    await manager.rescan();
+    expect(scanningWhenTold).toEqual([false, false]);
+
+    hold = true;
+    const running = manager.rescan();
+    await entered.promise;
+    manager.stop();
+    release.resolve();
+    await running;
+    expect(scanningWhenTold).toHaveLength(2);
+  });
 });

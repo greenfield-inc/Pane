@@ -1,166 +1,254 @@
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
 import { LeaderboardService } from './leaderboardService';
-import type { UsageReport, UsageReportRequest, UsageTotals } from '../../../shared/types/usage';
-import { boundary, decodeBoundary, type JsonObject } from '../../../shared/validation/boundaryDecoder';
+import type { LeaderboardSnapshot } from '../../../shared/types/leaderboard';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+
+const INSTALL_ID = 'install_00000000-0000-4000-8000-000000000000';
+const MINUTE_MS = 60_000;
 
 const mocks = {
-  getReport: vi.fn(),
+  getLeaderboardSnapshot: vi.fn(),
   getStatus: vi.fn(),
   invoke: vi.fn(),
 };
 
-function totals(tokens: number): UsageTotals {
+function snapshot(tokens: number, machineId = 'a'.repeat(64)): LeaderboardSnapshot {
+  const counts = {
+    inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+    messageCount: tokens > 0 ? 1 : 0,
+  };
+  const totals = { ...counts, totalTokens: tokens, estimatedCostUsd: 1, costIncomplete: false, cacheSavingsUsd: 0 };
   return {
-    totalTokens: tokens, inputTokens: tokens - 2, outputTokens: 2,
-    cacheReadTokens: 0, cacheCreationTokens: 0, messageCount: 1,
-    estimatedCostUsd: 1, costIncomplete: false, cacheSavingsUsd: 0,
+    machineId,
+    totals: { ...totals, cacheCreation1hTokens: 0 },
+    byModel: tokens > 0 ? [{ ...totals, model: 'gpt-5', provider: 'codex' }] : [],
+    daily: tokens > 0
+      ? [{ date: '2026-12-10', models: [{ ...counts, cacheCreation1hTokens: 0, model: 'gpt-5', provider: 'codex' }] }]
+      : [],
   };
 }
 
-function report(tokens: number): Pick<UsageReport, 'totals' | 'byModel'> {
-  return {
-    totals: totals(tokens),
-    byModel: [{ ...totals(tokens), model: 'gpt-5', provider: 'codex' }],
-  };
-}
-
-describe('LeaderboardService usage source', () => {
+describe('LeaderboardService', () => {
+  let paneDir: string;
   let configManager: ConfigManager;
   let service: LeaderboardService;
   let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 
-  beforeEach(() => {
+  /** What the selected runtime answers. */
+  function runtimeAnswers(usage: LeaderboardSnapshot, scanning = false): void {
+    mocks.invoke.mockImplementation(async (channel: string) => ({
+      success: true, data: channel === 'usage:get-leaderboard-snapshot' ? usage : { scanning },
+    }));
+  }
+
+  function leaderboard() {
+    return configManager.getConfig().leaderboard;
+  }
+
+  function sent(call = 0) {
+    const init = fetchMock.mock.calls[call][1];
+    return { method: init?.method, body: decodeBoundary(JSON.parse(String(init?.body)), boundary.jsonObject) };
+  }
+
+  beforeEach(async () => {
     vi.clearAllMocks();
     vi.stubEnv('DO_NOT_TRACK', '0');
+    paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-leaderboard-'));
+    vi.stubEnv('PANE_DIR', paneDir);
     configManager = new ConfigManager();
-    vi.spyOn(configManager, 'getConfig').mockReturnValue({
-      gitRepoPath: '', verbose: false,
+    await configManager.initialize();
+    await configManager.updateConfig({
+      analytics: { enabled: true, installId: INSTALL_ID, githubUsername: 'windows-user' },
       leaderboard: { optIn: true },
-      analytics: { enabled: true, installId: 'windows-install', githubUsername: 'windows-user' },
     });
-    vi.spyOn(configManager, 'updateConfig').mockResolvedValue(undefined);
-    mocks.getReport.mockReturnValue(report(12));
+    runtimeAnswers(snapshot(1200));
+    mocks.getLeaderboardSnapshot.mockResolvedValue(snapshot(12));
     mocks.getStatus.mockReturnValue({ scanning: false });
-    mocks.invoke.mockImplementation(async (channel: string) => ({
-      success: true,
-      data: channel === 'usage:get-report' ? report(1200) : { scanning: false },
-    }));
-    fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
-      rank: 1, displayName: '@windows-user', verified: true, total: 10, installs: 1,
+    fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({
+      rank: 4, displayName: '@windows-user', verified: false, total: 10, installs: 1,
     })));
     vi.stubGlobal('fetch', fetchMock);
     service = new LeaderboardService(configManager, { usage: mocks, runtime: mocks });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    await fs.rm(paneDir, { recursive: true, force: true });
   });
 
-  function submittedBody(): JsonObject {
-    return decodeBoundary(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)), boundary.jsonObject);
-  }
+  describe('usage source', () => {
+    it("submits the remote machine's usage and id under this app's identity", async () => {
+      await service.submit();
 
-  it('submits remote totals with the GUI installation identity and a 30-day window', async () => {
-    const before = Date.now();
-    await service.submit();
-
-    expect(mocks.invoke).toHaveBeenCalledWith('usage:get-report', [{
-      fromMs: expect.any(Number), toMs: expect.any(Number),
-    }], expect.any(Function));
-    const request: UsageReportRequest = mocks.invoke.mock.calls[0]?.[1]?.[0];
-    expect(request.toMs! - request.fromMs!).toBe(30 * 24 * 60 * 60 * 1000);
-    expect(request.toMs).toBeGreaterThanOrEqual(before);
-    expect(mocks.getReport).not.toHaveBeenCalled();
-    expect(submittedBody()).toMatchObject({
-      installId: 'windows-install', githubUsername: 'windows-user', totalTokens: 1200,
-      windowDays: 30, byModel: [{ totalTokens: 1200, provider: 'codex' }],
+      expect(mocks.getLeaderboardSnapshot).not.toHaveBeenCalled();
+      expect(sent().body).toMatchObject({
+        schemaVersion: 2, machineId: 'a'.repeat(64), installId: INSTALL_ID, githubUsername: 'windows-user',
+        windowDays: 30, totalTokens: 1200, cacheCreation1hTokens: 0,
+        byModel: [{ model: 'gpt-5', provider: 'codex', totalTokens: 1200 }],
+        daily: [{ date: '2026-12-10', models: [{ model: 'gpt-5', provider: 'codex', inputTokens: 1200, messageCount: 1 }] }],
+      });
+      expect(leaderboard()).toMatchObject({ lastRank: 4, lastDisplayName: '@windows-user', lastMachineId: 'a'.repeat(64) });
     });
-    expect(configManager.updateConfig).toHaveBeenCalledWith({ leaderboard: expect.objectContaining({
-      lastRank: 1, lastDisplayName: '@windows-user',
-    }) });
+
+    it("submits this computer's usage when the runtime router selects local mode", async () => {
+      mocks.invoke.mockImplementation(async (_channel: string, _args: unknown[], invokeLocal: () => Promise<{ data: LeaderboardSnapshot }>) => invokeLocal());
+      await service.submit();
+      expect(sent().body).toMatchObject({ totalTokens: 12 });
+    });
+
+    it('does not upload or fall back to local usage when the backend is disconnected', async () => {
+      mocks.invoke.mockRejectedValue(new Error('Remote Pane client is not connected'));
+      await expect(service.submit()).rejects.toThrow('Remote Pane client is not connected');
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mocks.getLeaderboardSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('does not upload an incomplete backend response', async () => {
+      mocks.invoke.mockImplementation(async (channel: string) => ({
+        success: true, data: channel === 'usage:get-status' ? { scanning: false } : { totals: {}, byModel: [] },
+      }));
+      await expect(service.submit()).rejects.toThrow();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses to send a half-read index or no usage, and says why', async () => {
+      runtimeAnswers(snapshot(1200), true);
+      await expect(service.submit()).rejects.toThrow('still reading');
+      runtimeAnswers(snapshot(0));
+      await expect(service.submit()).rejects.toThrow('No agent usage');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('creates the install id when there is none', async () => {
+      await configManager.updateConfig({ analytics: { enabled: true, installId: undefined } });
+      await service.submit();
+      expect(sent().body.installId).toMatch(/^install_[0-9a-f-]{36}$/);
+    });
+
+    it('keeps the model name of an id longer than the server takes', async () => {
+      const usage = snapshot(5);
+      const arn = `arn:aws:bedrock:us-east-1:000000000000:inference-profile/${'x'.repeat(40)}/us.anthropic.claude-sonnet-5`;
+      usage.daily[0].models[0].model = arn;
+      usage.byModel[0].model = arn;
+      runtimeAnswers(usage);
+      await service.submit();
+      const body = JSON.stringify(sent().body);
+      expect(body).toContain('us.anthropic.claude-sonnet-5"');
+      expect(body).not.toContain('arn:aws');
+    });
   });
 
-  it('preserves local usage when the runtime router selects local mode', async () => {
-    mocks.invoke.mockImplementation(async (_channel: string, _args: unknown[], invokeLocal: () => Promise<{ success: boolean; data: UsageReport }>) => invokeLocal());
-    await service.submit();
-    expect(mocks.getReport).toHaveBeenCalledOnce();
-    expect(submittedBody()).toMatchObject({ totalTokens: 12 });
+  describe('joining and leaving', () => {
+    beforeEach(() => configManager.updateConfig({ leaderboard: undefined }));
+
+    it('opts in once the server accepts, with one secret for every later submission', async () => {
+      await service.join();
+      expect(leaderboard()).toMatchObject({ optIn: true, lastRank: 4 });
+      await service.submit();
+
+      const secret = sent(0).body.submitSecret;
+      expect(secret).toMatch(/^[0-9a-f]{64}$/);
+      expect(sent(1).body.submitSecret).toBe(secret);
+    });
+
+    it('stays out when the first submission fails', async () => {
+      fetchMock.mockResolvedValue(new Response('no', { status: 500 }));
+      await expect(service.join()).rejects.toThrow('500');
+      expect(service.getStatus()).toMatchObject({ optIn: false, lastRank: null });
+    });
+
+    it('explains a refused secret', async () => {
+      fetchMock.mockResolvedValue(new Response('forbidden', { status: 403 }));
+      await expect(service.join()).rejects.toThrow('another Pane install');
+    });
+
+    it('removes the machine it last sent, with its secret, also while that machine is unreachable', async () => {
+      await service.join();
+      const { submitSecret } = sent(0).body;
+      mocks.invoke.mockRejectedValue(new Error('Remote Pane client is not connected'));
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+
+      await service.leave();
+
+      expect(sent(1)).toMatchObject({
+        method: 'DELETE', body: { installId: INSTALL_ID, machineId: 'a'.repeat(64), submitSecret },
+      });
+      expect(service.getStatus()).toMatchObject({ optIn: false, lastRank: null, lastDisplayName: null, lastSubmittedAtMs: null });
+      // Joining again must be able to update the same entry.
+      expect(leaderboard()?.submitSecret).toBe(submitSecret);
+    });
+
+    it('stays out when leaving overlaps a submission in flight', async () => {
+      await service.join();
+      await Promise.all([service.submit(), service.leave()]);
+      expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(['POST', 'POST', 'DELETE']);
+      expect(leaderboard()?.optIn).toBe(false);
+    });
   });
 
-  it('does not upload or fall back to GUI usage when the backend is disconnected', async () => {
-    mocks.invoke.mockRejectedValue(new Error('Remote Pane client is not connected'));
-    await expect(service.submit()).rejects.toThrow('Remote Pane client is not connected');
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.getReport).not.toHaveBeenCalled();
-  });
+  describe('after a usage scan', () => {
+    it('submits, then not again for 15 minutes', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      await service.submitAfterScan();
+      vi.setSystemTime(Date.now() + 14 * MINUTE_MS);
+      await service.submitAfterScan();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + MINUTE_MS);
+      await service.submitAfterScan();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
 
-  it.each([
-    { success: false, error: 'Failed to build remote usage report' },
-    { success: true },
-    { success: true, data: { totals: {}, byModel: [] } },
-  ])('does not upload an unsuccessful or incomplete backend response: %j', async response => {
-    mocks.invoke.mockResolvedValue(response);
-    await expect(service.submit()).rejects.toThrow();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.getReport).not.toHaveBeenCalled();
-  });
+    it('passes quietly over a machine still scanning or without usage, and tries again next time', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      runtimeAnswers(snapshot(1200), true);
+      await service.submitAfterScan();
+      runtimeAnswers(snapshot(0));
+      await service.submitAfterScan();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
 
-  it('waits for the remote scan before the app-open submission', async () => {
-    vi.useFakeTimers();
-    let scanning = true;
-    mocks.invoke.mockImplementation(async (channel: string) => ({
-      success: true, data: channel === 'usage:get-report' ? report(1200) : { scanning },
-    }));
-    const submission = service.submitOnAppOpen();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(fetchMock).not.toHaveBeenCalled();
-    scanning = false;
-    await vi.advanceTimersByTimeAsync(1000);
-    await submission;
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(mocks.getStatus).not.toHaveBeenCalled();
-    expect(submittedBody()).toMatchObject({ totalTokens: 1200 });
-  });
+      runtimeAnswers(snapshot(1200));
+      await service.submitAfterScan();
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
 
-  it('uses remote readiness even when the GUI scan is still running', async () => {
-    vi.useFakeTimers();
-    mocks.getStatus.mockReturnValue({ scanning: true });
-    await service.submitOnAppOpen();
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(mocks.getStatus).not.toHaveBeenCalled();
-  });
-
-  it('skips the app-open submission if the remote scan exceeds the wait bound', async () => {
-    vi.useFakeTimers();
-    mocks.invoke.mockResolvedValue({ success: true, data: { scanning: true } });
-    const submission = service.submitOnAppOpen();
-    await vi.advanceTimersByTimeAsync(16_000);
-    await submission;
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.getStatus).not.toHaveBeenCalled();
-  });
-
-  it('handles a failed backend status request without an app-open upload', async () => {
-    mocks.invoke.mockRejectedValue(new Error('Backend unavailable'));
-    await expect(service.submitOnAppOpen()).resolves.toBeUndefined();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.getStatus).not.toHaveBeenCalled();
+    it('does not reject when the backend is unavailable', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      mocks.invoke.mockRejectedValue(new Error('Backend unavailable'));
+      await expect(service.submitAfterScan()).resolves.toBeUndefined();
+    });
   });
 
   it.each(['not opted in', 'DO_NOT_TRACK'])('does not read usage or submit when %s', async reason => {
     if (reason === 'DO_NOT_TRACK') {
       vi.stubEnv('DO_NOT_TRACK', '1');
       service = new LeaderboardService(configManager, { usage: mocks, runtime: mocks });
+      await expect(service.join()).rejects.toThrow('DO_NOT_TRACK');
     } else {
-      configManager.getConfig().leaderboard = { optIn: false };
+      await configManager.updateConfig({ leaderboard: { optIn: false } });
     }
     await expect(service.submit()).rejects.toThrow();
-    await service.submitOnAppOpen();
+    await service.submitAfterScan();
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reads the board for the asked window, past the CDN copy once this app changed it', async () => {
+    await service.fetchLeaderboard();
+    await service.fetchLeaderboard('7d');
+    await service.submit();
+    await service.fetchLeaderboard('7d');
+
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter(url => !url.endsWith('/submit'));
+    expect(urls[0]).toMatch(/\/api\/runpane\/leaderboard\?window=30d$/);
+    expect(urls[1]).toMatch(/\?window=7d$/);
+    expect(urls[2]).toMatch(/\?window=7d&changed=\d+$/);
   });
 });

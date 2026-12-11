@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { UsageRepository } from './usageRepository';
-import type { UsageRateLimitSample } from '../../../../shared/types/usage';
+import { UsageAggregator } from './usageAggregator';
+import { ensureUsageRollup } from './usageRollup';
+import type { UsageEvent, UsageRateLimitSample } from '../../../../shared/types/usage';
 
 const HOUR_MS = 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 7, 26, 12, 0, 0);
@@ -186,5 +188,61 @@ describe('UsageRepository.getRateLimits', () => {
 
     const limits = repo.getRateLimits(NOW);
     expect(limits).toHaveLength(2);
+  });
+});
+
+describe('UsageRepository.commitFile', () => {
+  const cursor = {
+    path: '/t.jsonl', provider: 'claude' as const, sizeBytes: 1, mtimeMs: 1, offsetBytes: 1,
+    lastScannedMs: NOW, parserVersion: 5, parseContext: null,
+  };
+  const event = (overrides: Partial<UsageEvent>): UsageEvent => ({
+    provider: 'claude', timestampMs: NOW, model: 'claude-opus-5-5', inputTokens: 10, outputTokens: 1,
+    cacheReadTokens: 0, cacheCreationTokens: 100, cacheCreation1hTokens: 40,
+    agentSessionId: null, messageId: 'msg', cwd: '/w', ...overrides,
+  });
+  const commit = (...events: UsageEvent[]) =>
+    repo.commitFile(cursor, events.map((item, index) => ({ event: item, byteOffset: index })), NOW);
+  const totals = () => new UsageAggregator(db).getTotals(NOW - HOUR_MS, NOW + 2 * HOUR_MS);
+
+  beforeEach(() => ensureUsageRollup(db));
+
+  it('keeps the largest reading of a streamed message, in the events and the hourly totals', () => {
+    expect(commit(event({ outputTokens: 1 }), event({ outputTokens: 50, timestampMs: NOW + HOUR_MS }))).toBe(1);
+    expect(commit(event({ outputTokens: 20 }))).toBe(0);
+    expect(commit(event({ outputTokens: 80 }))).toBe(0);
+
+    expect(repo.countEvents()).toBe(1);
+    expect(totals()).toMatchObject({ outputTokens: 80, inputTokens: 10, cacheCreationTokens: 100, messageCount: 1 });
+  });
+
+  it('adds the 1-hour cache column to an older database without losing its events', () => {
+    const old = createDb();
+    old.exec(`
+      CREATE TABLE usage_hourly (
+        hour_ms INTEGER NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, cwd TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL,
+        cache_creation_tokens INTEGER NOT NULL, message_count INTEGER NOT NULL,
+        first_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL,
+        PRIMARY KEY (hour_ms, provider, model, cwd)
+      ) WITHOUT ROWID;
+      CREATE TRIGGER usage_hourly_insert AFTER INSERT ON usage_events BEGIN
+        INSERT INTO usage_hourly VALUES (NEW.timestamp_ms / 3600000 * 3600000, NEW.provider, NEW.model, '', NEW.input_tokens,
+          NEW.output_tokens, NEW.cache_read_tokens, NEW.cache_creation_tokens, 1, NEW.timestamp_ms, NEW.timestamp_ms);
+      END;
+      INSERT INTO usage_events (id, provider, timestamp_ms, model, output_tokens, cache_creation_tokens, source_path)
+      VALUES ('claude:old', 'claude', ${NOW}, 'claude-opus-5-5', 7, 1000000, '/old.jsonl');
+    `);
+    db = old;
+    repo = new UsageRepository(db);
+    ensureUsageRollup(db);
+    // Every launch runs it again.
+    ensureUsageRollup(db);
+
+    expect(totals()).toMatchObject({ outputTokens: 7, cacheCreationTokens: 1_000_000, messageCount: 1 });
+    // The old write is priced at the 5-minute rate (5), the new one at the 1-hour rate (8).
+    commit(event({ inputTokens: 0, outputTokens: 0, cacheCreationTokens: 1_000_000, cacheCreation1hTokens: 1_000_000 }));
+    expect(totals().messageCount).toBe(2);
+    expect(totals().estimatedCostUsd).toBeCloseTo(5 + 8 + 7 * 20 / 1_000_000, 6);
   });
 });
