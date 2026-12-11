@@ -679,6 +679,24 @@ test.describe('Settings', () => {
     await expect(page.locator('body')).toHaveAttribute('data-project-settings-updates', '1');
   });
 
+  test('connected to a host, Import & Export says to switch to This computer and offers neither', async ({ page }) => {
+    await bootSettings(page);
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('button', { name: 'Import & Export', exact: true }).click();
+    const content = page.getByTestId('settings-content');
+    await expect(content.getByRole('button', { name: 'Export…' })).toBeEnabled();
+
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock installs this control before the app loads.
+      (window as typeof window & { __paneTestElectronMock: { setConnectionState(state: object): void } }).__paneTestElectronMock.setConnectionState({
+        mode: 'remote', status: 'connected', activeProfileId: 'build-box', activeProfileLabel: 'build-box',
+      });
+    });
+
+    await expect(content.getByText("You're connected to build-box. Choose This computer in the sidebar's host switcher to export or import this computer's setup.")).toBeVisible();
+    await expect(content.getByRole('button', { name: 'Export…' })).toBeDisabled();
+    await expect(content.getByRole('button', { name: 'Import…' })).toBeDisabled();
+  });
+
   test('says why a file was refused and changes nothing', async ({ page }) => {
     await bootSettings(page, {
       setupImportError: "Couldn't import notes.json: it isn't a Pane setup file. Nothing changed. Next: Choose a file exported from Settings › Import & Export.",
