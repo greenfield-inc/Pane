@@ -137,7 +137,7 @@ an agent requester, they are ignored with a warning.
   subtitle and the options it was given. When nobody gave a title, Pane writes
   one from the question's first sentence (never the whole text). The whole
   question, and the requester's reason when it escalated, are in the card's
-  Summary.
+  Explainer.
 - When the requester is you, or the requesting Session is gone, the question
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos

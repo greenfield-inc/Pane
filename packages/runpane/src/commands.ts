@@ -97,6 +97,8 @@ export interface ParsedArgs {
   secretFiles?: string[];
   /** `secrets lease`: the secret names, given as words. */
   secretNames?: string[];
+  /** `secrets set --site`: where agents start with the secret. */
+  secretSites?: string[];
   /** `secrets lease end --id`: the lease to end. */
   leaseId?: string;
   reason?: string;
@@ -367,6 +369,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--because', ['autopilot answer']],
   ['--reason', ['secrets request', 'secrets lease', 'autopilot close', 'todos drop']],
   ['--id', ['secrets lease end']],
+  ['--site', ['secrets set']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
   ['--wait-ms', ['devices run']],
@@ -1436,6 +1439,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     (parsed.envRemove ??= []).push(...splitList(value));
     return;
   }
+  if (flag === '--site') {
+    (parsed.secretSites ??= []).push(...splitList(value));
+    return;
+  }
   if (flag === '--only') {
     (parsed.only ??= []).push(...splitList(value));
     return;
@@ -1928,6 +1935,8 @@ const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script'
 function readValue(args: string[], index: number, flag: string, literalValues: Set<number>): string {
   const value = args[index];
   if (literalValues.has(index)) return value;
+  // --site "" clears the saved website.
+  if (flag === '--site' && value === '') return value;
   // repos update settings take any text, and an empty value clears the setting.
   // A bare long flag (--json) means the value was left out; --flag=value passes one literally.
   const clearable = REPO_SETTING_FLAGS.includes(flag);

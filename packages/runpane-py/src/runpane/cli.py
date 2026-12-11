@@ -214,6 +214,7 @@ FLAG_OWNERS = {
     "--because": ("autopilot answer",),
     "--reason": ("secrets request", "secrets lease", "autopilot close", "todos drop"),
     "--id": ("secrets lease end",),
+    "--site": ("secrets set",),
     "--kind": ("machine cleanup", "todos attach"),
     "--done-when": ("todos create", "todos update"),
     "--parent": ("todos create", "panels create"),
@@ -308,6 +309,8 @@ class ParsedArgs:
     # secrets lease: the secret names, given as words; secrets lease end --id: the lease to end.
     secret_names: Optional[List[str]] = None
     lease_id: Optional[str] = None
+    # secrets set --site: where agents start with the secret.
+    secret_sites: Optional[List[str]] = None
     reason: Optional[str] = None
     kind: Optional[str] = None
     exec_command: Optional[List[str]] = None
@@ -1489,6 +1492,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--env-remove":
         parsed.env_remove = [*(parsed.env_remove or []), *split_list(value)]
         return
+    if flag == "--site":
+        parsed.secret_sites = [*(parsed.secret_sites or []), *split_list(value)]
+        return
     if flag == "--only":
         parsed.only = [*(parsed.only or []), *split_list(value)]
         return
@@ -1776,6 +1782,9 @@ def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:
 def read_value(args: List[str], index: int, flag: str, literal_values: Set[int]) -> str:
     if index in literal_values:
         return args[index]
+    # --site "" clears the saved website.
+    if flag == "--site" and index < len(args) and args[index] == "":
+        return ""
     # repos update settings take any text, and an empty value clears the setting.
     # A bare long flag (--json) means the value was left out; --flag=value passes one literally.
     clearable = flag in REPO_SETTING_FLAGS

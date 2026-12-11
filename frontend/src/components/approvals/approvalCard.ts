@@ -176,7 +176,7 @@ function picksAnswer(item: NotifyItem, picks: readonly string[]): boolean {
   return questions.length > 0 && picks.length >= questions.length && questions.every((_, index) => Boolean(picks[index]));
 }
 
-/** The column's tabs, in order (D-224): Decide, Summary, each reference, the chat where it was asked. */
+/** The column's tabs, in order (D-224): Decide, Explainer, each reference, the chat where it was asked. */
 export type CardTab =
   | { kind: 'qa'; key: 'qa'; label: string }
   | { kind: 'summary'; key: 'summary'; label: string }
@@ -187,7 +187,7 @@ export type CardTab =
 export function cardTabs(item: NotifyItem, inChat?: string): CardTab[] {
   const tabs: CardTab[] = [
     { kind: 'qa', key: 'qa', label: 'Decide' },
-    { kind: 'summary', key: 'summary', label: 'Summary' },
+    { kind: 'summary', key: 'summary', label: 'Explainer' },
   ];
   (item.links ?? []).forEach((link, index) => tabs.push({ kind: 'link', key: `link:${index}:${link.label}`, label: link.label, link, index }));
   const origin = originPanel(item);

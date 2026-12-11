@@ -65,7 +65,7 @@ export interface StatusCard {
   /** The context with those questions written out, for a card that can't show their buttons. */
   questionsContext?: string;
   links?: NotifyLink[];
-  /** The asker's own Summary page (`summary` in needs_you), as written: maybe relative. */
+  /** The asker's own Explainer page (`summary` in needs_you), as written: maybe relative. */
   summaryPage?: string;
   /** needs_you.compact: the card's headline and subhead. */
   compact?: NotifyCompact;
@@ -342,7 +342,7 @@ export function actInLabel(title: string): string {
  */
 export function workerCard(summary: string | undefined, question: string, options: WorkerCardOptions = {}): StatusCard & { title: string; asSent?: AdmittedCard['asSent']; warnings: string[] } {
   const { summaryPath } = options;
-  // An .html passed as --summary-file is the card's Summary page, never its subtitle.
+  // An .html passed as --summary-file is the card's Explainer page, never its subtitle.
   const html = summaryPath !== undefined && /\.html?$/iu.test(summaryPath);
   const file = !html && summaryPath && options.readStatusFile ? statusFileText(summaryPath) : undefined;
   const card = html ? {} : workerReportCard(file?.text ?? summary, question);

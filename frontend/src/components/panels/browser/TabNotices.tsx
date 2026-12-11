@@ -18,7 +18,7 @@ interface TabNoticesProps {
 
 const ACTION = 'flex-shrink-0 rounded px-1.5 py-0.5 font-medium text-interactive hover:bg-surface-hover hover:text-interactive-hover';
 
-/** Lines under a browser tab's address bar: an app link to confirm, a sign-in that refuses apps, a finished download, a saved login an agent filled. */
+/** Lines under a browser tab's address bar: an app link to confirm, a sign-in that refuses apps, a finished download, a secret an agent filled. */
 export const TabNotices: React.FC<TabNoticesProps> = ({ notices, onOpenApp, onOpenSignIn, onShowInFolder, onDismiss }) => (
   <>
     {notices.map(({ key, notice }) => (

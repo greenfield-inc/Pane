@@ -19,7 +19,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
-  // An approval's Summary page, read or written from its card; nothing on the host changes.
+  // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
   'runpane:update:progress',
   // Machine health (Resources) on a linked machine; nothing on the host changes.
