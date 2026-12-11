@@ -265,6 +265,15 @@ describe('the buttons the watch offers', () => {
   });
 });
 
+describe('the watch app opening', () => {
+  it('draws its first screen without waiting for a clock', () => {
+    // With a TimelineView around the first screen, a cold start with a question waiting could stay
+    // on the launch image until the timeline's next minute.
+    const home = readFileSync(path.join(native, 'targets', 'watch', 'HomeView.swift'), 'utf8');
+    expect(home).not.toMatch(/TimelineView\s*\(/);
+  });
+});
+
 describe('a tap in the watch app', () => {
   const app = readFileSync(path.join(native, 'targets', 'watch', 'PaneWatchApp.swift'), 'utf8');
   const screens = ['HomeView.swift', 'QuestionPage.swift', 'WatchLists.swift'].map(file => readFileSync(path.join(native, 'targets', 'watch', file), 'utf8')).join('\n');
