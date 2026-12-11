@@ -57,7 +57,17 @@ page written for the person: a worker's `--summary-file`, or `summary` in a
 per decision with its number, why it came up, the screen it changes and the
 recommended pick in green, light or dark with the app. Scripts are off in it.
 Without one, Pane builds the Explainer from these fields in the same look (D-225): the two share
-one style sheet (`main/src/services/notify/approvalPageStyle.ts`). Either page
+one style sheet (`main/src/services/notify/approvalPageStyle.ts`). Pane's page
+is a TL;DR for someone who never saw the work, made only of what the asker
+gave: the subtitle, each decision with the pick, its reason and what the other
+options lead to, a to-do's question in full, where a worker stands, then where
+to read more (the asking tab and the links). What the asker left out (background,
+any consequence, a recommendation) it says once, naming the tab that holds the
+asker's own words; it never writes a consequence or a reason itself. When an
+orchestrator relays a worker's card (`--relays`), a field it leaves out or
+leaves blank keeps the worker's, and an option it repeats by label keeps the
+worker's consequence, button word and recommendation unless the relay gives
+its own (`main/src/services/notify/relayCard.ts`). Either page
 follows the light or dark theme Pane shows it in, not the system's: the machine
 that holds the approval settles the page's `prefers-color-scheme` rules for the
 screen that asks. When the machine that holds the approval sends a
@@ -97,8 +107,10 @@ its own, for a reader who never saw the Session: each item named by what it
 is, not only its id; the current state, what each option does and the risk of
 waiting; the system or document it changes, linked. It has a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
-on why it matters (up to 240 characters), 2 to 4 choices each with what it does
-(`detail`) and exactly one `recommended`, and links to every reference: files,
+saying what this is about and why a decision is needed now (up to 240
+characters; a worker's is its report's `--summary`, or `why` in `needs_you`),
+2 to 4 choices each with what happens next if it is picked (`detail`) and
+exactly one `recommended`, whose `detail` also says why, and links to every reference: files,
 PRs and other approvals. Its links are what the person reviews (PRs, HTML
 pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
 status JSON, logs, handoff notes, review findings) unless the decision needs
