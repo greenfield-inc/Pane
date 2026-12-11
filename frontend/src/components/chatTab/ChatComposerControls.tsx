@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type RefObject } from 'react';
-import { ChevronDown, Shield, ShieldOff } from 'lucide-react';
+import { ChevronDown, Shield, ShieldOff, Sparkles } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { Dropdown } from '../ui/Dropdown';
 import { choiceName, isRiskyMode, modelSummary, paneFullAccessOn, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
@@ -50,13 +50,14 @@ function Field({ control, disabled, configure }: { control: AgentChatConfigOptio
 
 /**
  * The model, then its effort muted: "Opus 5.5 Medium", read out as "Model and options: Opus 5.5 · Medium".
- * The chevron says it is a menu, so it stays at every width.
+ * The chevron says it is a menu, so it stays at every width; in a very narrow box an icon stands in for the names.
  */
 function ModelName({ arranged }: { arranged: ComposerControls }) {
   const summary = modelSummary(arranged);
   const { model, effort } = triggerLabels(arranged);
   return <>
     <span className="sr-only">Model and options: {summary}</span>
+    <Sparkles className="chat-chip-icon chat-model-icon" aria-hidden />
     {(model || !effort) && <span className="chat-model-name" aria-hidden>{model ?? summary}</span>}
     {effort && <span className="chat-model-effort" aria-hidden>{effort}</span>}
     <ChevronDown className="chat-model-chevron" aria-hidden />

@@ -145,9 +145,10 @@ for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
 }
 
 for (const [name, query, ready] of [['a read-only connection', 'host=read', '.chat-composer-footer'], ['a chat you only watch', 'watch=note', '[data-testid=chat-watch-note]']] as const) {
-  test(`${name} keeps the row under the box, without the model and mode`, async ({ page }) => {
+  test(`${name} keeps the row under the box, ending with the ring, without the model and mode`, async ({ page }) => {
     await open(page, `${query}&status=1&width=${width()}`, ready);
     await expect(bar(page).getByRole('button', { name: '2 tasks' })).toBeVisible();
+    await expect(bar(page).getByTestId('chat-context-ring')).toHaveAccessibleName('Context: 41% left');
     await expect(page.getByRole('button', { name: /Model and options|^Mode/ })).toHaveCount(0);
   });
 }

@@ -444,8 +444,9 @@ composer marks it in amber like a mode that never asks.
   setting is on; an agent with no mode shows a small amber shield only then. The row
   never wraps: the model's name is cut short first; at phone width the effort
   goes and the mode keeps only its shield; in a window dragged very narrow the
-  ring, the model and a recording's time go, then the paperclip and a mode that
-  asks, then an amber mode, and the mic and the one button stay. That menu also holds every other setting the agent
+  model menu shows an icon instead of its names and a recording's time goes, then
+  the ring, then the paperclip and a mode that asks, then an amber mode. The model
+  menu, the mic and the one button stay. That menu also holds every other setting the agent
   offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
   name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
   `thought_level`), or by its id when the agent sends none. At phone width
@@ -455,7 +456,7 @@ composer marks it in amber like a mode that never asks.
   button, with the mode in the model button's sheet. **Stop** (or Esc in the composer) cancels the turn.
   On desktop the **mic** sits left of the one button: it dictates into the message box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
-  so far show dimmed after the draft, a red dot with the elapsed time stands where the paperclip was, and **✕** and
+  so far show dimmed after the draft, a red dot with the elapsed time stands where the ring and the model were, and **✕** and
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
   Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
   ends the recording, and the message goes once its words are in the box; the button spins until then. When
@@ -501,9 +502,10 @@ composer marks it in amber like a mode that never asks.
 
   The **context ring** sits in the box's row, left of the model menu, once the
   conversation has used some context: it fills as the context window does and turns
-  amber with 20% or less left. While recording or finishing, the ring and the model menu step aside for ✕ and ✓. Clicking it opens the percentage left, the tokens
-  used, a meter and **Clear conversation**. A chat on another computer that you
-  only watch has no ring and no menus. At phone width the
+  amber with 20% or less left. While recording or finishing, the ring and the model menu step aside for the time, ✕ and ✓, and the left side stays put. Clicking it opens the percentage left, the tokens
+  used, a meter and **Clear conversation**. Where the box is hidden (read-only
+  access) or replaced (a chat on another computer that you only watch), the ring
+  ends the row under it instead, without the menus. At phone width the
   PR is its number alone, and items that don't fit scroll sideways. The
   phone app has no status row yet.
 - **Enter goes to the chat** (D-328): with a chat tab on screen and focus on

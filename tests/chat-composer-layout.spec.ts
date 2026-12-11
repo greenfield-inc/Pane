@@ -50,15 +50,15 @@ for (const width of [300, 360, 440, 520, 640]) {
   });
 }
 
-// What the person is doing never moves the box: its height and the button at its end are the same in every state.
+// What the person is doing never moves the box: its height, the paperclip and mode at its start and the button at its end are the same in every state.
 for (const width of [390, 720]) {
   test(`the box keeps its height and its buttons keep their places in every state (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
     const last = () => page.locator('.chat-composer-end button').last();
     const measure = async () => {
-      const [composer, end] = [await page.locator('.chat-composer').boundingBox(), await last().boundingBox()];
-      if (!composer || !end) throw new Error('No composer or no last button');
-      return { composer, end };
+      const [composer, end, attach, mode] = await Promise.all([page.locator('.chat-composer'), last(), page.getByRole('button', { name: 'Attach image' }), page.getByRole('button', { name: /^Mode: / })].map(item => item.boundingBox()));
+      if (!composer || !end || !attach || !mode) throw new Error('A control of the box is missing');
+      return { composer, end, attach, mode };
     };
     const input = page.locator('textarea[data-chat-composer]');
     await open(page, `width=${width}&dictation=key`);
@@ -100,7 +100,9 @@ for (const working of [false, true]) for (const width of [120, 150, 170, 200, 24
     for (const [index, a] of controls.entries()) for (const b of controls.slice(index + 1)) {
       expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5, `${a.name} and ${b.name} do not overlap`).toBe(true);
     }
-    // A model button that is there keeps its chevron whole.
+    // The model menu stays reachable: its names give way to an icon first.
+    if (width >= 150) await expect(page.getByRole('button', { name: /Model and options/ })).toBeVisible();
+    // A model button showing its name keeps its chevron whole.
     if (width > 320) {
       const model = await box(page, /Model and options/);
       const chevron = await page.locator('.chat-model-chevron').boundingBox();

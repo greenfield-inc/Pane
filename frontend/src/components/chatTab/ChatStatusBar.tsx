@@ -19,13 +19,18 @@ function useNow(active: boolean): number {
   return now;
 }
 
+/** What is left of the context window, once the conversation has used some. */
+function usedContext(context: ChatTabContextUsage | undefined) {
+  return context?.used ? contextLeft(context) : undefined;
+}
+
 const RING_RADIUS = 6.5;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 /** How full the context window is, as a ring: there once the conversation has used some, amber when little is left. */
 export function ChatContextRing({ context, onClear }: { context?: ChatTabContextUsage; onClear?: () => void }) {
-  const left = contextLeft(context);
-  if (!left || !context?.used) return null;
+  const left = usedContext(context);
+  if (!left) return null;
   const name = `Context: ${left.percent}% left`;
   return <Dropdown className="chat-status-anchor chat-context-anchor" position="top-right" width="lg" items={[]} formLabel="Context left"
     trigger={<button type="button" className="chat-context-ring" data-testid="chat-context-ring" data-tone={left?.low ? 'warning' : undefined} aria-label={name} title={`${left.percent}% of context left · ${left.detail}`}>
@@ -43,6 +48,8 @@ export function ChatContextRing({ context, onClear }: { context?: ChatTabContext
 }
 
 export interface ChatStatusBarProps {
+  /** Shows the context ring at the end, for a chat whose box is hidden or replaced. */
+  context?: ChatTabContextUsage;
   tasks?: readonly ChatTabTask[];
   pr?: ChatStatusPullRequest;
   /** The Session's agents actively working, one per tab (D-276): in a Session orchestrator's or Autopilot's chat. */
@@ -55,11 +62,12 @@ export interface ChatStatusBarProps {
 
 /**
  * The row under the chat box: the agents working in the Session, the Pane's pull request and
- * background tasks, each opening what it names. With none of them there is no row.
+ * background tasks, each opening what it names, and the context ring when the box can't show it.
+ * With none of them there is no row.
  */
-export function ChatStatusBar({ tasks = [], pr, agents = [], onOpenAgent, phone, onStopTask }: ChatStatusBarProps) {
+export function ChatStatusBar({ context, tasks = [], pr, agents = [], onOpenAgent, phone, onStopTask }: ChatStatusBarProps) {
   const now = useNow(tasks.length > 0);
-  if (!agents.length && !pr && !tasks.length) return null;
+  if (!agents.length && !pr && !tasks.length && !usedContext(context)) return null;
   const prState = pr && prStateName(pr.state, pr.draft);
   const prLabel = pr && <>#{pr.number}{prState && !phone && <> · {prState}</>}</>;
   return <div className="chat-statusline" role="toolbar" aria-label="Chat status" data-layout={phone ? 'phone' : 'desktop'}>
@@ -94,5 +102,6 @@ export function ChatStatusBar({ tasks = [], pr, agents = [], onOpenAgent, phone,
           </ul>
         </div>} />}
     </div>
+    <ChatContextRing context={context} />
   </div>;
 }

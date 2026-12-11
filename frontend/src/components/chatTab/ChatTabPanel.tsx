@@ -455,7 +455,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const stopped = view?.status === 'stopped';
-  const readOnly = useReadOnlyHost() || watchOnly !== undefined;
+  const hostReadOnly = useReadOnlyHost();
+  const readOnly = hostReadOnly || watchOnly !== undefined;
   const disabled = !connected || stopped || !view || readOnly;
   // Reading a chat starts no agent for a read-only viewer, so one nobody opened has no transcript to wait for.
   const notRunning = readOnly && !snapshot.transcript && !view?.problem && (view?.status === 'idle' || view?.status === 'stopped');
@@ -981,11 +982,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             className="chat-input" />
           </div>
           <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            {dictation.phase !== 'idle' ? <DictationRecording dictation={dictation} /> : attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Paperclip className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
+            {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Paperclip className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
             {composerRow.mode
               ? <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} phone={phone} disabled={settingsLocked} configure={configure} />
               : <ChatRiskyModeMarker setting={riskySetting(composerRow)} />}
             <div className="chat-composer-end">
+              {dictation.phase !== 'idle' && <DictationRecording dictation={dictation} />}
               <ChatContextRing context={view?.context} onClear={clearable && !disabled ? requestClear : undefined} />
               <ChatModelMenu arranged={composerRow} phone={phone} disabled={settingsLocked} configure={configure} />
               {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
@@ -993,7 +995,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             </div>
           </div>
         </ComposerPrimitive.Root>}
-        <ChatStatusBar tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
+        {/* Where the box is hidden (read-only access) or replaced (a chat you only watch), the ring sits on the row under it. */}
+        <ChatStatusBar context={hostReadOnly || (watchOnly && !('placeholder' in watchOnly)) ? view?.context : undefined} tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
           onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} />
       </div>
     </ThreadPrimitive.Root>

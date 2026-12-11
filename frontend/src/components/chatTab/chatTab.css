@@ -127,16 +127,22 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-composer-actions .chat-icon,.chat-composer-actions .chat-send { flex-shrink:0; }
 /* The box's row: the paperclip and the mode at the left; the context ring, the model, the mic and the one button at the right.
    Short of room the model's name is cut first; at phone width the effort goes and the mode keeps only its shield;
-   then the ring, the model and a recording's time go; then the paperclip, a mode that is safe, and any mode while
-   recording; then any mode (QA of D-120: a window can be dragged very narrow). The mic, or ✕ and ✓, and the one
-   button always stay. */
+   then the model shows an icon instead of its names and a recording's time goes, then the ring; then the paperclip,
+   a mode that is safe, and any mode while recording; then any mode (QA of D-120: a window can be dragged very
+   narrow). The model menu, the mic (or ✕ and ✓) and the one button always stay. */
 .chat-anchor { display:flex; min-width:0; flex:0 1 auto; }
 .chat-anchor-model { flex-shrink:1000; }
 .chat-composer-actions .chat-anchor-mode,.chat-composer-end > :not(.chat-anchor-model) { flex-shrink:0; }
-/* While recording or finishing, the model and the ring can't be used: ✕ and ✓ get their room. */
+/* While recording or finishing, the model and the ring can't be used: the time, ✕ and ✓ take their room, and the left side stays put. */
 .chat-composer-actions[data-dictating] :is(.chat-context-anchor,.chat-anchor-model) { display:none; }
 @container chat-composer (max-width:420px) { :is(.chat-mode .chat-chip-label,.chat-model-effort) { display:none; } }
-@container chat-composer (max-width:280px) { .chat-composer-actions :is(.chat-context-anchor,.chat-anchor-model,.chat-dictation-recording) { display:none; } }
+.chat-model-icon { display:none; }
+@container chat-composer (max-width:300px) {
+  .chat-composer-actions :is(.chat-model-name,.chat-model-effort,.chat-dictation-recording) { display:none; }
+  .chat-composer-actions .chat-model-icon { display:block; }
+  .chat-composer-actions :is(.chat-model,.chat-anchor-model) { min-width:0; }
+}
+@container chat-composer (max-width:260px) { .chat-composer-actions .chat-context-anchor { display:none; } }
 @container chat-composer (max-width:200px) { .chat-composer-actions > .chat-icon,.chat-composer-actions :is(.chat-anchor-mode:not(:has([data-tone=warning])),[data-dictating] .chat-anchor-mode) { display:none; } }
 @container chat-composer (max-width:140px) { .chat-composer-actions .chat-anchor-mode { display:none; } }
 .chat-chip { display:inline-flex; align-items:center; gap:6px; height:28px; min-width:0; max-width:16rem; padding:0 7px; border-radius:8px; font-size:13px; color:var(--chat-foreground); }
@@ -192,7 +198,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-mic:hover:not(:disabled) { background:var(--chat-muted); color:var(--chat-foreground); }
 .chat-dictation-spinner { width:14px; height:14px; border-radius:999px; border:2px solid color-mix(in oklab,currentColor 25%,transparent); border-top-color:currentColor; animation:chat-spin 1s linear infinite; }
 @media (prefers-reduced-motion:reduce) { .chat-dictation-spinner { animation:none; } }
-/* Recording: a red dot and the time, in the place of the box's +. */
+/* Recording: a red dot and the time, where the model and the ring were. */
 .chat-dictation-recording { display:inline-flex; flex-shrink:0; align-items:center; gap:8px; height:28px; padding:0 4px 0 8px; }
 .chat-dictation-live { width:9px; height:9px; border-radius:999px; background:var(--chat-muted-foreground); }
 .chat-dictation-live[data-on] { background:var(--color-status-error); }
@@ -216,7 +222,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
   .chat-dictation-setup .chat-chip-icon { width:16px; height:16px; }
   .chat-dictation-dot { display:block; }
 }
-.chat-composer-actions[data-layout=phone] .chat-dictation-recording { height:44px; padding-left:15px; }
+.chat-composer-actions[data-layout=phone] .chat-dictation-recording { height:44px; }
 .chat-composer-actions[data-layout=phone] .chat-dictation-setup-open { width:44px; height:44px; border-radius:999px; }
 /* While listening, the box shows the draft and the words heard so far; the text area keeps focus underneath, read-only. */
 .chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }
@@ -359,6 +365,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-command-source { margin-left:auto; flex-shrink:0; font-size:11px; color:var(--chat-muted-foreground); }
 /* The row under the composer, only while something is going on: agents working, the pull request, background tasks. */
 .chat-statusline { display:flex; align-items:center; gap:8px; min-width:0; height:28px; padding:0 7px; font-size:13px; line-height:20px; color:var(--chat-muted-foreground); }
+.chat-statusline > .chat-context-anchor { margin-left:auto; }
 .chat-status-items { display:flex; align-items:center; gap:2px; min-width:0; flex:0 1 auto; overflow-x:auto; scrollbar-width:none; }
 .chat-status-items::-webkit-scrollbar { display:none; }
 .chat-status-anchor { display:flex; flex-shrink:0; }
