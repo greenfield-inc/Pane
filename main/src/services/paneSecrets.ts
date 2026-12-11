@@ -57,6 +57,7 @@ export interface PaneSecretSitesMeta extends PaneSecretMeta {
 
 /** The config.json indexes that can hold a secret of one name: typed, typed and strict, or from 1Password. */
 const SECRET_KINDS = ['paneSecrets', 'paneLogins', 'paneSecretReferences'] as const;
+const SECRET_INDEXES = [...SECRET_KINDS, 'paneSecretSites'] as const;
 type SecretKind = (typeof SECRET_KINDS)[number];
 type TypedKind = Exclude<SecretKind, 'paneSecretReferences'>;
 
@@ -503,16 +504,21 @@ export class PaneSecretStore {
     }
   }
 
-  /** One config write for every record of `key` that changes. */
+  /** Refuses a change while config.json can't be written, before anything outside it happens. */
+  async checkSavable(): Promise<void> {
+    await this.config.updateConfigWith(() => ({}), { durable: true });
+  }
+
+  /** One config write for every record of `key` that changes. On disk when it returns: a value is removed only after that. */
   private async writeRecords(key: string, records: Partial<Record<SecretKind | 'paneSecretSites', PaneSecretReferenceMeta>>): Promise<void> {
     await this.config.updateConfigWith(config => {
       const updates: Partial<AppConfig> = {};
-      for (const index of [...SECRET_KINDS, 'paneSecretSites'] as const) {
+      for (const index of SECRET_INDEXES) {
         const record = records[index];
         if (record) updates[index] = { ...config[index], [key]: record };
       }
       return updates;
-    });
+    }, { durable: true });
   }
 
   /** Stores `text` as the value of `key`; returns what puts back the value it replaced, if the change then fails. */
@@ -535,11 +541,14 @@ export class PaneSecretStore {
     };
   }
 
-  /** This host and now, or just after `current` when a host whose clock runs ahead made it, so a change here still beats it. */
-  private stamp(current: PaneSecretMeta | undefined): PaneSecretMeta {
+  /**
+   * This host and now, or just after the newest of `replaced` when a host whose clock runs ahead made it, so a
+   * change here still beats it. 2 ms after, because a sync may have sent a deletion 1 ms after a plain record.
+   */
+  private stamp(...replaced: Array<PaneSecretMeta | undefined>): PaneSecretMeta {
     const now = this.now().getTime();
-    const replaced = current ? Date.parse(current.updatedAt) : 0;
-    return { updatedAt: new Date(replaced > now ? replaced + 1 : now).toISOString(), source: this.hostLabel() };
+    const newest = Math.max(0, ...replaced.map(meta => (meta ? Date.parse(meta.updatedAt) : 0)));
+    return { updatedAt: new Date(newest > now ? newest + 2 : now).toISOString(), source: this.hostLabel() };
   }
 
   private siteIndex(): Record<string, PaneSecretSitesMeta> {
@@ -696,9 +705,9 @@ export class PaneSecretStore {
    */
   async readLogin(project: string, name: string): Promise<StoredLogin & FillSites> {
     validatePaneSecretAddress(project, name);
-    const listed = this.sitesOf(project, name);
     const leases = this.leases();
     await leases?.ready();
+    const listed = this.sitesOf(project, name);
     const key = paneSecretKey(project, name);
     const start: FillSites = { sites: this.startSitesOf(key), anySite: true };
     // A lease can arrive before its reference has synced, but never outlives one the person removed or replaced.
@@ -714,7 +723,8 @@ export class PaneSecretStore {
     }
     if (!listed) {
       if (!this.isLive('paneSecrets', key)) throw secretNotFound(project, name);
-      return { value: await this.readPlain(key), ...start };
+      const value = await this.readPlain(key);
+      return this.isLive('paneSecrets', key) && !this.sitesOf(project, name) ? { value, ...start } : this.readLogin(project, name);
     }
     const login = await this.readTypedLogin(project, name);
     return { value: login.value, sites: login.sites.filter(site => listed.includes(site)) };
@@ -800,7 +810,9 @@ export class PaneSecretStore {
   /**
    * Delete `project/name` here; the deletion reaches other hosts on the next sync. The person's delete covers
    * every kind, known here or not, so it also removes a copy that a host out of reach has since made strict,
-   * normal or a 1Password one. An agent's covers only the copy this host lists, and never a strict one.
+   * normal or a 1Password one. An agent's covers only the copy this host lists, and is refused for one listed
+   * as strict. Every record gets one time, after all this host knows for the name: a copy made from a record
+   * of a host whose clock runs ahead can itself be older than that record.
    */
   async delete(project: string, name: string, by: 'person' | 'agent' = 'person'): Promise<void> {
     validatePaneSecretAddress(project, name);
@@ -809,10 +821,13 @@ export class PaneSecretStore {
       // Deleting a strict secret and saving a normal one of its name would take it off its sites.
       if (by === 'agent' && this.sitesOf(project, name)) throw secretIsLogin(project, name);
       if (!this.has(project, name)) throw secretNotFound(project, name);
+      await this.checkSavable();
       const kinds = SECRET_KINDS.filter(kind => by === 'person' || this.isLive(kind, key));
       for (const kind of kinds) if (kind !== 'paneSecretReferences') await this.removeValue(kind, key);
       // The website too, so a new secret of this name starts with none.
-      const records = Object.fromEntries([...kinds, 'paneSecretSites' as const].map(index => [index, { ...this.stamp(this.config.getConfig()[index]?.[key]), deleted: true as const }]));
+      const config = this.config.getConfig();
+      const deleted = { ...this.stamp(...SECRET_INDEXES.map(index => config[index]?.[key])), deleted: true as const };
+      const records = Object.fromEntries([...kinds, 'paneSecretSites' as const].map(index => [index, deleted]));
       await this.writeRecords(key, records);
       this.known.delete(key);
       this.onLocalChange();
@@ -841,20 +856,21 @@ export class PaneSecretStore {
    */
   async read(project: string, name: string): Promise<string> {
     validatePaneSecretAddress(project, name);
-    if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
     const leases = this.leases();
+    // Decided only after the waits: the secret can become strict or move during one.
+    await leases?.ready();
+    if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
     this.refuseSharedLease(project, name);
     // A lease answers first: a host can hold a lease pushed before the reference itself has synced.
-    if (leases) {
-      await leases.ready();
-      if (leases.has(project, name)) return leases.read(project, name);
-    }
+    if (leases?.has(project, name)) return leases.read(project, name);
     if (this.referenceOf(project, name)) {
       if (leases) return leases.read(project, name);
       throw secretNotFound(project, name);
     }
-    if (!this.has(project, name)) throw secretNotFound(project, name);
-    return this.readPlain(paneSecretKey(project, name));
+    const key = paneSecretKey(project, name);
+    if (!this.isLive('paneSecrets', key)) throw secretNotFound(project, name);
+    const value = await this.readPlain(key);
+    return this.isLive('paneSecrets', key) && !this.sitesOf(project, name) ? value : this.read(project, name);
   }
 
   private async readPlain(key: string): Promise<string> {
@@ -881,8 +897,27 @@ export class PaneSecretStore {
     );
   }
 
-  /** References and their removals, for the other hosts. Addresses only: a reference carries no value. */
-  exportReferencesForSync() {
+  /**
+   * Everything the other hosts get, read in one turn, so a sync never sees half a change. While a name is
+   * strict here its plain value stays here, and a deletion goes out in its place: a host that knows only
+   * plain secrets would otherwise keep offering it to commands. Not when the strict copy itself can't be sent.
+   */
+  async exportForSync() {
+    return this.serial(async () => {
+      const [paneSecrets, paneLogins] = [await this.exportPlain(), await this.exportLogins()];
+      const paneSecretReferences = this.exportReferences();
+      for (const [key, record] of Object.entries(paneSecrets)) {
+        const address = parsePaneSecretKey(key);
+        if (!address || record.value === null || !this.sitesOf(address.project, address.name)) continue;
+        if (paneLogins[key]?.value || paneSecretReferences[key]?.value) paneSecrets[key] = { ...record, value: null, updatedAt: new Date(Date.parse(record.updatedAt) + 1).toISOString() };
+        else delete paneSecrets[key];
+      }
+      return { paneSecrets, paneSecretReferences, paneLogins, paneSecretSites: this.exportStartSites() };
+    });
+  }
+
+  /** References and their removals. Addresses only: a reference carries no value. */
+  private exportReferences() {
     const records: Record<string, SharedCredential> = {};
     for (const [key, meta] of Object.entries(this.referenceIndex())) {
       if (!parsePaneSecretKey(key)) continue;
@@ -915,7 +950,7 @@ export class PaneSecretStore {
   }
 
   /** Where agents start with each normal secret, one site a line, and what was cleared. No values. */
-  exportStartSitesForSync() {
+  private exportStartSites() {
     const records: Record<string, SharedCredential> = {};
     for (const [key, meta] of Object.entries(this.siteIndex())) {
       if (!parsePaneSecretKey(key)) continue;
@@ -945,26 +980,24 @@ export class PaneSecretStore {
   }
 
   /** Typed logins, each with its sites and value together, and their deletions. Only a login whose stored sites match its list syncs. */
-  async exportLoginsForSync(): Promise<Record<string, SharedCredential>> {
-    return this.serial(async () => {
-      const records: Record<string, SharedCredential> = {};
-      for (const [key, meta] of Object.entries(this.loginIndex())) {
-        const address = parsePaneSecretKey(key);
-        if (!address) continue;
-        if (meta.deleted) {
-          records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
-          continue;
-        }
-        try {
-          const login = await this.readTypedLogin(address.project, address.name);
-          if (JSON.stringify(login.sites) !== JSON.stringify(meta.sites)) throw new Error('its sites were edited outside Pane');
-          records[key] = { value: encodeLogin(login), updatedAt: meta.updatedAt, source: meta.source };
-        } catch (error) {
-          console.warn(`[PaneSecrets] Not sharing the login ${key}: ${reasonOf(error)}`);
-        }
+  private async exportLogins() {
+    const records: Record<string, SharedCredential> = {};
+    for (const [key, meta] of Object.entries(this.loginIndex())) {
+      const address = parsePaneSecretKey(key);
+      if (!address) continue;
+      if (meta.deleted) {
+        records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
+        continue;
       }
-      return records;
-    });
+      try {
+        const login = await this.readTypedLogin(address.project, address.name);
+        if (JSON.stringify(login.sites) !== JSON.stringify(meta.sites)) throw new Error('its sites were edited outside Pane');
+        records[key] = { value: encodeLogin(login), updatedAt: meta.updatedAt, source: meta.source };
+      } catch (error) {
+        console.warn(`[PaneSecrets] Not sharing the login ${key}: ${reasonOf(error)}`);
+      }
+    }
+    return records;
   }
 
   /** Saves each login newer than this host's copy. Returns the keys that changed. */
@@ -995,27 +1028,25 @@ export class PaneSecretStore {
     });
   }
 
-  /** Every live record with its value, and every deletion, for the other hosts. Unreadable values are left out. */
-  async exportForSync(): Promise<Record<string, SharedCredential>> {
-    return this.serial(async () => {
-      const records: Record<string, SharedCredential> = {};
-      await Promise.all(Object.entries(this.index()).map(async ([key, meta]) => {
-        if (!parsePaneSecretKey(key)) return;
-        if (meta.deleted) {
-          records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
-          return;
-        }
-        try {
-          const known = this.known.get(key);
-          const value = known?.updatedAt === meta.updatedAt ? known.value : await this.values.read(key);
-          this.known.set(key, { updatedAt: meta.updatedAt, value });
-          records[key] = { value, updatedAt: meta.updatedAt, source: meta.source };
-        } catch (error) {
-          console.warn(`[PaneSecrets] Not sharing ${key}: its value could not be read (${reasonOf(error)})`);
-        }
-      }));
-      return records;
-    });
+  /** Every live plain record with its value, and every deletion. Unreadable values are left out. */
+  private async exportPlain() {
+    const records: Record<string, SharedCredential> = {};
+    await Promise.all(Object.entries(this.index()).map(async ([key, meta]) => {
+      if (!parsePaneSecretKey(key)) return;
+      if (meta.deleted) {
+        records[key] = { value: null, updatedAt: meta.updatedAt, source: meta.source };
+        return;
+      }
+      try {
+        const known = this.known.get(key);
+        const value = known?.updatedAt === meta.updatedAt ? known.value : await this.values.read(key);
+        this.known.set(key, { updatedAt: meta.updatedAt, value });
+        records[key] = { value, updatedAt: meta.updatedAt, source: meta.source };
+      } catch (error) {
+        console.warn(`[PaneSecrets] Not sharing ${key}: its value could not be read (${reasonOf(error)})`);
+      }
+    }));
+    return records;
   }
 
   /** Save each record newer than this host's copy. Returns the keys that changed. */

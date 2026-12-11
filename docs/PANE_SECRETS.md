@@ -129,7 +129,8 @@ Turn on **Only on this website** for a password or PIN agents should use in one 
   1Password** refuse it (`SECRET_IS_LOGIN`).
 - **Only you change it**, in Settings → Secrets on a desktop. When an agent asks for a
   secret of that name with `secrets request`, what you type replaces the value and the
-  websites stay.
+  websites stay. One gap: an agent on a machine that hasn't synced yet can still
+  [delete a 1Password secret's entry](#manage-secrets).
 - **Turning it on** deletes the copies commands used, on every machine. **Turning it
   off** keeps the value and the website, and the secret works everywhere again.
 - **From 1Password**, the lease card names the websites, and the lease fixes them: one
@@ -263,8 +264,10 @@ instead.
 Deleting a secret in Settings → Secrets deletes it on every machine, also on one that was
 offline and had kept it to its website, let it go or moved it to 1Password before the delete.
 A change made after the delete wins, and the secret stays.
-`runpane secrets delete` deletes the secret as that machine lists it: one you have since kept
-to its website on another machine stays. A delete made on a machine with an older Pane covers
+`runpane secrets delete` deletes the secret as that machine lists it. A typed secret you have
+since kept to its website on another machine stays. A 1Password secret doesn't: until the
+machine syncs, an agent there can still delete its entry in Pane. The 1Password item stays, so
+add it again with **Add from 1Password**. A delete made on a machine with an older Pane covers
 only the kinds that Pane knows.
 
 A project's environment variables can point at a Pane secret instead of holding
@@ -280,6 +283,7 @@ The other `ERR_BROWSER_*` codes of a fill are in [Filling secrets](BROWSER_AGENT
 | `SECRET_IS_LOGIN` | The person keeps the secret to its website, and the command would have put it in an environment, changed it or deleted it. Nothing was run or changed. | Fill it with `runpane browser fill`. Only the person changes it, in Settings → Secrets. |
 | `ERR_BROWSER_CONFIRM_SITE` | `browser fill` was about to put a secret on a site it isn't saved for, or on a page that is not encrypted. Nothing was filled. | Check the two addresses in the message. If the page is the right one, run it again with `--confirm-site`. |
 | `SECRET_UNREADABLE` | Pane could not read a stored value (a typed secret or a leased one), for example because the keychain is locked. | Unlock the login keychain (macOS). Otherwise set a typed secret again with `runpane secrets set`, or end the lease in Settings → Secrets and run `runpane secrets lease --project <p> <NAME>`. |
+| `CONFIG_INVALID` | Pane can't read its settings file, `config.json`, so it can't save a change to a secret. Nothing was changed. | Fix the file so it is valid JSON, then try again. |
 | `SECRET_LEASE_ENDED` | The secret comes from 1Password and has no live lease on this machine. Nothing was run. | Run `runpane secrets lease --project <p> <NAME...>`, and the person approves it on the card, or run with `--only` and the typed names you need. |
 | `SECRET_IS_REFERENCE` | `secrets set` had a value for a secret that comes from 1Password. Nothing was changed. | Run `runpane secrets lease --project <p> <NAME>` to use it, or remove the reference in Settings → Secrets first. |
 | `SECRET_NOT_REFERENCE` | A lease named a secret that is not a 1Password reference on this computer. Nothing was leased. | Add it in Settings → Secrets with **Add from 1Password**, then start the lease again. |

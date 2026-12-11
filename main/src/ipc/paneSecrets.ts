@@ -322,6 +322,8 @@ async function moveToOnePassword(store: PaneSecretStore, project: string, name: 
   }
   // `read` refuses a strict secret: the person adds one from 1Password with its own reference.
   const value = await store.read(project, name);
+  // Before the item exists, so a settings file that can't be saved leaves nothing behind in 1Password.
+  await store.checkSavable();
   const reference = await onePassword().createItem(vault, `${project}/${name} (Pane)`, value);
   try {
     await store.moveToReference(project, name, reference, value);

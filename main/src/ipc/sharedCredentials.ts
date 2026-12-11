@@ -28,10 +28,7 @@ export function registerSharedCredentialHandlers(
   const { configManager } = services;
   const readAll = async () => ({
     ...readSharedCredentials(configManager.getConfig()),
-    paneSecrets: await secrets.exportForSync(),
-    paneSecretReferences: secrets.exportReferencesForSync(),
-    paneLogins: await secrets.exportLoginsForSync(),
-    paneSecretSites: secrets.exportStartSitesForSync(),
+    ...await secrets.exportForSync(),
   });
   commandRegistry.register('credentials:shared:get', async (_input: PaneCommandValue, trusted: PaneCommandValue) => {
     // The local socket passes a caller's own "trusted" argument, so only paired devices over HTTP may sync.

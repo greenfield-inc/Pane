@@ -87,10 +87,7 @@ export class SharedCredentialSync {
       const local: SharedCredentialHost = {
         read: async () => ({
           ...readSharedCredentials(this.configManager.getConfig()),
-          paneSecrets: await this.secrets().exportForSync(),
-          paneSecretReferences: this.secrets().exportReferencesForSync(),
-          paneLogins: await this.secrets().exportLoginsForSync(),
-          paneSecretSites: this.secrets().exportStartSitesForSync(),
+          ...await this.secrets().exportForSync(),
         }),
         apply: async credentials => {
           await applySharedCredentials(this.configManager, credentials);
