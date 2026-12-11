@@ -11,7 +11,7 @@ import { firstSentence } from '../notify/cardTidy';
  * `--context`, `--choices`, `--questions`), checked by notify's own admitCard: the same refusals and the
  * same warnings. A `todos ask` to an agent requester is plain text in its tab and never becomes a card.
  * With no title, Pane writes a short one from the question, never the whole text: the question and the
- * escalation go in full on the Summary instead.
+ * escalation go in full on the Explainer instead.
  */
 
 /** A generated title is cut to this, as the card contract asks (80 to 100 characters). */
@@ -110,13 +110,13 @@ export function todoQuestionCard(input: TodoQuestionInput): TodoQuestionCardResu
   const warnings: string[] = [];
   if (hasCardFields(input.card)) {
     const admitted = admitCard(fields, { tidy: false, files: input.files });
-    // A to-do question can't carry links or a Summary page (todos ask and --escalate take only
-    // --title, --context and --choices or --questions), and Pane writes its Summary from the full
+    // A to-do question can't carry links or an Explainer page (todos ask and --escalate take only
+    // --title, --context and --choices or --questions), and Pane writes its Explainer from the full
     // text: the explainer warning would ask for something the asker can't give.
     warnings.push(...admitted.warnings.filter(warning => warning !== EXPLAINER_WARNING));
     fields = admitted.card;
   } else {
-    warnings.push('No --title or options: Pane wrote a short title and put the full text in the Summary. Pass --title, --context and --choices (as runpane notify takes them) so the person can decide from the card.');
+    warnings.push('No --title or options: Pane wrote a short title and put the full text in the Explainer. Pass --title, --context and --choices (as runpane notify takes them) so the person can decide from the card.');
   }
   const result: TodoQuestionCardResult = { title: fields.title, summarySections, warnings };
   if (fields.context?.trim()) result.context = fields.context;

@@ -509,14 +509,14 @@ describe('Waiting on you and With the agent (P7)', () => {
   });
 });
 
-describe('the subtitle and the Summary (P4)', () => {
+describe('the subtitle and the Explainer (P4)', () => {
   it('shows the card\'s context as a row\'s subtitle, and nothing for a blank one', () => {
     expect(questionSubtitle(item('a', 1, { context: '  Okta signs people out of every app at once.  ' }))).toBe('Okta signs people out of every app at once.');
     expect(questionSubtitle(item('b', 1, { context: '   ' }))).toBeUndefined();
     expect(questionSubtitle(item('c', 1))).toBeUndefined();
   });
 
-  it('asks this machine for the Summary of its own approvals only', () => {
+  it('asks this machine for the Explainer of its own approvals only', () => {
     expect(summaryItemId(item('q1', 1))).toBe('q1');
     expect(summaryItemId(item('q1', 1, { machineId: 'local' }))).toBe('q1');
     expect(summaryItemId(item('studio:q1', 1, { machineId: 'studio' }))).toBeNull();

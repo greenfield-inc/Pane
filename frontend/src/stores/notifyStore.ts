@@ -56,7 +56,7 @@ useConfigStore.subscribe((state, prior) => {
   if (isTodosEnabled(state.config) !== isTodosEnabled(prior.config) && received) publish(received);
 });
 
-/** One read from the machine that holds an item: a linked document or its Summary. */
+/** One read from the machine that holds an item: a linked document or its Explainer. */
 export type NotifyMachineRead = (machineId: string, channel: string, args: unknown[]) => Promise<{ data: unknown }>;
 
 /**

@@ -25,13 +25,13 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => registerExpandTarget(id, { root: () => ref.current }), [id]);
-  // Scroll in Pane's own DOM (a text file, the Summary's frame, an image at actual size): noted
+  // Scroll in Pane's own DOM (a text file, the Explainer's frame, an image at actual size): noted
   // while still in place, put back after collapsing when the bigger size moved it (F-3).
   const saved = useRef<SavedScroll[]>([]);
   useEffect(() => registerExpandPreparer(id, async () => {
     saved.current = ref.current ? saveScroll(ref.current) : [];
   }), [id]);
-  // The Summary's frame keeps Pane's Expand key and Esc (F-4).
+  // The Explainer's frame keeps Pane's Expand key and Esc (F-4).
   useEffect(() => (ref.current ? relayFrameKeys(ref.current) : undefined), []);
   // Gone (another tab picked, the approval closed): nothing is left expanded.
   useEffect(() => () => { if (isExpandedTab(id)) collapseExpandedTab(); }, [id]);

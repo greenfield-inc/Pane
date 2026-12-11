@@ -6107,7 +6107,8 @@ const CONTRACT_SECTION_13 = {
       "item by what it is, not only its id; give the current state, what each option does and the",
       "risk of waiting; name what it changes and link the source. Bare ids (\"F-8\") get a warning.",
       "Make sure an HTML page explains the decision: link the plan or design that does, or give the card",
-      "a Summary page (summary in a needs_you --context, or a worker's --summary-file). Link what they",
+      "an Explainer page (summary in a needs_you --context, or a worker's --summary-file). Start from Pane's example page,",
+      "`runpane docs read --doc docs/approval-page.html`. Link what they",
       "review (PRs, pages, mock-ups, screenshots), not agent files (briefs, status JSON, logs).",
       "Inside a Pane terminal the question names its Pane from PANE_SESSION_ID and PANE_PANEL_ID.",
       "When Pane is not running it prints an unavailable result: ask in the terminal instead.",
@@ -7417,7 +7418,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
       "",
       "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
+      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Explainer.",
       "",
       "Rules:",
       "  - When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
@@ -7448,7 +7449,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "",
       "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
+      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Explainer.",
       "",
       "Rules:",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
@@ -9099,7 +9100,8 @@ const CONTRACT_SECTION_13 = {
       "item by what it is, not only its id; give the current state, what each option does and the",
       "risk of waiting; name what it changes and link the source. Bare ids (\"F-8\") get a warning.",
       "Make sure an HTML page explains the decision: link the plan or design that does, or give the card",
-      "a Summary page (summary in a needs_you --context, or a worker's --summary-file). Link what they",
+      "an Explainer page (summary in a needs_you --context, or a worker's --summary-file). Start from Pane's example page,",
+      "`runpane docs read --doc docs/approval-page.html`. Link what they",
       "review (PRs, pages, mock-ups, screenshots), not agent files (briefs, status JSON, logs).",
       "Inside a Pane terminal the question names its Pane from PANE_SESSION_ID and PANE_PANEL_ID.",
       "When Pane is not running it prints an unavailable result: ask in the terminal instead.",
@@ -10188,7 +10190,7 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane todos ask <todo> <question> [--title <text>] [--context <text>] [--choices <json>|--questions <json>] [--json] [--pane-dir <path>]",
       "",
       "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
+      "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Explainer.",
       "",
       "Rules:",
       "  - When you need an answer, ask the to-do's requester first with `runpane todos ask`; Pane routes it to the person only when the requester is the person or can't answer. Don't post your own notify card for a to-do's question.",
@@ -10219,7 +10221,7 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane todos comment <todo> <text> [--escalate [--title <text>] [--context <text>] [--choices <json>|--questions <json>]] [--json] [--pane-dir <path>]",
       "",
       "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
+      "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Explainer.",
       "",
       "Rules:",
       "  - Replies and comments on a to-do are short summaries of at most 2,000 characters; put the detail in an attached page.",
@@ -28951,7 +28953,7 @@ const CONTRACT_SECTION_17 = {
         "docsReadResult"
       ],
       "notes": [
-        "Paths come from docs search: `docs/<file>.md`, `skills/<name>/SKILL.md`, `help/<topic>`, or `command/<name>`."
+        "Paths come from docs search: `docs/<file>.md`, `docs/approval-page.html` (an example Explainer for an approval), `skills/<name>/SKILL.md`, `help/<topic>`, or `command/<name>`."
       ]
     },
     "agents start": {
@@ -30937,7 +30939,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--context",
           "value": "<text>",
           "required": false,
-          "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters. Or a needs_you block as JSON, such as {\"needs_you\":{\"why\":\"...\",\"summary\":\"/abs/explainer.html\"}}: its why is the subtitle, its files the links, and its summary the card's Summary page."
+          "description": "The card's subtitle: one or two sentences on why it matters, up to 240 characters. Or a needs_you block as JSON, such as {\"needs_you\":{\"why\":\"...\",\"summary\":\"/abs/explainer.html\"}}: its why is the subtitle, its files the links, and its summary the card's Explainer page."
         },
         {
           "name": "--headline",
@@ -31152,9 +31154,9 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "Ask only what you can't find out yourself, and put related questions in one card. Send `info` rarely, only for what the person must know now.",
-        "Write the card as its Summary: a title of about 80 to 100 characters on one line; context as a subtitle of one or two sentences saying why it matters; 2 to 4 choices, each saying what it does, with exactly one recommended; links to every file, page or approval it mentions. Pane refuses a title over 160 characters or with a line break, and two recommended choices.",
+        "Keep the card short: a title of about 80 to 100 characters on one line; context as a subtitle of one or two sentences saying why it matters; 2 to 4 choices, each saying what it does, with exactly one recommended; links to every file, page or approval it mentions. Pane refuses a title over 160 characters or with a line break, and two recommended choices.",
         "Make it decidable on its own: the person reads it in Approvals and may never have seen your Session. In plain words, say what the work is for (the outcome, not the file) and what you need. Name each item by what it is, not only its id or number (\"staging's access to production Spanner\", not \"item 141\"). Give the current state, what each option does and the risk of waiting. Name the system or document it changes, and link the source. Pane warns on bare ids such as \"items 141, 142\" or \"F-8\" with nothing saying what they are. Pane already shows which Pane and agent sent it.",
-        "Make sure the person has at least one HTML page that explains the decision. When the card approves a plan, design or other HTML page that already explains it, link that page: it is the explainer. Otherwise give the card a Summary page written for the person: a self-contained .html file named by `summary` in a needs_you block passed as context, or a worker's `runpane report --summary-file`. It says what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts (it renders with both off). Link what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision. Pane warns when a card has neither a Summary page nor a linked .html page, or when its links are mostly .md, .json or .log files.",
+        "Make sure the person has at least one HTML page that explains the decision. When the card approves a plan, design or other HTML page that already explains it, link that page. Otherwise write one and pass it as the card's Explainer, not in its links: an .html file, passed as context {\"needs_you\":{\"why\":\"<subtitle>\",\"summary\":\"/abs/page.html\"}} or as a worker's `runpane report --summary-file`. Start from Pane's example, `runpane docs read --doc docs/approval-page.html`: save it as your page, replace the words and pictures, and keep its style sheet as it is. The person decides in one scroll. Open with what is done, what is not and what waits; then one box per decision (number, question, how it works today and why it came up, the screen it changes cropped so its text reads on a phone, your pick and why, then the other options), one short box for a yes or no such as \"merge this?\", what happens if they wait, and any background last. What the page says to tap matches the card's choices; Pane has no \"Take all\" button unless you add that choice, which is also how to ask more than 4 questions. Scripts and network are off; images beside the page are put inline. Link what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision. Pane warns when a card has neither an Explainer page nor a linked .html page, or when its links are mostly .md, .json or .log files.",
         "Results: options returns {answer: <chosen label>, note?}, with questions also answers (one label per question); approve returns {approved: true|false, note?}; ask returns {answer}; info returns {delivered: \"screen\"|\"inbox\"}.",
         "A result of {reply, picks?, id, replyId, next} means the person typed a reply instead of only picking: Pane records it as the answer, so the approval is done. If it asks something instead, call `runpane notify --took <replyId> question` and find out, then `runpane notify --update <replyId> --asked \"<their question>\" --what-changed \"<one line per change>\"` with whatever changed, instead of asking again. With no open call the reply reaches your tab as a `reply:` line, recorded the same way; `correction:` lines fix how it was taken. --took returns {took, id, next?}. Use its replyId rather than the Q-n: only this call was given it, so it works from outside a Pane tab too.",
         "Only the reply's reader may run took and update: the asker, the orchestrator that relayed it, or Autopilot. Anyone else gets ERR_NOTIFY_NOT_READER.",
@@ -33287,7 +33289,7 @@ const CONTRACT_SECTION_17 = {
     "todos ask": {
       "name": "todos ask",
       "summary": "Ask a question about a to-do: it goes to the to-do's requester first, and to the person only when needed.",
-      "details": "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Summary.",
+      "details": "When the requester is another agent, the question lands in its tab and its reply comes back to yours. When the requester is the person, or the requester escalates, Pane shows it to the person as an approval (approvalId). `routedTo` says which. Asking an agent requester is plain text in its tab, never an approval: Approvals cards are only for questions to a person. So --title, --context and --choices (or --questions), as `runpane notify` takes them, apply only when the question comes to the person (the requester is the person, or its Session is gone); given for an agent requester they are ignored with a warning. Without them Pane writes a short title and puts the whole question in the card's Explainer.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -33370,7 +33372,7 @@ const CONTRACT_SECTION_17 = {
     "todos comment": {
       "name": "todos comment",
       "summary": "Post a short message on a to-do's chat: a progress note, or the requester's answer.",
-      "details": "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Summary.",
+      "details": "The message shows on the to-do's page and reaches whoever its chat goes to now. A requester that can't settle a question passes --escalate, and Pane asks the person instead: with --title, --context and --choices (or --questions) as `runpane notify` takes them, else with a short title Pane writes. The whole question and your text are in the card's Explainer.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [

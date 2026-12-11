@@ -109,8 +109,8 @@ test.describe('Approvals in the main window', () => {
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await expect(column.getByTestId('approval-pager')).toHaveText('1 of 3');
-    // Decide first, then Summary, each reference, and the chat where it was asked (D-224).
-    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Summary', 'plan.html', 'PR #812', "auth-refactor's tab"]);
+    // Decide first, then Explainer, each reference, and the chat where it was asked (D-224).
+    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', 'plan.html', 'PR #812', "auth-refactor's tab"]);
     // Nothing starts picked, recommended or not, and Send waits for a pick (D-385).
     await expect(column.locator('[role="radio"][aria-checked="true"]')).toHaveCount(0);
     await expect(column.getByTestId('approval-send')).toBeDisabled();

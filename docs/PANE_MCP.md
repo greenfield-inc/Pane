@@ -100,7 +100,7 @@ The server tells Pane which agent is asking (Claude, Codex, Cursor, or the clien
 
 ## Docs and links
 
-`docs_search` searches Pane's docs, `runpane` help, per-command context, and the Pane Chat skills installed in the Pane data directory. It returns short excerpts with paths. `docs_read` returns one path in full. Both work offline, and the same docs are listed as `runpane-docs:` MCP resources.
+`docs_search` searches Pane's docs, `runpane` help, per-command context, and the Pane Chat skills installed in the Pane data directory. It returns short excerpts with paths. `docs_read` returns one path in full. Both work offline, and the same docs are listed as `runpane-docs:` MCP resources. `docs/approval-page.html` is a page rather than a guide: the example an agent copies for an approval's Explainer.
 
 `links_create` builds `pane://open?pane=<id>[&panel=<id>]`, `pane://open?repo=<id>`, or `pane://open?session=<id>`. Pane registers the `pane://` scheme on macOS, Windows, and Linux. Opening an open link (from a browser, a terminal, or `links_open`) raises Pane and selects what it names (a Session opens on its Overview tab). It never changes Pane state, and a link with any unexpected part is rejected. `links_open` also takes a start link, below, which only asks the person.
 

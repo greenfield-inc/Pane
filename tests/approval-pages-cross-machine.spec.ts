@@ -10,7 +10,7 @@ import { dismissDialogs, isolatedPane, launchIsolated, runpane, type IsolatedPan
  * The same page linked by a second approval posted from outside any Pane gets that approval's own
  * scope, its folder only, so the sibling folder's image stays out.
  * Machine A holds the approval; machine B, a second isolated Pane connected to A over loopback,
- * shows its Summary and linked page as HTML text in a frame, so A sends the files beside each page
+ * shows its Explainer and linked page as HTML text in a frame, so A sends the files beside each page
  * inline. The card is posted from inside a Pane on A, so a page in the Pane's worktree may use files
  * anywhere in that worktree: the mock-up folder's `../current/x.png` shows on B. A file outside the
  * worktree still never travels.
@@ -80,7 +80,7 @@ function mockups(worktree: string, outside: string): Mockups {
   const page = path.join(worktree, 'mock/index.html');
   write(page, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><h1>Two directions</h1>${body}</body></html>`);
   const summary = path.join(worktree, 'mock/summary.html');
-  write(summary, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><h1>Summary: pick a direction</h1>${body}</body></html>`);
+  write(summary, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><h1>Explainer: pick a direction</h1>${body}</body></html>`);
   return { page, summary };
 }
 
@@ -154,9 +154,9 @@ test('a card posted from a Pane shows its mock-ups with the worktree\'s sibling 
       await B.page.getByTestId('approvals-nav').click();
       await B.page.getByText('Q-1: Pick a direction for the BloomText mock-ups').first().click({ timeout: 60_000 });
 
-      // The Summary: the screenshot beside it, the one in the sibling folder (also a stylesheet background), not the one outside.
-      await B.page.getByRole('tab', { name: /Summary/ }).click();
-      await expect(B.page.frameLocator('[data-testid="approval-summary-frame"]').locator('h1').first()).toContainText('Summary: pick a direction', { timeout: 30_000 });
+      // The Explainer: the screenshot beside it, the one in the sibling folder (also a stylesheet background), not the one outside.
+      await B.page.getByRole('tab', { name: /Explainer/ }).click();
+      await expect(B.page.frameLocator('[data-testid="approval-summary-frame"]').locator('h1').first()).toContainText('Explainer: pick a direction', { timeout: 30_000 });
       const summary = await frameOf(B.page, 'approval-summary-frame');
       await expect.poll(async () => (await images(summary)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', true], ['out', false]]);
       expect(await summary.evaluate(() => getComputedStyle(document.getElementById('bg') ?? document.body).backgroundImage.slice(0, 26))).toBe('url("data:image/png;base64');

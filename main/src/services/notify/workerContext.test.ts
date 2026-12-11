@@ -122,7 +122,7 @@ describe("a worker's card as runpane report posts it", () => {
     expect(card.warnings).toEqual([expect.stringMatching(/^The title is/u), expect.stringMatching(/^No subtitle/u), expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^No headline/u)]);
   });
 
-  it("takes the worker's Summary page, an .html --summary-file or summary in needs_you, as the card's explainer", () => {
+  it("takes the worker's Explainer page, an .html --summary-file or summary in needs_you, as the card's explainer", () => {
     const choices = [{ label: 'Ship', detail: 'Goes out tonight.', recommended: true }, { label: 'Wait', detail: 'Ships Monday.' }];
     const compact = { headline: 'Ship the PDF rename tonight', subhead: 'CI is green and the mock-ups are approved' };
     expect(workerCard(undefined, 'Ship the invoice PDF rename tonight?', { summaryPath: '/work/api-fix/explainer.html', choices, compact }).warnings).toEqual([expect.stringMatching(/^No subtitle/u)]);
@@ -138,7 +138,7 @@ describe("a worker's card as runpane report posts it", () => {
 });
 
 describe("a worker's .html --summary-file", () => {
-  it('is its Summary page, never its subtitle', () => {
+  it('is its Explainer page, never its subtitle', () => {
     const card = workerCard('<!doctype html><html><body><h1>Q-80</h1></body></html>', 'Q-80: Sign in to gcloud?', { summaryPath: '/w/Q-80-summary.html' });
     expect(card.context).toBeUndefined();
   });
@@ -257,7 +257,7 @@ describe('a blocked question with its options packed into the text', () => {
 });
 
 describe("a worker's status file longer than the journal keeps", () => {
-  it('gets its buttons, links and Summary page from the file itself', () => {
+  it('gets its buttons, links and Explainer page from the file itself', () => {
     const why = (topic: string) => `${topic} decides what ships in the first kit release, and the screens built after it inherit the choice, so changing it later means touching every one of them again. The options page shows each choice on the real screens, light and dark, at phone and desktop width.`;
     const status = {
       profile: 'greenfield/implementer',

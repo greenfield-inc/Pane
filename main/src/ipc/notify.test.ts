@@ -965,8 +965,8 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
-  it("takes a card's Summary page as its explainer: a needs_you summary, or the worker's page on a relay", async () => {
-    // A worker that reported with --summary-file explainer.html: that page is its card's Summary.
+  it("takes a card's Explainer page as its explainer: a needs_you summary, or the worker's page on a relay", async () => {
+    // A worker that reported with --summary-file explainer.html: that page is its card's Explainer.
     const at = Date.now();
     const worker = blocked(at);
     const pane = await startWithSessions(inboxOf([{ ...worker, report: { state: 'blocked', question: 'Id or number in the PDF filename?', summaryPath: '/work/api-fix/explainer.html', reportedAt: new Date(at).toISOString() } }]));
