@@ -22,8 +22,10 @@ WAIT_SLICE_MS = 25_000
 # How long Pane may stay out of reach (a restart) before its command counts as lost.
 LOST_PANE_SECONDS = 5.0
 RETRY_SECONDS = 0.25
-# How long past its own timeout a wait may take to answer, so --timeout holds when Pane is slow.
+# How long past its own timeout a wait may take to answer, while --timeout is further away than that.
 ANSWER_GRACE_MS = 2_000
+# How long before --timeout Pane is asked to answer, so the output so far is back in time.
+LAST_ANSWER_MS = 500
 
 
 def run_command_in_tab(parsed: Any) -> int:
@@ -90,9 +92,11 @@ def wait_for_end(parsed: Any, panel_id: str, started: Dict[str, Any]) -> Dict[st
     progress = started
     lost_since: Optional[float] = None
     while True:
-        timeout_ms = max(1, int(min(WAIT_SLICE_MS, (deadline - time.monotonic()) * 1000)))
+        # One deadline for every call. Close to it the calls get shorter, and each brings back the output so far.
+        left_ms = max(1.0, (deadline - time.monotonic()) * 1000)
+        timeout_ms = max(1, int(min(WAIT_SLICE_MS, left_ms - min(LAST_ANSWER_MS, left_ms / 2))))
         try:
-            answer = invoke_daemon("runpane:panels:wait", [{**request, "timeoutMs": timeout_ms}], pane_dir=parsed.pane_dir, timeout_ms=timeout_ms + ANSWER_GRACE_MS)
+            answer = invoke_daemon("runpane:panels:wait", [{**request, "timeoutMs": timeout_ms}], pane_dir=parsed.pane_dir, timeout_ms=min(left_ms, timeout_ms + ANSWER_GRACE_MS))
             progress = {"command": answer["command"], "output": answer.get("output"), "nextCommand": answer.get("nextCommand")}
             lost_since = None
         except (RuntimeError, OSError) as error:

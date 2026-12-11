@@ -383,7 +383,7 @@ function routeName(route: RemoteRoute): string {
 /**
  * Calls `channel` on another machine's Pane. Routes are tried in order: one that does not connect,
  * whose Pane is not running, or that refuses the credential gives way to the next. A request that
- * reached a Pane never goes to a second route, so nothing runs twice.
+ * reached a Pane never goes to a second route, so nothing runs twice. `timeoutMs` covers all of them.
  */
 export async function invokeRemoteDaemon<T>(
   target: RemoteDaemonTarget,
@@ -409,13 +409,14 @@ export async function invokeRemoteDaemon<T>(
       'Add a route in Pane: Settings › Remote Access › Computers › Add route.',
     );
   }
+  const deadline = Date.now() + timeoutMs;
   const missed: string[] = [];
   let refusal: PaneDaemonClientError | undefined;
   for (const [index, route] of routes.entries()) {
     const headers: InvokeHeaders = { 'Content-Type': 'application/json' };
     if (route.token) headers.Authorization = `Bearer ${route.token}`;
     const last = index === routes.length - 1;
-    const outcome = await postRoute(route, target.machine, headers, text, timeoutMs, last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
+    const outcome = await postRoute(route, target.machine, headers, text, Math.max(1, deadline - Date.now()), last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
     const answer = readRouteOutcome(target.machine, route, channel, timeoutMs, outcome);
     if (!('missed' in answer)) {
       answeredRoutes.set(target, route);

@@ -7540,8 +7540,10 @@ const TOOL_COMMAND_TITLE_LIMIT = 40;
  * rest of the line can hold a key, as in `TOKEN=… ./deploy` or `curl -H …`.
  */
 function programTitle(command: string): string {
-  const program = /^[^\s'"]+/u.exec(command.trim())?.[0].split(/[\\/]/u).pop() ?? '';
-  return /^[\w.-]{1,40}$/u.test(program) ? program : 'Command';
+  const first = /^[^\s'"]+/u.exec(command.trim())?.[0] ?? '';
+  const program = first.split(/[\\/]/u).pop() ?? '';
+  // TOKEN=x cmd starts with a value, and a view-only guest sees the title.
+  return !first.includes('=') && /^[\w.-]{1,40}$/u.test(program) ? program : 'Command';
 }
 
 /** A tab title for a launched command: whole words up to the limit, never the dock's "Terminal". */

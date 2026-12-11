@@ -15,8 +15,10 @@ const WAIT_SLICE_MS = 25_000;
 /** How long Pane may stay out of reach (a restart) before its command counts as lost. */
 const LOST_PANE_MS = 5_000;
 const RETRY_MS = 250;
-/** How long past its own timeout a wait may take to answer, so --timeout holds when Pane is slow. */
+/** How long past its own timeout a wait may take to answer, while --timeout is further away than that. */
 const ANSWER_GRACE_MS = 2_000;
+/** How long before --timeout Pane is asked to answer, so the output so far is back in time. */
+const LAST_ANSWER_MS = 500;
 
 /** How a `runpane run` tab's command stands. */
 export interface PanelCommand {
@@ -131,11 +133,13 @@ async function waitForEnd(parsed: ParsedArgs, panelId: string, started: RunProgr
   let progress = started;
   let lostSince: number | undefined;
   for (;;) {
-    const timeoutMs = Math.max(1, Math.min(WAIT_SLICE_MS, deadline - Date.now()));
+    // One deadline for every call. Close to it the calls get shorter, and each brings back the output so far.
+    const leftMs = Math.max(1, deadline - Date.now());
+    const timeoutMs = Math.max(1, Math.floor(Math.min(WAIT_SLICE_MS, leftMs - Math.min(LAST_ANSWER_MS, leftMs / 2))));
     try {
       progress = await invokeDaemon('runpane:panels:wait', [{ panelId, condition: 'exit', timeoutMs, startedAt, outputLimit: parsed.limit ?? DEFAULT_OUTPUT_LINES }], waitSchema, {
         paneDir: parsed.paneDir,
-        timeoutMs: timeoutMs + ANSWER_GRACE_MS,
+        timeoutMs: Math.min(leftMs, timeoutMs + ANSWER_GRACE_MS),
       });
       lostSince = undefined;
     } catch (error) {

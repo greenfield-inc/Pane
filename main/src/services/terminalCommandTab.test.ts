@@ -160,7 +160,7 @@ describe('a tab that runs one command', () => {
   }, 90_000);
 
   it('shows a read-only viewer how the command stands, never its line', async () => {
-    const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'TOKEN=hunter2 true' }]);
+    const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'TOKEN=a/hunter2 true' }]);
     const { panelId } = decodeBoundary(started, boundary.object({ panelId: boundary.string }));
     const wait = { panelId, condition: 'exit', timeoutMs: 60_000 };
     await registry.invoke('runpane:panels:wait', [wait]);

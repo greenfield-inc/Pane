@@ -862,6 +862,26 @@ test('a remote machine that drops the reply after the request arrived does not c
   }
 });
 
+test('a remote call spends one timeout across all its routes', async () => {
+  const { invokeRemoteDaemon } = require(dist('daemonClient.js'));
+  const { boundary } = require(dist('boundaryDecoder.js'));
+  // Accepts connections and never speaks TLS, so no route ever connects.
+  const sockets = new Set();
+  const server = require('node:net').createServer((socket) => { sockets.add(socket); socket.on('error', () => {}); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const route = { kind: 'tailscale', baseUrl: `https://127.0.0.1:${server.address().port}` };
+    const began = Date.now();
+    const error = await invokeRemoteDaemon({ machine: 'qa-box', routes: [route, { ...route }, { ...route }] }, 'runpane:panels:wait', [], boundary.json, 500).then(() => null, (cause) => cause);
+    const elapsed = Date.now() - began;
+    assert.equal(error.code, 'ERR_WORKSPACE_UNREACHABLE');
+    assert.ok(elapsed < 1_000, `three silent routes took ${elapsed} ms of a 500 ms timeout`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('the doctor hint checks the Pane the command used', async () => {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane errors-'));
   try {

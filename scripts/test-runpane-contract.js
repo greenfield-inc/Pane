@@ -1441,7 +1441,9 @@ async function checkRunCommand() {
     const run = async (args, { start = running, waits = [exitedWith3], env = { PANE_SESSION_ID: 'pane-1', PANE_PANEL_ID: 'panel-own' }, fail } = {}) => {
       const requests = [];
       const answers = [...waits];
+      let startedAt = 0;
       const result = await withFakeDaemon(paneDir, (frame) => {
+        startedAt ||= Date.now();
         requests.push({ channel: frame.channel, ...frame.args[0] });
         if (fail) return fail;
         if (frame.channel === 'runpane:panels:run') {
@@ -1449,7 +1451,10 @@ async function checkRunCommand() {
         }
         if (frame.channel === 'runpane:panels:wait') return { delayMs: 20, ...(answers.length > 1 ? answers.shift() : answers[0]) };
         throw new Error(`unexpected channel ${frame.channel}`);
-      }, () => runCliOnce(runtime, ['run', ...args], paneDir, 20_000, env));
+      }, async () => {
+        const ended = await runCliOnce(runtime, ['run', ...args], paneDir, 20_000, env);
+        return { ...ended, waitedMs: Date.now() - startedAt };
+      });
       return { ...result, requests };
     };
     const json = (result) => {
@@ -1487,6 +1492,14 @@ async function checkRunCommand() {
       // --timeout holds while Pane is out of reach.
       result = await run(['--wait', '--timeout', '600ms', '--json', '--', 'sleep 60'], { waits: [{ destroy: true }] });
       assert.deepStrictEqual([result.code, json(result).outcome], [124, 'timeout'], `${runtime} stops waiting on time. stderr=${result.stderr}`);
+
+      // It also holds when Pane takes the call and never answers; output from an earlier answer is kept.
+      const silent = { result: {}, delayMs: 60_000 };
+      for (const [waits, output] of [[[silent], undefined], [[wait(running), silent], 'hi\n']]) {
+        result = await run(['--wait', '--timeout', '500ms', '--json', '--', 'sleep 60'], { waits });
+        assert.deepStrictEqual([result.code, json(result).outcome, json(result).output], [124, 'timeout', output], `${runtime} with an unanswered wait. stderr=${result.stderr}`);
+        assert.ok(result.waitedMs >= 400 && result.waitedMs < 1_500, `${runtime} waited ${result.waitedMs} ms of a 500 ms --timeout`);
+      }
 
       for (const [outcome, options] of [
         ['stopped', { waits: [wait(ended('stopped', { reason: 'Pane stopped it when Pane quit.' }))] }],
