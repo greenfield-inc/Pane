@@ -164,8 +164,10 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToPaneChat = useNavigationStore(state => state.navigateToPaneChat);
   const selectOrchestrationSession = useOrchestrationSessionStore(state => state.select);
-  const paneTitle = activeView === 'sessions' ? resolvePaneTitle(activeSession, projects) : null;
-  const title = activeView === 'sessions' ? paneTitle ?? (activeSessionId ? { project: 'Pane', pane: activeSession?.name ?? activeSessionId } : null)
+  // The repository view ('project') has its own Pane open, which names the project alone.
+  const paneTitle = activeView === 'sessions' || activeView === 'project' ? resolvePaneTitle(activeSession, projects) : null;
+  const title = activeView === 'project' ? paneTitle
+    : activeView === 'sessions' ? paneTitle ?? (activeSessionId ? { project: 'Pane', pane: activeSession?.name ?? activeSessionId } : null)
     : activeView === 'pane-chat' && orchestrationName ? { project: 'Session', pane: orchestrationName } : null;
   const windowTitle = formatPaneTitle(title);
   // In All machines every row comes from some machine, so the header names the one this is on.

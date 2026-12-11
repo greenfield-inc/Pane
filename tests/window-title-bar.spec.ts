@@ -97,7 +97,8 @@ test.describe('window title bar', () => {
   test('shows only the project for the main-repo pane', async ({ page }) => {
     await openDesktop(page);
 
-    await page.getByRole('button', { name: mainRepoSession.name, exact: true }).click();
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
     await expect(titleBarLabel(page)).toHaveText(project.name);
   });
 
@@ -218,7 +219,8 @@ test.describe('window title bar', () => {
     await expect.poll(() => page.title())
       .toBe(`${project.name} · ${worktreeSession.name}`);
 
-    await page.getByRole('button', { name: mainRepoSession.name, exact: true }).click();
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
     await expect.poll(() => page.title()).toBe(project.name);
 
     // Leaving the pane for Pane Chat releases the name again.
