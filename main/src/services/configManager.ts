@@ -191,7 +191,7 @@ export class ConfigManager extends EventEmitter {
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
-      keepAwakeWhilePluggedIn: false,
+      keepAwakeWhilePluggedIn: true,
       keepAwakeOnBattery: false,
       backgroundActivity: DEFAULT_BACKGROUND_ACTIVITY,
       portProbesEnabled: DEFAULT_PORT_PROBES_ENABLED,
@@ -381,8 +381,6 @@ export class ConfigManager extends EventEmitter {
       // A config saved without the key had chat tabs off; only a fresh install starts with them on (D-329).
       chatTabsEnabled: loadedConfig.chatTabsEnabled ?? false,
       keymapNotice: loadedConfig.keymapNotice ?? keymapNoticeForUnmarkedConfig(loadedConfig),
-      // Configs saved before this setting existed kept the machine awake while plugged in.
-      keepAwakeWhilePluggedIn: loadedConfig.keepAwakeWhilePluggedIn ?? true,
       remoteDaemon: normalizeRemoteDaemonConfig(loadedConfig.remoteDaemon),
       ...(loadedConfig.customLinks !== undefined && { customLinks: decodeCustomLinks(loadedConfig.customLinks) }),
       // Use !== undefined to distinguish "user cleared all entries" (empty array → preserve)
