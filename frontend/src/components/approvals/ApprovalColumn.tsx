@@ -20,7 +20,7 @@ import { MachineDocument } from './MachineContext';
 import { linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
 import { relayReadOnlyLine } from './approvalGroups';
-import { relativeAge } from '../notify/notifyFormat';
+import { approvalAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { Kbd } from '../ui/Kbd';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
@@ -424,6 +424,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
   fromCard?: React.MutableRefObject<((event: React.KeyboardEvent) => void) | null>;
 }) {
   const now = useNow();
+  const age = approvalAge(item, now);
   const questions = useMemo(() => markedQuestions(item), [item]);
   // The draft lives in the store, so it survives paging away and a refused Send (F-4).
   const draftKey = draftKeyOf(item);
@@ -645,7 +646,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     <div ref={rootRef} className="group/decide relative flex h-full min-h-0 flex-col" data-approval-decide="" onKeyDown={(event) => { pickByNumber(event); moveHighlight(event, event.currentTarget); sendHighlighted(event); sendRecommended(event); }} {...(composing ? dropProps : {})}>
       {composing && dropOverlay}
       <div className="pane-copyable min-h-0 flex-1 overflow-y-auto px-6 py-5" data-testid="approval-qa">
-        <p className="text-[13px] text-text-tertiary">{[...askedBy(item), relativeAge(item.createdAt, now)].join(' · ')}</p>
+        <p className="text-[13px] text-text-tertiary" data-testid="approval-asked-line">{[...askedBy(item), ''].join(' · ')}<span title={age.title}>{age.text}</span></p>
         <h2 className="mt-1.5 text-[19px] font-semibold leading-snug text-text-primary" data-testid="approval-title">{item.title}</h2>
         {tidied && (
           <div className="mt-2 rounded-lg bg-status-warning/10 px-3 py-2 text-[13px] text-status-warning-on-tint" data-testid="approval-tidied">

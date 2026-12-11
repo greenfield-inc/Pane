@@ -4,7 +4,7 @@ import { notifyAnswerCommand, type NotifyAnswer, type NotifyCommand, type Notify
 import { useDraftChoice } from '../../stores/approvalColumnStore';
 import { canReplyAlone } from '../approvals/approvalCard';
 import { cn } from '../../utils/cn';
-import { askedBy, cardAnswer, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs } from './notifyFormat';
+import { askedBy, cardAnswer, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, approvalAge, SECRET_KEPT_OUT, secretSavesAs } from './notifyFormat';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { enterHeld, holdEnterUntilReleased } from '../approvals/heldEnter';
 import { LeaseRows, ShortcutCap, UnreachableNotice } from './NotifyCard';
@@ -102,6 +102,7 @@ function isTextInput(target: EventTarget | null): boolean {
 
 function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const now = useNow();
+  const age = approvalAge(item, now);
   const rows = rowsFor(item);
   const approval = item.ui === 'approve';
   const secret = item.ui === 'secret';
@@ -267,7 +268,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           <span className={cn('h-[7px] w-[7px] rounded-full', NOTIFY_KIND_DOT[item.ui])} aria-hidden="true" />
           {NOTIFY_KIND_LABEL[item.ui]}
         </span>
-        <span className="truncate">{askedBy(item)} · {relativeAge(item.createdAt, now)}</span>
+        <span className="truncate">{askedBy(item)} · <span title={age.title}>{age.text}</span></span>
       </div>
       {item.unreachable && <UnreachableNotice item={item} className="px-[26px] pt-2" />}
       {item.context && <ClampedText text={item.context} className="px-[26px] py-1.5 text-[14.5px] text-text-tertiary" />}

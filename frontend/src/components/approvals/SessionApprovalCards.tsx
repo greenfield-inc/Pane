@@ -5,7 +5,7 @@ import { approvalStatus, approvalQn, type ApprovalStatus } from '../../../../sha
 import { cn } from '../../utils/cn';
 import { runNotify, selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import { openSessionApproval, useApprovalColumnStore } from '../../stores/approvalColumnStore';
-import { relativeAge } from '../notify/notifyFormat';
+import { approvalAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { useNow } from '../notify/useNow';
 import { dockApprovals, dockKey, latestReplied, questionsOf, referenceCount, statusKey } from './approvalCard';
@@ -79,6 +79,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
   item: NotifyItem; todoRef?: string; index: number; total: number; open: boolean; onStep: (direction: 1 | -1) => void; onOpen: (tab?: string) => void; onDismiss: () => void;
 }) {
   const now = useNow();
+  const age = approvalAge(item, now);
   const count = questionsOf(item).length;
   const qn = approvalQn(item);
   // A to-do's card names the to-do; its hidden Session's orchestrator is then just "orchestrator" (T-24).
@@ -98,7 +99,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
           {item.source.autopilot ? <Navigation className="h-3.5 w-3.5 text-autopilot" /> : <CircleAlert className="h-3.5 w-3.5 text-status-warning" />}
         </span>
         {qn && <span className="shrink-0 font-semibold text-status-warning-on-tint">{qn}</span>}
-        <span className="min-w-0 truncate" data-testid="session-approval-card-meta">{[qn ? '' : 'Approval', todoRef, who === todoRef ? '' : who, count > 1 ? `${count} questions` : count === 1 ? '1 question' : '', relativeAge(item.createdAt, now)].filter(Boolean).join(' · ')}</span>
+        <span className="min-w-0 truncate" data-testid="session-approval-card-meta">{[qn ? '' : 'Approval', todoRef, who === todoRef ? '' : who, count > 1 ? `${count} questions` : count === 1 ? '1 question' : ''].filter(Boolean).map(part => `${part} · `).join('')}<span title={age.title}>{age.text}</span></span>
         {open && <span className="ml-auto shrink-0 rounded-md bg-surface-secondary px-1.5 py-px text-[11px] font-semibold text-text-secondary" data-testid="session-approval-card-open-label">Open</span>}
         <Tooltip content="Dismiss: it stays in Approvals" side="top">
           <button type="button" onClick={onDismiss} aria-label="Dismiss"

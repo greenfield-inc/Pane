@@ -17,7 +17,7 @@ import { showActionError } from '../../stores/errorStore';
 import { openOnMachine } from '../../utils/machineRowActions';
 import { MachineMark } from '../machines/MachineMark';
 import { Dropdown } from '../ui/Dropdown';
-import { relativeAge, withMachineLabels } from '../notify/notifyFormat';
+import { approvalAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { SessionBeside } from '../PaneChatView';
 import { ApprovalColumn, ApprovalChip, ApprovalKeyTip } from './ApprovalColumn';
@@ -114,6 +114,8 @@ function ItemRow({ item, now, selected = false, tabbable, onSelect, onArchive }:
   const done = item.state === 'answered' || item.state === 'expired' || item.state === 'info';
   const { acted, origin } = approvalRowLines(item);
   const chip = cardChip(item);
+  // Waiting: since its latest version; done: when it ended.
+  const age = approvalAge(item, now);
   // Done today: how a typed reply was taken, on its own row (Q-343.3).
   const taken = item.state === 'answered' ? approvalStatus(item) : null;
   const row = (
@@ -145,7 +147,7 @@ function ItemRow({ item, now, selected = false, tabbable, onSelect, onArchive }:
       {/* The chip may name a long reader: it gives way to the title, never the other way round. */}
       <span className="flex min-w-0 max-w-[45%] shrink-0 flex-col items-end gap-1">
         {/* Archive takes the age's place on hover or key focus: the same box, so nothing around it moves. */}
-        <span className={cn('flex h-[18px] items-center text-[12px] tabular-nums text-text-tertiary', onArchive && 'group-hover/row:invisible group-has-[:focus-visible]/row:invisible')}>{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        <span className={cn('flex h-[18px] items-center text-[12px] tabular-nums text-text-tertiary', onArchive && 'group-hover/row:invisible group-has-[:focus-visible]/row:invisible')} title={age.title}>{age.text}</span>
         {chip && chip.tone !== 'success' && <ApprovalChip chip={chip} testId="approvals-row-chip" />}
         {taken?.kind === 'taken' && <ApprovalChip chip={{ tone: 'success', text: 'Taken as your answer' }} testId="approvals-row-chip" />}
       </span>

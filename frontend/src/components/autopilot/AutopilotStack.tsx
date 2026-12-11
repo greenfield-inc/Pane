@@ -14,7 +14,7 @@ import { showActionError } from '../../stores/errorStore';
 import { openOnMachine } from '../../utils/machineRowActions';
 import { MachineMark } from '../machines/MachineMark';
 import { offlineRowText, splitWaiting } from '../approvals/approvalGroups';
-import { machineLabel, relativeAge, withMachineLabels } from '../notify/notifyFormat';
+import { approvalAge, machineLabel, relativeAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { AutopilotDocument, AutopilotWebPage } from './AutopilotDocument';
 import { ExpandableRegion } from '../expand/ExpandableRegion';
@@ -29,6 +29,12 @@ function TabIcon({ tab }: { tab: AutopilotTab }) {
   if (tab.kind === 'url') return <Globe className={className} aria-hidden="true" />;
   if (tab.kind === 'session') return <List className={className} aria-hidden="true" />;
   return <FileText className={className} aria-hidden="true" />;
+}
+
+/** An approval's age, from its latest version (T-196), with the full times on hover. */
+function ItemAge({ item, now, className }: { item: NotifyItem; now: number; className: string }) {
+  const age = approvalAge(item, now);
+  return <span className={className} title={age.title}>{age.text}</span>;
 }
 
 function KindIcon({ entry, item }: { entry: AutopilotStackEntry; item?: NotifyItem }) {
@@ -117,7 +123,7 @@ function WaitingMenu({ onClose }: { onClose: () => void }) {
             <span className="block truncate text-[13px] text-text-primary">{item.title}</span>
             <span className="block truncate text-[11.5px] text-text-tertiary">{originLine(item)} · {itemKind(item)}</span>
           </span>
-          <span className="shrink-0 text-[11.5px] tabular-nums text-text-tertiary">{relativeAge(item.createdAt, now)}</span>
+          <ItemAge item={item} now={now} className="shrink-0 text-[11.5px] tabular-nums text-text-tertiary" />
         </button>
       ))}
       {stale.length > 0 && (
@@ -223,7 +229,7 @@ export function AutopilotStack() {
               {origin && <span className="min-w-0 truncate" title={origin}>{origin}</span>}
               {item?.machineId && item.machineId !== LOCAL_MACHINE_ID && <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface-tertiary px-1.5 font-mono text-[11px]">{mark(item.machineId)}{machineLabel(item, machines)}</span>}
               {(entry.byAutopilot || item?.source.autopilot) && <span className="shrink-0 rounded-full bg-autopilot-subtle px-1.5 text-[11px] font-medium text-autopilot-on-tint">written by Autopilot</span>}
-              <span className="ml-auto shrink-0 tabular-nums">{item ? relativeAge(item.createdAt, now) : relativeAge(entry.addedAt, now)}</span>
+              {item ? <ItemAge item={item} now={now} className="ml-auto shrink-0 tabular-nums" /> : <span className="ml-auto shrink-0 tabular-nums">{relativeAge(entry.addedAt, now)}</span>}
               {target && (
                 <button type="button" onClick={() => void openOnMachine(item?.machineId ?? LOCAL_MACHINE_ID, target)} className="ml-2 inline-flex shrink-0 items-center gap-1 hover:text-text-primary" data-testid="autopilot-open-in-pane">
                   Open in Pane <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

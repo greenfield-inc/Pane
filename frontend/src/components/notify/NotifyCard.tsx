@@ -7,7 +7,7 @@ import { canReplyAlone } from '../approvals/approvalCard';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
-import { askedBy, cardAnswer, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
+import { askedBy, cardAnswer, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, approvalAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
@@ -129,9 +129,10 @@ export function ShortcutCap({ children }: { children: ReactNode }) {
 
 function Meta({ item }: { item: NotifyItem }) {
   const now = useNow();
+  const age = approvalAge(item, now);
   return (
     <span className="min-w-0 truncate">
-      · {askedBy(item)} · {relativeAge(item.createdAt, now)}
+      · {askedBy(item)} · <span title={age.title}>{age.text}</span>
     </span>
   );
 }
@@ -311,6 +312,7 @@ function snoozedLabel(until: number): string {
 
 function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }: Pick<NotifyCardProps, 'item' | 'form' | 'queue' | 'onCommand' | 'menuPlacement' | 'machineMark'>) {
   const now = useNow();
+  const age = approvalAge(item, now);
   if (form === 'inbox') {
     return (
       <div className="flex items-center gap-2 px-3.5 pt-3 text-[12px] text-text-tertiary">
@@ -322,8 +324,8 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
             · {machineMark}<span className="truncate">{item.machine}</span>
           </span>
         )}
-        {/* The same time as the item's row in the list: when it ended, else when it was asked. */}
-        <span className="ml-auto shrink-0">{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        {/* The same time as the item's row in the list: when it ended, else its latest version. */}
+        <span className="ml-auto shrink-0" title={age.title}>{age.text}</span>
       </div>
     );
   }

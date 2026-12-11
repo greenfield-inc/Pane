@@ -1,5 +1,6 @@
 import type { NotifyAnswer, NotifyItem, NotifyUi } from '../../../../shared/types/notify';
 import { originLine } from '../../../../shared/approvalReceipts';
+import { approvalListedAt, type ApprovalTimes } from '../../../../shared/approvalOrder';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { THIS_COMPUTER } from '../../utils/machineList';
 
@@ -187,4 +188,32 @@ export function cardAnswer(item: NotifyItem, pick: { choice: string } | { approv
   }
   const picked = !pick ? '' : 'approved' in pick ? (pick.approved ? 'Approve' : 'Deny') : pick.choice;
   return { picks: picked ? [picked] : [], text };
+}
+
+/** How an approval's age reads: its short label, and the full times for a hover. */
+export interface ApprovalAge {
+  /** "3d" for one never changed; "updated 5m" or "reopened 2h" once it was; when it ended once done. */
+  text: string;
+  /** "Asked Dec 6, 2026, 4:10 PM", plus "· Updated Dec 7, 2026, 6:40 PM" once it changed. */
+  title: string;
+}
+
+const fullTime = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/**
+ * An approval's age (T-196). A waiting one counts from its latest version, the same time the
+ * lists sort by (`approvalListedAt`): a `notify --update` or the person reopening it. Changed ones
+ * say so, and the hover keeps when it was first asked. A done one counts from when it ended.
+ */
+export function approvalAge(item: ApprovalTimes, now: number): ApprovalAge {
+  const asked = `Asked ${fullTime(item.createdAt)}`;
+  if (item.resolvedAt !== undefined) return { text: relativeAge(item.resolvedAt, now), title: `${asked} · Ended ${fullTime(item.resolvedAt)}` };
+  const latest = approvalListedAt(item);
+  if (latest <= item.createdAt) return { text: relativeAge(item.createdAt, now), title: asked };
+  const verb = item.reopened?.at === latest ? 'reopened' : 'updated';
+  const age = relativeAge(latest, now);
+  return {
+    text: `${verb} ${age === 'now' ? 'just now' : age}`,
+    title: `${asked} · ${verb === 'reopened' ? 'Reopened' : 'Updated'} ${fullTime(latest)}`,
+  };
 }
