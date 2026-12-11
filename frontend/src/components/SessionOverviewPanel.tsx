@@ -217,7 +217,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
   const statusPage = useSessionStatusPage(folderSessionId, overview);
   const [pageShown, setPageShown] = useState(false);
   const showPage = pageShown && statusPage !== null;
-  const approvals = useSessionApprovals(record.id);
+  const approvals = useSessionApprovals(record.id, undefined, true);
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = window.setInterval(() => {

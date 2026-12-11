@@ -191,11 +191,11 @@ export function askedBy(item: NotifyItem): string[] {
 /**
  * Items open for a Session (its own, its workers', Autopilot's about it; not dismissed), newest first (T-88): from
  * the machine it is on (`todos.machineId`, T-51), and not from a machine gone offline, whose cards wait in
- * Approvals until it is back.
+ * Approvals until it is back. With `held`, an answer that can still be undone counts too: the board's list.
  */
-export function sessionApprovals(items: readonly NotifyItem[], sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): NotifyItem[] {
+export function sessionApprovals(items: readonly NotifyItem[], sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE, held = false): NotifyItem[] {
   return items
-    .filter(item => isOpenForSession(item) && !item.relay && item.staleSince === undefined && !item.unreachable && machineOfItem(item) === todos.machineId
+    .filter(item => (isOpenForSession(item) || (held && item.state === 'sent')) && !item.relay && item.staleSince === undefined && !item.unreachable && machineOfItem(item) === todos.machineId
       && (item.source.session?.id === sessionId || (item.connected?.kind === 'session' && item.connected.id === sessionId) || inTodoScope(item, todos)))
     .sort(newestFirst);
 }
