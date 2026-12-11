@@ -13,6 +13,7 @@ import { clickEngages, dismissKept, engageKey, engageRemoteSession, holdRemoteTe
 import type { MachineMirrorListing, MachineMirrorSync } from '../../../shared/types/machineMirror';
 import type { MachineState } from '../../../shared/types/machineConnections';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import { isImeComposing } from '../utils/ime';
 
 /** Controls of the read-only view a click on doesn't engage (Earlier messages, a link). */
 const VIEW_CONTROLS = 'button, a, [role="tab"], [role="button"], summary';
@@ -248,7 +249,7 @@ export function HeldComposerBox({ target, machineName, held, failure, engagingCa
             if (event.target.value) engageRemoteSession(target, 'type');
           }}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing) return;
+            if (isImeComposing(event)) return;
             if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
               event.preventDefault();
               engageRemoteSession(target, 'enter', { send: true });
@@ -341,7 +342,7 @@ export function KeptBar({ kept, machineName, now = Date.now(), takesFocus = fals
         aria-label={`Message on ${machineName}, not sent yet`}
         onChange={event => holdRemoteText(target, event.target.value)}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return;
+          if (isImeComposing(event)) return;
           if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
             event.preventDefault();
             engageRemoteSession(target, 'enter', { send: true });

@@ -32,7 +32,7 @@ describe('buildShortcutSheet', () => {
       'Open this Session’s approval (from its chat)',
       'Next / previous approval (from anywhere; set your own key)',
       'Next / previous approval (in the approval)',
-      'Decide, Summary and reference tabs',
+      'Decide, Explainer and reference tabs',
       'Move between options',
       'Pick the focused option',
       'Highlight the next / previous option (stops at the ends)',
@@ -65,8 +65,8 @@ describe('buildShortcutSheet', () => {
     expect(caps(groups, 'tabs', 'Next Tab')).toEqual(['⌘⌥]']);
     expect(row(groups, 'tabs', 'Next Tab')?.changed).toBe(true);
     expect(row(groups, 'tabs', 'Close active tab')?.changed).toBe(false);
-    expect(caps(groups, 'approvals', 'Decide, Summary and reference tabs')).toEqual(['⌘⌥]', '⌘⌥[']);
-    expect(row(groups, 'approvals', 'Decide, Summary and reference tabs')?.changed).toBe(true);
+    expect(caps(groups, 'approvals', 'Decide, Explainer and reference tabs')).toEqual(['⌘⌥]', '⌘⌥[']);
+    expect(row(groups, 'approvals', 'Decide, Explainer and reference tabs')?.changed).toBe(true);
   });
 
   it('folds the 1–9 runs into one row, and an unassigned command reads as palette only', () => {

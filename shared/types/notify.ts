@@ -72,7 +72,7 @@ export interface NotifyChoice {
 }
 
 /** One question of an options approval that asks several at once (Q-20's "Question 1 of 2"). */
-/** A heading and its plain text, shown in full on the Summary Pane writes. */
+/** A heading and its plain text, shown in full on the Explainer Pane writes. */
 export interface NotifySummarySection {
   heading: string;
   text: string;
@@ -213,17 +213,17 @@ export interface NotifyQuestion {
    */
   asSent?: { title: string; context?: string };
   /**
-   * Set by the host: the asker's own Summary page (an .html passed as a worker's --summary-file,
-   * or `summary` in its needs_you). Absent: Pane writes the Summary from the card (P4).
+   * Set by the host: the asker's own Explainer page (an .html passed as a worker's --summary-file,
+   * or `summary` in its needs_you). Absent: Pane writes the Explainer from the card (P4).
    */
   summaryPage?: string;
   /** Set by Pane for its own machine health cards: the data their dialog shows. */
   machineHealth?: MachineHealthCard;
-  /** Set by the host for a worker's card: its status file, read for "where it stands" on the Summary. */
+  /** Set by the host for a worker's card: its status file, read for "where it stands" on the Explainer. */
   statusFile?: string;
   /**
    * Set by the host (T-147): text the card's title and subtitle only sum up, such as a to-do question
-   * as it was asked and why its requester couldn't settle it. Pane's own Summary shows each in full.
+   * as it was asked and why its requester couldn't settle it. Pane's own Explainer shows each in full.
    */
   summarySections?: NotifySummarySection[];
   /**
@@ -821,7 +821,7 @@ export interface NotifyWindowSize {
 }
 
 /**
- * `notify:summary-page <id> [{ theme }]`: an approval's Summary as one HTML page, the same on the
+ * `notify:summary-page <id> [{ theme }]`: an approval's Explainer as one HTML page, the same on the
  * Mac, from another machine and on the phone. `page` is the asker's own page; `template` is the
  * one Pane writes from the card and the worker's status file. Either renders with scripts and
  * network off: the html carries a Content-Security-Policy that allows neither, and every viewer
@@ -832,11 +832,11 @@ export type NotifySummaryPage =
   | { kind: 'template'; html: string }
   | { kind: 'missing'; path?: string; message: string };
 
-/** The policy every Summary page is served with: no scripts, no network, inline styles and data: images only. */
+/** The policy every Explainer page is served with: no scripts, no network, inline styles and data: images only. */
 export const NOTIFY_SUMMARY_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
 /**
- * The largest HTML page a card's link or Summary sends whole, to another machine or the phone. A
+ * The largest HTML page a card's link or Explainer sends whole, to another machine or the phone. A
  * review or plan page inlines its screenshots as data: images (the only images the policy above
  * allows), so a real one runs to several MiB; a text file keeps its own, smaller limit.
  */

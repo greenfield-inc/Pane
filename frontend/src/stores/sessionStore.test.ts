@@ -416,11 +416,11 @@ describe('a kept repository Pane the host no longer has', () => {
     try {
       // A resync: the new list keeps the open repository Pane, then the host says it is gone.
       useSessionStore.getState().loadSessions([session({ id: 'a', projectId: 1 })]);
-      expect(groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(pane => pane.id)).toContain('main');
+      expect(useSessionStore.getState().sessions.map(pane => pane.id)).toContain('main');
       useSessionStore.getState().deleteSession({ id: 'main' });
 
       expect(useSessionStore.getState().activeSessionId).toBeNull();
-      expect(groupSessionsByProject(useSessionStore.getState().sessions).get(1)?.map(pane => pane.id)).toEqual(['a']);
+      expect(useSessionStore.getState().sessions.map(pane => pane.id)).toEqual(['a']);
 
       getSession.mockResolvedValueOnce({ success: false, error: 'Session not found' });
       await useSessionStore.getState().setActiveSession('main');

@@ -165,7 +165,7 @@ describe('ConfigManager appearance persistence', () => {
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).defaultOrchestratorAgent).toBe('opencode');
   });
 
-  it('ships agent-neutral terminal shortcuts and keeps awake only while sessions are active', async () => {
+  it('ships agent-neutral terminal shortcuts and keeps a plugged-in computer awake', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
     const saved = JSON.parse(await fs.readFile(configPath, 'utf8'));
@@ -175,7 +175,7 @@ describe('ConfigManager appearance persistence', () => {
       ['r', 'Review your own diff'],
       ['t', 'Show it works'],
     ]);
-    expect(saved).toMatchObject({ keepAwakeWhileSessionsActive: true, keepAwakeWhilePluggedIn: false });
+    expect(saved).toMatchObject({ keepAwakeWhileSessionsActive: true, keepAwakeWhilePluggedIn: true, keepAwakeOnBattery: false });
   });
 
   it.each(['mac', 'other'] as const)('gives the default terminal shortcuts keys no default shortcut uses (%s)', async (keyPlatform) => {

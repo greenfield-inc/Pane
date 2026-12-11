@@ -5,6 +5,7 @@ import type { ComputerRoute, RemoteComputer } from '../shared/types/remoteComput
 
 type SettingsMock = {
   getConfig: () => JsonObject;
+  setConnectionState: (updates: JsonObject) => void;
   getInvokeCalls: (channel: string) => Array<{ args: unknown[] }>;
   getProjectUpdates: () => Array<{ projectId: string; updates: JsonObject }>;
   getConfigUpdates: () => JsonObject[];
@@ -677,6 +678,24 @@ test.describe('Settings', () => {
     expect(applied.preferenceWrites.filter((write) => write.key === 'sidebar_pane_row_layout')).toEqual([]);
     expect(applied.projectUpdates).toEqual([{ projectId: '1', updates: { run_script: 'pnpm dev' } }]);
     await expect(page.locator('body')).toHaveAttribute('data-project-settings-updates', '1');
+  });
+
+  test('connected to a host, Import & Export says to switch to This computer and offers neither', async ({ page }) => {
+    await bootSettings(page);
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('button', { name: 'Import & Export', exact: true }).click();
+    const content = page.getByTestId('settings-content');
+    await expect(content.getByRole('button', { name: 'Export…' })).toBeEnabled();
+
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock installs this control before the app loads.
+      (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.setConnectionState({
+        mode: 'remote', status: 'connected', activeProfileId: 'build-box', activeProfileLabel: 'build-box',
+      });
+    });
+
+    await expect(content.getByText("You're connected to build-box. Choose This computer in the sidebar's host switcher to export or import this computer's setup.")).toBeVisible();
+    await expect(content.getByRole('button', { name: 'Export…' })).toBeDisabled();
+    await expect(content.getByRole('button', { name: 'Import…' })).toBeDisabled();
   });
 
   test('says why a file was refused and changes nothing', async ({ page }) => {

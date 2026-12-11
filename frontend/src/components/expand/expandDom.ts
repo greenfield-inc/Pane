@@ -4,7 +4,7 @@ import { expandStage, keptBeside } from './expandTargets';
 
 /**
  * What an expanded tab does to Pane's own DOM (T-161): its scroll is kept, the layout it covers is
- * out of reach, and keys pressed in a same-origin frame inside it (the Summary) still reach Pane.
+ * out of reach, and keys pressed in a same-origin frame inside it (the Explainer) still reach Pane.
  */
 
 /** A scrolled area, where it was before expanding and where the bigger size left it. */
@@ -16,7 +16,7 @@ export interface SavedScroll {
   grownLeft?: number;
 }
 
-/** A frame's document when Pane may read it (same origin, like the Summary's srcdoc). */
+/** A frame's document when Pane may read it (same origin, like the Explainer's srcdoc). */
 function frameDocument(frame: HTMLIFrameElement): Document | null {
   try {
     return frame.contentDocument;
@@ -165,7 +165,7 @@ function inField(target: EventTarget | null, page: Document): boolean {
 }
 
 /**
- * A key pressed in a same-origin frame inside `root` (the Summary, a sandboxed srcdoc with no
+ * A key pressed in a same-origin frame inside `root` (the Explainer, a sandboxed srcdoc with no
  * scripts) never reaches Pane's window. Pane listens in the frame for the two keys an expanded tab
  * needs: Expand or Collapse Tab, and Esc while expanded. Returns the undo.
  */

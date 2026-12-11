@@ -1,3 +1,4 @@
+import { isTestUpdatesEnabled } from '../utils/env';
 import { clipboard, IpcMain } from 'electron';
 import type { AppServices } from './types';
 import { getAutoUpdater } from '../autoUpdater';
@@ -191,7 +192,7 @@ export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker,
   // Auto-updater handlers
   ipcMain.handle('updater:check-and-download', async () => {
     try {
-      if (!app.isPackaged && !process.env.TEST_UPDATES) {
+      if (!app.isPackaged && !isTestUpdatesEnabled()) {
         return { success: false, error: 'Auto-update is only available in packaged apps' };
       }
 
@@ -207,7 +208,7 @@ export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker,
 
   ipcMain.handle('updater:download-update', async () => {
     try {
-      if (!app.isPackaged && !process.env.TEST_UPDATES) {
+      if (!app.isPackaged && !isTestUpdatesEnabled()) {
         return { success: false, error: 'Auto-update is only available in packaged apps' };
       }
 
@@ -254,7 +255,7 @@ export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker,
 
   ipcMain.handle('updater:install-update', () => {
     try {
-      if (!app.isPackaged && !process.env.TEST_UPDATES) {
+      if (!app.isPackaged && !isTestUpdatesEnabled()) {
         return { success: false, error: 'Auto-update is only available in packaged apps' };
       }
 

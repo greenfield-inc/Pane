@@ -1,3 +1,4 @@
+import { getPanePanelId } from './env';
 import fs from 'node:fs';
 import { boundary, type BoundarySchema } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
@@ -96,7 +97,7 @@ function replyText(parsed: ParsedArgs, ref: string): string {
 }
 
 function callerFields(): { callerPanelId?: string } {
-  const panelId = process.env.PANE_PANEL_ID?.trim();
+  const panelId = getPanePanelId();
   return panelId ? { callerPanelId: panelId } : {};
 }
 

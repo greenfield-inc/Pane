@@ -137,7 +137,6 @@ export type SettingsSettingId =
   | 'browser-data'
   | 'setup-transfer'
   | 'verbose-logging'
-  | 'developer-mode'
   | 'journey-timings'
   | 'pty-host'
   | 'additional-paths'

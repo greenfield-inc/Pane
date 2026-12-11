@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
 import { PaneError } from '../../../../shared/paneError';
+import { receiptLine } from '../../../../shared/approvalReceipts';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyQuestion, type NotifyResult } from '../../../../shared/types/notify';
 
 const CANARY = 'pane-canary-5f3a9c-never-shown';
@@ -66,6 +67,19 @@ describe('NotifyQueue secret cards', () => {
     // Shared only while it waits, so screens on Pane versions before secrets can read the rest again.
     expect(queue.sharedState().items.map(candidate => candidate.id)).not.toContain(id);
     expect(everythingVisible(queue, call.result)).not.toContain(CANARY);
+  });
+
+  it.each([
+    ['saved', { text: CANARY }],
+    ['declined', { approved: false }],
+  ] as const)('records who answered a %s secret card, as every other answer does', async (_how, answer) => {
+    const queue = makeQueue(fakeSecrets().env);
+    ask(queue, stripeKey);
+    const [id] = queue.snapshot().queue;
+
+    await queue.run({ type: 'answer', id, answer });
+
+    expect(receiptLine(queue.snapshot().items.find(candidate => candidate.id === id)!)).toBe('Answered by you');
   });
 
   it('refuses a teammate\'s answer to a secret card and keeps it waiting for the owner', async () => {

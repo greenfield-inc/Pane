@@ -1,3 +1,4 @@
+import { getPaneOrchestrationSessionId, getPanePanelId, getPaneSessionId, hasPaneDirEnv } from './env';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -538,8 +539,8 @@ function senderSession(recorded: { agentType?: string; resumeId?: string } | und
  */
 async function planCarry(parsed: ParsedArgs, destination: HandoffDestination): Promise<CarryPlan> {
   if (parsed.handoffNoteOnly) return { fresh: 'You passed --note-only.' };
-  const paneId = process.env.PANE_SESSION_ID;
-  const panelId = process.env.PANE_PANEL_ID;
+  const paneId = getPaneSessionId();
+  const panelId = getPanePanelId();
   let recorded: { agentType?: string; resumeId?: string } | undefined;
   let panels: Array<{ id: string; agentType?: string; resumeId?: string }> = [];
   if (paneId && panelId) {
@@ -945,9 +946,9 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   let senderPanel: string | null | undefined;
   const origin = (state: GitState | null): NoteOrigin => ({
     originMachine: self,
-    originPane: process.env.PANE_SESSION_ID,
-    originPanel: senderPanel === undefined ? process.env.PANE_PANEL_ID : senderPanel ?? undefined,
-    originSession: process.env.PANE_ORCHESTRATION_SESSION_ID,
+    originPane: getPaneSessionId(),
+    originPanel: senderPanel === undefined ? getPanePanelId() : senderPanel ?? undefined,
+    originSession: getPaneOrchestrationSessionId(),
     repository: state?.repository,
     branch: state?.branch,
     head: state?.head,
@@ -1002,7 +1003,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
 
   // A Session's terminal sets PANE_ORCHESTRATION_SESSION_ID and a git ceiling, so its folder is
   // never a checkout. Anywhere inside git, even in a Session terminal, keeps the Pane route below.
-  const sessionId = process.env.PANE_ORCHESTRATION_SESSION_ID;
+  const sessionId = getPaneOrchestrationSessionId();
   if (sessionId && !tryGit(['rev-parse', '--show-toplevel'], cwd)) {
     return handOffSession({ parsed, sessionId, destination, machines, self, origin: origin(null), noteText, noteInfo, warnings, say });
   }
@@ -1018,7 +1019,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
     // the actual daemon: a leftover socket file is not proof it is listening.
     // Explicit instances and daemon/application errors must never change target.
     if (target || process.platform !== 'linux' || !insideWSL()
-      || parsed.paneDir || process.env.PANE_DIR || process.env.FOOZOL_DIR
+      || parsed.paneDir || hasPaneDirEnv()
       || !tailnet.ok || tailnet.self.os !== 'Windows'
       || !(error instanceof PaneDaemonClientError) || !error.connectionFailure
       || (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED')) throw error;
@@ -1028,7 +1029,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   }
   const { repo, remote: repoRemote } = await findRepo(remote, listed, state, parsed.repo);
   const senderShell = process.platform === 'win32' ? 'powershell' : (process.env.SHELL ?? 'sh');
-  const selectedDirectory = parsed.paneDir || process.env.PANE_DIR || process.env.FOOZOL_DIR;
+  const selectedDirectory = parsed.paneDir || hasPaneDirEnv();
   const controlPrefix = target
     ? ['runpane', 'workspace', remote.name]
     : ['runpane', ...(selectedDirectory ? ['--pane-dir', path.resolve(resolvePaneDirectory(parsed.paneDir))] : [])];
@@ -1146,8 +1147,8 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   if (senderPane) {
     result.receiver = { route: 'tab', reason: `A new tab in Pane ${senderPane}, which owns this checkout. The receiver shares this worktree and branch; stop changing the branch yourself.` };
     say(step('receiver', result.receiver.reason));
-  } else if (!target && process.env.PANE_SESSION_ID) {
-    result.receiver = { route: 'new-pane', reason: `Pane ${process.env.PANE_SESSION_ID} does not own ${state.root}, so the receiver gets its own new Pane instead of a tab. Run handoff from a terminal in the Pane that owns this checkout to keep one Pane per feature.` };
+  } else if (!target && getPaneSessionId()) {
+    result.receiver = { route: 'new-pane', reason: `Pane ${getPaneSessionId()} does not own ${state.root}, so the receiver gets its own new Pane instead of a tab. Run handoff from a terminal in the Pane that owns this checkout to keep one Pane per feature.` };
     warnings.push(result.receiver.reason);
     say(step('receiver', result.receiver.reason, false));
   } else {
@@ -1509,7 +1510,7 @@ interface Receiver {
  * gets its own Pane instead of a tab in the wrong worktree.
  */
 async function senderPaneForCheckout(parsed: ParsedArgs, gitRoot: string): Promise<string | undefined> {
-  const paneId = process.env.PANE_SESSION_ID;
+  const paneId = getPaneSessionId();
   if (!paneId) return undefined;
   try {
     const listed = await invokeDaemon('runpane:panes:list', [{}], paneListResultSchema, { paneDir: parsed.paneDir });

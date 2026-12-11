@@ -1,3 +1,4 @@
+import { resolvePaneDirEnv } from '../utils/env';
 import { runRemoteSetupCommand, type RemoteSetupCommandRunner } from './remote-setup-command';
 import fs from 'fs/promises';
 import net from 'net';
@@ -111,7 +112,7 @@ export async function setupRemoteHost(options: SetupRemoteHostOptions = {}): Pro
   const serviceDependencies = options.asyncCommandRunner
     ? { ...options.serviceDependencies, asyncCommandRunner: options.asyncCommandRunner }
     : options.serviceDependencies;
-  const paneDir = path.resolve(options.paneDir ?? process.env.PANE_DIR ?? path.join(os.homedir(), DEFAULT_REMOTE_PANE_DIR));
+  const paneDir = path.resolve(options.paneDir ?? resolvePaneDirEnv() ?? path.join(os.homedir(), DEFAULT_REMOTE_PANE_DIR));
   // Steps that don't apply to this run (no service install, a non-Tailscale tunnel) report nothing.
   const step = createSetupStepRunner(options.onProgress);
   const installsService = !options.printOnly && options.installService !== false;

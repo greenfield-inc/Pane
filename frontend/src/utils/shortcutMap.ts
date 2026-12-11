@@ -99,7 +99,7 @@ export const REFERENCE_ROWS: readonly ReferenceRow[] = [
   { id: 'reference-chat-stop', label: 'Stop the agent\u2019s turn', chord: 'Escape', group: 'chat' },
   { id: 'reference-chat-enter', label: 'Into the message box (from no field)', chord: 'Enter', group: 'chat' },
   { id: 'reference-approval-page', label: 'Next / previous approval (in the approval)', chord: 'ArrowRight ArrowLeft', group: 'approvals' },
-  { id: 'reference-approval-tabs', label: 'Decide, Summary and reference tabs', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },
+  { id: 'reference-approval-tabs', label: 'Decide, Explainer and reference tabs', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },
   { id: 'reference-approval-move', label: 'Move between options', chord: 'ArrowDown ArrowUp', group: 'approvals' },
   { id: 'reference-approval-pick', label: 'Pick the focused option', chord: 'Space', group: 'approvals' },
   { id: 'reference-approval-highlight', label: 'Highlight the next / previous option (stops at the ends)', chord: 'J K', group: 'approvals' },

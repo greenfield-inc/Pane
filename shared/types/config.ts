@@ -96,7 +96,6 @@ export interface AppConfig {
   // Legacy fields for backward compatibility
   gitRepoPath?: string;
   systemPromptAppend?: string;
-  runScript?: string[];
   // Custom claude executable path (for when it's not in PATH)
   claudeExecutablePath?: string;
   // How Pane launches Claude: see DefaultPermissionMode
@@ -157,8 +156,6 @@ export interface AppConfig {
   };
   // Pane Notify settings; absent fields take DEFAULT_NOTIFY_SETTINGS
   notify?: Partial<NotifySettings>;
-  // Dev mode for debugging
-  devMode?: boolean;
   // Additional paths to add to PATH environment variable
   additionalPaths?: string[];
   // Session creation preferences
@@ -322,7 +319,6 @@ export interface UpdateConfigRequest {
   uiScale?: number;
   notifications?: AppConfig['notifications'];
   notify?: Partial<NotifySettings>;
-  devMode?: boolean;
   additionalPaths?: string[];
   sessionCreationPreferences?: AppConfig['sessionCreationPreferences'];
   enableCommitFooter?: boolean;

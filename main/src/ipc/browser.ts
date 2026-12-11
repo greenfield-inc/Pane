@@ -12,7 +12,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
-import { loginUseLog, paneSecretStore } from '../services/paneSecrets';
+import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
@@ -86,16 +86,21 @@ export interface BrowserHost {
   openerTab(panelId: string): string | undefined;
 }
 
-/** Saved logins, as browser_fill reads and records them. Main's default is this computer's Pane secrets. */
+/** Secrets, as browser_fill reads and records them. Main's default is this computer's Pane secrets. */
 export interface BrowserLogins {
-  /** The sites the person chose, or null when it is not a login. */
-  sites(project: string, name: string): string[] | null;
-  read(project: string, name: string): Promise<{ value: string; sites: string[] }>;
+  /** Where it may be filled, or null when no secret of that name is listed. */
+  sites(project: string, name: string): FillSites | null;
+  read(project: string, name: string): Promise<{ value: string } & FillSites>;
   record(use: PaneLoginUse): Promise<void>;
 }
 
+/** Only where the secret may go, so its value stays out of the request. */
+function places({ sites, anySite }: FillSites): FillSites {
+  return anySite ? { sites, anySite } : { sites };
+}
+
 const savedLogins: BrowserLogins = {
-  sites: (project, name) => paneSecretStore().sitesOf(project, name),
+  sites: (project, name) => paneSecretStore().fillSites(project, name),
   read: (project, name) => paneSecretStore().readLogin(project, name),
   record: use => loginUseLog().record(use),
 };
@@ -147,7 +152,7 @@ const schemas = {
   screenshot: boundary.object({ tab: tabField, fullPage: boundary.optional(boundary.boolean) }),
   click: boundary.object({ tab: tabField, ref: refField, x: boundary.optional(boundary.number), y: boundary.optional(boundary.number), button: boundary.optional(boundary.enumeration('left', 'right', 'middle')), double: boundary.optional(boundary.boolean) }),
   type: boundary.object({ tab: tabField, ref: boundary.string, text: boundary.string, clear: boundary.optional(boundary.boolean), submit: boundary.optional(boundary.boolean) }),
-  fill: boundary.object({ tab: tabField, ref: boundary.string, project: boundary.string, name: boundary.string }),
+  fill: boundary.object({ tab: tabField, ref: boundary.string, project: boundary.string, name: boundary.string, confirmSite: boundary.optional(boundary.boolean) }),
   press: boundary.object({ tab: tabField, key: boundary.string, ref: refField }),
   select: boundary.object({ tab: tabField, ref: boundary.string, values: boundary.array(boundary.string) }),
   scroll: boundary.object({ tab: tabField, ref: refField, dx: boundary.optional(boundary.number), dy: boundary.optional(boundary.number) }),
@@ -210,7 +215,7 @@ const FRAME_QUALITY = 70;
 const HOST_RUN = randomUUID();
 /** How long a batch of a screen's input may take before the host answers that it didn't land. */
 const INPUT_MS = 15_000;
-/** How long other screens show that a saved login was filled. Settings > Secrets keeps the record. */
+/** How long other screens show that a secret was filled. Settings > Secrets keeps the record. */
 const LOGIN_SHOWN_MS = 60_000;
 /** How long a state read waits for a change before answering with the same state. */
 const VIEW_WAIT_MS = 10_000;
@@ -908,18 +913,20 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   });
 
   tool('fill', async (raw, caller) => {
-    const { tab, ref, project, name } = decode('fill', raw, schemas.fill);
+    const { tab, ref, project, name, confirmSite } = decode('fill', raw, schemas.fill);
     // The record names the agent, so the call must come from its tab; a teammate's tab carries their tag.
     const callerTab = caller.panelId ? host.tab(caller.panelId) : undefined;
-    if (!callerTab) throw new PaneError('ERR_BROWSER_NO_PANE', 'Saved logins are filled only for an agent in a Pane tab, and this call named none. Nothing was filled.', 'Run the command from the agent\'s own tab.');
-    if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a saved login');
+    if (!callerTab) throw new PaneError('ERR_BROWSER_NO_PANE', 'Secrets are filled only for an agent in a Pane tab, and this call named none. Nothing was filled.', 'Run the command from the agent\'s own tab.');
+    if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a secret');
     const picked = pickTab(caller, tab, true);
     // A popup shares scripts with the page that opened it, which an agent may have scripted.
-    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and saved logins don\'t go into linked pages. Nothing was filled.', 'Ask the person to sign in here.');
+    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and secrets don\'t go into linked pages. Nothing was filled.', 'Ask the person to sign in here.');
     const login: LoginToFill = {
       key: paneSecretKey(project, name),
-      // Not listed here: read says why (a plain secret, none at all), or has the sites of a lease that came first.
-      sites: logins.sites(project, name) ?? (await logins.read(project, name)).sites,
+      // Not listed here: read says so, or has a lease that came before its reference.
+      ...places(logins.sites(project, name) ?? await logins.read(project, name)),
+      agent: callerTab.id,
+      confirmed: confirmSite === true,
       read: () => logins.read(project, name),
       record: async (site) => {
         const use: PaneLoginUse = { project, name, site, agent: agentName(caller.panelId), pane: services.sessionManager.getSession(caller.paneId)?.name ?? caller.paneId, at: new Date().toISOString() };
@@ -1227,7 +1234,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   const pointers = new Map<string, string>();
   /** Downloads that saved on this computer, by tab, for other screens' notices. */
   const tabDownloads = new Map<string, Array<{ name: string; at: number; agent?: string }>>();
-  /** Saved logins agents filled, by tab, for other screens' notices. */
+  /** Secrets agents filled, by tab, for other screens' notices. */
   const tabLogins = new Map<string, Array<BrowserLoginUse & { at: number }>>();
   /** The sign-in each tab stopped, until its page navigates, for other screens' line. */
   const signIns = new Map<string, { site: string; url: string }>();

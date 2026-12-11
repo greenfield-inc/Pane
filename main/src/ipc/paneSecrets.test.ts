@@ -80,12 +80,30 @@ describe('runpane secrets channels', () => {
     }
     await registry.invoke('runpane:secrets:set', [{ project: 'bank', name: 'MINE', value: 'x', sites: ['https://evil.test'] }]);
     expect(secrets.sitesOf('bank', 'MINE')).toBeNull();
-    // No daemon channel sets sites: only Settings' own renderer channel does.
-    await expect(registry.invoke('pane-secrets:set-sites', ['bank', 'TOKEN', ['https://evil.test']])).rejects.toThrow();
+    // No daemon channel makes a secret strict, or frees one: only Settings' own renderer channel does.
+    await expect(registry.invoke('pane-secrets:edit', ['bank', 'PIN', { website: { sites: [], strict: false, was: { sites: ['https://bank.example'], strict: true } } }])).rejects.toThrow();
     expect(await secrets.readLogin('bank', 'PIN')).toEqual({ value: CANARY, sites: ['https://bank.example'] });
     const listed = await registry.invoke('runpane:secrets:list', [{ project: 'bank' }]);
     expect(listed).toMatchObject({ secrets: expect.arrayContaining([expect.objectContaining({ name: 'PIN', sites: ['https://bank.example'] })]) });
     expect(JSON.stringify(listed)).not.toContain(CANARY);
+  });
+
+  it('lets an agent save a website with a value or on its own, and refuses one for a strict or missing secret', async () => {
+    const { registry, secrets } = setup();
+    const set = (request: Record<string, string | string[]>) => registry.invoke('runpane:secrets:set', [request]);
+    await expect(set({ project: 'shop', name: 'PASSWORD', value: CANARY, sites: ['https://shop.example/login'] }))
+      .resolves.toMatchObject({ replaced: false, secret: { startSites: ['https://shop.example'] } });
+    await expect(set({ project: 'shop', name: 'PASSWORD', sites: ['admin.shop.example'] }))
+      .resolves.toMatchObject({ replaced: false, secret: { name: 'PASSWORD', startSites: ['https://admin.shop.example'] } });
+    expect(await secrets.read('shop', 'PASSWORD')).toBe(CANARY);
+
+    // A website Pane can't save changes nothing, the value included.
+    await expect(set({ project: 'shop', name: 'PASSWORD', value: 'other', sites: ['http://shop.example'] })).rejects.toMatchObject({ code: 'SECRET_INVALID' });
+    expect(await secrets.read('shop', 'PASSWORD')).toBe(CANARY);
+    await expect(set({ project: 'shop', name: 'MISSING', sites: ['https://shop.example'] })).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+    await secrets.setSites('shop', 'PASSWORD', ['https://shop.example']);
+    await expect(set({ project: 'shop', name: 'PASSWORD', sites: ['https://evil.test'] })).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+    expect((await secrets.readLogin('shop', 'PASSWORD')).sites).toEqual(['https://shop.example']);
   });
 
   it('refuses every remote caller, so no value crosses the network through these channels', async () => {
