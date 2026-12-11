@@ -96,7 +96,7 @@ in Approvals with every choice. Up to three popups stack.
 Anything less shows as one small amber toast in the same corner for 5 seconds
 instead: `<machine> is busy` when this computer's memory pressure leaves
 normal (with cards on or off), or a warning card's title. Clicking it opens
-Resources for that machine. After a toast, that machine stays quiet for an
+Resources for that machine. Toasts show one at a time. After a toast, that machine stays quiet for an
 hour, even if it calms down and gets busy again; the hour resets when Pane
 restarts. Warning cards still wait in Approvals and reach your phone as before.
 

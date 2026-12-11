@@ -11,7 +11,7 @@ import '../../frontend/src/index.css';
 
 // One machine health card body: ?kind=memory|disk|leak|finished|leftovers (memory comes only from an older linked Pane), ?theme=dark, ?remote=1 (raised by a
 // linked machine). Answers land in window.qaAnswers and Ask an agent in window.qaAsked.
-// ?popup=warning|critical|busy: the in-window popups and busy toast over a sample window, with Notify commands in window.qaCommands,
+// ?popup=warning|critical|busy|linked (warnings from two linked machines): the in-window popups and busy toast over a sample window, with Notify commands in window.qaCommands,
 // window.qaResolve(id) ending a card, window.qaSetLevel(level) changing this machine's memory level,
 // and window.qaView() naming the view Open Resources went to.
 declare global { interface Window { qaAnswers: string[]; qaAsked: number; qaCommands: NotifyCommand[]; qaResolve: (id: string) => void; qaSetLevel: (level: HealthLevel) => void; qaView: () => string } }
@@ -121,7 +121,11 @@ if (popup) {
   const criticalDisk: FixtureCard = { ...cards.disk, title: 'Disk is almost full', context: '3.1 GB free. Open Resources to see what uses the disk.' };
   const items = popup === 'critical'
     ? [toItem('f1', cards.finished, 1), toItem('d1', criticalDisk, 2, 'critical')]
-    : popup === 'warning' ? [toItem('d1', cards.disk, 1), toItem('f1', cards.finished, 2)] : [];
+    : popup === 'warning' ? [toItem('d1', cards.disk, 1), toItem('f1', cards.finished, 2)]
+    : popup === 'linked' ? [
+      { ...toItem('d1', cards.disk, 1), machineId: 'm-build', machine: 'build-box' },
+      { ...toItem('f1', cards.finished, 2), machineId: 'm-studio', machine: 'studio-02' },
+    ] : [];
   // This machine's health sample: only the fields the busy toast reads.
   let memoryLevel: HealthLevel = 'ok';
   const healthListeners = new Set<(event: MachineConnectionsEvent) => void>();

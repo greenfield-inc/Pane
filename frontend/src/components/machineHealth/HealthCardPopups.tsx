@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { runNotify, useNotifyStore } from '../../stores/notifyStore';
 import { usePausableDismiss } from '../../hooks/usePausableDismiss';
@@ -43,7 +43,7 @@ export function HealthCardPopups({ suppressed }: { suppressed: boolean }) {
   if (suppressed || (cards.length === 0 && !toast.current)) return null;
   // One column with the toast on top, so the two never overlap and the toast leaving moves no card.
   return (
-    <div className="fixed bottom-4 left-4 z-fixed flex w-[360px] max-w-[calc(100vw-2rem)] flex-col-reverse items-start gap-2" data-testid="health-popups">
+    <div className="fixed bottom-4 left-4 z-fixed flex w-[360px] max-w-[calc(100vw-2rem)] flex-col-reverse items-start gap-2 pointer-events-none *:pointer-events-auto" data-testid="health-popups">
       {cards.map(card => <HealthPopup key={card.id} card={card} />)}
       {toast.current && <BusyToastView key={toast.current.key} toast={toast.current} onDone={toast.clear} />}
     </div>
@@ -54,29 +54,39 @@ export function HealthCardPopups({ suppressed }: { suppressed: boolean }) {
 function useBusyToast(warnings: HealthNotifyItem[]) {
   const local = useLocalHealthSnapshot();
   const [current, setCurrent] = useState<BusyToast | null>(null);
-  const clear = useCallback(() => setCurrent(null), []);
-  const say = useCallback((next: BusyToast) => {
+  // Set the moment a toast is chosen, so two arrivals in one pass never both show.
+  const showing = useRef(false);
+  const clear = useCallback(() => { showing.current = false; setCurrent(null); }, []);
+  // One toast at a time: whatever arrives meanwhile waits for it to go, so no machine starts a quiet hour unseen.
+  /** Whether `machineId` may speak now; true means it was handled (shown, or passed over in its quiet hour). */
+  const say = useCallback((next: BusyToast): boolean => {
+    if (showing.current) return false;
     const now = Date.now();
-    if ((quietUntil.get(next.machineId) ?? 0) > now) return;
+    if ((quietUntil.get(next.machineId) ?? 0) > now) return true;
     quietUntil.set(next.machineId, now + QUIET_MS);
+    showing.current = true;
     setCurrent(next);
+    return true;
   }, []);
 
   // A machine "becomes" busy when its memory level leaves ok; staying busy says nothing more.
   const busy = local ? local.memory.level !== 'ok' : false;
   const hostname = local?.hostname;
+  const busySpellHandled = useRef(false);
   useEffect(() => {
-    if (busy && hostname) say({ key: `busy:${Date.now()}`, machineId: 'local', text: `${hostname} is busy` });
-  }, [busy, hostname, say]);
+    if (!busy) busySpellHandled.current = false;
+    if (!busy || !hostname || busySpellHandled.current) return;
+    busySpellHandled.current = say({ key: `busy:${Date.now()}`, machineId: 'local', text: `${hostname} is busy` });
+  }, [busy, hostname, say, current]);
 
   // Runs after every render with the store's waiting cards; each card says its piece once.
   useEffect(() => {
     for (const item of warnings) {
       if (toastedCards.has(item.id)) continue;
+      if (!say({ key: item.id, machineId: item.machineId ?? 'local', text: cardTitle(item) })) return;
       toastedCards.add(item.id);
-      say({ key: item.id, machineId: item.machineId ?? 'local', text: cardTitle(item) });
     }
-  }, [warnings, say]);
+  }, [warnings, say, current]);
 
   return { current, clear };
 }

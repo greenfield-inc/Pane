@@ -77,6 +77,13 @@ test.describe('Machine health cards', () => {
     expect(await page.evaluate(() => window.qaCommands)).toEqual([]);
   });
 
+  test('warnings from two machines at once each get their toast, one after the other', async ({ page }) => {
+    await open(page, 'popup=linked');
+    const toast = page.getByTestId('health-busy-toast');
+    await expect(toast).toHaveText('build-box: disk space is low');
+    await expect(toast).toHaveText('studio-02: archive 6 finished Panes', { timeout: 8000 });
+  });
+
   test('this machine turning busy shows one toast; a second busy spell within the hour shows nothing', async ({ page }) => {
     await open(page, 'popup=busy');
     const toast = page.getByTestId('health-busy-toast');
