@@ -1,12 +1,10 @@
-import { useEffect, useState } from 'react';
 import { Gauge } from 'lucide-react';
 import type { HealthLevel, MachineHealthSnapshot } from '../../../../shared/types/machineHealth';
-import { MACHINE_HEALTH_CHANGED_EVENT } from '../../../../shared/types/machineHealth';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { cn } from '../../utils/cn';
 import { Tooltip } from '../ui/Tooltip';
 import { formatBytes } from '../../../../shared/utils/formatBytes';
-import { HEALTH_POLL_MS, readHealthSnapshot } from './useMachineHealth';
+import { useLocalHealthSnapshot } from './useMachineHealth';
 
 const RANK = { ok: 0, warning: 1, critical: 2 } as const satisfies Record<HealthLevel, number>;
 
@@ -26,20 +24,9 @@ function resourcesLevel(snapshot: MachineHealthSnapshot | null): HealthLevel {
 
 /** The sidebar's Resources icon: opens Resources for this computer; its dot keeps one fixed box and only changes colour. */
 export function ResourcesButton({ className, rail = false }: { className?: string; rail?: boolean }) {
-  const [snapshot, setSnapshot] = useState<MachineHealthSnapshot | null>(null);
+  const snapshot = useLocalHealthSnapshot();
   const active = useNavigationStore(state => state.activeView === 'resources');
   const navigateToResources = useNavigationStore(state => state.navigateToResources);
-
-  useEffect(() => {
-    let live = true;
-    const load = () => readHealthSnapshot('local').then(next => { if (live) setSnapshot(next); }).catch(() => undefined);
-    void load();
-    const poll = setInterval(() => { void load(); }, HEALTH_POLL_MS);
-    const off = window.electronAPI.machines.onEvent(event => {
-      if (event.type === 'event' && event.machineId === 'local' && event.channel === MACHINE_HEALTH_CHANGED_EVENT) void load();
-    });
-    return () => { live = false; clearInterval(poll); off(); };
-  }, []);
 
   const level = resourcesLevel(snapshot);
   const summary = resourcesSummary(snapshot);
