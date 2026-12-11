@@ -175,9 +175,9 @@ export function readComposerFor(
   else {
     const prompt = findCodexPrompt(lines);
     if (!prompt) return 'other';
-    // Codex wraps held text onto the rows below its prompt, up to the next empty one.
+    // Codex wraps held text onto the rows below its prompt, up to the next empty one or its frame.
     const after = lines.slice(prompt.row + 1);
-    const end = after.findIndex(line => line.length === 0);
+    const end = after.findIndex(line => line.length === 0 || isRule(line));
     held = [prompt.heldText, ...(end < 0 ? after : after.slice(0, end))].join('\n');
   }
   if (message === undefined) return 'other';

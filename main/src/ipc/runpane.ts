@@ -2657,12 +2657,12 @@ function orchestratorWatch(services: AppServices, filter: WorkspaceJournalFilter
 }
 
 function narrowsNothing(filter: WorkspaceJournalFilter): boolean {
-  return !filter.paneIds?.length && !filter.excludePaneIds?.length && filter.repoId === undefined && !filter.nameContains && !filter.agentsOnly;
+  return !filter.paneIds?.length && !filter.excludePaneIds?.length && filter.repoId === undefined && !filter.nameContains;
 }
 
-/** Named kinds only: a watch without `--kinds` is never told about missing reports. */
+/** Named kinds only: a watch without `--kinds` is never told about missing reports. With `agentsOnly` it misses the exit of a tab with no known agent. */
 function readsWholePlace(filter: WorkspaceJournalFilter, sessionId: string): boolean {
-  return filter.sessionId === sessionId && narrowsNothing(filter) && WAKE_KINDS.every(kind => filter.kinds?.includes(kind));
+  return filter.sessionId === sessionId && narrowsNothing(filter) && !filter.agentsOnly && WAKE_KINDS.every(kind => filter.kinds?.includes(kind));
 }
 
 /** Auto-continue's place for this Session, and whether what follows it still waits for the orchestrator. */

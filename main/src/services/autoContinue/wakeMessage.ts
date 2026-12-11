@@ -8,7 +8,7 @@ export const WAKE_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
   'agent.report', 'agent.report.missing', 'agent.blocked', 'panel.exited', 'panel.stopped',
   'pr.checks', 'pr.conflicted', 'pr.review', 'pr.comment', 'pr.merged', 'pr.closed', 'pr.base_changed', 'pr.base_deleted', 'pr.stopped',
 ];
-/** The watch that carries on from Pane's place: all Pane reads, and what else the orchestration guide's watch hears. */
+/** The watch that carries on from Pane's place: all Pane reads (shells too: a worker's agent may be unknown), and what else the orchestration guide's watch hears. */
 const HANDBACK_KINDS: readonly RunpaneWorkspaceEntryKind[] = [...WAKE_KINDS, 'agent.ready', 'panel.paused', 'pane.gone'];
 const PREFIX = '[From Pane, workers]';
 
@@ -53,5 +53,5 @@ export function stopWatchingMessage(): string {
 
 /** Told once when the switch goes off, with the watch that carries on from where Pane stopped. */
 export function watchAgainMessage(sessionId: string, cursor: string): string {
-  return `${PREFIX} Auto-continue Sessions is off: Pane no longer types updates here. Start your watch again as a background command that wakes you when it exits; it carries on from where Pane stopped: runpane watch --session ${sessionId} --as ${cursor} --until-event --json --kinds ${HANDBACK_KINDS.join(',')}`;
+  return `${PREFIX} Auto-continue Sessions is off: Pane no longer types updates here. Start your watch again as a background command that wakes you when it exits; it carries on from where Pane stopped: runpane watch --session ${sessionId} --as ${cursor} --until-event --include-shells --json --kinds ${HANDBACK_KINDS.join(',')}`;
 }

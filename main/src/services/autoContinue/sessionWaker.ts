@@ -92,6 +92,8 @@ interface SessionState {
   due: RunpaneWorkspaceEntry[];
   /** A message Pane typed but could not send: a prompt opened first, say. It is sent from the composer, not typed again. */
   left?: Message;
+  /** The last message sent. A menu can open over a composer that never took the Enter, so the next prompt shows whether it went. */
+  sent?: Message;
   /** The orchestrator tab something waits for. */
   waitsFor?: string;
   retryMs: number;
@@ -305,6 +307,7 @@ export class SessionWaker {
     }
     const panelId = host.orchestratorPanel(sessionId);
     if (!panelId) return undefined;
+    if (state.sent && !session.paused && await this.resend(sessionId, state, state.sent)) return COALESCE_MS;
     if (!this.servesTab(sessionId, state, panelId)) return this.handBack(session, state, panelId);
 
     const watches = () => leases.orchestratorWatches(sessionId).filter(watch => leases.isAttached(watch.name, WATCH_GRACE_MS));
@@ -341,7 +344,7 @@ export class SessionWaker {
     const told = mine();
     if (told.length === 0) {
       // The end of a watch that still has some of it starts the next look.
-      state.waitsFor = undefined;
+      state.waitsFor = state.sent?.panelId;
       this.savePlace(sessionId, state);
       return delayUntil(cadence?.nextDeadline(this.now()), this.now());
     }
@@ -362,7 +365,7 @@ export class SessionWaker {
     if (result !== 'delivered') return this.notTyped(session, state, panelId, result);
     const toldGens = new Set(message.told.map(entry => entry.gen));
     state.due = state.due.filter(entry => !toldGens.has(entry.gen));
-    state.waitsFor = undefined;
+    state.waitsFor = panelId;
     if (tell) this.setOwner(name, sessionId, { readBy: 'pane' });
     this.savePlace(sessionId, state);
     this.markTold(sessionId, message.told);
@@ -382,9 +385,21 @@ export class SessionWaker {
     if (result === 'busy') state.left = message;
     if (result === 'delivered') {
       state.left = undefined;
+      state.sent = message;
       state.typingFailures = 0;
     }
     return result;
+  }
+
+  /** At the first prompt after a send: true when the message was still in the composer and Pane pressed Enter again. */
+  private async resend(sessionId: string, state: SessionState, sent: Message): Promise<boolean> {
+    const { host } = this.options;
+    const shows = host.promptShows(sent.panelId, sent.text);
+    if (shows === 'other' && host.orchestratorPanel(sessionId) === sent.panelId) return false;
+    const wanted = () => this.serves(sessionId, sent.panelId, sent.on);
+    if (shows === 'holds' && wanted()) return await host.typeIntoTab(sent.panelId, sent.text, wanted) === 'delivered';
+    state.sent = undefined;
+    return false;
   }
 
   /** A name of its own, so no watch the orchestrator starts under its usual name moves it. */
@@ -420,7 +435,7 @@ export class SessionWaker {
     state.firstGen = undefined;
     const owed = cursors.forSession(session.id);
     if (owed?.tell !== 'watch') {
-      state.waitsFor = undefined;
+      state.waitsFor = state.sent?.panelId;
       state.gaveUp?.card.abort();
       state.gaveUp = undefined;
       return undefined;
@@ -447,7 +462,6 @@ export class SessionWaker {
     const message = state.left ?? { panelId, text, told: [], on };
     const result = await this.type(state, message, () => this.serves(session.id, panelId, on));
     if (result !== 'delivered') return this.notTyped(session, state, panelId, result);
-    state.waitsFor = undefined;
     this.markTold(session.id, message.told);
     if (message.text === text) this.setOwner(cursor, session.id, { readBy: owed.readBy });
     return COALESCE_MS;

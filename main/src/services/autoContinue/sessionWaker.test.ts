@@ -395,6 +395,25 @@ describe('SessionWaker', () => {
     expect(host.typed).toEqual([expect.stringContaining('1 update: 1 worker ready'), expect.stringContaining('1 update: 1 worker failed')]);
   });
 
+  it('sends a message again that a menu hid before the agent took it', async () => {
+    await settled();
+    report('docs', 'ready');
+    await wait(1_000);
+    expect(host.typed).toHaveLength(1);
+    // The Enter was dropped and a menu opened, so the send looked done.
+    host.atPrompt = false;
+    host.composer = host.typed[0];
+    await wait(60_000);
+    expect(host.typed).toHaveLength(1);
+    host.atPrompt = true;
+    idle();
+    await wait(1_000);
+    expect(host.typed).toEqual([host.typed[0], host.typed[0]]);
+    idle();
+    await wait(60_000);
+    expect(host.typed).toHaveLength(2);
+  });
+
   it.each<[string, () => void]>([
     ['paused', () => { host.open = [{ ...host.open[0], paused: true }]; }],
     ['handed to another tab', () => { host.boss = 'boss-2'; }],
@@ -497,7 +516,7 @@ describe('SessionWaker', () => {
       await settled();
       await wait(60_000);
       expect(host.typed).toHaveLength(2);
-      expect(host.typed[1]).toContain(`runpane watch --session ${SESSION} --as ${PLACE} --until-event --json --kinds agent.report,`);
+      expect(host.typed[1]).toContain(`runpane watch --session ${SESSION} --as ${PLACE} --until-event --include-shells --json --kinds agent.report,`);
       const unread = journal.readAfter(cursors.get(PLACE)?.gen ?? 0, { sessionId: SESSION, kinds: ['agent.report'] }).entries;
       expect(unread.map(entry => entry.gen)).toEqual([left.gen]);
     });

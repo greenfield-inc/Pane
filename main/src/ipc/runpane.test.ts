@@ -1575,12 +1575,14 @@ describe('runpane IPC handlers', () => {
         workspaceMembership: membership,
       } as never,
     }));
+    // `runpane watch --until-event` asks for agents only, unless --include-shells.
     const watchFrom = async (panelId: string, request: Record<string, PaneCommandValue>) => {
-      const result = await registry.invokeConnected('runpane:workspace:wait', [{ timeoutMs: 0, ...request }], new AbortController().signal, { paneId: 'chat', panelId });
+      const result = await registry.invokeConnected('runpane:workspace:wait', [{ timeoutMs: 0, agentsOnly: true, ...request }], new AbortController().signal, { paneId: 'chat', panelId });
       return result.entries.filter((entry: { replay?: boolean }) => !entry.replay).map((entry: { gen: number }) => entry.gen);
     };
     const start = workspaceCursorStore.get('place')?.gen;
     const [docs, failed, api] = [report('docs'), checks(), report('api')];
+    const exit = workspaceJournal.append({ kind: 'panel.exited', paneId: 'api', paneName: 'api', panelId: 'api-1', exitCode: 1, source: 'exit' });
 
     // One worker, or no pull request news: the watch reads on from the place, and the place stays.
     await watchFrom('boss', { as: 'place', paneIds: ['api'], kinds: ['agent.report'] });
@@ -1591,10 +1593,12 @@ describe('runpane IPC handlers', () => {
     // Someone else watching the same Session starts from now.
     expect(await watchFrom('other', { session: 's1', as: 'visitor' })).toEqual([]);
 
-    // The handed-back watch hears everything, so it gets all three and moves the place.
-    const kinds = /--kinds (\S+)/.exec(watchAgainMessage('s1', 'place'))?.[1].split(',') ?? [];
-    expect(await watchFrom('boss', { session: 's1', as: 'place', kinds })).toEqual([docs.gen, failed.gen, api.gen]);
-    expect(await watchFrom('boss', { session: 's1', as: 'place', kinds })).toEqual([]);
+    // The handed-back watch hears everything, so it gets all of it and moves the place.
+    const handback = watchAgainMessage('s1', 'place');
+    const kinds = /--kinds (\S+)/.exec(handback)?.[1].split(',') ?? [];
+    const agentsOnly = !handback.includes('--include-shells');
+    expect(await watchFrom('boss', { session: 's1', as: 'place', kinds, agentsOnly })).toEqual([docs.gen, failed.gen, api.gen, exit.gen]);
+    expect(await watchFrom('boss', { session: 's1', as: 'place', kinds, agentsOnly })).toEqual([]);
   });
 
   describe('stopped panels after a restart', () => {
@@ -3954,7 +3958,9 @@ describe('runpane IPC handlers', () => {
 
     it.each([
       ['claude', (text: string) => claude(text)],
-      // Codex wraps held text under its prompt line.
+      // Codex 0.177 frames its input box, with its status rows right below.
+      ['codex', (text: string) => `${rule}\n› ${text ? `${text.slice(0, 40)}\n  ${text.slice(40)}` : 'Ask Codex to do anything'}\n${rule}\n  GPT-6.2-Astra low · ~/repo\n  ? for shortcuts`],
+      // Older ones wrap held text under the prompt line, unframed.
       ['codex', (text: string) => text ? `› ${text.slice(0, 40)}\n  ${text.slice(40)}\n\n  100% context left` : '› Ask Codex to do anything'],
     ] as const)('is submitted at an empty %s prompt', async (agent, draw) => {
       const written = tab(keys => draw(keys.length === 1 ? notice : ''), agent);
