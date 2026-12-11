@@ -137,7 +137,11 @@ cards still arrive.
 
 Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
-characters or with a line break, and two recommended options in one question,
+characters or with a line break, two recommended options in one question, and
+a bare card (`ERR_NOTIFY_BARE`: buttons with no subtitle, no question's `why`,
+no consequence on any option and no page, which showed the person a title and
+labels with nothing to decide from; a worker's report is then not recorded, and
+reports recorded before the check still load),
 and returns a warning for each softer miss (among them no Explainer page and no
 linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
 `.txt` files), which `runpane

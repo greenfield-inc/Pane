@@ -29,6 +29,8 @@ interface AdmitOptions {
   files?: CardFiles;
   /** The card's earlier version (an --update) or the card it improves (--relays): paths it already named aren't checked again. */
   known?: CardFields;
+  /** Pane shows this card's background itself (a to-do question in full), so buttons alone are not a bare card. */
+  background?: boolean;
 }
 
 const LOCAL_FILES: CardFiles = {
@@ -102,7 +104,7 @@ function cardTexts(card: CardFields): string[] {
 export function admitCard(fields: CardFields, options: AdmitOptions = {}): AdmittedCard {
   const tidied = options.tidy === false ? undefined : tidyCard(fields);
   const linked = linkMentionedFiles(tidied?.card ?? fields, options.files ?? LOCAL_FILES, options.known);
-  const warnings = [...linked.warnings, ...assertCard(linked.card)];
+  const warnings = [...linked.warnings, ...assertCard(linked.card, { background: options.background })];
   const admitted: AdmittedCard = { card: linked.card, attached: linked.attached, warnings, fileWarnings: linked.warnings };
   if (tidied) admitted.asSent = tidied.asSent;
   return admitted;

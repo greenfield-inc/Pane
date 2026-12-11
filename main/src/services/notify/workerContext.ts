@@ -4,7 +4,7 @@ import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue }
 import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
-import { fitLinks } from './cardCheck';
+import { BARE_CARD_MESSAGE, fitLinks } from './cardCheck';
 import { checkedFileTabLinks, keptFileTabLinks } from './tabLinks';
 import { assertCompact, compactWarnings } from './compactCheck';
 
@@ -307,6 +307,18 @@ function packedOptionsError(question: string): PaneError {
   );
 }
 
+/** The bare-card refusal as a worker can act on it: `runpane report` has --summary, not --context. */
+function bareReportError(): PaneError {
+  return new PaneError(
+    'ERR_NOTIFY_BARE',
+    `${BARE_CARD_MESSAGE} Nothing was shown to the person, and the report was not recorded.`,
+    'Report again with --summary saying what this is about and why a decision is needed now, and a "detail" on each choice saying what happens next if it is picked: '
+      + 'runpane report --state blocked --question \'<question>\' --summary \'<what this is about, and why now>\' '
+      + '--choices \'[{"label":"<option>","detail":"<what happens next>","recommended":true},{"label":"<option>","detail":"<what happens next>"}]\'. '
+      + 'In a status file passed as --summary-file they are "why" and options written as {"label": "…", "detail": "…"} in needs_you. Any one of them posts the card; write all for a reader who never saw your tab.',
+  );
+}
+
 /**
  * A card warning as a worker can act on it. `runpane report` has no --context: its subtitle is the
  * report's --summary, or `why` in a status file's needs_you. Options from a status file take a
@@ -382,7 +394,7 @@ export function workerCard(summary: string | undefined, question: string, option
     assertCompact(fields);
     admitted = admitCard(fields);
   } catch (error) {
-    if (!options.quietly) throw error;
+    if (!options.quietly) throw error instanceof PaneError && error.code === 'ERR_NOTIFY_BARE' ? bareReportError() : error;
     return { ...card, ...fields, summaryPage: card.summaryPage, warnings: fileWarnings };
   }
   const { title, context, choices, questions, links } = admitted.card;

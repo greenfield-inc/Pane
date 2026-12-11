@@ -4,9 +4,10 @@ import { isTabLink, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, typ
 /**
  * The approval card contract (D-342.2, D-347): a title of about 80 to 100 characters on one line,
  * a subtitle (the context) of one or two sentences up to 240 characters, 2 to 4 options each with
- * a consequence and one recommended, and linked references. Pane refuses only the two clear
- * mistakes (a title over 160 characters or with a line break, and two recommended options in one
- * question) and warns on the rest, bare ids included: an approval is read by someone who never saw
+ * a consequence and one recommended, and linked references. Pane refuses only the three clear
+ * mistakes (a title over 160 characters or with a line break, two recommended options in one
+ * question, and a bare card: buttons with no subtitle, no consequence on any option and no page)
+ * and warns on the rest, bare ids included: an approval is read by someone who never saw
  * the Session. It warns too when no HTML page explains the decision (no Explainer page and no linked
  * .html, such as the plan it approves) or the links are mostly files written for agents (.md, .json,
  * .log, .txt) rather than what the person reviews. Every way of asking reaches this: runpane notify, runpane
@@ -35,7 +36,7 @@ export interface CardFields {
 }
 
 interface CardRefusal {
-  code: 'ERR_NOTIFY_TITLE' | 'ERR_NOTIFY_RECOMMENDED';
+  code: 'ERR_NOTIFY_TITLE' | 'ERR_NOTIFY_RECOMMENDED' | 'ERR_NOTIFY_BARE';
   message: string;
   next: string;
 }
@@ -123,7 +124,7 @@ function length(text: string): number {
 }
 
 /** The questions a card asks, each with its choices: one for `choices`, several for `questions`. */
-function asked(card: CardFields): Array<{ title: string; choices: NotifyChoice[] }> {
+function asked(card: CardFields): Array<{ title: string; why?: string; choices: NotifyChoice[] }> {
   if (card.questions?.length) return card.questions;
   return card.choices?.length ? [{ title: card.title, choices: card.choices }] : [];
 }
@@ -138,8 +139,31 @@ export function unlinkedPaths(text: string, links: NotifyLink[] | undefined): st
 /** The warning for a card with no HTML page explaining it (no Explainer page, no linked .html). */
 export const EXPLAINER_WARNING = 'No HTML page explains this decision: link the plan, design or page that does, or give the card an Explainer page, an .html written for the person (a worker\'s --summary-file, or summary in needs_you). `runpane docs read --doc docs/approval-page.html` prints an example to copy.';
 
+/** What the check is told about a card beyond its fields. */
+export interface CardCheckOptions {
+  /** Only the fields an --update gives, with no stored card to read the rest from: it can't be called bare. */
+  partial?: boolean;
+  /** Pane shows this card's background itself, in its Explainer: a to-do question in full. */
+  background?: boolean;
+}
+
+/** The refusal for a bare card: what the next one needs, in the asker's own flags. */
+export const BARE_CARD_MESSAGE = 'The card has buttons but no subtitle, no consequence on any option and no page, so it was not posted: the person would have seen only the title and the labels, with nothing to decide from.';
+const BARE_CARD_NEXT = 'Add --context: one or two sentences saying what this is about and why a decision is needed now. Give each option a "detail" saying what happens next if it is picked, and mark the one you would pick with "recommended": true. Any one of a subtitle, a consequence or an Explainer page posts the card; write all three for a reader who never saw the work.';
+
+/**
+ * A card with buttons and nothing to decide from (D-1, 2026-12-10): no subtitle, no question's
+ * why, no consequence on any option and no page (no Explainer page, no linked .html).
+ */
+function isBare(card: CardFields): boolean {
+  const questions = asked(card);
+  if (!questions.length || card.context?.trim()) return false;
+  if (questions.some(question => question.why?.trim() || question.choices.some(choice => choice.detail?.trim()))) return false;
+  return !card.summaryPage?.trim() && !(card.links ?? []).some(isHtmlPage);
+}
+
 /** The refusal, if the card breaks the contract outright, and a warning for each softer miss. */
-export function checkCard(card: CardFields): CardCheck {
+export function checkCard(card: CardFields, options: CardCheckOptions = {}): CardCheck {
   const title = card.title;
   const titleLength = length(title);
   if (/[\r\n]/u.test(title)) {
@@ -168,6 +192,10 @@ export function checkCard(card: CardFields): CardCheck {
     }
   }
 
+  if (!options.partial && !options.background && isBare(card)) {
+    return { refusal: { code: 'ERR_NOTIFY_BARE', message: BARE_CARD_MESSAGE, next: BARE_CARD_NEXT }, warnings: [] };
+  }
+
   const warnings: string[] = [];
   if (titleLength > CARD_TITLE_WARN) warnings.push(`The title is ${titleLength} characters; aim for 80 to 100 and move detail into --context.`);
   const context = card.context?.trim() ?? '';
@@ -191,8 +219,8 @@ export function checkCard(card: CardFields): CardCheck {
 }
 
 /** The card's warnings; throws its refusal as a PaneError with a code and next step. */
-export function assertCard(card: CardFields): string[] {
-  const { refusal, warnings } = checkCard(card);
+export function assertCard(card: CardFields, options: CardCheckOptions = {}): string[] {
+  const { refusal, warnings } = checkCard(card, options);
   if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
   return warnings;
 }

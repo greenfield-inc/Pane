@@ -133,16 +133,30 @@ describe("a worker's card as runpane report posts it", () => {
   });
 
   it('warns a worker whose options have no consequence, and says where a status file puts one', () => {
-    // The card in the person's screenshot (2026-12-10): a title and two labels, nothing else.
-    const bare = workerCard(undefined, 'Raise the release-bot monitors to P1, or keep P2?', { choices: [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }] });
-    expect(bare.warnings).toContainEqual(expect.stringMatching(/^Some options have no consequence: give each a "detail"/u));
-    expect(bare.warnings.find(warning => warning.startsWith('Some options'))).not.toContain('needs_you');
+    const labels = [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }];
+    const card = workerCard('The release-bot monitors are P2 and page nobody overnight.', 'Raise the release-bot monitors to P1, or keep P2?', { choices: labels });
+    expect(card.warnings).toContainEqual(expect.stringMatching(/^Some options have no consequence: give each a "detail"/u));
+    expect(card.warnings.find(warning => warning.startsWith('Some options'))).not.toContain('needs_you');
     // runpane report has no --context: its subtitle is the report's summary.
-    expect(bare.warnings).toContainEqual(expect.stringMatching(/^No subtitle: add --summary \(or "why" in a status file's needs_you\)/u));
+    expect(workerCard(undefined, 'Raise the release-bot monitors to P1, or keep P2?', { choices: [{ label: 'Raise to P1', detail: 'On-call is paged on weekdays.' }, labels[1]] }).warnings)
+      .toContainEqual(expect.stringMatching(/^No subtitle: add --summary \(or "why" in a status file's needs_you\)/u));
     // A status file's options are objects too, so the same warning says how to write one there.
     expect(workerCard(status, 'Ship the release tonight?').warnings).toContainEqual(expect.stringMatching(/^Some options have no consequence.*needs_you.*\{"label": "…", "detail": "…"\}/u));
     const detailed = JSON.stringify({ needs_you: { why: 'Approving needs this.', questions: [{ q: 'Ship tonight?', options: [{ label: 'Ship', detail: 'Goes out tonight.', recommended: true }, { label: 'Wait', detail: 'Ships Monday.' }] }] } });
     expect(workerCard(detailed, 'Ship the release tonight?').warnings.join('\n')).not.toContain('consequence');
+  });
+
+  it("refuses a worker's bare card (the person's screenshot, 2026-12-10), naming runpane report's own flags, and keeps one already recorded", () => {
+    const labels = [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }];
+    const question = 'Raise 349644140 and 349644141 to P1, or keep P2?';
+    expect(() => workerCard(undefined, question, { choices: labels })).toThrow(expect.objectContaining({
+      code: 'ERR_NOTIFY_BARE',
+      message: expect.stringContaining('Nothing was shown to the person, and the report was not recorded.'),
+      next: expect.stringMatching(/^Report again with --summary .*"detail".*needs_you/u),
+    }));
+    expect((() => { try { workerCard(undefined, question, { choices: labels }); } catch (error) { return error instanceof Error && 'next' in error ? String(error.next) : ''; } return ''; })()).not.toContain('--context');
+    // Reports recorded before the check (the inbox, read at every start) still become their cards.
+    expect(workerCard(undefined, question, { choices: labels, quietly: true })).toMatchObject({ title: question, choices: labels });
   });
 
   it('keeps a card recorded before the check as it was sent when asked quietly', () => {
@@ -253,8 +267,8 @@ describe('a blocked question with its options packed into the text', () => {
   });
 
   it('is accepted when --choices or the needs_you block gives the buttons', () => {
-    expect(workerCard(undefined, packed, { choices: [{ label: 'Invoice id', recommended: true }, { label: 'Invoice number' }] }).choices).toHaveLength(2);
-    const status = JSON.stringify({ needs_you: { questions: [{ q: 'Id or number?', options: ['Invoice id (recommended)', 'Invoice number'] }] } });
+    expect(workerCard('Invoice PDFs are named by a counter that restarts each year.', packed, { choices: [{ label: 'Invoice id', recommended: true }, { label: 'Invoice number' }] }).choices).toHaveLength(2);
+    const status = JSON.stringify({ needs_you: { why: 'Invoice PDFs are named by a counter that restarts each year.', questions: [{ q: 'Id or number?', options: ['Invoice id (recommended)', 'Invoice number'] }] } });
     expect(workerCard(status, packed).choices).toHaveLength(2);
   });
 

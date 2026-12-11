@@ -946,7 +946,7 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
- * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
+ * tidied when they are old paragraph cards, refused for the three clear mistakes and warned on the
  * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
  * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
@@ -960,7 +960,7 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
       // No card to change (the update itself says why): only the update's own fields can be checked.
       if (request.title === undefined && !request.choices && !request.questions && !request.compact) return [];
       const own = { title: request.title ?? '', choices: request.choices, questions: request.questions, compact: request.compact };
-      const { refusal } = checkCard(own);
+      const { refusal } = checkCard(own, { partial: true });
       if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
       assertCompact(own);
       return [];

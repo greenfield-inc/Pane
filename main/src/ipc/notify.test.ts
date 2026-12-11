@@ -785,7 +785,7 @@ describe('Approvals items, through the registered handlers', () => {
     const pane = await startWithSessions();
     const result = await pane.registry.invoke('runpane:notify:check', [{
       ui: 'options', title: 'Ship the mock-ups?', caller: { cwd: '/repo' },
-      choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }],
+      choices: [{ label: 'Ship', detail: 'Goes out tonight.', recommended: true }, { label: 'Wait' }],
       links: [{ label: 'Plan', url: pathToFileURL(path.resolve('/tmp/plan.md')).href }],
     }]);
     expect(result).toMatchObject({
