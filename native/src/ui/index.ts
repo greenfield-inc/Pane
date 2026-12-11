@@ -11,6 +11,7 @@ export { LatestButton } from './LatestButton';
 export { ListRow } from './ListRow';
 export { ListSection } from './ListSection';
 export { Screen } from './Screen';
+export { SelectableText } from './SelectableText';
 export { Sheet } from './Sheet';
 export { GLASS_MOTION, SPRING } from './motion';
 export { Skeleton, SkeletonSwap } from './Skeleton';
