@@ -742,6 +742,25 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect(column.getByTestId('approval-title')).toHaveText(options.title);
   });
 
+  test('Undo beside "Sent … to" takes the answer back and shows that approval again', async ({ page }) => {
+    const snapshot = await bootWaiting(page);
+    const [options, approve, ask] = snapshot.items;
+    const column = page.getByTestId('approval-column');
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.press('2');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, approve, ask], queue: [approve.id, ask.id] });
+    await expect(column.getByTestId('approval-title')).toHaveText(approve.title);
+
+    await column.getByTestId('approval-sent-undo').click();
+
+    await expect.poll(() => commands(page)).toContainEqual({ type: 'undo', id: options.id });
+    await emit(page, snapshot);
+    await expect(column.getByTestId('approval-title')).toHaveText(options.title);
+    await expect(column.getByTestId('approval-sent-before')).toHaveCount(0);
+  });
+
   test('review S-2: a Send that returns late moves on through the list as it is then', async ({ page }) => {
     const snapshot = await bootWaiting(page);
     const [options, approve, ask] = snapshot.items;

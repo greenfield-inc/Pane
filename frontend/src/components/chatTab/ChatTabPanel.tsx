@@ -59,6 +59,8 @@ import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
+import { isImeComposing } from '../../utils/ime';
+import { reportActionFailure } from '../../stores/errorStore';
 
 /** A small preview of an attached image, read from the dropped or pasted file itself. */
 function ImagePreview() {
@@ -839,7 +841,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         restart={!readOnly && !(stoppedNotice && stopped)}
         onRestart={() => void act(() => client.restart(panelId))}
         onSignIn={() => void act(() => client.signIn(panelId))}
-        onInstall={url => void window.electronAPI?.openExternal(url)}
+        onInstall={url => void reportActionFailure('Could not open the link', window.electronAPI?.openExternal(url))}
         onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
@@ -940,7 +942,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             onKeyDown={event => {
               // Keys that pick an IME candidate are the input method's. Safari reports the commit
               // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (isImeComposing(event)) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();

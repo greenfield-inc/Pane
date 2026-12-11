@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { isImeComposing } from '../../utils/ime';
 import { ArrowUp, FileText, LoaderCircle, Plus, X } from 'lucide-react';
 import { boxText, type ReplyBoxName } from '../../../../shared/approvalReply';
 import { addBoxWords, approvalDraft, setBoxText, useApprovalDrafts } from '../../stores/approvalDrafts';
@@ -159,7 +160,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
               }}
               onKeyDown={(event) => {
                 // Keys that pick an IME candidate are the input method's.
-                if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+                if (isImeComposing(event) || event.altKey || event.metaKey || event.ctrlKey) return;
                 if (enterSends && event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
                   event.stopPropagation();

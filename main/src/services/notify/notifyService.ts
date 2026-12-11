@@ -679,6 +679,8 @@ export class NotifyService {
     if (!target.online) {
       // The person typed an answer: say it went nowhere, rather than let the card fold away (F-2).
       if (command.type === 'answer') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} is offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`);
+      // An Undo that went nowhere must say so too: the answer is still on its way to the agent.
+      if (command.type === 'undo') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} is offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`);
       return;
     }
     if (command.type === 'answer') {
@@ -707,11 +709,20 @@ export class NotifyService {
       // The cards say so until a read of the machine succeeds: now, if the link is back, or on reconnect.
       if (UNREACHABLE_CODES.has(code)) this.queue.setRemote(target.machineId, { machine: target.machine, online: false });
       // Refused (another screen got there first, or the hold ended): the machine's state says how.
-      void this.deps.refreshMachine(target.machineId);
+      const refreshed = this.deps.refreshMachine(target.machineId);
       if (command.type === 'answer') {
         throw UNREACHABLE_CODES.has(code)
           ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} went offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`)
           : error;
+      }
+      if (command.type === 'undo') {
+        // Its reply may be all that was lost: the machine's state says whether the answer came back.
+        await refreshed;
+        if (this.queue.snapshot().items.find(item => item.id === command.id)?.state === 'sent') {
+          throw UNREACHABLE_CODES.has(code)
+            ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} went offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`)
+            : error;
+        }
       }
     }
   }

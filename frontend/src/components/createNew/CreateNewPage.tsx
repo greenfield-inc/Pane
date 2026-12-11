@@ -71,6 +71,7 @@ import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
 import { usePinnedProfiles } from '../profiles/profilePins';
+import { isImeComposing } from '../../utils/ime';
 
 const ENVIRONMENT_BY_OS = { macOS: 'macos', Windows: 'windows', Linux: 'linux' } satisfies Record<MachineOs, ProjectEnvironment>;
 
@@ -648,7 +649,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   );
 
   const handleMessageKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
       event.preventDefault();
       void createSession();
     }

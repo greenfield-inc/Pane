@@ -123,6 +123,14 @@ describe('spotlight search journeys', () => {
     expect(flat(run('archived-thing'))).toEqual([]);
   });
 
+  it('leaves out the open repository Pane and does not count it in its project', () => {
+    const items = buildSearchItems(sources({
+      panes: [pane('p-listed', 'listed-pane', 1), pane('p-main', 'Pane (Main)', 1, { isMainRepo: true })],
+    }));
+    expect(items.filter(item => item.kind === 'pane').map(item => item.key)).toEqual(['pane:p-listed']);
+    expect(items.find(item => item.key === 'project:1')?.detail).toBe('1 Pane');
+  });
+
   it('shows a Top hit, then Panes, Sessions, Projects and Commands, each capped', () => {
     const results = run('pane');
     expect(results.sections.map(section => section.label))

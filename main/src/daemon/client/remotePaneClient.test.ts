@@ -1000,6 +1000,8 @@ describe('RemotePaneClientController', () => {
     });
     expect(controller.shouldForwardLocalRendererEvent('session:created')).toBe(false);
     expect(controller.shouldForwardLocalRendererEvent('window:focus-changed')).toBe(true);
+    // Adding an SSH host always runs on this computer, so its progress is this window's to show.
+    expect(controller.shouldForwardLocalRendererEvent('ssh:route-progress')).toBe(true);
   });
 
   it('connects a codeless profile at its address on the current tailnet, relying on Tailscale identity alone', async () => {

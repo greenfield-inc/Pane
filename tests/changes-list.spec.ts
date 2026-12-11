@@ -113,7 +113,13 @@ async function openChanges(page: Page, options: OpenChangesOptions = {}): Promis
     }, options.historyGraph);
   }
   await gotoApp(page);
-  await page.getByRole('button', { name: session.name, exact: true }).click();
+  if (options.sessions?.some(pane => pane.isMainRepo === true)) {
+    // The repository is opened from its project's menu: it is never a sidebar row.
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: session.name, exact: true }).click();
+  }
   await page.getByRole('tab', { name: 'Changes', exact: true }).click();
   if (options.waitForList !== false) await expect(page.getByRole('listbox', { name: 'Changed files' })).toBeVisible();
 }
@@ -193,6 +199,27 @@ test('keyboard navigation pins the exact expected row for every key branch', asy
   await expect(active()).toHaveAttribute('aria-label', /Open diff for root.ts/);
   await list.press('Enter');
   await expect(page.getByRole('tab', { name: 'root.ts (All changes)' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('the active row stays on the list when a refresh leaves fewer files', async ({ page }) => {
+  const files = [changed('alpha/one.ts'), changed('alpha/two.ts'), changed('root.ts'), changed('zeta.ts')];
+  await openChanges(page, { manifests: { session: createManifest({ kind: 'session' }, files) } });
+  const list = page.getByRole('listbox', { name: 'Changed files' });
+  const active = () => page.locator('.pane-changes-list-row.is-active');
+  await list.focus();
+  await list.press('End');
+  await expect(active()).toHaveAttribute('aria-label', /Open diff for zeta.ts/);
+
+  // Two of the four files were committed elsewhere; the list reloads without them.
+  await page.evaluate((fewer) => {
+    Object.assign(window.electronAPI.sessions, { getDiffManifest: async () => ({ success: true, data: fewer }) });
+  }, createManifest({ kind: 'session' }, files.slice(0, 2)));
+  await page.getByTitle('Refresh').click();
+  await expect(list.getByRole('option')).toHaveCount(2);
+
+  await expect(active()).toHaveAttribute('aria-label', /Open diff for alpha\/two.ts/);
+  await list.press('Enter');
+  await expect(page.getByRole('tab', { name: 'two.ts (All changes)' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('does not fetch file content before activation and opens every special tab state', async ({ page }) => {

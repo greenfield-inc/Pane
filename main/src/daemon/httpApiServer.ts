@@ -1739,12 +1739,14 @@ export class PaneRemoteHttpApiServer {
     }
 
     clearInterval(client.heartbeatTimer);
-    terminalPanelManager.clearVisibilityViewersByPrefix(client.visibilityPrefix);
     this.eventClients.delete(clientConnectionId);
+    // A runtime that reconnected has a newer stream under the same prefix: the old one closing
+    // must leave the terminals that runtime is still showing.
     const hasSiblingClient = [...this.eventClients.values()].some(
       (other) => other.visibilityPrefix === client.visibilityPrefix,
     );
     if (!hasSiblingClient) {
+      terminalPanelManager.clearVisibilityViewersByPrefix(client.visibilityPrefix);
       this.visiblePanelsByClientPrefix.delete(client.visibilityPrefix);
     }
     if (client.readerMachineId) readingMachines.remove(client.readerMachineId);
