@@ -171,12 +171,12 @@ export function checkCard(card: CardFields): CardCheck {
   const warnings: string[] = [];
   if (titleLength > CARD_TITLE_WARN) warnings.push(`The title is ${titleLength} characters; aim for 80 to 100 and move detail into --context.`);
   const context = card.context?.trim() ?? '';
-  if (!context) warnings.push('No subtitle: add --context with one or two sentences on why it matters.');
+  if (!context) warnings.push('No subtitle: add --context with one or two sentences saying what this is about and why a decision is needed now, for a reader who never saw the work.');
   else if (length(context) > CARD_SUBTITLE_WARN) warnings.push(`The subtitle is ${length(context)} characters; keep --context to one or two sentences (up to ${CARD_SUBTITLE_WARN}) and link an Explainer page for the rest.`);
   const questions = asked(card);
-  if (questions.some(question => !question.choices.some(choice => choice.recommended))) warnings.push('No option is recommended: mark the one you would pick with "recommended": true.');
+  if (questions.some(question => !question.choices.some(choice => choice.recommended))) warnings.push('No option is recommended: mark the one you would pick with "recommended": true, and say why in its detail.');
   if (questions.some(question => question.choices.length > CARD_OPTIONS_WARN)) warnings.push(`A question has more than ${CARD_OPTIONS_WARN} options; offer 2 to ${CARD_OPTIONS_WARN}.`);
-  if (questions.some(question => question.choices.some(choice => !choice.detail?.trim()))) warnings.push('Some options have no consequence: give each a "detail" saying what happens if it is picked.');
+  if (questions.some(question => question.choices.some(choice => !choice.detail?.trim()))) warnings.push('Some options have no consequence: give each a "detail" saying what happens next if it is picked.');
   const titleIds = bareIds(title.replace(QN_PREFIX, ''));
   if (titleIds.length) warnings.push(`The title names ${titleIds.join(', ')} only by id: say what each is beside it ("F-8 (the login timeout)") or name it instead, for a reader who never saw the Session.`);
   const optionIds = [...new Set(questions.flatMap(question => [

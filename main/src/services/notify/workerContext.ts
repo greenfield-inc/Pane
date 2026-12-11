@@ -307,6 +307,17 @@ function packedOptionsError(question: string): PaneError {
   );
 }
 
+/**
+ * A card warning as a worker can act on it. `runpane report` has no --context: its subtitle is the
+ * report's --summary, or `why` in a status file's needs_you. Options from a status file take a
+ * consequence in their object form.
+ */
+function forWorker(warning: string, ownButtons: boolean): string {
+  if (warning.startsWith('No subtitle') || warning.startsWith('The subtitle is')) return warning.replace('--context', '--summary (or "why" in a status file\'s needs_you)');
+  if (warning.startsWith('Some options have no consequence') && !ownButtons) return `${warning} In a status file's needs_you, write the option as {"label": "…", "detail": "…"}.`;
+  return warning;
+}
+
 /** A blocked report's own buttons, `--choices` or `--questions`, come before a status file's needs_you. */
 export interface WorkerCardOptions {
   /** Keep a card that fails the check as it was sent, for reports recorded before the check existed. */
@@ -375,8 +386,8 @@ export function workerCard(summary: string | undefined, question: string, option
     return { ...card, ...fields, summaryPage: card.summaryPage, warnings: fileWarnings };
   }
   const { title, context, choices, questions, links } = admitted.card;
-  // A status file's options are plain labels, with no field for a consequence: that warning is no use to a worker.
-  const warnings = [...fileWarnings, ...admitted.warnings.filter(warning => !warning.startsWith('Some options have no consequence')), ...compactWarnings({ ...admitted.card, compact })];
+  const ownButtons = Boolean(options.choices?.length || options.questions?.length);
+  const warnings = [...fileWarnings, ...admitted.warnings.map(warning => forWorker(warning, ownButtons)), ...compactWarnings({ ...admitted.card, compact })];
   const worker: StatusCard & { title: string; asSent?: AdmittedCard['asSent']; warnings: string[] } = { title, context, choices, questions, links, summaryPage: card.summaryPage, asSent: admitted.asSent, warnings };
   if (compact) worker.compact = compact;
   return worker;

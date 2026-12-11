@@ -132,6 +132,19 @@ describe("a worker's card as runpane report posts it", () => {
     expect(workerCard(bare, 'Ship the invoice PDF rename tonight?').warnings).toEqual([expect.stringMatching(/^No HTML page explains/u), expect.stringMatching(/^The card's links are all files written for agents/u)]);
   });
 
+  it('warns a worker whose options have no consequence, and says where a status file puts one', () => {
+    // The card in the person's screenshot (2026-12-10): a title and two labels, nothing else.
+    const bare = workerCard(undefined, 'Raise the release-bot monitors to P1, or keep P2?', { choices: [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }] });
+    expect(bare.warnings).toContainEqual(expect.stringMatching(/^Some options have no consequence: give each a "detail"/u));
+    expect(bare.warnings.find(warning => warning.startsWith('Some options'))).not.toContain('needs_you');
+    // runpane report has no --context: its subtitle is the report's summary.
+    expect(bare.warnings).toContainEqual(expect.stringMatching(/^No subtitle: add --summary \(or "why" in a status file's needs_you\)/u));
+    // A status file's options are objects too, so the same warning says how to write one there.
+    expect(workerCard(status, 'Ship the release tonight?').warnings).toContainEqual(expect.stringMatching(/^Some options have no consequence.*needs_you.*\{"label": "…", "detail": "…"\}/u));
+    const detailed = JSON.stringify({ needs_you: { why: 'Approving needs this.', questions: [{ q: 'Ship tonight?', options: [{ label: 'Ship', detail: 'Goes out tonight.', recommended: true }, { label: 'Wait', detail: 'Ships Monday.' }] }] } });
+    expect(workerCard(detailed, 'Ship the release tonight?').warnings.join('\n')).not.toContain('consequence');
+  });
+
   it('keeps a card recorded before the check as it was sent when asked quietly', () => {
     expect(workerCard(status, 'x'.repeat(200), { quietly: true }).title).toBe('x'.repeat(200));
   });
