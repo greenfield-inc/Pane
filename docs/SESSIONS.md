@@ -1,6 +1,6 @@
 # Sessions
 
-Sessions are named, ongoing Pane Chats where work intent lives. Each Session
+A Session is a chat with a lead agent that runs your other agents. Each Session
 opens one chat, and its sidebar row can expand to show associated Panes. The
 **Overview** tab beside the chat keeps the Session name, associated Panes, and
 recent activity together while the chat remains the focused work surface. A tab
@@ -773,13 +773,14 @@ restores its tab.
 
 ![Two-row Session header in Walnut](screenshots/two-row-header-walnut.png)
 
-Right-click a Session, or use its ⋯ button, to archive it. Archiving a
-Session also archives every Pane associated with it, removing their
-worktrees. When a Pane has work in progress (an agent working or waiting for
-an answer, text typed but not sent, unsaved edits, or uncommitted or unpushed
-work in its worktree), Pane first lists those Panes and asks: Keep them open
-archives the Session and the rest, Archive all archives them too, Cancel
-changes nothing. With none, it archives without asking. An "Archived · Undo"
+Right-click a Session, or use its ⋯ button, to archive it. Pane asks first.
+When the Session has Panes, **Session only** archives just the Session and its
+Panes stay open under their projects; **Archive both** (**Archive all** for
+several Panes) archives the Panes too, removing their Pane-created worktrees.
+When some Panes have work in progress (an agent mid-turn or waiting, unsent
+input, uncommitted or unpushed work), the dialog lists them with the reason and
+also offers Keep them open, which archives the Session and the rest. Cancel
+changes nothing. An "Archived · Undo"
 toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
@@ -2342,7 +2343,7 @@ within its own Session.
 ![Two Sessions tiled side by side, both streaming](screenshots/session-tiling.png)
 
 Sessions tile with the same gesture as tabs, one level up. Drag a Session from
-its sidebar row — or by its title row once tiled — onto another Session and drop
+its sidebar row (or by its title row once tiled) onto another Session and drop
 it against an edge to put the two beside each other; drop it in the middle to
 show it in that slot instead. Edge bands are the outer quarter of the target,
 as they are for tabs, and the layout nests as deeply as you take it: a row of
@@ -2358,7 +2359,7 @@ Files, Changes and To-dos sidebar, and its own navigation.
 The focused tile's Session is the selected one: its title row carries the focus
 ring, and clicking a Session in the sidebar focuses its tile when it already has
 one, or shows it in the focused tile when it does not. With one tile that is
-exactly the old behaviour — switching Sessions replaces the view.
+exactly the old behaviour: switching Sessions replaces the view.
 
 The `X` on a tile's title row stops tiling that Session; the Session itself,
 its conversation and its panels are untouched, and the layout collapses back
