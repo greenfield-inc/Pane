@@ -1,5 +1,4 @@
 import { chatPausedMarkOf, pausedMarkOf } from '../../../../shared/types/panels';
-import { autoContinueEnabled } from '../../../../shared/autoContinue';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import { typeIntoLocalTab } from '../../ipc/notify';
 import type { AppServices } from '../../ipc/types';
@@ -9,7 +8,7 @@ import { getChatTabManager } from '../chatTabs';
 import type { OrchestrationSessionManager } from '../orchestrationSessionManager';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
-import { paneTypesInto } from './autoContinueFeature';
+import { autoContinueOn, paneTypesInto } from './autoContinueFeature';
 import type { SessionWakerHost } from './sessionWaker';
 
 const RETRY = 'Try again';
@@ -32,7 +31,7 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
     return (type === 'chat' ? getChatTabManager().agentState(panelId) : terminalPanelManager.getAgentStatus(panelId)) === 'idle';
   };
   return {
-    enabled: () => autoContinueEnabled(services.configManager.getConfig()),
+    enabled: autoContinueOn,
     canType: paneTypesInto,
     sessions: () => manager.autoContinueSessions().map(session => {
       const orchestrator = session.orchestratorPanelId === null ? undefined : panelManager.getPanel(session.orchestratorPanelId);
