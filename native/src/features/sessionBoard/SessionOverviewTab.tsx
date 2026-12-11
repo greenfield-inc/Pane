@@ -211,9 +211,8 @@ function WorkRow({ row, now }: { row: BoardRow; now: number }) {
       <View style={styles.rail}>
         {SESSION_BOARD_STEPS.map((step, index) => (
           <View key={step} style={styles.step}>
-            {/* The line runs through the dots: green up to the step it is on, plain after it. */}
-            <View style={[styles.line2, { backgroundColor: index === 0 ? 'transparent' : index <= at ? colors.success : ahead }]} />
-            <View style={[styles.line2, styles.lineAfter, { backgroundColor: index === SESSION_BOARD_STEPS.length - 1 ? 'transparent' : index < at ? colors.success : ahead }]} />
+            {/* The line to the next dot: green up to the step it is on, plain after it. */}
+            {index < SESSION_BOARD_STEPS.length - 1 && <View style={[styles.link, { backgroundColor: index < at ? colors.success : ahead }]} />}
             <Dot waitsOn={index === at ? row.waitsOn : index < at ? 'done' : 'ahead'} size={index === at ? 16 : 10} />
           </View>
         ))}
@@ -300,8 +299,7 @@ const styles = StyleSheet.create({
   name: { width: '37%', paddingRight: 8, gap: 1 },
   rail: { flex: 1, flexDirection: 'row' },
   step: { flex: 1, height: 20, alignItems: 'center', justifyContent: 'center' },
-  line2: { position: 'absolute', left: 0, right: '50%', top: 9, height: 2 },
-  lineAfter: { left: '50%', right: 0 },
+  link: { position: 'absolute', left: '50%', width: '100%', top: 9, height: 2 },
   since: { width: 74, textAlign: 'right' },
   news: { flexDirection: 'row', gap: 12, paddingVertical: 5 },
   folds: { borderBottomWidth: StyleSheet.hairlineWidth },
