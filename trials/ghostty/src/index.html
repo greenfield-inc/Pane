@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ghostty trial</title>
+<link rel="stylesheet" href="xterm.css">
+<style>
+  @font-face { font-family: "Geist Mono"; src: url(GeistMono-Variable.woff2); font-weight: 100 900; }
+  @font-face { font-family: "Symbols Nerd Font Mono"; src: url(SymbolsNerdFontMono-Regular.woff2); }
+  html, body { margin: 0; background: #111827; overflow: hidden; }
+  #stage { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px; }
+  .terminal { position: relative; }
+</style>
+<div id="stage"></div>
+<script src="page.js" type="module"></script>

@@ -1,0 +1,66 @@
+{
+ "name": "codex",
+ "command": "codex",
+ "args": [
+  "-c",
+  "check_for_update_on_startup=false",
+  "-c",
+  "projects={\"$CWD/agent-demo\"={trust_level=\"trusted\"}}",
+  "--sandbox",
+  "workspace-write"
+ ],
+ "cwd": "$CWD/agent-demo",
+ "cols": 120,
+ "rows": 40,
+ "steps": [
+  {
+   "until": "for shortcuts|context left|/model|% left",
+   "ms": 30000
+  },
+  {
+   "shot": "start"
+  },
+  {
+   "until": "for shortcuts|context left|/model|% left",
+   "ms": 20000
+  },
+  {
+   "wait": 1500
+  },
+  {
+   "type": "Do not run any commands. Create fib.py, about 40 lines, with comments. Then reply with a markdown table of 8 sorting algorithms and their complexity, a short code block in TypeScript, and a one-line summary each in Korean, Japanese and Chinese with an emoji.",
+   "every": 12
+  },
+  {
+   "wait": 500
+  },
+  {
+   "shot": "typed"
+  },
+  {
+   "key": "Enter"
+  },
+  {
+   "wait": 25000
+  },
+  {
+   "until": "[가-힣]{2,}[\\s\\S]*[ぁ-ん][\\s\\S]*\\n",
+   "ms": 150000
+  },
+  {
+   "wait": 12000
+  },
+  {
+   "shot": "answer"
+  },
+  {
+   "wheel": -8
+  },
+  {
+   "wait": 800
+  },
+  {
+   "shot": "scrolled"
+  }
+ ]
+}
