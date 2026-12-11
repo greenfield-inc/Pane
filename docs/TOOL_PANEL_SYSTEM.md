@@ -43,6 +43,31 @@ The tool panel system consists of several key components:
   Claude Code or Codex) or `command` (any other launch command)
 - Cmd-click on macOS or Ctrl-click on Windows/Linux opens `pane://open?pane=<pane-id>&panel=<panel-id>` links in terminal output inside Pane. The panel parameter is optional. A `pane://new?…` start link in terminal output shows the same confirmation as one opened from outside Pane.
 
+### Run a command and get its result
+
+`runpane run [--wait] -- <command>` opens a terminal tab whose program is the command itself, and records how it
+ended. The [CLI contract](RUNPANE_CLI_CONTRACT.md) has the options and exit codes.
+
+- **Where it lives.** The tab's saved state holds `command`: the line, when it started and finished, and its
+  `outcome` (`exited`, `stopped`, `failed-to-start` or `unknown`) with the exit code or signal.
+  `panelManager.updateCommand` is the only writer. Read it with `commandOf` (`shared/types/panels.ts`).
+- **It never runs again by itself.** `terminalPanelManager.startCommand` is the only start, and only
+  `runpane run` and the tab's **Run again** button call it. Every other path that starts terminals (showing the tab,
+  restarting Pane, resuming a Pane or Session, recovering the terminal host) goes through `initializeTerminal`,
+  which starts nothing on a command tab and marks a command Pane lost as `unknown`.
+- **Each run is told apart by its `startedAt`.** Run again names the run it was pressed for, and the host starts
+  nothing when that is no longer the last one, so a request that arrives twice runs the command once. A remote client
+  sends it once (`REMOTE_SEND_ONCE_CHANNELS`). A wait is also for one run, and gets that run's output in its answer.
+- **Stopping ends everything it started.** Pause and quit record the command's processes before they press Ctrl+C
+  (`interruptTerminals`), and closing records them before it hangs up; whatever is left is then killed. In WSL, Pane
+  closes the command's terminal, which ends its programs, also those started with `&`. A Linux program that ignores
+  the hangup or detached from the terminal (`nohup`, `setsid`) keeps running.
+- **What the person sees.** A running command is an ordinary terminal. A finished one shows its saved output under
+  a bar with how it ended, the command, its duration, when it finished and **Run again**.
+- **The shell.** The command runs in the shell Pane uses for terminals on that machine, with that tab's folder and
+  environment (`ShellDetector.getTabCommand`, and `getWSLShellSpawn` for a WSL project). PowerShell exits with the
+  program's status when the line's last statement runs one, else with 1 when that statement failed.
+
 ## Database Schema
 
 - `tool_panels` table stores panel configuration and state

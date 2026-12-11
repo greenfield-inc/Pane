@@ -1826,6 +1826,9 @@ resumed one as `panel.unpaused` (`UNPAUSED ...`), followed by its usual ready
 signal. An orchestrator leaves paused workers paused unless the person asks.
 Any other start of a paused terminal tab (opening it, a retry, another machine)
 fails with `ERR_PANEL_PAUSED` and starts nothing.
+A tab opened by `runpane run` is different: pausing it stops its command for
+good, so it gets no pause mark, and resuming its Pane or Session leaves it
+finished (see [Run a command and get its result](TOOL_PANEL_SYSTEM.md#run-a-command-and-get-its-result)).
 `runpane panes list --json` reports each Pane's `paused` mark (`{ at, by:
 "manual" | "auto" | "move", idleHours?, machine?, arriving?, interrupted? }`;
 `machine`, `arriving` and `interrupted` come only with `move`) and `inactiveSince`, the latest terminal

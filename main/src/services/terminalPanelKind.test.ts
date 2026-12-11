@@ -22,6 +22,8 @@ describe('resolveTerminalPanelKind', () => {
   it('calls a tab running another command a command', () => {
     const command = terminal('command', { initialCommand: 'pnpm dev' });
     expect(resolveTerminalPanelKind(command, [command])).toBe('command');
+    const oneCommand = terminal('run', { command: { line: 'pnpm test' } });
+    expect(resolveTerminalPanelKind(oneCommand, [oneCommand])).toBe('command');
   });
 
   it('calls the first plain shell the dock and later plain shells tabs', () => {
