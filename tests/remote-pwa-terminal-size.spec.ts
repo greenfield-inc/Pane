@@ -50,11 +50,13 @@ test('follows the desktop, and takes the size back with a tap', async ({ page })
   const { claims, desktopTakesIt } = await open(page);
   await desktopTakesIt();
   await expect(line(page)).toHaveText('Sized to fit studio. Tap to fit this screen.');
-  expect(claims().at(-1)).toBe(false);
+  await expect.poll(() => claims().at(-1)).toBe(false);
 
+  const before = claims().length;
   await line(page).click();
   await expect(line(page)).toHaveCount(0);
-  expect(claims().filter(Boolean)).toHaveLength(2);
+  // One tap may claim more than once: a layout change before the host answers repeats it.
+  expect(claims().slice(before)).toContain(true);
 });
 
 test('a finger takes the size back with a tap in the terminal, not with a swipe', async ({ page }) => {
