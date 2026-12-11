@@ -28,6 +28,10 @@ node trials/ghostty/report.mjs        # medians, spreads, load, sample counts, c
 | Short live agent session (uses your own login and a little of its limit) | `electron live.cjs --engine ghostty-webgl-2027 --script scripts/live-claude.json --out results/live` |
 | Build the report page from the results | `node report.mjs && node page.mjs` |
 
+The measurements and checks never start a real agent: they replay the Claude Code and Codex sessions in
+`recordings/`. Only `live.cjs` starts one, and its agent scripts turn off automatic updates
+(`DISABLE_AUTOUPDATER=1` for Claude Code, `check_for_update_on_startup=false` for Codex). Keep both in any new script.
+
 New runs are added to the results already there; `--fresh` starts over. The top of `run.mjs` lists every option.
 
 On a machine without the repository, build here, copy `dist`, `recordings`, `scripts` and the `.mjs` and
