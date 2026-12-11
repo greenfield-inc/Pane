@@ -306,6 +306,8 @@ test('seeded Create Pane dialog is keyboard reachable and axe-clean', async ({ p
   // The dialog moves focus to the name input 100 ms after opening; let that
   // land before taking focus elsewhere, or it steals it back mid-test.
   await expect(dialog.getByRole('textbox', { name: 'Pane Name', exact: true })).toBeFocused();
+  // The base branch sits inside Advanced.
+  await page.getByRole('button', { name: 'Advanced', exact: true }).click();
   const branchCombobox = page.getByRole('combobox', { name: /Base Branch/i });
   await expect(branchCombobox).toBeVisible();
   await branchCombobox.click();
@@ -315,7 +317,6 @@ test('seeded Create Pane dialog is keyboard reachable and axe-clean', async ({ p
   await expect(page.getByRole('listbox', { name: 'Branches' })).toBeHidden();
   await expect(branchCombobox).toBeFocused();
 
-  await page.getByRole('button', { name: 'Advanced' }).click();
   await expect(page.getByRole('switch', { name: 'Start pinned' })).toBeVisible();
   await expect(page.getByRole('switch', { name: 'Use worktree' })).toBeVisible();
   await expectNoAxeViolations(page);

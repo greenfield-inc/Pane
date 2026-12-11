@@ -1201,6 +1201,6 @@ test('with Profiles off, the Create Session dialog keeps its resume options', as
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
   const classic = page.getByRole('dialog', { name: 'Create Session', exact: true });
-  await classic.getByText('Launch command and behavior').click();
+  await classic.getByTestId('create-session-advanced').click();
   await expect(classic.getByText('Enable custom command resume')).toBeVisible();
 });

@@ -1445,3 +1445,42 @@ for (const scheme of ['light', 'dark'] as const) test(`a row shows its machine a
     expect(await each.evaluate(el => getComputedStyle(el, '::after').zIndex)).toBe('-1');
   }
 });
+
+// New on several machines: one line says where it creates unless All machines is on, where the picker stays in the form.
+test('New names the machine on one line with All machines off, and shows the picker with it on', async ({ page }) => {
+  await openAllMachines(page, 'light', { open: false });
+  await page.evaluate(() => localStorage.setItem('pane.new.lastMachine', 'devbox'));
+  const dialog = page.getByRole('dialog', { name: 'New', exact: true });
+  const picker = dialog.getByRole('radiogroup', { name: 'Machine' });
+  const shot = async (name: string) => {
+    if (process.env.PANE_TEST_SHOTS) await page.screenshot({ path: `${process.env.PANE_TEST_SHOTS}/${name}.png` });
+  };
+
+  // All machines on: the picker is in the form, on the machine used last.
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog.getByTestId('new-machine-line')).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole('radio', { name: /parsa-devbox/ })).toHaveAttribute('aria-checked', 'true');
+  await shot('machine-picker-all-machines');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // One machine showing: a line names it, and the picker waits under Advanced and behind Change.
+  await page.getByRole('button', { name: 'Showing all machines. Switch machine' }).click();
+  await page.getByRole('menuitemradio', { name: /studio-mac/ }).click();
+  await expect(page.getByTestId('all-machines-sidebar')).toHaveCount(0);
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  const line = dialog.getByTestId('new-machine-line');
+  await expect(line).toContainText('On studio-mac');
+  await expect(picker).not.toBeVisible();
+  await shot('machine-line');
+  // Until then the picker is under Advanced.
+  await dialog.getByTestId('create-session-advanced').click();
+  await expect(picker).toBeVisible();
+  await shot('machine-line-advanced-open');
+  await line.getByRole('button', { name: 'Change machine, on studio-mac' }).click();
+  await expect(line).toHaveCount(0);
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole('radio', { name: /studio-mac/ })).toHaveAttribute('aria-checked', 'true');
+  await shot('machine-picker-changed');
+});

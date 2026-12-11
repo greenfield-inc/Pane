@@ -26,6 +26,7 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await page.getByRole('button', { name: 'New Session', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Create Session', exact: true });
   await dialog.getByLabel('Session name (optional)').fill('  OpenCode review  ');
+  await dialog.getByTestId('create-session-advanced').click();
   await dialog.getByTestId('create-session-agent-opencode').click();
   await expect(dialog.getByRole('radio', { name: 'OpenCode', exact: true })).toBeChecked();
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
@@ -67,6 +68,7 @@ test('an OpenCode Session is created without app launch defaults it cannot use, 
   await page.reload();
   await page.getByRole('button', { name: 'New Session', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Create Session', exact: true });
+  await dialog.getByTestId('create-session-advanced').click();
   await dialog.getByTestId('create-session-agent-opencode').click();
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -80,8 +82,8 @@ test('a refused Session create leaves the saved Session defaults unchanged', asy
   await page.goto('/renderer-tests/selection.html?compact');
   await page.getByRole('button', { name: 'New Session', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Create Session', exact: true });
+  await dialog.getByTestId('create-session-advanced').click();
   await dialog.getByTestId('create-session-agent-opencode').click();
-  await dialog.getByText('Launch command and behavior', { exact: true }).click();
   await dialog.getByLabel('Launch command', { exact: true }).selectOption('custom');
   await dialog.getByLabel('Custom command and arguments').fill('bash -c opencode');
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
@@ -102,7 +104,11 @@ test('OpenCode default saves through the production settings persistence and rel
   expect(await page.evaluate(() => window.selectionTest.transportCalls().filter(call => call.method === 'config.get'))).toEqual([{ method: 'config.get', data: expect.objectContaining({ defaultOrchestratorAgent: 'opencode' }) }]);
   await page.goto('/renderer-tests/selection.html?compact');
   await page.getByRole('button', { name: 'New Session', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Create Session', exact: true }).getByRole('radio', { name: 'OpenCode', exact: true })).toBeChecked();
+  const dialog = page.getByRole('dialog', { name: 'Create Session', exact: true });
+  // The collapsed Advanced row names the default; the agent rows are inside it.
+  await expect(dialog.getByTestId('create-session-advanced')).toContainText('OpenCode · default');
+  await dialog.getByTestId('create-session-advanced').click();
+  await expect(dialog.getByRole('radio', { name: 'OpenCode', exact: true })).toBeChecked();
 });
 
 test('Session click immediately owns title, highlight, route and loading content; late A cannot replace B', async ({ page }) => {

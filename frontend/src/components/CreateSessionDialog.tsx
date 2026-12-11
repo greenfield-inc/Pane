@@ -54,6 +54,8 @@ interface CreateSessionDialogProps {
   optionsScreen?: boolean;
   /** Create New's footer in place of Cancel and Create; its submit button targets `formId`. */
   renderFooter?: (state: CreatePaneFooterState) => React.ReactNode;
+  /** More for the Advanced section: New's machine picker, when it shows the machine as one line. */
+  advanced?: React.ReactNode;
 }
 
 /** What Create New's footer needs to submit the Pane form. */
@@ -88,8 +90,10 @@ export function CreatePaneForm({
   otherMachine,
   optionsScreen,
   renderFooter,
+  advanced,
 }: CreateSessionDialogProps) {
-  // Create New splits the form over two screens; the classic form shows everything at once.
+  // Create New splits the form over two screens. The classic form shows the repository and the
+  // name, and keeps the base branch, Add to Session and the options under one Advanced section.
   const split = optionsScreen !== undefined;
   const showMain = !split || !optionsScreen;
   // Create New's screens drop the classic form's dividers between sections.
@@ -436,16 +440,9 @@ export function CreatePaneForm({
     }
   };
 
-  return (
-    <>
-      {header ?? <ModalHeader title={`New Pane${projectName ? ` in ${projectName}` : ''}`} />}
-
-      <ModalBody className="p-0">
-        <div className="flex-1 overflow-y-auto">
-          <form id="create-session-form" onSubmit={handleSubmit}>
-            {showMain && repositoryPicker}
-            {/* 1. Base Branch (select first, auto-populates session name) */}
-            {showMain && <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
+  // Base Branch (auto-populates the pane name). Create New shows it first; the classic form keeps it under Advanced.
+  const branchSection = (
+            <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
               <>
                 <LoadingStatus label="Loading branches" />
                 <Skeleton className={sectionClass}>
@@ -629,9 +626,36 @@ export function CreatePaneForm({
                   </p>
                 </div>
               )}
-            </SkeletonSwap>}
+            </SkeletonSwap>
+  );
+  const addToSessionSection = targetSession && (
+              <div className={split ? 'mt-3' : 'px-6 pt-5'}>
+                <div className="flex items-center gap-4 rounded-lg border border-border-primary px-5 py-4">
+                  <MessageSquare className="w-4 h-4 text-text-tertiary shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate text-sm font-medium text-text-primary">Add to {targetSession.name}</div>
+                    <div className="text-xs text-text-secondary mt-0.5">List this pane under the Session.</div>
+                  </div>
+                  <Toggle
+                    checked={addToSession}
+                    aria-label={`Add to ${targetSession.name}`}
+                    onChange={setAddToSession}
+                    size="sm"
+                  />
+                </div>
+              </div>
+  );
 
-            {/* 2. Pane Name (empty uses the name suggested from the branch) */}
+  return (
+    <>
+      {header ?? <ModalHeader title={`New Pane${projectName ? ` in ${projectName}` : ''}`} />}
+
+      <ModalBody className="p-0">
+        <div className="flex-1 overflow-y-auto">
+          <form id="create-session-form" onSubmit={handleSubmit}>
+            {showMain && repositoryPicker}
+            {split && showMain && branchSection}
+            {/* Pane Name (empty uses the name suggested from the branch) */}
             {showMain && <div className={sectionClass}>
               <label htmlFor="worktreeTemplate" className="block text-sm font-medium text-text-primary mb-2">
                 Pane Name
@@ -653,24 +677,10 @@ export function CreatePaneForm({
                   Leave empty to use {suggestedName}.
                 </p>
               )}
-              {targetSession && (
-                <div className="mt-3 flex items-center gap-4 rounded-lg border border-border-primary px-5 py-4">
-                  <MessageSquare className="w-4 h-4 text-text-tertiary shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <div className="truncate text-sm font-medium text-text-primary">Add to {targetSession.name}</div>
-                    <div className="text-xs text-text-secondary mt-0.5">List this pane under the Session.</div>
-                  </div>
-                  <Toggle
-                    checked={addToSession}
-                    aria-label={`Add to ${targetSession.name}`}
-                    onChange={setAddToSession}
-                    size="sm"
-                  />
-                </div>
-              )}
+              {split && addToSessionSection}
             </div>}
 
-            {/* 3. Advanced Options Toggle */}
+            {/* Advanced Options Toggle */}
             {!split && <div className="px-6 py-4">
               <Button
                 type="button"
@@ -679,6 +689,7 @@ export function CreatePaneForm({
                   setShowAdvanced(newShowAdvanced);
                   savePreferences({ showAdvanced: newShowAdvanced });
                 }}
+                aria-label="Advanced"
                 aria-expanded={showAdvanced}
                 aria-controls={advancedOptionsId}
                 variant="ghost"
@@ -687,12 +698,16 @@ export function CreatePaneForm({
               >
                 {showAdvanced ? <ChevronDown className="w-4 h-4 mr-1" /> : <ChevronRight className="w-4 h-4 mr-1" />}
                 Advanced
+                {!showAdvanced && formData.baseBranch && <span className="ml-2 font-normal text-text-tertiary">from {formData.baseBranch}</span>}
               </Button>
             </div>}
 
+            {!split && showAdvanced && <>{branchSection}{addToSessionSection}</>}
+
             {/* Advanced Options - Collapsible; Create New shows them as their own screen */}
             {(split ? optionsScreen : showAdvanced) && (
-              <div id={advancedOptionsId} className={split ? 'px-6 py-5' : 'px-6 pb-6 border-t border-border-primary pt-5'}>
+              <div id={advancedOptionsId} className={split ? 'px-6 py-5' : 'px-6 pb-6 pt-5 space-y-5'}>
+                {advanced}
                 <div className="rounded-lg border border-border-primary overflow-hidden divide-y divide-border-primary">
                   <div className="flex items-center gap-4 px-5 py-4">
                     <Pin className="w-4 h-4 text-text-tertiary shrink-0" />

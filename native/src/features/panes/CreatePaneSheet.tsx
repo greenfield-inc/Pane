@@ -11,6 +11,7 @@ import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuer
 import { monoFontFamily, useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
+import { AdvancedSection } from './AdvancedSection';
 import { buildCreatePaneRequest, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName, type BranchInfo } from './createPane';
 import { Notice } from './PaneKit';
 import type { ProjectWithPanes } from './paneList';
@@ -18,13 +19,16 @@ import type { ProjectWithPanes } from './paneList';
 const VISIBLE_BRANCHES = 8;
 
 /**
- * The PWA's "New Pane in <project>" dialog, plus the agent to start, for any saved machine: its
- * repositories and branches are that machine's, and Create goes to it. `projectId` (a repository's
+ * New's Pane form for any saved machine: the repository and the Pane's name, then one collapsed
+ * Advanced section with the base branch, the agent to start and Start pinned, at their defaults.
+ * The repositories and branches are that machine's, and Create goes to it. `projectId` (a repository's
  * own "+") picks the repository on the machine the phone is on.
  */
-export function CreatePaneForm({ machine, projectId, onCreated }: {
+export function CreatePaneForm({ machine, projectId, advanced, onCreated }: {
   machine: RemotePaneConnectionProfile;
   projectId?: number;
+  /** More for the Advanced section: the machine picker, when the sheet shows the machine as one line. */
+  advanced?: ReactNode;
   onCreated: (paneId: string) => void;
 }) {
   const theme = useTheme();
@@ -132,57 +136,6 @@ export function CreatePaneForm({ machine, projectId, onCreated }: {
       ) : null}
 
       <Field>
-        <Label ios="arrow.triangle.branch" android="call_split">Base Branch</Label>
-        <View style={[styles.field, field, branchOpen && { borderColor: theme.colors.accent }]}>
-          <Icon ios="magnifyingglass" android="search" size={16} />
-          <TextInput
-            ref={branchInput}
-            testID="new-pane-branch"
-            accessibilityLabel="Base Branch"
-            editable={!branches.isPending && branchList.length > 0}
-            value={branchOpen ? branchQuery : baseBranch ?? ''}
-            placeholder="Search branches"
-            placeholderTextColor={theme.colors.textMuted}
-            selectionColor={theme.colors.accent}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onFocus={() => setBranchOpen(true)}
-            onBlur={closeBranches}
-            onChangeText={setBranchQuery}
-            style={[theme.typography.subhead, styles.input, { color: theme.colors.text }]}
-          />
-          <Icon ios="chevron.down" android="expand_more" size={16} />
-        </View>
-        {branchOpen ? (
-          <Options>
-            {matchingBranches.slice(0, VISIBLE_BRANCHES).map(branch => (
-              <Option
-                key={branch.name}
-                testID={`new-pane-branch-${branch.name}`}
-                title={branch.name}
-                note={branch.isCurrent ? 'current' : undefined}
-                selected={branch.name === baseBranch}
-                onPress={() => {
-                  setChosenBranch(branch.name);
-                  branchInput.current?.blur();
-                  closeBranches();
-                }}
-              />
-            ))}
-            {matchingBranches.length === 0 ? <Text variant="subhead" tone="secondary" style={styles.optionNote}>No branches match.</Text> : null}
-            {matchingBranches.length > VISIBLE_BRANCHES ? (
-              <Text variant="footnote" tone="muted" style={styles.optionNote}>
-                {`${matchingBranches.length - VISIBLE_BRANCHES} more. Search to narrow them down.`}
-              </Text>
-            ) : null}
-          </Options>
-        ) : null}
-        {branches.isError
-          ? <Text testID="new-pane-branch-error" variant="footnote" tone="danger">{branches.error.message}</Text>
-          : <Text variant="footnote" tone="muted">Remote branches will track their remote for git pull/push.</Text>}
-      </Field>
-
-      <Field>
         <Label>Pane Name</Label>
         <TextInput
           testID="new-pane-name"
@@ -201,49 +154,103 @@ export function CreatePaneForm({ machine, projectId, onCreated }: {
         <Text variant="footnote" tone="muted">Auto-filled from branch. Edit to customize.</Text>
       </Field>
 
-      <Field>
-        <Label ios="sparkles" android="auto_awesome">Agent</Label>
-        <View style={[styles.options, { borderRadius: theme.radius.md, borderColor: theme.colors.border }]}>
-          {AGENT_LAUNCH_PRESETS.map((preset, index) => (
-            <Pressable
-              key={preset.id}
-              testID={`new-pane-agent-${preset.id}`}
-              accessibilityRole="radio"
-              accessibilityLabel={preset.title}
-              accessibilityState={{ selected: preset.id === agent }}
-              onPress={() => setAgent(preset.id)}
-              style={({ pressed }) => [
-                styles.agent,
-                index > 0 && { borderTopWidth: 1, borderColor: theme.colors.border },
-                { backgroundColor: preset.id === agent ? theme.colors.selected : pressed ? theme.colors.surfacePressed : theme.colors.surface },
-              ]}
-            >
-              <View style={styles.fill}>
-                <Text variant="callout" style={styles.bold}>{preset.title}</Text>
-                <Text variant="footnote" tone="muted" numberOfLines={1} style={{ fontFamily: monoFontFamily }}>{preset.command}</Text>
-              </View>
-              {preset.id === agent ? <Icon ios="checkmark" android="check" size={16} color={theme.colors.accent} /> : null}
-            </Pressable>
-          ))}
-        </View>
-      </Field>
-
-      <Field>
-        <View style={styles.toggle}>
-          <Icon ios="pin" android="keep" size={16} />
-          <View style={styles.fill}>
-            <Text variant="callout" style={styles.bold}>Start pinned</Text>
-            <Text variant="subhead" tone="secondary">Show this pane in the pinned section immediately.</Text>
+      <AdvancedSection testID="new-pane-advanced" summary={[baseBranch, AGENT_LAUNCH_PRESETS.find(preset => preset.id === agent)?.title].filter(Boolean).join(' · ')}>
+        <Field>
+          <Label ios="arrow.triangle.branch" android="call_split">Base Branch</Label>
+          <View style={[styles.field, field, branchOpen && { borderColor: theme.colors.accent }]}>
+            <Icon ios="magnifyingglass" android="search" size={16} />
+            <TextInput
+              ref={branchInput}
+              testID="new-pane-branch"
+              accessibilityLabel="Base Branch"
+              editable={!branches.isPending && branchList.length > 0}
+              value={branchOpen ? branchQuery : baseBranch ?? ''}
+              placeholder="Search branches"
+              placeholderTextColor={theme.colors.textMuted}
+              selectionColor={theme.colors.accent}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onFocus={() => setBranchOpen(true)}
+              onBlur={closeBranches}
+              onChangeText={setBranchQuery}
+              style={[theme.typography.subhead, styles.input, { color: theme.colors.text }]}
+            />
+            <Icon ios="chevron.down" android="expand_more" size={16} />
           </View>
-          <Switch
-            testID="new-pane-pinned"
-            accessibilityLabel="Start pinned"
-            value={startPinned}
-            onValueChange={setStartPinned}
-            trackColor={{ true: theme.colors.accent, false: undefined }}
-          />
-        </View>
-      </Field>
+          {branchOpen ? (
+            <Options>
+              {matchingBranches.slice(0, VISIBLE_BRANCHES).map(branch => (
+                <Option
+                  key={branch.name}
+                  testID={`new-pane-branch-${branch.name}`}
+                  title={branch.name}
+                  note={branch.isCurrent ? 'current' : undefined}
+                  selected={branch.name === baseBranch}
+                  onPress={() => {
+                    setChosenBranch(branch.name);
+                    branchInput.current?.blur();
+                    closeBranches();
+                  }}
+                />
+              ))}
+              {matchingBranches.length === 0 ? <Text variant="subhead" tone="secondary" style={styles.optionNote}>No branches match.</Text> : null}
+              {matchingBranches.length > VISIBLE_BRANCHES ? (
+                <Text variant="footnote" tone="muted" style={styles.optionNote}>
+                  {`${matchingBranches.length - VISIBLE_BRANCHES} more. Search to narrow them down.`}
+                </Text>
+              ) : null}
+            </Options>
+          ) : null}
+          {branches.isError
+            ? <Text testID="new-pane-branch-error" variant="footnote" tone="danger">{branches.error.message}</Text>
+            : <Text variant="footnote" tone="muted">Remote branches will track their remote for git pull/push.</Text>}
+        </Field>
+
+        <Field>
+          <Label ios="sparkles" android="auto_awesome">Agent</Label>
+          <View style={[styles.options, { borderRadius: theme.radius.md, borderColor: theme.colors.border }]}>
+            {AGENT_LAUNCH_PRESETS.map((preset, index) => (
+              <Pressable
+                key={preset.id}
+                testID={`new-pane-agent-${preset.id}`}
+                accessibilityRole="radio"
+                accessibilityLabel={preset.title}
+                accessibilityState={{ selected: preset.id === agent }}
+                onPress={() => setAgent(preset.id)}
+                style={({ pressed }) => [
+                  styles.agent,
+                  index > 0 && { borderTopWidth: 1, borderColor: theme.colors.border },
+                  { backgroundColor: preset.id === agent ? theme.colors.selected : pressed ? theme.colors.surfacePressed : theme.colors.surface },
+                ]}
+              >
+                <View style={styles.fill}>
+                  <Text variant="callout" style={styles.bold}>{preset.title}</Text>
+                  <Text variant="footnote" tone="muted" numberOfLines={1} style={{ fontFamily: monoFontFamily }}>{preset.command}</Text>
+                </View>
+                {preset.id === agent ? <Icon ios="checkmark" android="check" size={16} color={theme.colors.accent} /> : null}
+              </Pressable>
+            ))}
+          </View>
+        </Field>
+
+        <Field>
+          <View style={styles.toggle}>
+            <Icon ios="pin" android="keep" size={16} />
+            <View style={styles.fill}>
+              <Text variant="callout" style={styles.bold}>Start pinned</Text>
+              <Text variant="subhead" tone="secondary">Show this pane in the pinned section immediately.</Text>
+            </View>
+            <Switch
+              testID="new-pane-pinned"
+              accessibilityLabel="Start pinned"
+              value={startPinned}
+              onValueChange={setStartPinned}
+              trackColor={{ true: theme.colors.accent, false: undefined }}
+            />
+          </View>
+        </Field>
+        {advanced}
+      </AdvancedSection>
 
       {error ? <Notice testID="new-pane-error" danger message={error} /> : null}
       <Button

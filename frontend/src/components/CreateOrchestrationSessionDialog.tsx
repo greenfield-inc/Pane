@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { Pin } from 'lucide-react';
+import { ChevronRight, Pin } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_OPENING, type PaneChatAgent } from '../../../shared/types/paneChat';
@@ -65,6 +65,8 @@ interface CreateOrchestrationSessionDialogProps {
   environment?: ProjectEnvironment;
   /** Reads that machine's WSL distributions; the active host's when left out. */
   readRuntimes?: () => Promise<{ success: boolean; data?: { distributions: string[] } }>;
+  /** More for the Advanced section: New's machine picker, when it shows the machine as one line. */
+  advanced?: ReactNode;
 }
 
 interface SessionCreationForm {
@@ -105,7 +107,12 @@ export function CreateOrchestrationSessionDialog(props: CreateOrchestrationSessi
   </Modal>;
 }
 
-export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, onSubmittingChange, machineName, machineId, environment, readRuntimes }: CreateOrchestrationSessionDialogProps) {
+/**
+ * What the Session is for and a name, both optional, then one collapsed Advanced section holding
+ * everything else at its default: the agent (named on the collapsed row), where it runs, Start
+ * pinned and the launch settings.
+ */
+export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, onSubmittingChange, machineName, machineId, environment, readRuntimes, advanced }: CreateOrchestrationSessionDialogProps) {
   const [distributions, setDistributions] = useState<string[]>([]);
   const [wslDistribution, setWslDistribution] = useState('');
   useEffect(() => {
@@ -205,12 +212,11 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
       <form onSubmit={submit} className="flex min-h-0 flex-col">
         {header ?? <ModalHeader title="Create Session" />}
         <ModalBody className="min-h-0 space-y-4">
-          <Input label="Session name (optional)" value={name} onChange={event => dispatch({ type: 'update', values: { name: event.target.value } })} placeholder="Named from your first message" autoFocus fullWidth />
           <div>
             <label htmlFor="new-session-goal" className="mb-1 block text-label font-medium text-text-primary">What is this Session for? (optional)</label>
             <div className="session-goal relative">
               <ComposerHighlight input={goalInput} text={goal} marks={composer.marks} className="session-goal-text w-full rounded-input border px-input-x py-input-y" />
-              <Textarea ref={goalInput} id="new-session-goal" className="session-goal-text" {...composer.inputProps} value={goal} rows={2} fullWidth
+              <Textarea ref={goalInput} id="new-session-goal" className="session-goal-text" {...composer.inputProps} value={goal} rows={2} fullWidth autoFocus
                 onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setGoal(event.currentTarget.value); }}
                 onSelect={event => composer.caretMoved(event.currentTarget)}
                 onBlur={() => composer.dismiss()}
@@ -218,84 +224,95 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
               {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
             </div>
           </div>
-          <fieldset className="space-y-2">
-            <legend className="text-label font-medium text-text-primary">Choose an agent</legend>
-            <div className="grid gap-2" role="radiogroup" aria-label="Session agent">
-              {availableSessionAgents(Boolean(wslDistribution), environment).map(option => {
-                const selected = agent === option.id;
-                const isDefault = config?.defaultOrchestratorAgent === option.id;
-                return (
-                  <label
-                    key={option.id}
-                    data-testid={`create-session-agent-${option.id}`}
-                    htmlFor={`create-session-agent-input-${option.id}`}
-                    className={cn(
-                      'flex cursor-default items-center justify-between rounded border px-3 py-2 text-left text-sm transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-interactive',
-                      selected ? 'border-interactive bg-surface-selected text-text-primary' : 'border-border-primary text-text-secondary hover:bg-surface-hover hover:text-text-primary',
-                    )}
-                  >
-                    <input
-                      id={`create-session-agent-input-${option.id}`}
-                      type="radio"
-                      name="orchestration-session-agent"
-                      value={option.id}
-                      aria-label={option.label}
-                      checked={selected}
-                      onChange={() => {
-                        userSelectedAgent.current = true;
-                        dispatch({ type: 'update', values: { agent: option.id } });
-                      }}
-                      className="sr-only"
-                    />
-                    <span>{option.label}</span>
-                    {isDefault && <span className="text-[11px] text-text-muted">Default</span>}
-                  </label>
-                );
-              })}
+          <Input label="Session name (optional)" value={name} onChange={event => dispatch({ type: 'update', values: { name: event.target.value } })} placeholder="Named from your first message" fullWidth />
+          <details className="group">
+            <summary data-testid="create-session-advanced" className="flex cursor-default list-none items-center gap-1 rounded text-sm font-medium text-text-secondary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" aria-hidden="true" />
+              <span>Advanced</span>
+              <span className="ml-auto truncate pl-3 text-xs font-normal text-text-tertiary">{PANE_CHAT_AGENT_LABELS[agent]}{config?.defaultOrchestratorAgent === agent ? ' · default' : ''}</span>
+            </summary>
+            <div className="space-y-4 pt-4">
+              <fieldset className="space-y-2">
+                <legend className="text-label font-medium text-text-primary">Choose an agent</legend>
+                <div className="grid gap-2" role="radiogroup" aria-label="Session agent">
+                  {availableSessionAgents(Boolean(wslDistribution), environment).map(option => {
+                    const selected = agent === option.id;
+                    const isDefault = config?.defaultOrchestratorAgent === option.id;
+                    return (
+                      <label
+                        key={option.id}
+                        data-testid={`create-session-agent-${option.id}`}
+                        htmlFor={`create-session-agent-input-${option.id}`}
+                        className={cn(
+                          'flex cursor-default items-center justify-between rounded border px-3 py-2 text-left text-sm transition-colors focus-within:outline-none focus-within:ring-2 focus-within:ring-interactive',
+                          selected ? 'border-interactive bg-surface-selected text-text-primary' : 'border-border-primary text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+                        )}
+                      >
+                        <input
+                          id={`create-session-agent-input-${option.id}`}
+                          type="radio"
+                          name="orchestration-session-agent"
+                          value={option.id}
+                          aria-label={option.label}
+                          checked={selected}
+                          onChange={() => {
+                            userSelectedAgent.current = true;
+                            dispatch({ type: 'update', values: { agent: option.id } });
+                          }}
+                          className="sr-only"
+                        />
+                        <span>{option.label}</span>
+                        {isDefault && <span className="text-[11px] text-text-muted">Default</span>}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              {advanced}
+              {distributions.length > 0 && (
+                <div className="space-y-2">
+                  <label htmlFor="session-runtime" className="text-label font-medium text-text-primary">Run agent in</label>
+                  <select id="session-runtime" value={wslDistribution} onChange={event => {
+                    setWslDistribution(event.target.value);
+                    if (!event.target.value) dispatch({ type: 'update', values: { agent: supportedSessionAgent(agent, environment) } });
+                  }} disabled={isSubmitting}
+                    className="w-full rounded border border-border-primary bg-surface-primary px-3 py-2 text-sm text-text-primary focus:ring-2 focus:ring-interactive">
+                    <option value="">Windows</option>
+                    {distributions.map(distribution => <option key={distribution} value={distribution}>WSL · {distribution}</option>)}
+                  </select>
+                  {wslDistribution && <p className="text-xs text-text-secondary">The agent must be installed in this distribution.</p>}
+                </div>
+              )}
+              <div className="flex items-center gap-3">
+                <Pin className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-text-primary">Start pinned</div>
+                  <div className="mt-0.5 text-xs text-text-secondary">Show this Session in the pinned section immediately.</div>
+                </div>
+                <Toggle
+                  checked={startPinned}
+                  aria-label="Start pinned"
+                  size="sm"
+                  onChange={checked => {
+                    userToggledPinned.current = true;
+                    dispatch({ type: 'update', values: { startPinned: checked } });
+                    void updateConfig({ defaultSessionPinned: checked }).catch(() => undefined);
+                  }}
+                />
+              </div>
+              <div className="space-y-3 border-t border-border-primary pt-4">
+                <div className="text-label font-medium text-text-primary">Launch command and behavior</div>
+                <SessionLaunchFields
+                  resume={customResume}
+                  onResumeChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { customResume: value } }); }}
+                  command={launchCommand}
+                  profile={profile}
+                  customCommands={config?.customCommands}
+                  onCommandChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { launchCommand: value } }); }}
+                  onProfileChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { profile: value } }); }}
+                />
+              </div>
             </div>
-          </fieldset>
-          {distributions.length > 0 && (
-            <div className="space-y-2">
-              <label htmlFor="session-runtime" className="text-label font-medium text-text-primary">Run agent in</label>
-              <select id="session-runtime" value={wslDistribution} onChange={event => {
-                setWslDistribution(event.target.value);
-                if (!event.target.value) dispatch({ type: 'update', values: { agent: supportedSessionAgent(agent, environment) } });
-              }} disabled={isSubmitting}
-                className="w-full rounded border border-border-primary bg-surface-primary px-3 py-2 text-sm text-text-primary focus:ring-2 focus:ring-interactive">
-                <option value="">Windows</option>
-                {distributions.map(distribution => <option key={distribution} value={distribution}>WSL · {distribution}</option>)}
-              </select>
-              {wslDistribution && <p className="text-xs text-text-secondary">The agent must be installed in this distribution.</p>}
-            </div>
-          )}
-          <div className="flex items-center gap-3">
-            <Pin className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-text-primary">Start pinned</div>
-              <div className="mt-0.5 text-xs text-text-secondary">Show this Session in the pinned section immediately.</div>
-            </div>
-            <Toggle
-              checked={startPinned}
-              aria-label="Start pinned"
-              size="sm"
-              onChange={checked => {
-                userToggledPinned.current = true;
-                dispatch({ type: 'update', values: { startPinned: checked } });
-                void updateConfig({ defaultSessionPinned: checked }).catch(() => undefined);
-              }}
-            />
-          </div>
-          <details className="space-y-3">
-            <summary className="cursor-default text-sm font-medium text-text-secondary transition-colors hover:text-text-primary">Launch command and behavior</summary>
-            <SessionLaunchFields
-              resume={customResume}
-              onResumeChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { customResume: value } }); }}
-              command={launchCommand}
-              profile={profile}
-              customCommands={config?.customCommands}
-              onCommandChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { launchCommand: value } }); }}
-              onProfileChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { profile: value } }); }}
-            />
           </details>
           {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
         </ModalBody>
