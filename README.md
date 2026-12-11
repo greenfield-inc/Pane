@@ -65,9 +65,9 @@ irm https://runpane.com/install.ps1 | iex
 ## What you can do with Pane
 
 - **Hand over a whole feature.** Open a Session and describe what you want. The lead agent plans the work, starts the others, and brings you the decisions.
-- **Use the agents you already pay for.** Run Claude Code, Codex and any other command-line agent side by side, each in its real terminal, with your existing logins.
+- **Use the agents you already pay for.** Run your command-line agents side by side, each in its real terminal, with your existing logins.
 - **Run ten things at once.** Every feature gets its own folder and branch. Pane copies your `.env` files in by default, and gives each feature ten ports its run script can use.
-- **Walk away.** Your agents keep working on your computer, and your phone shows when one needs you. Answer from the app, any browser, or smart glasses. For overnight runs, plug your computer in and make sure **While plugged in** is checked under **Keep awake** in Settings, or [run Pane on an always-on machine](#remote-pane).
+- **Walk away.** Your agents keep working on your computer, and your phone shows when one needs you. Answer from the app, any browser, or smart glasses. For overnight runs, [run Pane on an always-on machine](#remote-pane), or plug your computer in and make sure **Keep awake while sessions are active** and, under it, **While plugged in** are both on in Settings.
 - **Use every computer you own.** Your Mac, Windows PC and Linux server share one sidebar. An agent on one can start work on another, and a dev server running there opens at `localhost` here.
 - **Let agents test what they build.** They open your app in a browser tab that shares your Pane browser sign-ins, or boot an iOS simulator or Android emulator. Watch, or take over with a click.
 - **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back.
@@ -89,8 +89,8 @@ Last checked December 10, 2026, against each product's own site, docs and public
 | **Agents that run agents** | Talk to one agent in a Session. It starts the others, on any linked computer, and brings you the decisions | An agent hands tasks to others on any provider, and to linked computers (beta) | Agents start, watch and message other agents on any host | A Captain directs a crew of threads in one project | Claude Code or Codex coordinates workers in other workspaces | Agents create workspaces, start other agents and wait for replies |
 | **More than one computer** | All your computers in one sidebar, over Pane's encrypted relay, Tailscale or SSH | Local network, Tailscale, SSH or T3 Connect | Any machine running a Rex server, over its encrypted relay, Tailscale or SSH | Your computers and Capy's cloud. Work can move between them | Remote access on Pro | Your Mac, plus cloud workspaces on Pro |
 | **Away from your desk** | iPhone and Android apps, any phone's browser, and smart glasses | iPhone and Android apps, and a web app | iPhone and iPad app | Your phone's browser | iPhone, iPad and Android apps, on Pro | iPhone app |
-| **Agents try the app they built** | A browser tab that shares your Pane browser sign-ins, iOS simulators and Android emulators | Browser preview, iOS simulators, Android emulators and Android phones | Your own tools, in the terminal | A browser on its cloud machine, and the iOS Simulator on your Mac. Cloud phones on Pro | Browser tab agents can drive. Desktop apps through an add-on | Browser tab in each workspace |
-| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account | Free on your own computers, with an account. Paid plans from $20 a month, billed monthly | Free for one person. Pro is $20 per person a month, billed monthly | Free on your Mac. Cloud needs a paid plan |
+| **Agents try the app they built** | A browser tab that shares your Pane browser sign-ins, iOS simulators and Android emulators | Browser preview, iOS simulators, Android emulators and Android phones | Localhost previews through port forwarding, plus your own tools | A browser on its cloud machine, and the iOS Simulator on your Mac. Cloud phones on Pro | Browser tab agents can drive. Desktop apps through an add-on | Browser tab in each workspace |
+| **Price and account** | Desktop app is free, with no account | Free. T3 Connect needs an account | Free, with no account. The Windows alpha needs a Discord sign-in | Free on your own computers, with an account. Paid plans from $20 a month, billed monthly | Free for one person. Pro is $20 per person a month, billed monthly | Free on your Mac. Cloud needs a paid plan |
 | **Source code** | Open source, AGPL-3.0 | Open source, MIT | Not published | Closed | Open source, MIT | Closed |
 
 Read more: [Pane and T3 Code](https://runpane.com/compare/t3-code) · [Pane and Rex](https://runpane.com/compare/rex) · [Pane and Conductor](https://runpane.com/compare/conductor) · [Pane and Paradev](https://runpane.com/compare/superset) · [all comparisons](https://runpane.com/alternatives)
@@ -302,7 +302,7 @@ The prompt stays small because Pane ships its skills and installs them into the 
 
 The bundle lives in `main/src/services/paneChatBundle/`. It is built on Agent Farm's raw profile (`prepare-pr`, `create-ticket`, `tdd`, `quick-verify`, `babysit-pr`, `investigate`, and others), general primitives such as `orchestrate-sessions`, `verify-app`, `options`, and `brief`, and four Pane-specific skills, `runpane`, `pane-orchestration` (the orchestrator guide), `pane-work`, and `migrate-to-pane`. Pane generates the `pane-orchestrator` entry point at install time. Nothing is downloaded at runtime. The skills that come from Agent Farm were last refreshed from its greenfield plugin at `a903f09` (Agent Farm 0.2.33): to refresh them, three-way merge each skill from that commit to the new one (`git merge-file`), keeping Pane's adaptations, and record the new commit here.
 
-Pane Chat and named Sessions work with every [built-in agent](#agents). Choose the agent when creating a Session, and set the default in AI & Agents settings. OpenCode reads the generated Session `AGENTS.md`, and OpenCode tabs Pane starts get Pane's tools for that launch through `OPENCODE_CONFIG_CONTENT`; Pane doesn't edit OpenCode's own config or install OpenCode skills.
+On macOS and Linux, any [built-in agent](#agents) can lead Pane Chat and named Sessions. On Windows, Cursor leads Sessions that run inside WSL, and the other built-in agents lead both. Choose the agent when creating a Session, and set the default in AI & Agents settings. OpenCode reads the generated Session `AGENTS.md`, and OpenCode tabs Pane starts get Pane's tools for that launch through `OPENCODE_CONFIG_CONTENT`, so your own OpenCode config stays as you left it.
 
 ## Phone simulators
 
@@ -342,7 +342,7 @@ See [Runpane CLI Contract](docs/RUNPANE_CLI_CONTRACT.md) for the full schema and
 
 ![A saved repository opens into a Pane with a worktree and branch; terminal panels in that Pane share the worktree](docs/assets/pane-workspaces.png)
 
-Two primitives: **panes** and **tabs**. One pane per feature, one worktree each. Inside every pane, everything lives in tabs: agents, diff viewer, file explorer, git tree, logs, multiple terminals. Create a pane, get an isolated workspace. Delete a pane, everything cleans up. Each feature gets its own folder and branch, and every tab persists across restarts.
+Two primitives: **panes** and **tabs**. One pane per feature, one worktree each. Inside every pane, everything lives in tabs: agents, diff viewer, file explorer, git tree, logs, multiple terminals. Create a pane, get an isolated workspace. Delete a pane, everything cleans up. Each feature gets its own folder and branch, and your tabs come back when you reopen Pane.
 
 Your agents already talk to Linear, Jira, GitHub, and Slack through MCPs and CLI tools. The terminal is the universal integration layer. In Pane, your agents keep the tools and connections they already have.
 
@@ -538,7 +538,7 @@ backend is unavailable, the submission fails rather than using desktop totals.
 
 ## The Windows Problem
 
-Run coding agents on the computer you already have. Claude Code, Codex and any other agent with a Windows version run in real Windows terminals. Repos inside WSL open beside the ones on your Windows drives, and their agents run in terminals inside WSL.
+Run coding agents on the computer you already have. Agents with a Windows version run in real Windows terminals. Repos inside WSL open beside the ones on your Windows drives, and their agents run in terminals inside WSL.
 
 ---
 
