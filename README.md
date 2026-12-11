@@ -8,6 +8,10 @@
   <strong>Your coding agents do the work. You make the decisions, from anywhere.</strong>
 </p>
 
+<p align="center">
+  <sub>The open-source AI agent manager. Run any coding agent, on any OS, from desktop or phone.</sub>
+</p>
+
 <div align="center">
 
 <a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=arm64&amp;format=dmg&amp;source=gh-readme"><img src="https://img.shields.io/badge/Download_for_macOS-000?style=for-the-badge&logo=apple&logoColor=white" height="40" alt="Download for macOS (Apple Silicon)"></a>
