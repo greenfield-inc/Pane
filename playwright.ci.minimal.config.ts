@@ -44,6 +44,7 @@ const BROWSER_SPECS = [
   'file-tree-selection.spec.ts',
   'file-tree-shortcuts.spec.ts',
   'find-in-tab.spec.ts',
+  'git-actions-agent-working.spec.ts',
   'glass-base.spec.ts',
   'glass-inside.spec.ts',
   'glass-overlays.spec.ts',
