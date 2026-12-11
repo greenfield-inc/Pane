@@ -603,20 +603,18 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
+test('a row with a changed profile shows no dot: its tooltip says so, and its actions keep their place (T-63, T-204)', async ({ page }) => {
   const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
     { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
   ] } } } };
   await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: changed }, initialConfig: PROFILES_ON } });
   const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
-  const dot = row.getByTestId('session-profile-changed');
-  await expect(dot).toBeVisible();
+  await expect(row.locator('.bg-status-warning, .bg-status-error, .bg-status-info')).toHaveCount(0);
+  await expect(row.locator('[data-row-open]')).toHaveAccessibleName(/Profile changed since this Session took it/);
   const actions = row.getByTestId('all-machines-row-actions');
-  await row.hover();
+  await row.hover({ position: { x: 60, y: 10 } });
   await expect(actions).toHaveCSS('opacity', '1');
-  const dotBox = await layoutBox(dot);
-  const actionsBox = await layoutBox(actions);
-  expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
+  await expect(page.getByTestId('session-row-note-profile-changed')).toBeVisible();
 });
 
 // D-526: with Profiles on, a Session row has no machine bar and names its machine with its mark at the right

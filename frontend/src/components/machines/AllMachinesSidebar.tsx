@@ -5,7 +5,7 @@ import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
-import { ProfileChangedDot } from '../SessionProfileMenu';
+import { SessionRowNotesTooltip } from '../SessionRowNotes';
 import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
@@ -402,19 +402,24 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           profiles ? 'pl-2' : 'pl-1',
         )}
       >
-        <button
-          type="button"
-          data-row-open
-          data-sidebar-item
-          data-sidebar-key={`machine-session-${row.key}`}
-          {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
-          onClick={open}
-          aria-current={active ? 'page' : undefined}
-          aria-disabled={arriving || undefined}
-          title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
-          aria-label={`Session ${session.name} on ${machine.name}${spokenOutage(row.outage)}${moveLabel ? ` (${moveLabel})` : ''}`}
-          className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
-        />
+        {/* A changed or gone profile and approvals ready again show in the row's tooltip, not as dots (T-204). */}
+        <SessionRowNotesTooltip session={session} name={session.name} profiles={profiles && !dimmed} machineId={machine.id} off={!!moveLabel}>
+          {spoken => (
+            <button
+              type="button"
+              data-row-open
+              data-sidebar-item
+              data-sidebar-key={`machine-session-${row.key}`}
+              {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
+              onClick={open}
+              aria-current={active ? 'page' : undefined}
+              aria-disabled={arriving || undefined}
+              title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
+              aria-label={`Session ${session.name} on ${machine.name}${spokenOutage(row.outage)}${moveLabel ? ` (${moveLabel})` : ''}${spoken ? `. ${spoken}` : ''}`}
+              className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
+            />
+          )}
+        </SessionRowNotesTooltip>
         {profiles ? (
           <>
             {/* Profiles on (T-63): the row's first mark starts at its left padding, in one 16px box, and
@@ -459,9 +464,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px] text-text-muted">{session.name}</span>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
         {profiles && session.isPinned && <PinnedMark />}
-        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark,
-            which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
-        {profiles && !dimmed && <ProfileChangedDot session={session} />}
+        {/* Profiles on: the right side reads the spinner, then the approvals badge (or Pane count), then the machine mark,
+            which the row's actions take the place of on hover, so they never cover the spinner or the badge (T-63, D-526). */}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>

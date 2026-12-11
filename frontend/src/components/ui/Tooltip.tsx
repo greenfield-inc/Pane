@@ -13,6 +13,11 @@ export interface TooltipProps extends Omit<React.HTMLAttributes<HTMLElement>, 'c
   interactive?: boolean;
   /** Delay in ms before showing the tooltip (default: 400) */
   delay?: number;
+  /**
+   * False when the trigger's own accessible name already says what the tooltip shows: the trigger is not
+   * described by it, and screen readers skip it, so nothing is read twice.
+   */
+  describe?: boolean;
 }
 
 const GAP = 6;
@@ -49,6 +54,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   className,
   interactive = false,
   delay = 400,
+  describe = true,
   onMouseEnter,
   onMouseLeave,
   onFocus,
@@ -156,7 +162,8 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
 
   // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
   const existingDescription = (children.props as { 'aria-describedby'?: string })['aria-describedby'];
-  const describedBy = [existingDescription, isOpen ? tooltipId : undefined]
+  // Only a tooltip that is shown, and says something the name doesn't, describes its trigger.
+  const describedBy = [existingDescription, isOpen && describe && content != null ? tooltipId : undefined]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -231,6 +238,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
           )}
           style={style}
           role="tooltip"
+          aria-hidden={describe ? undefined : true}
           onMouseEnter={interactive ? cancelHide : undefined}
           onMouseLeave={interactive ? hide : undefined}
         >

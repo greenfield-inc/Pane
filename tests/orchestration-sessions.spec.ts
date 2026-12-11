@@ -4465,7 +4465,7 @@ const profileCalls = (page: Page) => page.evaluate(() => {
 });
 
 for (const theme of ['light', 'night-owl']) {
-  test(`Switch profile switches at once with Undo, asks first across agents, and Reload clears the changed dot (T-63, J7, J8, ${theme})`, async ({ page }, testInfo) => {
+  test(`Switch profile switches at once with Undo, asks first across agents, and Reload clears the changed note (T-63, J7, J8, T-204, ${theme})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const profile = (ref: string, harness: string, hidden = false) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden });
     await installSessionsFixture(page, [
@@ -4485,12 +4485,16 @@ for (const theme of ['light', 'night-owl']) {
     const row = page.getByTestId('orchestration-session-plan');
     const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}-${theme}.png`) });
 
-    // A changed profile shows the amber dot on the row and in the menu.
-    await expect(row.getByTestId('session-profile-changed')).toBeVisible();
+    // A changed profile shows no dot on the row (T-204): its tooltip and name say it, and the menu marks Reload profile.
+    await expect(row).toHaveAccessibleName(/Profile changed since this Session took it: right-click › Reload profile/);
+    await expect(row.locator('.bg-status-warning, .bg-status-error, .bg-status-info')).toHaveCount(0);
+    await row.getByText('Session profiles plan').hover();
+    await expect(page.getByTestId('session-row-note-profile-changed')).toBeVisible();
+    await shot('row-profile-changed-tooltip');
     await row.click({ button: 'right' });
     const reload = page.getByTestId('session-reload-profile');
     await expect(reload).toContainText('Reload profile');
-    await expect(reload.getByText('changed')).toHaveCount(1);
+    await expect(reload.getByTestId('session-reload-profile-changed')).toHaveText('changed');
     await page.getByTestId('session-switch-profile').hover();
     const submenu = page.getByTestId('session-switch-profile-menu');
     await expect(submenu).toBeVisible();
@@ -4547,8 +4551,8 @@ for (const theme of ['light', 'night-owl']) {
     // No Undo for a new conversation.
     await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 
-    // Reload clears the changed mark; a Session with nothing new says "up to date".
-    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    // Reload clears the changed note; a Session with nothing new says "up to date".
+    await expect(row).not.toHaveAccessibleName(/Profile changed/);
     const blog = page.getByTestId('orchestration-session-blog');
     await blog.click({ button: 'right' });
     await expect(page.getByTestId('session-reload-profile')).toContainText('up to date');
@@ -4559,6 +4563,51 @@ for (const theme of ['light', 'night-owl']) {
     await expect.poll(async () => (await profileCalls(page)).at(-1)).toEqual({ action: 'reload', sessionId: 'blog' });
   });
 }
+
+// PR #1991 review: a note appearing or clearing must not remount the row's button, or keyboard focus drops to <body>.
+// The notes are in the row's name, so the tooltip doesn't describe the row too (read once, not twice).
+test('a Session row keeps keyboard focus when its profile note appears and clears, and says the note once (T-204)', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
+  ], [], {
+    initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: true },
+    agentFarmProfiles: { profiles: [{ ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '1.0.0', harness: 'claude', hidden: false }] },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-plan');
+  const setChanged = (value: boolean) => page.evaluate((changed) => {
+    // SAFETY: installSessionsFixture adds this control before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { setOrchestrationProfileChanged: (sessionId: string, value: boolean) => void } };
+    mockWindow.__paneTestElectronMock.setOrchestrationProfileChanged('plan', changed);
+  }, value);
+
+  await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
+  await row.focus();
+  await expect(row).toBeFocused();
+  // Tags this button, so a remounted one (which wouldn't carry the tag) fails the checks below.
+  await row.evaluate(node => { node.dataset.sameNode = 'yes'; });
+
+  await setChanged(true);
+  await expect(row).toHaveAccessibleName(/Profile changed since this Session took it/);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-same-node', 'yes');
+
+  // Keyboard focus opens the tooltip; the note is in the name, so the tooltip isn't also the description.
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(row).toBeFocused();
+  await expect(page.getByTestId('session-row-note-profile-changed')).toBeVisible();
+  await expect(row).not.toHaveAttribute('aria-describedby', /.+/);
+  await expect(row).toHaveAccessibleDescription('');
+
+  await setChanged(false);
+  await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-same-node', 'yes');
+  await expect(page.getByTestId('session-row-note-profile-changed')).toHaveCount(0);
+});
 
 // Review F-10: another window turns Profiles off while a confirmation or an Undo waits.
 test('a waiting Switch confirmation and Undo go away when Profiles turns off (T-63 PR 4)', async ({ page }) => {
@@ -4615,7 +4664,7 @@ for (const theme of ['light', 'night-owl']) {
     await gotoApp(page);
     await dismissStartupDialogs(page);
     const row = page.getByTestId('orchestration-session-plan');
-    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
     await row.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Session actions for Session profiles plan' });
     // Switch to chat carries a note under it (here, that the mock can't preview); only the item's start matters.
@@ -4629,7 +4678,7 @@ for (const theme of ['light', 'night-owl']) {
   });
 
   // T-83 P3: greenfield 0.1.0 removed most profiles; a Session that ran one asks the person to pick again.
-  test(`A Session whose profile is gone shows a red dot, can't Reload, and asks to pick a profile again (T-83 P3, ${theme})`, async ({ page }, testInfo) => {
+  test(`A Session whose profile is gone says so in its tooltip, not a dot, can't Reload, and asks to pick a profile again (T-83 P3, ${theme})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await installSessionsFixture(page, [
       { ...sessionFixture('old', 'Ran a removed profile', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/implementer', hash: 'h' }, agentProfileGone: true },
@@ -4640,9 +4689,12 @@ for (const theme of ['light', 'night-owl']) {
     await gotoApp(page);
     await dismissStartupDialogs(page);
     const row = page.getByTestId('orchestration-session-old');
-    await expect(row.getByTestId('session-profile-gone')).toHaveAttribute('title', /Switch profile to pick one again/);
-    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
-    await row.screenshot({ path: testInfo.outputPath(`row-profile-gone-${theme}.png`) });
+    await expect(row).toHaveAccessibleName(/Profile gone from Agent Farm: right-click › Switch profile to pick one again/);
+    await expect(row.locator('.bg-status-warning, .bg-status-error, .bg-status-info')).toHaveCount(0);
+    await row.getByText('Ran a removed profile').hover();
+    await expect(page.getByTestId('session-row-note-profile-gone')).toBeVisible();
+    await expect(page.getByTestId('session-row-note-profile-changed')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`row-profile-gone-${theme}.png`) });
     await row.click({ button: 'right' });
     await expect(page.getByTestId('session-switch-profile-pick-again')).toHaveText('pick again');
     const reload = page.getByTestId('session-reload-profile');
@@ -4652,6 +4704,32 @@ for (const theme of ['light', 'night-owl']) {
     // aria-disabled keeps it focusable; a click does nothing.
     await reload.dispatchEvent('click');
     expect(await profileCalls(page)).toEqual([]);
+  });
+}
+
+// T-204: an approval that came back updated ("ready again") used to put a blue dot beside the count. The row's
+// tooltip and accessible name say it now, and the count's name counts it.
+for (const profilesOn of [false, true]) {
+  test(`an approval ready again shows no dot on its Session row; the tooltip says it, Profiles ${profilesOn ? 'on' : 'off'} (T-204)`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await installSessionsFixture(page, [
+      sessionFixture('reset', 'Company Reset', '', '', '2026-09-16T12:00:00.000Z'),
+    ], [], {
+      initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: profilesOn },
+      notifySnapshot: { settings: { ...DEFAULT_NOTIFY_SETTINGS }, history: [], items: [
+        { id: 'q-ready', ui: 'approve', title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 'reset', name: 'Company Reset' } }, state: 'waiting', createdAt: Date.now(), readyAgain: Date.now() },
+      ] },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const row = page.getByTestId('orchestration-session-reset');
+    await expect(row.getByTestId('session-approvals-count')).toHaveText('1');
+    await expect(row.getByTestId('session-approvals-count')).toHaveAccessibleName('1 approval waiting, 1 ready again');
+    await expect(row.locator('.bg-status-info')).toHaveCount(0);
+    await expect(row).toHaveAccessibleName('Open Session Company Reset. 1 approval updated and ready again');
+    await row.getByText('Company Reset').hover();
+    await expect(page.getByTestId('session-row-note-ready-again')).toHaveText('1 approval updated and ready again');
+    await page.screenshot({ path: testInfo.outputPath(`row-ready-again-${profilesOn ? 'profiles-on' : 'profiles-off'}.png`) });
   });
 }
 

@@ -91,8 +91,8 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
         <RotateCw className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="flex-1">Reload profile</span>
         {session?.agentProfileChanged
-          ? <span className="flex h-3 w-3 items-center justify-center" title="The profile changed since this Session took it"><span className="h-1.5 w-1.5 rounded-full bg-status-warning" /><span className="sr-only">changed</span></span>
-          : <span className="text-[11px] text-text-tertiary">{reloadNote}</span>}
+          ? <span className="text-[11px] text-status-warning" title="The profile changed since this Session took it" data-testid="session-reload-profile-changed">changed</span>
+          : <span className={cn('text-[11px]', gone ? 'text-status-error' : 'text-text-tertiary')}>{reloadNote}</span>}
       </span>
     </PopoverButton>
     <div role="separator" className="my-1 border-t border-border-primary" />
@@ -223,27 +223,5 @@ export function ProfileSwitchConfirm({ pending, onCancel, onConfirm }: {
         <Button type="button" autoFocus onClick={onConfirm}>Switch</Button>
       </ModalFooter>
     </Modal>
-  );
-}
-
-/**
- * The amber dot on a Session row whose profile changed since it took it: Reload profile takes the new
- * one. A profile Agent Farm no longer has gets a red dot that asks the person to pick one again (T-83 P3).
- */
-export function ProfileChangedDot({ session }: { session: Pick<OrchestrationSessionSummary, 'agentProfileChanged' | 'agentProfileGone'> }) {
-  if (session.agentProfileGone) {
-    return (
-      <span className="pointer-events-none flex h-3 w-3 flex-shrink-0 items-center justify-center" data-testid="session-profile-gone" title="Profile gone from Agent Farm: right-click › Switch profile to pick one again">
-        <span className="h-1.5 w-1.5 rounded-full bg-status-error" aria-hidden="true" />
-        <span className="sr-only">Profile gone: pick one again</span>
-      </span>
-    );
-  }
-  if (!session.agentProfileChanged) return null;
-  return (
-    <span className="pointer-events-none flex h-3 w-3 flex-shrink-0 items-center justify-center" data-testid="session-profile-changed" title="Profile changed: right-click › Reload profile">
-      <span className="h-1.5 w-1.5 rounded-full bg-status-warning" aria-hidden="true" />
-      <span className="sr-only">Profile changed</span>
-    </span>
   );
 }

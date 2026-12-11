@@ -47,7 +47,8 @@ import { resumeIfOpenResumes, runPauseAction } from '../utils/pause';
 import { usePanelStore } from '../stores/panelStore';
 import { panePausedMark } from '../../../shared/types/panels';
 import { moveMarkLabel } from '../utils/sessionMoveView';
-import { ProfileChangedDot, ProfileSwitchConfirm, SessionProfileMenuItems } from './SessionProfileMenu';
+import { ProfileSwitchConfirm, SessionProfileMenuItems } from './SessionProfileMenu';
+import { SessionRowNotesTooltip } from './SessionRowNotes';
 import { profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { plainProfileRef } from '../../../shared/agentProfiles';
 import { cursorFollowEnabled, sessionCursorAttributes, settleOnSession, useRowShowsInstantly, useWindowMachineId } from '../services/sessionCursor';
@@ -560,7 +561,8 @@ export function OrchestrationSessionNav({
         paneRows.length > 0 && 'group-hover/orchestration-row:invisible group-has-[[data-session-panes-toggle]:focus-visible]/orchestration-row:invisible',
       )}>{mark}</span>
     );
-    const rowButton = (
+    // A changed or gone profile and approvals ready again show in the row's tooltip, not as dots (T-204).
+    const rowButton = (spoken = '') => (
       <button
         type="button"
         data-testid={rowId}
@@ -569,7 +571,7 @@ export function OrchestrationSessionNav({
         // The sidebar cursor shows this Session as it passes (T-87); an arriving one opens only once it has arrived.
         {...sessionCursorAttributes(windowMachine, rowsShowInstantly && !arriving ? session.id : undefined)}
         aria-current={isOpen ? 'page' : undefined}
-        aria-label={isLegacy ? label : `Open Session ${session.name}${moveLabel ? ` (${moveLabel})` : ''}`}
+        aria-label={`${isLegacy ? label : `Open Session ${session.name}${moveLabel ? ` (${moveLabel})` : ''}`}${spoken ? `. ${spoken}` : ''}`}
         aria-disabled={arriving || undefined}
         title={arriving ? `${moveLabel}: it opens here once it has arrived` : undefined}
         // Dragging a row tiles the Session beside another, the same gesture
@@ -597,8 +599,7 @@ export function OrchestrationSessionNav({
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
-            <ProfileChangedDot session={session} />
+            {/* The right side reads the spinner, then the approvals badge (or Pane count) (T-63). */}
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals collapseWhenEmpty otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
@@ -634,7 +635,9 @@ export function OrchestrationSessionNav({
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
           ) : <span className="ml-1 h-6 w-4 flex-shrink-0" aria-hidden="true" />)}
-          {session.paused && !moveLabel ? <Tooltip content={<PausedTooltipLines mark={session.paused} />} side="right">{rowButton}</Tooltip> : rowButton}
+          {moveLabel ? rowButton() : session.paused
+            ? <Tooltip content={<PausedTooltipLines mark={session.paused} />} side="right">{rowButton()}</Tooltip>
+            : <SessionRowNotesTooltip session={session} name={label} profiles={profiles}>{rowButton}</SessionRowNotesTooltip>}
           {profiles && paneRows.length > 0 && (
             <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
               aria-expanded={expanded} aria-controls={panesId}

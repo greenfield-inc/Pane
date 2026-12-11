@@ -270,14 +270,15 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   read the installed plugins until Reload profile, or, for a Session whose lead
   runs in a terminal and so has nothing to reload, until a new Session. Sessions from before snapshots
   have none.
-- When a profile's plugin changes after a Session took it, the row shows an amber
-  dot and Reload profile is marked. For a Session with a snapshot, the dot means
+- When a profile's plugin changes after a Session took it, the row's tooltip and
+  accessible name say so and Reload profile reads *changed*; rows show no dot (T-204).
+  For a Session with a snapshot, the mark means
   that some plugin in the snapshot differs from the installed copy (a worker may
   run any plugin), not only the profile's own. Only the files the plugin's Agent
   Farm receipt lists count, as a snapshot copies only those: a cache, `.venv` or
   `.DS_Store` beside them never marks a Session, and an edit in place does. Pane
   re-checks the plugins every 10 seconds, whether or not anything lists Sessions.
-  The dot shows only where Reload can act on it: on a Session with a snapshot, or
+  The mark shows only where Reload can act on it: on a Session with a snapshot, or
   on a chat lead's profile. A Session from before profiles refuses Reload and says
   why.
 - When Agent Farm refuses the Session's snapshot because it was deleted, a file
@@ -288,13 +289,13 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 - When this computer's Agent Farm no longer lists a Session's profile (greenfield
   0.1.0 removed most of them), neither as a profile nor as an agent a profile
   links to (a Session started from a launch link's command runs one), or its
-  profile no longer has the Session's saved variant, the row shows a red dot, Reload profile reads
+  profile no longer has the Session's saved variant, the row's tooltip says so in red, Reload profile reads
   *profile gone* and refuses (`SESSION_PROFILE_GONE`), and Switch profile reads
   *pick again*: the person picks a profile again. A list Pane can't read, or one with
   nothing from the profile's plugin yet (Pane's first start), marks nothing.
 
 With Profiles off, the menu has neither item, `orchestration-sessions:switch-profile`
-and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows show no amber dot.
+and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows say nothing about it.
 A Session tab whose profile Pane chose (its creation or a Switch, saved with
 `fromSession`) starts its agent on its own, as main does; a launch command's own
 Agent Farm profile still runs. A Reload or Switch still waiting for a reply is
