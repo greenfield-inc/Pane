@@ -5,8 +5,6 @@ import './versionQuery';
 import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
-// Load ReadableStream polyfill before any other imports
-import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
 import { syntheticInputInFlight } from './services/browser/pageDriver';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';

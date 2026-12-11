@@ -112,8 +112,8 @@
     "croner": "10.0.1",
     "electron-updater": "^6.6.8",
     "glob": "^11.0.0",
+    "js-yaml": "^4.3.2",
     "smol-toml": "1.7.1",
-    "web-streams-polyfill": "^3.3.3",
     "ws": "^8.22.0"
   },
   "devDependencies": {
@@ -130,13 +130,11 @@
     "electron-builder": "26.7.0",
     "electron-builder-squirrel-windows": "26.7.0",
     "esbuild": "0.25.7",
-    "js-yaml": "^4.3.2",
     "knip": "6.29.0",
     "oxlint": "1.76.0",
     "playwright": "^1.64.1",
     "png-to-ico": "^3.0.1",
     "png2icons": "^2.0.1",
-    "potrace": "^2.1.8",
     "sharp": "^0.35.5",
     "wait-on": "^9.5.1"
   },
