@@ -1,6 +1,6 @@
 import type { ToolPanel, TerminalPausedMark } from '../../../shared/types/panels';
 import type { PauseOutcome } from './terminalPanelManager';
-import { pausedMarkOf } from '../../../shared/types/panels';
+import { commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES, isValidAutoPauseHours, isValidChatReleaseMinutes } from '../../../shared/types/autoPause';
 import { paneInactiveSince, type PaneActivityInput } from './paneInactivity';
@@ -31,6 +31,8 @@ export interface AutoPauseDependencies {
   shownPaneId(): string | undefined;
   /** A tab an app update stopped and still holds for its own restore. */
   heldByUpdate(panel: ToolPanel): boolean;
+  /** A `runpane run` tab's command is still running. */
+  commandLive(panelId: string): boolean;
   /** Pauses a whole Pane: its tabs and its run script. */
   pause(paneId: string, mark: TerminalPausedMark): Promise<PauseOutcome>;
   /** Whether a chat tab's agent is running (or starting). */
@@ -96,8 +98,10 @@ export class AutoPauser {
   private pausable(pane: AutoPausePane, thresholdMs: number, now: number): boolean {
     if (pane.archived || pane.id === this.deps.focusedPaneId()) return false;
     const terminals = this.deps.panels(pane.id).filter(panel => panel.type === 'terminal');
-    const running = terminals.filter(panel => !pausedMarkOf(panel));
+    const running = terminals.filter(panel => !pausedMarkOf(panel) && !commandOf(panel)?.finishedAt);
     if (running.length === 0) return false;
+    // Pausing ends a `runpane run` command for good, where an agent resumes: a quiet one is left to finish.
+    if (running.some(panel => commandOf(panel) && this.deps.commandLive(panel.id))) return false;
     if (running.some(panel => this.deps.agentState(panel.id) === 'blocked' || this.deps.heldByUpdate(panel))) return false;
     if (this.deps.hasOpenNotify(running.map(panel => panel.id))) return false;
     const inactiveSince = paneInactiveSince({ ...pane, panels: this.deps.panels(pane.id) }, this.deps.liveActivity);

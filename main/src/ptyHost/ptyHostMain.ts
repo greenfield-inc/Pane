@@ -100,7 +100,7 @@ const initSchema = boundary.object({ type: boundary.literal('init') });
 const heartbeatSchema = boundary.object({ type: boundary.literal('heartbeat-ping') });
 const spawnOptsSchema = boundary.object({
   shell: boundary.string,
-  args: boundary.array(boundary.string),
+  args: boundary.union(boundary.array(boundary.string), boundary.string),
   cwd: boundary.optional(boundary.string),
   cols: boundary.number,
   rows: boundary.number,
