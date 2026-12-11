@@ -45,7 +45,7 @@ import { ExpandableRegion } from '../expand/ExpandableRegion';
 import { ExpandButton } from '../expand/ExpandButton';
 import { approvalExpandId } from '../../stores/expandedTabStore';
 import {
-  askedBy, cardChip, cardTabs, dotTone, markedQuestions, previousVersion, recommendedAnswer, replyLine,
+  askedBy, cardChip, cardTabs, dotTone, markedQuestions, previousVersion, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
 import { canSendReply, missesWords, needsText, optionBox, pickedAnswer, pickedWords, questionsOf, replyBeingRead, standingPicks } from '../../../../shared/approvalReply';
@@ -603,7 +603,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
   // holds: nothing is preselected). With a pick of the person's own it does nothing special, and
   // with a question that has no recommendation it says so instead. Never while typing or
   // composing, nor while the Close form is open (its reason isn't an answer).
-  const recommended = sendable && !item.relay && !item.unreachable && !closing ? recommendedAnswer(item, picks, text) : null;
+  const recommended = sendable && !item.relay && !item.unreachable && !closing ? reply.recommended : null;
   const [noRecommended, setNoRecommended] = useState<number[] | null>(null);
   useEffect(() => { setNoRecommended(null); }, [picks, text]);
   const pickRecommended = (event: React.KeyboardEvent) => {
@@ -624,7 +624,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
       return;
     }
     holdEnterUntilReleased();
-    recommended.picks.forEach((label, at) => reply.pick(at, label));
+    reply.pickRecommended();
     // ↩ sends from here.
     const [first] = rootRef.current?.querySelectorAll('[role="radiogroup"]') ?? [];
     Array.from(first?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []).find((option) => option.dataset.choice === recommended.picks[0])?.focus();

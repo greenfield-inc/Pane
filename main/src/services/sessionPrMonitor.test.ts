@@ -311,6 +311,13 @@ describe('watch lifecycle limits', () => {
     expect(s.monitor.pullRequestOf('another')).toBeUndefined();
   });
 
+  it("shows the open pull request a Pane watches before its branch's has been read", () => {
+    const s = setup(); s.monitor.watch('worker', url);
+    expect(s.monitor.pullRequestOf('worker')).toEqual({ number: 7, url, state: 'open' });
+    s.branch('https://github.com/acme/app/pull/9');
+    expect(s.monitor.pullRequestOf('worker')).toBeUndefined();
+  });
+
   it('leaves another pull request a Pane watches off its board row, however it ends', async () => {
     const s = setup(); s.monitor.watch('worker', 'https://github.com/acme/app/pull/3');
     s.set({ state: 'MERGED', closedAt: '2026-03-02T12:30:00Z' }); await s.monitor.pollOnce();

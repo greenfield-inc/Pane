@@ -68,6 +68,20 @@ test.describe('the strip card (T-113)', () => {
     expect(sent).toContain('after the migration');
   });
 
+  test('⇧↩ picks the recommended choice, not the highlight, and sends nothing until Enter', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=strip');
+    await page.getByTestId('notify-card').hover();
+    await page.keyboard.press('j');
+    await expect(highlighted(page)).toContainText('In memory');
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.locator('[aria-pressed="true"]')).toContainText('Redis');
+    await page.keyboard.press('Shift+Enter');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    expect(JSON.stringify((await commands(page))[0])).toContain('Redis');
+  });
+
   test('⌘ or Ctrl with J/K does nothing of theirs', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=strip');
     await page.getByTestId('notify-card').hover();
@@ -104,6 +118,19 @@ test.describe('Answer all (T-113)', () => {
     await expect(page.getByTestId('notify-round')).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('option', { selected: true })).toContainText('Redis');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    expect(JSON.stringify((await commands(page))[0])).toContain('Redis');
+  });
+
+  test('⇧↩ picks the recommended choice, not the highlight, and sends nothing until Enter', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=round');
+    await expect(page.getByTestId('notify-round')).toBeVisible();
+    await page.keyboard.press('j');
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.getByRole('option', { selected: true })).toContainText('Redis');
+    await page.keyboard.press('Shift+Enter');
     expect(await commands(page)).toEqual([]);
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toHaveLength(1);

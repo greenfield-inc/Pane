@@ -9,6 +9,7 @@ import { useApprovalReply } from '../approvals/useApprovalReply';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
+import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
@@ -642,6 +643,13 @@ function QuestionCard({
       if (key !== 'Enter' || lit < 0) return false;
       // A held Enter never answers again (review F-1).
       if (event.repeat) return true;
+      // ⇧↩ picks the recommended choice, as in the column, and shows it when it is under More. It never sends.
+      if (event.shiftKey) {
+        if (recommended >= shownChoices) showDetailsChange(true);
+        reply.pickRecommended();
+        setCursor(null);
+        return true;
+      }
       // Enter picks the highlighted choice, and on the picked one sends it with any words (D-13).
       // Words typed with no pick, and J/K untouched, go on their own (D-385, review F-2).
       if (lit !== selected && !(cursor === null && reply.canSend)) select(lit);
@@ -763,7 +771,7 @@ function QuestionCard({
             </button>
           )}
           <span className="ml-auto inline-flex items-center gap-1 pr-2 text-[13px] text-text-tertiary" data-testid="notify-choice-keys">
-            <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> picks, then sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended` : ` · the recommended one is under ${more ?? 'More'}`}
+            <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> picks, then sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended${reply.recommended && 'picks' in reply.recommended ? ` (${formatKeyDisplay('shift+Enter')} picks it)` : ''}` : ` · the recommended one is under ${more ?? 'More'}`}
           </span>
           {!takesReply && sendButton}
         </div>

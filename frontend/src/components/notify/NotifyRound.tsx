@@ -6,6 +6,7 @@ import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
 import { cn } from '../../utils/cn';
+import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs } from './notifyFormat';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { enterHeld, holdEnterUntilReleased } from '../approvals/heldEnter';
@@ -177,10 +178,12 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   // Read the latest state from the key handler without re-binding it each render.
   const sendRef = useRef(send);
   const enterRef = useRef(enter);
+  const pickRecommendedRef = useRef(reply.pickRecommended);
   const stateRef = useRef({ selected, lit, box, setSelected, setCursor });
   useLayoutEffect(() => {
     sendRef.current = send;
     enterRef.current = enter;
+    pickRecommendedRef.current = reply.pickRecommended;
     stateRef.current = { selected, lit, box, setSelected, setCursor };
   });
 
@@ -198,10 +201,18 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         // control's own: it never answers with the highlight (review F-1).
         const control = event.target instanceof Element ? event.target.closest('button, a[href], [role="button"], select, summary') : null;
         if (control && !control.closest('[role="listbox"]')) return;
+        // ⇧↩ is a new line in a box, and on the choices picks the recommended one, as in the column. It never sends.
+        const recommends = event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+        if (recommends && typing) return;
         event.preventDefault();
         // A held Enter that answered the last card never answers this one (review F-1).
         if (event.repeat || enterHeld()) return;
         holdEnterUntilReleased();
+        if (recommends) {
+          pickRecommendedRef.current();
+          stateRef.current.setCursor(null);
+          return;
+        }
         const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
         if (plain) enterRef.current();
         else sendRef.current();
@@ -339,7 +350,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
               <span className="inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-md border border-border-primary font-mono text-[11px] font-medium text-text-tertiary">{row.key}</span>
               <span className="text-text-primary">{needsText(item, 0, row.label) ? `${row.label}…` : row.label}</span>
               {row.detail && <span className="min-w-0 truncate text-[14px] text-text-muted">{row.detail}</span>}
-              {row.recommended && <span className="ml-auto shrink-0 text-[13px] text-text-tertiary">Recommended</span>}
+              {row.recommended && <span className="ml-auto shrink-0 text-[13px] text-text-tertiary">Recommended{reply.recommended && 'picks' in reply.recommended ? ` · ${formatKeyDisplay('shift+Enter')} picks` : ''}</span>}
               {/* The return icon keeps its box on every row so selection never shifts the text. */}
               <CornerDownLeft className={cn('h-4 w-4 shrink-0 text-text-tertiary', !row.recommended && 'ml-auto', index !== (choiceRows ? lit : selected) && 'invisible')} aria-hidden="true" />
             </button>

@@ -490,8 +490,9 @@ asker stopped waiting").
   appears; click a choice to pick it, or click its text field to type, then
   **Send**. With the pointer on it (or after a click), number keys pick, J and
   K move a highlight between the choices (from the recommended one, stopping at
-  the ends), ↩ picks the highlighted one, and ↩ on your pick sends it. After
-  you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
+  the ends), ↩ picks the highlighted one, and ↩ on your pick sends it. With
+  nothing picked or typed, ⇧↩ picks the recommended one; the card and Answer
+  all take the same keys. After you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
   the agent gets it. Only one strip is ever on screen, oldest question first.
   **Open in Pane** brings Pane to the front on Approvals with that item
   selected.
