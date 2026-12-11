@@ -4,6 +4,7 @@ import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHi
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
+import { WATCH_OPEN } from '@/features/watch/watchAnswers';
 
 import { buildHoldMenu, type OpenedPane } from './holdMenu';
 import { versionedValue, WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
@@ -180,6 +181,13 @@ export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
   return [];
 }
 
+/** The watch's buttons: the one-tap answers and, when an option needs the person's words, the card on the iPhone for it. */
+function watchOptions(item: Answerable, versioned: (answer: WidgetQuickAnswer) => WidgetQuickAnswer): WidgetQuickAnswer[] {
+  const answers = oneTapAnswers(item).map(versioned);
+  // With no answers at all the watch draws this button itself.
+  return answers.length > 0 && item.choices?.some(choice => choice.needsText) ? [...answers, { label: 'Open on iPhone', value: WATCH_OPEN }] : answers;
+}
+
 /** The two one-tap answers the card offers, or none (`quick` in widgetSnapshot.ts says when). */
 export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
   // An agent's own prompt (allow this command?) is never one tap: the card has one line, and
@@ -231,7 +239,7 @@ function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
     quick,
-    options: oneTapAnswers(item).map(versioned),
+    options: watchOptions(item, versioned),
     reply: item.ui === 'ask',
     headline,
     subhead: small.subhead ? cutAtWord(small.subhead.text, COMPACT_SUBHEAD_MAX) : null,

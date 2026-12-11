@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
+import type { NotifyCommand } from '../shared/types/notify';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { notifyFixture } from './fixtures/notifySnapshot';
 
 // The dictation mic on desktop: in a terminal's hover toolbar, with its words on the terminal's
 // bottom line, and on a chat tab's composer row, with its words in the message box. Both are
@@ -1048,5 +1050,68 @@ test.describe('Send while dictating', () => {
     await expect(page.getByTestId('chat-dictation-note')).toContainText('not sent');
     await expect(mic).toHaveAccessibleName('Dictate');
     expect(await sent(page)).toEqual([]);
+  });
+});
+
+test.describe('An approval that is being dictated', () => {
+  async function openCard(page: Page) {
+    const snapshot = notifyFixture();
+    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store', needsText: true }, { label: 'Change the date', needsText: true }];
+    await installElectronApiMock(page, {
+      initialProjects: [project], initialSessions: [session], initialPanels: panels,
+      initialPreferences: { controller_cheat_sheet_seen: 'true', dictation_mode: '', dictation_send_on_stop: 'false' },
+      notifySnapshot: { ...snapshot, items: snapshot.items.map(item => (item.id === 'q-options' ? { ...item, choices } : item)) },
+    });
+    await installVoice(page, { modes: ['streaming'] });
+    await page.addInitScript(() => {
+      // SAFETY: installElectronApiMock and installVoice defined electronAPI and its invoke just before.
+      const held = window as typeof window & { electronAPI: { invoke(channel: string, ...args: unknown[]): Promise<MockReply> }; finishWords?: () => void };
+      const invoke = held.electronAPI.invoke.bind(held.electronAPI);
+      held.electronAPI.invoke = async (channel, ...args) => {
+        if (channel === 'voice:finalize-streaming') await new Promise<void>(resolve => { held.finishWords = resolve; });
+        return invoke(channel, ...args);
+      };
+    });
+    await gotoApp(page);
+    await page.getByTestId('approvals-nav').click();
+    return page.getByTestId('approval-column');
+  }
+  // SAFETY: installElectronApiMock installs this test-only control on the page.
+  const commands = (page: Page) => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getNotifyCommands(): NotifyCommand[] } }).__paneTestElectronMock.getNotifyCommands());
+  // SAFETY: finishWords is set by openCard above once the words are being read.
+  const finishWords = (page: Page) => page.evaluate(() => (window as typeof window & { finishWords?: () => void }).finishWords?.());
+
+  test('Enter on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
+    const column = await openCard(page);
+    await column.getByRole('radio', { name: /Keep Redis/ }).click();
+    await column.getByTestId('approval-composer').getByRole('button', { name: /^Dictate/ }).click();
+    await expect(column.getByTestId('dictation-recording')).toBeVisible();
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => 'finishWords' in window);
+    expect(await commands(page)).toEqual([]);
+    await finishWords(page);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'], text: CLEANED }, version: 1 }]);
+  });
+
+  test('words still being read when another option is picked stay with the option they were spoken for', async ({ page }) => {
+    const column = await openCard(page);
+    const words = column.getByTestId('approval-option-words-text');
+    await column.getByRole('radio', { name: /Change the store/ }).click();
+    await column.getByTestId('approval-option-words').getByRole('button', { name: /^Dictate/ }).click();
+    await expect(column.getByTestId('dictation-recording')).toBeVisible();
+    await page.evaluate(() => window.__voice.say('run the tests again', true));
+    await column.getByTestId('approval-option-send').click();
+    await page.waitForFunction(() => 'finishWords' in window);
+    await column.getByRole('radio', { name: /Change the date/ }).click();
+    await finishWords(page);
+    await page.waitForTimeout(600);
+    await expect(words).toHaveValue('');
+    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
+    expect(await commands(page)).toEqual([]);
+    await column.getByRole('radio', { name: /Change the store/ }).click();
+    await expect(words).toHaveValue(CLEANED);
   });
 });

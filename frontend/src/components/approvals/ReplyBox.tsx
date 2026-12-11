@@ -9,7 +9,7 @@ import { ChatDictationNote, ChatDictationPreview, DictationControls, DictationRe
 import { Tooltip } from '../ui/Tooltip';
 import { APPROVAL_COLUMN } from './approvalDom';
 import type { ReplyAttachments } from './replyAttachments';
-import { finishCardDictation, replyBoxId } from './useApprovalReply';
+import { replyBoxId } from './useApprovalReply';
 import '../agentChat/agentChat.css';
 import '../chatTab/chatTab.css';
 import './replyBox.css';
@@ -20,7 +20,7 @@ export interface ReplyBoxProps {
   box: ReplyBoxName;
   label: string;
   placeholder: string;
-  /** Sends the card's answer as it stands. The box calls it after a dictation too, once the words are in. */
+  /** The card's Send. It waits for a dictation itself, and is called again once the words are in. */
   onSend: () => void;
   /** Send has something to send (`ApprovalReply.canSend`), and nothing stops it. */
   canSend: boolean;
@@ -89,7 +89,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
   };
 
   const send = () => {
-    if (canSend && !finishCardDictation(card)) onSend();
+    if (canSend) onSend();
   };
 
   return (

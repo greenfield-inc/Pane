@@ -12,14 +12,14 @@ export interface ApprovalDraft {
   picks: string[];
   /** The reply box: a note, an answer of the person's own, or a question. */
   text: string;
-  /** Per question, what was typed in its picked option's own box (`needsText`). */
-  words?: string[];
+  /** What was typed in an option's own box (`needsText`), by its `optionBox`: only that option ever shows or sends it. */
+  words?: Record<string, string>;
   /** The card's version the picks were made on. */
   version?: number;
 }
 
-/** One box of a card: the reply box, or the picked option's own on question N. */
-export type ReplyBoxName = 'reply' | number;
+/** One box of a card: `reply`, or an option's own (`optionBox`). */
+export type ReplyBoxName = string;
 
 /** A reply left this long is for an approval that ended some other way. */
 const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
@@ -27,7 +27,7 @@ const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const storedSchema = boundary.object({
   picks: boundary.array(boundary.string),
   text: boundary.string,
-  words: boundary.optional(boundary.array(boundary.string)),
+  words: boundary.optional(boundary.record(boundary.string)),
   version: boundary.optional(boundary.number),
   at: boundary.number,
 });
@@ -53,12 +53,12 @@ export function parseStoredDraft(value: string | null, now = Date.now()): Approv
 }
 
 export function isEmptyDraft(draft: ApprovalDraft): boolean {
-  return !draft.text && !draft.picks.some(Boolean) && !draft.words?.some(Boolean);
+  return !draft.text && !draft.picks.some(Boolean) && !Object.values(draft.words ?? {}).some(Boolean);
 }
 
 /** Nothing was picked or typed between `a` and `b`. */
 export function sameDraft(a: ApprovalDraft, b: ApprovalDraft): boolean {
-  return a.text === b.text && a.picks.join('\n') === b.picks.join('\n') && (a.words ?? []).join('\n') === (b.words ?? []).join('\n');
+  return a.text === b.text && a.picks.join('\n') === b.picks.join('\n') && JSON.stringify(a.words ?? {}) === JSON.stringify(b.words ?? {});
 }
 
 /** What `box` holds. */
@@ -67,10 +67,7 @@ export function boxText(draft: ApprovalDraft, box: ReplyBoxName): string {
 }
 
 export function withBoxText(draft: ApprovalDraft, box: ReplyBoxName, text: string): ApprovalDraft {
-  if (box === 'reply') return { ...draft, text };
-  const words = Array.from({ length: Math.max(draft.words?.length ?? 0, box + 1) }, (_, at) => draft.words?.[at] ?? '');
-  words[box] = text;
-  return { ...draft, words };
+  return box === 'reply' ? { ...draft, text } : { ...draft, words: { ...draft.words, [box]: text } };
 }
 
 /** Dictated words, after what the box holds. */
@@ -104,6 +101,23 @@ export function questionsOf(item: Asked): NotifySubQuestion[] {
 export function needsText(item: Asked & Pick<NotifyItem, 'agentPrompt' | 'optionsOnly'>, at: number, label: string | undefined): boolean {
   if (!label || item.agentPrompt || item.optionsOnly) return false;
   return questionsOf(item)[at]?.choices.find(choice => choice.label === label)?.needsText === true;
+}
+
+/** The box `label` opens on question `at`. An option that reads differently after an update is another one, with its own box. */
+export function optionBox(item: Asked, at: number, label: string): ReplyBoxName {
+  const question = questionsOf(item)[at];
+  const choice = question?.choices.find(candidate => candidate.label === label);
+  return [at, question?.title, label, choice?.detail ?? ''].join('\n');
+}
+
+/** Each pick's own words, '' where it has none. */
+export function pickedWords(item: Asked, picks: readonly string[], draft: ApprovalDraft): string[] {
+  return picks.map((pick, at) => (pick ? draft.words?.[optionBox(item, at, pick)] ?? '' : ''));
+}
+
+/** The boxes a card shows with these picks. */
+export function shownBoxes(item: NotifyItem, picks: readonly string[]): ReplyBoxName[] {
+  return ['reply', ...picks.flatMap((pick, at) => (needsText(item, at, pick) ? [optionBox(item, at, pick)] : []))];
 }
 
 /** A picked option that needs words has none yet, so nothing can be sent. */

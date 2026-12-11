@@ -29,6 +29,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
   box: ReplyBoxName;
   label: string;
   placeholder: string;
+  /** Send has something to send, and nothing to wait for but this card's dictation. */
   canSend: boolean;
   /** An answer is on its way. */
   busy: boolean;
@@ -43,17 +44,14 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
   const theme = useTheme();
   const { colors } = theme;
   const text = boxText(useReplyDraft(card), box);
-  const voice = useReplyVoice(card, box, onSend);
+  const voice = useReplyVoice(card, box);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const [attaching, setAttaching] = useState(false);
   const [focused, setFocused] = useState(false);
   const dictating = voice.phase !== 'idle';
   const recording = voice.phase === 'listening';
-  // A copy still on its way has no path to send yet.
-  const copying = uploads?.receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed') ?? false;
-  const sendable = !busy && !copying && voice.phase !== 'starting' && (canSend || dictating);
-  const send = () => (dictating ? voice.finishAndSend() : onSend());
+  const sendable = !busy && canSend;
   useControllerActions('sheet', {
     'dictate-hold': event => {
       if (!dictatesByController || !voice.available) return false;
@@ -85,8 +83,8 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
         {recording
           ? <DictationKeys testID={`${testID}-dictation`} onCancel={voice.cancel} onKeep={() => voice.finish()} />
           : <DictationMic testID={`${testID}-mic`} variant="chat" voice={voice} blocked={busy} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
-        <Focusable enabled={sendable} onActivate={send}>
-          <Pressable testID={`${testID}-send`} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !sendable, busy }} disabled={!sendable} onPress={send}
+        <Focusable enabled={sendable} onActivate={onSend}>
+          <Pressable testID={`${testID}-send`} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !sendable, busy }} disabled={!sendable} onPress={onSend}
             android_ripple={{ color: colors.border, borderless: true, radius: 22, foreground: true }} style={({ pressed }) => [styles.target, { opacity: pressedOpacity(pressed) }]}>
             <View style={[styles.send, { backgroundColor: sendable ? colors.accent : colors.surfacePressed }]}>
               {busy ? <ActivityIndicator size="small" color={colors.textSecondary} /> : <Icon ios="arrow.up" android="arrow_upward" size={16} color={sendable ? colors.onAccent : colors.textMuted} />}

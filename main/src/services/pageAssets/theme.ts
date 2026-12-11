@@ -1,4 +1,4 @@
-import { htmlParts, MAX_HTML_TAGS } from './html';
+import { attributeText, htmlParts, MAX_HTML_TAGS } from './html';
 
 const SCHEME_QUERY = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/giu;
 /** CSS comments and quoted strings, which hold a page's words (`content: "..."`), never its rules. */
@@ -20,7 +20,9 @@ export function pageInTheme(html: string, theme: 'light' | 'dark'): string {
   };
   for (const part of htmlParts(html, MAX_HTML_TAGS).parts) {
     const media = part.attributes.find(attribute => attribute.name === 'media');
-    if (media) settleUpTo(media.start, media.end, settle(html.slice(media.start, media.end)));
+    // The value as the browser reads it: a page may write the query with character references.
+    const query = settle(media?.value ?? '');
+    if (media && query !== media.value) settleUpTo(media.start, media.end, ` media="${attributeText(query)}"`);
     if (part.kind === 'style') {
       // split() with a capture group puts the words at the odd places.
       const rules = html.slice(part.bodyStart, part.bodyEnd).split(CSS_WORDS).map((piece, index) => (index % 2 ? piece : settle(piece)));

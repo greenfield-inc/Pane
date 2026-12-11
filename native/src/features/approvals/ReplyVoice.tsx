@@ -15,7 +15,7 @@ interface ReplyVoice {
   /** The box the recording, or the last one, is for. */
   target: Target | null;
   take: (target: Target) => void;
-  /** Sends the card whose box is on screen, the last one drawn when two screens show it; a box that has gone sends nothing. */
+  /** Sends a card, by its draft's key: the last one drawn when two screens show it. A card that has gone sends nothing. */
   senders: Map<string, (() => void)[]>;
 }
 
@@ -34,7 +34,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
     addBoxWords(target.card, target.box, words);
-    if (send && asked.current) senders.get(nameOf(target))?.at(-1)?.();
+    if (send && asked.current) senders.get(target.card)?.at(-1)?.();
   });
   const shared: Voice = {
     ...voice,
@@ -49,24 +49,44 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** One box's dictation: idle unless the recording is its own. `onSend` sends the card. */
-export function useReplyVoice(card: string, box: ReplyBoxName, onSend: () => void): Voice & { /** Ends the recording and sends the card with its words. */ finishAndSend: () => void } {
+function useVoiceContext(): ReplyVoice {
   const shared = use(Context);
   if (!shared) throw new Error('A reply box needs ReplyVoiceProvider above it.');
-  const { voice, target, take, senders } = shared;
+  return shared;
+}
+
+/**
+ * A card's dictation, whichever of the `boxes` it shows is being dictated into. `deliver` sends the
+ * card; `finishAndSend` ends the recording and calls it once the words are in, or is false when
+ * there is none to wait for.
+ */
+export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliver: () => void): { phase: Voice['phase']; finishAndSend: () => boolean } {
+  const { voice, target, senders } = useVoiceContext();
+  const send = useEffectEvent(deliver);
+  useEffect(() => {
+    const sender = () => send();
+    senders.set(card, [...senders.get(card) ?? [], sender]);
+    return () => { senders.set(card, (senders.get(card) ?? []).filter(other => other !== sender)); };
+  }, [card, senders]);
+  const phase = target?.card === card && boxes.includes(target.box) ? voice.phase : 'idle';
+  return {
+    phase,
+    finishAndSend: () => {
+      if (phase === 'idle') return false;
+      voice.finish(true);
+      return true;
+    },
+  };
+}
+
+/** One box's dictation: idle unless the recording is its own. */
+export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
+  const { voice, target, take } = useVoiceContext();
   const here: Target = { card, box };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
-  const send = useEffectEvent(onSend);
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });
-  useEffect(() => {
-    const sender = () => send();
-    senders.set(name, [...senders.get(name) ?? [], sender]);
-    return () => {
-      senders.set(name, (senders.get(name) ?? []).filter(other => other !== sender));
-      leave();
-    };
-  }, [name, senders]);
+  useEffect(() => () => leave(), [name]);
   const claim = () => { if (voice.phase === 'idle') take(here); };
   return {
     ...voice,
@@ -81,6 +101,5 @@ export function useReplyVoice(card: string, box: ReplyBoxName, onSend: () => voi
     release: () => { if (mine) voice.release(); },
     finish: () => { if (mine) voice.finish(); },
     cancel: () => { if (mine) voice.cancel(); },
-    finishAndSend: () => { if (mine) voice.finish(true); },
   };
 }

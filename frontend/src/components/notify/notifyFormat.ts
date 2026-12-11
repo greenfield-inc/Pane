@@ -170,5 +170,3 @@ export function acceleratorFromKeys(chord: KeyChord, mac: boolean): string | nul
   if (modifiers.length === 0) return null;
   return [...modifiers, key].join('+');
 }
-
-

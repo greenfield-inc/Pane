@@ -451,15 +451,14 @@ asker stopped waiting").
   option, Tab goes to the next question and then the reply box, and ⌘↩ sends
   from anywhere in the approval. J and K move a highlight to the next and
   previous option of the focused question without picking it, stopping at the
-  ends; it starts on the recommended option (else the first), and ↩ on an
-  option sends each question's pick, else its highlighted option, so ↩ with no
-  J or K sends what ⇧↩ would. J, K and ↩ never act in a text field or with
-  ⌘, Ctrl or ⌥ held. With nothing picked or typed, ⇧↩ sends each
-  question's recommended option (its chip reads "Recommended · ⇧↩ sends");
-  nothing starts picked, so it is the person's own key. When a question has no
-  recommendation it sends nothing and says which. It never fires in a text
-  field or while the Close form is open, and holding it answers one card: the
-  next one needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
+  ends; it starts on the recommended option (else the first). ↩ on an option
+  picks it, and ↩ on the picked one sends the card: only what is picked and
+  shown ever goes. J, K and ↩ never act in a text field or with ⌘, Ctrl or ⌥
+  held. With nothing picked or typed, ⇧↩ picks each question's recommended
+  option (its chip reads "Recommended · ⇧↩ picks") and ↩ then sends them. When
+  a question has no recommendation it picks nothing and says which. It never
+  fires in a text field or while the Close form is open, and a held ↩ acts
+  once: the next step needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
   while Pane is in front. ⌘F finds text in Decide, the Explainer (the frame
   shares Pane's origin so it can be searched, with scripts still off) and
@@ -491,7 +490,7 @@ asker stopped waiting").
   appears; click a choice to pick it, or click its text field to type, then
   **Send**. With the pointer on it (or after a click), number keys pick, J and
   K move a highlight between the choices (from the recommended one, stopping at
-  the ends) and ↩ sends your pick, else the highlighted one. After
+  the ends), ↩ picks the highlighted one, and ↩ on your pick sends it. After
   you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
   the agent gets it. Only one strip is ever on screen, oldest question first.
   **Open in Pane** brings Pane to the front on Approvals with that item
@@ -523,6 +522,9 @@ chat, the browser and the phone app.
   With several questions, each such option has its own box. The agent gets them
   as a reply with the pick, each named by its question when there are several.
   An alert and the Watch open the card for such an option.
+  Pane refuses that option with no words (`ERR_NOTIFY_NEEDS_WORDS`), so an
+  older phone app or Watch can't send it bare: the card stays open and a typed
+  reply still answers it.
 - **The mic** sits just left of Send in every box. While it records, ✕ throws
   the words away, ✓ puts them in the box, and Send stops, adds the words and
   sends the reply as one message. If the words can't be read, nothing is sent
@@ -536,7 +538,7 @@ chat, the browser and the phone app.
   and go with the reply.
 
 **Keys on a card.** With the pointer over a card in Approvals, its keys work:
-a choice's number picks it, Y picks Approve, N picks Deny, ↩ sends, and typing
+a choice's number picks it, Y picks Approve, N picks Deny, ↩ sends your pick, and typing
 starts an ask's answer. Keys typed into a field (a terminal, a chat composer, a search
 box) stay there, even with the pointer over a card. The floating strip over
 another app takes keys once you click it, so typing in that app never answers

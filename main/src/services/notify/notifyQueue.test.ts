@@ -358,6 +358,22 @@ describe('NotifyQueue', () => {
     expect(state()).toBe('expired');
   });
 
+  it('keeps a question open when an option that needs words is answered without them, and takes the typed reply', async () => {
+    const { queue } = makeQueue();
+    const answer = queue.ask({ question: { ui: 'options', title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Change something', needsText: true }] }, source: claude });
+    const id = onlyId(queue);
+    const needsWords = expect.objectContaining({ code: 'ERR_NOTIFY_NEEDS_WORDS' });
+    // A released phone's button, its Watch, and a typed reply that only names the option.
+    expect(() => queue.run({ type: 'answer', id, answer: { choice: 'Change something' } })).toThrow(needsWords);
+    expect(() => queue.run({ type: 'answer', id, answer: { picks: ['Change something'] } })).toThrow(needsWords);
+    expect(() => queue.run({ type: 'answer', id, answer: { text: 'Change something.' } })).toThrow(needsWords);
+    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('waiting');
+    // The released phone's own note beside the pick.
+    queue.run({ type: 'answer', id, answer: { choice: 'Change something', note: 'Say by Friday' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await answer).toEqual({ answer: 'Change something', note: 'Say by Friday' });
+  });
+
   it('delivers an answer given between two resume calls to the next one', async () => {
     const { queue } = makeQueue();
     const first = queue.ask({ question: sessionStore, source: claude, returnAfterMs: 50_000 });

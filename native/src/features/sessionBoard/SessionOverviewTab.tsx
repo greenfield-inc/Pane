@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
-import { BOARD_STEP_LABEL, BOARD_WAITS_LABEL, boardDoneDetail, boardDuration, boardProgress, boardRowNote, boardTime, sessionBoard, type BoardRow, type BoardWaitsOn } from '@shared/sessionBoard';
+import { BOARD_STEP_LABEL, BOARD_WAITS_LABEL, boardActivity, boardDoneDetail, boardDuration, boardProgress, boardRowNote, boardTime, sessionBoard, type BoardRow, type BoardWaitsOn } from '@shared/sessionBoard';
 import { SESSION_BOARD_STEPS, type OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 
 import { useDaemonEvent, useInvokeQuery } from '@/daemon';
@@ -38,6 +38,7 @@ export function SessionOverviewTab({ sessionId }: { sessionId: string }) {
   };
 
   if (overview.isError && !overview.data) return <ErrorState title="Couldn’t load the Overview" error={overview.error} onRetry={() => void overview.refetch()} />;
+  const events = overview.data ? boardActivity(overview.data) : [];
   const board = overview.data ? sessionBoard(overview.data, sessionWaitingApprovals(shared.data, sessionId, todos)) : null;
   const record = overview.data?.session;
   return (
@@ -113,6 +114,11 @@ export function SessionOverviewTab({ sessionId }: { sessionId: string }) {
               <Fold title="Goal">
                 {record.goal ? <FoldLine text={record.goal} /> : null}
                 {record.nextAction ? <FoldLine text={record.nextAction} note="next step" /> : null}
+              </Fold>
+            ) : null}
+            {events.length > 0 ? (
+              <Fold title="Activity">
+                {events.map(event => <FoldLine key={event.id} text={event.message} note={boardTime(Date.parse(event.at), now)} />)}
               </Fold>
             ) : null}
           </View>

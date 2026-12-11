@@ -5,8 +5,9 @@ import { isTypingTarget } from '../../utils/typingTarget';
  * them: the column (Approvals, a Session's column), the strip and Answer all. One place decides
  * which presses count and where the highlight goes, so the surfaces can't drift apart.
  *
- * The highlight is not a pick (D-385 holds: nothing starts picked). It starts on the recommended
- * choice, else the first, so Enter with no J/K sends what ⇧↩ would. J/K stop at the ends.
+ * The highlight is not a pick (D-385 holds: nothing starts picked), and nothing sends it: Enter picks
+ * the highlighted choice, and Enter on the picked one sends (D-13). It starts on the recommended
+ * choice, else the first. J/K stop at the ends.
  */
 
 /** What a key handler needs to know about a press; a DOM or React keyboard event fits. */
@@ -33,7 +34,7 @@ export function choiceStep(event: ChoiceKeyPress): 1 | -1 | null {
   return key === 'j' ? 1 : -1;
 }
 
-/** A plain Enter, not typed into a field: it sends the highlighted choice. */
+/** A plain Enter, not typed into a field: it picks the highlighted choice, or sends the card when that one is picked. */
 export function isChoiceEnter(event: ChoiceKeyPress): boolean {
   return event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.isComposing && !isTypingTarget(event.target);
 }
@@ -55,16 +56,4 @@ export function stepHighlight(at: number, count: number, step: 1 | -1): number {
 /** The highlight shown: the person's pick when there is one, else where it starts. */
 export function highlightOf(picked: number, choices: readonly { recommended?: boolean }[]): number {
   return picked >= 0 && picked < choices.length ? picked : initialHighlight(choices);
-}
-
-/**
- * What Enter sends on a card with several questions: each question's pick, else its highlighted
- * choice. Empty labels where a question has no choices.
- */
-export function highlightedAnswer(questions: readonly { choices: readonly { label: string; recommended?: boolean }[] }[], picks: readonly string[], highlights: readonly number[]): string[] {
-  return questions.map((question, at) => {
-    if (picks[at]) return picks[at];
-    const index = highlights[at] ?? initialHighlight(question.choices);
-    return question.choices[index]?.label ?? '';
-  });
 }

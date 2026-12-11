@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import { needsText, questionsOf } from '@shared/approvalReply';
+import { needsText, optionBox, questionsOf, shownBoxes } from '@shared/approvalReply';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
 
 import { useHostsStore } from '@/auth/hostsStore';
@@ -19,6 +19,7 @@ import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useN
 import { type AnsweredHere, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
 import { summaryItemId } from '@/features/approvals/approvals';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
+import { useCardVoice } from '@/features/approvals/ReplyVoice';
 import { Focusable } from '@/features/controller/Focusable';
 import { useUploads } from '@/features/upload/useUploads';
 
@@ -193,10 +194,16 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
   const replies = !lease && item.ui !== 'secret' && item.ui !== 'info' && !item.agentPrompt && !item.optionsOnly;
   // A file is copied into the asking Pane's folder, so it needs one, on the computer the phone is on.
   const attaches = replies && item.source.paneId !== undefined && summaryItemId(item) !== null && !otherHost;
-  const send = () => {
+  // A copy still on its way has no path to send yet.
+  const copying = uploads.receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
+  const deliver = () => {
     const { answer: value, sent } = reply.read();
-    if (value && !busy) void answer(value).then(took => { if (took) reply.clear(sent); });
+    if (value && !busy && !copying) void answer(value).then(took => { if (took) reply.clear(sent); });
   };
+  const voice = useCardVoice(reply.card, shownBoxes(item, reply.picks), deliver);
+  // Every Send on the card goes through here, once a dictation's words and the files are in.
+  const canSend = !copying && voice.phase !== 'starting' && (reply.canSend || voice.phase !== 'idle');
+  const send = () => { if (canSend && !voice.finishAndSend()) deliver(); };
   const questions = lease ? [] : questionsOf(item);
   const block = { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised };
 
@@ -211,7 +218,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
       { testID: 'notify-save-secret', variant: 'primary', title: 'Save securely', loading: busy, disabled: !secret, onPress: () => { void answer({ text: secret }); setSecret(''); } },
     ];
   } else if (!replies && item.ui !== 'info') {
-    actions = [{ testID: 'notify-send', variant: 'primary', title: `Send to ${item.source.agent}`, loading: busy, disabled: busy || !reply.canSend, onPress: send }];
+    actions = [{ testID: 'notify-send', variant: 'primary', title: `Send to ${item.source.agent}`, loading: busy, disabled: busy || !canSend, onPress: send }];
   }
 
   const fields = (
@@ -231,7 +238,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
               <ChoiceRow key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
                 choice={choice} selected={selected} disabled={busy} onPress={() => reply.pick(at, selected ? '' : choice.label)}>
                 {selected && needsText(item, at, choice.label) ? (
-                  <ReplyBox testID={`notify-words-${at}`} card={reply.card} box={at} label={choice.label} placeholder="What should change?" canSend={reply.canSend} busy={busy} onSend={send} autoFocus />
+                  <ReplyBox testID={`notify-words-${at}`} card={reply.card} box={optionBox(item, at, choice.label)} label={choice.label} placeholder="What should change?" canSend={canSend} busy={busy} onSend={send} autoFocus />
                 ) : null}
               </ChoiceRow>
             );
@@ -304,7 +311,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
       ) : null}
       {replies ? (
         <ReplyBox testID="notify-reply" card={reply.card} box="reply" label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
-          canSend={reply.canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} dictatesByController />
+          canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} dictatesByController />
       ) : null}
     </>
   );

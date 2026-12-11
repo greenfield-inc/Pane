@@ -222,26 +222,6 @@ export function useControllerDictation(): ControllerDictation {
     return () => window.clearTimeout(timer);
   }, [problem]);
 
-  // The recording has ended: with Send pressed meanwhile or "Send when I stop" on, its text goes now, unless something went wrong.
-  useEffect(() => {
-    if (phase !== 'idle') return;
-    const send = sendWhenDone.current;
-    sendWhenDone.current = null;
-    const asked = sendAsked.current;
-    askToSend(false);
-    if (asked && !send && !voice.error) setProblem(shown => shown ?? { text: NO_WORDS_NOTE, action: null, panelId: targetPanelId(target.current) });
-    // Only into the tab the words went to, and only while it is the one on screen.
-    if (!send || voice.error || controllerTargetPresence(send.panelId) !== 'shown') return;
-    if (send.kind !== 'terminal') {
-      send.send();
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      if (controllerTargetPresence(send.panelId) === 'shown') send.send();
-    }, SEND_AFTER_PASTE_MS);
-    return () => window.clearTimeout(timer);
-  }, [phase, voice.error]);
-
   // A recording belongs to the tab it started in. Once that tab is behind another one or closed, its stop
   // key and timer are out of reach, so the recording stops there: the words so far go into its box, unsent.
   useEffect(() => {
@@ -393,6 +373,27 @@ export function useControllerDictation(): ControllerDictation {
       sending,
     });
   }, [phase, panelId, voice.streamingTranscript, voice.interimTranscript, startedAt, problem, sending]);
+
+  // The recording has ended: with Send pressed meanwhile or "Send when I stop" on, its text goes now, unless something went wrong.
+  // After the store above: a card's Send asks it whether a recording is still running.
+  useEffect(() => {
+    if (phase !== 'idle') return;
+    const send = sendWhenDone.current;
+    sendWhenDone.current = null;
+    const asked = sendAsked.current;
+    askToSend(false);
+    if (asked && !send && !voice.error) setProblem(shown => shown ?? { text: NO_WORDS_NOTE, action: null, panelId: targetPanelId(target.current) });
+    // Only into the tab the words went to, and only while it is the one on screen.
+    if (!send || voice.error || controllerTargetPresence(send.panelId) !== 'shown') return;
+    if (send.kind !== 'terminal') {
+      send.send();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (controllerTargetPresence(send.panelId) === 'shown') send.send();
+    }, SEND_AFTER_PASTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase, voice.error]);
 
   return {
     start,

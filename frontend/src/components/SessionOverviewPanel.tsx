@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, PanelRight, Pencil, RefreshCw, X } from 'lucide-react';
 import { API } from '../utils/api';
 import type {
-  OrchestrationActivityKind,
   OrchestrationSessionOverview,
   OrchestrationSessionRecord,
   OrchestrationSessionSummary,
@@ -27,7 +26,7 @@ import { BoardFold, SessionBoardView, type SessionBoardActions } from './session
 import { useSessionApprovals } from './approvals/useSessionApprovals';
 import { openApprovals } from './approvals/approvalsNavigation';
 import { openSessionApproval } from '../stores/approvalColumnStore';
-import { boardProgress, sessionBoard } from '../../../shared/sessionBoard';
+import { boardActivity, boardProgress, sessionBoard } from '../../../shared/sessionBoard';
 
 // A Session's Overview and Changes tabs and the loader they share, moved out of PaneChatView so a
 // to-do's split shows the same Overview (round 8, T-4).
@@ -190,9 +189,6 @@ export function SessionOverviewOf({ sessionId }: { sessionId: string }) {
   );
 }
 
-// Agent state flips are shown by the status dot; the Activity list keeps Session events.
-const AGENT_STATE_ACTIVITY_KINDS = new Set<OrchestrationActivityKind>(['working', 'blocked', 'idle', 'unknown']);
-
 const OVERVIEW_HEADING = 'mb-1 text-[11px] font-semibold uppercase tracking-wide text-text-tertiary';
 
 export interface SessionOverviewPanelProps {
@@ -338,7 +334,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
                 <div>
                   <h3 className={OVERVIEW_HEADING}>Activity</h3>
                   <div className="select-text space-y-2">
-                    {overview.activity.filter(activity => !AGENT_STATE_ACTIVITY_KINDS.has(activity.kind)).slice(0, 12).map(activity => (
+                    {boardActivity(overview).map(activity => (
                       <div key={activity.id} className="border-l-2 border-border-primary pl-2">
                         <p className="text-text-secondary">{activity.message}</p>
                         <p className="mt-0.5 text-[10px] text-text-muted">{formatActivityTime(activity.at)} · {activity.source}</p>

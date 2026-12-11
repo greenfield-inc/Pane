@@ -23,7 +23,7 @@ test.describe("Notify's round", () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { approved: true }, version: 1 }]);
   });
 
-  test('opens with nothing picked; a typed reply goes on its own, and Enter with nothing typed sends the highlighted choice', async ({ page }) => {
+  test('opens with nothing picked; a typed reply goes on its own, and the highlight never joins it', async ({ page }) => {
     await open(page, 'surface=round');
     const round = page.getByTestId('notify-round');
     await expect(round.getByRole('option', { selected: true })).toHaveCount(0);
@@ -37,8 +37,18 @@ test.describe("Notify's round", () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: [''], text: 'Which one supports revoking a session?' }, version: 1 }]);
   });
 
-  test('Enter with nothing picked or typed sends the highlighted (recommended) choice (T-113)', async ({ page }) => {
+  test('Enter picks the highlighted choice, and only an Enter on the picked one sends (D-13)', async ({ page }) => {
     await open(page, 'surface=round');
+    const round = page.getByTestId('notify-round');
+    await page.keyboard.press('Enter');
+    await expect(round.getByRole('option', { selected: true })).toHaveText(/Postgres table/);
+    // Moving on and pressing Enter picks the other one; it never goes unseen.
+    await page.keyboard.press('j');
+    await page.keyboard.press('Enter');
+    await expect(round.getByRole('option', { selected: true })).toHaveText(/Keep Redis/);
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('k');
+    await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Postgres table'] }, version: 1 }]);
   });
@@ -133,14 +143,28 @@ test.describe("Notify card's Enter", () => {
     });
   }
 
-  test('sends nothing when the question takes only its options', async ({ page }) => {
+  test('picks, and never sends a note alone, when the question takes only its options', async ({ page }) => {
     await open(page, 'surface=card&optionsOnly=1');
     const card = page.getByTestId('notify-card');
     await card.getByPlaceholder(/Add a note for Claude/).fill('why?');
     await card.getByText('Which session store should the refactor use?').click();
-    await page.keyboard.press('Enter');
     await expect(card.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('button', { pressed: true })).toHaveText(/Postgres table/);
     expect(await commands(page)).toEqual([]);
+  });
+
+  test('picks the highlighted choice first, and sends it with the next press (D-13)', async ({ page }) => {
+    await open(page, 'surface=card');
+    const card = page.getByTestId('notify-card');
+    await card.getByText('Which session store should the refactor use?').click();
+    await page.keyboard.press('1');
+    await page.keyboard.press('j');
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('button', { pressed: true })).toHaveText(/Keep Redis/);
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Keep Redis'] }, version: 1 }]);
   });
 
   test('sends a pick with its note', async ({ page }) => {

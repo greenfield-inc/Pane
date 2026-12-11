@@ -24,7 +24,14 @@ vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) 
 vi.mock('@/ui', () => ({ Icon: 'Icon', Skeleton: 'Skeleton', SkeletonSwap: 'SkeletonSwap', Text: 'Text', TextField: 'TextField' }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/approvals/ReplyBox', () => ({ ReplyBox: 'ReplyBox' }));
-vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => ({ receipts: [] }) }));
+const phone = vi.hoisted((): { copies: { state: string }[]; phase: string; finishAndSend: () => boolean; deliver: () => void } => ({ copies: [], phase: 'idle', finishAndSend: () => false, deliver: () => undefined }));
+vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => ({ receipts: phone.copies }) }));
+vi.mock('@/features/approvals/ReplyVoice', () => ({
+  useCardVoice: (_card: string, _boxes: string[], deliver: () => void) => {
+    phone.deliver = deliver;
+    return { phase: phone.phase, finishAndSend: () => phone.finishAndSend() };
+  },
+}));
 // The phone's saved drafts, in memory.
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
@@ -161,8 +168,37 @@ describe('NotifySheet replies (P7)', () => {
     (byId(sheet(), 'notify-choice-1')[0]?.props.onPress as () => void)();
     const box = byId(sheet(), 'notify-words-0')[0];
     expect(box?.props).toMatchObject({ label: 'Change something', canSend: false });
-    setBoxText(box?.props.card as string, 0, 'Say by Friday');
+    setBoxText(box?.props.card as string, box?.props.box as string, 'Say by Friday');
     expect(byId(sheet(), 'notify-words-0')[0]?.props.canSend).toBe(true);
+  });
+
+  it('holds every Send while a file is copying, and sends once a dictation’s words are in', () => {
+    command.mutateAsync.mockClear();
+    const sheet = () => elements(createElement(NotifySheet, { notifyId: 'q-words' }));
+    const box = () => byId(sheet(), 'notify-words-0')[0];
+    const pick = byId(sheet(), 'notify-choice-1')[0]?.props;
+    if (!(pick?.accessibilityState as { checked: boolean }).checked) (pick?.onPress as () => void)();
+    const { card, box: name } = box()?.props as { card: string; box: string };
+    setBoxText(card, name, 'Say by Friday');
+
+    // A file added in the reply box is still copying: the option's own Send waits too.
+    phone.copies = [{ state: 'copying' }];
+    expect(box()?.props.canSend).toBe(false);
+    (box()?.props.onSend as () => void)();
+    expect(command.mutateAsync).not.toHaveBeenCalled();
+
+    // The reply box is dictating: Send in the option's box waits for those words, then sends once.
+    phone.copies = [];
+    phone.phase = 'listening';
+    phone.finishAndSend = () => true;
+    (box()?.props.onSend as () => void)();
+    expect(command.mutateAsync).not.toHaveBeenCalled();
+    setBoxText(card, 'reply', 'and copy Sam');
+    phone.deliver();
+    expect(command.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(command.mutateAsync).toHaveBeenCalledWith([{ type: 'answer', id: 'q-words', answer: { picks: ['Change something'], text: 'Say by Friday\nand copy Sam' }, version: 1 }]);
+    phone.phase = 'idle';
+    phone.finishAndSend = () => false;
   });
 
   it('shows each of several questions with its choices, and how the last reply was taken', () => {

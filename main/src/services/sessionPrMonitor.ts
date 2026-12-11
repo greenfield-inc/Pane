@@ -124,12 +124,16 @@ export class SessionPrMonitor {
     return [...this.records.values()].filter(record => !paneId || record.paneId === paneId).map(record => structuredClone(record));
   }
 
-  /** The Pane's pull request for the live board: the open one, else the newest, as last read. */
+  /**
+   * The Pane's own pull request for the live board: the open one, else the newest, as last read. One it
+   * was only told to watch counts when it is its branch's: another Pane's merging is not this work done.
+   */
   pullRequestOf(paneId: string): OrchestrationPanePr | undefined {
-    const [record] = [...this.records.values()].filter(candidate => candidate.paneId === paneId).sort((left, right) =>
+    const branchUrl = this.options.gitStatus.getCachedStatus(paneId)?.status.prUrl;
+    const own = branchUrl ? key(paneId, parseGithubPrUrl(branchUrl)) : undefined;
+    const [record] = [...this.records].filter(([identity, candidate]) => candidate.paneId === paneId && (!candidate.explicit || identity === own)).map(([, candidate]) => candidate).sort((left, right) =>
       Number(prStateOf(right) === 'open') - Number(prStateOf(left) === 'open')
-      // The Pane's own branch comes before another pull request it was told to watch.
-      || Number(left.explicit) - Number(right.explicit) || right.target.number - left.target.number);
+      || right.target.number - left.target.number);
     if (!record) return undefined;
     const { target, baseline } = record;
     const checks = baseline?.checks ?? (baseline?.passed ? 'passed' : baseline?.failed.length ? 'failed' : undefined);

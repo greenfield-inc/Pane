@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
-import { boxText, needsText } from '../../../../shared/approvalReply';
+import { boxText, needsText, optionBox } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -423,7 +423,7 @@ interface ChipProps {
   tall?: boolean;
   inbox?: boolean;
   /**
-   * Where J/K are (T-113): Enter sends it. Ringed while the pointer or focus is on the card. The
+   * Where J/K are (T-113): Enter picks it. Ringed while the pointer or focus is on the card. The
    * card's keys work without focus (the strip never takes it), so it is `aria-current`, not focus.
    */
   highlighted?: boolean;
@@ -568,7 +568,7 @@ function QuestionCard({
   // The pick before the last click on a tall chip, for the double click that only selects a word.
   const selectedBefore = useRef(selected);
   // One box: the picked option's own words when it needs them, else the reply.
-  const box = needsText(item, 0, reply.picks[0]) ? 0 : 'reply';
+  const box = needsText(item, 0, reply.picks[0]) ? optionBox(item, 0, reply.picks[0]) : 'reply';
   const replyField = useRef<HTMLTextAreaElement>(null);
   // Once drawn: picking an option that needs words swaps the box.
   const focusBox = () => { requestAnimationFrame(() => focusAfterRequest(replyField.current, onFieldFocusRequest)); };
@@ -591,16 +591,10 @@ function QuestionCard({
   const fieldPad = form === 'inbox' ? 'px-3.5 pb-3.5 pt-3' : 'px-[22px] pb-[18px] pt-3';
 
   const sendAnswer = (answer: NotifyAnswer) => onCommand(notifyAnswerCommand(item, answer));
-  // What's picked and typed goes (a pick alone is the answer, anything typed a reply, P1), or `highlighted`'s choice with it.
-  const sendReply = (highlighted?: number) => {
-    if (highlighted !== undefined) {
-      const label = choices[highlighted]?.label;
-      if (needsText(item, 0, label) && !reply.words[0]?.trim()) {
-        select(highlighted);
-        return;
-      }
-      if (label) reply.pick(0, label);
-    }
+  // Every button and key sends through here: what's picked and typed (a pick alone is the answer,
+  // anything typed a reply, P1), once a dictation's words are in.
+  const sendReply = () => {
+    if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
     if (!answer) {
       if (box !== 'reply') focusBox();
@@ -647,12 +641,9 @@ function QuestionCard({
       if (key !== 'Enter' || lit < 0) return false;
       // A held Enter never answers again (review F-1).
       if (event.repeat) return true;
-      // Enter sends the person's own pick with any words; with words and no pick it sends the words
-      // alone, as a reply, and nothing at all on a card that takes only its options (D-385, review
-      // F-2). With neither, it sends the highlighted choice. The highlight isn't a pick.
-      const typed = reply.text.trim() || (box !== 'reply' && reply.words[box]?.trim());
-      if (!typed && (selected < 0 || cursor !== null)) sendReply(lit);
-      else if (selected < 0 && !reply.canSend) return false;
+      // Enter picks the highlighted choice, and on the picked one sends it with any words (D-13).
+      // Words typed with no pick, and J/K untouched, go on their own (D-385, review F-2).
+      if (lit !== selected && !(cursor === null && reply.canSend)) select(lit);
       else sendReply();
       return true;
     }
@@ -691,12 +682,12 @@ function QuestionCard({
   const takesReply = !item.agentPrompt && !item.optionsOnly;
   const replyBox = (placeholder: string) => (
     <ReplyBox
-      key={String(box)}
+      key={box}
       card={reply.card}
       box={box}
       label={box === 'reply' ? 'Reply' : choices[selected]?.label ?? 'Reply'}
       placeholder={box === 'reply' ? placeholder : 'What should change?'}
-      onSend={() => sendReply()}
+      onSend={sendReply}
       canSend={reply.canSend && !item.unreachable}
       enterSends
       boxRef={replyField}
@@ -771,7 +762,7 @@ function QuestionCard({
             </button>
           )}
           <span className="ml-auto inline-flex items-center gap-1 pr-2 text-[13px] text-text-tertiary" data-testid="notify-choice-keys">
-            <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended` : ` · the recommended one is under ${more ?? 'More'}`}
+            <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> picks, then sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended` : ` · the recommended one is under ${more ?? 'More'}`}
           </span>
           {!takesReply && sendButton}
         </div>
@@ -885,7 +876,7 @@ function QuestionCard({
   if (form !== 'inbox' && item.ui === 'options' && expanded) {
     footer = (
       <CardFooter
-        left={<span className="inline-flex items-center gap-1">Pick a choice (<KeyCap>J</KeyCap><KeyCap>K</KeyCap> move, <KeyCap>↩</KeyCap> sends) or type a reply, then Send</span>}
+        left={<span className="inline-flex items-center gap-1">Pick a choice (<KeyCap>J</KeyCap><KeyCap>K</KeyCap> move, <KeyCap>↩</KeyCap> picks, then sends) or type a reply, then Send</span>}
         right={(
           <>
             <FooterLink onClick={() => showDetailsChange(false)}>Hide details</FooterLink>

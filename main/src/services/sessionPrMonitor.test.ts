@@ -15,6 +15,7 @@ function setup(filePath?: string) {
   let reads = 0;
   let now = 1000;
   let archived = false;
+  let branchPr: string | undefined;
   const journal = new WorkspaceJournal({ filePath });
   const changes: string[] = [];
   const monitor = new SessionPrMonitor({
@@ -23,14 +24,15 @@ function setup(filePath?: string) {
     // SAFETY: The monitor needs only existence/archive state for explicit registrations.
     panes: { getSession: () => ({ archived }) as never },
     now: () => now,
-    gitStatus: { getCachedStatus: () => null, lookupPrForPane: async () => undefined },
+    // SAFETY: The monitor reads only the branch's pull request from the cached status.
+    gitStatus: { getCachedStatus: () => (branchPr ? { status: { state: 'clean', prUrl: branchPr } } as never : null), lookupPrForPane: async () => undefined },
     journal,
     client: {
       fingerprints: async targets => { if (error) throw error; return new Map(targets.map(target => [githubPrKey(target), JSON.stringify(pr)])); },
       details: async () => { reads++; return pr; },
     },
   });
-  return { monitor, journal, changes, advance: () => { now += 3600001; }, archive: () => { archived = true; }, set: (value: Partial<GithubPrDetails>) => { pr = { ...pr, ...value }; }, fail: (value?: GithubWatchError) => { error = value; }, reads: () => reads };
+  return { monitor, journal, changes, branch: (value: string) => { branchPr = value; }, advance: () => { now += 3600001; }, archive: () => { archived = true; }, set: (value: Partial<GithubPrDetails>) => { pr = { ...pr, ...value }; }, fail: (value?: GithubWatchError) => { error = value; }, reads: () => reads };
 }
 
 describe('PR monitoring through the journal', () => {
@@ -294,7 +296,7 @@ describe('watch lifecycle limits', () => {
   });
 
   it("reports a Pane's pull request for the live board, a draft's checks included", async () => {
-    const s = setup(); s.monitor.watch('worker', url);
+    const s = setup(); s.branch(url); s.monitor.watch('worker', url);
     expect(s.monitor.pullRequestOf('worker')).toEqual({ number: 7, url, state: 'open' });
     s.set({ createdAt: '2026-03-02T11:51:00Z', mergeStateStatus: 'DRAFT', checks: [check('build', 'IN_PROGRESS', ''), check('lint')] });
     await s.monitor.pollOnce();
@@ -307,6 +309,14 @@ describe('watch lifecycle limits', () => {
     expect(s.monitor.pullRequestOf('worker')).toMatchObject({ state: 'merged', endedAt: '2026-03-02T12:30:00Z' });
     expect(s.changes).toEqual(['worker', 'worker', 'worker', 'worker']);
     expect(s.monitor.pullRequestOf('another')).toBeUndefined();
+  });
+
+  it('leaves another pull request a Pane watches off its board row, however it ends', async () => {
+    const s = setup(); s.monitor.watch('worker', 'https://github.com/acme/app/pull/3');
+    s.set({ state: 'MERGED', closedAt: '2026-03-02T12:30:00Z' }); await s.monitor.pollOnce();
+    expect(s.monitor.pullRequestOf('worker')).toBeUndefined();
+    s.branch(url);
+    expect(s.monitor.pullRequestOf('worker')).toBeUndefined();
   });
 
   it('performs a full backstop read even when fingerprints stay unchanged', async () => {

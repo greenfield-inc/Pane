@@ -23,11 +23,11 @@ function render(shown: NotifyItem): string {
 }
 
 describe('NotifyRound', () => {
-  it('opens with nothing chosen (D-385), the highlight on the recommended choice, and Enter sends it (T-113)', () => {
+  it('opens with nothing chosen (D-385), the highlight on the recommended choice, waiting for Enter (T-113)', () => {
     const markup = render(item);
     expect(markup).not.toContain('aria-selected="true"');
     expect(markup).toContain('Recommended');
-    // A highlight, not a pick: J/K move it and Enter sends it.
+    // A highlight, not a pick: J/K move it and Enter picks it.
     expect(markup.match(/<button[^>]*data-highlighted="true"[^>]*>/)?.[0]).toContain('aria-selected="false"');
     // Send itself waits for a pick.
     expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Pick a choice/);

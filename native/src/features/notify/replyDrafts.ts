@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { canSendReply, isEmptyDraft, notedAnswer, parseStoredDraft, pickedAnswer, sameDraft, standingPicks, storedDraft, withBoxText, withBoxWords, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { canSendReply, isEmptyDraft, notedAnswer, parseStoredDraft, pickedAnswer, pickedWords, sameDraft, standingPicks, storedDraft, withBoxText, withBoxWords, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -62,7 +62,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
   const card = `approval/${profile.id}/${item.id}${override ? '/override' : ''}`;
   const draft = useReplyDraft(card);
   const picks = standingPicks(item, draft);
-  const words = draft.words ?? [];
+  const words = pickedWords(item, picks, draft);
   return {
     card,
     picks,
@@ -72,7 +72,8 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     canSend: override ? notedAnswer(item, picks, words, draft.text) !== null : canSendReply(item, picks, words, draft.text),
     read: () => {
       const sent = draftOf(card);
-      return { answer: (override ? notedAnswer : pickedAnswer)(item, standingPicks(item, sent), sent.words, sent.text), sent };
+      const going = standingPicks(item, sent);
+      return { answer: (override ? notedAnswer : pickedAnswer)(item, going, pickedWords(item, going, sent), sent.text), sent };
     },
     // Words or picks changed while the send was on its way stay.
     clear: sent => { if (sameDraft(draftOf(card), sent)) setDraft(card, NOTHING); },

@@ -111,11 +111,11 @@ describe('the approval card', () => {
     expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], [], 'why?')).toBe(false);
   });
 
-  it('T-88: ⇧↩ answers with the recommended option of each question, only when nothing is picked or typed (D-385)', () => {
+  it('T-88: ⇧↩ picks the recommended option of each question, only when nothing is picked or typed (D-385)', () => {
     const single: NotifyItem = { ...q20, questions: undefined, choices: [{ label: 'Merge it', recommended: true }, { label: 'Wait' }] };
-    expect(recommendedAnswer(single, [], '')).toEqual({ send: ['Merge it'] });
+    expect(recommendedAnswer(single, [], '')).toEqual({ picks: ['Merge it'] });
     const both: NotifyItem = { ...q20, questions: [q20.questions![1], { title: 'Tag it?', choices: [{ label: 'No' }, { label: 'Yes', recommended: true }] }] };
-    expect(recommendedAnswer(both, ['', ''], '')).toEqual({ send: ['One train', 'Yes'] });
+    expect(recommendedAnswer(both, ['', ''], '')).toEqual({ picks: ['One train', 'Yes'] });
     // The person's own pick or words: ⇧↩ does nothing special, ⌘↩ sends theirs.
     expect(recommendedAnswer(both, ['', 'No'], '')).toBeNull();
     expect(recommendedAnswer(single, [], 'only after QA')).toBeNull();

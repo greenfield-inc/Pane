@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
-import { needsText } from '../../../../shared/approvalReply';
+import { needsText, optionBox } from '../../../../shared/approvalReply';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
-import { finishCardDictation, useApprovalReply } from '../approvals/useApprovalReply';
+import { useApprovalReply } from '../approvals/useApprovalReply';
 import { cn } from '../../utils/cn';
 import { askedBy, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs } from './notifyFormat';
 import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
@@ -24,7 +24,7 @@ interface NotifyRoundProps {
 
 /**
  * Answer all: a centered, keyboard-first panel that walks the queue. Number keys
- * or arrows choose, ↵ sends, → skips, Tab opens a note and Esc closes.
+ * or arrows choose, ↵ picks then sends, → skips, Tab opens a note and Esc closes.
  */
 export function NotifyRound({ snapshot, startId, onCommand }: NotifyRoundProps) {
   const [pinnedId, setPinnedId] = useState(startId);
@@ -123,7 +123,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   // only the person's own click, number or arrow.
   const choiceRows = !ask && !approval;
   const [cursor, setCursor] = useState<number | null>(null);
-  const box = needsText(item, 0, picked) ? 0 : 'reply';
+  const box = needsText(item, 0, picked) ? optionBox(item, 0, picked) : 'reply';
   const [noteOpen, setNoteOpen] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const focusField = () => { requestAnimationFrame(() => fieldRef.current?.focus()); };
@@ -146,11 +146,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   useEffect(() => { if (ask) (fieldRef.current ?? secretRef.current)?.focus(); }, [ask]);
   useEffect(() => { if (noteOpen) fieldRef.current?.focus(); }, [noteOpen]);
 
-  /**
-   * `highlight`: whether the press may send the highlighted choice with nothing picked or typed. A
-   * fresh, plain Enter outside a text field may; Send, a repeat, a chord or Enter in the note never does.
-   */
-  const send = ({ highlight = false }: { highlight?: boolean } = {}) => {
+  /** Every button and key sends through here: only what is picked and typed, once a dictation's words are in. */
+  const send = () => {
     if (secret) {
       // Sent as typed, and dropped from state at once.
       if (text) void onCommand(notifyAnswerCommand(item, { text }));
@@ -162,15 +159,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       if (selected >= 0) void onCommand(notifyAnswerCommand(item, { approved: selected === 0 }));
       return;
     }
-    const typed = reply.text.trim() || (box !== 'reply' && reply.words[box]?.trim());
-    if (choiceRows && !typed && highlight && (cursor !== null || selected < 0) && lit >= 0) {
-      const label = labels[lit];
-      if (needsText(item, 0, label)) {
-        setSelected(lit);
-        return;
-      }
-      reply.pick(0, label);
-    }
+    if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
     if (!answer) {
       if (box !== 'reply') focusField();
@@ -179,14 +168,19 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     // A refused answer keeps the words; only what was sent is cleared.
     void Promise.resolve(onCommand(notifyAnswerCommand(item, answer))).then((accepted) => { if (accepted !== false) reply.clear(sent); });
   };
-  /** Send, pressed: on a card taking dictation it sends once the words are in. */
-  const pressSend = () => { if (!finishCardDictation(reply.card)) send(); };
+  /** A plain Enter outside a text field: the first picks the highlighted choice, and one on the picked choice, or with only words typed and J/K untouched, sends (D-13). */
+  const enter = () => {
+    if (choiceRows && lit >= 0 && lit !== selected && !(cursor === null && reply.canSend)) setSelected(lit);
+    else send();
+  };
 
   // Read the latest state from the key handler without re-binding it each render.
   const sendRef = useRef(send);
+  const enterRef = useRef(enter);
   const stateRef = useRef({ selected, lit, box, setSelected, setCursor });
   useLayoutEffect(() => {
     sendRef.current = send;
+    enterRef.current = enter;
     stateRef.current = { selected, lit, box, setSelected, setCursor };
   });
 
@@ -209,7 +203,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         if (event.repeat || enterHeld()) return;
         holdEnterUntilReleased();
         const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-        sendRef.current({ highlight: plain });
+        if (plain) enterRef.current();
+        else sendRef.current();
         return;
       }
       // A picked option that needs words keeps its box open, so Tab moves on from it as usual.
@@ -254,8 +249,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     : ask ? 'Type your answer' : box !== 'reply' ? 'Say what to change' : approval ? 'Press Y or N' : 'Pick a choice';
   const replyBox = (label: string, placeholder: string) => (
     <div className="px-[26px] pb-3">
-      <ReplyBox key={String(box)} card={reply.card} box={box} label={label} placeholder={box === 'reply' ? placeholder : 'What should change?'} boxRef={fieldRef}
-        onSend={() => send()} canSend={canSend} enterSends testId="notify-round-reply" />
+      <ReplyBox key={box} card={reply.card} box={box} label={label} placeholder={box === 'reply' ? placeholder : 'What should change?'} boxRef={fieldRef}
+        onSend={send} canSend={canSend} enterSends testId="notify-round-reply" />
     </div>
   );
 
@@ -368,7 +363,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           <button
             type="button"
             disabled={!canSend}
-            onClick={pressSend}
+            onClick={send}
             className="inline-flex items-center gap-[7px] font-medium text-text-primary disabled:cursor-default"
           >
             {action}

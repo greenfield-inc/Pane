@@ -4,7 +4,7 @@ import { ChevronRight, CircleCheck, CircleHelp, Navigation, PanelRight, ShieldAl
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '../../../../shared/types/notify';
 import { canClose, canOverride, canReopen, decisionLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { decisionModel, type DecisionModel } from '../../../../shared/autopilotDecision';
-import { needsText } from '../../../../shared/approvalReply';
+import { needsText, optionBox } from '../../../../shared/approvalReply';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -42,10 +42,11 @@ function Meta({ model, origin, now }: { model: DecisionModel; origin: string; no
 function AnswerControls({ item, model, override = false, onAnswer }: { item: NotifyItem; model: DecisionModel; override?: boolean; onAnswer: (answer: NotifyAnswer) => Promise<boolean> }) {
   const reply = useApprovalReply(item, override);
   const picked = reply.picks[0];
-  const box = needsText(item, 0, picked) ? 0 : 'reply';
+  const box = needsText(item, 0, picked) ? optionBox(item, 0, picked) : 'reply';
   // A permission prompt, or a question that takes only its options, has nowhere to send words.
   const takesReply = !item.agentPrompt && !item.optionsOnly;
   const send = () => {
+    if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
     if (!answer) return;
     void onAnswer(answer).then((accepted) => { if (accepted) reply.clear(sent); });
@@ -88,7 +89,7 @@ function AnswerControls({ item, model, override = false, onAnswer }: { item: Not
       )}
       <div className="flex justify-end border-t border-border-primary px-3 py-2.5 [&>.reply-box]:flex-1">
         {takesReply
-          ? <ReplyBox key={String(box)} card={reply.card} box={box} label={box === 'reply' ? 'Your answer' : picked ?? 'Your answer'} enterSends boxRef={field}
+          ? <ReplyBox key={box} card={reply.card} box={box} label={box === 'reply' ? 'Your answer' : picked ?? 'Your answer'} enterSends boxRef={field}
             placeholder={box !== 'reply' ? 'What should change?' : model.freeText ? 'Type your answer' : 'Reply, or ask about it'} onSend={send} canSend={canSend} testId="autopilot-decision-reply" sendTestId="autopilot-decision-send" />
           : <button type="button" disabled={!canSend} onClick={send} data-testid="autopilot-decision-send" className="h-8 rounded-lg bg-interactive px-4 text-[13px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50">Send</button>}
       </div>

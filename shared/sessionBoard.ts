@@ -63,6 +63,7 @@ type StatusItem = SessionStatusFile['items'][number];
 interface PullRequest { number: number; state: 'open' | 'merged' | 'closed'; checks?: OrchestrationPrChecks; openedAt?: string; endedAt?: string }
 
 const NEWS_SHOWN = 8;
+const AGENT_STATES = new Set<OrchestrationActivity['kind']>(['working', 'blocked', 'idle', 'unknown']);
 const FRESH_START_MS = 10_000;
 /** A question and the "blocked" report it came with are one piece of news. */
 const SAME_QUESTION_MS = 2 * 60_000;
@@ -114,6 +115,11 @@ export function sessionBoard(overview: OrchestrationSessionOverview, approvals: 
     pages: overview.statusFile?.pages ?? [],
     decisions: overview.statusFile?.decisions ?? [],
   };
+}
+
+/** The Session's latest events. An agent's own state changes are left out: its row and dot show those. */
+export function boardActivity(overview: OrchestrationSessionOverview): OrchestrationActivity[] {
+  return overview.activity.filter(entry => !AGENT_STATES.has(entry.kind)).slice(0, 12);
 }
 
 /** The Pane's pull request: the host's PR watch, else its cached git status, else what an agent reported. */
