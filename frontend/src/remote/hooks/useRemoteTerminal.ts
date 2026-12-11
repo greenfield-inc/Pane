@@ -1,5 +1,5 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged } from '../../utils/ownerTerminalGrid';
+import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid } from '../../utils/ownerTerminalGrid';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -94,7 +94,7 @@ export function useRemoteTerminal({
   const followSizeOwner = useCallback((owner: OtherScreen | null): boolean => {
     sizeOwnerRef.current = owner;
     setSizeOwner(owner);
-    if (containerRef.current) containerRef.current.style.overflow = owner ? 'auto' : '';
+    scrollOverOwnerGrid(containerRef.current, owner !== null);
     const terminal = terminalRef.current;
     if (!owner || !terminal || (terminal.cols === owner.cols && terminal.rows === owner.rows)) return false;
     terminal.resize(owner.cols, owner.rows);
@@ -113,7 +113,7 @@ export function useRemoteTerminal({
     if (claim && sizeOwnerRef.current) followSizeOwner(null);
     const following = sizeOwnerRef.current !== null;
     if (!following) fitAddon.fit();
-    const grid = following ? fitAddon.proposeDimensions() : terminal;
+    const grid = following ? proposeOwnGrid(container, fitAddon) : terminal;
     if (!grid || !Number.isInteger(grid.cols) || !Number.isInteger(grid.rows)) return false;
     const key = `${grid.cols}x${grid.rows}`;
     if (onlyChanges && !claim && key === lastReportedRef.current) return false;
@@ -187,6 +187,8 @@ export function useRemoteTerminal({
     }, () => terminalRef.current === terminal && owns());
     // A full-screen app's frame was drawn for the host's size; a forced resize makes the app repaint at this one.
     if (hydrated && fullScreen && !watching && !sizeOwnerRef.current) await reportSize({ force: true });
+    // The prompt is at the end of a grid taller than this screen.
+    if (hydrated && sizeOwnerRef.current) containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight });
     return hydrated;
   }, [adapter, panel.id, reportSize, sessionId]);
 

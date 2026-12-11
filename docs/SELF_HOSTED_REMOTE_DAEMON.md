@@ -237,6 +237,8 @@ Use the PWA for phone or tablet access to remote terminals, chats, browser tabs,
 For iPhone or iPad, open the URL in Safari, tap Share, then tap `Add to Home Screen`.
 For Android, open the URL in Chrome, open the browser menu, then tap `Add to Home screen` or `Install app`.
 
+A terminal fits the screen you last used it on. Opening or typing in one on the phone fits it to the phone, and the computer shows it at that size with a line saying so. Click or type in it there to fit it to that window again; it also goes back by itself when the phone closes the tab or locks, and within a minute when the phone loses its connection. Lines an agent already wrapped at the old width stay wrapped.
+
 SSH tunnel mode is mainly useful from desktop clients. For mobile browser access, prefer Tailscale or Manual HTTPS so the phone can reach the daemon URL directly.
 
 ### Browser tabs on the phone
@@ -376,7 +378,7 @@ Recommended checks after connecting:
 1. Verify projects and sessions load in the client.
 2. Open a terminal-backed session and confirm output streaming works.
 3. Send terminal input and verify the remote runtime receives it.
-4. Resize a terminal and confirm the remote terminal resizes.
+4. Click in a terminal, then resize the window and confirm the remote terminal resizes.
 5. Open a file and confirm read/write works.
 6. Check git status and commit/diff flows.
 7. Run an approve-mode command and confirm the permission dialog appears on the client.

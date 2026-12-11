@@ -77,6 +77,18 @@ xterm.js in `frontend/src/components/panels/TerminalPanel.tsx`. The comment
 above that component describes the activation lifecycle; read it before you
 change how panels show, hide or refresh.
 
+A terminal has one size, and several screens can show it: windows, the web app
+and phones. The screen the person last used sets it (`terminalSizeOwners.ts`,
+held in memory by the main process, so it works with no window open). Opening a
+terminal, returning to it, clicking or typing in it claims the size. Any other
+resize is only noted, and applies if that screen owns the size later. When the
+owner closes the terminal, disconnects, or misses two 20-second announcements,
+the size goes to the most recently used screen still showing it, else back to
+this computer's own last size. Every change goes out as `terminal:size`, and the
+other screens redraw at that size. A client too old to send a viewer id with
+`terminal:resize` is known by its connection, and each of its resizes claims.
+Read-only clients never change the size.
+
 ## Terminal keys
 
 One function decides who gets a key pressed in a terminal:

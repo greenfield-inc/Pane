@@ -20,7 +20,7 @@ import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboar
 import { sendTerminalInput } from '../../utils/terminalInput';
 import { noteSendConfirmed, terminalKeyBytes, useControllerTarget } from '../../controller/controllerTargets';
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged } from '../../utils/ownerTerminalGrid';
+import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid } from '../../utils/ownerTerminalGrid';
 import { registerRemoteTerminalRestore } from '../../utils/remoteRestoration';
 import { terminalTiming } from '../../utils/terminalTiming';
 import { acknowledgeTerminalOutput } from '../../utils/terminalAck';
@@ -814,8 +814,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const followSizeOwner = useCallback((owner: Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null): boolean => {
     sizeOwnerRef.current = owner;
     setSizeOwner(owner);
-    // Set here, not by a render: the next fit measures the container at once.
-    if (terminalRef.current) terminalRef.current.style.overflow = owner ? 'auto' : '';
+    scrollOverOwnerGrid(terminalRef.current, owner !== null);
     const terminal = xtermRef.current;
     if (!owner || !terminal || (terminal.cols === owner.cols && terminal.rows === owner.rows)) return false;
     terminal.resize(owner.cols, owner.rows);
@@ -843,11 +842,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     const claim = claimSizeRef.current;
     claimSizeRef.current = false;
     if (claim && sizeOwnerRef.current) followSizeOwner(null);
-    // Scrollbars over another screen's grid would count against this window's size.
-    if (sizeOwnerRef.current) terminalRef.current.style.overflow = 'hidden';
-    else fitAddonRef.current.fit();
-    const dimensions = fitAddonRef.current.proposeDimensions();
-    if (sizeOwnerRef.current) terminalRef.current.style.overflow = 'auto';
+    if (!sizeOwnerRef.current) fitAddonRef.current.fit();
+    const dimensions = sizeOwnerRef.current
+      ? proposeOwnGrid(terminalRef.current, fitAddonRef.current)
+      : fitAddonRef.current.proposeDimensions();
     if (
       !dimensions ||
       !Number.isInteger(dimensions.cols) || !Number.isInteger(dimensions.rows) ||
@@ -934,6 +932,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           terminal.scrollToBottom();
           isNearBottomRef.current = true;
           setShowScrollDown(false);
+          // The prompt is at the end of a grid taller than this window.
+          if (sizeOwnerRef.current) terminalRef.current?.scrollTo({ top: terminalRef.current.scrollHeight });
           return;
         }
 

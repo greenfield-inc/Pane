@@ -1,0 +1,86 @@
+import { expect, test, type Page } from '@playwright/test';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../shared/validation/boundaryDecoder';
+import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa, restoreRemoteConnection } from './remotePwaMock';
+
+// The web client's half of "one screen sets a terminal's size"; the host's half is terminalSizeOwners.test.ts.
+interface Call { channel: string; args: JsonValue[] }
+const optionsSchema = boundary.object({ claim: boundary.boolean, viewerId: boundary.string });
+const claimOf = (call: Call) => decodeBoundary(call.args[3], optionsSchema).claim;
+const DESKTOP = { cols: 125, rows: 30, viewerId: 'window', label: 'studio' };
+
+/** Records the terminal calls of the connected client, and answers each resize as a host where a claim wins. */
+async function open(page: Page) {
+  const calls: Call[] = [];
+  let desktopOwns = false;
+  await openConnectedRemotePwa(page, { panelTitles: ['claude', 'shell'] });
+  await page.route('http://anim-pane.test/**', async route => {
+    // SAFETY: the test route receives the remote invoke envelope this client sends.
+    const call = JSON.parse(route.request().postData() ?? '{}') as Call;
+    if (call.channel?.startsWith('terminal:')) calls.push(call);
+    if (call.channel !== 'terminal:resize') return route.fallback();
+    const [, cols, rows] = call.args;
+    const options = decodeBoundary(call.args[3], optionsSchema);
+    if (options.claim) desktopOwns = false;
+    const result = desktopOwns ? { ...DESKTOP, owned: false } : { cols, rows, viewerId: options.viewerId, label: 'phone', owned: true };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, result }) });
+  });
+  const tab = page.getByRole('tab', { name: 'shell', exact: true });
+  await tab.click();
+  await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[1] === true)).toBe(true);
+  const panelId = decodeOptionalBoundary(calls.find(call => call.channel === 'terminal:resize')?.args[0], boundary.string) ?? '';
+  return {
+    calls,
+    panelId,
+    desktopTakesIt: async () => { desktopOwns = true; await emitRemoteHostEvent(page, 'terminal:size', { panelId, ...DESKTOP }); },
+    claims: () => calls.filter(call => call.channel === 'terminal:resize').map(claimOf),
+  };
+}
+
+const line = (page: Page) => page.getByTestId('terminal-size-owner');
+
+test('opening a terminal fits it to this screen before its content is read', async ({ page }) => {
+  const { calls, panelId } = await open(page);
+  const opened = calls.filter(call => call.args[0] === panelId).map(call => call.channel);
+  expect(opened.indexOf('terminal:resize')).toBeLessThan(opened.indexOf('terminal:getState'));
+  expect(calls.find(call => call.channel === 'terminal:resize')!.args[3]).toMatchObject({ claim: true });
+});
+
+test('follows the desktop, and takes the size back with a tap', async ({ page }) => {
+  const { claims, desktopTakesIt } = await open(page);
+  await desktopTakesIt();
+  await expect(line(page)).toHaveText('Sized to fit studio. Tap to fit this screen.');
+  expect(claims().at(-1)).toBe(false);
+
+  await line(page).click();
+  await expect(line(page)).toHaveCount(0);
+  expect(claims().filter(Boolean)).toHaveLength(2);
+});
+
+test('a hidden page gives the size up and takes it again when it is back', async ({ page }) => {
+  const { calls, claims } = await open(page);
+  const setPage = (state: string) => page.evaluate(next => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => next });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  const from = calls.length;
+  await setPage('hidden');
+  await expect.poll(() => calls.slice(from).some(call => call.channel === 'terminal:setVisibility' && call.args[1] === false)).toBe(true);
+
+  const before = claims().length;
+  await setPage('visible');
+  await expect.poll(() => claims().slice(before)).toContain(true);
+});
+
+test('another tab gives the size up; a reconnect alone never takes it', async ({ page }) => {
+  const { calls, claims, desktopTakesIt, panelId } = await open(page);
+  await desktopTakesIt();
+  await expect(line(page)).toBeVisible();
+  const before = claims().length;
+  await dropRemoteConnection(page);
+  await restoreRemoteConnection(page);
+  await expect.poll(() => claims().length, { timeout: 15_000 }).toBeGreaterThan(before);
+  expect(claims().slice(before)).not.toContain(true);
+
+  await page.getByRole('tab', { name: 'claude', exact: true }).click();
+  await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[0] === panelId && call.args[1] === false)).toBe(true);
+});

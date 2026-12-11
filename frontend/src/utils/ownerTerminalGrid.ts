@@ -1,3 +1,4 @@
+import type { FitAddon, ITerminalDimensions } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import type { MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 
@@ -30,4 +31,28 @@ export async function adoptOwnerGrid(panelId: string, terminal: Terminal, read: 
 export async function ownerGridChanged(panelId: string, terminal: Terminal, read: ReadSnapshots = desktopSnapshots): Promise<boolean> {
   const grid = await readOwnerGrid(panelId, read);
   return grid !== null && (terminal.cols !== grid.cols || terminal.rows !== grid.rows);
+}
+
+/** Room for the line over the last rows that says whose size it is (`TerminalSizeOwnerLine`). */
+const OWNER_LINE_ROOM = '2.75rem';
+
+/**
+ * Lets `container` scroll over another screen's grid, which can be larger than it, or stops that.
+ * Set on the element rather than by a render, since the next fit measures it at once.
+ */
+export function scrollOverOwnerGrid(container: HTMLElement | null, scrolls: boolean): void {
+  if (!container) return;
+  container.style.overflow = scrolls ? 'auto' : '';
+  container.style.paddingBottom = scrolls ? OWNER_LINE_ROOM : '';
+}
+
+/** The grid that would fill `container` while another screen's grid is drawn in it. */
+export function proposeOwnGrid(container: HTMLElement, fit: FitAddon): ITerminalDimensions | undefined {
+  const { scrollLeft, scrollTop } = container;
+  scrollOverOwnerGrid(container, false);
+  container.style.overflow = 'hidden';
+  const grid = fit.proposeDimensions();
+  scrollOverOwnerGrid(container, true);
+  container.scrollTo(scrollLeft, scrollTop);
+  return grid;
 }

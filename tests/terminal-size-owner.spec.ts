@@ -1,0 +1,155 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { xtermEvaluate } from './terminalXterm';
+
+// The window's half of "one screen sets a terminal's size"; the host's half is terminalSizeOwners.test.ts.
+const now = new Date(0).toISOString();
+const project = { id: 620, name: 'Size fixture', path: '/tmp/size-fixture', active: true, created_at: now, updated_at: now };
+const session = {
+  id: 'size-session', name: 'Size pane', worktreePath: project.path, prompt: '', status: 'stopped', createdAt: now, lastActivity: now,
+  output: [], jsonMessages: [], isRunning: false, permissionMode: 'ignore', projectId: project.id, displayOrder: 0, isFavorite: false,
+  toolType: 'none', archived: false,
+  gitStatus: { state: 'clean', ahead: 0, behind: 0, hasUncommittedChanges: false, hasUntrackedFiles: false, filesChanged: 0 },
+};
+const panel = (id: string, title: string, position: number, isActive: boolean) => ({
+  id, sessionId: session.id, type: 'terminal', title,
+  state: { isActive, hasBeenViewed: true, customState: { isInitialized: true } },
+  metadata: { createdAt: now, lastActiveAt: now, position, permanent: false },
+});
+// The Pane's own dock shell, which every Pane has.
+const dock = { ...panel('size-dock', 'Terminal', 0, false), state: { isActive: false, hasBeenViewed: true, customState: { isInitialized: false } }, metadata: { createdAt: now, lastActiveAt: now, position: 0, permanent: true } };
+const main = panel('size-main', 'Main', 1, true);
+const other = panel('size-other', 'Other', 2, false);
+const PHONE = { cols: 48, rows: 27, viewerId: 'phone', label: 'iPhone' };
+
+interface Resize { cols: number; rows: number; claim: boolean; owned: boolean }
+
+declare global {
+  interface Window {
+    __sizeHost?: { resizes: Resize[]; phoneTakesIt(): void; phoneLeaves(): void };
+  }
+}
+
+/** A host that gives the size to whoever used the terminal last, and announces it. */
+async function open(page: Page): Promise<Locator> {
+  await installElectronApiMock(page, {
+    platform: 'darwin', initialConfig: {}, initialProjects: [project], initialSessions: [session], initialPanels: [dock, main, other],
+    initialTerminalStates: { [main.id]: { scrollbackBuffer: 'ready\r\n' }, [other.id]: { scrollbackBuffer: 'ready\r\n' } },
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.evaluate(({ panelId, phone }) => {
+    const invoke = window.electronAPI.invoke;
+    // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+    const mock = (window as typeof window & {
+      __paneTestElectronMock: { emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }): void };
+    }).__paneTestElectronMock;
+    let mine = { cols: 80, rows: 24, viewerId: 'window', label: 'studio' };
+    let phoneOwns = false;
+    const resizes: Resize[] = [];
+    window.__sizeHost = {
+      resizes,
+      phoneTakesIt: () => { phoneOwns = true; mock.emitTerminalSize({ panelId, ...phone }); },
+      phoneLeaves: () => { phoneOwns = false; mock.emitTerminalSize({ panelId, ...mine }); },
+    };
+    window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
+      if (channel !== 'terminal:resize' || args[0] !== panelId) return invoke(channel, ...args);
+      // SAFETY: the app's own resize request, whose shape this spec checks below.
+      const options = args[3] as { claim: boolean; viewerId: string };
+      mine = { ...mine, cols: Number(args[1]), rows: Number(args[2]), viewerId: options.viewerId };
+      if (options.claim) phoneOwns = false;
+      resizes.push({ cols: mine.cols, rows: mine.rows, claim: options.claim, owned: !phoneOwns });
+      return Promise.resolve({ ...(phoneOwns ? phone : mine), owned: !phoneOwns });
+    };
+  }, { panelId: main.id, phone: PHONE });
+  await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  const tab = page.getByRole('tabpanel', { name: main.title });
+  await expect(tab.locator('.xterm-screen')).toBeVisible({ timeout: 15_000 });
+  await settled(tab);
+  return tab;
+}
+
+const settled = (tab: Locator) => expect(tab.getByTestId('terminal-activation-mask')).toHaveCount(0, { timeout: 15_000 });
+const grid = (tab: Locator) => xtermEvaluate(tab, terminal => `${terminal.cols}x${terminal.rows}`);
+const resizes = (page: Page) => page.evaluate(() => window.__sizeHost!.resizes);
+const line = (tab: Locator) => tab.getByTestId('terminal-size-owner');
+
+test('opening a terminal takes its size, and the window follows a phone that takes it', async ({ page }) => {
+  const tab = await open(page);
+  expect((await resizes(page))[0]).toMatchObject({ claim: true, owned: true });
+  await expect(line(tab)).toHaveCount(0);
+
+  await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+  await expect.poll(() => grid(tab)).toBe('48x27');
+  await expect(line(tab)).toHaveText('Sized to fit iPhone. Click to fit this window.');
+  await settled(tab);
+
+  // A new window shape is reported, and changes nothing here until someone uses the terminal.
+  const viewport = page.viewportSize()!;
+  const before = (await resizes(page)).length;
+  await page.setViewportSize({ width: viewport.width - 120, height: viewport.height - 80 });
+  await expect.poll(async () => (await resizes(page)).length).toBeGreaterThan(before);
+  expect((await resizes(page)).slice(before).every(resize => !resize.claim)).toBe(true);
+  expect(await grid(tab)).toBe('48x27');
+});
+
+for (const [how, use] of [
+  ['clicking the line', (_page: Page, tab: Locator) => line(tab).click()],
+  ['clicking in it', (_page: Page, tab: Locator) => tab.locator('.xterm-screen').click()],
+  ['typing in it', async (page: Page, tab: Locator) => { await tab.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('a'); }],
+] as const) {
+  test(`${how} takes the size back`, async ({ page }) => {
+    const tab = await open(page);
+    const fitted = await grid(tab);
+    await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+    await expect(line(tab)).toBeVisible();
+    await settled(tab);
+
+    await use(page, tab);
+    await expect.poll(() => grid(tab)).toBe(fitted);
+    await expect(line(tab)).toHaveCount(0);
+  });
+}
+
+test('a modifier key alone is not typing', async ({ page }) => {
+  const tab = await open(page);
+  await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+  await settled(tab);
+  await tab.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Shift');
+  await page.keyboard.press('Meta');
+  expect((await resizes(page)).at(-1)).toMatchObject({ owned: false });
+  await expect(line(tab)).toBeVisible();
+});
+
+test('the window fits again when the phone leaves, without claiming', async ({ page }) => {
+  const tab = await open(page);
+  const fitted = await grid(tab);
+  await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+  await expect(line(tab)).toBeVisible();
+  await settled(tab);
+  const before = (await resizes(page)).length;
+
+  await page.evaluate(() => window.__sizeHost!.phoneLeaves());
+  await expect.poll(() => grid(tab)).toBe(fitted);
+  await expect(line(tab)).toHaveCount(0);
+  await settled(tab);
+  expect((await resizes(page)).slice(before).some(resize => resize.claim)).toBe(false);
+});
+
+test('a hidden tab leaves the phone its size, and takes it when shown', async ({ page }) => {
+  const tab = await open(page);
+  const fitted = await grid(tab);
+  await page.getByRole('tab', { name: other.title }).click();
+  await settled(page.getByRole('tabpanel', { name: other.title }));
+  const before = (await resizes(page)).length;
+  await page.evaluate(() => window.__sizeHost!.phoneTakesIt());
+  await page.waitForTimeout(500);
+  expect((await resizes(page)).length).toBe(before);
+
+  await page.getByRole('tab', { name: main.title }).click();
+  await expect.poll(() => grid(tab)).toBe(fitted);
+  await expect(line(tab)).toHaveCount(0);
+  expect((await resizes(page))[before]).toMatchObject({ claim: true });
+});
