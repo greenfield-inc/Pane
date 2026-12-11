@@ -25803,7 +25803,7 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "Never set a value someone pasted into the chat; ask with `runpane secrets request` instead, so the value stays out of the transcript.",
-        "A name that comes from 1Password fails with SECRET_IS_REFERENCE: only the person changes those, in Settings > Secrets.",
+        "A value for a name that comes from 1Password fails with SECRET_IS_REFERENCE: only the person changes what it points at, in Settings > Secrets. --site with nothing on stdin still saves its website.",
         "A secret the person keeps to its website fails with SECRET_IS_LOGIN: only the person changes it, or keeps one to its website, in Settings > Secrets.",
         "There is no MCP tool for this command: MCP arguments land in the transcript.",
         "Runs on this machine only: `runpane workspace <machine> secrets ...` is refused. Use `runpane workspace <machine> exec -- runpane secrets ...` for another machine."

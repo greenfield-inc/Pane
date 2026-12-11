@@ -84,7 +84,8 @@ name and the reference. To get the reference, open the item in 1Password and cho
 Pane refuses a reference that contains `$`, braces or a line break.
 
 Agents can't add or change a reference. `runpane secrets set` on a name that comes
-from 1Password fails with `SECRET_IS_REFERENCE`.
+from 1Password fails with `SECRET_IS_REFERENCE` when it carries a value. With `--site`
+and no value it saves the [website](#websites), as for any secret.
 
 ### Move a typed secret to 1Password
 
@@ -268,7 +269,7 @@ The other `ERR_BROWSER_*` codes of a fill are in [Filling secrets](BROWSER_AGENT
 | `ERR_BROWSER_CONFIRM_SITE` | `browser fill` was about to put a secret on a site it isn't saved for, or on a page that is not encrypted. Nothing was filled. | Check the two addresses in the message. If the page is the right one, run it again with `--confirm-site`. |
 | `SECRET_UNREADABLE` | Pane could not read a stored value (a typed secret or a leased one), for example because the keychain is locked. | Unlock the login keychain (macOS). Otherwise set a typed secret again with `runpane secrets set`, or end the lease in Settings → Secrets and run `runpane secrets lease --project <p> <NAME>`. |
 | `SECRET_LEASE_ENDED` | The secret comes from 1Password and has no live lease on this machine. Nothing was run. | Run `runpane secrets lease --project <p> <NAME...>`, and the person approves it on the card, or run with `--only` and the typed names you need. |
-| `SECRET_IS_REFERENCE` | `secrets set` named a secret that comes from 1Password. Nothing was changed. | Run `runpane secrets lease --project <p> <NAME>` to use it, or remove the reference in Settings → Secrets first. |
+| `SECRET_IS_REFERENCE` | `secrets set` had a value for a secret that comes from 1Password. Nothing was changed. | Run `runpane secrets lease --project <p> <NAME>` to use it, or remove the reference in Settings → Secrets first. |
 | `SECRET_NOT_REFERENCE` | A lease named a secret that is not a 1Password reference on this computer. Nothing was leased. | Add it in Settings → Secrets with **Add from 1Password**, then start the lease again. |
 | `SECRET_LEASE_NEEDS_DESKTOP` | A lease was started somewhere other than Pane on a computer, such as the phone or a headless host. Nothing was leased. | Press **Start lease** on the card in Pane on your Mac or PC. |
 | `SECRET_LEASE_REFUSED` | A machine on the lease refused it or could not be reached, for example because it is shared with "Everyone on tailnet". Nothing was stored there, and a lease the asking machine could not take ends everywhere. | Set that machine to "Only me" in Settings → Workspaces, or lease without it. |
