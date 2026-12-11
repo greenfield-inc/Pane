@@ -54,7 +54,7 @@ irm https://runpane.com/install.ps1 | iex
 <div align="center">
 
 <a href="https://runpane.com" title="Click on this image to see more themes and demo">
-  <img src="assets/readme-remote-pane.png" alt="Pane on a Mac: a Session asks which dark mode to ship, with both looks open in Pane's browser. The same question is open in Pane's phone app and on an Apple Watch." title="Pane on desktop, phone and watch" width="100%">
+  <img src="assets/readme-remote-pane.png" alt="Pane on a Mac: a Session asks which dark mode to ship, with both looks open in Pane's browser. The same question is open in Pane's iPhone app and on an Apple Watch." title="Pane on desktop, phone and watch" width="100%">
 </a>
 
 [![AGPL-3.0 License](https://img.shields.io/badge/License-AGPL--3.0-555555.svg?labelColor=333333&color=666666)](./LICENSE)
@@ -77,6 +77,13 @@ irm https://runpane.com/install.ps1 | iex
 - **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back.
 - **Keep API keys out of the chat.** An agent asks for a key on a masked card, and [Pane hands it to the command](docs/PANE_SECRETS.md) that needs it. It works with 1Password too.
 - **Review and ship in the same window.** Read the diff, then commit, rebase and merge from the keyboard.
+
+<p align="center">
+  <img src="assets/readme-devices.png" alt="Pane on a foldable phone with Approvals beside the sidebar, iPhone home-screen widgets, an Apple Watch asking to approve a push, and a question on Even G2 and Glassly glasses" title="Pane on your foldable, home screen, wrist and glasses" width="100%">
+</p>
+<p align="center">
+  <sub>Two columns on a foldable, widgets on iPhone and Android, approvals on Apple Watch, and your agents' questions on Even G2 and Glassly glasses.</sub>
+</p>
 
 Agents can start other agents, open Panes, use browser tabs, ask you a question, and commit and push, through the [`runpane` command](#agent-operable-cli) and an [MCP server](docs/PANE_MCP.md).
 
