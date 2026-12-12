@@ -7003,10 +7003,8 @@ async function archiveSessionPanes(
         kind: 'archive';
         pane: Session;
         base: { paneId: string; name: string; worktreePath: string };
-        removesWorktree: boolean;
         repoKey: string;
         pr: RunpanePaneArchivePrStatus;
-        safetyCheck: RunpanePaneArchiveSafetyCheck;
       };
 
   // Phase 1: bounded read-only pre-check (and full dry-run) with deduplicated per-(repo, remote) fetches.
@@ -7056,13 +7054,16 @@ async function archiveSessionPanes(
         return { kind: 'done', item: { ...base, outcome: 'would-archive', pr, safetyCheck, scratch } };
       }
       const repoKey = services.sessionManager.getProjectForSession(pane.id)?.path ?? String(pane.projectId);
-      return { kind: 'archive', pane, base, removesWorktree, repoKey, pr, safetyCheck };
+      return { kind: 'archive', pane, base, repoKey, pr };
     } catch (error) {
       return { kind: 'done', item: { ...base, outcome: 'failed', error: error instanceof Error ? error.message : String(error) } };
     }
   });
 
   // Phase 2: actual removals, serialized FIFO per repository while preserving input order.
+  // Revalidate live local safety inside the repository lock right before removal so edits,
+  // unsent input, new commits, or agent turns started while other panes were checked/removed
+  // are never bypassed. Reusing `fetchedRemotes` avoids redundant network fetches.
   const repoArchiveChains = new Map<string, Promise<void>>();
   const withRepoArchiveLock = <T>(repoKey: string, task: () => Promise<T>): Promise<T> => {
     const prev = repoArchiveChains.get(repoKey) ?? Promise.resolve();
@@ -7079,14 +7080,42 @@ async function archiveSessionPanes(
       if (entry.kind === 'done') return entry.item;
       return withRepoArchiveLock(entry.repoKey, async () => {
         try {
-          const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, entry.pane, entry.removesWorktree);
+          const currentPane = services.sessionManager.getSession(entry.pane.id);
+          if (!currentPane) {
+            return { paneId: entry.pane.id, outcome: 'skipped', skipped: { code: 'missing-pane', message: 'Pane no longer exists.' } };
+          }
+          if (currentPane.archived) {
+            return { ...entry.base, outcome: 'skipped', skipped: { code: 'already-archived', message: 'Pane is already archived.' } };
+          }
+          await assertRemovableWorktree(services, currentPane, removeWorktree);
+          const removesWorktree = removesPaneWorktree(currentPane, removeWorktree);
+          const safetyCheck = await withUnsentInput(
+            withBusyAgents(await computeArchiveSafety(services, currentPane, fetchedRemotes), currentPane.id),
+            currentPane.id,
+          );
+          if (!removesWorktree) safetyCheck.worktreeWillRemain = true;
+          const blockCode = classifyArchiveBlock(safetyCheck, true);
+          if (blockCode) {
+            return {
+              ...entry.base,
+              outcome: 'skipped',
+              skipped: {
+                code: blockCode,
+                message: describeBulkArchiveBlock(blockCode, safetyCheck, currentPane.id, false),
+              },
+              pr: entry.pr,
+              safetyCheck,
+            };
+          }
+
+          const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, currentPane, removesWorktree);
           const cleanupOk = isArchiveCleanupOk(cleanup.worktreeCleanup);
           return {
             ...entry.base,
             outcome: cleanupOk ? 'archived' : 'failed',
             error: cleanupOk ? undefined : `Pane was archived but its worktree could not be removed${cleanup.cleanupError ? `: ${cleanup.cleanupError}` : '.'}`,
             pr: entry.pr,
-            safetyCheck: entry.safetyCheck,
+            safetyCheck,
             ...cleanup,
           };
         } catch (error) {
