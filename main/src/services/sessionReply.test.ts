@@ -5,7 +5,7 @@ import { createReplyProbe, type ReplyProbeSources } from './sessionReply';
 const locator: TranscriptLocator = { agent: 'claude', cwd: '/work/session' };
 const file = '/home/.claude/projects/work-session/s.jsonl';
 const at = (offset: number, path = file): TranscriptCursor => ({ file: path, id: `1:${path.length}`, offset });
-const finished = (endedWithText: boolean | undefined, cursor = at(100)): FinishedTurns => ({ endedWithText, cursor });
+const finished = (endedWithText: boolean | undefined, cursor = at(100)): FinishedTurns => ({ endedWithText, text: endedWithText ? 'Reply.' : undefined, cursor });
 type Read = (locator: TranscriptLocator, known: readonly TranscriptCursor[]) => Promise<FinishedTurns>;
 /** The offset of `path`'s cursor among those the reader was given. */
 const offsetIn = (known: readonly TranscriptCursor[], path = file) => known.find(cursor => cursor.file === path)?.offset;
@@ -31,8 +31,8 @@ describe('the reply probe for a terminal Session agent', () => {
     const readTurns = vi.fn<Read>(async (_locator, known) => finished(true, at((offsetIn(known) ?? 0) + 100)));
     const probe = createReplyProbe(sources({ readTurns }));
 
-    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true });
-    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true });
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true, text: 'Reply.' });
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true, text: 'Reply.' });
     // The first judgment reads with no cursor; the next starts where the first one stopped.
     expect(readTurns.mock.calls.map(call => offsetIn(call[1]))).toEqual([undefined, undefined, 100, 100]);
   });
@@ -89,7 +89,7 @@ describe('the reply probe for a terminal Session agent', () => {
     const b = probe.turnEnded('panel');
     await vi.waitFor(() => expect(readTurns).toHaveBeenCalledTimes(1));
     release();
-    await expect(a).resolves.toEqual({ replied: true });
+    await expect(a).resolves.toEqual({ replied: true, text: 'Reply.' });
     // B never read A's rows again, so it did not credit A's reply to itself.
     await expect(b).resolves.toEqual({ replied: false });
     expect(readTurns.mock.calls.map(call => offsetIn(call[1]))).toEqual([0, 0, 100, 100, 100, 100]);
@@ -120,7 +120,7 @@ describe('the reply probe for a terminal Session agent', () => {
 
   it('waits for a transcript written just after the tab went idle, and gives up without evidence', async () => {
     const delayed = [undefined, undefined, true, true].map(value => finished(value));
-    await expect(createReplyProbe(sources({ readTurns: async () => delayed.shift()! })).turnEnded('panel')).resolves.toEqual({ replied: true });
+    await expect(createReplyProbe(sources({ readTurns: async () => delayed.shift()! })).turnEnded('panel')).resolves.toEqual({ replied: true, text: 'Reply.' });
 
     // Never found: no evidence of a message, so no bold, and the cursors stay as they were.
     const readTurns = vi.fn<Read>(async () => finished(undefined, at(500)));
@@ -132,6 +132,11 @@ describe('the reply probe for a terminal Session agent', () => {
     // Unreadable, or nowhere to look: no evidence either.
     await expect(createReplyProbe(sources({ readTurns: async () => { throw new Error('EACCES'); } })).turnEnded('panel')).resolves.toEqual({ replied: false });
     await expect(createReplyProbe(sources({ locatorOf: () => undefined })).turnEnded('panel')).resolves.toEqual({ replied: false });
+  });
+
+  it('says when the turns that ended with text were all cut off', async () => {
+    const readTurns = async () => ({ endedWithText: true, cursor: at(100) });
+    await expect(createReplyProbe(sources({ readTurns })).turnEnded('panel')).resolves.toEqual({ replied: true, cutOff: true });
   });
 
   it('counts every finished turn of a terminal agent Pane has no transcript reader for (a documented limit, D-2)', async () => {

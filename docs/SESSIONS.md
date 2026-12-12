@@ -641,9 +641,11 @@ record, `{ text, at }`, in summary lists too. `text` is the start of the last
 message the Session's own agent finished, as one line of plain text with the
 Markdown removed, at most 160 characters; `at` is when that turn ended. Pane saves
 it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
-that ends without a message leaves it as it was. It is absent until the agent's
-first message, and after a message from a terminal agent whose transcript Pane
-can't read.
+that ends without a message leaves it as it was, and so does one cut off partway
+(Stop, Esc, a crash or an error), even when it counts as unread. It is absent
+until the agent's first message, after a message from a terminal agent whose
+transcript Pane can't read, and once a chat moves to another conversation
+(`/clear`, `/resume`, or a profile change that starts a new one).
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement

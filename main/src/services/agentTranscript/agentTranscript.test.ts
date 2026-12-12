@@ -307,6 +307,37 @@ describe('readFinishedTurns', () => {
     await expect(readFinishedTurns(claudeLocator(), known(cursor), false)).resolves.toMatchObject({ endedWithText: true, text: 'First part.\nSecond part.' });
   });
 
+  it('counts a cut-off Claude reply as before, but gives the finished message before it', async () => {
+    const { file, cursor } = await afterEarlierTurn();
+    const stopped = [prompt('two', '2026-09-27T18:41:00.000Z'), say('msg_2', 'Thinking', '2026-09-27T18:41:01.000Z'), claude.user('[Request interrupted by user]', '2026-09-27T18:41:02.000Z', { origin: undefined })];
+    append(file, stopped);
+    const cut = await readFinishedTurns(claudeLocator(), known(cursor), true);
+    expect(cut.endedWithText).toBe(true);
+    expect(cut.text).toBeUndefined();
+
+    append(file, [prompt('three', '2026-09-27T18:42:00.000Z'), say('msg_3', 'All done.', '2026-09-27T18:42:01.000Z'), ...stopped]);
+    await expect(readFinishedTurns(claudeLocator(), known(cut.cursor), true)).resolves.toMatchObject({ endedWithText: true, text: 'All done.' });
+  });
+
+  it('never gives Claude\'s own error text as the agent\'s message', async () => {
+    const { file, cursor } = await afterEarlierTurn();
+    append(file, [prompt('two', '2026-09-27T18:41:00.000Z'), { ...say('msg_2', 'API Error: Can\'t reach the API server', '2026-09-27T18:41:01.000Z'), isApiErrorMessage: true }]);
+    const failed = await readFinishedTurns(claudeLocator(), known(cursor), true);
+    expect(failed.endedWithText).toBe(true);
+    expect(failed.text).toBeUndefined();
+  });
+
+  it('counts a cut-off Codex reply as before, but gives no message for it', async () => {
+    const runStartedAt = writtenAt.getTime() - 60_000;
+    writeCodex('thread', [
+      codex.meta(worktree, '2026-09-27T18:40:00.000Z'), codex.user('go', '2026-09-27T18:40:01.000Z'), codex.assistant('Looking at', '2026-09-27T18:40:02.000Z'),
+      { timestamp: '2026-09-27T18:40:03.000Z', type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted' } },
+    ]);
+    const cut = await readFinishedTurns(codexLocator(), known(undefined), true, runStartedAt);
+    expect(cut.endedWithText).toBe(true);
+    expect(cut.text).toBeUndefined();
+  });
+
   it('credits a short turn whose reply was written before Pane even saw it working', async () => {
     const { file, cursor } = await afterEarlierTurn();
     // Prompt and reply both land before anything on the host reacts; the cursor is from the earlier judgment.

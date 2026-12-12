@@ -247,6 +247,27 @@ describe('chat tab manager', () => {
     for (const event of sent) expect(event).not.toHaveProperty('turnText');
   });
 
+  it('marks a reply that Stop or a crash cut off, and not the next whole one', { timeout: 30_000 }, async () => {
+    const statuses: Array<PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean }> = [];
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    // Starting the agent reads as working, then idle.
+    statuses.length = 0;
+    const ended = () => statuses.filter(event => event.turnEndedWithText !== undefined);
+    manager.send('p1', { operationId: 'op-1', text: 'slow' });
+    await expect.poll(() => replyText(manager.view('p1'))).toContain('.');
+    await manager.cancel('p1');
+    await expect.poll(() => ended().length).toBe(1);
+    expect(ended()[0]).toMatchObject({ turnEndedWithText: true, turnCutOff: true });
+    manager.send('p1', { operationId: 'op-2', text: 'hello' });
+    await expect.poll(() => ended().length).toBe(2);
+    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello' });
+    manager.send('p1', { operationId: 'op-3', text: 'crash' });
+    await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('failed');
+    expect(ended().slice(2).filter(event => event.turnEndedWithText && !event.turnCutOff)).toEqual([]);
+  });
+
   it('passes a picked Session reference to the agent alongside the visible message', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));
@@ -1270,12 +1291,15 @@ describe('chat tab manager', () => {
   });
 
   it('shows nothing of the old conversation while /clear starts a fresh one', async () => {
-    const { manager, store, directory } = harness();
+    const onConversationChanged = vi.fn();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onConversationChanged });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     manager.send('p1', { operationId: 'a', text: 'hello' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+    expect(onConversationChanged).not.toHaveBeenCalled();
     const clearing = manager.clear('p1');
+    await expect.poll(() => onConversationChanged.mock.calls).toEqual([['p1']]);
     await expect.poll(() => manager.view('p1', 0, false).status).toBe('starting');
     expect(manager.view('p1', 200, false).transcript).toBeUndefined();
     await clearing;

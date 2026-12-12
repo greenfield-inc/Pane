@@ -63,9 +63,14 @@ export function setupEventListeners(services: AppServices): void {
     sendRendererEvent('orchestration-sessions:overview-updated', change);
   });
   // A chat tab's idle carries whether its turn ended with text, and that text; a terminal tab's transcript is read on the host.
-  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean; turnText?: string }) => {
-    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, { turnEndedWithText: change.turnEndedWithText, turnText: change.turnText }).catch(error => {
+  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean }) => {
+    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, change).catch(error => {
       console.error('[Sessions] Failed to persist live activity:', error);
+    });
+  });
+  terminalPanelManager.on('conversation-changed', (panelId: string) => {
+    void orchestrationSessionManager?.forgetLatestMessage(panelId).catch(error => {
+      console.error('[Sessions] Failed to drop the latest message of a conversation that was left:', error);
     });
   });
 

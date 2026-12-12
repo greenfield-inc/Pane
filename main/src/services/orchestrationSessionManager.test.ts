@@ -3318,7 +3318,7 @@ describe('OrchestrationSessionManager', () => {
     });
 
     describe('latest message', () => {
-      const turn = async (fixture: ReturnType<typeof createFixture>, panelId: string, evidence?: { turnEndedWithText: boolean; turnText?: string }) => {
+      const turn = async (fixture: ReturnType<typeof createFixture>, panelId: string, evidence?: { turnEndedWithText: boolean; turnText?: string; turnCutOff?: boolean }) => {
         await fixture.manager.notifyLiveActivity(panelId, 'working');
         await fixture.manager.notifyLiveActivity(panelId, 'idle', evidence);
       };
@@ -3359,6 +3359,35 @@ describe('OrchestrationSessionManager', () => {
         expect(changed).toHaveBeenCalledWith({ sessionId: created.session.id, kind: 'replied' });
         expect(sessionIsUnread(await record())).toBe(false);
         expect((await record()).agentRepliedAt).toBeUndefined();
+      });
+
+      it('keeps the last finished message when a chat or terminal reply is cut off, which still counts as unread', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Stopped lead');
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'QA passed.' });
+        const finished = (await listed(fixture.manager, created.session.id)).latestMessage;
+        await fixture.manager.notifyViewed(created.internalSession.id);
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'Thinking', turnCutOff: true });
+        expect(sessionIsUnread(await record())).toBe(true);
+        expect((await record()).latestMessage).toEqual(finished);
+
+        await fixture.manager.notifyViewed(created.internalSession.id);
+        fixture.manager.setReplyProbe({ turnEnded: async () => ({ replied: true, cutOff: true }) });
+        await turn(fixture, created.panel.id);
+        expect(sessionIsUnread(await record())).toBe(true);
+        expect((await record()).latestMessage).toEqual(finished);
+      });
+
+      it('is dropped when the lead\'s chat moves to another conversation, leaving unread alone', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Cleared lead');
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'Old news.' });
+        const changed = vi.fn();
+        fixture.manager.on('changed', changed);
+        await fixture.manager.forgetLatestMessage('some-other-tab');
+        expect(changed).not.toHaveBeenCalled();
+        await fixture.manager.forgetLatestMessage(created.panel.id);
+        expect(await listed(fixture.manager, created.session.id)).not.toHaveProperty('latestMessage');
+        expect(changed.mock.calls).toEqual([[{ sessionId: created.session.id, kind: 'cleared' }]]);
+        expect(sessionIsUnread(await record())).toBe(true);
       });
 
       it('is absent once the newest reply is one Pane cannot read', async () => {

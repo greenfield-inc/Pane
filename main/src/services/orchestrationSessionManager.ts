@@ -147,7 +147,7 @@ import { releaseMoveHolds } from './sessionMove/restore';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import type { MobileAlertSubject } from '../daemon/mobilePushSender';
 import { messagePreview } from './messagePreview';
-import { createReplyProbe, hostReplyProbeSources, type ReplyProbe } from './sessionReply';
+import { createReplyProbe, hostReplyProbeSources, type ReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor } from './agentTranscript';
 
 /** The desktop's saved machines, as the Session manager reads remote members through them. */
@@ -1874,9 +1874,9 @@ export class OrchestrationSessionManager extends EventEmitter {
    * Persist meaningful live state transitions and notify visible overviews. When a Session's own
    * agent finishes a turn that ended with a message the person can read, stamps `agentRepliedAt`
    * with the time the turn ended, so the sidebar bolds the Session until it is opened, and keeps the
-   * message's preview as `latestMessage`.
+   * message's preview as `latestMessage` unless the turn was cut off.
    */
-  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string } = {}): Promise<void> {
+  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean } = {}): Promise<void> {
     const endedTurns: Array<{ sessionId: string; turn: number; endedAt: string }> = [];
     await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
@@ -1912,7 +1912,7 @@ export class OrchestrationSessionManager extends EventEmitter {
           if (evidence.turnEndedWithText === true) {
             nextRecord.readState.replied = turn;
             nextRecord.agentRepliedAt = now;
-            nextRecord.latestMessage = latestMessage(evidence.turnText, now);
+            nextRecord.latestMessage = latestMessageAfter(current, { text: evidence.turnText, cutOff: evidence.turnCutOff }, now);
           } else if (evidence.turnEndedWithText === undefined) {
             endedTurns.push({ sessionId: current.id, turn, endedAt: now });
           }
@@ -1932,7 +1932,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     for (const ended of endedTurns) {
       const reply = await this.replyProbe.turnEnded(panelId);
       if (reply.replied) {
-        await this.stampAgentReply(ended.sessionId, ended.turn, ended.endedAt, reply.text);
+        await this.stampAgentReply(ended.sessionId, ended.turn, ended.endedAt, reply);
       }
     }
   }
@@ -1960,15 +1960,29 @@ export class OrchestrationSessionManager extends EventEmitter {
    * Records turn `turn` as a reply, unless a later reply came after it. With a view after it the
    * person has read it, so only the latest message changes.
    */
-  private async stampAgentReply(sessionId: string, turn: number, at: string, text: string | undefined): Promise<void> {
+  private async stampAgentReply(sessionId: string, turn: number, at: string, reply: TurnReply): Promise<void> {
     await withLock('orchestration-sessions', async () => {
       const data = this.store.read();
       const current = data.sessions.find(session => session.id === sessionId);
       const state = current?.readState;
       if (!current || !state || turn <= state.replied) return;
-      const latest = { ...current, latestMessage: latestMessage(text, at) };
-      this.store.write(replaceSession(data, turn <= state.viewed ? latest : { ...latest, readState: { ...state, replied: turn }, agentRepliedAt: at }));
+      const seen = turn <= state.viewed;
+      if (seen && reply.cutOff) return;
+      const latest = { ...current, latestMessage: latestMessageAfter(current, reply, at) };
+      this.store.write(replaceSession(data, seen ? latest : { ...latest, readState: { ...state, replied: turn }, agentRepliedAt: at }));
       this.emit('changed', { sessionId, kind: 'replied' });
+    });
+  }
+
+  /** Drops the latest message of the Session this tab leads: the tab's conversation no longer has it. */
+  async forgetLatestMessage(panelId: string): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = data.sessions.find(session => session.panelIds[session.agent] === panelId);
+      if (!current?.latestMessage) return;
+      this.store.write(replaceSession(data, { ...current, latestMessage: undefined }));
+      this.emit('changed', { sessionId: current.id, kind: 'cleared' });
     });
   }
 
@@ -2959,8 +2973,9 @@ function viewedReadState(state: SessionReadState | undefined): SessionReadState 
   return { ...state, clock: state.clock + 1, viewed: state.clock + 1 };
 }
 
-/** A finished message as the record keeps it; undefined when Pane could not read its text. */
-function latestMessage(text: string | undefined, at: string): OrchestrationSessionRecord['latestMessage'] {
+/** The record's latest message after a reply: unchanged by one cut off, absent when Pane could not read its text. */
+function latestMessageAfter(record: OrchestrationSessionRecord, { text, cutOff }: Pick<TurnReply, 'text' | 'cutOff'>, at: string): OrchestrationSessionRecord['latestMessage'] {
+  if (cutOff) return record.latestMessage;
   const preview = text && messagePreview(text);
   return preview ? { text: preview, at } : undefined;
 }

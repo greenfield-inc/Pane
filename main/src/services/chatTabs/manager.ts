@@ -71,7 +71,9 @@ export interface ChatTabManagerOptions {
   launcher: ChatTabLauncher;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
   spoolDirectory: string;
-  onStatus?: (event: PanelAgentStatusEvent & { turnText?: string }) => void;
+  onStatus?: (event: PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean }) => void;
+  /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
+  onConversationChanged?: (panelId: string) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
   onView?: (view: ChatTabView) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
@@ -99,6 +101,8 @@ interface Tab {
   generation: number;
   /** The text the last turn that ended ended with, if any; goes with the next idle status, then forgotten. */
   turnText?: string;
+  /** That turn was stopped or failed partway, so its text is not a finished message. */
+  turnCutOff?: boolean;
   /** The live runtime's generation; 0 once released, so late callbacks from a stopped runtime are ignored. */
   run: number;
   runtime?: ChatTabRuntime;
@@ -562,7 +566,7 @@ export class ChatTabManager {
         if (!keep) Object.assign(next, { acpSessionId: undefined, turn: undefined, turnTimes: undefined, clearedAt: undefined, banner: undefined, open: undefined });
         return next;
       });
-      if (!keep) forgetConversation(tab);
+      if (!keep) this.leaveConversation(panelId, tab);
       // A new conversation is given only the outgoing one's transcript, never this tab's own earlier one (review F-3).
       if (!keep && request.newConversation?.transcript) this.queueTranscript(panelId, request.newConversation.transcript, request.newConversation.reason);
       this.publish(panelId);
@@ -697,7 +701,7 @@ export class ChatTabManager {
       // The release clears the runtime at once; the state below is saved before anything can start again,
       // so a send or a view during the stop starts the new conversation, never the old one.
       const releasing = this.release(tab);
-      forgetConversation(tab);
+      this.leaveConversation(panelId, tab);
       const interrupted = this.required(panelId).turn;
       tab.notice = undefined;
       tab.ownTurnStartedAt = undefined;
@@ -885,7 +889,7 @@ export class ChatTabManager {
     if (open) throw new PaneError('CHAT_RESUME_OPEN_ELSEWHERE', `That conversation is open in tab "${open.title}", so it was not opened here.`, 'Switch to that tab, or close it first and pick again.');
     console.log(`[ChatTabs] ${panelId} continues conversation ${sessionId}${state.acpSessionId ? ` instead of ${state.acpSessionId}` : ''}.`);
     this.update(panelId, current => ({ ...current, acpSessionId: sessionId, open: undefined, banner: undefined, clearedAt: undefined, turn: undefined }));
-    forgetConversation(this.tab(panelId));
+    this.leaveConversation(panelId, this.tab(panelId));
     await this.restart(panelId);
   }
 
@@ -1078,6 +1082,7 @@ export class ChatTabManager {
         const profiles = (this.options.profilesOn ?? profilesOn)() ? dividerProfiles(ref, undefined) : {};
         this.update(panelId, current => ({ ...current, acpSessionId: undefined, turnTimes: undefined, dividers: [...current.dividers ?? [], { leading: true as const, text, at, ...profiles }].slice(-DIVIDERS_LIMIT) }));
         transcript.divider({ text, at, ...profiles });
+        this.options.onConversationChanged?.(panelId);
         await create();
         // Only now, as it hands over, does the transcript go in the Session folder (review F-7). Without
         // one the private copy is handed over and kept.
@@ -1280,13 +1285,26 @@ export class ChatTabManager {
   private endTurn(panelId: string, tab: Tab, marker: TurnMarker): ChatTabEvent | undefined {
     const ended = tab.transcript?.endTurn(marker);
     // Taken now, before the marker row and before the next prompt drains: the idle status carries it.
-    if (!tab.loading) tab.turnText = ended?.text;
+    if (!tab.loading) {
+      tab.turnText = ended?.text;
+      tab.turnCutOff = CUT_OFF.has(marker.stopReason);
+    }
     const saved = ended?.saved;
     // A turn that ends while history replays is the agent's own, already saved: its rows come back from the replay.
     if (saved && !tab.loading) {
       this.update(panelId, current => current.acpSessionId ? { ...current, turnTimes: withTurnTime(current, current.acpSessionId, saved) } : current);
     }
     return ended?.event;
+  }
+
+  /** The tab moves to another conversation: what it showed is not held through the start. */
+  private leaveConversation(panelId: string, tab: Tab): void {
+    tab.transcript?.dispose();
+    tab.transcript = undefined;
+    tab.held = undefined;
+    // A turn whose idle status is still to come ended in the conversation left behind.
+    tab.turnCutOff = true;
+    this.options.onConversationChanged?.(panelId);
   }
 
   private pausedFile(panelId: string): string { return path.join(this.options.spoolDirectory, safeName(panelId), 'paused.json'); }
@@ -1500,10 +1518,11 @@ export class ChatTabManager {
     // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
     if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnText !== undefined;
     const turnText = event.turnEndedWithText ? tab.turnText : undefined;
-    if (agentState === 'idle') tab.turnText = undefined;
+    const turnCutOff = event.turnEndedWithText ? tab.turnCutOff : undefined;
+    if (agentState === 'idle') tab.turnText = tab.turnCutOff = undefined;
     this.options.send('panel:agentStatus', event);
     // The text itself stays on the host: viewers have it from the transcript.
-    this.options.onStatus?.({ ...event, turnText });
+    this.options.onStatus?.({ ...event, turnText, turnCutOff });
   }
 
   private tab(panelId: string): Tab {
@@ -1542,12 +1561,8 @@ function withAfter(after: string | undefined): Pick<ChatDivider, 'after'> {
   return after ? { after } : {};
 }
 
-/** The tab moves to another conversation: what it showed is not held through the start. */
-function forgetConversation(tab: Tab): void {
-  tab.transcript?.dispose();
-  tab.transcript = undefined;
-  tab.held = undefined;
-}
+/** How a turn ends when it was stopped or failed partway (TurnMarker.stopReason). */
+const CUT_OFF: ReadonlySet<string> = new Set(['cancelled', 'interrupted', 'exited', 'error']);
 
 /** The transcript holds the whole conversation: no start is replaying it. Until then readers get the held window. */
 function replayed(tab: Tab): boolean { return !tab.loading && !tab.starting; }

@@ -153,7 +153,8 @@ export interface OrchestrationSessionRecord {
   agentRepliedAt?: string;
   /**
    * The start of the last message the Session's own agent finished, as one line of plain text, and
-   * when its turn ended. Stored; absent when Pane can't read that message, and on older records.
+   * when its turn ended. Stored; absent when Pane can't read that message, when the chat moved to
+   * another conversation since, and on older records.
    */
   latestMessage?: { text: string; at: string };
   /**

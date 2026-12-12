@@ -27,6 +27,8 @@ export interface TurnReply {
   replied: boolean;
   /** That message; absent for an agent whose transcript Pane can't read. */
   text?: string;
+  /** The turn was stopped or failed partway, so what it wrote is not a finished message. */
+  cutOff?: boolean;
 }
 
 const NO_REPLY: TurnReply = { replied: false };
@@ -102,7 +104,9 @@ export function createReplyProbe(sources: ReplyProbeSources): ReplyProbe {
     }
     // Judged: the next turn is read from where this judgment stopped. Nothing found leaves the cursor.
     if (last?.endedWithText !== undefined && last.cursor) await keep(panelId, known, last.cursor);
-    return settled ? { replied: true, text: last?.text } : NO_REPLY;
+    if (!settled) return NO_REPLY;
+    // Its text was read, so a turn without any finished message was cut off.
+    return last?.text === undefined ? { replied: true, cutOff: true } : { replied: true, text: last.text };
   };
 
   return {

@@ -8,7 +8,9 @@ const CODE_MARK = '\uE000';
 /** The start of a Markdown message as one line of plain text, or undefined when no text is left. */
 export function messagePreview(markdown: string): string | undefined {
   const code: string[] = [];
-  const text = markdown.slice(0, SOURCE_LENGTH)
+  const source = markdown.slice(0, SOURCE_LENGTH);
+  // An inline image (data URL) the cut left unfinished would show as raw data.
+  const text = (markdown.length > SOURCE_LENGTH ? source.replace(/!\[[^\]\n]*\]\([^)\n]*$/, '') : source)
     .replaceAll(CODE_MARK, '')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     // Lines that are only markup: code fences, rules and the line under a table's header.
@@ -16,7 +18,7 @@ export function messagePreview(markdown: string): string | undefined {
     .replace(/(`+)([^`\n]+)\1/g, (_span, _ticks, inner: string) => { code.push(inner.trim()); return CODE_MARK; })
     .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_row, cells: string) => cells.replaceAll('|', ' '))
     .replace(/^[ \t]*(?:>[ \t]*)*(?:#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?)?/gm, '')
-    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1')
     .replace(/<(https?:\/\/[^>\s]+)>/g, '$1')
     .replace(/(\*\*|~~)(?=\S)(.+?)\1/g, '$2')
     .replace(/(?<![\w*])\*(?=[^\s*])([^*\n]+)\*(?![\w*])/g, '$1')
