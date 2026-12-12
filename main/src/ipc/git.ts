@@ -62,9 +62,20 @@ function isValidGitUrl(url: string): boolean {
   return /^(https?:\/\/[\w./:@-]+|ssh:\/\/[\w./:@-]+|git@[\w.-]+:[\w./-]+)(\.git)?$/.test(url);
 }
 
-function extractRepoName(url: string): string {
+function extractRepoName(url: string): string | null {
   const cleaned = url.replace(/\/+$/, '').replace(/\.git$/, '');
-  const lastSegment = cleaned.split('/').pop() || cleaned.split(':').pop() || 'repo';
+  const lastSegment = cleaned.split(/[/:]/).pop() ?? '';
+  if (
+    !lastSegment
+    || lastSegment === '.'
+    || lastSegment === '..'
+    || lastSegment.startsWith('-')
+    || lastSegment.includes('/')
+    || lastSegment.includes('\\')
+    || lastSegment.includes('\0')
+  ) {
+    return null;
+  }
   return lastSegment;
 }
 
@@ -1809,6 +1820,9 @@ export function registerGitHandlers(
     }
 
     const repoName = extractRepoName(url);
+    if (!repoName) {
+      return { success: false, error: 'Invalid repository name derived from URL.' };
+    }
 
     // Detect WSL path (e.g. \\wsl$\Ubuntu\home\user) and configure accordingly
     const wslInfo = parseWSLPath(destDir);
@@ -1834,14 +1848,12 @@ export function registerGitHandlers(
     }
 
     try {
-      // Use double quotes for cross-platform compatibility (single quotes break on Windows cmd.exe)
-      const escapedUrl = url.replace(/"/g, '\\"');
-      const escapedPath = clonePath.replace(/"/g, '\\"');
       const commandRunner = new CommandRunner({ path: actualDestDir, wsl_enabled: wslEnabled, wsl_distribution: wslDistribution });
-      await commandRunner.execAsync(
-        `git clone "${escapedUrl}" "${escapedPath}"`,
+      await commandRunner.execFile(
+        'git',
+        ['clone', '--', url, clonePath],
         actualDestDir,
-        { timeout: 300000, env: { ...process.env, PATH: getShellPath() } }
+        { timeout: 300000, env: { PATH: getShellPath() } }
       );
 
       // Return the original (non-WSL-translated) path so the frontend can use it directly

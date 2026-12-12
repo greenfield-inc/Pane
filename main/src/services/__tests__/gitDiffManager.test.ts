@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -557,5 +557,49 @@ describe('NUL parsers', () => {
     expect(manifest.files.filter(file => file.path === 'conflict.ts')).toEqual([
       expect.objectContaining({ kind: 'unmerged' }),
     ]);
+  });
+});
+
+describe('GitDiffManager command injection defenses', { timeout: 15000 }, () => {
+  it('does not execute shell metacharacters in comparisonBranch', async () => {
+    const cwd = repository();
+    const { manager, runner } = harness(cwd);
+    const marker = join(cwd, 'pwned-branch');
+    const maliciousBranch = `$(touch "${marker}"); touch "${marker}"`;
+
+    await expect(manager.getCommitHistory(cwd, 10, maliciousBranch, runner)).rejects.toThrow();
+    await expect(manager.getGraphCommitHistory(cwd, 'feature', 10, maliciousBranch, runner)).rejects.toThrow();
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('rejects leading-dash comparisonBranch option injection', async () => {
+    const cwd = repository();
+    const { manager, runner } = harness(cwd);
+    const marker = join(cwd, 'pwned-option');
+
+    await expect(manager.getCommitHistory(cwd, 10, `--output=${marker}`, runner)).rejects.toThrow();
+    await expect(manager.getGraphCommitHistory(cwd, 'feature', 10, `--output=${marker}`, runner)).rejects.toThrow();
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it.skipIf(isWindows)('does not execute shell metacharacters in untracked filenames', async () => {
+    const cwd = repository();
+    const { manager, runner } = harness(cwd);
+    const marker1 = join(cwd, 'pwned-dollar');
+    const marker2 = join(cwd, 'pwned-backtick');
+    const dollarFile = '$(touch pwned-dollar).txt';
+    const backtickFile = '`touch pwned-backtick`.txt';
+
+    writeFileSync(join(cwd, dollarFile), 'line1\nline2\n');
+    writeFileSync(join(cwd, backtickFile), 'hello\n');
+
+    const result = await manager.captureWorkingDirectoryDiff(cwd, runner);
+    expect(existsSync(marker1)).toBe(false);
+    expect(existsSync(marker2)).toBe(false);
+    expect(result.changedFiles).toEqual(expect.arrayContaining([dollarFile, backtickFile]));
+    expect(result.stats.filesChanged).toBe(2);
+    expect(result.stats.additions).toBe(3);
+    expect(result.diff).toContain('+line1');
+    expect(result.diff).toContain('+hello');
   });
 });

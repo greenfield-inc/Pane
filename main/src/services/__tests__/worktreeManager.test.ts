@@ -576,4 +576,39 @@ describe('removeWorktreeAtPath reports a worktree removed only when its folder i
     }
   });
 });
+
+describe('WorktreeManager.getLastCommits', () => {
+  it('uses execFile with bounded integer count instead of shell interpolation', async () => {
+    const execFile = vi.fn(async () => ({
+      stdout: 'abc123|init|2026-01-01 00:00:00 +0000|Test\n 1 file changed, 2 insertions(+)\n',
+      stderr: '',
+      exitCode: 0,
+    }));
+    const execAsync = vi.fn();
+    const runner = partialMock<CommandRunner>({ execFile, execAsync });
+
+    const commits = await new WorktreeManager().getLastCommits('/repo', 5, runner);
+    expect(execAsync).not.toHaveBeenCalled();
+    expect(execFile).toHaveBeenCalledWith(
+      'git',
+      ['log', '-n', '5', '--pretty=format:%H|%s|%ai|%an', '--shortstat'],
+      '/repo',
+    );
+    expect(commits).toHaveLength(1);
+    expect(commits[0].hash).toBe('abc123');
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects invalid commit count %s without invoking git',
+    async (badCount) => {
+      const execFile = vi.fn();
+      const execAsync = vi.fn();
+      const runner = partialMock<CommandRunner>({ execFile, execAsync });
+
+      await expect(new WorktreeManager().getLastCommits('/repo', badCount, runner)).rejects.toThrow('Invalid commit count');
+      expect(execFile).not.toHaveBeenCalled();
+      expect(execAsync).not.toHaveBeenCalled();
+    },
+  );
+});
 });
