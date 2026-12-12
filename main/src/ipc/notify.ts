@@ -128,7 +128,6 @@ const MAX_LEASE_NAMES = 20;
 
 const answerSchema = boundary.union(
   boundary.object({ picks: boundary.array(boundary.string), text: boundary.optional(boundary.string) }),
-  boundary.object({ answers: boundary.array(boundary.object({ pick: boundary.optional(boundary.string), words: boundary.optional(boundary.string) })) }),
   boundary.object({ choice: boundary.nonEmptyString, note: boundary.optional(boundary.string) }),
   boundary.object({
     approved: boundary.boolean,
@@ -143,8 +142,10 @@ const answerSchema = boundary.union(
   }),
   boundary.object({ text: boundary.string }),
 );
+/** A pick or typed words for each question: only as an answer, which names the version they were typed on. */
+const questionAnswersSchema = boundary.object({ answers: boundary.array(boundary.object({ pick: boundary.optional(boundary.string), words: boundary.optional(boundary.string) })) });
 /** `version`: the item's version on the screen that answered; absent from a sender that predates it. */
-const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema, version: boundary.optional(boundary.number) });
+const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: boundary.union(answerSchema, questionAnswersSchema), version: boundary.optional(boundary.number) });
 const idCommand = <const T extends string>(type: T) => boundary.object({ type: boundary.literal(type), id: boundary.nonEmptyString });
 const notifyCommandSchema = boundary.union(
   answerCommandSchema,

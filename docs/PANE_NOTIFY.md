@@ -620,6 +620,11 @@ words of their own in quotes:
 answer: Q-21 → Monday · "Sam, by email" · Yes (by you)
 ```
 
+Such an answer must name the card's version it was typed on. Without one it is
+refused (`ERR_NOTIFY_INVALID`, or `ERR_NOTIFY_CHANGED` once the card has been
+updated), so words never land on another question. An Override and Autopilot's
+answer don't take this shape.
+
 A card takes these when its item in the machine's snapshot has
 `takesQuestionWords`. An older machine never sets it, and refuses the shape
 outright rather than lose the words, so a screen sends that machine one reply

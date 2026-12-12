@@ -131,7 +131,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
       void first.ask({ question: three, source: orchestrator, id: 'q21' });
       first.dispose();
       const second = queueWith();
-      second.runRemote({ type: 'answer', id: 'q21', answer: { answers } }, 'iPhone', null);
+      second.runRemote({ type: 'answer', id: 'q21', answer: { answers }, version: 1 }, 'iPhone', null);
       expect(typed).toEqual([]);
       second.dispose();
       const third = queueWith();
@@ -145,7 +145,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     it('keeps the words typed beside a pick', async () => {
       const queue = queueWith();
       const call = queue.ask({ question: three, source: orchestrator, id: 'q21' });
-      queue.run({ type: 'answer', id: 'q21', answer: { answers: [{ pick: 'Today', words: 'after lunch' }, { pick: 'Nobody' }, { pick: 'Change something', words: 'New title' }] } });
+      queue.run({ type: 'answer', id: 'q21', answer: { answers: [{ pick: 'Today', words: 'after lunch' }, { pick: 'Nobody' }, { pick: 'Change something', words: 'New title' }] }, version: 1 });
       await vi.advanceTimersByTimeAsync(3_000);
       const each = ['Today — "after lunch"', 'Nobody', 'Change something — "New title"'];
       await expect(call).resolves.toEqual({ answer: each.join(' · '), answers: each });
@@ -160,8 +160,23 @@ describe('NotifyQueue replies (the reply contract)', () => {
       expect(send(answers.slice(0, 2))).toThrow(/answers 2 questions, but the approval asks 3/);
       expect(send([{ pick: 'Monday' }, { words: '  ' }, { pick: 'Yes' }])).toThrow(/"Who tells customers\?" has no answer/);
       expect(send([{ pick: 'Friday' }, { pick: 'Nobody' }, { pick: 'Yes' }])).toThrow(/"Friday" isn't one of the choices/);
-      expect(send([{ pick: 'Monday' }, { pick: 'Nobody' }, { pick: 'Change something' }])).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NEEDS_WORDS' }));
+      expect(send([{ pick: 'Monday' }, { pick: 'Nobody' }, { pick: 'Change something' }])).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NEEDS_WORDS', next: 'Type your words on that question, then send it.' }));
       expect(item(queue, 'q21')).toMatchObject({ state: 'waiting', version: 2 });
+    });
+
+    it('is refused without a version, so words never land on another question after an update swaps them', async () => {
+      const [customers, staff] = ['Who tells customers?', 'Who tells staff?'].map(title => ({ title, choices: [{ label: 'Support' }, { label: 'Nobody' }] }));
+      const queue = queueWith();
+      void queue.ask({ question: { ui: 'options', title: 'Q-22: Who tells whom?', questions: [customers, staff] }, source: orchestrator, id: 'q22' });
+      const unversioned = () => queue.run({ type: 'answer', id: 'q22', answer: { answers: [{ words: 'Sam' }, { words: 'Ann' }] } });
+      expect(unversioned).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_INVALID' }));
+      const call = queue.update({ panelId: 'orch' }, 'Q-22', { whatChanged: 'Staff first', asked: '', questions: [staff, customers] });
+      expect(unversioned).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      expect(item(queue, 'q22')).toMatchObject({ state: 'waiting', version: 2 });
+      // Picks from a sender that predates versions are taken as before.
+      queue.run({ type: 'answer', id: 'q22', answer: { picks: ['Nobody', 'Support'] } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      await expect(call).resolves.toMatchObject({ answers: ['Nobody', 'Support'] });
     });
 
     it('is offered, and taken, only on a card whose questions take words', () => {
@@ -171,7 +186,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
       ask('one', { ui: 'options', title: 'Ship?', choices: [{ label: 'Yes' }] });
       ask('options-only', { ...three, optionsOnly: true });
       expect(queue.sharedState().items.filter(shared => shared.takesQuestionWords).map(shared => shared.id)).toEqual(['several']);
-      expect(() => queue.run({ type: 'answer', id: 'options-only', answer: { answers } })).toThrow(/doesn't take typed words/);
+      expect(() => queue.run({ type: 'answer', id: 'options-only', answer: { answers }, version: 1 })).toThrow(/doesn't take typed words/);
       // Said about a snapshot, never saved with the card.
       expect(store.openItems().some(saved => 'takesQuestionWords' in saved)).toBe(false);
     });

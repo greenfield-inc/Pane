@@ -190,7 +190,8 @@ export function pickedAnswer(item: NotifyItem, picks: readonly string[], words: 
  * on question `at`, and `text` the whole approval's reply box. Words on every question left unpicked
  * make an answer of its own for each, on a machine that takes them. On an older one, with a question
  * still open, or with the reply box used too, all the words go as one reply that names each question.
- * Null when nothing can be sent.
+ * Null when nothing can be sent. A card that takes only its options (`optionsOnly`) must show no reply
+ * box, since its text has nowhere to go; a card without choices passes what was typed as `text`.
  */
 export function questionsAnswer(item: NotifyItem, picks: readonly string[], words: readonly string[], text = ''): NotifyAnswer | null {
   if (missesWords(item, picks, words)) return null;

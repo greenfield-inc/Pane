@@ -329,6 +329,10 @@ describe('Notify across machines, through the registered handlers', () => {
     await flush();
     const [shared] = (await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items;
     expect(shared.takesQuestionWords).toBe(true);
+    // An Override and Autopilot's answer name no version, so they can't carry words for each question.
+    for (const command of [{ type: 'override' }, { type: 'agent-answer', because: 'D-1' }]) {
+      await expect(host.registry.invoke('notify:remote-command', [{ ...command, id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] } }, { device: 'iPhone' }])).rejects.toThrow();
+    }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await host.registry.invoke('notify:remote-command', [{ type: 'answer', id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] }, version: 1 }, { device: 'iPhone' }]);
     expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ state: 'sent', answeredOn: 'iPhone', answerSummary: 'Monday · "Sam"' });

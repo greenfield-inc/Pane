@@ -752,7 +752,8 @@ export type NotifyAnswer =
   /**
    * One entry per question of an approval that asks several, each with a pick, the person's own
    * words, or both. An answer like picks alone: held for Undo, then delivered. Only for an item with
-   * `takesQuestionWords`. It is a shape of its own, with no `picks` beside it, because an older
+   * `takesQuestionWords`, and only in an answer command that names its `version`, so words never land
+   * on another question than they were typed for. It is a shape of its own, with no `picks` beside it, because an older
    * machine ignores a field it doesn't know but refuses a whole answer it can't read.
    */
   | { answers: NotifyQuestionAnswer[] }
@@ -769,7 +770,8 @@ export interface NotifyQuestionAnswer {
 /**
  * The person's answer to a waiting item. `version` is the item's version on the screen that sent
  * it: the machine holding the item refuses the answer when the asker has updated the item since
- * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not checked.
+ * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not
+ * checked; `{ answers }` is refused without it.
  */
 export interface NotifyAnswerCommand {
   type: 'answer';
