@@ -27,7 +27,9 @@ async function withFakeDaemon(paneDir, respond, action) {
   const { getPaneDaemonEndpoint } = require(path.join(npmDist, 'daemonClient.js'));
   const endpoint = getPaneDaemonEndpoint(paneDir);
   if (endpoint.transport === 'unix') {
-    fs.mkdirSync(path.dirname(endpoint.path), { recursive: true });
+    const socketDir = path.dirname(endpoint.path);
+    fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(socketDir, 0o700);
     fs.rmSync(endpoint.path, { force: true });
   }
   let requests = 0;

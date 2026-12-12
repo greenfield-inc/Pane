@@ -708,4 +708,39 @@ describe('isPaneDaemonListening', () => {
 
     await expect(isPaneDaemonListening(appDirectory)).resolves.toBe(true);
   });
+
+  it.skipIf(process.platform === 'win32')('refuses to start or connect through a symlinked socket directory or non-private directory permissions', async () => {
+    const appDirectory = createTempAppDirectory();
+    const server = new PaneDaemonServer(new PaneCommandRegistry(), appDirectory);
+    const socketPath = server.getEndpoint().path;
+    const socketDir = path.dirname(socketPath);
+    const decoyDir = createTempAppDirectory();
+    fs.rmSync(socketDir, { recursive: true, force: true });
+    fs.symlinkSync(decoyDir, socketDir);
+
+    const createConnectionSpy = vi.spyOn(net, 'createConnection');
+    try {
+      await expect(server.start()).rejects.toThrow(/symlinked Pane daemon socket directory/i);
+      await expect(isPaneDaemonListening(appDirectory)).resolves.toBe(true);
+      expect(createConnectionSpy).not.toHaveBeenCalled();
+
+      fs.unlinkSync(socketDir);
+      fs.mkdirSync(socketDir, { mode: 0o755 });
+      fs.chmodSync(socketDir, 0o755);
+      await expect(isPaneDaemonListening(appDirectory)).resolves.toBe(true);
+      expect(createConnectionSpy).not.toHaveBeenCalled();
+
+      // Verify symlinked socket file inside a private dir is never unlinked or connected to.
+      fs.chmodSync(socketDir, 0o700);
+      const decoyFile = path.join(decoyDir, 'keep-me');
+      fs.writeFileSync(decoyFile, 'intact');
+      fs.symlinkSync(decoyFile, socketPath);
+      await expect(server.start()).rejects.toThrow(/symlinked Pane daemon socket/i);
+      expect(fs.existsSync(decoyFile)).toBe(true);
+      expect(createConnectionSpy).not.toHaveBeenCalled();
+    } finally {
+      createConnectionSpy.mockRestore();
+      fs.rmSync(socketDir, { recursive: true, force: true });
+    }
+  });
 });
