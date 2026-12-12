@@ -1,18 +1,24 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppearanceSettings } from './AppearanceSettings';
 import { setLocale, t } from '../../../i18n';
+import { ThemeContext, type ThemeContextType } from '../../../contexts/themeContextValue';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 
-vi.mock('../../../contexts/ThemeContext', () => ({
-  useTheme: () => ({
-    appearance: { appearanceMode: 'fixed', theme: 'default', systemLightTheme: 'default', systemDarkTheme: 'default' },
-    activeSystemSlot: 'light',
-    setAppearance: () => Promise.resolve(),
-    customTheme: { theme: null, base: null, error: null },
-  }),
-}));
+// The real context supplies the theme; no module is mocked.
+const themeValue: ThemeContextType = {
+  theme: 'folio',
+  themeChoice: 'folio',
+  themeRevision: 'test',
+  customTheme: { theme: null, base: null, error: null },
+  appearance: { appearanceMode: 'fixed', theme: 'folio', systemLightTheme: 'folio', systemDarkTheme: 'dusk-oled' },
+  prefersDark: false,
+  activeSystemSlot: 'light',
+  setTheme: () => Promise.resolve(),
+  setAppearance: () => Promise.resolve(),
+  highContrast: false,
+};
 
 const persistence: SettingsPersistence = {
   config: {},
@@ -28,10 +34,18 @@ const persistence: SettingsPersistence = {
   savePreference: () => Promise.resolve(true),
 };
 
+function renderAppearance(): string {
+  return renderToStaticMarkup(
+    <ThemeContext.Provider value={themeValue}>
+      <AppearanceSettings persistence={persistence} />
+    </ThemeContext.Provider>,
+  );
+}
+
 describe('Appearance language pilot', () => {
   it('renders English by default with the language switcher', () => {
     setLocale('en');
-    const markup = renderToStaticMarkup(<AppearanceSettings persistence={persistence} />);
+    const markup = renderAppearance();
     expect(markup).toContain('>Appearance<');
     expect(markup).toContain('Language');
     expect(markup).toContain('Deutsch');
@@ -40,7 +54,7 @@ describe('Appearance language pilot', () => {
 
   it('renders German labels after switching to de', () => {
     setLocale('de');
-    const markup = renderToStaticMarkup(<AppearanceSettings persistence={persistence} />);
+    const markup = renderAppearance();
     expect(markup).toContain('Erscheinungsbild');
     expect(markup).toContain('Oberfläche');
     expect(markup).toContain('Hoher Kontrast');
@@ -50,14 +64,14 @@ describe('Appearance language pilot', () => {
 
   it('renders Croatian labels after switching to hr', () => {
     setLocale('hr');
-    const markup = renderToStaticMarkup(<AppearanceSettings persistence={persistence} />);
+    const markup = renderAppearance();
     expect(markup).toContain('Izgled');
     expect(markup).toContain('Visoki kontrast');
     setLocale('en');
   });
 
-  it('every key has a non-empty translation in de and hr', () => {
-    for (const locale of ['de', 'hr'] as const) {
+  it('returns a non-empty string for the checked keys in every locale', () => {
+    for (const locale of ['en', 'de', 'hr'] as const) {
       setLocale(locale);
       for (const key of ['appearance.title', 'appearance.reset', 'settings.language'] as const) {
         expect(t(key).length).toBeGreaterThan(0);

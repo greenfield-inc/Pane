@@ -1,5 +1,5 @@
-// Minimal UI translation layer (pilot). Locale is kept on this device only.
-// Add a key to `en` first; `de` and `hr` must define every key too.
+// Minimal UI translation layer (pilot). The chosen locale is kept on this device only.
+// Add a key to `en` first; `de` and `hr` must define every key too (checked by `satisfies`).
 const en = {
   'appearance.title': 'Appearance',
   'appearance.description': 'Application-wide interface and sidebar presentation.',
@@ -18,13 +18,12 @@ const en = {
   'appearance.reduceTransparency': 'Reduce transparency',
   'settings.language': 'Language',
   'settings.languageDesc': 'Language of the interface. Only parts that are already translated change.',
-} as const;
+};
 
 export type MessageKey = keyof typeof en;
 export type Locale = 'en' | 'de' | 'hr';
-export const LOCALES: readonly Locale[] = ['en', 'de', 'hr'];
 
-const messages: Record<Locale, Record<MessageKey, string>> = {
+const messages = {
   en,
   de: {
     'appearance.title': 'Erscheinungsbild',
@@ -64,14 +63,19 @@ const messages: Record<Locale, Record<MessageKey, string>> = {
     'settings.language': 'Jezik',
     'settings.languageDesc': 'Jezik sučelja. Mijenjaju se samo dijelovi koji su već prevedeni.',
   },
-};
+} satisfies Record<Locale, Record<MessageKey, string>>;
 
 const STORAGE_KEY = 'pane.locale';
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Type guard at the localStorage boundary.
+function isLocale(value: unknown): value is Locale {
+  return value === 'en' || value === 'de' || value === 'hr';
+}
+
 function readStoredLocale(): Locale {
   try {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    return (LOCALES as readonly string[]).includes(stored ?? '') ? (stored as Locale) : 'en';
+    const stored: unknown = window.localStorage.getItem(STORAGE_KEY);
+    return isLocale(stored) ? stored : 'en';
   } catch {
     return 'en';
   }
@@ -93,5 +97,5 @@ export function setLocale(locale: Locale): void {
 }
 
 export function t(key: MessageKey): string {
-  return messages[current][key] ?? en[key];
+  return messages[current][key];
 }
