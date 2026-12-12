@@ -266,6 +266,21 @@ describe('orchestration-sessions:files', () => {
     queue.dispose();
   });
 
+  it('keeps the date and the name of a worker\'s link through Autopilot\'s rewrite of its card', async () => {
+    const own = write(worktree, 'own.html');
+    const added = write(worktree, 'added.html');
+    const hourAgo = Date.now() - 60 * 60_000;
+    const queue = realQueue();
+    queue.addWorkerQuestion({ id: 'in-3', question: 'Q-3: go?', source: { name: 'planner', agent: 'Claude', paneId: 'worker', panelId: 'worker-tab', session: ship }, at: hourAgo, links: [{ label: 'own', path: own }] });
+    const before = Date.now();
+    queue.agentAct({ type: 'agent-rewrite', id: 'in-3', question: { ui: 'ask', title: 'Q-3: Ship it?', links: [{ label: 'own', path: own }, { label: 'added', path: added }] } });
+    const files = await list();
+    expect(files.map(file => [file.label, file.addedBy])).toEqual([['added', 'Autopilot'], ['own', 'planner']]);
+    expect(files[0].addedAt).toBeGreaterThanOrEqual(before);
+    expect(files[1].addedAt).toBe(hourAgo);
+    queue.dispose();
+  });
+
   it('keeps another machine\'s file elsewhere after its worker is detached and on a to-do, and never serves this machine\'s', async () => {
     const plan = write(worktree, 'plan.html');
     const brief = write(folder, 'brief.html');

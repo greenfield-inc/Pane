@@ -1470,6 +1470,9 @@ attached isn't listed.
 - A file on a disk that doesn't answer within 3 seconds is left out, and not
   tried again until the disk does. When two such folders or drives are hung, the
   rest are listed unchecked, without a `paneId`.
+- A list on a slow disk may hold unchecked files: checking stops after 5 seconds,
+  newest files first, and the rest are listed without a `paneId`. One of them may
+  be gone, or be openable in a Pane all the same.
 - `paneId` is the Session's open Pane that `runpane:panels:open` opens it in. It
   is absent when the file is outside all their worktrees.
 - A link whose path isn't absolute, or ends in `#section`, is left out:

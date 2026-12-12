@@ -6125,10 +6125,11 @@ async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPat
  * Finds the first of these Panes `runpane:panels:open` opens a file in: it asks the same check, so the two
  * can't disagree. A Pane's context is read once for all files: a Session's own Pane copies the whole store to give it.
  */
-export function paneFileOpener(services: AppServices, panes: readonly Session[]): (file: string) => Promise<string | undefined> {
+export function paneFileOpener(services: AppServices, panes: readonly Session[]): (file: string, signal: AbortSignal) => Promise<string | undefined> {
   const contexts = new Map<string, ReturnType<typeof browserFileContext>>();
-  return async (file) => {
+  return async (file, signal) => {
     for (const pane of panes) {
+      if (signal.aborted) return undefined;
       const context = contexts.get(pane.id) ?? browserFileContext(services, pane);
       contexts.set(pane.id, context);
       if (!await context.then(() => true, () => false)) continue;

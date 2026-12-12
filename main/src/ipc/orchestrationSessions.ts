@@ -353,6 +353,7 @@ export function registerOrchestrationSessionHandlers(
           attachments: family?.attachments ?? [],
           pages: (await readSessionStatusFile(sessionWorkspacePath(id)))?.pages ?? [],
           isServed: file => served.has(file),
+          paneIds: panes.map(pane => pane.id),
           paneForFile: paneFileOpener(services, panes),
           paneForUrl: (panes.find(pane => pane.id === internalSessionId) ?? panes[0])?.id,
         }),

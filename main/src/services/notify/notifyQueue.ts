@@ -38,7 +38,7 @@ import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine 
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { needsText } from '../../../../shared/approvalReply';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
-import { withOrigins } from './linkOrigin';
+import { datedLinks, withOrigins } from './linkOrigin';
 import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
 /** Pane holds an answer this long so Undo can take it back. */
@@ -958,7 +958,7 @@ export class NotifyQueue extends EventEmitter {
       restored: entry.restored,
       item: {
         ...question,
-        ...(question.links && { links: withOrigins(old, question.links, 'Autopilot') }),
+        ...(question.links && { links: withOrigins({ links: datedLinks(old) }, question.links, 'Autopilot') }),
         id: newId ?? randomUUID(),
         source: old.source,
         state: 'waiting',

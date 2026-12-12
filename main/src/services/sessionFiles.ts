@@ -24,8 +24,10 @@ export interface SessionFileSources {
   pages: SessionStatusFile['pages'];
   /** Whether `autopilot:read-doc` serves this path. */
   isServed(file: string): boolean;
-  /** The Session's Pane that can open this file as a tab. */
-  paneForFile(file: string): Promise<string | undefined>;
+  /** The Session's open Panes, in the order `paneForFile` asks them. */
+  paneIds: readonly string[];
+  /** The Session's Pane that can open this file as a tab. It asks no further Pane once `signal` aborts. */
+  paneForFile(file: string, signal: AbortSignal): Promise<string | undefined>;
   /** The Session's Pane web pages open in. */
   paneForUrl?: string;
 }
@@ -100,7 +102,7 @@ function distinct(files: readonly SessionFile[]): SessionFile[] {
  * Adds the Pane that opens it. A file gone from this machine, or on a disk that doesn't answer, is left out. One that
  * couldn't be checked because other disks are hung is listed without its Pane.
  */
-async function checked(file: SessionFile, sources: SessionFileSources): Promise<SessionFile[]> {
+async function checked(file: SessionFile, sources: SessionFileSources, signal: AbortSignal): Promise<SessionFile[]> {
   if (file.elsewhere) return [file];
   const { path: local } = file;
   if (local) {
@@ -108,9 +110,35 @@ async function checked(file: SessionFile, sources: SessionFileSources): Promise<
     if (there === 'busy') return [file];
     if (there !== true) return [];
   }
-  const paneId = local ? await sources.paneForFile(local) : sources.paneForUrl;
+  const paneId = local ? await sources.paneForFile(local, signal) : sources.paneForUrl;
   return [paneId ? { ...file, paneId } : file];
 }
+
+/** A list's files are checked for this long in all, so it answers within the 8 seconds a phone waits even on a slow disk. */
+const CHECKS_BUDGET_MS = 5_000;
+
+/**
+ * The files still there, each with its Pane. They are checked one after another, so lists asked for at once take turns
+ * on the disk. Those not reached in CHECKS_BUDGET_MS are listed unchecked, without a Pane.
+ */
+async function checkedInTime(files: readonly SessionFile[], sources: SessionFileSources): Promise<SessionFile[]> {
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const outOfTime = new Promise<void>(resolve => { timer = setTimeout(() => { stop.abort(); resolve(); }, CHECKS_BUDGET_MS); });
+  const present: SessionFile[] = [];
+  try {
+    for (const file of files) {
+      if (stop.signal.aborted) present.push(file);
+      else present.push(...await Promise.race([checked(file, sources, stop.signal), outOfTime.then(() => [file])]));
+    }
+    return present;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Lists being checked now, by what they check: the same question shares the answer, and one asked after a change doesn't. */
+const running = new Map<string, Promise<SessionFile[]>>();
 
 /** `orchestration-sessions:files`: the files Pane already records for a Session. It scans no folder and records nothing. */
 export async function listSessionFiles(sources: SessionFileSources): Promise<SessionFile[]> {
@@ -126,6 +154,12 @@ export async function listSessionFiles(sources: SessionFileSources): Promise<Ses
     })),
     ...sources.pages.flatMap(page => pageFile(page, sources)),
   ]);
-  const present = (await Promise.all(files.map(file => checked(file, sources)))).flat();
-  return present.sort((left, right) => (right.addedAt ?? 0) - (left.addedAt ?? 0));
+  // Newest first, so a list that runs out of time has checked the ones at the top.
+  files.sort((left, right) => (right.addedAt ?? 0) - (left.addedAt ?? 0));
+  const question = JSON.stringify([files, sources.paneIds, sources.paneForUrl]);
+  const asked = running.get(question);
+  if (asked) return asked;
+  const answer = checkedInTime(files, sources).finally(() => running.delete(question));
+  running.set(question, answer);
+  return answer;
 }

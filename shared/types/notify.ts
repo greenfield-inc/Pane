@@ -107,6 +107,7 @@ export type NotifyLink = ({ label: string; path: string; machine?: string } & No
 
 /**
  * Who added a link and when, saved by Pane when that isn't the asker: an orchestrator that relayed the card, say.
+ * `addedAt` alone is the asker's own link on a card Autopilot rewrote, which has a later date of its own.
  * A path's `machine` is the one that holds the file, saved when that isn't the one that holds the card (a worker on
  * another machine linked it): the same path on the card's machine is another file. Absent on older cards.
  */
