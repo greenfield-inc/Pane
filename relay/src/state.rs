@@ -327,7 +327,28 @@ impl State {
         let Some(agent) = self.agents.lock().unwrap().remove(id) else {
             return;
         };
-        tracing::warn!(id, code, "computer cut off");
+        self.cut_handle(id, agent, code, message);
+    }
+
+    /// Cuts a computer off only if its currently registered session matches `session`.
+    /// Returns true when that session was cut, or false when another session already replaced it.
+    pub fn cut_session(&self, id: &str, session: u64, code: &str, message: &str) -> bool {
+        let agent = {
+            let mut agents = self.agents.lock().unwrap();
+            match agents.get(id) {
+                Some(a) if a.session == session => agents.remove(id),
+                _ => return false,
+            }
+        };
+        let Some(agent) = agent else {
+            return false;
+        };
+        self.cut_handle(id, agent, code, message);
+        true
+    }
+
+    fn cut_handle(&self, id: &str, agent: AgentHandle, code: &str, message: &str) {
+        tracing::warn!(id, session = agent.session, code, "computer cut off");
         if agent.tx.try_send(close_frame(code, message)).is_err() {
             agent.done.cancel();
         }

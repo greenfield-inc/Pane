@@ -92,17 +92,24 @@ async function* readResponseBody(
 ): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
   let finished = false;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  const resetIdle = () => {
-    if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      controller.abort(new Error(`Download stalled with no data for ${idleTimeoutMs}ms`));
-    }, idleTimeoutMs);
-  };
   try {
     while (true) {
-      resetIdle();
-      const chunk = await reader.read();
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await Promise.race([
+          reader.read(),
+          new Promise<never>((_resolve, reject) => {
+            idleTimer = setTimeout(() => {
+              const error = new Error(`Download stalled with no data for ${idleTimeoutMs}ms`);
+              controller.abort(error);
+              reject(error);
+            }, idleTimeoutMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(idleTimer);
+      }
       if (chunk.done) {
         finished = true;
         return;
@@ -110,7 +117,6 @@ async function* readResponseBody(
       yield chunk.value;
     }
   } finally {
-    if (idleTimer !== undefined) clearTimeout(idleTimer);
     if (!finished) {
       await reader.cancel().catch(() => undefined);
     }

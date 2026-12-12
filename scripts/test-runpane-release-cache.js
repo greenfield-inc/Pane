@@ -339,15 +339,37 @@ test('downloadToFile aborts on connect timeout and idle stalls', async (t) => {
   const { downloadToFile } = require(path.join(npmDist, 'download.js'));
   const directory = scratch(t);
   const target = path.join(directory, 'artifact.bin');
+  const stalledTarget = path.join(directory, 'stalled.bin');
   const original = global.fetch;
-  global.fetch = async (_url, options) => new Promise((_resolve, reject) => {
-    options.signal.addEventListener('abort', () => reject(options.signal.reason || new Error('Aborted')), { once: true });
-  });
   try {
+    global.fetch = async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason || new Error('Aborted')), { once: true });
+    });
     await assert.rejects(
       () => downloadToFile('https://example.test/pane.dmg', target, false, { connectTimeoutMs: 50, idleTimeoutMs: 50 }),
       /Timed out connecting/,
     );
+
+    let streamCancelled = false;
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { get: () => null },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      }),
+    });
+    await assert.rejects(
+      () => downloadToFile('https://example.test/pane.dmg', stalledTarget, false, { connectTimeoutMs: 500, idleTimeoutMs: 50 }),
+      /Download stalled with no data/,
+    );
+    assert.equal(streamCancelled, true, 'expected stalled download stream reader to be cancelled');
   } finally {
     global.fetch = original;
   }

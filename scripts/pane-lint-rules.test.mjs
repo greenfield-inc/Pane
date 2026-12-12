@@ -222,6 +222,7 @@ rule('require-outbound-timeout', {
     "await Promise.race([work, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 30_000))]);",
     "await Promise.race([job.exited, new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);",
     "async function run() { let t; await Promise.race([work, new Promise(resolve => { t = setTimeout(resolve, 5_000); })]); }",
+    "function unrelated(id) { clearTimeout(id); } async function leaky() { let t; await Promise.race([work, new Promise(resolve => { t = setTimeout(resolve, 5_000); })]); }",
   ],
   allowed: [
     "await fetch('https://api.example.com/v1/status', { signal: AbortSignal.timeout(15_000) });",

@@ -143,7 +143,7 @@ function hasClearTimeoutInEnclosingScope(race: Call, clearTimeouts: Call[]): boo
   let cur: Node | null | undefined = race.parent;
   while (cur) {
     if (cur.type === "FunctionDeclaration" || cur.type === "FunctionExpression" || cur.type === "ArrowFunctionExpression" || cur.type === "Program") {
-      if (clearTimeouts.some(call => within(call, cur!))) return true;
+      return clearTimeouts.some(call => within(call, cur!));
     }
     cur = cur.parent;
   }

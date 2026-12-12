@@ -67,6 +67,7 @@ describe('DirectPath roundTrip resilience', () => {
   });
 
   it('does not wedge probing when a server destroys the socket mid-body', async () => {
+    const caPem = readFileSync(join(__dirname, '__fixtures__', 'ca.pem'));
     const keyPem = readFileSync(join(__dirname, '__fixtures__', 'computer.key'));
     const certPem = readFileSync(join(__dirname, '__fixtures__', 'computer.pem'));
     const fingerprint = new X509Certificate(certPem).fingerprint256;
@@ -90,15 +91,22 @@ describe('DirectPath roundTrip resilience', () => {
 
     const directPath = new DirectPath({
       bin: '/nonexistent/pane-direct',
-      baseUrl: new URL(`https://localhost:${port}/`),
+      baseUrl: new URL(`https://75rnqtlvttepjja3.relay.test:${port}/`),
       fingerprint,
       label: 'test-computer',
     });
     cleanups.push(() => directPath.close());
 
+    const loopbackLookup: NonNullable<https.AgentOptions['lookup']> = (_host, options, callback) => {
+      if (options.all) {
+        callback(null, [{ address: '127.0.0.1', family: 4 }]);
+        return;
+      }
+      callback(null, '127.0.0.1', 4);
+    };
     const internal = asDirectPathInternal(directPath);
-    const testRelayAgent = new https.Agent({ keepAlive: true, maxSockets: 16, rejectUnauthorized: false });
-    const testDirectAgent = new https.Agent({ keepAlive: true, maxSockets: 16, rejectUnauthorized: false });
+    const testRelayAgent = new https.Agent({ keepAlive: true, maxSockets: 16, ca: caPem, lookup: loopbackLookup });
+    const testDirectAgent = new https.Agent({ keepAlive: true, maxSockets: 16, ca: caPem, lookup: loopbackLookup });
     cleanups.push(() => { testRelayAgent.destroy(); testDirectAgent.destroy(); });
     internal.relayAgent = testRelayAgent;
     internal.directAgent = testDirectAgent;

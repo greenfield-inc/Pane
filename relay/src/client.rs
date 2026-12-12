@@ -1,14 +1,15 @@
 //! Client connections for a computer's names: passed through to the computer still encrypted.
 
 use crate::id::random_b64url;
-use crate::state::{Level, Out, State, frame, source};
+use crate::state::{AgentHandle, Level, Out, State, frame, source};
 use serde_json::json;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::oneshot;
 
 const DATA_DEADLINE: Duration = Duration::from_secs(10);
@@ -48,10 +49,7 @@ pub async fn run(
     let conn = random_b64url::<16>();
     let (tx, rx) = oneshot::channel();
     state.add_pending(&conn, tx);
-    let open = json!({"t": "open", "conn": conn, "peer": peer.ip().to_string()});
-    if agent.tx.try_send(Out::Frame(frame(open))).is_err() {
-        state.take_pending(&conn);
-        state.cut(&id, "slow", "Control connection outbound queue is full.");
+    if !dispatch_open(&state, &id, &agent, &conn, peer.ip()) {
         return;
     }
     let mut data = match tokio::time::timeout(DATA_DEADLINE, rx).await {
@@ -96,6 +94,38 @@ pub async fn run(
         reason,
         "client connection ended"
     );
+}
+
+/// Dispatches an `open` frame to `agent`. On a closed channel (stale handle), only drops the
+/// pending entry; on a full queue, cuts only `agent.session` so a newer reconnected session is
+/// never disrupted.
+fn dispatch_open(
+    state: &State,
+    id: &str,
+    agent: &AgentHandle,
+    conn: &str,
+    peer_ip: IpAddr,
+) -> bool {
+    let open = json!({"t": "open", "conn": conn, "peer": peer_ip.to_string()});
+    match agent.tx.try_send(Out::Frame(frame(open))) {
+        Ok(()) => true,
+        Err(TrySendError::Closed(_)) => {
+            state.take_pending(conn);
+            false
+        }
+        Err(TrySendError::Full(_)) => {
+            state.take_pending(conn);
+            if !state.cut_session(
+                id,
+                agent.session,
+                "slow",
+                "Control connection outbound queue is full.",
+            ) {
+                agent.done.cancel();
+            }
+            false
+        }
+    }
 }
 
 /// Sends the client's ClientHello to the computer. The client then waits for the computer's
@@ -203,5 +233,61 @@ mod tests {
         read.expect("the computer got the whole ClientHello")
             .unwrap();
         assert_eq!(got, hello);
+    }
+
+    #[tokio::test]
+    async fn stale_agent_handle_cannot_cut_freshly_reconnected_session() {
+        let state = State::for_tests();
+        let id = "computer-reconnect";
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+
+        // Session 1 registers, then drops its receiver (Closed) while session 2 replaces it.
+        let (tx1, rx1) = tokio::sync::mpsc::channel(1);
+        let stale_closed =
+            state.register_agent(id, tx1, tokio_util::sync::CancellationToken::new());
+        drop(rx1);
+
+        let (tx2, mut rx2) = tokio::sync::mpsc::channel(8);
+        let live = state.register_agent(id, tx2, tokio_util::sync::CancellationToken::new());
+
+        let (ptx1, _prx1) = oneshot::channel();
+        state.add_pending("conn-closed", ptx1);
+        assert!(!dispatch_open(&state, id, &stale_closed, "conn-closed", ip));
+        assert!(state.take_pending("conn-closed").is_none());
+
+        // Session 2 must remain registered and untouched.
+        let current = state
+            .agent(id)
+            .expect("fresh session must remain registered");
+        assert_eq!(current.session, live.session);
+        assert!(!live.cut.is_cancelled());
+        assert!(!live.done.is_cancelled());
+        assert!(rx2.try_recv().is_err());
+
+        // Also verify a stale handle whose queue is Full cannot cut a newer session,
+        // while cancelling the stale handle's own `done` token.
+        let (tx3, _rx3) = tokio::sync::mpsc::channel(1);
+        let stale_full = state.register_agent(id, tx3, tokio_util::sync::CancellationToken::new());
+        stale_full
+            .tx
+            .try_send(Out::Frame(frame(json!({"t": "ping"}))))
+            .unwrap();
+
+        let (tx4, mut rx4) = tokio::sync::mpsc::channel(8);
+        let newest = state.register_agent(id, tx4, tokio_util::sync::CancellationToken::new());
+
+        let (ptx2, _prx2) = oneshot::channel();
+        state.add_pending("conn-full", ptx2);
+        assert!(!dispatch_open(&state, id, &stale_full, "conn-full", ip));
+        assert!(state.take_pending("conn-full").is_none());
+        assert!(stale_full.done.is_cancelled());
+
+        let current = state
+            .agent(id)
+            .expect("newest session must remain registered");
+        assert_eq!(current.session, newest.session);
+        assert!(!newest.cut.is_cancelled());
+        assert!(!newest.done.is_cancelled());
+        assert!(rx4.try_recv().is_err());
     }
 }

@@ -901,54 +901,87 @@ impl Http {
             .strip_prefix("https://")
             .ok_or("provider URLs must start with https://")?;
         let authority = rest.split('/').next().unwrap_or(rest);
-        let (mut conn_id, mut send, was_cached) = self.conn(authority).await?;
+        let (conn_id, mut send, was_cached) = self.conn(authority).await?;
+        let mut guard = ConnGuard::new(self, authority, conn_id);
         let req = Self::build_request(url, headers)?;
         let (response, mut stream) = match send.send_request(req, false) {
             Ok(pair) => pair,
             Err(first_err) if was_cached => {
                 // Retry once on a fresh connection when a cached H2 stream fails before sending headers.
-                self.evict(authority, conn_id);
+                guard.evict_now();
                 let (fresh_id, mut fresh_send) = self.dial(authority).await?;
-                conn_id = fresh_id;
+                guard.arm(fresh_id);
                 let retry_req = Self::build_request(url, headers)?;
-                fresh_send.send_request(retry_req, false).map_err(|e| {
-                    self.evict(authority, conn_id);
-                    format!("sending to {authority}: {e} (after {first_err})")
-                })?
+                fresh_send
+                    .send_request(retry_req, false)
+                    .map_err(|e| format!("sending to {authority}: {e} (after {first_err})"))?
             }
-            Err(e) => {
-                self.evict(authority, conn_id);
-                return Err(format!("sending to {authority}: {e}"));
-            }
+            Err(e) => return Err(format!("sending to {authority}: {e}")),
         };
         if let Err(e) = stream.send_data(body, true) {
-            self.evict(authority, conn_id);
             return Err(format!("sending to {authority}: {e}"));
         }
-        let response = response.await.map_err(|e| {
-            self.evict(authority, conn_id);
-            format!("reading from {authority}: {e}")
-        })?;
+        let response = response
+            .await
+            .map_err(|e| format!("reading from {authority}: {e}"))?;
         let status = response.status().as_u16();
         let mut body = response.into_body();
         let mut out = Vec::new();
         while let Some(chunk) = body.data().await {
-            let chunk = chunk.map_err(|e| {
-                self.evict(authority, conn_id);
-                format!("reading from {authority}: {e}")
-            })?;
+            let chunk = chunk.map_err(|e| format!("reading from {authority}: {e}"))?;
             let _ = body.flow_control().release_capacity(chunk.len());
             if out.len() < MAX_READ_BODY {
                 out.extend_from_slice(&chunk);
             }
         }
+        guard.disarm();
         Ok((status, out.into()))
+    }
+}
+
+/// Evicts a cached HTTP/2 connection when `post_inner` returns an error or is cancelled by
+/// `Http::post`'s timeout, preventing blackholed connections from staying pinned in `self.conns`.
+struct ConnGuard<'a> {
+    http: &'a Http,
+    authority: &'a str,
+    conn_id: Option<u64>,
+}
+
+impl<'a> ConnGuard<'a> {
+    fn new(http: &'a Http, authority: &'a str, conn_id: u64) -> Self {
+        Self {
+            http,
+            authority,
+            conn_id: Some(conn_id),
+        }
+    }
+
+    fn evict_now(&mut self) {
+        if let Some(conn_id) = self.conn_id.take() {
+            self.http.evict(self.authority, conn_id);
+        }
+    }
+
+    fn arm(&mut self, conn_id: u64) {
+        self.evict_now();
+        self.conn_id = Some(conn_id);
+    }
+
+    fn disarm(mut self) {
+        self.conn_id = None;
+    }
+}
+
+impl Drop for ConnGuard<'_> {
+    fn drop(&mut self) {
+        self.evict_now();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
     use tokio::net::TcpListener;
 
     #[tokio::test]
@@ -971,5 +1004,105 @@ mod tests {
         .await;
         assert!(res.is_ok(), "Http::post hung instead of timing out");
         assert!(res.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn http_post_timeout_evicts_stalled_cached_h2_connection() {
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let cert_der = cert.cert.der().clone();
+        let key_der =
+            rustls::pki_types::PrivateKeyDer::try_from(cert.signing_key.serialize_der()).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut server_cfg = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der.clone()], key_der)
+            .unwrap();
+        server_cfg.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert_der).unwrap();
+        let mut client_cfg = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        client_cfg.alpn_protocols = vec![b"h2".to_vec()];
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accepted_conns = Arc::new(AtomicUsize::new(0));
+        let accepted_conns_server = accepted_conns.clone();
+        let _server = tokio::spawn(async move {
+            let mut req_num = 0usize;
+            while let Ok((tcp, _)) = listener.accept().await {
+                accepted_conns_server.fetch_add(1, Ordering::Relaxed);
+                let acceptor = acceptor.clone();
+                req_num += 1;
+                let conn_index = req_num;
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let Ok(mut h2) = h2::server::handshake(tls).await else {
+                        return;
+                    };
+                    let mut stream_num = 0usize;
+                    while let Some(Ok((_req, mut respond))) = h2.accept().await {
+                        stream_num += 1;
+                        // Connection 1 answers its first POST (populating `http.conns`), then stalls
+                        // on its second POST to simulate a blackholed cached connection.
+                        if conn_index == 1 && stream_num == 2 {
+                            std::future::pending::<()>().await;
+                        }
+                        let resp = http::Response::builder().status(200).body(()).unwrap();
+                        if let Ok(mut send) = respond.send_response(resp, false) {
+                            let _ = send.send_data(Bytes::from_static(b"ok"), true);
+                        }
+                    }
+                });
+            }
+        });
+
+        let http = Http {
+            tls: tokio_rustls::TlsConnector::from(Arc::new(client_cfg)),
+            conns: Mutex::default(),
+            next_conn_id: AtomicU64::new(1),
+            connect_timeout: Duration::from_secs(2),
+            post_timeout: Duration::from_millis(150),
+        };
+        let authority = format!("127.0.0.1:{}", addr.port());
+        let url = format!("https://{authority}/v2/entries:write");
+
+        // 1. First POST succeeds and caches the H2 connection.
+        let (status, body) = http
+            .post(&url, &[], Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(&body[..], b"ok");
+        assert!(http.conns.lock().unwrap().contains_key(&authority));
+
+        // 2. Second POST reuses the cached connection, stalls, times out, and MUST evict it.
+        let err = http
+            .post(&url, &[], Bytes::from_static(b"{}"))
+            .await
+            .unwrap_err();
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            !http.conns.lock().unwrap().contains_key(&authority),
+            "timed-out cached H2 connection remained pinned in self.conns"
+        );
+
+        // 3. Third POST dials a fresh connection and succeeds.
+        let (status, body) = http
+            .post(&url, &[], Bytes::from_static(b"{}"))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(&body[..], b"ok");
+        assert_eq!(accepted_conns.load(Ordering::Relaxed), 2);
     }
 }

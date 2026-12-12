@@ -1182,7 +1182,7 @@ describe('RemoteDaemonClient health timeouts, body cancellation, and streamless 
     client.disconnect();
   });
 
-  it('bounds streamless channels like mobile:push-register with a 15 s attempt timeout', async () => {
+  it('bounds streamless channels like mobile:push-register with a 15 s attempt timeout without claiming nothing changed', async () => {
     const host = createFakeHost();
     host.dropTunnel(true);
     const client = createClient(host);
@@ -1191,7 +1191,10 @@ describe('RemoteDaemonClient health timeouts, body cancellation, and streamless 
     const caught = pending.catch((error: Error) => error);
     await vi.advanceTimersByTimeAsync(15_000);
     const error = await caught;
-    expect(error).toMatchObject({ code: 'ERR_REMOTE_READ_TIMEOUT' });
+    expect(error).toBeInstanceOf(RemoteUnconfirmedResultError);
+    expect(error.message).toContain('did not answer within 15 s');
+    expect(error.message).toContain('may have reached the host');
+    expect(error.message).not.toContain('Nothing changed there');
     client.disconnect();
   });
 });

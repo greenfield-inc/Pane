@@ -569,10 +569,18 @@ export class RemoteDaemonClient {
       this.noteFailedRequest(lastError?.message ?? 'no response');
     }
     if (timedOut || readDeadlineMs > 0) {
-      throw new PaneError(
-        'ERR_REMOTE_READ_TIMEOUT',
-        `${this.profile.label} did not answer within ${Math.round((effectiveAttemptTimeoutMs ?? readDeadlineMs) / 1000)} s. Nothing changed there.`,
-        'Check that Pane is open on it and that this device can reach it; the next refresh tries again.',
+      const timeoutSeconds = Math.round((effectiveAttemptTimeoutMs ?? readDeadlineMs) / 1000);
+      if (retryableRead) {
+        throw new PaneError(
+          'ERR_REMOTE_READ_TIMEOUT',
+          `${this.profile.label} did not answer within ${timeoutSeconds} s. Nothing changed there.`,
+          'Check that Pane is open on it and that this device can reach it; the next refresh tries again.',
+        );
+      }
+      throw new RemoteUnconfirmedResultError(
+        `Delivery unknown: ${this.profile.label} did not answer within ${timeoutSeconds} s. ` +
+        'The request may have reached the host, but its result could not be confirmed. ' +
+        'Check the current state before trying again.',
       );
     }
     if (requestId !== undefined) {
