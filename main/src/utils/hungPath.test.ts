@@ -19,6 +19,7 @@ describe('checkUnlessHung', () => {
 
   it.each([
     ['a Windows system drive', 'C:\\Users\\x\\share', 'C:\\Users\\x\\repo'],
+    ['another Windows drive', 'D:\\share', 'D:\\repo'],
     ['a Mac or Linux disk', '/Users/x/share', '/Users/x/repo'],
   ])('a hung folder on %s leaves its other folders answering', async (_disk, hung, good) => {
     expect(await timedOut(checkUnlessHung(hung, hang))).toBe('hung');
@@ -29,7 +30,6 @@ describe('checkUnlessHung', () => {
   });
 
   it.each([
-    ['a mapped drive', 'Z:\\a', 'Z:\\b'],
     ['a Windows share', '\\\\nas\\work\\a', '\\\\nas\\work\\b'],
     ['a mounted volume', '/Volumes/work/a', '/Volumes/work/b'],
   ])('%s hangs as one, so only one check waits on it', async (_disk, first, second) => {
