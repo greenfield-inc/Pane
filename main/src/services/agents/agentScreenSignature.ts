@@ -26,9 +26,18 @@ function screenLines(text: string): string[] {
   return text.split(/\r?\n/u).map(line => line.trim());
 }
 
+// Claude can draw a label into its box's border (`──── 1 task running ──`, a queued-message hint),
+// so a rule is a run of `─` that may carry a label after a space, with the line still beginning or
+// ending in the run. It always sits directly above or below the `❯` line, which keeps a stray
+// transcript rule from reading as a box.
+const RULE = /^(?:─{3,}|─{2,}\s.*\s─{2,}|─{3,}\s.*|.*\s─{3,})$/u;
+
 function isRule(line: string | undefined): boolean {
-  return line !== undefined && /^─{3,}$/u.test(line);
+  return line !== undefined && RULE.test(line);
 }
+
+// Hints Claude draws inside an empty composer; they are not input.
+const CLAUDE_COMPOSER_HINT = /^(?:press up to edit queued messages|paste again to expand)\b/iu;
 
 interface ClaudeComposerBox {
   composer: AgentComposerState;
@@ -48,7 +57,7 @@ function findClaudeComposerBox(lines: readonly string[]): ClaudeComposerBox | un
 
     const closingRule = lines.findIndex((line, lineIndex) => lineIndex > index && isRule(line));
     const end = closingRule < 0 ? lines.length : closingRule;
-    const held = [match[1] ?? '', ...lines.slice(index + 1, end)];
+    const held = [match[1] ?? '', ...lines.slice(index + 1, end)].filter(line => !CLAUDE_COMPOSER_HINT.test(line));
     return {
       composer: { isPresent: true, hasUndeliveredText: held.some(line => line.length > 0) },
       closed: closingRule >= 0,

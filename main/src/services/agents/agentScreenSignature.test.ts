@@ -107,6 +107,40 @@ describe('detectAgentComposer with typed and ghost layers', () => {
   });
 });
 
+describe('a Claude composer whose border carries a label (#1757)', () => {
+  const titledTop = '──────────────────────────────────────── 1 task running ──';
+  const titledBottom = '──────────────────────────────────────────── queued ──';
+
+  it('finds an empty composer under a titled top border', () => {
+    expect(detectAgentComposer(`✻ Done\n${titledTop}\n❯ \n${rule}\n  ? for shortcuts`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('finds the composer with a titled closing border and still reads held text', () => {
+    expect(detectAgentComposer(`${titledTop}\n❯ half typed\n${titledBottom}`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(detectAgentComposer(`${rule}\n❯ \n${titledBottom}\n  ⏵⏵ bypass permissions on · 1 shell`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('does not count the queued-message or paste-again hints as a draft', () => {
+    expect(detectAgentComposer(`${titledTop}\n❯ Press up to edit queued messages\n${rule}`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+    expect(detectAgentComposer(`${rule}\n❯ Paste again to expand\n${rule}`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('does not take a prompt under no border for a composer', () => {
+    expect(detectAgentComposer('some output ── note ──\n❯ ', 'claude')).toEqual({ isPresent: false, hasUndeliveredText: false });
+  });
+
+  it('identifies Claude and reads its background shell under a titled border', () => {
+    const screen = `✻ Crunched for 4s\n${titledTop}\n❯ \n${titledBottom}\n  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent`;
+    expect(detectAgentFromScreen(screen)).toBe('claude');
+    expect(detectAgentBackgroundWork(screen, 'claude')).toBe('1 shell');
+  });
+});
+
 describe('screenShowsQueuedMessage', () => {
   it('finds a message Claude queued above its composer', () => {
     const screen = `✻ Working…\n❯ Reply with the single word QUEUED\n  ctrl+x ctrl+s to send now\n${rule}\n❯ Press up to edit queued messages\n${rule}`;
