@@ -128,6 +128,7 @@ const MAX_LEASE_NAMES = 20;
 
 const answerSchema = boundary.union(
   boundary.object({ picks: boundary.array(boundary.string), text: boundary.optional(boundary.string) }),
+  boundary.object({ answers: boundary.array(boundary.object({ pick: boundary.optional(boundary.string), words: boundary.optional(boundary.string) })) }),
   boundary.object({ choice: boundary.nonEmptyString, note: boundary.optional(boundary.string) }),
   boundary.object({
     approved: boundary.boolean,
@@ -265,6 +266,7 @@ const notifyItemSchema = boundary.object({
   statusFile: boundary.optional(boundary.string),
   summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
   optionsOnly: boundary.optional(boundary.boolean),
+  takesQuestionWords: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
   suggestions: boundary.optional(boundary.array(boundary.string)),

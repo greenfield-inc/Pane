@@ -316,7 +316,10 @@ export interface NotifyCheckResult {
 }
 
 export type NotifyResultBody =
-  /** `answers`: one pick per question, when the approval asks several (`answer` joins them with " · "). */
+  /**
+   * `answers`: one per question, in order, when the approval asks several: the pick, the person's own
+   * words, or `<pick> — "<words>"`. `answer` joins them with " · ", with words of their own in quotes.
+   */
   | { answer: string; note?: string; answers?: string[] }
   /**
    * The person typed a reply, and Pane recorded it as the answer. The call ends; when the reply
@@ -506,6 +509,12 @@ export interface NotifyItem extends NotifyQuestion {
   unreachable?: boolean;
   /** Snapshot only: from a saved machine the app isn't on, so it offers no Open in Pane. */
   elsewhere?: boolean;
+  /**
+   * Snapshot only: the machine holding it takes `{ answers }`, typed words for each of its questions.
+   * Absent from an older machine, which refuses that shape, and on a card that takes no such words:
+   * a client sends those one labelled reply instead (`questionsAnswer` in shared/approvalReply.ts).
+   */
+  takesQuestionWords?: boolean;
   /** From an older machine only (state `waiting`, never in `queue`): it takes no answer. */
   relay?: NotifyRelay;
   /** Where it came from. Absent from an older machine. */
@@ -740,9 +749,22 @@ export type NotifyAnswer =
    * anything typed. Picks alone are an answer; typed text is a reply its reader takes either way.
    */
   | { picks: string[]; text?: string }
+  /**
+   * One entry per question of an approval that asks several, each with a pick, the person's own
+   * words, or both. An answer like picks alone: held for Undo, then delivered. Only for an item with
+   * `takesQuestionWords`. It is a shape of its own, with no `picks` beside it, because an older
+   * machine ignores a field it doesn't know but refuses a whole answer it can't read.
+   */
+  | { answers: NotifyQuestionAnswer[] }
   | { choice: string; note?: string }
   | { approved: boolean; note?: string; lease?: NotifyLeaseGranted }
   | { text: string };
+
+/** The answer to one question: at least one of the two. */
+export interface NotifyQuestionAnswer {
+  pick?: string;
+  words?: string;
+}
 
 /**
  * The person's answer to a waiting item. `version` is the item's version on the screen that sent
