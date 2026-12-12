@@ -58,6 +58,22 @@ function press(app: ElectronApplication, where: 'window' | string, keyCode: stri
   }, [where, keyCode, modifiers] as const);
 }
 
+/**
+ * Turns the wheel over the middle of the page, turn by turn as a wheel does: one huge turn can be cut short.
+ * One call for the whole run: of many small ones Playwright now and then loses an answer ("garbage collected").
+ */
+function turnWheel(app: ElectronApplication, url: string, turn: { deltaX: number; deltaY: number; modifiers: Array<'control'> }, turns: number): Promise<void> {
+  return app.evaluate(async ({ webContents }, [address, input, count]) => {
+    const contents = webContents.getAllWebContents().find(candidate => candidate.getType() === 'webview' && candidate.getURL().startsWith(address));
+    if (!contents) throw new Error(`no page at ${address}`);
+    const [width, height] = await contents.executeJavaScript('[innerWidth, innerHeight]');
+    for (let sent = 0; sent < count; sent += 1) {
+      contents.sendInputEvent({ type: 'mouseWheel', x: Math.round(width / 2), y: Math.round(height / 2), ...input, modifiers: [...input.modifiers], canScroll: true });
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+  }, [url, turn, turns] as const);
+}
+
 const windowZoom = (app: ElectronApplication) => app.evaluate(({ webContents }) => webContents.getAllWebContents().find(contents => contents.getType() === 'window' && !contents.getURL().includes('notify.html'))?.getZoomLevel());
 
 /** Not Playwright's screenshot: its clipped capture of the window puts a zoomed page in it back to 100%. */
@@ -137,15 +153,7 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
     await shot(app, '02-zoomed-split');
 
     // Scrolling reaches each edge of the picture.
-    const wheel = async (deltaX: number, deltaY: number) => {
-      const box = await tab.locator('webview').boundingBox();
-      if (!box) throw new Error('the page has no box');
-      // Turn by turn, as a wheel does: one huge turn can be cut short.
-      for (let turn = 0; turn < 12; turn += 1) {
-        await app.evaluate(({ webContents }, [address, x, y, dx, dy]) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.sendInputEvent({ type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy, canScroll: true }), [url, Math.round(box.width / 2), Math.round(box.height / 2), -deltaX, -deltaY] as const);
-        await page.waitForTimeout(30);
-      }
-    };
+    const wheel = (deltaX: number, deltaY: number) => turnWheel(app, url, { deltaX: -deltaX, deltaY: -deltaY, modifiers: [] }, 12);
     await wheel(0, -600);
     await expect.poll(async () => (await shown(app, url)).top).toBeGreaterThanOrEqual(0);
     await shot(app, '03-zoomed-top');
@@ -206,10 +214,7 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
 
     // A trackpad's pinch reaches a page as a run of wheel turns with Ctrl held. (A synthetic pinch lands on
     // Pane's window here, not on the page.) The first turn only starts Pane listening.
-    for (let turn = 0; turn < 25; turn += 1) {
-      await app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.sendInputEvent({ type: 'mouseWheel', x: 150, y: 300, deltaX: 0, deltaY: 4, modifiers: ['control'], canScroll: true }), url);
-      await page.waitForTimeout(16);
-    }
+    await turnWheel(app, url, { deltaX: 0, deltaY: 4, modifiers: ['control'] }, 25);
     await expect.poll(async () => (await shown(app, url)).scale).toBeGreaterThan(1.5);
     await expect(percent).not.toHaveText('100%');
 
