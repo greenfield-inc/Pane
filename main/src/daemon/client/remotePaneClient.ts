@@ -2109,6 +2109,9 @@ export class RemotePaneClientController extends EventEmitter {
     let stagedStatus: { status: RemotePaneConnectionStatus; errorMessage: string | null | undefined; metadata: RemoteConnectionStateMetadata | undefined } | null = null;
     let promoted: () => void = () => undefined;
     const promotion = staged ? new Promise<void>(resolve => { promoted = resolve; }) : Promise.resolve();
+    // A host that sends chat-tab:view also sends chat-tab:state for older clients: the same view twice.
+    // Only a host from before chat-tab:view needs its chat-tab:state passed on (T-210).
+    let hostSendsViews = false;
     const client = new RemotePaneClient(profile, {
       dnsLookup: this.dnsLookup,
       routes: routes.length === 1 ? [{ ...routes[0], profile }] : routes,
@@ -2137,6 +2140,8 @@ export class RemotePaneClientController extends EventEmitter {
             this.emit('notify-shared', args[0]);
             return;
           }
+          if (channel === 'chat-tab:view') hostSendsViews = true;
+          else if (channel === 'chat-tab:state' && hostSendsViews) return;
           this.rendererEventSink.send(channel, ...args);
         },
       },
