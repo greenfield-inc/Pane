@@ -542,8 +542,12 @@ describe('OrchestrationSessionManager', () => {
 
     it('moves a plain Session to the new agent\'s plain profile when its agent changes', async () => withChatTabs(async fixture => {
       const created = await fixture.manager.create({ name: 'Changes agent', agent: 'claude' });
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true, turnText: 'Old Claude message' });
+      expect((await fixture.manager.update({ sessionId: created.session.id }, { name: 'Renamed' })).latestMessage?.text).toBe('Old Claude message');
       const updated = await fixture.manager.update({ sessionId: created.session.id }, { agent: 'codex' });
       expect(updated.agentProfile).toEqual({ ref: 'pane/codex', hash: 'hash-pane' });
+      expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage).toBeUndefined();
     }));
 
     describe('Switch and Reload profile', () => {
@@ -565,7 +569,10 @@ describe('OrchestrationSessionManager', () => {
         const port = chatTabs();
         fixture.manager.attachChatTabs(port);
         const created = await fixture.manager.create({ name: 'Planner', agent: 'claude' });
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true, turnText: 'Old Claude message' });
         const switched = await switchTo(fixture, created.session.id, 'greenfield/orchestrator', 'kept');
+        expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage?.text).toBe('Old Claude message');
         expect(switched).toMatchObject({ effect: 'kept', previous: { agent: 'claude', ref: 'pane/claude' }, session: { agent: 'claude', agentProfile: { ref: 'greenfield/orchestrator', hash: 'hash-greenfield' } } });
         expect(port.relaunch).toHaveBeenCalledWith(created.panel.id, { launch: expect.objectContaining({ kind: 'profile', profile: 'greenfield/orchestrator' }), divider: 'Switched to Greenfield orchestrator · conversation kept' });
         expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.activity.at(-1)?.message).toBe('Switched to Greenfield orchestrator · conversation kept.');
@@ -581,12 +588,17 @@ describe('OrchestrationSessionManager', () => {
         const port = chatTabs();
         fixture.manager.attachChatTabs(port);
         const created = await fixture.manager.create({ name: 'Crosses agents', agent: 'claude' });
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true, turnText: 'Old Claude message' });
+        expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage?.text).toBe('Old Claude message');
         // A reply in progress must end first: the other agent gets the transcript as it stands.
         port.replying.mockReturnValueOnce(true);
         await expect(switchTo(fixture, created.session.id, 'greenfield/product-researcher', 'new-conversation')).rejects.toMatchObject({ code: 'SESSION_PROFILE_BUSY' });
         expect(port.exportConversation).not.toHaveBeenCalled();
         const switched = await switchTo(fixture, created.session.id, 'greenfield/product-researcher', 'new-conversation');
         expect(switched).toMatchObject({ effect: 'new-conversation', session: { agent: 'codex', launchCommand: '', agentProfile: { ref: 'greenfield/product-researcher' } } });
+        // No Codex tab existed to say it left a conversation, so the switch itself drops the message.
+        expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage).toBeUndefined();
         expect(port.exportConversation).toHaveBeenCalledWith(created.panel.id);
         const codexPanel = panelManager.getPanel(switched.session.panelIds.codex);
         expect(codexPanel?.type).toBe('chat');

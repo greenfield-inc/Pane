@@ -644,8 +644,9 @@ it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
 that ends without a message leaves it as it was, and so does one cut off partway
 (Stop, Esc, a crash or an error), even when it counts as unread. It is absent
 until the agent's first message, after a message from a terminal agent whose
-transcript Pane can't read, and once a chat moves to another conversation
-(`/clear`, `/resume`, or a profile change that starts a new one).
+transcript Pane can't read, once a chat moves to another conversation (`/clear`,
+`/resume`, or a profile change that starts a new one), and once the Session
+changes to another agent.
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement

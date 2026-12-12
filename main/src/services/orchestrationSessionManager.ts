@@ -675,6 +675,8 @@ export class OrchestrationSessionManager extends EventEmitter {
         launchCommand,
         customResume,
         resume,
+        // The other agent's tab holds another conversation.
+        latestMessage: agent === current.agent ? current.latestMessage : undefined,
         profile: input.profile ?? current.profile,
         goal: input.goal?.trim() ?? current.goal,
         context: input.context?.trim() ?? current.context,
@@ -823,6 +825,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity],
       };
       if (snapshot) next.agentFarmSnapshot = snapshot.path;
+      if (effect === 'new-conversation') next.latestMessage = undefined;
       if (agentChanging) { next.launchCommand = ''; next.customResume = undefined; next.resume = undefined; }
       // A launch command that runs its own Agent Farm profile gives way to the switched one, args and all (review F-2).
       const own = this.chatLaunch(current);
