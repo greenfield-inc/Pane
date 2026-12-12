@@ -6120,6 +6120,14 @@ async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPat
   return { type: 'editor', title, filePath, customState: { filePath, isPreview: false, isDirty: false } };
 }
 
+/** The first of these Panes `runpane:panels:open` opens the file in: it asks the same check, so the two can't disagree. */
+export async function paneThatOpensFile(services: AppServices, panes: readonly Session[], file: string): Promise<string | undefined> {
+  for (const pane of panes) {
+    if (await resolvePanelOpenFile(services, pane, file).then(() => true, () => false)) return pane.id;
+  }
+  return undefined;
+}
+
 function panelShowsOpenTarget(panel: ToolPanel, target: PanelOpenTarget): boolean {
   if (panel.type !== target.type) return false;
   if (target.type === 'browser') {
@@ -6718,7 +6726,7 @@ export async function previewOrchestrationSessionArchive(
 }
 
 /** Each open Pane associated with the Session, once. */
-function openSessionPanes(services: AppServices, session: Pick<OrchestrationSessionRecord, 'associations'>): Session[] {
+export function openSessionPanes(services: AppServices, session: Pick<OrchestrationSessionRecord, 'associations'>): Session[] {
   return [...new Set(session.associations.map(association => association.paneId))]
     .map(paneId => services.sessionManager.getSession(paneId))
     .filter((pane): pane is Session => pane !== undefined && !pane.archived);

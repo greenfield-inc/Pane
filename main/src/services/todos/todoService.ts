@@ -8,6 +8,7 @@ import {
   type TodoAttachmentSource, type TodoCreateInput, type TodoDetail, type TodoListRow, type TodoRecord, type TodoSnooze, type TodoState, type TodoStatus,
   type TodoQuestionCard, type TodoWakeAction, type TodosSnapshot,
 } from '../../../../shared/types/todos';
+import { sessionTodos } from '../../../../shared/sessionTodos';
 import { LOAD_GATE, LoadGate, pickShedTarget, type LoadSample } from './loadGate';
 import {
   acceptedText, assignedText, capacityBackText, changesText, orchestratorStartText, personChatText, personMessageText, requesterQuestionText,
@@ -407,6 +408,13 @@ export class TodoService extends EventEmitter {
   /** Files attached to this machine's to-dos: another machine may read these to show them in a to-do's split. */
   attachedFiles(): string[] {
     return this.store.attachedFiles();
+  }
+
+  /** What is attached to a Session's to-dos, finished ones too, and to their sub-to-dos. */
+  sessionAttachments(sessionId: string): TodoAttachment[] {
+    return sessionTodos(this.store.list().map(todo => ({ todo })), sessionId)
+      .flatMap(({ todo }) => [todo, ...this.store.children(todo.number)])
+      .flatMap(todo => this.store.attachments(todo.number));
   }
 
   /** Each to-do's attachments, own and from its sub-to-dos, as the list counts them. */

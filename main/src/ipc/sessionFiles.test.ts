@@ -1,0 +1,220 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { pathToFileURL } from 'url';
+import Database from 'better-sqlite3-multiple-ciphers';
+import type { IpcMain } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import type { NotifyItem, NotifyLink } from '../../../shared/types/notify';
+import type { SessionFile, SessionFilesResult } from '../../../shared/types/sessionFiles';
+import { mayInvoke } from '../daemon/accessLevel';
+import { PaneCommandRegistry } from '../daemon/commandRegistry';
+import { thisMachineName } from '../services/approvals/approvalStore';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
+import { TodoService } from '../services/todos/todoService';
+import { TodoStore } from '../services/todos/todoStore';
+import { FakeHost } from '../services/todos/todoTestHost';
+import { PathResolver } from '../utils/pathResolver';
+import { registerReadDoc } from './autopilot';
+import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
+
+const SESSION = 'sA';
+const OWN_PANE = '__orchestration_session_sA__';
+const T0 = Date.UTC(2026, 11, 12, 9, 0);
+const person = { kind: 'person' as const };
+
+describe('orchestration-sessions:files', () => {
+  let root: string;
+  let folder: string;
+  let worktree: string;
+  let db: Database.Database;
+  let host: FakeHost;
+  let todos: TodoService;
+  let now: number;
+  let items: NotifyItem[];
+  let registry: PaneCommandRegistry;
+  let archived: Set<string>;
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'session-files-')));
+    vi.stubEnv('PANE_DIR', path.join(root, 'pane'));
+    folder = sessionWorkspacePath(SESSION);
+    if (!folder.startsWith(root)) throw new Error(`The Session folder is outside the test's own: ${folder}`);
+    worktree = path.join(root, 'worktree');
+    fs.mkdirSync(worktree);
+    fs.mkdirSync(folder, { recursive: true });
+    db = new Database(':memory:');
+    host = new FakeHost();
+    now = T0;
+    todos = new TodoService(new TodoStore(db), host, () => now);
+    items = [];
+    archived = new Set();
+    const folders = new Map([[OWN_PANE, folder], ['worker', worktree]]);
+    const queue = { snapshot: () => ({ items }) };
+    const services = {
+      orchestrationSessionManager: {
+        get: async () => ({ id: SESSION, internalSessionId: OWN_PANE, associations: [{ paneId: 'worker' }] }),
+        sessionIdForPane: async () => SESSION,
+      },
+      notifyService: { queue },
+      configManager: { getConfig: () => ({ todosEnabled: true }) },
+      todoService: todos,
+      sessionManager: {
+        getSession: (id: string) => (folders.has(id) ? { id, worktreePath: folders.get(id), archived: archived.has(id), isHidden: id === OWN_PANE } : undefined),
+        getProjectContext: (id: string) => (id === 'worker' ? { pathResolver: new PathResolver({ path: worktree }) } : undefined),
+      },
+    };
+    registry = new PaneCommandRegistry();
+    // SAFETY: The handlers only call ipcMain.handle, and the files channel reads only the services above.
+    registerOrchestrationSessionHandlers({ handle: () => undefined } as IpcMain, services as never, registry);
+    // SAFETY: the read asks the queue only for its items.
+    registerReadDoc(registry, { manager: { snapshot: () => ({ stack: { entries: [] }, run: null }) as never }, queue: queue as never, attachedFiles: () => todos.attachedFiles(), scopes: { paneWorktree: () => undefined } });
+  });
+
+  afterEach(() => {
+    db.close();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  function write(...parts: string[]): string {
+    const file = path.join(...parts);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '<h1>Hi</h1>');
+    return file;
+  }
+
+  function approval(id: string, links: NotifyLink[], more: Partial<NotifyItem> = {}): NotifyItem {
+    return {
+      id, ui: 'approve', title: id, state: 'waiting', createdAt: T0, links,
+      source: { name: 'planner', agent: 'Claude', paneId: 'worker', session: { id: SESSION, name: 'Ship', paneId: OWN_PANE } },
+      ...more,
+    };
+  }
+
+  async function list(): Promise<SessionFile[]> {
+    const answer = await registry.invokeRemote('orchestration-sessions:files', [{ sessionId: SESSION }]);
+    // SAFETY: the handler types its answer as SessionFilesResult.
+    const { data } = answer as { data: SessionFilesResult };
+    expect(answer).toMatchObject({ success: true });
+    // Whatever is listed as on this machine opens through the viewer's own read, as listed.
+    for (const file of data.files) {
+      if (!file.path || file.elsewhere) continue;
+      const read = await registry.invokeRemote('autopilot:read-doc', [file.path, { inline: true, ...(file.approval && { approval: file.approval }) }]);
+      expect(decodeBoundary(read, boundary.object({ kind: boundary.string })).kind, file.path).not.toBe('missing');
+    }
+    return data.files;
+  }
+
+  it('answers an empty list for a Session with none', async () => {
+    items = [approval('other', [{ label: 'x', url: 'https://x.dev' }], { source: { name: 'x', agent: 'Claude', session: { id: 'sB', name: 'B', paneId: 'b' } } })];
+    expect(await list()).toEqual([]);
+  });
+
+  it('lists its and its workers\' approval links, newest first, with who added them and the Pane that opens them', async () => {
+    const plan = write(folder, 'plans', 'plan.html');
+    const shot = write(worktree, 'shots', 'home.png');
+    items = [
+      approval('orchestrator-card', [{ label: 'Plan', path: plan }, { label: 'Q-1', approval: 'x' }], { source: { name: 'Ship', agent: 'Claude', session: { id: SESSION, name: 'Ship', paneId: OWN_PANE, orchestrator: true } } }),
+      approval('worker-card', [{ label: 'Home', path: shot }, { label: 'PR #12', url: 'https://github.com/o/r/pull/12' }], { createdAt: T0 + 1000 }),
+    ];
+    const machine = thisMachineName();
+    expect(await list()).toEqual([
+      { label: 'Home', kind: 'mockup', path: shot, addedBy: 'planner', addedAt: T0 + 1000, machine, paneId: 'worker', approval: 'worker-card' },
+      { label: 'PR #12', kind: 'pr', url: 'https://github.com/o/r/pull/12', addedBy: 'planner', addedAt: T0 + 1000, machine, paneId: OWN_PANE },
+      { label: 'Plan', kind: 'page', path: plan, addedBy: 'Ship orchestrator', addedAt: T0, machine, paneId: OWN_PANE, approval: 'orchestrator-card' },
+    ]);
+  });
+
+  it('dates an updated approval\'s link by the version that brought it', async () => {
+    const before = { label: 'Before', url: 'https://x.dev/before' };
+    items = [approval('a', [before, { label: 'After', url: 'https://x.dev/after' }], {
+      versions: [{ version: 1, title: 'a', links: [before], at: T0 }],
+      revision: { asked: 'why?', whatChanged: ['more'], by: 'planner', at: T0 + 5000 },
+    })];
+    expect((await list()).map(file => [file.label, file.addedAt])).toEqual([['After', T0 + 5000], ['Before', T0]]);
+  });
+
+  it('lists attachments of the to-dos it requested and their sub-to-dos, and no other Session\'s', async () => {
+    const tab = host.addRequester();
+    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: tab });
+    const sub = await todos.create({ title: 'Sub', parentNumber: todo.number, startNow: false }, person);
+    const other = await todos.create({ title: 'Mine', startNow: false }, person);
+    const notes = write(worktree, 'notes.md');
+    const mock = write(worktree, 'home.html');
+    todos.attach(todo.number, { target: notes }, { kind: 'agent', panelId: tab });
+    now += 1000;
+    todos.attach(sub.number, { target: mock, kind: 'mockup' }, person);
+    todos.attach(other.number, { target: write(worktree, 'private.html') }, person);
+    expect(await list()).toMatchObject([
+      { label: 'home.html', kind: 'mockup', path: mock, addedBy: 'you', addedAt: T0 + 1000, paneId: 'worker' },
+      { label: 'notes.md', kind: 'other', path: notes, addedBy: 'Billing rewrite orchestrator', addedAt: T0, paneId: 'worker' },
+    ]);
+  });
+
+  it('lists its status file\'s pages last, and a local one only when Pane already serves it', async () => {
+    const unserved = write(folder, 'plans', 'draft.html');
+    write(folder, 'session', 'index.html');
+    const served = write(folder, 'plans', 'plan.html');
+    items = [approval('elsewhere-in-pane', [{ label: 'Plan', path: served }], { source: { name: 'x', agent: 'Claude' } })];
+    write(folder, '.agent', 'status.json');
+    fs.writeFileSync(path.join(folder, '.agent', 'status.json'), JSON.stringify({
+      sources: [{ label: 'Draft', link: '../plans/draft.html' }, { label: 'The plan', link: pathToFileURL(served).href }],
+      links: [{ label: 'Docs', link: 'https://docs.dev/guide' }, { label: 'Tab', link: 'pane://open?pane=worker' }],
+    }));
+    const files = await list();
+    expect(files).toEqual([
+      { label: 'The plan', kind: 'page', path: served, machine: thisMachineName(), paneId: OWN_PANE },
+      { label: 'Docs', kind: 'page', url: 'https://docs.dev/guide', machine: thisMachineName(), paneId: OWN_PANE },
+    ]);
+    expect(await registry.invokeRemote('autopilot:read-doc', [unserved, { inline: true }])).toMatchObject({ kind: 'missing' });
+  });
+
+  it('merges duplicates into the newest, keeping who linked what Pane copied to a to-do', async () => {
+    const plan = write(worktree, 'plan.html');
+    const link = { label: 'Plan', path: plan };
+    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: host.addRequester() });
+    now = T0 + 10;
+    items = [
+      approval('card', [link, { label: 'PR', url: 'https://github.com/o/r/pull/3/' }], { todo: { number: todo.number, title: todo.title } }),
+      approval('later', [{ label: 'PR again', url: 'https://github.com/o/r/pull/3#discussion' }], { createdAt: T0 + 500 }),
+    ];
+    todos.onApprovalsChanged(items);
+    expect(await list()).toMatchObject([
+      { label: 'PR again', addedAt: T0 + 500, addedBy: 'planner' },
+      { label: 'Plan', path: plan, addedAt: T0 + 10, addedBy: 'planner', approval: 'card' },
+    ]);
+  });
+
+  it('leaves out a missing file and keeps the rest', async () => {
+    const kept = write(worktree, 'kept.html');
+    items = [approval('a', [{ label: 'Gone', path: path.join(worktree, 'gone.html') }, { label: 'A folder', path: worktree }, { label: 'Kept', path: kept }])];
+    expect((await list()).map(file => file.label)).toEqual(['Kept']);
+  });
+
+  it('marks another machine\'s file, which no Pane here opens, apart from the same path here', async () => {
+    const plan = write(worktree, 'plan.html');
+    items = [
+      approval('here', [{ label: 'Plan', path: plan }], { machineId: 'local', machine: 'studio' }),
+      approval('mini:there', [{ label: 'Plan', path: plan }], { machineId: 'mini', machine: 'Mac mini', createdAt: T0 + 1 }),
+    ];
+    expect(await list()).toEqual([
+      { label: 'Plan', kind: 'page', path: plan, addedBy: 'planner', addedAt: T0 + 1, machine: 'Mac mini', elsewhere: true },
+      expect.objectContaining({ path: plan, machine: thisMachineName(), paneId: 'worker', approval: 'here' }),
+    ]);
+  });
+
+  it('names no Pane for a file outside their worktrees, or whose Pane is archived', async () => {
+    const outside = write(root, 'outside.html');
+    const inside = write(worktree, 'inside.html');
+    items = [approval('a', [{ label: 'Outside', path: outside }, { label: 'Inside', path: inside }])];
+    archived.add('worker');
+    expect((await list()).map(file => [file.label, file.paneId])).toEqual([['Outside', undefined], ['Inside', undefined]]);
+  });
+
+  it('is refused to a device paired Read only, as reading the files is', () => {
+    expect(['orchestration-sessions:files', 'autopilot:read-doc'].map(channel => mayInvoke('read', channel))).toEqual([false, false]);
+    expect(mayInvoke('full', 'orchestration-sessions:files')).toBe(true);
+  });
+});

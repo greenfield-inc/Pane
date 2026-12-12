@@ -17,7 +17,14 @@ import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
-import { previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
+import { SESSION_FILES_CHANNEL, type SessionFilesResult } from '../../../shared/types/sessionFiles';
+import { thisMachineName } from '../services/approvals/approvalStore';
+import { listSessionFiles } from '../services/sessionFiles';
+import { readSessionStatusFile } from '../services/sessionStatusFile';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
+import { activeTodoService } from '../services/todos/todosFeature';
+import { itemLinkPaths } from './autopilot';
+import { openSessionPanes, paneThatOpensFile, previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
 import {
   decodeOrchestrationSessionPayload,
@@ -318,6 +325,33 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().boardOverview(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:overview');
+
+  // The phone's Files tab: what approvals, to-dos and the status file already record; nothing here changes.
+  commandRegistry.register(SESSION_FILES_CHANNEL, async (value: PaneCommandValue) => {
+    return invokeSafely(async (): Promise<SessionFilesResult> => {
+      const session = await requireManager().get(decodeSelector(value));
+      const queue = services.notifyService?.queue;
+      const todos = activeTodoService(services);
+      const served = new Set([...(queue ? itemLinkPaths(queue) : []), ...(todos?.attachedFiles() ?? [])]);
+      const own = services.sessionManager.getSession(session.internalSessionId);
+      // The deepest folder first: a worktree inside another Pane's folder opens its own files.
+      const panes = [...(own && !own.archived ? [own] : []), ...openSessionPanes(services, session)]
+        .sort((left, right) => right.worktreePath.length - left.worktreePath.length);
+      return {
+        files: await listSessionFiles({
+          sessionId: session.id,
+          machine: thisMachineName(),
+          approvals: queue?.snapshot().items ?? [],
+          attachments: todos?.sessionAttachments(session.id) ?? [],
+          pages: (await readSessionStatusFile(sessionWorkspacePath(session.id)))?.pages ?? [],
+          isServed: file => served.has(file),
+          paneForFile: file => paneThatOpensFile(services, panes, file),
+          paneForUrl: own && !own.archived ? own.id : panes[0]?.id,
+        }),
+      };
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, SESSION_FILES_CHANNEL);
 
   // Host snapshots (T-116 PR 4) for the owner's other machines: reads only, no tab, no agent start.
   commandRegistry.register(SESSION_SNAPSHOTS_CHANNEL, async (request?: PaneCommandValue) => {

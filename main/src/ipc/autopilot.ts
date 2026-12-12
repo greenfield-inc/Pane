@@ -351,7 +351,7 @@ export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: Read
 }
 
 /** Files linked from the items a card can still show, finished ones too: their cards open them, here and from other machines. */
-function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
+export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
   return queue.snapshot().items
     .filter(item => (item.machineId ?? 'local') === 'local')
     .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));

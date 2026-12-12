@@ -1423,8 +1423,8 @@ The daemon and Electron IPC channels are:
 `orchestration-sessions:list`, `orchestration-sessions:select`,
 `orchestration-sessions:create`, `orchestration-sessions:get`,
 `orchestration-sessions:update`, `orchestration-sessions:archive-preview`, `orchestration-sessions:archive`, `orchestration-sessions:reorder`, `orchestration-sessions:set-agent`,
-`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`, and
-`orchestration-sessions:snapshots`.
+`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`,
+`orchestration-sessions:files`, and `orchestration-sessions:snapshots`.
 
 Selectors accept a stable Session ID or an exact Session name. Phone apps
 released before chat tabs crash on a tab kind they don't know, so clients that
@@ -1443,6 +1443,29 @@ a host switch and the phone ask for it; `get` and `overview` still carry the
 full record. A host older than this ignores the argument and sends full records.
 Desktop requests to another machine also ask for gzip, and the host compresses
 answers of 1 KB or more.
+
+`orchestration-sessions:files` takes a selector and lists the files Pane already
+records for that Session, newest first, for the phone's Files tab
+(`shared/types/sessionFiles.ts`). They come from the links on its and its
+workers' approvals that Approvals still lists (waiting, or ended in the last 24
+hours), the attachments of its to-dos and their sub-to-dos, and the `sources`
+and `links` pages in its `.agent/status.json`. Pane scans no folder, so a file nobody linked or
+attached isn't listed.
+
+- A file or page recorded twice is listed once, as its newest entry.
+- `addedBy` is who added it. Pane doesn't know who wrote it. A page only the
+  status file names has no `addedBy` or `addedAt`, and comes last.
+- `autopilot:read-doc` serves every listed file that is on this machine, under
+  its own rules. A local page only the status file names is therefore left out
+  until an approval links it or a to-do attaches it. A missing file is left out.
+- A file on another machine is marked `elsewhere`; read it from that machine.
+- `paneId` is the Session's open Pane that `runpane:panels:open` opens it in. It
+  is absent when the file is outside all their worktrees.
+
+A device paired Read only is refused: it can read neither approvals nor the
+files themselves. Clients read the list again on `notify:shared-changed`,
+`todos:changed` and `orchestration-sessions:changed`. Nothing announces an edit
+to the status file or a deleted file, so they also read it when the tab opens.
 
 `orchestration-sessions:snapshots` serves host snapshots, which let the owner's
 other machines show a chat Session ahead of opening it. There is one snapshot
