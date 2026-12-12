@@ -243,11 +243,16 @@ describe('PaneWorkspaceHostController', () => {
       tailscale.failStatus('');
       tailscale.failServe('serve config denied');
       await host.sync();
+      const attemptedTarget = tailscale.serveCalls().find(call => call.args.includes('--bg'))?.args.at(-1) ?? '';
+      const leakedSecret = new URL(attemptedTarget).pathname.slice(1);
+      expect(leakedSecret).toMatch(/^[0-9a-f]{48}$/u);
       expect(host.getStatus()).toMatchObject({
         state: 'off',
         reason: 'tailscale serve couldn\'t publish this Pane on port 8443: serve config denied',
-        fix: expect.stringMatching(/^Run "tailscale serve --bg --https=8443 http:\/\/127\.0\.0\.1:\d+\/\w+" in a terminal to see the full error, fix what it reports; Pane retries within a minute\.$/),
+        fix: expect.stringMatching(/^Run "tailscale serve --bg --https=8443 http:\/\/127\.0\.0\.1:\d+\/<path-secret>" in a terminal to see the full error, fix what it reports; Pane retries within a minute\.$/),
       });
+      expect(host.getStatus().fix).not.toContain(leakedSecret);
+      expect(host.getStatus().reason).not.toContain(leakedSecret);
     } finally {
       await host.shutdown();
       if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);

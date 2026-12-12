@@ -1,13 +1,13 @@
 import fs from 'fs/promises';
 import http from 'http';
-import type { AddressInfo } from 'net';
+import net, { type AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pathToFileURL } from 'url';
 import type { ToolPanel } from '../../../shared/types/panels';
-import { createPreviewFiles, startPreviewProxy, type PreviewFiles as PreviewProxyFiles, type PreviewGate, type PreviewProxy } from './previewProxy';
+import { createPreviewFiles, servePreviews, startPreviewProxy, type PreviewFiles as PreviewProxyFiles, type PreviewGate, type PreviewProxy } from './previewProxy';
 
 const DNS_NAME = 'devbox.taila5e94c.ts.net';
 const BASE = '/pane-1a2b3c4d/s3cret';
@@ -260,5 +260,129 @@ describe('preview proxy', () => {
 
     expect(unexpected).toEqual([]);
     expect((await get(proxy, `${BASE}/files/media/session-1/big.mp4`, { range: 'bytes=0-3' })).status).toBe(206);
+  });
+
+  it('returns 403 when loopback peer UID verification refuses another local OS user (F-05)', async () => {
+    const upstream = await startUpstream();
+    const proxy = await startPreviewProxy({
+      basePath: BASE,
+      gate: () => ({
+        dnsName: DNS_NAME,
+        machineName: 'devbox',
+        ownerLogin: OWNER,
+        admits: (login) => login === OWNER,
+        ports: new Set([upstream.port]),
+      }),
+      files: {
+        readBundleFile: async () => { throw new Error('no bundles'); },
+        resolveMediaPath: async () => { throw new Error('no media'); },
+      },
+      verifyLoopbackPeer: () => false,
+    });
+    cleanups.push(() => proxy.close());
+
+    expect((await get(proxy, `${BASE}/${upstream.port}/`)).status).toBe(403);
+  });
+
+  it('returns 400 without crashing if route throws during HTTP or Upgrade (F-12)', async () => {
+    const proxy = await servePreviews(
+      () => { throw new TypeError('Invalid URL'); },
+      {
+        readBundleFile: async () => { throw new Error('no bundles'); },
+        resolveMediaPath: async () => { throw new Error('no media'); },
+      },
+    );
+    cleanups.push(() => proxy.close());
+
+    const uncaught: Error[] = [];
+    const onUncaught = (error: Error) => { uncaught.push(error); };
+    process.on('uncaughtException', onUncaught);
+    cleanups.push(() => process.off('uncaughtException', onUncaught));
+
+    const sendRaw = (payload: string) => new Promise<string>((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port: proxy.port }, () => socket.write(payload));
+      let response = '';
+      socket.on('data', (chunk) => { response += chunk.toString('utf8'); });
+      socket.on('end', () => resolve(response));
+      socket.on('close', () => resolve(response));
+      socket.on('error', reject);
+    });
+
+    expect(await sendRaw('GET //:80/ HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n')).toMatch(/^HTTP\/1\.1 400 /u);
+    expect(await sendRaw(
+      'GET //:80/ HTTP/1.1\r\nHost: example.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+    )).toMatch(/^HTTP\/1\.1 400 /u);
+    expect(uncaught).toEqual([]);
+  });
+
+  it('terminates active proxied WebSockets when access narrows or a port is removed (F-14)', async () => {
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => wss.once('listening', resolve));
+    const upstreamSockets = new Set<WebSocket>();
+    wss.on('connection', (socket) => {
+      upstreamSockets.add(socket);
+      socket.on('message', (data) => socket.send(data));
+      socket.on('close', () => upstreamSockets.delete(socket));
+    });
+    cleanups.push(() => new Promise<void>((resolve) => {
+      for (const s of wss.clients) s.terminate();
+      wss.close(() => resolve());
+    }));
+    // SAFETY: a listening WebSocketServer reports an AddressInfo.
+    const wsPort = (wss.address() as AddressInfo).port;
+
+    let admitted = true;
+    const ports = new Set([wsPort]);
+    const proxy = await startPreviewProxy({
+      basePath: BASE,
+      gate: () => ({
+        dnsName: DNS_NAME,
+        machineName: 'devbox',
+        ownerLogin: OWNER,
+        admits: () => admitted,
+        ports,
+      }),
+      files: {
+        readBundleFile: async () => { throw new Error('no bundles'); },
+        resolveMediaPath: async () => { throw new Error('no media'); },
+      },
+      revalidateIntervalMs: 50,
+    });
+    cleanups.push(() => proxy.close());
+
+    const openWs = async () => {
+      const ws = new WebSocket(`ws://127.0.0.1:${proxy.port}${BASE}/${wsPort}/`, {
+        headers: { host: `${DNS_NAME}:44300`, 'tailscale-user-login': OWNER },
+      });
+      cleanups.push(() => ws.terminate());
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => ws.send('hi'));
+        ws.once('message', () => resolve());
+        ws.once('error', reject);
+      });
+      return ws;
+    };
+
+    // Case 1: policy narrows (admits -> false).
+    const ws1 = await openWs();
+    const upstream1 = [...upstreamSockets][0];
+    const closed1 = Promise.all([
+      new Promise<void>((resolve) => ws1.once('close', () => resolve())),
+      new Promise<void>((resolve) => upstream1.once('close', () => resolve())),
+    ]);
+    admitted = false;
+    proxy.revalidate();
+    await closed1;
+
+    // Case 2: port removed from gate().ports (closed automatically on revalidation interval).
+    admitted = true;
+    const ws2 = await openWs();
+    const upstream2 = [...upstreamSockets][0];
+    const closed2 = Promise.all([
+      new Promise<void>((resolve) => ws2.once('close', () => resolve())),
+      new Promise<void>((resolve) => upstream2.once('close', () => resolve())),
+    ]);
+    ports.delete(wsPort);
+    await closed2;
   });
 });

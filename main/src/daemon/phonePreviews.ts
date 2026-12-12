@@ -76,7 +76,10 @@ export class PhonePreviewHost {
   async start(): Promise<void> {
     this.proxy = await startPreviewProxy({ basePath: this.basePath, gate: () => this.gate(), files: this.options.files });
     // The workspace re-reads the tailnet every minute; follow it, and remove leftovers now.
-    this.unsubscribe = this.options.workspace.onSync(() => void this.reconcile());
+    this.unsubscribe = this.options.workspace.onSync(() => {
+      this.proxy?.revalidate();
+      void this.reconcile();
+    });
     await this.reconcile();
   }
 
@@ -86,6 +89,7 @@ export class PhonePreviewHost {
     this.listeningPorts = new Set(snapshot.ports.map(port => port.port));
     // A port that stopped listening must be asked for again once it is back.
     for (const port of this.requested) if (!this.webPorts.includes(port)) this.requested.delete(port);
+    this.proxy?.revalidate();
     return this.reconcile();
   }
 
@@ -217,6 +221,7 @@ export class PhonePreviewHost {
     this.handlers = next;
     this.lastError = failure;
     this.serveClear = next.size === 0 && failure === null;
+    this.proxy?.revalidate();
     this.publishIfChanged();
   }
 
@@ -252,40 +257,46 @@ export class PhonePreviewHost {
   }
 }
 
-const SERVE_LOCK = path.join(os.tmpdir(), 'pane-tailscale-serve.lock');
+export function serveLockPath(): string {
+  return path.join(os.homedir(), '.cache', 'pane', 'tailscale-serve.lock');
+}
+
 const SERVE_LOCK_WAIT_MS = 30_000;
 /** A lock older than this is left from a crash, even if its pid was reused. */
 const SERVE_LOCK_STALE_MS = 120_000;
 
 /**
- * Runs `work` while holding a lock every Pane on this machine shares: a directory created
- * atomically, holding the owner's pid. A dead owner's lock is taken over.
+ * Runs `work` while holding a lock this user's Pane processes share: a directory created
+ * atomically inside a user-private `0o700` folder, holding the owner's pid. A dead owner's lock
+ * is taken over.
  */
 async function withServeLock(giveUpAt: () => number, work: () => Promise<void>): Promise<void> {
+  const lockDir = serveLockPath();
+  await fs.mkdir(path.dirname(lockDir), { recursive: true, mode: 0o700 });
   for (;;) {
     try {
-      await fs.mkdir(SERVE_LOCK);
+      await fs.mkdir(lockDir, { mode: 0o700 });
       break;
     } catch (error) {
       // SAFETY: fs.mkdir rejects with a Node system error carrying `code`.
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
-    const owner = Number(await fs.readFile(path.join(SERVE_LOCK, 'pid'), 'utf8').catch(() => ''));
-    const age = Date.now() - ((await fs.stat(SERVE_LOCK).catch(() => null))?.mtimeMs ?? Date.now());
+    const owner = Number(await fs.readFile(path.join(lockDir, 'pid'), 'utf8').catch(() => ''));
+    const age = Date.now() - ((await fs.stat(lockDir).catch(() => null))?.mtimeMs ?? Date.now());
     // A lock with no pid yet is being taken; give its owner a moment to write one.
     const abandoned = age > SERVE_LOCK_STALE_MS || (owner > 0 ? !isRunning(owner) : age > 2_000);
     if (abandoned) {
-      await fs.rm(SERVE_LOCK, { recursive: true, force: true });
+      await fs.rm(lockDir, { recursive: true, force: true });
       continue;
     }
     if (Date.now() >= giveUpAt()) throw new Error('another Pane on this machine is changing Serve handlers');
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   try {
-    await fs.writeFile(path.join(SERVE_LOCK, 'pid'), String(process.pid));
+    await fs.writeFile(path.join(lockDir, 'pid'), String(process.pid), { mode: 0o600 });
     await work();
   } finally {
-    await fs.rm(SERVE_LOCK, { recursive: true, force: true });
+    await fs.rm(lockDir, { recursive: true, force: true });
   }
 }
 
