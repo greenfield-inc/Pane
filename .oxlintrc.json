@@ -466,6 +466,28 @@
       "rules": {
         "pane/require-pane-error": "error"
       }
+    },
+    {
+      "files": [
+        "main/src/**/*.ts",
+        "shared/remoteClient/**/*.ts",
+        "packages/runpane/src/**/*.ts",
+        "packages/pane-cloud-contract/src/**/*.ts",
+        "glasses/src/**/*.ts",
+        "frontend/src/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "pane/require-outbound-timeout": "error"
+      }
+    },
+    {
+      "files": [
+        "frontend/src/services/posthog.ts",
+        "main/src/services/devices/deviceHelpers.ts"
+      ],
+      "rules": {
+        "pane/require-outbound-timeout": "off"
+      }
     }
   ]
 }

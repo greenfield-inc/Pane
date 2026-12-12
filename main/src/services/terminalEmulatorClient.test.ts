@@ -68,4 +68,14 @@ describe('RemoteTerminalEmulator', () => {
     await expect(pending).resolves.toBeNull();
     await expect(emulator.refresh()).resolves.toMatchObject({ screenText: '' });
   });
+
+  it('resolves pending requests to null when the worker does not answer within the request deadline', async () => {
+    const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
+    const connection = new TerminalEmulatorHostConnection(thread, 50);
+    const emulator = connection.createEmulator(20, 3);
+
+    const started = Date.now();
+    await expect(emulator.restoreSnapshot()).resolves.toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });

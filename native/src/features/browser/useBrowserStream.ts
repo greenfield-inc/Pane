@@ -21,6 +21,11 @@ const WATCH_EVERY_MS = 5_000;
  * within about a second even with nothing new, while a reconnecting link holds reads.
  */
 const FRAME_DEADLINE_MS = 5_000;
+const VIEW_DEADLINE_MS = 15_000;
+
+function jitteredDelayMs(ms: number): number {
+  return Math.round(ms * (0.8 + Math.random() * 0.4));
+}
 
 /** Rejects when `work` takes longer than `ms`; the late answer is dropped. */
 function within<Value>(work: Promise<Value>, ms: number): Promise<Value> {
@@ -123,7 +128,7 @@ export function useBrowserStream(panelId: string, on: boolean, space: { width: n
     const views = async () => {
       while (!cancelled) {
         try {
-          const view = decodeBoundary(await invokeChannel(client, 'browser:view', [panelId, version]), browserTabViewSchema);
+          const view = decodeBoundary(await within(invokeChannel(client, 'browser:view', [panelId, version]), VIEW_DEADLINE_MS), browserTabViewSchema);
           if (cancelled) return;
           viewRetry = RETRY_MIN_MS;
           // The tab changed (the agent clicked or navigated): its page likely repaints, so read frames at once.
@@ -135,10 +140,11 @@ export function useBrowserStream(panelId: string, on: boolean, space: { width: n
           // A reloaded page numbers its frames afresh: read from the start.
           if (reloaded) seq = 0;
           setStream(current => (reloaded ? { ...current, view, reloadedAt: Date.now() } : { ...current, view }));
+          if (view.stopped === 'gone') await sleep(2_000);
         } catch (cause) {
           if (cancelled) return;
           if (isOlderHost(cause)) { setStream(current => ({ ...current, stop: 'older' })); return; }
-          await sleep(viewRetry);
+          await sleep(jitteredDelayMs(viewRetry));
           viewRetry = Math.min(viewRetry * 2, RETRY_MAX_MS);
         }
       }

@@ -52,4 +52,27 @@ describe('VersionChecker', () => {
 
     expect(result.releaseNotes).toBe("## What's Changed\n\n- Relay links recover in seconds\n\n**Full Changelog**: https://github.com/greenfield-inc/Pane/compare/v2.4.226...v2.4.227");
   });
+
+  it('passes an AbortSignal timeout and cancels unconsumed error bodies on non-2xx responses', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      body: { cancel },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const logger = partialMock<Logger>({ error: vi.fn() });
+    const checker = new VersionChecker(partialMock<ConfigManager>({}), logger);
+
+    const result = await checker.checkForUpdates();
+
+    expect(result.hasUpdate).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/greenfield-inc/Pane/releases/latest',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
 });

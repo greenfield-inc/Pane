@@ -577,6 +577,8 @@ async fn post(
     }
 }
 
+const MAX_EXCHANGE_RESPONSE: u64 = 16 * 1024;
+
 /// Sends one request and reads the answer until the helper closes. A batch of updates can be
 /// megabytes, and TLS may hold its last bytes back until a flush: without one the helper
 /// would wait for them, and the relay for its answer, until `POST_TIMEOUT`.
@@ -589,7 +591,7 @@ async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     s.write_all(body).await?;
     s.flush().await?;
     let mut answer = Vec::new();
-    let _ = s.read_to_end(&mut answer).await;
+    let _ = s.take(MAX_EXCHANGE_RESPONSE).read_to_end(&mut answer).await;
     Ok(answer)
 }
 

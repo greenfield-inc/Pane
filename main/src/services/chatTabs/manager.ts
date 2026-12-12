@@ -9,6 +9,7 @@ import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/pan
 import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatComposerSettings, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTurnTime } from '../../../../shared/types/chatTab';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
+import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { AgentCommand } from './agentProcess';
 import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
@@ -1395,7 +1396,6 @@ export class ChatTabManager {
    */
   private async end(tab: Tab, onlyGeneration?: number): Promise<void> {
     const starting = tab.starting;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const ending = (async () => {
       await this.release(tab);
       await starting?.catch(() => undefined);
@@ -1403,8 +1403,7 @@ export class ChatTabManager {
       // started after the stop (a Switch back) is left running, even when this ends after the timeout.
       if (onlyGeneration === undefined || tab.generation === onlyGeneration) await this.release(tab);
     })();
-    await Promise.race([ending, new Promise<void>(resolve => { timer = setTimeout(resolve, this.options.stopTimeoutMs ?? 5000); })]);
-    clearTimeout(timer);
+    await withTimeoutFallback(ending, this.options.stopTimeoutMs ?? 5000, undefined);
   }
 
   private async release(tab: Tab): Promise<void> {

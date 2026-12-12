@@ -12,6 +12,7 @@ export const RELEASE_CACHE_FRESH_MS = 60 * 60 * 1000;
 /** When GitHub can't be reached, a cached lookup younger than this stands in for it. */
 export const RELEASE_CACHE_FALLBACK_MS = 24 * 60 * 60 * 1000;
 const RELEASE_CACHE_VERSION = 1;
+const DEFAULT_RELEASE_FETCH_TIMEOUT_MS = 30_000;
 
 interface GitHubReleaseAsset {
   name: string;
@@ -88,12 +89,11 @@ export async function resolveRelease(options: ResolveReleaseOptions): Promise<Re
   return resolved;
 }
 
-export async function fetchRelease(version: string, timeoutMs?: number): Promise<GitHubRelease> {
+export async function fetchRelease(version: string, timeoutMs: number = DEFAULT_RELEASE_FETCH_TIMEOUT_MS): Promise<GitHubRelease> {
   const normalized = version === 'latest' ? 'latest' : version.startsWith('v') ? `tags/${version}` : `tags/v${version}`;
-  const controller = timeoutMs ? new AbortController() : undefined;
-  const timeout = controller
-    ? setTimeout(() => controller.abort(), timeoutMs)
-    : undefined;
+  const effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : DEFAULT_RELEASE_FETCH_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), effectiveTimeoutMs);
 
   try {
     const response = await fetch(`${GITHUB_API_BASE}/${normalized}`, {
@@ -102,10 +102,11 @@ export async function fetchRelease(version: string, timeoutMs?: number): Promise
         'user-agent': 'runpane-installer',
         ...githubAuthHeaders()
       },
-      signal: controller?.signal
+      signal: controller.signal
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`Failed to fetch Pane release ${version}: ${response.status} ${response.statusText}`.trimEnd());
     }
 
@@ -115,14 +116,12 @@ export async function fetchRelease(version: string, timeoutMs?: number): Promise
     }
     return release;
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`Timed out fetching Pane release ${version} after ${timeoutMs}ms.`);
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      throw new Error(`Timed out fetching Pane release ${version} after ${effectiveTimeoutMs}ms.`);
     }
     throw error;
   } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    clearTimeout(timeout);
   }
 }
 
