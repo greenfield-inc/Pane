@@ -241,6 +241,100 @@ describe('orchestration-sessions:files', () => {
     expect(await list()).toEqual([{ label: 'Plan', kind: 'page', path: plan, addedBy: 'ui on Mac mini', addedAt: T0, machine: 'Mac mini', elsewhere: true }]);
   });
 
+  function realQueue(): NotifyQueue {
+    kept = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], tabAlive: () => true, typeIntoTab: async () => {}, store: new ApprovalStore(db, 'mini') });
+    return kept;
+  }
+  const ship = { id: SESSION, name: 'Ship', paneId: OWN_PANE };
+  const orchestrator = { name: 'Ship', agent: 'Claude', paneId: OWN_PANE, panelId: 'orchestrator-tab', session: { ...ship, orchestrator: true } };
+
+  it('credits a file to the orchestrator that linked it on a worker\'s card, from then, and the worker\'s own to the worker', async () => {
+    const [own, relayed, updated, again] = ['own', 'relayed', 'updated', 'again'].map(name => write(worktree, `${name}.html`));
+    const hourAgo = Date.now() - 60 * 60_000;
+    const queue = realQueue();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: go?', source: { name: 'planner', agent: 'Claude', paneId: 'worker', panelId: 'worker-tab', session: ship }, at: hourAgo, links: [{ label: 'own', path: own }] });
+    const before = Date.now();
+    void queue.ask({ relays: 'in-1', question: { ui: 'ask', title: 'Q-1: go?', links: [{ label: 'own', path: own }, { label: 'relayed', path: relayed }] }, source: orchestrator });
+    const added = async () => (await list()).map(file => [file.label, file.addedBy, (file.addedAt ?? 0) >= before]);
+    expect(await added()).toEqual([['relayed', 'Ship orchestrator', true], ['own', 'planner', false]]);
+    const links = [own, relayed, updated].map(file => ({ label: path.basename(file, '.html'), path: file }));
+    void queue.update({ panelId: 'orchestrator-tab' }, 'in-1', { asked: '', whatChanged: 'one more', links });
+    expect((await added()).sort()).toEqual([['own', 'planner', false], ['relayed', 'Ship orchestrator', true], ['updated', 'Ship orchestrator', true]]);
+    // The worker's own update is still the worker's.
+    void queue.update({ panelId: 'worker-tab' }, 'in-1', { asked: '', whatChanged: 'and one', links: [...links, { label: 'again', path: again }] });
+    expect((await added()).sort()[0]).toEqual(['again', 'planner', true]);
+    queue.dispose();
+  });
+
+  it('keeps another machine\'s file elsewhere after its worker is detached and on a to-do, and never serves this machine\'s', async () => {
+    const plan = write(worktree, 'plan.html');
+    const brief = write(folder, 'brief.html');
+    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: host.addRequester() });
+    const source = { name: 'ui on Mac mini', agent: 'Claude', paneId: 'detached-worker', panelId: 'far-tab', session: ship };
+    const queue = realQueue();
+    queue.addWorkerQuestion({ id: 'in-2', question: 'Q-2: go?', source, at: Date.now(), links: [{ label: 'Plan', path: plan, machine: 'Mac mini' }], todo: { number: todo.number, title: todo.title } });
+    void queue.ask({ relays: 'in-2', question: { ui: 'ask', title: 'Q-2: go?', links: [{ label: 'Plan', path: plan }, { label: 'Brief', path: brief }] }, source: orchestrator });
+    now = Date.now() + 1000;
+    todos.onApprovalsChanged(queue.snapshot().items);
+    const files = await list();
+    expect(files).toHaveLength(2);
+    expect(files.find(file => file.label === 'Plan')).toEqual({ label: 'Plan', kind: 'page', path: plan, addedBy: 'ui on Mac mini', addedAt: now, machine: 'Mac mini', elsewhere: true });
+    expect(files.find(file => file.label === 'Brief')).toMatchObject({ addedBy: 'Ship orchestrator', paneId: OWN_PANE, approval: 'in-2' });
+    for (const options of [{ inline: true }, { inline: true, approval: 'in-2' }]) {
+      expect(await registry.invokeRemote('autopilot:read-doc', [plan, options])).toEqual({ kind: 'missing', path: plan, message: 'plan.html is on Mac mini. Open it in Pane there.' });
+    }
+    // Once the approval is gone its to-do still says whose it was, and where.
+    queue.dispose();
+    kept = undefined;
+    expect((await list()).map(file => [file.label, file.addedBy, file.machine])).toEqual(expect.arrayContaining([['Plan', 'ui on Mac mini', 'Mac mini'], ['Brief', 'Ship orchestrator', thisMachineName()]]));
+    expect(await registry.invokeRemote('autopilot:read-doc', [plan, { inline: true }])).toMatchObject({ kind: 'missing' });
+    // Something here that links the same path serves this machine's file, as ever.
+    todos.attach(todo.number, { target: plan }, person);
+    expect(await registry.invokeRemote('autopilot:read-doc', [plan, { inline: true }])).toMatchObject({ kind: 'html' });
+  });
+
+  it('leaves out files on a hung disk, answers with the rest, and stacks no second check on it', async () => {
+    const share = path.join(root, 'share');
+    const hung = [1, 2, 3, 4].map(index => write(share, `${index}.html`));
+    const good = write(worktree, 'good.html');
+    items = [approval('a', [...hung, good].map(file => ({ label: path.basename(file), path: file })))];
+    const real = fs.promises.stat.bind(fs.promises);
+    const wake: Array<() => void> = [];
+    const stat = vi.spyOn(fs.promises, 'stat').mockImplementation(async (file) => {
+      if (String(file).startsWith(share)) await new Promise<void>(resolve => { wake.push(resolve); });
+      return real(file);
+    });
+    try {
+      expect((await list()).map(file => [file.label, file.paneId])).toEqual([['good.html', 'worker']]);
+      expect(await list()).toHaveLength(1);
+      expect(wake).toHaveLength(1);
+    } finally {
+      wake.forEach(resolve => resolve());
+      stat.mockRestore();
+    }
+    await vi.waitFor(async () => expect(await list()).toHaveLength(5));
+  }, 15_000);
+
+  it('answers when a Pane\'s own worktree is on the hung disk, without that Pane', async () => {
+    // The Session's own folder is asked first.
+    const good = write(worktree, 'good.html');
+    items = [approval('a', [{ label: 'good', path: good }])];
+    const real = fs.promises.realpath.bind(fs.promises);
+    const wake: Array<() => void> = [];
+    // SAFETY: only the promise form of realpath is called here.
+    const realpath = vi.spyOn(fs.promises, 'realpath').mockImplementation((async (file: string) => {
+      if (file === folder) await new Promise<void>(resolve => { wake.push(resolve); });
+      return real(file);
+    }) as never);
+    try {
+      expect(await registry.invokeRemote('orchestration-sessions:files', [{ sessionId: SESSION }])).toMatchObject({ data: { files: [{ label: 'good', paneId: 'worker' }] } });
+      expect(realpath).toHaveBeenCalledWith(folder);
+    } finally {
+      wake.forEach(resolve => resolve());
+      realpath.mockRestore();
+    }
+  }, 15_000);
+
   it('counts the approvals and Panes of the Session a to-do it requested works in', async () => {
     const todo = await todos.create({ title: 'Requested' }, { kind: 'agent', panelId: host.addRequester() });
     expect(todo.sessionId).toBe('s1');

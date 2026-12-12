@@ -1448,18 +1448,28 @@ answers of 1 KB or more.
 records for that Session, newest first, for the phone's Files tab
 (`shared/types/sessionFiles.ts`). They come from the links on its and its
 workers' approvals (waiting, or ended in the last 7 days, as long as Pane keeps
-them; another machine's for the 24 hours Approvals lists them), the attachments of its to-dos and their sub-to-dos, and the `sources`
-and `links` pages in its `.agent/status.json`. A to-do it requested counts with
-the approvals and Panes of that to-do's own Session. Pane scans no folder, so a file nobody linked or
+them; another machine's for the 24 hours Approvals lists them), the attachments
+of its to-dos and their sub-to-dos, and the `sources` and `links` pages in its
+`.agent/status.json`. A to-do it requested counts with the approvals and Panes of
+that to-do's own Session. Pane scans no folder, so a file nobody linked or
 attached isn't listed.
 
 - A file or page recorded twice is listed once, as its newest entry.
-- `addedBy` is who added it. Pane doesn't know who wrote it. A page only the
-  status file names has no `addedBy` or `addedAt`, and comes last.
+- `addedBy` is who added it. Pane doesn't know who wrote it. A file an
+  orchestrator adds when it relays or updates a worker's card is the
+  orchestrator's, from then. A page only the status file names has no `addedBy`
+  or `addedAt`, and comes last. A to-do's copy of a link made before Pane saved
+  the name says "Pane" once its approval is gone.
 - `autopilot:read-doc` serves every listed file that is on this machine, under
   its own rules. A local page only the status file names is therefore left out
   until an approval links it or a to-do attaches it. A missing file is left out.
-- A file on another machine is marked `elsewhere`; read it from that machine.
+- A file on another machine is marked `elsewhere`; read it from that machine. A
+  card keeps the machine of each file a worker there linked, and so does a
+  to-do's copy, so `autopilot:read-doc` here never serves this machine's file at
+  the same path for it.
+- A file on a disk that doesn't answer within 3 seconds is left out, and not
+  tried again until the disk does. When two such folders or drives are hung, the
+  rest are listed unchecked, without a `paneId`.
 - `paneId` is the Session's open Pane that `runpane:panels:open` opens it in. It
   is absent when the file is outside all their worktrees.
 - A link whose path isn't absolute, or ends in `#section`, is left out:

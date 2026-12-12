@@ -314,6 +314,15 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  it('reads who added a link, and which machine holds its file, from another machine\'s card', async () => {
+    const pane = await startPane();
+    const links = [{ label: 'Plan', path: '/work/plan.html', machine: 'devbox', addedBy: 'Ship orchestrator', addedAt: 5 }, { label: 'PR', url: 'https://x.dev/pull/1', addedBy: 'Autopilot', addedAt: 6 }];
+    followSavedMachines(savedMachines({ studio: stateOf('mac-studio', { ...question('q-1', 'Ship it?', 1_000), links }) }).machines);
+    await flush();
+    expect(pane.notify.snapshot().items.find(item => item.id === 'studio:q-1')?.links).toEqual(links);
+    pane.notify.dispose();
+  });
+
   it("refuses a teammate acting as Autopilot on another machine's item before passing it on", async () => {
     const pane = await startPane();
     const saved = savedMachines({ studio: stateOf('mac-studio', question('q-1', 'Ship it?', 1_000)) });
@@ -925,6 +934,9 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
+  /** A link the relaying orchestrator adds says so, and when. */
+  const relayed = { addedBy: expect.any(String), addedAt: expect.any(Number) };
+
   it("shows the tab a blocked worker says to act in as its card's main action, and keeps it when the orchestrator relays with its own links (#1975)", async () => {
     const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };
     const item = blocked(Date.now());
@@ -936,7 +948,7 @@ describe('Approvals items, through the registered handlers', () => {
     const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
-    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, pr]);
+    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
     pane.notify.dispose();
   });
 
@@ -951,14 +963,14 @@ describe('Approvals items, through the registered handlers', () => {
       const inherited = await startWithSessions(inboxOf([blocked(Date.now())]));
       void inherited.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, caller: orchestrator }]);
       await flush();
-      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan }]);
+      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan, ...relayed }]);
       inherited.notify.dispose();
 
       const replaced = await startWithSessions(inboxOf([blocked(Date.now())]));
       const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
       void replaced.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, links: [pr], caller: orchestrator }]);
       await flush();
-      expect(replaced.notify.snapshot().items[0].links).toEqual([pr, { label: 'plan.md', path: plan }]);
+      expect(replaced.notify.snapshot().items[0].links).toEqual([{ ...pr, ...relayed }, { label: 'plan.md', path: plan, ...relayed }]);
       replaced.notify.dispose();
     } finally {
       await fsPromises.rm(folder, { recursive: true, force: true });

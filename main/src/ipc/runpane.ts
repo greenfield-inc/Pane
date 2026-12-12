@@ -32,6 +32,7 @@ import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
+import { checkUnlessHung } from '../utils/hungPath';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
@@ -6130,7 +6131,9 @@ export function paneFileOpener(services: AppServices, panes: readonly Session[])
     for (const pane of panes) {
       const context = contexts.get(pane.id) ?? browserFileContext(services, pane);
       contexts.set(pane.id, context);
-      if (await resolvePanelOpenFile(services, pane, file, context).then(() => true, () => false)) return pane.id;
+      if (!await context.then(() => true, () => false)) continue;
+      // A worktree on a hung disk opens nothing, and must not hold up the other Panes.
+      if (await checkUnlessHung(pane.worktreePath, () => resolvePanelOpenFile(services, pane, file, context).then(() => true)) === true) return pane.id;
     }
     return undefined;
   };

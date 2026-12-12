@@ -38,6 +38,7 @@ import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine 
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { needsText } from '../../../../shared/approvalReply';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
+import { withOrigins } from './linkOrigin';
 import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
 /** Pane holds an answer this long so Undo can take it back. */
@@ -840,10 +841,11 @@ export class NotifyQueue extends EventEmitter {
     if (!improved.asSent) delete entry.item.asSent;
     // A headline or subhead the relay gives replaces that part; the worker's other part stays.
     if (improved.compact) improved.compact = { ...entry.item.compact, ...improved.compact };
-    if (improved.links) improved.links = keepingMainTab(entry.item.links, improved.links);
+    const relayer = by?.session ? `the ${by.session.name} orchestrator` : by?.name;
+    if (improved.links) improved.links = withOrigins(entry.item, keepingMainTab(entry.item.links, improved.links), relayer);
     Object.assign(entry.item, improved, title.trim() ? { title } : {});
     // It reads a reply when the worker's tab can't (D-258).
-    if (by?.panelId) entry.item.relayedBy = { panelId: by.panelId, name: by.session ? `the ${by.session.name} orchestrator` : by.name };
+    if (by?.panelId && relayer) entry.item.relayedBy = { panelId: by.panelId, name: relayer };
     this.ring(entry);
     this.save(entry);
     const result = this.wait(entry, returnAfterMs, signal);
@@ -956,6 +958,7 @@ export class NotifyQueue extends EventEmitter {
       restored: entry.restored,
       item: {
         ...question,
+        ...(question.links && { links: withOrigins(old, question.links, 'Autopilot') }),
         id: newId ?? randomUUID(),
         source: old.source,
         state: 'waiting',
@@ -1195,7 +1198,7 @@ export class NotifyQueue extends EventEmitter {
       item.choices = update.choices;
       delete item.questions;
     }
-    if (update.links) item.links = keepingMainTab(item.links, update.links);
+    if (update.links) item.links = withOrigins(item, keepingMainTab(item.links, update.links), this.updaterOtherThanAsker(item, caller));
     if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
@@ -1226,6 +1229,17 @@ export class NotifyQueue extends EventEmitter {
     if (quoted === undefined) return result;
     const warning = quoted;
     return result.then(body => ({ ...body, warnings: [...body.warnings ?? [], warning] }));
+  }
+
+  /** Who is updating a card when it isn't its asker: the orchestrator that relayed it, or Autopilot. */
+  private updaterOtherThanAsker(item: NotifyItem, caller: NotifyReaderCaller): string | undefined {
+    if (caller.panelId) {
+      if (caller.panelId === item.source.panelId) return undefined;
+      if (caller.panelId === item.relayedBy?.panelId) return item.relayedBy.name;
+      if (caller.panelId === this.env.autopilotReader?.()?.panelId) return 'Autopilot';
+    }
+    const reader = item.reply?.reader;
+    return reader && reader.kind !== 'asker' ? reader.name : undefined;
   }
 
   /**

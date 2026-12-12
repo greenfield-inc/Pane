@@ -341,20 +341,36 @@ export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: Read
     const asked = { inline: inline === true, bytes: bytes === true };
     if (approval) {
       const item = deps.queue.keptItems().find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
-      if (!item || !(item.links ?? []).some(link => 'path' in link && link.path === target)) {
+      const link = item?.links?.find(candidate => 'path' in candidate && candidate.path === target);
+      if (link && 'path' in link && link.machine) return onAnotherMachine(target, link.machine);
+      if (!item || !link) {
         return { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } satisfies AutopilotDocument;
       }
       return readDocument(deps.manager, target, { ...asked, links: () => [target], scopes: () => approvalScopes(item, deps.scopes) });
     }
-    return readDocument(deps.manager, target, { ...asked, links: () => [...itemLinkPaths(deps.queue), ...deps.attachedFiles()] });
+    const links = [...itemLinkPaths(deps.queue), ...deps.attachedFiles()];
+    if (!documentIsKnown(deps.manager, target, () => links)) {
+      const far = localItemFiles(deps.queue).find(link => link.path === target && link.machine)?.machine;
+      if (far) return onAnotherMachine(target, far);
+    }
+    return readDocument(deps.manager, target, { ...asked, links: () => links });
   });
 }
 
-/** Files linked from this machine's approvals for as long as the store keeps them: their cards and the Session's file list open them, here and from other machines. */
-export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'keptItems'>): string[] {
+/** A worker on another machine linked it: the same path here, if there is one, is another file. */
+function onAnotherMachine(file: string, machine: string): AutopilotDocument {
+  return { kind: 'missing', path: file, message: `${path.basename(file)} is on ${machine}. Open it in Pane there.` };
+}
+
+function localItemFiles(queue: Pick<NotifyService['queue'], 'keptItems'>) {
   return queue.keptItems()
     .filter(item => (item.machineId ?? 'local') === 'local')
-    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
+    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link] : []));
+}
+
+/** Files linked from this machine's approvals for as long as the store keeps them: their cards and the Session's file list open them, here and from other machines. Not a file that is on another machine. */
+export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'keptItems'>): string[] {
+  return localItemFiles(queue).flatMap(link => link.machine ? [] : [link.path]);
 }
 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;

@@ -56,7 +56,7 @@ function distinct(groups: readonly TodoAttachmentGroup[]): TodoAttachment[] {
 
 function toLink(attachment: TodoAttachment): NotifyLink {
   const label = attachment.label.slice(0, NOTIFY_LINK_LABEL_MAX);
-  return /^https?:/iu.test(attachment.target) ? { label, url: attachment.target } : { label, path: attachment.target };
+  return /^https?:/iu.test(attachment.target) ? { label, url: attachment.target } : { label, path: attachment.target, ...(attachment.elsewhere && { machine: attachment.machine }) };
 }
 
 /**

@@ -1,10 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isTabLink, type NotifyItem } from '../../../shared/types/notify';
+import type { NotifyItem } from '../../../shared/types/notify';
 import type { SessionStatusFile } from '../../../shared/types/orchestrationSession';
 import type { SessionFile, SessionFileKind } from '../../../shared/types/sessionFiles';
 import type { TodoAttachment, TodoAttachmentKind } from '../../../shared/types/todos';
+import { checkUnlessHung } from '../utils/hungPath';
+import { linkAdded, linkTarget } from './notify/linkOrigin';
 import { targetKey } from './todos/reviewLinks';
 
 /** What Pane already records for one Session, and what opening a file here needs. */
@@ -44,20 +46,17 @@ function located(target: string): Pick<SessionFile, 'path' | 'url'> {
 function approvalFiles(item: NotifyItem, sources: SessionFileSources): SessionFile[] {
   // A to-do's review card only repeats what is attached to it already, under Pane's name.
   if (item.todo?.kind === 'review') return [];
-  const elsewhere = (item.machineId ?? 'local') === 'local'
-    ? item.source.paneId && sources.machineOfPane(item.source.paneId)
-    : item.machine ?? 'another machine';
-  const { session, name } = item.source;
-  const versions = [...item.versions ?? [], { links: item.links, at: item.revision?.at ?? item.createdAt }];
+  const { paneId } = item.source;
+  // A card from before its links named their machine goes by where its worker is now.
+  const far = (item.machineId ?? 'local') === 'local' ? paneId && sources.machineOfPane(paneId) : item.machine ?? 'another machine';
   return (item.links ?? []).flatMap((link): SessionFile[] => {
-    if (isTabLink(link) || 'approval' in link) return [];
-    const target = 'path' in link ? link.path : link.url;
-    // An updated approval keeps its earlier links: each was added with the first version that has it.
-    const addedAt = versions.find(version => version.links?.some(other => ('path' in other ? other.path : 'url' in other && other.url) === target))?.at ?? item.createdAt;
-    const file: SessionFile = {
-      label: link.label, kind: kindOf(target, link.label), ...located(target),
-      addedBy: session?.orchestrator ? `${session.name} orchestrator` : name, addedAt, machine: elsewhere || sources.machine,
-    };
+    const target = linkTarget(link);
+    if (target === undefined) return [];
+    const { by, at } = linkAdded(item, link);
+    // A link someone else added to a worker's card is a file where the card is.
+    const added = 'addedBy' in link && link.addedBy !== undefined && (item.machineId ?? 'local') === 'local';
+    const elsewhere = ('path' in link && link.machine) || (added ? undefined : far);
+    const file: SessionFile = { label: link.label, kind: kindOf(target, link.label), ...located(target), addedBy: by, addedAt: at, machine: elsewhere || sources.machine };
     if (file.path && !elsewhere) file.approval = item.id;
     if (file.path && elsewhere) file.elsewhere = true;
     return [file];
@@ -97,11 +96,19 @@ function distinct(files: readonly SessionFile[]): SessionFile[] {
   return [...newest.values()];
 }
 
-/** Adds the Pane that opens it; a file gone from this machine is left out. */
+/**
+ * Adds the Pane that opens it. A file gone from this machine, or on a disk that doesn't answer, is left out. One that
+ * couldn't be checked because other disks are hung is listed without its Pane.
+ */
 async function checked(file: SessionFile, sources: SessionFileSources): Promise<SessionFile[]> {
   if (file.elsewhere) return [file];
-  if (file.path && !(await fs.stat(file.path).catch(() => undefined))?.isFile()) return [];
-  const paneId = file.path ? await sources.paneForFile(file.path) : sources.paneForUrl;
+  const { path: local } = file;
+  if (local) {
+    const there = await checkUnlessHung(path.dirname(local), () => fs.stat(local).then(stat => stat.isFile()));
+    if (there === 'busy') return [file];
+    if (there !== true) return [];
+  }
+  const paneId = local ? await sources.paneForFile(local) : sources.paneForUrl;
   return [paneId ? { ...file, paneId } : file];
 }
 
@@ -114,7 +121,8 @@ export async function listSessionFiles(sources: SessionFileSources): Promise<Ses
       .flatMap(item => approvalFiles(item, sources)),
     ...sources.attachments.map((attachment): SessionFile => ({
       label: attachment.label, kind: kindOf(attachment.target, attachment.label, attachment.kind), ...located(attachment.target),
-      addedBy: attachment.addedBy, addedAt: attachment.addedAt, machine,
+      addedBy: attachment.addedBy, addedAt: attachment.addedAt,
+      ...(attachment.elsewhere ? { machine: attachment.machine ?? 'another machine', elsewhere: true } : { machine }),
     })),
     ...sources.pages.flatMap(page => pageFile(page, sources)),
   ]);

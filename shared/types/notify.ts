@@ -103,7 +103,18 @@ export interface NotifyAction {
  * A related link on a card (Approvals): a file on the asking machine, or an http(s) URL. A file
  * opens as a tab of the item's Pane; a URL opens as a browser tab there. Older agents send none.
  */
-export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | NotifyTabLink;
+export type NotifyLink = ({ label: string; path: string; machine?: string } & NotifyLinkAdded) | ({ label: string; url: string } & NotifyLinkAdded) | { label: string; approval: string } | NotifyTabLink;
+
+/**
+ * Who added a link and when, saved by Pane when that isn't the asker: an orchestrator that relayed the card, say.
+ * A path's `machine` is the one that holds the file, saved when that isn't the one that holds the card (a worker on
+ * another machine linked it): the same path on the card's machine is another file. Absent on older cards.
+ */
+interface NotifyLinkAdded {
+  addedBy?: string;
+  /** Epoch ms. */
+  addedAt?: number;
+}
 
 /**
  * A link to a tab of a Pane on the asking machine (#1975): the browser tab the person signs in on,
