@@ -4583,6 +4583,27 @@ for (const theme of ['light', 'night-owl']) {
   });
 }
 
+// T-218: switched to another computer, this sidebar lists that computer's Sessions, which refuse a profile change from here.
+test('Switch and Reload profile are disabled, with the reason, while the window shows another computer (T-218)', async ({ page }) => {
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ], [], {
+    initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: true, remoteDaemon: { host: { config: { enabled: false, listenHost: '127.0.0.1', listenPort: 42137, pairingRequired: true, allowInsecureHttpOnLoopback: true }, clients: [] },
+      client: { mode: 'remote', activeProfileId: 'studio', profiles: [{ id: 'studio', label: 'Studio', baseUrl: 'https://studio.example:8443', token: 'paired', transport: 'http+sse' }],
+        computers: [{ id: 'studio', label: 'Studio', routes: [{ id: 'public:https://studio.example:8443', kind: 'public', source: 'manual', baseUrl: 'https://studio.example:8443', token: 'paired' }] }] } } },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-plan').click({ button: 'right' });
+  for (const id of ['session-switch-profile', 'session-reload-profile']) {
+    await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId(id).click({ force: true });
+  }
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('This Session runs on Studio, and its profile changes only there. Open Pane on Studio and right-click the Session.');
+  await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+  expect(await profileCalls(page)).toEqual([]);
+});
+
 // Review F-10: another window turns Profiles off while a confirmation or an Undo waits.
 test('a waiting Switch confirmation and Undo go away when Profiles turns off (T-63 PR 4)', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });

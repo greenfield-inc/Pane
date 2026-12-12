@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Check, ChevronRight, RotateCw } from 'lucide-react';
 import type { AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
@@ -9,25 +9,30 @@ import { Button } from './ui/Button';
 import { cn } from '../utils/cn';
 import { filterProfileSwitchChoices, profileSwitchChoices, profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 
+const readShownHostProfiles = (): Promise<AgentFarmProfileList> => window.electronAPI?.chatTab?.profiles?.() ?? Promise.resolve({ profiles: [] });
+
 /** This computer's Agent Farm profiles, read while a Session's menu is open. */
-function useLocalProfiles(open: boolean): { list?: AgentFarmProfileList; error?: string } | null {
+function useLocalProfiles(open: boolean, readProfiles = readShownHostProfiles): { list?: AgentFarmProfileList; error?: string } | null {
   const [read, setRead] = useState<{ list?: AgentFarmProfileList; error?: string } | null>(null);
   useEffect(() => {
     if (!open) return;
     let live = true;
-    const request = window.electronAPI?.chatTab?.profiles?.() ?? Promise.resolve<AgentFarmProfileList>({ profiles: [] });
-    request.then(
+    readProfiles().then(
       list => { if (live) setRead({ list }); },
       (cause: unknown) => { if (live) setRead({ error: cause instanceof Error ? cause.message : 'Pane could not read this computer\'s profiles.' }); },
     );
     return () => { live = false; setRead(null); };
-  }, [open]);
+  }, [open, readProfiles]);
   return read;
 }
 
 interface SessionProfileMenuItemsProps {
   /** The Session the menu is for; undefined while the menu is closed. */
   session: OrchestrationSessionSummary | undefined;
+  /** Why neither item can run here, with what to do instead: both show disabled above it. */
+  blocked?: string | null;
+  /** Reads this computer's profiles where the window may show another machine; a stable function. */
+  readProfiles?: () => Promise<AgentFarmProfileList>;
   onSwitch: (session: OrchestrationSessionSummary, choice: ProfileSwitchChoice) => void;
   onReload: (session: OrchestrationSessionSummary) => void;
   /** Closes the whole menu. */
@@ -38,13 +43,15 @@ interface SessionProfileMenuItemsProps {
  * Switch profile › and Reload profile in a Session's menu (T-63). The submenu opens on hover, click,
  * Return or →, filters as you type, and goes back with ← or Esc.
  */
-export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }: SessionProfileMenuItemsProps) {
+export function SessionProfileMenuItems({ session, blocked = null, readProfiles, onSwitch, onReload, onClose }: SessionProfileMenuItemsProps) {
   const [submenu, setSubmenu] = useState<{ x: number; y: number; focus: boolean } | null>(null);
   const itemRef = useRef<HTMLButtonElement>(null);
+  const blockedId = useId();
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { if (!session) setSubmenu(null); }, [session]);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   const open = (focus: boolean) => {
+    if (blocked) return;
     const bounds = itemRef.current?.getBoundingClientRect();
     if (!bounds) return;
     setSubmenu({ x: bounds.right + 4, y: bounds.top - 6, focus });
@@ -55,8 +62,8 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
   // A Session with a snapshot can always reload it, even one whose lead runs in a terminal (D-9); an Agent
   // Farm terminal lead restarts on its profile (T-171 PR B).
   const reloadable = !!session?.agentProfile || !!session?.agentFarmSnapshot || (!!session?.terminalLead && !session.terminalLead.refused);
-  const canReload = reloadable && !gone;
-  const reloadNote = !reloadable ? 'no profile' : gone ? 'profile gone' : session?.agentProfileChanged ? null : 'up to date';
+  const canReload = reloadable && !gone && !blocked;
+  const reloadNote = blocked ? null : !reloadable ? 'no profile' : gone ? 'profile gone' : session?.agentProfileChanged ? null : 'up to date';
   return (<>
     <div role="separator" className="my-1 border-t border-border-primary" />
     <PopoverButton
@@ -64,18 +71,22 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
       role="menuitem"
       aria-haspopup="menu"
       aria-expanded={submenu !== null}
+      // Focusable while unavailable, so arrow keys reach it and its reason is announced.
+      aria-disabled={blocked ? true : undefined}
+      aria-describedby={blocked ? blockedId : undefined}
+      className={cn(blocked && 'cursor-not-allowed')}
       data-testid="session-switch-profile"
       onClick={() => open(true)}
       onMouseEnter={() => { clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => open(false), 120); }}
       onMouseLeave={() => clearTimeout(hoverTimer.current)}
       onKeyDown={event => { if (event.key === 'ArrowRight') { event.preventDefault(); event.stopPropagation(); open(true); } }}
     >
-      <span className="flex items-center gap-2">
+      <span className={cn('flex items-center gap-2', blocked && 'opacity-50')}>
         <span className="flex h-4 w-4 shrink-0 items-center justify-center">
           {session && <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />}
         </span>
         <span className="flex-1">Switch profile</span>
-        {gone && <span className="text-[11px] text-status-warning" data-testid="session-switch-profile-pick-again">pick again</span>}
+        {gone && !blocked && <span className="text-[11px] text-status-warning" data-testid="session-switch-profile-pick-again">pick again</span>}
         <ChevronRight className="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" />
       </span>
     </PopoverButton>
@@ -83,6 +94,7 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
       role="menuitem"
       // Focusable while unavailable, so arrow keys reach it and its reason is announced.
       aria-disabled={!canReload}
+      aria-describedby={blocked ? blockedId : undefined}
       data-testid="session-reload-profile"
       className={cn(!canReload && 'cursor-not-allowed')}
       onClick={() => { if (session && canReload) { onReload(session); onClose(); } }}
@@ -95,6 +107,7 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
           : <span className="text-[11px] text-text-tertiary">{reloadNote}</span>}
       </span>
     </PopoverButton>
+    {blocked && <p id={blockedId} data-testid="session-profile-blocked" className="whitespace-normal px-3 pb-1 pl-9 text-[11px] leading-tight text-text-tertiary">{blocked}</p>}
     <div role="separator" className="my-1 border-t border-border-primary" />
     {session && submenu && (
       <SwitchProfileSubmenu
@@ -103,6 +116,7 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
         y={submenu.y}
         flipY={(itemRef.current?.getBoundingClientRect().bottom ?? submenu.y) + 6}
         autoFocus={submenu.focus}
+        readProfiles={readProfiles}
         onBack={back}
         onPick={choice => { setSubmenu(null); onClose(); onSwitch(session, choice); }}
       />
@@ -110,11 +124,12 @@ export function SessionProfileMenuItems({ session, onSwitch, onReload, onClose }
   </>);
 }
 
-function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, onBack, onPick }: {
+function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, readProfiles, onBack, onPick }: {
   session: OrchestrationSessionSummary; x: number; y: number; flipY: number; autoFocus: boolean;
+  readProfiles?: () => Promise<AgentFarmProfileList>;
   onBack: () => void; onPick: (choice: ProfileSwitchChoice) => void;
 }) {
-  const read = useLocalProfiles(true);
+  const read = useLocalProfiles(true, readProfiles);
   const [query, setQuery] = useState('');
   const filterRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
