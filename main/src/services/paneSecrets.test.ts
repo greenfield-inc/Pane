@@ -563,7 +563,7 @@ describe('PaneSecretStore changes that fail or meet a sync partway', () => {
       secrets: store.list(), references: store.listReferences(),
       sent: await store.exportForSync(),
     });
-    return { store, leases, failing, hold, holdRead, seen, clock };
+    return { store, leases, config, failing, hold, holdRead, seen, clock };
   }
   type Host = Awaited<ReturnType<typeof host>>;
   const strict = ({ store }: Host) => store.setLogin('shop', 'PASSWORD', VALUE, [SITE]);
@@ -676,7 +676,7 @@ describe('PaneSecretStore changes that fail or meet a sync partway', () => {
   it('sends a deletion in place of a plain value while the name is strict, so a host without strict secrets stops offering it', async () => {
     const [h, older] = [await host(), await host()];
     await normal(older);
-    h.clock.now -= 600_000;
+    h.clock.now -= 60_000;
     await strict(h);
     /** What a Pane from before strict secrets takes from a sync. */
     const toOlder = async () => older.store.applyFromSync((await h.store.exportForSync()).paneSecrets);
@@ -772,6 +772,72 @@ describe('PaneSecretStore changes that fail or meet a sync partway', () => {
     expect(await h.store.read('shop', 'PASSWORD')).toBe('typed');
     await h.store.delete('shop', 'PASSWORD');
     await expect(h.store.replaceValue('shop', 'PASSWORD', 'typed', true)).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+  });
+
+  it('never serves a stale leased value after a 1Password reference is deleted or replaced by a typed secret', async () => {
+    const h = await host();
+    await h.store.setReference('shop', 'API_KEY', 'op://vault/item/key');
+    await h.leases.grant({
+      project: 'shop',
+      secrets: [{ name: 'API_KEY', reference: 'op://vault/item/key', value: 'leased-old' }],
+      expiresInMs: 60_000,
+      requestedBy: 'Settings',
+      grantedOn: 'this-mac',
+    });
+    expect(await h.store.read('shop', 'API_KEY')).toBe('leased-old');
+
+    // Deleting the reference must invalidate reads even while the lease record is still alive.
+    await h.store.delete('shop', 'API_KEY');
+    await expect(h.store.read('shop', 'API_KEY')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+    await expect(h.store.readLogin('shop', 'API_KEY')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+
+    // Replacing with a typed secret must serve the typed secret, not the stale lease.
+    await h.store.set('shop', 'API_KEY', 'typed-fresh');
+    expect(await h.store.read('shop', 'API_KEY')).toBe('typed-fresh');
+    expect(await h.store.readLogin('shop', 'API_KEY')).toMatchObject({ value: 'typed-fresh', anySite: true });
+  });
+
+  it('rejects non-finite, far-future, and oversized values in sync apply methods and replaces NaN current timestamps', async () => {
+    const clock = { now: Date.parse('2026-12-01T12:00:00.000Z') };
+    const h = await host(clock);
+    const future = '2026-12-01T12:10:00.000Z';
+    const valid = '2026-12-01T12:00:30.000Z';
+    const huge = 'x'.repeat(64 * 1024 + 1);
+
+    expect(await h.store.applyFromSync({
+      'app/BAD_TS': { value: 'v', updatedAt: 'not-a-date', source: 'peer' },
+      'app/FUTURE': { value: 'v', updatedAt: future, source: 'peer' },
+      'app/HUGE': { value: huge, updatedAt: valid, source: 'peer' },
+      'app/OK': { value: 'ok', updatedAt: valid, source: 'peer' },
+    })).toEqual(['app/OK']);
+
+    expect(await h.store.applyReferencesFromSync({
+      'app/BAD_REF': { value: 'op://v/i/f', updatedAt: 'not-a-date', source: 'peer' },
+      'app/FUTURE_REF': { value: 'op://v/i/f', updatedAt: future, source: 'peer' },
+    })).toEqual([]);
+
+    expect(await h.store.applyStartSitesFromSync({
+      'app/BAD_SITE': { value: 'https://a.example', updatedAt: 'not-a-date', source: 'peer' },
+      'app/FUTURE_SITE': { value: 'https://a.example', updatedAt: future, source: 'peer' },
+    })).toEqual([]);
+
+    expect(await h.store.applyLoginsFromSync({
+      'app/BAD_LOGIN': { value: JSON.stringify({ sites: ['https://a.example'], value: 'pw' }), updatedAt: 'not-a-date', source: 'peer' },
+      'app/FUTURE_LOGIN': { value: JSON.stringify({ sites: ['https://a.example'], value: 'pw' }), updatedAt: future, source: 'peer' },
+      'app/HUGE_LOGIN': { value: JSON.stringify({ sites: ['https://a.example'], value: huge }), updatedAt: valid, source: 'peer' },
+    })).toEqual([]);
+
+    // Corrupted NaN updatedAt in local config is replaceable by a valid synced update.
+    await h.config.updateConfigWith(config => ({
+      paneSecrets: {
+        ...config.paneSecrets,
+        'app/CORRUPT': { updatedAt: 'invalid-date', source: 'local' },
+      },
+    }));
+    expect(await h.store.applyFromSync({
+      'app/CORRUPT': { value: 'healed', updatedAt: valid, source: 'peer' },
+    })).toEqual(['app/CORRUPT']);
+    expect(await h.store.read('app', 'CORRUPT')).toBe('healed');
   });
 });
 

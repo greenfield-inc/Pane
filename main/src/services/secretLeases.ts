@@ -71,7 +71,8 @@ export const MAX_TIMER_MS = 2 ** 31 - 1;
 const DELETE_RETRY_MS = 60_000;
 const DELETE_RETRY_MAX_MS = 60 * 60_000;
 
-const valueKey = (id: string, name: string) => `lease:${id}:${name}`;
+const valueKey = (id: string, name: string, login = false) =>
+  login ? `lease-login:${id}:${name}` : `lease:${id}:${name}`;
 
 /** Why a reference-backed secret has no value to give. */
 function secretLeaseEnded(project: string, name: string, endedAt: string | null): PaneError {
@@ -224,13 +225,16 @@ export class SecretLeaseStore {
   private async remove(lease: SecretLeaseRecord, event: SecretLeaseEvent): Promise<void> {
     let failed = false;
     for (const secret of lease.secrets) {
-      const key = valueKey(lease.id, secret.name);
+      const primaryKey = valueKey(lease.id, secret.name, Boolean(secret.login));
+      const altKey = valueKey(lease.id, secret.name, !secret.login);
       if (lease.memoryOnly) {
-        this.memory.delete(key);
+        this.memory.delete(primaryKey);
+        this.memory.delete(altKey);
         continue;
       }
       try {
-        await this.options.values.remove(key);
+        await this.options.values.remove(primaryKey);
+        await this.options.values.remove(altKey).catch(() => undefined);
       } catch (error) {
         failed = true;
         console.warn(`[SecretLeases] Could not delete a value of lease ${lease.id}: ${reasonOf(error)}`);
@@ -308,10 +312,18 @@ export class SecretLeaseStore {
       if (!lease.memoryOnly) await this.save();
       try {
         for (const secret of grant.secrets) {
-          const key = valueKey(lease.id, secret.name);
+          const isLogin = Boolean(secret.sites);
+          const key = valueKey(lease.id, secret.name, isLogin);
+          const staleKey = valueKey(lease.id, secret.name, !isLogin);
+          const flippedKind = previous?.secrets.some(old => old.name === secret.name && Boolean(old.login) !== isLogin) ?? false;
           const stored = secret.sites ? encodeLogin({ sites: secret.sites, value: secret.value }) : secret.value;
-          if (lease.memoryOnly) this.memory.set(key, stored);
-          else await this.options.values.write(key, stored);
+          if (lease.memoryOnly) {
+            this.memory.set(key, stored);
+            if (flippedKind) this.memory.delete(staleKey);
+          } else {
+            await this.options.values.write(key, stored);
+            if (flippedKind) await this.options.values.remove(staleKey).catch(() => undefined);
+          }
         }
       } catch (error) {
         await this.remove(lease, 'ended');
@@ -322,12 +334,15 @@ export class SecretLeaseStore {
           'Unlock the login keychain (macOS) or check that Pane can write to its data directory, then start the lease again.',
         );
       }
-      // Names a renewal dropped lose their values now.
+      // Names a renewal dropped lose their values now (clean both namespaces).
       for (const old of previous?.secrets ?? []) {
         if (lease.secrets.some(secret => secret.name === old.name)) continue;
-        const key = valueKey(lease.id, old.name);
-        if (previous?.memoryOnly) this.memory.delete(key);
-        else await this.options.values.remove(key).catch(() => undefined);
+        const keys = [valueKey(lease.id, old.name, false), valueKey(lease.id, old.name, true)];
+        if (previous?.memoryOnly) {
+          for (const key of keys) this.memory.delete(key);
+        } else {
+          for (const key of keys) await this.options.values.remove(key).catch(() => undefined);
+        }
       }
       await this.log(previous ? 'renewed' : 'granted', lease);
       this.arm();
@@ -368,7 +383,7 @@ export class SecretLeaseStore {
   /** The leased value of `project/name`. Throws SECRET_LEASE_ENDED when no live lease covers it, SECRET_IS_LOGIN when it is a login. */
   async read(project: string, name: string): Promise<string> {
     const { login, text } = await this.readStored(project, name);
-    if (login) throw leasedAsLogin(project, name);
+    if (login || decodeLogin(text) !== null) throw leasedAsLogin(project, name);
     return text;
   }
 
@@ -386,8 +401,8 @@ export class SecretLeaseStore {
       if ([...this.records.values()].some(record => Date.parse(record.expiresAt) <= this.now())) await this.expireDue();
       throw secretLeaseEnded(project, name, this.endedAt.get(paneSecretKey(project, name)) ?? null);
     }
-    const key = valueKey(lease.id, name);
     const login = lease.secrets.some(secret => secret.name === name && secret.login === true);
+    const key = valueKey(lease.id, name, login);
     if (lease.memoryOnly) {
       const text = this.memory.get(key);
       if (text === undefined) throw secretLeaseEnded(project, name, null);

@@ -54,10 +54,12 @@ export function registerSharedCredentialHandlers(
   });
   // The Approvals on/off switch, with the same callers. Their own commands, so a host too old for them refuses them plainly.
   commandRegistry.register('notify:switch:get', (_input: PaneCommandValue, trusted: PaneCommandValue) => {
+    refuseLocalCaller();
     decodeBoundary(trusted, trustedSchema);
     return readNotifySwitch(configManager.getConfig());
   });
   commandRegistry.register('notify:switch:apply', async (input: PaneCommandValue, trusted: PaneCommandValue) => {
+    refuseLocalCaller();
     decodeBoundary(trusted, trustedSchema);
     const { notifySwitch, changed } = await applyNotifySwitch(configManager, decodeBoundary(input, sharedNotifySwitchSchema));
     if (changed) getPaneEventSink().send('remote:settings-changed');
