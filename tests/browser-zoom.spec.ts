@@ -149,7 +149,8 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
     const zoomed = await shown(app, url);
     expect((zoomed.bottom - zoomed.top) / (fitted.bottom - fitted.top)).toBeCloseTo(6, 1);
     // It grew about the middle of what showed, from its top.
-    expect((zoomed.left + zoomed.right) / 2).toBeCloseTo(zoomed.width / 2, -1.5);
+    // Chromium rounds the view to a page pixel, 6 on screen here, and the steps must not add that up.
+    expect(Math.abs((zoomed.left + zoomed.right) / 2 - zoomed.width / 2)).toBeLessThan(10);
     await shot(app, '02-zoomed-split');
 
     // Scrolling reaches each edge of the picture.

@@ -78,6 +78,8 @@ export class PageZoomer {
   private work: Promise<void> = Promise.resolve();
   private pinching = false;
   private morePinch = false;
+  /** The view last asked for, and the one Chromium rounded it to. */
+  private aimed: { asked: PageView; got: PageView } | undefined;
   private readonly listeners = new Set<(zoom: number) => void>();
 
   constructor(private readonly contents: ZoomableContents) {
@@ -152,7 +154,7 @@ export class PageZoomer {
     return this.next(async () => {
       if (this.held) return 1;
       this.used = true;
-      const view = await this.read();
+      const view = this.unrounded(await this.read());
       const scale = Math.min(Math.max(to(view.scale), 1), BROWSER_ZOOM_MAX);
       const size = { width: view.width * view.scale, height: view.height * view.scale };
       // A view still at its top stays there: a short page's text, or a tall picture's title, never leaves upwards.
@@ -176,11 +178,27 @@ export class PageZoomer {
         this.contents.debugger.sendCommand('Emulation.setPageScaleFactor', { pageScaleFactor: view.scale }),
         view.scale === 1 ? undefined : this.contents.debugger.sendCommand('Runtime.evaluate', { expression: showBox(view) }),
       ]));
-      const now = (await this.read()).scale;
-      if (Math.abs(now - view.scale) < 0.01 || tries === TRIES) return this.note(now);
+      const got = await this.read();
+      if (Math.abs(got.scale - view.scale) < 0.01 || tries === TRIES) {
+        this.aimed = { asked: view, got };
+        return this.note(got.scale);
+      }
       // Electron keeps pages at 100% until they are allowed more.
       await this.contents.setVisualZoomLevelLimits(1, BROWSER_ZOOM_MAX);
     }
+  }
+
+  /**
+   * Chromium rounds where a view starts. Steps that each began at the rounded place would drift away
+   * from the pinch's point, so one that finds the view where the last left it goes on from what that asked for.
+   */
+  private unrounded(now: PageView): PageView {
+    if (!this.aimed) return now;
+    const { asked, got } = this.aimed;
+    const near = (a: PageView, b: PageView, by: number) => Math.abs(a.left - b.left) < by && Math.abs(a.top - b.top) < by;
+    const untouched = now.scale === got.scale && now.width === got.width && now.height === got.height && near(now, got, 0.01);
+    // Further off than rounding, the page's edge stopped it.
+    return untouched && near(asked, got, 1) ? { ...now, left: asked.left, top: asked.top } : now;
   }
 
   private async read(): Promise<PageView> {

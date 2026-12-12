@@ -42,7 +42,7 @@ export function BrowserZoomControls({ zoom, onZoom, unavailable }: { zoom: numbe
  */
 export function useBrowserZoomKeys(root: RefObject<HTMLElement | null>, panelId: string, onZoom: (step: ZoomStep) => void): void {
   const zoomRef = useRef(onZoom);
-  useEffect(() => { zoomRef.current = onZoom; }, [onZoom]);
+  useEffect(() => { zoomRef.current = onZoom; });
   useEffect(() => {
     const element = root.current;
     if (!element) return;

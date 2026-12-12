@@ -4,7 +4,7 @@ import { nextZoom, pinchFactor, BROWSER_ZOOM_STEPS } from '../../../../shared/ut
 import { PageZoomer, type ZoomableContents } from './pageZoom';
 
 /** A 1200×800 page whose enlarged view answers the debugger and the zoom scripts as Chromium's does. */
-function zoomablePage({ limited = true } = {}) {
+function zoomablePage({ limited = true, rounds = false } = {}) {
   const view = { scale: 1, left: 0, top: 0 };
   const calls = { read: 0, limits: 0 };
   let maximum = limited ? 1 : 8;
@@ -28,6 +28,7 @@ function zoomablePage({ limited = true } = {}) {
         if (box) { view.left = Number(box[1]); view.top = Number(box[2]); }
         view.left = clamp(view.left, 1200 - 1200 / view.scale);
         view.top = clamp(view.top, 800 - 800 / view.scale);
+        if (rounds) { view.left = Math.floor(view.left); view.top = Math.floor(view.top); }
         return {};
       },
     }),
@@ -101,6 +102,19 @@ describe('page zoom', () => {
     const before = { ...view };
     await zoomer.keeping(async () => { Object.assign(view, { scale: 1, left: 0, top: 0 }); });
     expect(view).toEqual(before);
+  });
+
+  it('keeps the pinch\'s point through many turns, though Chromium rounds each, and goes on from where the person scrolled', async () => {
+    const { page, view, pinchTo } = zoomablePage({ rounds: true });
+    const zoomer = new PageZoomer(page);
+    const turn = async () => { pinchTo({ factor: 1.04, x: 400, y: 300 }); await zoomer.personPinched(); };
+    for (let turns = 0; turns < 40; turns += 1) await turn();
+    expect(Math.abs(view.left + 400 / view.scale - 400)).toBeLessThanOrEqual(1);
+    expect(Math.abs(view.top + 300 / view.scale - 300)).toBeLessThanOrEqual(1);
+    const under = 600 + 400 / view.scale;
+    view.left = 600;
+    await turn();
+    expect(Math.abs(view.left + 400 / view.scale - under)).toBeLessThanOrEqual(1);
   });
 
   it('leaves a phone\'s layout alone', async () => {
