@@ -10,7 +10,10 @@ type NavigateHandler = (event: { preventDefault: () => void }, url: string, isIn
 interface PopupWindow {
   isDestroyed(): boolean;
   close(): void;
-  webContents: { on(event: string, listener: NavigateHandler): void };
+  webContents: {
+    on(event: string, listener: NavigateHandler): void;
+    setWindowOpenHandler(handler: OpenHandler): void;
+  };
 }
 
 function setup(registered: boolean, pageUrl = 'https://example.com/', extra: Partial<Parameters<typeof routeWebviewPopups>[1]> = {}) {
@@ -54,17 +57,25 @@ function setup(registered: boolean, pageUrl = 'https://example.com/', extra: Par
     redirected({ preventDefault: () => { prevented = true; } }, url, false, isMainFrame);
     return !prevented;
   };
-  /** Chromium made a popup window; returns its navigation, which says whether it went ahead, and whether it closed. */
+  /** Chromium made a popup window; returns its navigation, grandchild popup handler, and whether it closed. */
   const popupWindow = () => {
     const listeners = new Map<string, NavigateHandler>();
-    const window = { isDestroyed: () => false, close: vi.fn(), webContents: { on: (event: string, listener: NavigateHandler) => { listeners.set(event, listener); } } };
+    let grandchildOpen: OpenHandler | undefined;
+    const window: PopupWindow = {
+      isDestroyed: () => false,
+      close: vi.fn(),
+      webContents: {
+        on: (event: string, listener: NavigateHandler) => { listeners.set(event, listener); },
+        setWindowOpenHandler: (next: OpenHandler) => { grandchildOpen = next; },
+      },
+    };
     createdWindow?.(window);
     const navigateTo = (url: string): boolean => {
       let prevented = false;
       listeners.get('will-navigate')?.({ preventDefault: () => { prevented = true; } }, url);
       return !prevented;
     };
-    return { navigateTo, close: window.close };
+    return { navigateTo, close: window.close, openGrandchild: (details: Pick<HandlerDetails, 'url' | 'disposition'>) => grandchildOpen?.(details) };
   };
   return { open: handler, follow, redirectTo, popupWindow, routing };
 }
@@ -209,5 +220,33 @@ describe('routeWebviewPopups', () => {
     const { follow, routing } = setup(true, 'file:///tmp/page.html');
     expect(follow('https://example.com/docs')).toBe(true);
     expect(routing.openPaneLink).not.toHaveBeenCalled();
+  });
+
+  it('sets hardened webPreferences on fallback auth popups and blocks unmanaged grandchild popups', () => {
+    const { open, popupWindow, routing } = setup(true);
+    const answer = open({ url: 'https://accounts.example.com/oauth', disposition: 'new-window' });
+    expect(answer).toMatchObject({
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        webPreferences: {
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          webviewTag: false,
+          webSecurity: true,
+        },
+      },
+    });
+
+    const popup = popupWindow();
+    expect(popup.openGrandchild({ url: 'https://child.example.com/', disposition: 'new-window' })).toEqual({ action: 'deny' });
+    expect(routing.openBrowserTab).toHaveBeenCalledWith({
+      url: 'https://child.example.com/',
+      sourceSessionId: 'session-1',
+      sourcePanelId: 'panel-1',
+    });
+
+    expect(popup.openGrandchild({ url: 'file:///etc/passwd', disposition: 'new-window' })).toEqual({ action: 'deny' });
+    expect(routing.openExternal).not.toHaveBeenCalled();
   });
 });
