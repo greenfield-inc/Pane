@@ -36,6 +36,7 @@ import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/p
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
 import { escapeShellArg } from '../utils/shellEscape';
+import { mapWithConcurrency } from '../utils/concurrency';
 import {
   boundSanitizedLines,
   selectPanelScreenText,
@@ -4122,24 +4123,6 @@ function isPanelPaused(panelId: string): boolean {
   return !!panel && !!pausedMarkOf(panel);
 }
 
-/** Run `worker` over `items`, at most `limit` at a time, keeping the input order in the results. */
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await worker(items[index]);
-    }
-  });
-  await Promise.all(lanes);
-  return results;
-}
-
 function panelResumeResult(
   panel: ToolPanel,
   action: RunpanePanelResumeResult['action'],
@@ -6636,11 +6619,12 @@ async function archiveSessionPanesWith(
   selection: OrchestrationSessionArchiveSelection | undefined,
 ): Promise<OrchestrationSessionArchivedPanes> {
   const result: OrchestrationSessionArchivedPanes = { archivedPaneIds: [], keptPanes: [], failedPanes: [] };
+  const fetchedRemotes = new Map<string, Promise<void>>();
   for (const pane of openSessionPanes(services, session)) {
     const force = selection?.forcePaneIds.includes(pane.id) ?? false;
     if (selection && !force && !selection.archivePaneIds.includes(pane.id)) continue;
     try {
-      const check = await checkPaneArchive(services, pane, false);
+      const check = await checkPaneArchive(services, pane, false, fetchedRemotes);
       if (check.blockCode && !force) {
         result.keptPanes.push({ paneId: pane.id, name: pane.name, code: check.blockCode });
         continue;
@@ -6681,9 +6665,10 @@ export async function archiveTodoSessionPanes(services: AppServices, commandRegi
   const manager = requireOrchestrationSessionManager(services);
   const session = await manager.get({ sessionId });
   const result: TodoSessionArchiveResult = { archived: [], kept: [], sessionArchived: false };
+  const fetchedRemotes = new Map<string, Promise<void>>();
   for (const pane of openSessionPanes(services, session)) {
     try {
-      const check = await checkPaneArchive(services, pane, false);
+      const check = await checkPaneArchive(services, pane, false, fetchedRemotes);
       if (check.blockCode) {
         result.kept.push({ name: pane.name, reason: TODO_ARCHIVE_KEPT_REASON[check.blockCode] });
         continue;
@@ -6708,12 +6693,19 @@ export async function previewOrchestrationSessionArchive(
   selector: OrchestrationSessionSelector,
 ): Promise<OrchestrationSessionArchivePreview> {
   const session = await requireOrchestrationSessionManager(services).get(selector);
-  const panes: OrchestrationSessionArchivePane[] = [];
-  for (const pane of openSessionPanes(services, session)) {
-    // A Pane whose check fails is reported as unsafe, so the person is asked about it and the rest still preview.
-    const blockCode = await checkPaneArchive(services, pane, false).then(check => check.blockCode, (): RunpanePaneArchiveBlockCode => 'status-unknown');
-    panes.push({ paneId: pane.id, name: pane.name, blocked: blockCode });
-  }
+  const fetchedRemotes = new Map<string, Promise<void>>();
+  const panes = await mapWithConcurrency(
+    openSessionPanes(services, session),
+    4,
+    async (pane): Promise<OrchestrationSessionArchivePane> => {
+      // A Pane whose check fails is reported as unsafe, so the person is asked about it and the rest still preview.
+      const blockCode = await checkPaneArchive(services, pane, false, fetchedRemotes).then(
+        check => check.blockCode,
+        (): RunpanePaneArchiveBlockCode => 'status-unknown',
+      );
+      return { paneId: pane.id, name: pane.name, blocked: blockCode };
+    },
+  );
   return { sessionId: session.id, panes };
 }
 
@@ -6728,7 +6720,12 @@ function openSessionPanes(services: AppServices, session: Pick<OrchestrationSess
  * What archiving this Pane would put at risk: agents mid-turn, unsent input and, when archiving
  * removes its worktree, unsaved work there. `blockCode` is why a plain archive refuses it.
  */
-async function checkPaneArchive(services: AppServices, pane: Session, removeWorktree: boolean): Promise<{
+async function checkPaneArchive(
+  services: AppServices,
+  pane: Session,
+  removeWorktree: boolean,
+  fetchedRemotes?: Map<string, Promise<void>>,
+): Promise<{
   safetyCheck: RunpanePaneArchiveSafetyCheck;
   blockCode: RunpanePaneArchiveBlockCode | undefined;
   worktreeCleanupApplicable: boolean;
@@ -6736,7 +6733,7 @@ async function checkPaneArchive(services: AppServices, pane: Session, removeWork
   const worktreeCleanupApplicable = ownsRemovableWorktree(services.databaseService.getSession(pane.id))
     || (removeWorktree && removesPaneWorktree(pane, removeWorktree));
   const safetyCheck: RunpanePaneArchiveSafetyCheck = worktreeCleanupApplicable
-    ? await computeArchiveSafety(services, pane)
+    ? await computeArchiveSafety(services, pane, fetchedRemotes)
     : { performed: false, reason: archiveCleanupSkipReason(pane), worktreeWillRemain: true };
   withBusyAgents(safetyCheck, pane.id);
   await withUnsentInput(safetyCheck, pane.id);
@@ -6751,7 +6748,11 @@ function archiveCleanupSkipReason(pane: Session): RunpanePaneArchiveSafetyCheckR
   return undefined;
 }
 
-async function computeArchiveSafety(services: AppServices, pane: Session): Promise<RunpanePaneArchiveSafetyCheck> {
+async function computeArchiveSafety(
+  services: AppServices,
+  pane: Session,
+  fetchedRemotes?: Map<string, Promise<void>>,
+): Promise<RunpanePaneArchiveSafetyCheck> {
   const ctx = services.sessionManager.getProjectContext(pane.id);
   if (!ctx) {
     return { performed: false, reason: 'missing-project-context' };
@@ -6762,7 +6763,7 @@ async function computeArchiveSafety(services: AppServices, pane: Session): Promi
     // and read git plumbing directly: a safety gate must see the current state.
     // The commit checks run first because they may wait on the network; the
     // working-directory check runs last, closest to the removal it guards.
-    const commits = await computeUnpublishedCommits(services, pane, ctx);
+    const commits = await computeUnpublishedCommits(services, pane, ctx, fetchedRemotes);
     const workingDirectory = await fastCheckWorkingDirectory(pane.worktreePath, ctx.commandRunner.wslContext);
     const hasUncommittedChanges = workingDirectory.hasModified || workingDirectory.hasStaged || workingDirectory.hasConflicts;
     // Agent setup is disposable; ordinary untracked work must still block archive.
@@ -6775,20 +6776,44 @@ async function computeArchiveSafety(services: AppServices, pane: Session): Promi
 
 type ArchiveCommitEvidence = Omit<RunpanePaneArchiveSafetyCheck, 'performed' | 'hasUncommittedChanges' | 'hasUntrackedFiles'>;
 
+/** Fetch `(projectPath, remote)` at most once across a bulk archive/preview pass. */
+async function fetchRemoteOnce(
+  projectPath: string,
+  remote: string,
+  worktreePath: string,
+  commandRunner: CommandRunner,
+  fetchedRemotes?: Map<string, Promise<void>>,
+): Promise<void> {
+  const runFetch = () =>
+    commandRunner
+      .execAsync(`git fetch --no-tags --prune ${escapeShellArg(remote)}`, worktreePath, { timeout: 30000 })
+      .then(() => undefined);
+
+  if (!fetchedRemotes) {
+    await runFetch();
+    return;
+  }
+
+  const key = `${projectPath}\0${remote}`;
+  let inflight = fetchedRemotes.get(key);
+  if (!inflight) {
+    inflight = runFetch();
+    fetchedRemotes.set(key, inflight);
+  }
+  await inflight;
+}
+
 async function computeUnpublishedCommits(
   services: AppServices,
   pane: Session,
   ctx: NonNullable<ReturnType<AppServices['sessionManager']['getProjectContext']>>,
+  fetchedRemotes?: Map<string, Promise<void>>,
 ): Promise<ArchiveCommitEvidence> {
   const upstream = await services.worktreeManager.getUpstream(pane.worktreePath, ctx.commandRunner);
   let upstreamGone = false;
   if (upstream) {
     const remote = await resolveUpstreamRemote(pane.worktreePath, upstream, ctx.commandRunner);
-    await ctx.commandRunner.execAsync(
-      `git fetch --no-tags --prune ${escapeShellArg(remote)}`,
-      pane.worktreePath,
-      { timeout: 30000 },
-    );
+    await fetchRemoteOnce(ctx.project?.path ?? pane.worktreePath, remote, pane.worktreePath, ctx.commandRunner, fetchedRemotes);
     // `--prune` deletes the tracking ref when the remote branch was deleted,
     // which GitHub does after merging a PR. Fall through to the no-upstream path.
     upstreamGone = !await refExists(pane.worktreePath, upstream, ctx.commandRunner);
@@ -6970,22 +6995,33 @@ async function archiveSessionPanes(
   const record = await requireOrchestrationSessionManager(services).get({ sessionId: request.sessionId });
   const removeWorktree = Boolean(request.removeWorktree);
   const paneIds = [...new Set(record.associations.map(association => association.paneId))];
-  const items: RunpanePaneArchiveBulkItem[] = [];
+  const fetchedRemotes = new Map<string, Promise<void>>();
 
-  for (const paneId of paneIds) {
+  type PrecheckedPane =
+    | { kind: 'done'; item: RunpanePaneArchiveBulkItem }
+    | {
+        kind: 'archive';
+        pane: Session;
+        base: { paneId: string; name: string; worktreePath: string };
+        repoKey: string;
+        pr: RunpanePaneArchivePrStatus;
+      };
+
+  // Phase 1: bounded read-only pre-check (and full dry-run) with deduplicated per-(repo, remote) fetches.
+  const evaluated = await mapWithConcurrency(paneIds, 4, async (paneId): Promise<PrecheckedPane> => {
     const pane = services.sessionManager.getSession(paneId);
     if (!pane) {
-      items.push({ paneId, outcome: 'skipped', skipped: { code: 'missing-pane', message: 'Pane no longer exists.' } });
-      continue;
+      return { kind: 'done', item: { paneId, outcome: 'skipped', skipped: { code: 'missing-pane', message: 'Pane no longer exists.' } } };
     }
     const base = { paneId, name: pane.name, worktreePath: pane.worktreePath };
     if (pane.archived) {
-      items.push({ ...base, outcome: 'skipped', skipped: { code: 'already-archived', message: 'Pane is already archived.' } });
-      continue;
+      return { kind: 'done', item: { ...base, outcome: 'skipped', skipped: { code: 'already-archived', message: 'Pane is already archived.' } } };
     }
     if (pane.isMainRepo || !pane.projectId) {
-      items.push({ ...base, outcome: 'skipped', skipped: { code: 'main-repo', message: 'Pane runs in the repository checkout, not a worktree; archive it by --pane.' } });
-      continue;
+      return {
+        kind: 'done',
+        item: { ...base, outcome: 'skipped', skipped: { code: 'main-repo', message: 'Pane runs in the repository checkout, not a worktree; archive it by --pane.' } },
+      };
     }
 
     try {
@@ -6994,43 +7030,100 @@ async function archiveSessionPanes(
       const pr = await findPrStatusForPane(services, paneId);
       const prSkip = describeUnmergedPr(pr, paneId, Boolean(request.dryRun), Boolean(request.closed));
       if (prSkip) {
-        items.push({ ...base, outcome: 'skipped', skipped: prSkip, pr });
-        continue;
+        return { kind: 'done', item: { ...base, outcome: 'skipped', skipped: prSkip, pr } };
       }
       // Evaluate every Pane, including adopted ones that keep their worktree:
       // --merged selects by evidence, not by what archiving deletes.
-      const safetyCheck = await withUnsentInput(withBusyAgents(await computeArchiveSafety(services, pane), paneId), paneId);
+      const safetyCheck = await withUnsentInput(withBusyAgents(await computeArchiveSafety(services, pane, fetchedRemotes), paneId), paneId);
       if (!removesWorktree) safetyCheck.worktreeWillRemain = true;
       const blockCode = classifyArchiveBlock(safetyCheck, true);
       if (blockCode) {
-        items.push({
-          ...base,
-          outcome: 'skipped',
-          skipped: { code: blockCode, message: describeBulkArchiveBlock(blockCode, safetyCheck, paneId, Boolean(request.dryRun)) },
-          pr,
-          safetyCheck,
-        });
-        continue;
+        return {
+          kind: 'done',
+          item: {
+            ...base,
+            outcome: 'skipped',
+            skipped: { code: blockCode, message: describeBulkArchiveBlock(blockCode, safetyCheck, paneId, Boolean(request.dryRun)) },
+            pr,
+            safetyCheck,
+          },
+        };
       }
       if (request.dryRun) {
         const scratch = await paneScratchUsage(pane.id, removesWorktree ? pane.worktreePath : undefined, archiveRetentionDays(services.configManager.getConfig()));
-        items.push({ ...base, outcome: 'would-archive', pr, safetyCheck, scratch });
-        continue;
+        return { kind: 'done', item: { ...base, outcome: 'would-archive', pr, safetyCheck, scratch } };
       }
-      const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, pane, removesWorktree);
-      const cleanupOk = isArchiveCleanupOk(cleanup.worktreeCleanup);
-      items.push({
-        ...base,
-        outcome: cleanupOk ? 'archived' : 'failed',
-        error: cleanupOk ? undefined : `Pane was archived but its worktree could not be removed${cleanup.cleanupError ? `: ${cleanup.cleanupError}` : '.'}`,
-        pr,
-        safetyCheck,
-        ...cleanup,
-      });
+      const repoKey = services.sessionManager.getProjectForSession(pane.id)?.path ?? String(pane.projectId);
+      return { kind: 'archive', pane, base, repoKey, pr };
     } catch (error) {
-      items.push({ ...base, outcome: 'failed', error: error instanceof Error ? error.message : String(error) });
+      return { kind: 'done', item: { ...base, outcome: 'failed', error: error instanceof Error ? error.message : String(error) } };
     }
-  }
+  });
+
+  // Phase 2: actual removals, serialized FIFO per repository while preserving input order.
+  // Revalidate live local safety inside the repository lock right before removal so edits,
+  // unsent input, new commits, or agent turns started while other panes were checked/removed
+  // are never bypassed. Reusing `fetchedRemotes` avoids redundant network fetches.
+  const repoArchiveChains = new Map<string, Promise<void>>();
+  const withRepoArchiveLock = <T>(repoKey: string, task: () => Promise<T>): Promise<T> => {
+    const prev = repoArchiveChains.get(repoKey) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    const settled = next.then(() => undefined, () => undefined);
+    repoArchiveChains.set(repoKey, settled);
+    return next;
+  };
+
+  const items: RunpanePaneArchiveBulkItem[] = await mapWithConcurrency(
+    evaluated,
+    4,
+    async (entry): Promise<RunpanePaneArchiveBulkItem> => {
+      if (entry.kind === 'done') return entry.item;
+      return withRepoArchiveLock(entry.repoKey, async () => {
+        try {
+          const currentPane = services.sessionManager.getSession(entry.pane.id);
+          if (!currentPane) {
+            return { paneId: entry.pane.id, outcome: 'skipped', skipped: { code: 'missing-pane', message: 'Pane no longer exists.' } };
+          }
+          if (currentPane.archived) {
+            return { ...entry.base, outcome: 'skipped', skipped: { code: 'already-archived', message: 'Pane is already archived.' } };
+          }
+          await assertRemovableWorktree(services, currentPane, removeWorktree);
+          const removesWorktree = removesPaneWorktree(currentPane, removeWorktree);
+          const safetyCheck = await withUnsentInput(
+            withBusyAgents(await computeArchiveSafety(services, currentPane, fetchedRemotes), currentPane.id),
+            currentPane.id,
+          );
+          if (!removesWorktree) safetyCheck.worktreeWillRemain = true;
+          const blockCode = classifyArchiveBlock(safetyCheck, true);
+          if (blockCode) {
+            return {
+              ...entry.base,
+              outcome: 'skipped',
+              skipped: {
+                code: blockCode,
+                message: describeBulkArchiveBlock(blockCode, safetyCheck, currentPane.id, false),
+              },
+              pr: entry.pr,
+              safetyCheck,
+            };
+          }
+
+          const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, currentPane, removesWorktree);
+          const cleanupOk = isArchiveCleanupOk(cleanup.worktreeCleanup);
+          return {
+            ...entry.base,
+            outcome: cleanupOk ? 'archived' : 'failed',
+            error: cleanupOk ? undefined : `Pane was archived but its worktree could not be removed${cleanup.cleanupError ? `: ${cleanup.cleanupError}` : '.'}`,
+            pr: entry.pr,
+            safetyCheck,
+            ...cleanup,
+          };
+        } catch (error) {
+          return { ...entry.base, outcome: 'failed', error: error instanceof Error ? error.message : String(error) };
+        }
+      });
+    },
+  );
 
   const failed = items.filter(item => item.outcome === 'failed').length;
   return {

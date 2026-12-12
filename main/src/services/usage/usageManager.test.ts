@@ -377,4 +377,56 @@ describe('usage polling', () => {
     expect(repository.countEvents()).toBe(1);
     expect(db.prepare('SELECT parser_version FROM usage_files').pluck().get()).toBe(USAGE_PARSER_VERSION);
   });
+
+  it('preloads cursors in one query and bounds concurrent JSONL scans to 6 while preserving cursor parity', async () => {
+    const filePaths = await Promise.all(
+      Array.from({ length: 18 }, (_, i) =>
+        transcript(
+          i % 2 === 0 ? `.claude/projects/p/s-${i}.jsonl` : `.codex/sessions/2026/09/09/s-${i}.jsonl`,
+          i % 2 === 0 ? 'claude' : 'codex',
+        ),
+      ),
+    );
+    let active = 0;
+    let maxActive = 0;
+    let scannedCount = 0;
+    const allCursorsSpy = vi.spyOn(repository, 'getAllFileCursors');
+    const singleCursorSpy = vi.spyOn(repository, 'getFileCursor');
+
+    manager = createManager(async (...args) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      scannedCount += 1;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      try {
+        return await scanJsonlFile(...args);
+      } finally {
+        active -= 1;
+      }
+    });
+
+    const coldStatus = await manager.rescan();
+    expect(coldStatus.filesTotal).toBe(18);
+    expect(coldStatus.filesScanned).toBe(18);
+    expect(coldStatus.lastError).toBeNull();
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(6);
+    expect(scannedCount).toBe(18);
+    expect(allCursorsSpy).toHaveBeenCalledTimes(1);
+    expect(singleCursorSpy).not.toHaveBeenCalled();
+
+    // Verify getAllFileCursors matches getFileCursor for every file.
+    const preloaded = repository.getAllFileCursors();
+    expect(preloaded.size).toBe(18);
+    for (const filePath of filePaths) {
+      expect(preloaded.get(filePath)).toEqual(repository.getFileCursor(filePath));
+    }
+
+    // Warm rescan short-circuits all 18 unchanged files without re-reading JSONL.
+    scannedCount = 0;
+    const warmStatus = await manager.rescan();
+    expect(warmStatus.filesTotal).toBe(18);
+    expect(warmStatus.filesScanned).toBe(18);
+    expect(scannedCount).toBe(0);
+  });
 });

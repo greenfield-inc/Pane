@@ -3728,3 +3728,105 @@ function partialRuntime(value: Partial<PaneRuntime>): PaneRuntime {
   // SAFETY: The test reads only the event sink from the runtime.
   return value as PaneRuntime;
 }
+
+describe('OrchestrationSessionManager overview concurrency and fast HEAD branch reads', () => {
+  it('releases the orchestration-sessions lock before reading pane overviews so concurrent list() is not blocked', async () => {
+    const fixture = createFixture();
+    const created = await fixture.manager.create({ name: 'Concurrent Overview', agent: 'claude' });
+    const pane = paneFixture(fixture, 'pane-slow-branch', { worktreePath: '/nonexistent/slow-branch' });
+    await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
+
+    let enteredBranchRead!: () => void;
+    const branchReadEntered = new Promise<void>(resolve => { enteredBranchRead = resolve; });
+    let releaseBranchRead!: () => void;
+    const branchReadGate = new Promise<void>(resolve => { releaseBranchRead = resolve; });
+
+    // SAFETY: The test supplies only the commandRunner surface exercised by readCurrentBranch.
+    vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
+      project: { id: 1, name: 'p', path: '/nonexistent' },
+      pathResolver: {},
+      commandRunner: {
+        wslContext: null,
+        execAsync: vi.fn(async () => {
+          enteredBranchRead();
+          await branchReadGate;
+          return { stdout: 'feat/unblocked\n', stderr: '' };
+        }),
+      },
+    } as never);
+
+    const overviewPromise = fixture.manager.overview({ sessionId: created.session.id });
+    await branchReadEntered;
+
+    // While overview() is awaiting branch I/O, list() must resolve immediately without deadlocking on the global lock.
+    const listed = await fixture.manager.list();
+    expect(listed.sessions.some(session => session.id === created.session.id)).toBe(true);
+
+    releaseBranchRead();
+    const overview = await overviewPromise;
+    expect(overview.panes).toHaveLength(1);
+    expect(overview.panes[0].branch).toBe('feat/unblocked');
+  });
+
+  it('reads native regular repos and linked worktrees from .git/HEAD without spawning git, and falls back for detached HEAD and reftable', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-head-fastpath-'));
+    temporaryDirectories.push(root);
+
+    // 1. Regular repository (.git directory with HEAD)
+    const regularRepo = path.join(root, 'regular');
+    fs.mkdirSync(path.join(regularRepo, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(regularRepo, '.git', 'HEAD'), 'ref: refs/heads/feat/regular-branch\n', 'utf8');
+
+    // 2. Linked worktree (.git file pointing via relative gitdir:)
+    const gitWorktreeAdmin = path.join(regularRepo, '.git', 'worktrees', 'wt-1');
+    const linkedWorktree = path.join(root, 'wt-1');
+    fs.mkdirSync(gitWorktreeAdmin, { recursive: true });
+    fs.mkdirSync(linkedWorktree, { recursive: true });
+    fs.writeFileSync(path.join(gitWorktreeAdmin, 'HEAD'), 'ref: refs/heads/feat/linked-wt\n', 'utf8');
+    fs.writeFileSync(path.join(linkedWorktree, '.git'), `gitdir: ${path.relative(linkedWorktree, gitWorktreeAdmin)}\n`, 'utf8');
+
+    // 3. Detached HEAD (raw commit SHA) -> must fall back to git branch --show-current
+    const detachedRepo = path.join(root, 'detached');
+    fs.mkdirSync(path.join(detachedRepo, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(detachedRepo, '.git', 'HEAD'), '0123456789abcdef0123456789abcdef01234567\n', 'utf8');
+
+    // 4. Reftable dummy HEAD (.invalid) -> must fall back to git branch --show-current
+    const reftableRepo = path.join(root, 'reftable');
+    fs.mkdirSync(path.join(reftableRepo, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(reftableRepo, '.git', 'HEAD'), 'ref: refs/heads/.invalid\n', 'utf8');
+
+    const fixture = createFixture();
+    const created = await fixture.manager.create({ name: 'Fast Branch', agent: 'claude' });
+    const panes = [
+      paneFixture(fixture, 'pane-regular', { worktreePath: regularRepo }),
+      paneFixture(fixture, 'pane-linked', { worktreePath: linkedWorktree }),
+      paneFixture(fixture, 'pane-detached', { worktreePath: detachedRepo }),
+      paneFixture(fixture, 'pane-reftable', { worktreePath: reftableRepo }),
+    ];
+    for (const pane of panes) {
+      await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
+    }
+
+    const execAsync = vi.fn(async (_cmd: string, cwd: string) => {
+      if (cwd === reftableRepo) return { stdout: 'feat/from-reftable\n', stderr: '' };
+      return { stdout: '\n', stderr: '' };
+    });
+    // SAFETY: The test supplies only the commandRunner surface exercised by readCurrentBranch.
+    vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
+      project: { id: 1, name: 'p', path: root },
+      pathResolver: {},
+      commandRunner: { wslContext: null, execAsync },
+    } as never);
+
+    const overview = await fixture.manager.overview({ sessionId: created.session.id });
+    expect(overview.panes.map(p => [p.paneId, p.branch])).toEqual([
+      ['pane-regular', 'feat/regular-branch'],
+      ['pane-linked', 'feat/linked-wt'],
+      ['pane-detached', undefined],
+      ['pane-reftable', 'feat/from-reftable'],
+    ]);
+    // Regular and linked worktrees must NOT spawn git; only detached and reftable fall back.
+    expect(execAsync).toHaveBeenCalledTimes(2);
+    expect(execAsync.mock.calls.map(([, cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
+  });
+});
