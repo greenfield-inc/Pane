@@ -77,7 +77,8 @@ const FAILURES_BEFORE_LOCKOUT = 5;
 const FIRST_LOCKOUT_MS = 60_000;
 const MAX_LOCKOUT_MS = 60 * 60_000;
 const MAX_DEVICE_NAME_LENGTH = 60;
-const MAX_TRACKED_SOURCES = 1_000;
+export const MAX_TRACKED_SOURCES = 1_000;
+const MAX_SOURCE_ADDRESS_LENGTH = 128;
 const MAX_REFUSED_ORIGINS = 10;
 /**
  * How often one pair of glasses may run each rate-limited command here. Each vouch mints at most
@@ -176,6 +177,7 @@ interface GlassesAccessOptions {
 export class GlassesAccess {
   private readonly pending: PendingSecret[] = [];
   private readonly sources = new Map<string, SourceFailures>();
+  private lastSourcePruneAt = 0;
   private readonly lastUsedWrites = new Map<string, number>();
   private readonly lastClaims = new Map<string, number>();
   /** Phone ids revoked since Pane started, so a revoke holds before its config write lands. */
@@ -389,6 +391,11 @@ export class GlassesAccess {
     return state ? Math.max(0, state.lockedUntil - this.now()) : 0;
   }
 
+  /** Number of failure sources currently tracked in memory (bounded by MAX_TRACKED_SOURCES). */
+  trackedSourceCount(): number {
+    return this.sources.size;
+  }
+
   /** Logs a refused glasses request. Never logs a credential. */
   logRefusal(source: string, reason: GlassesFailureReason, detail?: string): void {
     this.log(`[Pane glasses] refused ${reason} from ${source} at ${new Date(this.now()).toISOString()}${detail ? ` (${detail})` : ''}`);
@@ -403,12 +410,28 @@ export class GlassesAccess {
     // counting those would let a page lock the real glasses out.
     if (!COUNTED_FAILURES.has(reason)) return;
     let state = this.sources.get(source);
-    if (state && now - state.lastFailureAt > MAX_LOCKOUT_MS && state.lockedUntil <= now) state = undefined;
-    if (!state) {
-      if (this.sources.size >= MAX_TRACKED_SOURCES) this.pruneSources(now);
-      state = { failures: [], lockouts: 0, lockedUntil: 0, lastFailureAt: now };
-      this.sources.set(source, state);
+    if (state && now - state.lastFailureAt > MAX_LOCKOUT_MS && state.lockedUntil <= now) {
+      this.sources.delete(source);
+      state = undefined;
     }
+    if (!state) {
+      if (this.sources.size >= MAX_TRACKED_SOURCES) {
+        if (now - this.lastSourcePruneAt >= 1_000) {
+          this.pruneSources(now);
+          this.lastSourcePruneAt = now;
+        }
+        // Hard LRU cap so a flood of unique sources cannot grow memory or CPU unboundedly.
+        for (const oldest of this.sources.keys()) {
+          if (this.sources.size < MAX_TRACKED_SOURCES) break;
+          this.sources.delete(oldest);
+        }
+      }
+      state = { failures: [], lockouts: 0, lockedUntil: 0, lastFailureAt: now };
+    } else {
+      // Re-insert so the map stays ordered from least to most recently failed.
+      this.sources.delete(source);
+    }
+    this.sources.set(source, state);
     state.lastFailureAt = now;
     state.failures = [...state.failures.filter((at) => now - at < FAILURE_WINDOW_MS), now];
     if (state.failures.length >= FAILURES_BEFORE_LOCKOUT) {
@@ -464,11 +487,17 @@ export class GlassesAccess {
   }
 }
 
-/** Who a refused request came from: the Tailscale login and tailnet address Serve reports. */
+/** Who a refused request came from: the Tailscale login and rightmost tailnet address Serve appended. */
 export function glassesSource(login: string | null, forwardedFor: string | null, socketAddress: string | undefined): string {
   const who = login?.trim().toLowerCase() || 'no-login';
-  const forwarded = forwardedFor?.split(',')[0]?.trim();
-  return `${who}@${forwarded || socketAddress || 'unknown'}`;
+  // Tailscale Serve appends the real tailnet peer IP on the right; the leftmost entry is caller-controlled.
+  const forwarded = forwardedFor
+    ?.split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .at(-1);
+  const address = (forwarded || socketAddress?.trim() || 'unknown').slice(0, MAX_SOURCE_ADDRESS_LENGTH);
+  return `${who}@${address}`;
 }
 
 function readEnvOrigins(env: NodeJS.ProcessEnv, log: (line: string) => void): ReadonlySet<string> {

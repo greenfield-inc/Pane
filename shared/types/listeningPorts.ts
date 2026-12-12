@@ -55,20 +55,33 @@ export interface ListeningPortsSnapshot {
   unsupportedHost?: true;
 }
 
+/** Upper bound on listening ports accepted across a process or network boundary. */
+export const MAX_LISTENING_PORTS = 256;
+
+const validPortSchema: BoundarySchema<number> = boundary.refine(
+  boundary.number,
+  (port) => Number.isSafeInteger(port) && port >= 1 && port <= 65_535,
+  'expected an integer TCP port between 1 and 65535',
+);
+
 const listeningPortsSnapshotSchema: BoundarySchema<ListeningPortsSnapshot> = boundary.object({
   host: boundary.string,
-  ports: boundary.array(boundary.object({
-    port: boundary.number,
-    pid: boundary.nullable(boundary.number),
-    process: boundary.string,
-    group: boundary.enumeration(...LISTENING_PORT_GROUP_ORDER),
-    kind: boundary.enumeration('web', 'tcp'),
-    unprobed: boundary.optional(boundary.literal(true)),
-    sessionId: boundary.optional(boundary.string),
-    paneName: boundary.optional(boundary.string),
-    phoneUrl: boundary.optional(boundary.string),
-    localPort: boundary.optional(boundary.number),
-  })),
+  ports: boundary.refine(
+    boundary.array(boundary.object({
+      port: validPortSchema,
+      pid: boundary.nullable(boundary.number),
+      process: boundary.string,
+      group: boundary.enumeration(...LISTENING_PORT_GROUP_ORDER),
+      kind: boundary.enumeration('web', 'tcp'),
+      unprobed: boundary.optional(boundary.literal(true)),
+      sessionId: boundary.optional(boundary.string),
+      paneName: boundary.optional(boundary.string),
+      phoneUrl: boundary.optional(boundary.string),
+      localPort: boundary.optional(validPortSchema),
+    })),
+    (ports) => ports.length <= MAX_LISTENING_PORTS,
+    `expected at most ${MAX_LISTENING_PORTS} listening ports`,
+  ),
   phone: boundary.optional(boundary.union(
     boundary.object({ state: boundary.literal('on'), filesUrl: boundary.string }),
     boundary.object({ state: boundary.literal('off'), reason: boundary.string }),

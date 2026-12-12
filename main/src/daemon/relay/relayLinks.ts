@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { hashDeviceToken, newDeviceToken } from '../auth';
 import { tokenAccess, type ReadOnlyMark } from '../../../../shared/types/accessLevel';
-import { pinnedServerIdentity } from './keyPinning';
+import { pinnedComputerIdIdentity, pinnedServerIdentity } from './keyPinning';
 import https from 'https';
 import type { OutgoingHttpHeaders } from 'http';
 import tls from 'tls';
@@ -764,15 +764,21 @@ interface ComputerDialOptions {
   extraCa?: string;
 }
 
-/** `POST <url>` with a JSON body; resolves with the status and parsed JSON. With a fingerprint, any other key is refused. */
+/** `POST <url>` with a JSON body; resolves with the status, parsed JSON, and any verified peer key fingerprint. */
 function postJson(
   options: ComputerDialOptions,
-  target: { url: string; label: string; body: unknown; token?: string; fingerprint?: string },
-): Promise<{ status: number; json: unknown }> {
+  target: { url: string; label: string; body: unknown; token?: string; fingerprint?: string; computerId?: string },
+): Promise<{ status: number; json: unknown; peerFingerprint?: string }> {
   return new Promise((resolve, reject) => {
     const url = new URL(target.url);
     const headers: OutgoingHttpHeaders = { 'content-type': 'application/json', host: url.host };
     if (target.token) headers.authorization = `Bearer ${target.token}`;
+    let peerFingerprint: string | undefined;
+    const checkServerIdentity = target.fingerprint
+      ? pinnedServerIdentity(target.fingerprint, target.label)
+      : target.computerId
+        ? pinnedComputerIdIdentity(target.computerId, target.label, (fingerprint) => { peerFingerprint = fingerprint; })
+        : tls.checkServerIdentity;
     const request = https.request({
       host: options.dial?.host ?? url.hostname,
       port: options.dial?.port ?? (url.port || 443),
@@ -780,16 +786,24 @@ function postJson(
       path: url.pathname,
       method: 'POST',
       headers,
+      // A pinned handshake must not reuse a socket from the global keep-alive pool.
+      agent: target.fingerprint || target.computerId ? false : undefined,
       ca: options.extraCa ? [...tls.rootCertificates, options.extraCa] : undefined,
-      checkServerIdentity: target.fingerprint ? pinnedServerIdentity(target.fingerprint, target.label) : tls.checkServerIdentity,
+      checkServerIdentity,
       timeout: 15_000,
     }, (response) => {
+      if (target.computerId && !peerFingerprint) {
+        response.resume();
+        reject(new Error(`${target.label} did not present a verified certificate key, so Pane did not connect.`));
+        return;
+      }
       let text = '';
       response.setEncoding('utf8');
       response.on('data', (chunk: string) => { text += chunk; });
       response.on('end', () => {
         try {
-          resolve({ status: response.statusCode ?? 0, json: JSON.parse(text) });
+          const parsed: unknown = JSON.parse(text);
+          resolve(peerFingerprint ? { status: response.statusCode ?? 0, json: parsed, peerFingerprint } : { status: response.statusCode ?? 0, json: parsed });
         } catch {
           reject(new Error(`${target.label} answered HTTP ${response.statusCode}.`));
         }
@@ -832,9 +846,15 @@ export function createComputerCaller(options: ComputerDialOptions = {}): CallCom
 /** A body for a computer's unauthenticated pairing routes: `/pair/preview` takes the secret, `/pair/exchange` the whole request. */
 type PairingPostBody = { secret: string } | RelayExchangeRequest;
 
-/** Posts to a computer's pairing routes (`/pair/preview`, `/pair/exchange`) before its key is known; the public certificate is checked. */
-export type PostToComputer = (address: string, path: '/pair/preview' | '/pair/exchange', body: PairingPostBody, label: string) => Promise<{ status: number; json: unknown }>;
+/** Posts to a computer's pairing routes (`/pair/preview`, `/pair/exchange`) before its full key is saved; pins the peer certificate SPKI to `computerId`. */
+export type PostToComputer = (
+  address: string,
+  path: '/pair/preview' | '/pair/exchange',
+  body: PairingPostBody,
+  label: string,
+  computerId: string,
+) => Promise<{ status: number; json: unknown; peerFingerprint?: string }>;
 
 export function createComputerPoster(options: ComputerDialOptions = {}): PostToComputer {
-  return (address, path, body, label) => postJson(options, { url: new URL(path, address).toString(), label, body });
+  return (address, path, body, label, computerId) => postJson(options, { url: new URL(path, address).toString(), label, body, computerId });
 }

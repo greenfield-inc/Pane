@@ -35,6 +35,8 @@ const LOOPBACK_HOSTS = ['127.0.0.1', '::1'] as const;
 const MAX_PORT_ATTEMPTS = 20;
 const ANSWER_PROBE_TIMEOUT_MS = 300;
 const MAX_PORT = 65_535;
+/** Upper bound on simultaneously tunnelled host ports so a misbehaving host cannot exhaust loopback sockets. */
+export const MAX_TUNNELLED_PORTS = 64;
 const liveTunnels = new Set<ReadonlyMap<number, PortListener>>();
 let removesRegistryOnExit = false;
 
@@ -95,7 +97,12 @@ export function createPortTunnel(openStream: OpenPortStream): PortTunnel {
 
   const syncNow = async (hostPorts: readonly number[]): Promise<ReadonlyMap<number, number>> => {
     if (closed) return new Map();
-    const wanted = new Set(hostPorts);
+    const wanted = new Set<number>();
+    for (const port of hostPorts) {
+      if (!Number.isSafeInteger(port) || port < 1 || port > MAX_PORT) continue;
+      wanted.add(port);
+      if (wanted.size >= MAX_TUNNELLED_PORTS) break;
+    }
     for (const [hostPort, listener] of [...listeners]) {
       if (wanted.has(hostPort)) continue;
       listeners.delete(hostPort);
