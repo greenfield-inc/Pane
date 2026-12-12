@@ -295,6 +295,18 @@ describe('readFinishedTurns', () => {
     await expect(readFinishedTurns(claudeLocator(), known(cursor), true)).resolves.toMatchObject({ endedWithText: true });
   });
 
+  it('gives the whole message the newest turn with a reply ended with, never a working turn\'s text', async () => {
+    const { file, cursor } = await afterEarlierTurn();
+    append(file, [
+      prompt('one', '2026-09-27T18:40:00.000Z'), say('msg_1', 'Older reply.', '2026-09-27T18:40:01.000Z'),
+      prompt('two', '2026-09-27T18:41:00.000Z'), say('msg_2', 'Looking.', '2026-09-27T18:41:01.000Z'), tool('msg_2', '2026-09-27T18:41:02.000Z'),
+      say('msg_3', 'First part.', '2026-09-27T18:41:03.000Z'), say('msg_3', 'Second part.', '2026-09-27T18:41:04.000Z'),
+      prompt('three', '2026-09-27T18:42:00.000Z'), say('msg_4', 'Still working on it.', '2026-09-27T18:42:01.000Z'),
+    ]);
+
+    await expect(readFinishedTurns(claudeLocator(), known(cursor), false)).resolves.toMatchObject({ endedWithText: true, text: 'First part.\nSecond part.' });
+  });
+
   it('credits a short turn whose reply was written before Pane even saw it working', async () => {
     const { file, cursor } = await afterEarlierTurn();
     // Prompt and reply both land before anything on the host reacts; the cursor is from the earlier judgment.
@@ -413,7 +425,7 @@ describe('readFinishedTurns', () => {
     });
     // A, made this run: its reply bolds, and the person reads it.
     const fileA = writeClaude(sessionId, [prompt('first', '2026-09-27T18:40:00.000Z'), say('msg_1', 'A reply the person read.', '2026-09-27T18:40:01.000Z')]);
-    await expect(probe.turnEnded('panel')).resolves.toBe(true);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true, text: 'A reply the person read.' });
     // Eight more conversations push A off the kept cursors.
     for (let index = 0; index < 8; index += 1) {
       const id = `11111111-2222-4333-8444-5555555555${String(10 + index)}`;
@@ -424,10 +436,10 @@ describe('readFinishedTurns', () => {
     // Back on A: a tool-only turn replays nothing.
     locator = claudeLocator();
     append(fileA, [prompt('/resume', '2026-09-27T18:50:00.000Z'), tool('msg_2', '2026-09-27T18:50:01.000Z')]);
-    await expect(probe.turnEnded('panel')).resolves.toBe(false);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: false });
     // A new reply on A bolds.
     append(fileA, [prompt('more', '2026-09-27T18:51:00.000Z'), say('msg_3', 'A new reply on A.', '2026-09-27T18:51:01.000Z')]);
-    await expect(probe.turnEnded('panel')).resolves.toBe(true);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true, text: 'A new reply on A.' });
   });
 
   it('a resumed transcript that existed before this Pane run credits nothing until a fresh prompt', async () => {

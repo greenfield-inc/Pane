@@ -216,8 +216,9 @@ describe('chat tab manager', () => {
   });
 
   it('says, as the turn ends, whether it ended with text the person can read, whatever started it (T-117 D-1)', { timeout: 30_000 }, async () => {
-    const statuses: PanelAgentStatusEvent[] = [];
-    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    const statuses: Array<PanelAgentStatusEvent & { turnText?: string }> = [];
+    const send = vi.fn();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event), send });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     const endOf = async (operationId: string, text: string) => {
@@ -231,11 +232,19 @@ describe('chat tab manager', () => {
     // A Pane line starts the turn; the agent answers in words.
     expect((await endOf('op-1', '[From Pane, Workers] T-12 reported ready'))?.turnEndedWithText).toBe(true);
     // A watcher wake answered with tool calls only.
-    expect((await endOf('op-2', 'quiet'))?.turnEndedWithText).toBe(false);
+    const quiet = await endOf('op-2', 'quiet');
+    expect(quiet?.turnEndedWithText).toBe(false);
+    expect(quiet?.turnText).toBeUndefined();
     // Progress text before a tool call is not how the turn ended.
     expect((await endOf('op-3', 'progress'))?.turnEndedWithText).toBe(false);
     // The next reply in words counts again, though the turn marker rows sit between them.
-    expect((await endOf('op-4', 'hello'))?.turnEndedWithText).toBe(true);
+    const worded = await endOf('op-4', 'hello');
+    expect(worded?.turnEndedWithText).toBe(true);
+    // The host gets the text; the status every client gets does not carry it.
+    expect(worded?.turnText).toBe('You said: hello');
+    const sent = send.mock.calls.filter(([channel]) => channel === 'panel:agentStatus').map(([, event]) => event);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const event of sent) expect(event).not.toHaveProperty('turnText');
   });
 
   it('passes a picked Session reference to the agent alongside the visible message', async () => {

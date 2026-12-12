@@ -31,8 +31,8 @@ describe('the reply probe for a terminal Session agent', () => {
     const readTurns = vi.fn<Read>(async (_locator, known) => finished(true, at((offsetIn(known) ?? 0) + 100)));
     const probe = createReplyProbe(sources({ readTurns }));
 
-    await expect(probe.turnEnded('panel')).resolves.toBe(true);
-    await expect(probe.turnEnded('panel')).resolves.toBe(true);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true });
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true });
     // The first judgment reads with no cursor; the next starts where the first one stopped.
     expect(readTurns.mock.calls.map(call => offsetIn(call[1]))).toEqual([undefined, undefined, 100, 100]);
   });
@@ -73,7 +73,7 @@ describe('the reply probe for a terminal Session agent', () => {
   it('on a cursor miss (no cursor, another transcript, a rewrite) saves the new start and credits nothing, without settling', async () => {
     saved.clear();
     const readTurns = vi.fn<Read>(async () => ({ endedWithText: undefined, cursor: at(900), missed: true }));
-    await expect(createReplyProbe(sources({ readTurns })).turnEnded('panel')).resolves.toBe(false);
+    await expect(createReplyProbe(sources({ readTurns })).turnEnded('panel')).resolves.toEqual({ replied: false });
     expect(readTurns).toHaveBeenCalledTimes(1);
     expect(saved.get('panel')).toEqual([at(900)]);
   });
@@ -89,9 +89,9 @@ describe('the reply probe for a terminal Session agent', () => {
     const b = probe.turnEnded('panel');
     await vi.waitFor(() => expect(readTurns).toHaveBeenCalledTimes(1));
     release();
-    await expect(a).resolves.toBe(true);
+    await expect(a).resolves.toEqual({ replied: true });
     // B never read A's rows again, so it did not credit A's reply to itself.
-    await expect(b).resolves.toBe(false);
+    await expect(b).resolves.toEqual({ replied: false });
     expect(readTurns.mock.calls.map(call => offsetIn(call[1]))).toEqual([0, 0, 100, 100, 100, 100]);
   });
 
@@ -110,34 +110,34 @@ describe('the reply probe for a terminal Session agent', () => {
   it('settles a positive read before believing it: progress text seen first, its tool call only on the next read, is no reply', async () => {
     const reads = [true, false, false, false].map(value => finished(value));
     const wait = vi.fn(async () => undefined);
-    await expect(createReplyProbe(sources({ readTurns: async () => reads.shift()!, wait })).turnEnded('panel')).resolves.toBe(false);
+    await expect(createReplyProbe(sources({ readTurns: async () => reads.shift()!, wait })).turnEnded('panel')).resolves.toEqual({ replied: false });
     expect(wait).toHaveBeenCalled();
 
     // A positive read on the last try, with no read after it to agree, is not believed either.
     const lastOnly = [false, false, false, true].map(value => finished(value));
-    await expect(createReplyProbe(sources({ readTurns: async () => lastOnly.shift()! })).turnEnded('panel')).resolves.toBe(false);
+    await expect(createReplyProbe(sources({ readTurns: async () => lastOnly.shift()! })).turnEnded('panel')).resolves.toEqual({ replied: false });
   });
 
   it('waits for a transcript written just after the tab went idle, and gives up without evidence', async () => {
     const delayed = [undefined, undefined, true, true].map(value => finished(value));
-    await expect(createReplyProbe(sources({ readTurns: async () => delayed.shift()! })).turnEnded('panel')).resolves.toBe(true);
+    await expect(createReplyProbe(sources({ readTurns: async () => delayed.shift()! })).turnEnded('panel')).resolves.toEqual({ replied: true });
 
     // Never found: no evidence of a message, so no bold, and the cursors stay as they were.
     const readTurns = vi.fn<Read>(async () => finished(undefined, at(500)));
     const probe = createReplyProbe(sources({ readTurns }));
-    await expect(probe.turnEnded('panel')).resolves.toBe(false);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: false });
     await probe.turnEnded('panel');
     expect(readTurns.mock.calls.every(call => call[1].length === 0)).toBe(true);
 
     // Unreadable, or nowhere to look: no evidence either.
-    await expect(createReplyProbe(sources({ readTurns: async () => { throw new Error('EACCES'); } })).turnEnded('panel')).resolves.toBe(false);
-    await expect(createReplyProbe(sources({ locatorOf: () => undefined })).turnEnded('panel')).resolves.toBe(false);
+    await expect(createReplyProbe(sources({ readTurns: async () => { throw new Error('EACCES'); } })).turnEnded('panel')).resolves.toEqual({ replied: false });
+    await expect(createReplyProbe(sources({ locatorOf: () => undefined })).turnEnded('panel')).resolves.toEqual({ replied: false });
   });
 
   it('counts every finished turn of a terminal agent Pane has no transcript reader for (a documented limit, D-2)', async () => {
     const readTurns = vi.fn(async () => finished(false));
-    await expect(createReplyProbe(sources({ agentTypeOf: () => 'cursor', readTurns })).turnEnded('panel')).resolves.toBe(true);
-    await expect(createReplyProbe(sources({ agentTypeOf: () => undefined, readTurns })).turnEnded('panel')).resolves.toBe(true);
+    await expect(createReplyProbe(sources({ agentTypeOf: () => 'cursor', readTurns })).turnEnded('panel')).resolves.toEqual({ replied: true });
+    await expect(createReplyProbe(sources({ agentTypeOf: () => undefined, readTurns })).turnEnded('panel')).resolves.toEqual({ replied: true });
     expect(readTurns).not.toHaveBeenCalled();
   });
 });

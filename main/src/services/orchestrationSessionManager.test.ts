@@ -38,7 +38,7 @@ import * as wslUtils from '../utils/wslUtils';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { agentTerminalCommand } from '../../../shared/agents';
 import { sessionIsUnread } from '../../../shared/sessionUnread';
-import { createReplyProbe } from './sessionReply';
+import { createReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor, TranscriptLocator } from './agentTranscript';
 
 const liveStates = new Map<string, AgentState>();
@@ -3273,7 +3273,7 @@ describe('OrchestrationSessionManager', () => {
       const worker = createPanel('unread-worker-terminal', pane.id);
       await seedPanel(worker);
       await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id, panelIds: [worker.id] });
-      const probe = vi.fn(async () => true);
+      const probe = vi.fn(async () => ({ replied: true }));
       fixture.manager.setReplyProbe({ turnEnded: probe });
 
       await fixture.manager.notifyLiveActivity(worker.id, 'working');
@@ -3304,7 +3304,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('takes a chat turn\'s own evidence from its end, without reading anything back', async () => {
       const { fixture, created, record } = await fixtureWithSession('Chat turns');
-      const probe = vi.fn(async () => true);
+      const probe = vi.fn(async () => ({ replied: true }));
       fixture.manager.setReplyProbe({ turnEnded: probe });
 
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
@@ -3317,10 +3317,64 @@ describe('OrchestrationSessionManager', () => {
       expect(probe).not.toHaveBeenCalled();
     });
 
+    describe('latest message', () => {
+      const turn = async (fixture: ReturnType<typeof createFixture>, panelId: string, evidence?: { turnEndedWithText: boolean; turnText?: string }) => {
+        await fixture.manager.notifyLiveActivity(panelId, 'working');
+        await fixture.manager.notifyLiveActivity(panelId, 'idle', evidence);
+      };
+      /** The Session as a summary list sends it, which is what a phone reads. */
+      const listed = async (manager: OrchestrationSessionManager, id: string) =>
+        (await manager.list(SESSION_LIST_SUMMARY)).sessions.find(session => session.id === id)!;
+
+      it('keeps a chat turn\'s reply as plain text, through later turns without one', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-26T10:00:00.000Z') });
+        const { fixture, created } = await fixtureWithSession('Chat lead');
+        const id = created.session.id;
+        expect(await listed(fixture.manager, id)).not.toHaveProperty('latestMessage');
+        const changed = vi.fn();
+        fixture.manager.on('changed', changed);
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: '## Done\n\n**PR [#12](https://example.com)** is green.' });
+        const expected = { text: 'Done PR #12 is green.', at: '2026-11-26T10:00:00.000Z' };
+        expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
+        expect(changed).toHaveBeenCalledWith({ sessionId: id, kind: 'idle' });
+
+        vi.setSystemTime(new Date('2026-11-26T10:05:00.000Z'));
+        await turn(fixture, created.panel.id, { turnEndedWithText: false });
+        expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
+      });
+
+      it('keeps a terminal turn\'s reply, also one the person saw arrive, which stays read', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Terminal lead');
+        let answer: ((value: TurnReply) => void) | undefined;
+        fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
+        const ended = turn(fixture, created.panel.id);
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        await fixture.manager.notifyViewed(created.internalSession.id);
+        const changed = vi.fn();
+        fixture.manager.on('changed', changed);
+        answer?.({ replied: true, text: 'The build is **green**.' });
+        await ended;
+
+        expect((await listed(fixture.manager, created.session.id)).latestMessage?.text).toBe('The build is green.');
+        expect(changed).toHaveBeenCalledWith({ sessionId: created.session.id, kind: 'replied' });
+        expect(sessionIsUnread(await record())).toBe(false);
+        expect((await record()).agentRepliedAt).toBeUndefined();
+      });
+
+      it('is absent once the newest reply is one Pane cannot read', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Unreadable lead');
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'Readable.' });
+        fixture.manager.setReplyProbe({ turnEnded: async () => ({ replied: true }) });
+        await turn(fixture, created.panel.id);
+        expect(sessionIsUnread(await record())).toBe(true);
+        expect(await listed(fixture.manager, created.session.id)).not.toHaveProperty('latestMessage');
+      });
+    });
+
     it('does not stamp a terminal turn that ended without a message, and does stamp the next one that ends with text', async () => {
       const { fixture, created, record } = await fixtureWithSession('Quiet turns');
       let visibleText = false;
-      fixture.manager.setReplyProbe({ turnEnded: async () => visibleText });
+      fixture.manager.setReplyProbe({ turnEnded: async () => ({ replied: visibleText }) });
 
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
       await fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
@@ -3355,14 +3409,14 @@ describe('OrchestrationSessionManager', () => {
 
     it('lets a view win over a reply still being checked: the person saw the turn end', async () => {
       const { fixture, created, record } = await fixtureWithSession('Seen while checking');
-      let answer: ((value: boolean) => void) | undefined;
-      fixture.manager.setReplyProbe({ turnEnded: () => new Promise<boolean>(resolve => { answer = resolve; }) });
+      let answer: ((value: TurnReply) => void) | undefined;
+      fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
 
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
       const ended = fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
       await vi.waitFor(() => expect(answer).toBeDefined());
       await fixture.manager.notifyViewed(created.internalSession.id);
-      answer?.(true);
+      answer?.({ replied: true });
       await ended;
       expect(sessionIsUnread(await record())).toBe(false);
     });
