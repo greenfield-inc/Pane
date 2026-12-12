@@ -435,7 +435,7 @@ export class NotifyQueue extends EventEmitter {
     if (request.resume) return this.resume(request.resume, request.returnAfterMs, signal);
     const question = request.question;
     if (!question) return Promise.resolve(unavailable('The call named no question.'));
-    if (request.relays) return this.relay(request.relays, question, request.returnAfterMs, signal, request.source);
+    if (request.relays) return this.relay(request.relays, question, request.returnAfterMs, signal, this.withSession(request.source));
 
     const source = this.withSession(request.source);
     const again = request.id ? undefined : this.sameQuestion(source, question);

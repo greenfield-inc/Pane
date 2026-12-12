@@ -935,7 +935,7 @@ describe('Approvals items, through the registered handlers', () => {
   });
 
   /** A link the relaying orchestrator adds says so, and when. */
-  const relayed = { addedBy: expect.any(String), addedAt: expect.any(Number) };
+  const relayed = { addedBy: expect.stringMatching(/^(?!the ).+ orchestrator$/), addedAt: expect.any(Number) };
 
   it("shows the tab a blocked worker says to act in as its card's main action, and keeps it when the orchestrator relays with its own links (#1975)", async () => {
     const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };

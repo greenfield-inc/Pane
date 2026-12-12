@@ -23,6 +23,8 @@ export async function readUnlessHung<T>(path: string, read: (path: string) => Pr
 const HUNG_CHECKS_MAX = 2;
 /** Where a whole volume hangs together; anywhere else, only the folder is known to. */
 const VOLUME = /^(?:\/(?:Volumes|mnt|net)\/[^/]+|\/(?:run\/)?media\/[^/]+\/[^/]+|[\\/]{2}[^\\/]+[\\/][^\\/]+|[a-z]:)/iu;
+/** Windows' own drive: a hung folder on it is a share linked there, so the rest of the drive still answers. */
+const SYSTEM_DRIVE = (process.env.SystemDrive ?? 'C:').toUpperCase();
 /** Volumes and folders with an unsettled check. Checks run one at a time, so between them these are the hung ones. */
 const unsettled = new Set<string>();
 let lastCheck: Promise<unknown> = Promise.resolve();
@@ -32,7 +34,8 @@ let lastCheck: Promise<unknown> = Promise.resolve();
  * one on that volume or folder still hasn't settled. `busy`: too many others are hung to risk another thread.
  */
 export function checkUnlessHung(folder: string, check: () => Promise<boolean>): Promise<boolean | 'hung' | 'busy'> {
-  const place = VOLUME.exec(folder)?.[0] ?? folder;
+  const volume = VOLUME.exec(folder)?.[0];
+  const place = volume && volume.toUpperCase() !== SYSTEM_DRIVE ? volume : folder;
   const answer = lastCheck.then(async () => {
     if (unsettled.has(place)) return 'hung';
     if (unsettled.size >= HUNG_CHECKS_MAX) return 'busy';
