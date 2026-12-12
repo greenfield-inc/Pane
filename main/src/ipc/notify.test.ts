@@ -7,12 +7,13 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
-import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText } from './notify';
+import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { tabLink, type NotifyCheckResult, type NotifyItem, type NotifyResult, type NotifySharedState, type NotifyTodoLink } from '../../../shared/types/notify';
 import { FIXTURES, withAgentText } from '../test/compactFixtures';
@@ -1517,5 +1518,65 @@ describe('tabTakesText', () => {
     expect(tabTakesText(undefined, true)).toBe(false);
     // A shell, a nested shell, ssh or a REPL in the foreground: an agent frame on screen proves nothing.
     expect(tabTakesText('idle', false)).toBe(false);
+  });
+});
+
+describe('typeIntoLocalTab where the foreground program can’t be read (Windows, WSL, ptyHost)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  /** One terminal tab, with what the platform says about its foreground, status and input box. */
+  function tab(
+    { status = 'idle', foreground = undefined, inputBox = 'none' }: { status?: 'idle' | 'working' | 'blocked'; foreground?: boolean; inputBox?: 'ready' | 'waiting' | 'none' } = {},
+  ) {
+    const registry = new PaneCommandRegistry();
+    const submits: PaneCommandValue[] = [];
+    registry.register('runpane:panels:submit', (request: PaneCommandValue) => {
+      submits.push(request);
+      return Promise.resolve({ ok: true });
+    });
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab-1', sessionId: 'session-1', type: 'terminal', title: 'orchestrator',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue(status);
+    vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(foreground);
+    vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(inputBox);
+    return { registry, submits };
+  }
+
+  it('delivers to an agent at its own input box, the evidence a Windows tab offers', async () => {
+    const { registry, submits } = tab({ inputBox: 'ready' });
+
+    await expect(typeIntoLocalTab(registry, 'tab-1', 'Start T-10.')).resolves.toBe('delivered');
+    expect(submits).toHaveLength(1);
+  });
+
+  it('types nothing into a tab with no agent of Pane’s in it, and says so (F-7)', async () => {
+    const { registry, submits } = tab({ inputBox: 'none' });
+
+    await expect(typeIntoLocalTab(registry, 'tab-1', 'Start T-10.')).resolves.toBe('unsupported');
+    expect(submits).toHaveLength(0);
+  });
+
+  it('waits for an agent that has not drawn its input box yet, without writing', async () => {
+    const { registry, submits } = tab({ inputBox: 'waiting' });
+
+    await expect(typeIntoLocalTab(registry, 'tab-1', 'Start T-10.')).resolves.toBe('busy');
+    expect(submits).toHaveLength(0);
+  });
+
+  it('still goes by the foreground program where Pane can read it (macOS, Linux)', async () => {
+    // A shell holds the foreground: an agent frame on screen proves nothing, whatever its box shows.
+    const { registry, submits } = tab({ foreground: false, inputBox: 'ready' });
+
+    await expect(typeIntoLocalTab(registry, 'tab-1', 'Start T-10.')).resolves.toBe('busy');
+    expect(submits).toHaveLength(0);
+  });
+
+  it('reads no input box at all while the agent is not idle', async () => {
+    const { registry, submits } = tab({ status: 'working', inputBox: 'ready' });
+
+    await expect(typeIntoLocalTab(registry, 'tab-1', 'Start T-10.')).resolves.toBe('busy');
+    expect(submits).toHaveLength(0);
   });
 });
