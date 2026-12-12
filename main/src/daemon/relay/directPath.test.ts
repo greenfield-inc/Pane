@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { choosePath, type PathChoice, type PathProbe } from './directPath';
+import { readFileSync } from 'fs';
+import https from 'https';
+import type { AddressInfo } from 'net';
+import { join } from 'path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { X509Certificate } from 'crypto';
+import { choosePath, DirectPath, type PathChoice, type PathProbe } from './directPath';
 
 function run(probes: PathProbe[], start: PathChoice = { path: 'relay', streak: 0 }): PathChoice['path'][] {
   const paths: PathChoice['path'][] = [];
@@ -39,5 +44,73 @@ describe('choosePath', () => {
 
   it('keeps the current path when the other one fails, or both do', () => {
     expect(run([{ relay: 80, direct: null }, { relay: null, direct: null }])).toEqual(['relay', 'relay']);
+  });
+});
+
+interface DirectPathInternal {
+  port: number | null;
+  probing: boolean;
+  relayAgent: https.Agent;
+  directAgent: https.Agent;
+  probe(): Promise<void>;
+}
+
+function asDirectPathInternal(value: DirectPath): DirectPathInternal {
+  // SAFETY: DirectPath exposes these fields at runtime; this test exercises probe() recovery after mid-body socket close.
+  return value as DirectPathInternal;
+}
+
+describe('DirectPath roundTrip resilience', () => {
+  const cleanups: Array<() => void | Promise<void>> = [];
+  afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()?.();
+  });
+
+  it('does not wedge probing when a server destroys the socket mid-body', async () => {
+    const keyPem = readFileSync(join(__dirname, '__fixtures__', 'computer.key'));
+    const certPem = readFileSync(join(__dirname, '__fixtures__', 'computer.pem'));
+    const fingerprint = new X509Certificate(certPem).fingerprint256;
+    let requests = 0;
+    const server = https.createServer({ key: keyPem, cert: certPem }, (_req, res) => {
+      requests += 1;
+      if (requests === 1) {
+        // Send headers promising a body, then abruptly destroy the socket mid-body
+        res.writeHead(200, { 'content-length': '100' });
+        res.write('partial');
+        res.socket?.destroy();
+        return;
+      }
+      res.writeHead(200, { 'content-length': '2' });
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    // SAFETY: bound to 127.0.0.1 so address() returns AddressInfo.
+    const port = (server.address() as AddressInfo).port;
+
+    const directPath = new DirectPath({
+      bin: '/nonexistent/pane-direct',
+      baseUrl: new URL(`https://localhost:${port}/`),
+      fingerprint,
+      label: 'test-computer',
+    });
+    cleanups.push(() => directPath.close());
+
+    const internal = asDirectPathInternal(directPath);
+    const testRelayAgent = new https.Agent({ keepAlive: true, maxSockets: 16, rejectUnauthorized: false });
+    const testDirectAgent = new https.Agent({ keepAlive: true, maxSockets: 16, rejectUnauthorized: false });
+    cleanups.push(() => { testRelayAgent.destroy(); testDirectAgent.destroy(); });
+    internal.relayAgent = testRelayAgent;
+    internal.directAgent = testDirectAgent;
+    internal.port = port;
+    await internal.probe();
+    expect(internal.probing).toBe(false);
+    expect(requests).toBeGreaterThanOrEqual(2);
+
+    // Subsequent probe must execute (proving probing is not wedged).
+    const before = requests;
+    await internal.probe();
+    expect(internal.probing).toBe(false);
+    expect(requests).toBeGreaterThan(before);
   });
 });

@@ -250,6 +250,9 @@ export interface RemoteDaemonTarget {
 const ROUTE_CONNECT_TIMEOUT_MS = 2_500;
 /** A computer on this network connects in milliseconds; an address that only looks local waits on ARP. */
 const LAN_ROUTE_CONNECT_TIMEOUT_MS = 1_500;
+/** Cap remote daemon reply bodies so a runaway stream cannot exhaust CLI memory. */
+const MAX_REMOTE_RESPONSE_BYTES = 64 * 1024 * 1024;
+const SOCKET_KEEPALIVE_MS = 30_000;
 
 /**
  * A certificate check that also requires the linked computer's own key, so a certificate issued
@@ -287,7 +290,16 @@ function postRoute(
     const secure = url.startsWith('https:');
     const signal = Number.isFinite(timeoutMs) ? AbortSignal.timeout(timeoutMs) : undefined;
     let connected = false;
+    let settled = false;
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (outcome: RouteOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(connectTimer);
+      resolve(outcome);
+    };
+    const abortOr = (fallback: Error): Error =>
+      (signal?.aborted && signal.reason instanceof Error ? signal.reason : fallback);
     const markConnected = () => {
       connected = true;
       clearTimeout(connectTimer);
@@ -295,23 +307,47 @@ function postRoute(
     // A fresh connection per call: a pooled one would keep this process alive after its last call.
     const options: https.RequestOptions = { method: 'POST', headers, signal, agent: false };
     if (route.fingerprint) options.checkServerIdentity = pinnedServerIdentity(route.fingerprint, machine);
-    const request = (secure ? https : http).request(url, options, (response) => {
-      markConnected();
-      let text = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk: string) => { text += chunk; });
-      response.on('end', () => resolve({ reply: { status: response.statusCode ?? 502, text } }));
-      response.on('error', (error) => resolve({ error, connected }));
-    });
+    let request: http.ClientRequest;
+    try {
+      request = (secure ? https : http).request(url, options, (response) => {
+        markConnected();
+        let text = '';
+        let bytes = 0;
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          bytes += Buffer.byteLength(chunk, 'utf8');
+          if (bytes > MAX_REMOTE_RESPONSE_BYTES) {
+            const error = new Error(`remote reply exceeded ${MAX_REMOTE_RESPONSE_BYTES} bytes`);
+            request.destroy(error);
+            settle({ error, connected });
+            return;
+          }
+          text += chunk;
+        });
+        response.once('end', () => settle({ reply: { status: response.statusCode ?? 502, text } }));
+        response.once('error', (error) => settle({ error: abortOr(error), connected }));
+        response.once('close', () => {
+          settle({ error: abortOr(new Error('remote daemon closed the response before finishing')), connected });
+        });
+      });
+    } catch (error) {
+      settle({ error: error instanceof Error ? error : new Error(String(error)), connected });
+      return;
+    }
     if (connectTimeoutMs !== undefined) {
       connectTimer = setTimeout(() => {
         request.destroy(Object.assign(new Error(`no connection within ${connectTimeoutMs / 1000} s`), { code: 'ERR_ROUTE_CONNECT_TIMEOUT' }));
       }, connectTimeoutMs);
     }
-    request.on('socket', (socket) => socket.once(secure ? 'secureConnect' : 'connect', markConnected));
+    request.on('socket', (socket) => {
+      socket.setKeepAlive(true, SOCKET_KEEPALIVE_MS);
+      socket.once(secure ? 'secureConnect' : 'connect', markConnected);
+    });
     request.on('error', (error) => {
-      clearTimeout(connectTimer);
-      resolve({ error: signal?.aborted && signal.reason instanceof Error ? signal.reason : error, connected });
+      settle({ error: abortOr(error), connected });
+    });
+    request.once('close', () => {
+      settle({ error: abortOr(new Error('connection closed before receiving a reply')), connected });
     });
     request.end(body);
   });
@@ -417,6 +453,10 @@ export async function invokeRemoteDaemon<T>(
   const missed: string[] = [];
   let refusal: PaneDaemonClientError | undefined;
   for (const [index, route] of routes.entries()) {
+    if (oneDeadline && Date.now() >= deadline) {
+      missed.push(`no connection within ${timeoutMs} ms`);
+      break;
+    }
     const headers: InvokeHeaders = { 'Content-Type': 'application/json' };
     if (route.token) headers.Authorization = `Bearer ${route.token}`;
     const last = index === routes.length - 1;
@@ -428,7 +468,7 @@ export async function invokeRemoteDaemon<T>(
       return decodeResult(channel, answer.result, resultSchema);
     }
     missed.push(routes.length > 1 ? `${routeName(route)}: ${answer.missed}` : answer.missed);
-    refusal = answer.refusal;
+    refusal ??= answer.refusal;
   }
   if (refusal) throw refusal;
   throw new PaneDaemonClientError(
@@ -538,6 +578,7 @@ export async function invokeDaemon<T>(
         clearTimeout(timeoutRef.current);
       }
       socket.removeAllListeners();
+      socket.on('error', () => undefined);
       if (!socket.destroyed) {
         socket.destroy();
       }

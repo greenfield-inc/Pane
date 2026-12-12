@@ -49,7 +49,11 @@ pub async fn run(
     let (tx, rx) = oneshot::channel();
     state.add_pending(&conn, tx);
     let open = json!({"t": "open", "conn": conn, "peer": peer.ip().to_string()});
-    let _ = agent.tx.send(Out::Frame(frame(open)));
+    if agent.tx.try_send(Out::Frame(frame(open))).is_err() {
+        state.take_pending(&conn);
+        state.cut(&id, "slow", "Control connection outbound queue is full.");
+        return;
+    }
     let mut data = match tokio::time::timeout(DATA_DEADLINE, rx).await {
         Ok(Ok(data)) => data,
         _ => {

@@ -60,10 +60,18 @@ export function useConnectionPresence() {
   useEffect(() => {
     if (!askRelay || !relay) return;
     let cancelled = false;
-    const ask = () => void relayAsleepSince(streamingFetch, relay).then(since => { if (!cancelled) setAsleepSince(since); });
+    let inFlight = false;
+    const controller = new AbortController();
+    const ask = () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      void relayAsleepSince(streamingFetch, relay, controller.signal)
+        .then(since => { if (!cancelled) setAsleepSince(since); })
+        .finally(() => { inFlight = false; });
+    };
     ask();
     const timer = setInterval(ask, ASLEEP_POLL_MS);
-    return () => { cancelled = true; clearInterval(timer); };
+    return () => { cancelled = true; controller.abort(); clearInterval(timer); };
   }, [askRelay, relay]);
   const notice = connectionNotice(connection, downForMs, profile.label, relay ? { asleepSince: askRelay && asleepSince ? formatTime(asleepSince) : null } : undefined);
   const presence = connectionPresence(connection.status, downForMs);

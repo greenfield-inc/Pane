@@ -209,6 +209,41 @@ test('require-pane-error leaves test files alone', () => {
   assert.deepEqual(reported, {}, output);
 });
 
+rule('require-outbound-timeout', {
+  message: /Outbound `fetch` must pass a `signal`|Pass an `Error` to `destroy\(new Error\('\.\.\.'\)\)`|Inline `new Promise\(\.\.\., \(\) => setTimeout\(\.\.\.\)\)` inside `Promise\.race`/u,
+  at: index => `src/sample${index}.ts`,
+  flagged: [
+    "await fetch('https://api.example.com/v1/status');",
+    "await fetch('https://api.example.com/v1/status', { method: 'POST', body: '{}' });",
+    "await net.fetch('https://runpane.com/api/c/capture/', { method: 'POST' });",
+    "export const r = await (config.fetch ?? fetch)(url, { method: 'GET' });",
+    "request.once('timeout', () => request.destroy());",
+    "request.on('timeout', () => { request.destroy(); });",
+    "await Promise.race([work, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 30_000))]);",
+    "await Promise.race([job.exited, new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);",
+    "async function run() { let t; await Promise.race([work, new Promise(resolve => { t = setTimeout(resolve, 5_000); })]); }",
+  ],
+  allowed: [
+    "await fetch('https://api.example.com/v1/status', { signal: AbortSignal.timeout(15_000) });",
+    "await net.fetch('https://runpane.com/api/c/capture/', { method: 'POST', signal: controller.signal });",
+    "await fetch('data:image/png;base64,AAAA');",
+    "await fetch(`pane-preview://${id}/index.html`);",
+    "async function decode(dataUrl: string) { return fetch(dataUrl); }",
+    "function wrapper(url: string, init?: RequestInit) { return fetch(url, init); }",
+    "function wrapper2(url: string, init: RequestInit) { return fetch(url, { ...init }); }",
+    "request.once('timeout', () => request.destroy(new Error('probe timed out')));",
+    "request.once('error', () => request.destroy());",
+    "async function withTimer(p: Promise<void>) { let timer; try { await Promise.race([p, new Promise(resolve => { timer = setTimeout(resolve, 1_000); })]); } finally { clearTimeout(timer); } }",
+  ],
+});
+
+test('require-outbound-timeout leaves test files alone', () => {
+  const { reported, output } = lint('require-outbound-timeout', {
+    'src/client.test.ts': "await fetch('https://example.test');\nrequest.once('timeout', () => request.destroy());\n",
+  });
+  assert.deepEqual(reported, {}, output);
+});
+
 // The repository config: where each rule is on.
 const scoped = {
   'no-file-url-open-external': { source: "void shell.openExternal('file:///tmp/a.pdf');\n", on: ['frontend/src/a.tsx', 'main/src/a.ts', 'packages/runpane/src/a.ts', 'scripts/a.mjs'], off: [] },
@@ -217,6 +252,7 @@ const scoped = {
   'require-ime-safe-keydown': { source: 'export const A = () => <input onKeyDown={e => { if (e.isComposing) return; }} />;\n', on: ['frontend/src/d.tsx'], off: ['frontend/src/d.test.tsx'] },
   'no-bare-windows-spawn': { source: "import { execFile } from 'child_process';\nexecFile('git', ['status'], () => undefined);\n", on: ['main/src/e.ts', 'main/src/services/e.ts'], off: ['main/src/e.test.ts', 'scripts/e.mjs', 'packages/runpane/src/e.ts'] },
   'require-pane-error': { source: "export function fail() {\n  throw new Error('no code');\n}\n", on: ['main/src/services/browser/f.ts', 'main/src/ptyHost/f.ts'], off: ['main/src/services/browser/f.test.ts', 'main/src/services/f.ts', 'main/src/ipc/f.ts'] },
+  'require-outbound-timeout': { source: "await fetch('https://example.test');\n", on: ['main/src/g.ts', 'shared/remoteClient/g.ts', 'packages/runpane/src/g.ts', 'packages/pane-cloud-contract/src/g.ts', 'glasses/src/g.ts', 'frontend/src/g.tsx'], off: ['main/src/g.test.ts', 'scripts/g.mjs'] },
 };
 
 for (const [name, { source, on, off }] of Object.entries(scoped)) {
@@ -240,6 +276,23 @@ test('the no-bare-windows-spawn baseline lists only files the rule still reports
     const run = spawnSync(process.execPath, [oxlintBin, '--config', config, '--format', 'unix', ...baseline], { cwd: repoRoot, encoding: 'utf8' });
     const output = `${run.stdout}${run.stderr}`;
     assert.deepEqual(Object.keys(reportedBy('no-bare-windows-spawn', output)).sort(), [...baseline].sort(), output);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the require-outbound-timeout baseline lists only files the rule still reports', () => {
+  const RULE = 'pane/require-outbound-timeout';
+  const baseline = repoConfig().overrides.filter(override => override.rules?.[RULE] === 'off').flatMap(override => override.files);
+  for (const file of baseline) assert.match(file, /^[^*]+\.tsx?$/u, 'the baseline names files, not globs');
+  if (baseline.length === 0) return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-lint-rules-'));
+  try {
+    const config = path.join(dir, 'baseline.json');
+    fs.writeFileSync(config, JSON.stringify(only('require-outbound-timeout')));
+    const run = spawnSync(process.execPath, [oxlintBin, '--config', config, '--format', 'unix', ...baseline], { cwd: repoRoot, encoding: 'utf8' });
+    const output = `${run.stdout}${run.stderr}`;
+    assert.deepEqual(Object.keys(reportedBy('require-outbound-timeout', output)).sort(), [...baseline].sort(), output);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

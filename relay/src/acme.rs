@@ -17,6 +17,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const RETRY_MIN: Duration = Duration::from_secs(60);
 const RETRY_MAX: Duration = Duration::from_secs(3600);
+const ISSUE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const POLL_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn jittered(base: Duration) -> Duration {
+    let mut buf = [0u8; 8];
+    if getrandom::fill(&mut buf).is_err() {
+        return base;
+    }
+    let frac = (u64::from_le_bytes(buf) as f64) / (u64::MAX as f64);
+    let factor = 0.8 + frac * 0.4;
+    Duration::from_secs_f64((base.as_secs_f64() * factor).max(0.001))
+}
 
 pub struct Acme {
     pub cache: PathBuf,
@@ -93,7 +106,28 @@ impl Acme {
 
 /// Keeps the certificate fresh for as long as the relay runs.
 pub async fn run(state: Arc<State>, cert: Arc<tls::Cert>, acme: Acme) {
-    let mut backoff = RETRY_MIN;
+    run_with_timeouts(
+        state,
+        cert,
+        acme,
+        ISSUE_TIMEOUT,
+        REQUEST_TIMEOUT,
+        POLL_TIMEOUT,
+        RETRY_MIN,
+    )
+    .await;
+}
+
+async fn run_with_timeouts(
+    state: Arc<State>,
+    cert: Arc<tls::Cert>,
+    acme: Acme,
+    issue_timeout: Duration,
+    request_timeout: Duration,
+    poll_timeout: Duration,
+    retry_min: Duration,
+) {
+    let mut backoff = retry_min;
     loop {
         let wait = acme
             .renew_at()
@@ -103,17 +137,37 @@ pub async fn run(state: Arc<State>, cert: Arc<tls::Cert>, acme: Acme) {
             _ = state.shutdown.cancelled() => return,
             _ = tokio::time::sleep(wait) => {}
         }
-        match issue(&state, &acme).await {
-            Ok(key) => {
+        let issued = tokio::select! {
+            _ = state.shutdown.cancelled() => return,
+            r = tokio::time::timeout(
+                issue_timeout,
+                issue_with_timeouts(&state, &acme, request_timeout, poll_timeout),
+            ) => r,
+        };
+        match issued {
+            Ok(Ok(key)) => {
                 cert.set(key);
-                backoff = RETRY_MIN;
+                backoff = retry_min;
                 tracing::info!(names = ?acme.names, "relay certificate issued");
             }
-            Err(e) => {
-                tracing::warn!(error = %e, retry_secs = backoff.as_secs(), "relay certificate failed");
+            Ok(Err(e)) => {
+                let delay = jittered(backoff);
+                tracing::warn!(error = %e, retry_secs = delay.as_secs(), "relay certificate failed");
                 tokio::select! {
                     _ = state.shutdown.cancelled() => return,
-                    _ = tokio::time::sleep(backoff) => {}
+                    _ = tokio::time::sleep(delay) => {}
+                }
+                backoff = (backoff * 2).min(RETRY_MAX);
+            }
+            Err(_) => {
+                let delay = jittered(backoff);
+                tracing::warn!(
+                    retry_secs = delay.as_secs(),
+                    "relay certificate issuance timed out"
+                );
+                tokio::select! {
+                    _ = state.shutdown.cancelled() => return,
+                    _ = tokio::time::sleep(delay) => {}
                 }
                 backoff = (backoff * 2).min(RETRY_MAX);
             }
@@ -121,18 +175,30 @@ pub async fn run(state: Arc<State>, cert: Arc<tls::Cert>, acme: Acme) {
     }
 }
 
-async fn issue(state: &State, acme: &Acme) -> Result<CertifiedKey, Error> {
-    let account = account(acme).await?;
+async fn issue_with_timeouts(
+    state: &State,
+    acme: &Acme,
+    request_timeout: Duration,
+    poll_timeout: Duration,
+) -> Result<CertifiedKey, Error> {
+    let account = tokio::time::timeout(request_timeout, account(acme))
+        .await
+        .map_err(|_| "ACME account request timed out")??;
     let ids: Vec<Identifier> = acme
         .names
         .iter()
         .map(|n| Identifier::Dns(n.clone()))
         .collect();
-    let mut order = account.new_order(&NewOrder::new(&ids)).await?;
+    let mut order = tokio::time::timeout(request_timeout, account.new_order(&NewOrder::new(&ids)))
+        .await
+        .map_err(|_| "ACME new_order timed out")??;
     let mut published = Vec::new();
     let result = async {
         let mut authorizations = order.authorizations();
-        while let Some(authz) = authorizations.next().await {
+        while let Some(authz) = tokio::time::timeout(request_timeout, authorizations.next())
+            .await
+            .map_err(|_| "ACME authorization fetch timed out")?
+        {
             let mut authz = authz?;
             match authz.status {
                 AuthorizationStatus::Pending => {}
@@ -149,14 +215,20 @@ async fn issue(state: &State, acme: &Acme) -> Result<CertifiedKey, Error> {
                 .registry
                 .publish_acme(AcmeTxt { name, values })
                 .await?;
-            challenge.set_ready().await?;
+            tokio::time::timeout(request_timeout, challenge.set_ready())
+                .await
+                .map_err(|_| "ACME challenge set_ready timed out")??;
         }
-        let status = order.poll_ready(&RetryPolicy::default()).await?;
+        let status = tokio::time::timeout(poll_timeout, order.poll_ready(&RetryPolicy::default()))
+            .await
+            .map_err(|_| "ACME order poll_ready timed out")??;
         if status != OrderStatus::Ready {
             // The CA's reason for each refused name, as in "west.relay.runpane.net: API error: ...".
             let mut why = Vec::new();
             let mut authorizations = order.authorizations();
-            while let Some(Ok(authz)) = authorizations.next().await {
+            while let Ok(Some(Ok(authz))) =
+                tokio::time::timeout(request_timeout, authorizations.next()).await
+            {
                 for problem in authz.challenges.iter().filter_map(|c| c.error.as_ref()) {
                     why.push(format!("{}: {problem}", authz.identifier()));
                 }
@@ -168,8 +240,15 @@ async fn issue(state: &State, acme: &Acme) -> Result<CertifiedKey, Error> {
             };
             return Err(format!("order is {status:?}{why}").into());
         }
-        let key = order.finalize().await?;
-        let chain = order.poll_certificate(&RetryPolicy::default()).await?;
+        let key = tokio::time::timeout(request_timeout, order.finalize())
+            .await
+            .map_err(|_| "ACME order finalize timed out")??;
+        let chain = tokio::time::timeout(
+            poll_timeout,
+            order.poll_certificate(&RetryPolicy::default()),
+        )
+        .await
+        .map_err(|_| "ACME certificate download timed out")??;
         Ok::<_, Error>((chain, key))
     }
     .await;
@@ -230,4 +309,99 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     std::fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn jittered_stays_within_twenty_percent() {
+        let base = Duration::from_secs(100);
+        let mut min = Duration::MAX;
+        let mut max = Duration::ZERO;
+        for _ in 0..64 {
+            let d = jittered(base);
+            assert!(
+                d >= Duration::from_secs(80) && d <= Duration::from_secs(120),
+                "{d:?}"
+            );
+            min = min.min(d);
+            max = max.max(d);
+        }
+        assert!(max > min, "jitter should vary backoff durations");
+    }
+
+    #[tokio::test]
+    async fn issue_times_out_against_stalled_acme_server() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let state = State::for_tests();
+        let cache = std::env::temp_dir().join(format!("pane-acme-timeout-{}", std::process::id()));
+        let acme = Acme {
+            cache: cache.clone(),
+            directory: format!("https://127.0.0.1:{}/dir", addr.port()),
+            email: None,
+            ca: None,
+            names: vec!["pane.localhost".into()],
+        };
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            issue_with_timeouts(
+                &state,
+                &acme,
+                Duration::from_millis(120),
+                Duration::from_millis(120),
+            ),
+        )
+        .await;
+        let _ = std::fs::remove_dir_all(&cache);
+        assert!(
+            result.is_ok(),
+            "issue_with_timeouts did not respect request timeout"
+        );
+        assert!(result.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn run_exits_promptly_on_shutdown_while_issuing() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _server = tokio::spawn(async move {
+            let (_sock, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let state = Arc::new(State::for_tests());
+        let cache = std::env::temp_dir().join(format!("pane-acme-shutdown-{}", std::process::id()));
+        let acme = Acme {
+            cache: cache.clone(),
+            directory: format!("https://127.0.0.1:{}/dir", addr.port()),
+            email: None,
+            ca: None,
+            names: vec!["pane.localhost".into()],
+        };
+        let (_, cert) = tls::server_config(acme.initial().unwrap()).unwrap();
+        let task = tokio::spawn(run_with_timeouts(
+            state.clone(),
+            cert,
+            acme,
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state.shutdown.cancel();
+        let finished = tokio::time::timeout(Duration::from_secs(2), task).await;
+        let _ = std::fs::remove_dir_all(&cache);
+        assert!(finished.is_ok(), "acme::run did not exit on shutdown");
+    }
 }

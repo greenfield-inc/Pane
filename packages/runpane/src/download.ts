@@ -6,6 +6,10 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { artifactFileName, type ResolvedRelease } from './releases';
 
+const DOWNLOAD_CONNECT_TIMEOUT_MS = 30_000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+const CHECKSUM_TIMEOUT_MS = 30_000;
+
 export interface DownloadedArtifact {
   path: string;
   fileName: string;
@@ -42,37 +46,74 @@ export async function downloadArtifact(
   return { path: targetPath, fileName, usedFallback };
 }
 
-export async function downloadToFile(url: string, targetPath: string, verbose: boolean): Promise<void> {
+export async function downloadToFile(
+  url: string,
+  targetPath: string,
+  verbose: boolean,
+  timeouts: { connectTimeoutMs?: number; idleTimeoutMs?: number } = {},
+): Promise<void> {
   if (verbose) {
     console.log(`Downloading ${url}`);
   }
 
-  const response = await fetch(url, {
-    redirect: 'follow',
-    headers: { 'user-agent': 'runpane-installer' }
-  });
+  const connectTimeoutMs = timeouts.connectTimeoutMs ?? DOWNLOAD_CONNECT_TIMEOUT_MS;
+  const idleTimeoutMs = timeouts.idleTimeoutMs ?? DOWNLOAD_IDLE_TIMEOUT_MS;
+  const controller = new AbortController();
+  const connectTimer = setTimeout(() => {
+    controller.abort(new Error(`Timed out connecting to ${url} after ${connectTimeoutMs}ms`));
+  }, connectTimeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      redirect: 'follow',
+      headers: { 'user-agent': 'runpane-installer' },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(connectTimer);
+  }
 
   if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`${response.status} ${response.statusText}`);
   }
 
   await pipeline(
-    Readable.from(readResponseBody(response.body)),
+    Readable.from(readResponseBody(response.body, controller, idleTimeoutMs)),
     fs.createWriteStream(targetPath)
   );
 }
 
 async function* readResponseBody(
   body: ReadableStream<Uint8Array>,
+  controller: AbortController,
+  idleTimeoutMs: number,
 ): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
+  let finished = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetIdle = () => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      controller.abort(new Error(`Download stalled with no data for ${idleTimeoutMs}ms`));
+    }, idleTimeoutMs);
+  };
   try {
     while (true) {
+      resetIdle();
       const chunk = await reader.read();
-      if (chunk.done) return;
+      if (chunk.done) {
+        finished = true;
+        return;
+      }
       yield chunk.value;
     }
   } finally {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    if (!finished) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 }
@@ -80,9 +121,11 @@ async function* readResponseBody(
 async function verifyChecksumIfAvailable(resolved: ResolvedRelease, artifactPath: string, fileName: string): Promise<void> {
   try {
     const response = await fetch(resolved.checksumUrl, {
-      headers: { 'user-agent': 'runpane-installer' }
+      headers: { 'user-agent': 'runpane-installer' },
+      signal: AbortSignal.timeout(CHECKSUM_TIMEOUT_MS),
     });
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       return;
     }
     const checksums = await response.text();

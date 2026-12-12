@@ -342,6 +342,10 @@ impl Rate {
     }
 }
 
+const DNS_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+const MAX_TCP_CONNS: usize = 256;
+const MAX_TCP_MSG: usize = 4096;
+
 pub async fn serve_udp(state: Arc<State>, socket: UdpSocket) {
     let mut buf = vec![0u8; 4096];
     let mut rate = Rate::default();
@@ -350,7 +354,12 @@ pub async fn serve_udp(state: Arc<State>, socket: UdpSocket) {
             _ = state.shutdown.cancelled() => return,
             r = socket.recv_from(&mut buf) => match r {
                 Ok(r) => r,
-                Err(_) => continue,
+                Err(_) => {
+                    tokio::select! {
+                        _ = state.shutdown.cancelled() => return,
+                        _ = tokio::time::sleep(DNS_ERROR_BACKOFF) => continue,
+                    }
+                }
             },
         };
         let max = Message::from_vec(&buf[..n])
@@ -371,17 +380,29 @@ pub async fn serve_udp(state: Arc<State>, socket: UdpSocket) {
 }
 
 pub async fn serve_tcp(state: Arc<State>, listener: TcpListener) {
+    let permits = Arc::new(tokio::sync::Semaphore::new(MAX_TCP_CONNS));
     loop {
         let stream = tokio::select! {
             _ = state.shutdown.cancelled() => return,
             r = listener.accept() => match r {
                 Ok((s, _)) => s,
-                Err(_) => continue,
+                Err(_) => {
+                    tokio::select! {
+                        _ = state.shutdown.cancelled() => return,
+                        _ = tokio::time::sleep(DNS_ERROR_BACKOFF) => continue,
+                    }
+                }
             },
         };
-        let state = state.clone();
-        tokio::spawn(async move {
-            let _ = tokio::time::timeout(Duration::from_secs(30), tcp_conn(&state, stream)).await;
+        let Ok(permit) = permits.clone().try_acquire_owned() else {
+            drop(stream);
+            continue;
+        };
+        let state_ref = state.clone();
+        state.tracker.spawn(async move {
+            let _permit = permit;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(30), tcp_conn(&state_ref, stream)).await;
         });
     }
 }
@@ -389,6 +410,9 @@ pub async fn serve_tcp(state: Arc<State>, listener: TcpListener) {
 async fn tcp_conn(state: &State, mut s: TcpStream) -> std::io::Result<()> {
     loop {
         let len = s.read_u16().await? as usize;
+        if len == 0 || len > MAX_TCP_MSG {
+            return Ok(());
+        }
         let mut msg = vec![0u8; len];
         s.read_exact(&mut msg).await?;
         let Some(resp) = answer(state, &msg, u16::MAX as usize) else {
@@ -430,5 +454,23 @@ mod tests {
         assert!(rate.admit(client(7), 20, start));
         // A second later the old entries are dropped and new clients are answered again.
         assert!(rate.admit(client(1_000_000), 20, start + Duration::from_secs(1)));
+    }
+
+    #[tokio::test]
+    async fn tcp_conn_rejects_oversized_dns_frame() {
+        let state = State::for_tests();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            tcp_conn(&state, sock).await
+        });
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_u16((MAX_TCP_MSG + 1) as u16).await.unwrap();
+        let res = tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("tcp_conn should reject oversized frame promptly")
+            .unwrap();
+        assert!(res.is_ok());
     }
 }

@@ -128,14 +128,21 @@ function pairingFailure(code: string, name: string): RelayPairingError {
 const RELAY_PAIRING_TIMEOUT_MS = 10_000;
 
 /** A pairing request's answer: its status and JSON body, read within RELAY_PAIRING_TIMEOUT_MS or thrown. */
-export async function fetchWithin(fetch: RemoteFetch, url: string, init: Parameters<RemoteFetch>[1]): Promise<{ ok: boolean; status: number; body: unknown }> {
+export async function fetchWithin(fetch: RemoteFetch, url: string, init?: Parameters<RemoteFetch>[1]): Promise<{ ok: boolean; status: number; body: unknown }> {
   const abort = new AbortController();
+  const outer = init?.signal;
+  const onOuterAbort = () => abort.abort();
+  if (outer) {
+    if (outer.aborted) abort.abort();
+    else outer.addEventListener('abort', onOuterAbort, { once: true });
+  }
   const timer = setTimeout(() => abort.abort(), RELAY_PAIRING_TIMEOUT_MS);
   try {
     const response = await fetch(url, { ...init, signal: abort.signal });
     return { ok: response.ok, status: response.status, body: await response.json() };
   } finally {
     clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuterAbort);
   }
 }
 
@@ -310,10 +317,10 @@ const statusSchema = boundary.object({
 });
 
 /** When the relay says the computer told it it went to sleep, that time; otherwise null. */
-export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile): Promise<string | null> {
+export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<string | null> {
   try {
-    const response = await fetch(`https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store' });
-    const status = decodeOptionalBoundary(await response.json(), statusSchema);
+    const response = await fetchWithin(fetch, `https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store', signal });
+    const status = decodeOptionalBoundary(response.body, statusSchema);
     return status?.state === 'asleep' ? status.since : null;
   } catch {
     return null;

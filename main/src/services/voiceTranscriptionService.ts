@@ -28,6 +28,11 @@ const OPENROUTER_CHAT_COMPLETIONS_ENDPOINT = 'https://openrouter.ai/api/v1/chat/
 const DEEPGRAM_AUTH_GRANT_ENDPOINT = 'https://api.deepgram.com/v1/auth/grant';
 const DEEPGRAM_PROJECTS_ENDPOINT = 'https://api.deepgram.com/v1/projects';
 const KEY_CHECK_TIMEOUT_MS = 8_000;
+const DEEPGRAM_TOKEN_TIMEOUT_MS = 15_000;
+const FAL_UPLOAD_INITIATE_TIMEOUT_MS = 15_000;
+const FAL_UPLOAD_PUT_TIMEOUT_MS = 60_000;
+const FAL_WIZPER_TIMEOUT_MS = 60_000;
+const OPENROUTER_CLEANUP_TIMEOUT_MS = 30_000;
 const CLEANUP_MODEL = 'google/gemini-3.1-flash-lite' as const;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_AUDIO_DURATION_MS = 15 * 60_000;
@@ -244,6 +249,7 @@ export class VoiceTranscriptionService {
       headers: {
         Authorization: `Token ${deepgramApiKey}`,
       },
+      signal: AbortSignal.timeout(DEEPGRAM_TOKEN_TIMEOUT_MS),
     });
     // The key is real but may not create tokens: Deepgram allows that from the Member role up.
     if (response.status === 403) {
@@ -339,6 +345,7 @@ export class VoiceTranscriptionService {
         Authorization: `Key ${falApiKey}`,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(FAL_WIZPER_TIMEOUT_MS),
       body: JSON.stringify({
         audio_url: audioUrl,
         task: 'transcribe',
@@ -368,6 +375,7 @@ export class VoiceTranscriptionService {
         Authorization: `Key ${falApiKey}`,
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(FAL_UPLOAD_INITIATE_TIMEOUT_MS),
       body: JSON.stringify({
         file_name: filename,
         content_type: input.mimeType,
@@ -385,6 +393,7 @@ export class VoiceTranscriptionService {
       headers: {
         'Content-Type': input.mimeType,
       },
+      signal: AbortSignal.timeout(FAL_UPLOAD_PUT_TIMEOUT_MS),
       body: new Blob([input.audioBuffer], { type: input.mimeType }),
     });
 
@@ -393,6 +402,7 @@ export class VoiceTranscriptionService {
       throw new Error(`Fal audio upload failed: ${truncateProviderError(errorText || `HTTP ${uploadResponse.status}`)}`);
     }
 
+    await uploadResponse.body?.cancel().catch(() => undefined);
     return initiatePayload.file_url;
   }
 
@@ -408,6 +418,7 @@ export class VoiceTranscriptionService {
         'HTTP-Referer': 'https://dcouple.ai',
         'X-Title': 'Pane Voice Transcription',
       },
+      signal: AbortSignal.timeout(OPENROUTER_CLEANUP_TIMEOUT_MS),
       body: JSON.stringify({
         model: CLEANUP_MODEL,
         messages: [
@@ -861,10 +872,12 @@ export async function checkDeepgramKey(key: string): Promise<VoiceKeyCheck> {
   if (problem) return { result: 'rejected', message: `${problem.message} ${problem.next}` };
   let status: number;
   try {
-    status = (await fetch(DEEPGRAM_PROJECTS_ENDPOINT, {
+    const response = await fetch(DEEPGRAM_PROJECTS_ENDPOINT, {
       headers: { Authorization: `Token ${key}` },
       signal: AbortSignal.timeout(KEY_CHECK_TIMEOUT_MS),
-    })).status;
+    });
+    status = response.status;
+    await response.body?.cancel().catch(() => undefined);
   } catch (error) {
     return { result: 'unchecked', message: `Saved, but Pane couldn't reach Deepgram to check the key (${error instanceof Error ? error.message : String(error)}). Live dictation will say if Deepgram refuses it.` };
   }

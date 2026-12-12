@@ -23,9 +23,11 @@ pub enum Out {
 #[derive(Clone)]
 pub struct AgentHandle {
     pub session: u64,
-    pub tx: mpsc::UnboundedSender<Out>,
+    pub tx: mpsc::Sender<Out>,
     /// Cancelled when the computer is cut off; its client connections watch it.
     pub cut: CancellationToken,
+    /// Cancelled to wake and terminate the control writer/reader immediately.
+    pub done: CancellationToken,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -262,7 +264,12 @@ impl State {
     }
 
     /// Makes this session the computer's control connection, replacing any earlier one.
-    pub fn register_agent(&self, id: &str, tx: mpsc::UnboundedSender<Out>) -> AgentHandle {
+    pub fn register_agent(
+        &self,
+        id: &str,
+        tx: mpsc::Sender<Out>,
+        done: CancellationToken,
+    ) -> AgentHandle {
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
         let mut agents = self.agents.lock().unwrap();
         let old = agents.remove(id);
@@ -270,18 +277,28 @@ impl State {
             Some(old) => old.cut.clone(),
             None => self.shutdown.child_token(),
         };
-        let handle = AgentHandle { session, tx, cut };
+        let handle = AgentHandle {
+            session,
+            tx,
+            cut,
+            done,
+        };
         agents.insert(id.to_string(), handle.clone());
         drop(agents);
         self.seen
             .lock()
             .unwrap()
             .insert(id.to_string(), Instant::now());
-        if let Some(old) = old {
-            let _ = old.tx.send(close_frame(
-                "replaced",
-                "Another connection for this computer replaced this one.",
-            ));
+        if let Some(old) = old
+            && old
+                .tx
+                .try_send(close_frame(
+                    "replaced",
+                    "Another connection for this computer replaced this one.",
+                ))
+                .is_err()
+        {
+            old.done.cancel();
         }
         self.set_presence(id, Presence::Online);
         handle
@@ -311,7 +328,9 @@ impl State {
             return;
         };
         tracing::warn!(id, code, "computer cut off");
-        let _ = agent.tx.send(close_frame(code, message));
+        if agent.tx.try_send(close_frame(code, message)).is_err() {
+            agent.done.cancel();
+        }
         agent.cut.cancel();
         self.set_presence(id, Presence::Offline);
     }
@@ -447,8 +466,26 @@ impl State {
     /// Counts a new client connection against both the computer-and-source
     /// counter and the source's own.
     pub fn charge_client(&self, id: &str, source: &str) -> Level {
-        let pair = self.charge(Charge::Client(id, source), 1);
-        pair.max(self.charge(Charge::Source(source), 1))
+        let src = self.charge(Charge::Source(source), 1);
+        if src == Level::Over {
+            return Level::Over;
+        }
+        // Only allocate a per-(id, source) usage entry when the computer is connected here,
+        // so a flood of random SNIs from one IP cannot grow `self.usage` without bound.
+        if self.agent(id).is_none() {
+            return src;
+        }
+        src.max(self.charge(Charge::Client(id, source), 1))
+    }
+
+    #[cfg(test)]
+    pub fn open_clients(&self) -> usize {
+        self.open_clients.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn usage_len(&self) -> usize {
+        self.usage.lock().unwrap().len()
     }
 
     /// True while the computer is past twice its own control-frame limit.
@@ -569,5 +606,15 @@ mod tests {
         assert_ne!(new_id("2001:db8:0:ff::1"), Level::Ok);
         // The next /56 has its own count.
         assert_eq!(new_id("2001:db8:0:100::1"), Level::Ok);
+    }
+
+    #[test]
+    fn random_unknown_snis_do_not_grow_usage_map_unboundedly() {
+        let state = State::for_tests();
+        for n in 0..2000u32 {
+            let id = format!("{n:016x}");
+            let _ = state.charge_client(&id, "203.0.113.10");
+        }
+        assert_eq!(state.usage_len(), 1);
     }
 }

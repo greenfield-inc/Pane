@@ -13,6 +13,7 @@ import type { MachineConnections } from '../services/machineConnections';
 import { resolvePeer, testPeers } from '../services/sessionMove/peer';
 import { getAppDirectory } from '../utils/appDirectory';
 import { computerName } from '../utils/computerName';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import type { AppServices } from './types';
 import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 
@@ -54,9 +55,7 @@ export function profileSync(): ProfileSyncService | null {
 
 /** Waits for `work` at most `ms`, then goes on; the work carries on in the background. */
 async function atMost(work: Promise<void>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
-  clearTimeout(timer);
+  await withTimeoutFallback(work, ms, undefined);
 }
 
 /**

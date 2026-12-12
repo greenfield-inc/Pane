@@ -51,14 +51,21 @@ class PaneDirectModule : Module() {
   /** Sends the connection's events to JavaScript until it closes. */
   private fun forwardEvents(id: Long) {
     thread(name = "pane-direct-events-$id", isDaemon = true) {
+      var closing = false
       while (true) {
-        val event = PaneDirectNative.nextEvent(id, 1000) ?: continue
-        val closed = event == CLOSED
-        // A module torn down with the app's JavaScript closes its connections.
-        if (closeAll && !closed) {
-          PaneDirectNative.close(id)
+        val event = PaneDirectNative.nextEvent(id, 1000)
+        // A module torn down with the app's JavaScript closes its connections even while idle,
+        // and never delivers events to a destroyed Expo module.
+        if (closeAll) {
+          if (event == CLOSED) return@thread
+          if (!closing) {
+            closing = true
+            PaneDirectNative.close(id)
+          }
           continue
         }
+        if (event == null) continue
+        val closed = event == CLOSED
         sendEvent("onEvent", mapOf("id" to id.toDouble(), "event" to event))
         if (closed) return@thread
       }

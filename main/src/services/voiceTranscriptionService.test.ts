@@ -348,4 +348,59 @@ describe('VoiceTranscriptionService', () => {
       openrouter_total_tokens: 123,
     }));
   });
+
+  it('passes AbortSignal timeouts to Deepgram token grant and OpenRouter cleanup and cancels upload body', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const uploadBodyCancel = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal ?? undefined);
+      const target = String(url);
+      if (target.includes('/auth/grant')) {
+        return new Response(JSON.stringify({ access_token: 'dg-tok', expires_in: 30 }), { status: 200 });
+      }
+      if (target.includes('/storage/upload/initiate')) {
+        return new Response(JSON.stringify({ upload_url: 'https://cdn.fal.example/upload', file_url: 'https://cdn.fal.example/file.webm' }), { status: 200 });
+      }
+      if (target === 'https://cdn.fal.example/upload') {
+        const response = new Response('uploaded', { status: 200 });
+        if (response.body) vi.spyOn(response.body, 'cancel').mockImplementation(uploadBodyCancel);
+        return response;
+      }
+      if (target.includes('fal-ai/wizper')) {
+        return new Response(JSON.stringify({ text: 'hello world' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: 'Hello world.' } }],
+      }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const service = new VoiceTranscriptionService(partialMock<ConfigManager>({
+      getConfig: () => ({
+        deepgramApiKey: 'dg-test-key',
+        falApiKey: 'fal-test-key',
+        openRouterApiKey: 'or-test-key',
+      }),
+      isVerbose: () => false,
+    }), partialMock<AnalyticsManager>({
+      track: vi.fn(),
+      categorizeDuration: (s: number) => `${s}s`,
+      categorizeNumber: (v: number) => `${v}`,
+    }));
+
+    const token = await service.getDeepgramStreamingToken();
+    expect(token.accessToken).toBe('dg-tok');
+
+    const result = await service.transcribe({
+      audioDataUrl: `data:audio/webm;base64,${Buffer.from('fake-audio').toString('base64')}`,
+      mimeType: 'audio/webm',
+      durationMs: 1_000,
+    });
+    expect(result.text).toBe('Hello world.');
+    expect(uploadBodyCancel).toHaveBeenCalledTimes(1);
+    expect(signals.length).toBe(5);
+    for (const signal of signals) {
+      expect(signal).toBeInstanceOf(AbortSignal);
+    }
+  });
 });

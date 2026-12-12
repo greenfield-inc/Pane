@@ -17,6 +17,7 @@ import { parseWSLPath, validateWSLAvailable } from '../utils/wslUtils';
 import { boundary, decodeBoundary, type JsonObject } from '../../../shared/validation/boundaryDecoder';
 import { registerGitDiffRequestHandlers } from './gitDiffRequests';
 import type { RebaseConflictCheck } from '../services/worktreeManager';
+import { withTimeout } from '../utils/withTimeout';
 
 // Interface for generic error objects with git-related properties
 interface ErrorWithGitContext {
@@ -600,10 +601,11 @@ export function registerGitHandlers(
       const ctx = sessionManager.getProjectContext(sessionId);
       if (!ctx) throw new Error('Project context not found for session');
 
-      const comparisonBranch = await Promise.race([
+      const comparisonBranch = await withTimeout(
         worktreeManager.getSessionComparisonBranch(session, ctx),
-        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('getSessionComparisonBranch timeout')), 30000))
-      ]);
+        30_000,
+        'getSessionComparisonBranch timeout',
+      );
 
       const reportConflicts = (conflictCheck: RebaseConflictCheck) => {
 
@@ -677,10 +679,11 @@ export function registerGitHandlers(
       });
 
       // The check compares branch tips; replaying an intermediate commit can still conflict, and the rebase then aborts.
-      const rebaseResult = await Promise.race([
+      const rebaseResult = await withTimeout(
         worktreeManager.rebaseMainIntoWorktree(session.worktreePath, comparisonBranch, ctx.pathResolver, ctx.commandRunner),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('rebaseMainIntoWorktree timeout')), 120000))
-      ]);
+        120_000,
+        'rebaseMainIntoWorktree timeout',
+      );
       if (rebaseResult.hasConflicts) return reportConflicts(rebaseResult);
 
       // Emit git operation completed event to all sessions in project
@@ -833,10 +836,11 @@ export function registerGitHandlers(
       // operation that runs `git checkout <branch>` in the project repo, and
       // checking out a remote ref like `origin/main` produces detached HEAD
       // and silently fast-forwards detached HEAD instead of the local target.
-      const localBaseBranch = await Promise.race([
+      const localBaseBranch = await withTimeout(
         worktreeManager.getSessionLocalBaseBranch(session, ctx),
-        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('getSessionLocalBaseBranch timeout')), 30000))
-      ]);
+        30_000,
+        'getSessionLocalBaseBranch timeout',
+      );
 
       // Emit git operation started event to all sessions in project
       const startMessage = `🔄 GIT OPERATION\nSquashing commits and merging to ${localBaseBranch}...\nCommit message: ${commitMessage.split('\n')[0]}${commitMessage.includes('\n') ? '...' : ''}`;
@@ -846,10 +850,11 @@ export function registerGitHandlers(
         commitMessage: commitMessage.split('\n')[0]
       });
 
-      await Promise.race([
+      await withTimeout(
         worktreeManager.squashAndMergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, commitMessage, ctx.commandRunner),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('squashAndMergeWorktreeToMain timeout')), 180000))
-      ]);
+        180_000,
+        'squashAndMergeWorktreeToMain timeout',
+      );
 
       // Emit git operation completed event to all sessions in project
       const successMessage = `✓ Successfully squashed and merged worktree to ${localBaseBranch}`;

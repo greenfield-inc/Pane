@@ -31,15 +31,20 @@ public class PaneDirectModule: Module {
   /// Sends the connection's events to JavaScript until it closes.
   private func forwardEvents(_ id: UInt64) {
     Thread.detachNewThread { [weak self] in
+      var closing = false
       while true {
-        guard let event = takeString(pane_direct_next_event(id, 1000)) else { continue }
-        let closed = event == #"{"t":"closed"}"#
-        // A module torn down with the app's JavaScript closes its connections.
+        let rawEvent = takeString(pane_direct_next_event(id, 1000))
+        // A module torn down with the app's JavaScript closes its connections even while idle.
         guard let self else {
-          if closed { return }
-          pane_direct_close(id)
+          if rawEvent == #"{"t":"closed"}"# { return }
+          if !closing {
+            closing = true
+            pane_direct_close(id)
+          }
           continue
         }
+        guard let event = rawEvent else { continue }
+        let closed = event == #"{"t":"closed"}"#
         self.sendEvent("onEvent", ["id": Double(id), "event": event])
         if closed { return }
       }
