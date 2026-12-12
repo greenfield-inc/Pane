@@ -284,8 +284,9 @@ export async function runSecretsExec(parsed: ParsedArgs): Promise<number> {
 
 /** Runs the child with stdio passed through and signals forwarded. */
 async function runChild(command: string[], env: NodeJS.ProcessEnv): Promise<ChildEnd> {
-  const [file, args, windowsVerbatimArguments] = windowsBatchCommand(command, env) ?? [command[0], command.slice(1), false];
-  const result = await runForwardingSignals(file, args, { env, windowsVerbatimArguments });
+  const childEnv = prepareWindowsChildEnv(env);
+  const [file, args, windowsVerbatimArguments] = windowsBatchCommand(command, childEnv) ?? [command[0], command.slice(1), false];
+  const result = await runForwardingSignals(file, args, { env: childEnv, windowsVerbatimArguments });
   if ('error' in result) {
     throw new RunpaneError(
       'ERR_SECRETS_EXEC_FAILED',
@@ -296,22 +297,102 @@ async function runChild(command: string[], env: NodeJS.ProcessEnv): Promise<Chil
   return result;
 }
 
+function readEnvCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string {
+  const upper = name.toUpperCase();
+  return Object.entries(env).find(([key]) => key.toUpperCase() === upper)?.[1] ?? '';
+}
+
+function windowsSystemRoot(env: NodeJS.ProcessEnv): string {
+  const root = readEnvCaseInsensitive(env, 'SystemRoot') || readEnvCaseInsensitive(env, 'windir');
+  return path.win32.isAbsolute(root) && path.win32.parse(root).root.length > 1
+    ? path.win32.normalize(root)
+    : 'C:\\Windows';
+}
+
+function windowsCommandShell(env: NodeJS.ProcessEnv): string {
+  return path.win32.join(windowsSystemRoot(env), 'System32', 'cmd.exe');
+}
+
+/** @public Sets NoDefaultCurrentDirectoryInExePath=1 on Windows child environments. */
+export function prepareWindowsChildEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (platform !== 'win32') return env;
+  const next: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(next)) {
+    if (key.toUpperCase() === 'NODEFAULTCURRENTDIRECTORYINEXEPATH') {
+      delete next[key];
+    }
+  }
+  next.NoDefaultCurrentDirectoryInExePath = '1';
+  return next;
+}
+
+function isAbsoluteSearchFolder(folder: string, hostPlatform: NodeJS.Platform): boolean {
+  if (!folder) return false;
+  if (hostPlatform === 'win32') {
+    return path.win32.isAbsolute(folder) && path.win32.parse(folder).root.length > 1;
+  }
+  return path.isAbsolute(folder);
+}
+
+function normalizedFolderKey(folder: string): string {
+  return path.resolve(folder).replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function isSameOrInsideFolder(candidate: string, cwdKey: string): boolean {
+  return candidate === cwdKey || candidate.startsWith(`${cwdKey}/`) || candidate.startsWith(`${cwdKey}\\`);
+}
+
 /**
- * On Windows, npm, pnpm and npx are .cmd shims, which only cmd.exe can run. Finds the command the
- * way cmd.exe does (the current directory, then PATH, with each PATHEXT extension) and, for a .cmd
- * or .bat file, returns a cmd.exe invocation that passes every argument literally. Keep the cmd quoting
- * rules aligned with `quoteShellWord(word, 'cmd')` in main/src/services/agentChat/hostCommand.ts.
+ * On Windows, resolve bare program names strictly from absolute PATH entries outside CWD
+ * (falling back to System32/Windows), never searching CWD ahead of PATH, and invoke .cmd/.bat
+ * shims via full `%SystemRoot%\System32\cmd.exe` with literal argument quoting.
+ * Keep the cmd quoting rules aligned with `quoteShellWord(word, 'cmd')` in
+ * `main/src/services/agentChat/hostCommand.ts`.
  */
-export function windowsBatchCommand(command: string[], env: NodeJS.ProcessEnv): [string, string[], boolean] | undefined {
-  if (process.platform !== 'win32') return undefined;
-  const read = (name: string) => Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1] ?? '';
-  const extensions = (read('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+export function windowsBatchCommand(
+  command: string[],
+  env: NodeJS.ProcessEnv,
+  options: { cwd?: string; platform?: NodeJS.Platform } = {},
+): [string, string[], boolean] | undefined {
+  const platform = options.platform ?? process.platform;
+  if (platform !== 'win32') return undefined;
+  const cwd = options.cwd ?? process.cwd();
+  const extensions = (readEnvCaseInsensitive(env, 'PATHEXT') || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter(Boolean)
+    .map((extension) => extension.toLowerCase());
   const [name] = command;
-  const names = extensions.some((extension) => name.toUpperCase().endsWith(extension.toUpperCase())) ? [name] : extensions.map((extension) => name + extension);
-  const directories = /[\\/]/.test(name) ? [''] : [process.cwd(), ...read('PATH').split(';').filter(Boolean)];
-  const found = directories.flatMap((directory) => names.map((candidate) => path.resolve(directory, candidate)))
-    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
-  if (!found || !/\.(cmd|bat)$/i.test(found)) return undefined;
+  const names = extensions.some((extension) => name.toUpperCase().endsWith(extension.toUpperCase()))
+    ? [name]
+    : extensions.map((extension) => name + extension);
+
+  let found: string | undefined;
+  if (/[\\/:]/.test(name)) {
+    found = names
+      .map((candidate) => path.resolve(cwd, candidate))
+      .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
+  } else {
+    const cwdKey = normalizedFolderKey(cwd);
+    const sysRoot = windowsSystemRoot(env);
+    const pathEntries = readEnvCaseInsensitive(env, 'PATH')
+      .split(';')
+      .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
+      .filter((entry) => isAbsoluteSearchFolder(entry, process.platform))
+      .filter((entry) => !isSameOrInsideFolder(normalizedFolderKey(entry), cwdKey));
+    const fallbackDirs = [path.win32.join(sysRoot, 'System32'), sysRoot]
+      .filter((entry) => isAbsoluteSearchFolder(entry, process.platform))
+      .filter((entry) => !isSameOrInsideFolder(normalizedFolderKey(entry), cwdKey));
+    const directories = [...pathEntries, ...fallbackDirs];
+    found = directories
+      .flatMap((directory) => names.map((candidate) => path.resolve(directory, candidate)))
+      .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
+  }
+
+  if (!found) return undefined;
+  if (!/\.(cmd|bat)$/i.test(found)) {
+    // Return the resolved full path for bare executables so Windows never falls back to CWD.
+    return /[\\/:]/.test(name) ? undefined : [found, command.slice(1), false];
+  }
   const words = [found, ...command.slice(1)];
   // oxlint-disable-next-line no-control-regex -- control characters cannot be passed through cmd literally.
   if (words.some((word) => /[%!"\x00-\x1f\x7f]/.test(word))) {
@@ -320,7 +401,7 @@ export function windowsBatchCommand(command: string[], env: NodeJS.ProcessEnv): 
       'Remove those characters from the arguments, or run the program the batch file starts directly.',
     );
   }
-  return ['cmd.exe', ['/d', '/s', '/c', `"${words.map((word) => `"${word}"`).join(' ')}"`], true];
+  return [windowsCommandShell(env), ['/d', '/s', '/c', `"${words.map((word) => `"${word}"`).join(' ')}"`], true];
 }
 
 /** `runpane secrets request`: a secret Notify card. The answer is saved by Pane; only saved or declined comes back. */

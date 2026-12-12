@@ -1,9 +1,77 @@
+import { randomUUID } from 'crypto';
 import net from 'net';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { PermissionManager } from './permissionManager';
 import { getAppSubdirectory } from '../utils/appDirectory';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+
+const SOCKET_DIR_MODE = 0o700;
+const SOCKET_FILE_MODE = 0o600;
+export const MAX_PERMISSION_IPC_MESSAGE_BYTES = 1024 * 1024;
+
+const permissionRequestSchema = boundary.object({
+  type: boundary.literal('permission-request'),
+  requestId: boundary.nonEmptyString,
+  sessionId: boundary.nonEmptyString,
+  toolName: boundary.nonEmptyString,
+  input: boundary.jsonObject,
+});
+
+const errnoSchema = boundary.object({ code: boundary.optional(boundary.string) });
+
+function ensurePrivateSocketDirectory(socketDir: string): void {
+  try {
+    fs.mkdirSync(socketDir, { mode: SOCKET_DIR_MODE });
+  } catch (error: unknown) {
+    const code = decodeOptionalBoundary(error, errnoSchema)?.code;
+    if (code === 'ENOENT') {
+      fs.mkdirSync(path.dirname(socketDir), { recursive: true });
+      try {
+        fs.mkdirSync(socketDir, { mode: SOCKET_DIR_MODE });
+      } catch (innerError: unknown) {
+        if (decodeOptionalBoundary(innerError, errnoSchema)?.code !== 'EEXIST') throw innerError;
+      }
+    } else if (code !== 'EEXIST') {
+      throw error;
+    }
+  }
+
+  let stat = fs.lstatSync(socketDir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`Refusing to use unsafe permission IPC socket directory: ${socketDir}`);
+  }
+  const currentUid = process.getuid?.();
+  if (currentUid !== undefined && stat.uid !== currentUid) {
+    throw new Error(`Refusing to use permission IPC socket directory owned by uid ${stat.uid}: ${socketDir}`);
+  }
+  if ((stat.mode & 0o077) !== 0) {
+    fs.chmodSync(socketDir, SOCKET_DIR_MODE);
+    stat = fs.lstatSync(socketDir);
+  }
+  if ((stat.mode & 0o077) !== 0) {
+    throw new Error(`Refusing to use permission IPC socket directory with non-private permissions: ${socketDir}`);
+  }
+}
+
+function safeUnlinkSocket(socketPath: string): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(socketPath);
+  } catch (error: unknown) {
+    if (decodeOptionalBoundary(error, errnoSchema)?.code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error(`Refusing to unlink symlinked permission IPC socket: ${socketPath}`);
+  }
+  const currentUid = process.getuid?.();
+  if (currentUid !== undefined && stat.uid !== currentUid) {
+    throw new Error(`Refusing to unlink permission IPC socket owned by uid ${stat.uid}: ${socketPath}`);
+  }
+  fs.unlinkSync(socketPath);
+}
 
 export function getPermissionIpcEndpoint(
   platform: NodeJS.Platform,
@@ -19,85 +87,109 @@ export class PermissionIpcServer {
   private server: net.Server | null = null;
   private clients: Map<string, net.Socket> = new Map();
   private socketPath: string;
+  private fallbackTempDir: string | null = null;
   private readonly usesFilesystemSocket = process.platform !== 'win32';
 
-  constructor() {
+  constructor(customSocketDir?: string) {
     if (!this.usesFilesystemSocket) {
       this.socketPath = getPermissionIpcEndpoint(process.platform, process.pid, '');
       return;
     }
 
-    // Use a directory without spaces for better compatibility
-    // DMG apps can write to user's home directory
+    // Use a private 0700 directory; if the app subdirectory fails, create a private mkdtemp dir (never raw /tmp).
     let socketDir: string;
     try {
-      socketDir = getAppSubdirectory('sockets');
-      
-      // Ensure the directory exists
-      if (!fs.existsSync(socketDir)) {
-        fs.mkdirSync(socketDir, { recursive: true });
-      }
-      
+      socketDir = customSocketDir ?? getAppSubdirectory('sockets');
+      ensurePrivateSocketDirectory(socketDir);
+
       // Test write access
-      const testFile = path.join(socketDir, '.test');
-      fs.writeFileSync(testFile, 'test');
+      const testFile = path.join(socketDir, `.test-${randomUUID()}`);
+      fs.writeFileSync(testFile, 'test', { mode: SOCKET_FILE_MODE, flag: 'wx' });
       fs.unlinkSync(testFile);
     } catch (error) {
-      console.error('[Permission IPC] Failed to create socket directory, falling back to system temp:', error);
-      socketDir = os.tmpdir();
+      if (customSocketDir) {
+        throw error;
+      }
+      console.error('[Permission IPC] Failed to create socket directory, falling back to private temp directory:', error);
+      socketDir = fs.mkdtempSync(path.join(process.platform === 'win32' ? os.tmpdir() : '/tmp', 'pane-perm-'));
+      fs.chmodSync(socketDir, SOCKET_DIR_MODE);
+      this.fallbackTempDir = socketDir;
     }
-    
+
     this.socketPath = getPermissionIpcEndpoint(process.platform, process.pid, socketDir);
   }
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
-      // Clean up any existing socket file (skip on Windows: named pipes are not filesystem entries)
-      if (this.usesFilesystemSocket && fs.existsSync(this.socketPath)) {
-        fs.unlinkSync(this.socketPath);
+      // Verify socket directory and clean up any existing socket file safely
+      if (this.usesFilesystemSocket) {
+        try {
+          ensurePrivateSocketDirectory(path.dirname(this.socketPath));
+          safeUnlinkSocket(this.socketPath);
+        } catch (error) {
+          reject(error);
+          return;
+        }
       }
 
       this.server = net.createServer((client) => {
-        const clientId = `${Date.now()}-${Math.random()}`;
+        const clientId = randomUUID();
         this.clients.set(clientId, client);
-        
+        let buffer = '';
 
-        client.on('data', async (data) => {
+        const handleLine = async (rawLine: string) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed) return;
           try {
-            const message = JSON.parse(data.toString());
-            
-            if (message.type === 'permission-request') {
-              const { requestId, sessionId, toolName, input } = message;
-              
-              
-              try {
-                // Request permission from the frontend
-                const response = await PermissionManager.getInstance().requestPermission(
-                  sessionId,
-                  toolName,
-                  input
-                );
-                
-                // Send response back to MCP bridge
-                client.write(JSON.stringify({
+            const parsed: unknown = JSON.parse(trimmed);
+            const message = decodeBoundary(parsed, permissionRequestSchema);
+            const { requestId, sessionId, toolName, input } = message;
+
+            try {
+              const response = await PermissionManager.getInstance().requestPermission(
+                sessionId,
+                toolName,
+                input,
+              );
+
+              if (!client.destroyed) {
+                client.write(`${JSON.stringify({
                   type: 'permission-response',
                   requestId,
-                  response
-                }));
-              } catch (error) {
-                // Send error response
-                client.write(JSON.stringify({
+                  response,
+                })}\n`);
+              }
+            } catch (error) {
+              if (!client.destroyed) {
+                client.write(`${JSON.stringify({
                   type: 'permission-response',
                   requestId,
                   response: {
                     behavior: 'deny',
-                    message: error instanceof Error ? error.message : 'Permission denied'
-                  }
-                }));
+                    message: error instanceof Error ? error.message : 'Permission denied',
+                  },
+                })}\n`);
               }
             }
           } catch (error) {
             console.error('[Permission IPC] Error handling message:', error);
+          }
+        };
+
+        client.on('data', (chunk) => {
+          buffer += chunk.toString('utf8');
+          if (Buffer.byteLength(buffer, 'utf8') > MAX_PERMISSION_IPC_MESSAGE_BYTES) {
+            console.error('[Permission IPC] Closing client that exceeded maximum message size');
+            client.destroy();
+            return;
+          }
+
+          let newlineIndex = buffer.indexOf('\n');
+          while (newlineIndex !== -1) {
+            const line = buffer.slice(0, newlineIndex);
+            buffer = buffer.slice(newlineIndex + 1);
+            void handleLine(line);
+            newlineIndex = buffer.indexOf('\n');
           }
         });
 
@@ -116,7 +208,14 @@ export class PermissionIpcServer {
       });
 
       this.server.listen(this.socketPath, () => {
-        
+        if (this.usesFilesystemSocket) {
+          try {
+            fs.chmodSync(this.socketPath, SOCKET_FILE_MODE);
+          } catch (error) {
+            reject(error);
+            return;
+          }
+        }
         resolve();
       });
     });
@@ -130,16 +229,25 @@ export class PermissionIpcServer {
       }
       this.clients.clear();
 
-      if (this.server) {
-        this.server.close(() => {
-          // Clean up socket file (skip on Windows: named pipes are not filesystem entries)
-          if (this.usesFilesystemSocket && fs.existsSync(this.socketPath)) {
-            fs.unlinkSync(this.socketPath);
+      const cleanup = () => {
+        if (this.usesFilesystemSocket) {
+          try {
+            safeUnlinkSocket(this.socketPath);
+          } catch {
+            // Leave unexpected files untouched
           }
-          resolve();
-        });
-      } else {
+          if (this.fallbackTempDir) {
+            fs.rmSync(this.fallbackTempDir, { recursive: true, force: true });
+            this.fallbackTempDir = null;
+          }
+        }
         resolve();
+      };
+
+      if (this.server) {
+        this.server.close(cleanup);
+      } else {
+        cleanup();
       }
     });
   }

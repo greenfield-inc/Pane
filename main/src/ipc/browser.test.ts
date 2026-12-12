@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -92,7 +92,7 @@ interface Fixture {
   setTools(on: boolean): void;
   worktree: string;
   /** A page in `tabId` starts downloading `filename`; resolves with where it saved, once the file is written and done. */
-  download(tabId: string, filename: string, content: string): Promise<string>;
+  download(tabId: string, filename: string, content: string, onSaveAs?: (file: string) => void): Promise<string>;
   /** The tabs that said "Downloaded …", with the file. */
   shownDownloads: Array<[string, string]>;
   /** The fills the tabs showed. */
@@ -199,11 +199,11 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     openerTab: (panelId) => options.openers?.[panelId],
   };
   mkdirSync(path.join(worktree, 'Downloads'));
-  const download = async (tabId: string, filename: string, content: string): Promise<string> => {
+  const download = async (tabId: string, filename: string, content: string, onSaveAs?: (file: string) => void): Promise<string> => {
     let saveAt = '';
     let finish: (done: boolean) => void = () => undefined;
     const finished = new Promise<boolean>(resolve => { finish = resolve; });
-    downloadListener?.({ pageId: pages.get(tabId)?.id ?? 0, tabId, filename, saveAs: (file) => { saveAt = file; }, finished });
+    downloadListener?.({ pageId: pages.get(tabId)?.id ?? 0, tabId, filename, saveAs: (file) => { saveAt = file; onSaveAs?.(file); }, finished });
     // Electron writes the file, then reports it done.
     writeFileSync(saveAt, content);
     finish(true);
@@ -377,6 +377,21 @@ describe('browser tabs: downloads', () => {
     await vi.waitFor(() => expect(fixture.shownDownloads).toEqual([['mine', saved]]));
     expect(readFileSync(saved, 'utf8')).toBe('pdf bytes');
     expect(await call(fixture, 'tabs', {})).toMatchObject({ tabs: [{ id: 'mine', downloads: [saved] }] });
+  });
+
+  it.skipIf(process.platform === 'win32')('stages agent downloads in a private 0700 mkdtemp directory', async () => {
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')]);
+    await call(fixture, 'snapshot', {});
+    await call(fixture, 'click', { ref: 'e2' });
+    let observedStagingMode: number | undefined;
+    let observedStagingDir = '';
+    await fixture.download('mine', 'probe.bin', 'x', (file) => {
+      observedStagingDir = path.dirname(file);
+      observedStagingMode = statSync(observedStagingDir).mode & 0o777;
+    });
+    expect(observedStagingDir).toContain('pane-browser-download-');
+    expect(observedStagingMode).toBe(0o700);
+    await vi.waitFor(() => expect(existsSync(observedStagingDir)).toBe(false));
   });
 });
 

@@ -368,7 +368,11 @@ export function validatePaneSecretAddress(project: string, name: string): void {
 type SecretConfig = Pick<ConfigManager, 'getConfig' | 'updateConfigWith'>;
 
 function isNewer(candidate: SharedCredential, current: PaneSecretMeta | undefined): boolean {
-  return !current || Date.parse(candidate.updatedAt) > Date.parse(current.updatedAt);
+  const candidateTs = Date.parse(candidate.updatedAt);
+  if (!Number.isFinite(candidateTs)) return false;
+  if (!current) return true;
+  const currentTs = Date.parse(current.updatedAt);
+  return !Number.isFinite(currentTs) || candidateTs > currentTs;
 }
 
 /**
@@ -711,7 +715,8 @@ export class PaneSecretStore {
     const key = paneSecretKey(project, name);
     const start: FillSites = { sites: this.startSitesOf(key), anySite: true };
     // A lease can arrive before its reference has synced, but never outlives one the person removed or replaced.
-    const replaced = !this.referenceOf(project, name) && (this.referenceIndex()[key]?.deleted === true || this.typedLoginSites(key) !== null);
+    const replaced = !this.referenceOf(project, name)
+      && (this.referenceIndex()[key]?.deleted === true || this.isLive('paneSecrets', key) || this.typedLoginSites(key) !== null);
     if (!replaced && (leases?.has(project, name) || this.referenceOf(project, name))) {
       this.refuseSharedLease(project, name);
       if (!leases) throw secretNotFound(project, name);
@@ -860,14 +865,15 @@ export class PaneSecretStore {
     // Decided only after the waits: the secret can become strict or move during one.
     await leases?.ready();
     if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
-    this.refuseSharedLease(project, name);
-    // A lease answers first: a host can hold a lease pushed before the reference itself has synced.
-    if (leases?.has(project, name)) return leases.read(project, name);
-    if (this.referenceOf(project, name)) {
+    const key = paneSecretKey(project, name);
+    // A lease can arrive before its reference has synced, but never outlives one the person removed or replaced.
+    const replaced = !this.referenceOf(project, name)
+      && (this.referenceIndex()[key]?.deleted === true || this.isLive('paneSecrets', key) || this.typedLoginSites(key) !== null);
+    if (!replaced && (leases?.has(project, name) || this.referenceOf(project, name))) {
+      this.refuseSharedLease(project, name);
       if (leases) return leases.read(project, name);
       throw secretNotFound(project, name);
     }
-    const key = paneSecretKey(project, name);
     if (!this.isLive('paneSecrets', key)) throw secretNotFound(project, name);
     const value = await this.readPlain(key);
     return this.isLive('paneSecrets', key) && !this.sitesOf(project, name) ? value : this.read(project, name);
@@ -926,17 +932,20 @@ export class PaneSecretStore {
     return records;
   }
 
+  private isValidSyncTimestamp(updatedAt: string): boolean {
+    const ts = Date.parse(updatedAt);
+    return Number.isFinite(ts) && ts <= this.now().getTime() + MAX_CLOCK_AHEAD_MS;
+  }
+
   /** Saves each reference newer than this host's copy. Returns the keys that changed. */
   async applyReferencesFromSync(incoming: Record<string, SharedCredential>): Promise<string[]> {
     return this.serial(async () => {
       const current = this.referenceIndex();
       const applied: Record<string, PaneSecretReferenceMeta> = {};
       for (const [key, record] of Object.entries(incoming)) {
-        if (!parsePaneSecretKey(key) || !isNewer(record, current[key])) continue;
+        if (!parsePaneSecretKey(key) || !this.isValidSyncTimestamp(record.updatedAt) || !isNewer(record, current[key])) continue;
         const reference = record.value === null ? null : decodeReference(record.value);
         if (record.value !== null && !reference) continue;
-        // A stamp from the future would win every later edit; no real host's clock is that far ahead.
-        if (Date.parse(record.updatedAt) > this.now().getTime() + MAX_CLOCK_AHEAD_MS) continue;
         applied[key] = reference
           ? { updatedAt: record.updatedAt, source: record.source, ...reference }
           : { updatedAt: record.updatedAt, source: record.source, deleted: true };
@@ -966,9 +975,7 @@ export class PaneSecretStore {
       const current = this.siteIndex();
       const applied: Record<string, PaneSecretSitesMeta> = {};
       for (const [key, record] of Object.entries(incoming)) {
-        if (!parsePaneSecretKey(key) || !isNewer(record, current[key])) continue;
-        // A stamp from the future would win every later edit; no real host's clock is that far ahead.
-        if (Date.parse(record.updatedAt) > this.now().getTime() + MAX_CLOCK_AHEAD_MS) continue;
+        if (!parsePaneSecretKey(key) || !this.isValidSyncTimestamp(record.updatedAt) || !isNewer(record, current[key])) continue;
         const sites = record.value === null ? null : usableSites(record.value.split('\n'));
         if (record.value !== null && !sites) continue;
         applied[key] = { updatedAt: record.updatedAt, source: record.source, ...(sites ? { sites } : { deleted: true }) };
@@ -1006,11 +1013,11 @@ export class PaneSecretStore {
       const current = this.loginIndex();
       const applied: Record<string, PaneLoginMeta> = {};
       for (const [key, record] of Object.entries(incoming)) {
-        if (!parsePaneSecretKey(key) || !isNewer(record, current[key])) continue;
-        // A stamp from the future would win every later edit; no real host's clock is that far ahead.
-        if (Date.parse(record.updatedAt) > this.now().getTime() + MAX_CLOCK_AHEAD_MS) continue;
+        if (!parsePaneSecretKey(key) || !this.isValidSyncTimestamp(record.updatedAt) || !isNewer(record, current[key])) continue;
+        if (record.value !== null && Buffer.byteLength(record.value, 'utf8') > MAX_VALUE_BYTES) continue;
         const login = record.value === null ? null : decodeLogin(record.value);
         if (record.value !== null && !login) continue;
+        if (login && Buffer.byteLength(login.value, 'utf8') > MAX_VALUE_BYTES) continue;
         try {
           if (login) await this.values.write(loginValueKey(key), encodeLogin(login));
           else await this.values.remove(loginValueKey(key)).catch(() => undefined);
@@ -1055,7 +1062,8 @@ export class PaneSecretStore {
       const current = this.index();
       const applied: Record<string, PaneSecretMeta> = {};
       for (const [key, record] of Object.entries(incoming)) {
-        if (!parsePaneSecretKey(key) || !isNewer(record, current[key])) continue;
+        if (!parsePaneSecretKey(key) || !this.isValidSyncTimestamp(record.updatedAt) || !isNewer(record, current[key])) continue;
+        if (record.value !== null && Buffer.byteLength(record.value, 'utf8') > MAX_VALUE_BYTES) continue;
         try {
           if (record.value === null) await this.values.remove(key).catch(() => undefined);
           else await this.values.write(key, record.value);

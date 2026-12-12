@@ -1,5 +1,6 @@
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from './boundaryDecoder';
-import { splitWorkspacePassThrough } from './commands';
+import { splitWorkspacePassThrough, WORKSPACE_SUBCOMMANDS } from './commands';
+import { RunpaneError } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { isTodoCommand, mentionsTodos, withoutTodoArguments, withoutTodoLines } from './todosFeature';
 
@@ -338,16 +339,57 @@ function asRef(value: JsonObject): string | undefined {
   }
 }
 
+function supportsDashDashPositional(command: string): boolean {
+  return command === 'reply' || command.startsWith('messages ') || command.startsWith('todos ');
+}
+
+function validatePositionalValue(tool: McpTool, parameter: McpToolParameter, value: string): string {
+  if (parameter.flag === '<machine>') {
+    if (!value || value.startsWith('-') || WORKSPACE_SUBCOMMANDS.has(value)) {
+      throw new RunpaneError(
+        'ERR_INVALID_ARGUMENT',
+        `Invalid machine name "${value}" for ${tool.name}.`,
+        'Pass a computer name from `workspace_list` that does not start with "-" and is not a workspace subcommand.',
+      );
+    }
+    return value;
+  }
+  if (value.startsWith('-')) {
+    throw new RunpaneError(
+      'ERR_INVALID_ARGUMENT',
+      `Invalid value "${value}" for ${parameter.property}: positional values cannot start with "-".`,
+      `Provide a valid ${parameter.property} without a leading "-".`,
+    );
+  }
+  return value;
+}
+
 /** Builds the argv for one tool call; the result is `runpane <argv>` with `--json`. */
 export function buildToolArgv(tool: McpTool, input: JsonObject = {}): string[] {
   const positionalValue = (parameter: McpToolParameter | undefined) => {
     const value = parameter && input[parameter.property];
     return value === undefined || value === null ? undefined : String(decodeBoundary(value, flagValueSchema));
   };
+  const useDashDashPositionals = supportsDashDashPositional(tool.command);
+  const deferredPositionals: string[] = [];
   const argv = tool.words.flatMap((word) => {
     const parameter = tool.parameters.find((candidate) => (candidate.positional === 'word' || candidate.positional === 'words') && candidate.flag === word);
-    if (parameter?.positional === 'words') return decodeBoundary(input[parameter.property] ?? [], boundary.array(boundary.string));
-    return parameter ? positionalValue(parameter) ?? [] : [word];
+    if (!parameter) return [word];
+    if (parameter.positional === 'words') {
+      const items = decodeBoundary(input[parameter.property] ?? [], boundary.array(boundary.string));
+      if (useDashDashPositionals) {
+        deferredPositionals.push(...items);
+        return [];
+      }
+      return items.map((item) => validatePositionalValue(tool, parameter, item));
+    }
+    const value = positionalValue(parameter);
+    if (value === undefined) return [];
+    if (useDashDashPositionals) {
+      deferredPositionals.push(value);
+      return [];
+    }
+    return [validatePositionalValue(tool, parameter, value)];
   });
   const known = new Set(tool.parameters.map((parameter) => parameter.property));
   if (tool.otherMachines) {
@@ -385,7 +427,10 @@ export function buildToolArgv(tool: McpTool, input: JsonObject = {}): string[] {
   }
   argv.push('--json');
   const rest = positionalValue(tool.parameters.find((parameter) => parameter.positional === 'rest'));
-  if (rest !== undefined) argv.push('--', rest);
+  if (deferredPositionals.length > 0 || rest !== undefined) {
+    argv.push('--', ...deferredPositionals);
+    if (rest !== undefined) argv.push(rest);
+  }
   return argv;
 }
 

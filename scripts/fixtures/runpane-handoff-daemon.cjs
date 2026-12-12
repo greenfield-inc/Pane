@@ -5,7 +5,11 @@ const net = require('node:net');
 const { getPaneDaemonEndpoint } = require(process.argv[2]);
 const config = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const endpoint = getPaneDaemonEndpoint(config.paneDir);
-if (endpoint.transport === 'unix') fs.mkdirSync(path.dirname(endpoint.path), { recursive: true });
+if (endpoint.transport === 'unix') {
+  const socketDir = path.dirname(endpoint.path);
+  fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(socketDir, 0o700);
+}
 const repo = { id: 7, name: 'receiver', path: config.repoPath, active: true, sessionCount: 0 };
 let receiverResume;
 const server = net.createServer(socket => {

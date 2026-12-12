@@ -170,4 +170,49 @@ describe('page driver', () => {
       vi.useRealTimers();
     }
   });
+
+  it('guards every filled secret value on the page until navigation, not just the most recent fill', async () => {
+    const { page } = recordingPage();
+    page.debugger.sendCommand = async (method: string, params?: { functionDeclaration?: string }) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f1', loaderId: 'l1' } } };
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 2 };
+      if (method === 'Runtime.evaluate') return { result: { objectId: 'w1' } };
+      if (method === 'Runtime.callFunctionOn') {
+        const fn = String(params?.functionDeclaration ?? '');
+        if (fn.includes('this.check(')) return { result: { value: { origin: 'https://login.example' } } };
+        return { result: { value: {} } };
+      }
+      return {};
+    };
+    const driver = new PageDriver(page);
+    await driver.snapshot();
+
+    await driver.fill('e1', {
+      agent: 'Claude',
+      key: 'app/USER_TOKEN',
+      sites: ['https://login.example'],
+      read: async () => ({ value: 'first-secret-alpha', sites: ['https://login.example'] }),
+      record: async () => undefined,
+    });
+    await driver.fill('e2', {
+      agent: 'Claude',
+      key: 'app/PASS_TOKEN',
+      sites: ['https://login.example'],
+      read: async () => ({ value: 'second-secret-beta', sites: ['https://login.example'] }),
+      record: async () => undefined,
+    });
+
+    const firstLeak = { url: 'https://login.example/?u=first-secret-alpha', preventDefault: vi.fn() };
+    const secondLeak = { url: 'https://login.example/?p=second-secret-beta', preventDefault: vi.fn() };
+    page.emit('will-navigate', firstLeak);
+    page.emit('will-navigate', secondLeak);
+    expect(firstLeak.preventDefault).toHaveBeenCalledTimes(1);
+    expect(secondLeak.preventDefault).toHaveBeenCalledTimes(1);
+
+    // After did-navigate, the previous document's guarded values are cleared.
+    page.emit('did-navigate');
+    const afterNav = { url: 'https://login.example/?u=first-secret-alpha', preventDefault: vi.fn() };
+    page.emit('will-navigate', afterNav);
+    expect(afterNav.preventDefault).not.toHaveBeenCalled();
+  });
 });

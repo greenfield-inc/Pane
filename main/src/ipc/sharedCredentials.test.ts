@@ -183,7 +183,8 @@ describe('shared credentials on a host', () => {
     expect(keychain.get('Pane (test)', 'secret:qa/OLD')).toBeUndefined();
     expect((await read()).paneSecrets?.['qa/OLD']).toEqual({ value: null, updatedAt: expect.any(String), source: 'this-mac' });
 
-    await apply({ paneSecrets: { 'qa/OLD': { value: 'set-again', updatedAt: '2099-01-01T00:00:00.000Z', source: 'linux-box' } } });
+    const justAfter = new Date(Date.now() + 10_000).toISOString();
+    await apply({ paneSecrets: { 'qa/OLD': { value: 'set-again', updatedAt: justAfter, source: 'linux-box' } } });
     expect(await secrets.read('qa', 'OLD')).toBe('set-again');
   });
 
@@ -353,5 +354,12 @@ describe('the Approvals switch on a host', () => {
     await configManager.reloadFromDisk();
 
     expect(await readSwitch()).toMatchObject({ enabled: false, changedAt: 0 });
+  });
+
+  it('refuses local callers for notify:switch:get and notify:switch:apply', async () => {
+    const { registry } = await switchOf();
+
+    await expect(registry.invoke('notify:switch:get', [null, paired])).rejects.toMatchObject({ code: 'SECRET_REMOTE_ONLY' });
+    await expect(registry.invoke('notify:switch:apply', [{ enabled: false, changedAt: 10 }, paired])).rejects.toMatchObject({ code: 'SECRET_REMOTE_ONLY' });
   });
 });
