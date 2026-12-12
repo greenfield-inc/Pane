@@ -10822,6 +10822,17 @@ describe('runpane IPC handlers', () => {
           expect(sessionsDelete).not.toHaveBeenCalled();
           expect(panes).toBeUndefined();
         });
+
+        it('deduplicates git fetch per (repo, remote) across panes in previewOrchestrationSessionArchive', async () => {
+          const { services } = createSessionPanes();
+          const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+
+          const preview = await previewOrchestrationSessionArchive(services, { sessionId: 'refactor' });
+
+          expect(preview.panes).toHaveLength(3);
+          const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+          expect(fetchCalls).toHaveLength(1);
+        }, gitSteps(40));
       });
 
       it('rejects a Session archive without --merged or with --force', async () => {

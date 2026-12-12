@@ -79,7 +79,7 @@ export class GitStatusManager extends EventEmitter {
   // Concurrent operation limiting
   private activeOperations = 0;
   private readonly MAX_CONCURRENT_OPERATIONS = 3; // Reduced to limit CPU usage
-  private operationQueue: Array<() => Promise<void>> = [];
+  private operationQueue: Array<() => void> = [];
 
   // Cancellation support
   private abortControllers: Map<string, AbortController> = new Map();
@@ -101,6 +101,7 @@ export class GitStatusManager extends EventEmitter {
   private readonly PR_ENRICHMENT_JITTER_MS = 10_000;
   private readonly MAX_CONCURRENT_PR_ENRICHMENT = 1;
   private activePrEnrichmentOperations = 0;
+  private prEnrichmentQueue: Array<() => void> = [];
   private prEnrichmentTimers: Map<string, NodeJS.Timeout> = new Map();
 
   // One ahead/behind pass per project at a time; a fetch during a pass runs it once more.
@@ -1036,30 +1037,30 @@ export class GitStatusManager extends EventEmitter {
         return null;
       }
 
-      // Use fast plumbing commands for initial checks
-      const quickStatus = await this.dependencies.fastCheckWorkingDirectory(session.worktreePath, ctx.commandRunner.wslContext);
+      // Stage 1: working directory plumbing check and comparison branch resolution are independent.
+      const [quickStatus, comparisonBranch] = await Promise.all([
+        this.dependencies.fastCheckWorkingDirectory(session.worktreePath, ctx.commandRunner.wslContext),
+        this.worktreeManager.getSessionComparisonBranch(session, ctx),
+      ]);
       const hasUncommittedChanges = quickStatus.hasModified || quickStatus.hasStaged;
       const hasUntrackedFiles = quickStatus.hasUntracked;
       const hasMergeConflicts = quickStatus.hasConflicts;
 
-      // Get uncommitted changes details only if needed
-      let uncommittedDiff = { stats: { filesChanged: 0, additions: 0, deletions: 0 } };
-      if (hasUncommittedChanges) {
-        // Use fast diff stats instead of full diff capture when possible
-        const quickStats = await this.dependencies.fastGetDiffStats(session.worktreePath, ctx.commandRunner.wslContext);
-        uncommittedDiff = {
-          stats: {
-            filesChanged: quickStats.filesChanged,
-            additions: quickStats.additions,
-            deletions: quickStats.deletions
-          }
-        };
-      }
-
-      // Get ahead/behind status using fast plumbing command
-      const comparisonBranch = await this.worktreeManager.getSessionComparisonBranch(session, ctx);
-      const fetchedAt = await lastBaseFetchedAt(ctx.project.path, comparisonBranch, ctx.commandRunner);
-      const { ahead, behind } = await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
+      // Stage 2: diff stats (only when dirty), last fetch time, and ahead/behind count are independent.
+      const [quickStats, fetchedAt, { ahead, behind }] = await Promise.all([
+        hasUncommittedChanges
+          ? this.dependencies.fastGetDiffStats(session.worktreePath, ctx.commandRunner.wslContext)
+          : Promise.resolve({ filesChanged: 0, additions: 0, deletions: 0 }),
+        lastBaseFetchedAt(ctx.project.path, comparisonBranch, ctx.commandRunner),
+        this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext),
+      ]);
+      const uncommittedDiff = {
+        stats: {
+          filesChanged: quickStats.filesChanged,
+          additions: quickStats.additions,
+          deletions: quickStats.deletions,
+        },
+      };
 
       // Get total additions/deletions for all commits in the branch (compared to comparison branch)
       let totalCommitAdditions = 0;
@@ -1113,14 +1114,8 @@ export class GitStatusManager extends EventEmitter {
       // Determine if ready to merge (ahead with no uncommitted changes or untracked files)
       const isReadyToMerge = ahead > 0 && !hasUncommittedChanges && !hasUntrackedFiles && behind === 0;
 
-      // Get total number of commits in the branch
-      let totalCommits = ahead;
-      try {
-        const countStr = (await ctx.commandRunner.execFile('git', ['rev-list', '--count', `${comparisonBranch}..HEAD`, '--'], session.worktreePath, { silent: true })).stdout.trim();
-        totalCommits = parseInt(countStr, 10) || ahead;
-      } catch {
-        // Keep default of ahead if command fails
-      }
+      // `ahead` from `rev-list --left-right --count <base>...HEAD` is identical to `rev-list --count <base>..HEAD`.
+      const totalCommits = ahead;
 
       const result = {
         state,
@@ -1329,29 +1324,26 @@ export class GitStatusManager extends EventEmitter {
   }
 
   /**
-   * Execute an operation with concurrency limiting
+   * Execute an operation with FIFO concurrency limiting.
    * @param operation The operation to execute
    */
   private async executeWithLimit<T>(operation: () => Promise<T>): Promise<T> {
-    // Wait if we're at the limit
-    while (this.activeOperations >= this.MAX_CONCURRENT_OPERATIONS) {
-      await new Promise(resolve => setTimeout(resolve, 50));
+    if (this.activeOperations >= this.MAX_CONCURRENT_OPERATIONS) {
+      await new Promise<void>(resolve => {
+        this.operationQueue.push(resolve);
+      });
+    } else {
+      this.activeOperations++;
     }
-    
-    this.activeOperations++;
+
     try {
       return await operation();
     } finally {
-      this.activeOperations--;
-      
-      // Process queued operations
-      if (this.operationQueue.length > 0) {
-        const nextOp = this.operationQueue.shift();
-        if (nextOp) {
-          nextOp().catch(error => {
-            this.logger?.error('[GitStatus] Queued operation failed:', error instanceof Error ? error : new Error(String(error)));
-          });
-        }
+      const next = this.operationQueue.shift();
+      if (next) {
+        next();
+      } else {
+        this.activeOperations--;
       }
     }
   }
@@ -1365,15 +1357,23 @@ export class GitStatusManager extends EventEmitter {
   }
 
   private async executePrEnrichmentWithLimit<T>(operation: () => Promise<T>): Promise<T> {
-    while (this.activePrEnrichmentOperations >= this.MAX_CONCURRENT_PR_ENRICHMENT) {
-      await new Promise(resolve => setTimeout(resolve, 250));
+    if (this.activePrEnrichmentOperations >= this.MAX_CONCURRENT_PR_ENRICHMENT) {
+      await new Promise<void>(resolve => {
+        this.prEnrichmentQueue.push(resolve);
+      });
+    } else {
+      this.activePrEnrichmentOperations++;
     }
 
-    this.activePrEnrichmentOperations++;
     try {
       return await operation();
     } finally {
-      this.activePrEnrichmentOperations--;
+      const next = this.prEnrichmentQueue.shift();
+      if (next) {
+        next();
+      } else {
+        this.activePrEnrichmentOperations--;
+      }
     }
   }
 }

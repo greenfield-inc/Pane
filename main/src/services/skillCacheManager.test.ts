@@ -883,4 +883,25 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     await expect(fs.readFile(oldGuide, 'utf8')).resolves.toContain(manager.paneChatOrchestratorSkillPath);
   });
 
+  it('skips redundant guide writes when unchanged and rewrites if a target file is deleted or a flag flips', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+
+    const writeSpy = vi.spyOn(fs, 'writeFile');
+    await manager.ensurePaneChatGuide();
+    expect(writeSpy).not.toHaveBeenCalled();
+
+    // Deleting one target file triggers a rewrite.
+    await fs.rm(manager.paneWatchScriptPath, { force: true });
+    await manager.ensurePaneChatGuide();
+    expect(writeSpy).toHaveBeenCalled();
+    await expect(fs.access(manager.paneWatchScriptPath)).resolves.toBeUndefined();
+
+    // Flipping a feature flag changes the fingerprint and triggers a rewrite.
+    writeSpy.mockClear();
+    readTodosSwitchFrom(() => ({ todosEnabled: true }));
+    await manager.ensurePaneChatGuide();
+    expect(writeSpy).toHaveBeenCalled();
+  });
+
 });

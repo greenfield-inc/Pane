@@ -24,6 +24,7 @@ interface GitStatusManagerPrivates {
   enrichWithPrData(sessionId: string): Promise<void>;
   updateCache(sessionId: string, status: GitStatus): GitStatus;
   schedulePrEnrichment(sessionId: string, immediate?: boolean): void;
+  executeWithLimit<T>(operation: () => Promise<T>): Promise<T>;
   cache: Record<string, { status: GitStatus; lastChecked: number }>;
   initialLoadQueue: string[];
   prCache: Map<string, { prNumber?: number; prUrl?: string; prTitle?: string; prState?: string; prIsDraft?: boolean; prBody?: string; fetchedAt: number }>;
@@ -241,9 +242,6 @@ describe('GitStatusManager', () => {
         if (cmd.includes('diff --shortstat')) {
           return ' 5 files changed, 20 insertions(+), 10 deletions(-)';
         }
-        if (cmd.includes('rev-list --count')) {
-          return '3';
-        }
         return '';
       });
 
@@ -256,6 +254,7 @@ describe('GitStatusManager', () => {
       expect(requireValue(status).commitFilesChanged).toBe(5);
       expect(requireValue(status).commitAdditions).toBe(20);
       expect(requireValue(status).commitDeletions).toBe(10);
+      expect(projectGitOutput.mock.calls.some(([cmd]) => cmd.includes('rev-list --count'))).toBe(false);
     });
 
     it('returns behind state when commits behind main', async () => {
@@ -276,9 +275,6 @@ describe('GitStatusManager', () => {
         if (cmd.includes('diff --shortstat')) {
           return ' 4 files changed, 15 insertions(+), 8 deletions(-)';
         }
-        if (cmd.includes('rev-list --count')) {
-          return '2';
-        }
         return '';
       });
 
@@ -287,6 +283,7 @@ describe('GitStatusManager', () => {
       expect(requireValue(status).state).toBe('diverged');
       expect(requireValue(status).ahead).toBe(2);
       expect(requireValue(status).behind).toBe(3);
+      expect(requireValue(status).totalCommits).toBe(2);
     });
 
     it('returns conflict state when merge conflicts exist', async () => {
@@ -339,9 +336,6 @@ describe('GitStatusManager', () => {
         if (cmd.includes('diff --shortstat')) {
           return ' 3 files changed, 10 insertions(+), 5 deletions(-)';
         }
-        if (cmd.includes('rev-list --count')) {
-          return '2';
-        }
         return '';
       });
 
@@ -349,6 +343,18 @@ describe('GitStatusManager', () => {
 
       expect(requireValue(status).state).toBe('modified');
       expect(requireValue(status).secondaryStates).toContain('ahead');
+      expect(requireValue(status).totalCommits).toBe(2);
+    });
+
+    it('returns clean detached-like status without spawning redundant rev-list --count', async () => {
+      vi.mocked(fastCheckWorkingDirectory).mockResolvedValue(cleanIndexStatus);
+      vi.mocked(fastGetAheadBehind).mockResolvedValue({ ahead: 0, behind: 0 });
+
+      const status = await managerPrivates(gitStatusManager).fetchGitStatus('test-session');
+
+      expect(requireValue(status).state).toBe('clean');
+      expect(requireValue(status).totalCommits).toBeUndefined();
+      expect(projectGitOutput.mock.calls.some(([cmd]) => cmd.includes('rev-list --count'))).toBe(false);
     });
   });
 
@@ -685,6 +691,81 @@ describe('GitStatusManager', () => {
   describe('lifecycle methods', () => {
     it('startPolling does not throw', () => {
       expect(() => gitStatusManager.startPolling()).not.toThrow();
+    });
+  });
+
+  describe('FIFO concurrency semaphores', () => {
+    it('limits executeWithLimit to 3 concurrent ops in FIFO order and recovers from errors', async () => {
+      const privates = managerPrivates(gitStatusManager);
+      let active = 0;
+      let maxActive = 0;
+      const started: number[] = [];
+      const releases: Array<() => void> = [];
+
+      const tasks = Array.from({ length: 6 }, (_, index) =>
+        privates.executeWithLimit(async () => {
+          started.push(index);
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await new Promise<void>(resolve => {
+            releases[index] = resolve;
+          });
+          active -= 1;
+          if (index === 1) throw new Error('op-1-failed');
+          return index;
+        }),
+      );
+
+      expect(started).toEqual([0, 1, 2]);
+      expect(maxActive).toBe(3);
+
+      releases[1]();
+      await expect(tasks[1]).rejects.toThrow('op-1-failed');
+      await Promise.resolve();
+      expect(started).toEqual([0, 1, 2, 3]);
+      expect(maxActive).toBe(3);
+
+      releases[0]();
+      releases[2]();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(started).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(maxActive).toBe(3);
+
+      releases[3]();
+      releases[4]();
+      releases[5]();
+      expect(await Promise.all([tasks[0], tasks[2], tasks[3], tasks[4], tasks[5]])).toEqual([0, 2, 3, 4, 5]);
+    });
+
+    it('serializes withGithubSlot one-at-a-time in FIFO order', async () => {
+      let active = 0;
+      let maxActive = 0;
+      const started: number[] = [];
+      const releases: Array<() => void> = [];
+
+      const tasks = [0, 1, 2].map(index =>
+        gitStatusManager.withGithubSlot(async () => {
+          started.push(index);
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await new Promise<void>(resolve => {
+            releases[index] = resolve;
+          });
+          active -= 1;
+          return index;
+        }),
+      );
+
+      expect(started).toEqual([0]);
+      releases[0]();
+      await tasks[0];
+      expect(started).toEqual([0, 1]);
+      releases[1]();
+      await tasks[1];
+      expect(started).toEqual([0, 1, 2]);
+      releases[2]();
+      expect(await Promise.all(tasks)).toEqual([0, 1, 2]);
+      expect(maxActive).toBe(1);
     });
   });
 });
