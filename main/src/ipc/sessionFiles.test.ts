@@ -6,11 +6,12 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import type { IpcMain } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import type { NotifyItem, NotifyLink } from '../../../shared/types/notify';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyLink } from '../../../shared/types/notify';
 import type { SessionFile, SessionFilesResult } from '../../../shared/types/sessionFiles';
 import { mayInvoke } from '../daemon/accessLevel';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
-import { thisMachineName } from '../services/approvals/approvalStore';
+import { APPROVAL_RETENTION_MS, ApprovalStore, thisMachineName } from '../services/approvals/approvalStore';
+import { NotifyQueue } from '../services/notify/notifyQueue';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
@@ -33,6 +34,8 @@ describe('orchestration-sessions:files', () => {
   let todos: TodoService;
   let now: number;
   let items: NotifyItem[];
+  /** A real queue over a real store, in place of `items`. */
+  let kept: NotifyQueue | undefined;
   let registry: PaneCommandRegistry;
   let archived: Set<string>;
 
@@ -49,9 +52,10 @@ describe('orchestration-sessions:files', () => {
     now = T0;
     todos = new TodoService(new TodoStore(db), host, () => now);
     items = [];
+    kept = undefined;
     archived = new Set();
     const folders = new Map([[OWN_PANE, folder], ['worker', worktree]]);
-    const queue = { snapshot: () => ({ items }) };
+    const queue = { keptItems: () => kept?.keptItems() ?? items };
     const services = {
       orchestrationSessionManager: {
         get: async () => ({ id: SESSION, internalSessionId: OWN_PANE, associations: [{ paneId: 'worker' }] }),
@@ -191,6 +195,25 @@ describe('orchestration-sessions:files', () => {
     const kept = write(worktree, 'kept.html');
     items = [approval('a', [{ label: 'Gone', path: path.join(worktree, 'gone.html') }, { label: 'A folder', path: worktree }, { label: 'Kept', path: kept }])];
     expect((await list()).map(file => file.label)).toEqual(['Kept']);
+  });
+
+  it('lists and serves an ended approval\'s files for the 7 days the store keeps it, though Approvals shows it for one', async () => {
+    const day = 24 * 60 * 60_000;
+    const recent = write(worktree, 'recent.html');
+    const old = write(worktree, 'old.html');
+    const store = new ApprovalStore(db, 'mini');
+    kept = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], store });
+    // Saved after the start's prune, so the age is checked on each read and not only when old rows are dropped.
+    const ended = (id: string, file: string, ago: number) => store.saveItem(approval(id, [{ label: id, path: file }], { state: 'answered', createdAt: Date.now() - ago - 1000, resolvedAt: Date.now() - ago }));
+    ended('recent', recent, 2 * day);
+    ended('old', old, APPROVAL_RETENTION_MS + 60_000);
+    expect(kept.snapshot().items).toEqual([]);
+    expect((await list()).map(file => [file.path, file.approval])).toEqual([[recent, 'recent']]);
+    for (const options of [{ inline: true }, { inline: true, approval: 'old' }]) {
+      expect(await registry.invokeRemote('autopilot:read-doc', [old, options])).toMatchObject({ kind: 'missing' });
+    }
+    // Naming the approval serves its own links only.
+    expect(await registry.invokeRemote('autopilot:read-doc', [old, { inline: true, approval: 'recent' }])).toMatchObject({ kind: 'missing' });
   });
 
   it('marks another machine\'s file, which no Pane here opens, apart from the same path here', async () => {

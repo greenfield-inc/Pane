@@ -12,7 +12,7 @@ export interface SessionFileSources {
   sessionId: string;
   /** This machine's name. */
   machine: string;
-  /** Every approval a screen here can show, other machines' too (`NotifyQueue.snapshot`). */
+  /** Every approval whose links `autopilot:read-doc` serves, and other machines' (`NotifyQueue.keptItems`). */
   approvals: readonly NotifyItem[];
   /** Its to-dos' and sub-to-dos' attachments. */
   attachments: readonly TodoAttachment[];

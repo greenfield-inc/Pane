@@ -214,7 +214,7 @@ are no tabs on the phone.
   video aren't sent to the phone: it says the file plays in Pane on the
   computer. A web address
   loads the way page tabs do. Only files on the stack, in the
-  run's folder, or linked from a waiting item open.
+  run's folder, or linked from an approval Pane still keeps (7 days after it ends) open.
 - Phone builds without chat tabs (runtimes before 1.4) never show Autopilot:
   its owner Pane is hidden and they don't know its channels. Every 1.4 build
   gets this over the air. "Try a demo" has a sample Autopilot.

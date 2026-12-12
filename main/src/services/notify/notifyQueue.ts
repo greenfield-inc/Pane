@@ -38,7 +38,7 @@ import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine 
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { needsText } from '../../../../shared/approvalReply';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
-import { connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
+import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
 /** Pane holds an answer this long so Undo can take it back. */
 const NOTIFY_UNDO_MS = 3_000;
@@ -2094,6 +2094,17 @@ export class NotifyQueue extends EventEmitter {
       cardsOn: this.cardsOn(),
       thisMachine: this.env.machineId ? { id: this.env.machineId, name: this.machine() } : null,
     };
+  }
+
+  /**
+   * The snapshot's items, then this machine's ended ones the store still keeps (7 days). It is the one answer to
+   * whose linked files a screen may list (`orchestration-sessions:files`) and read (`autopilot:read-doc`).
+   */
+  keptItems(): NotifyItem[] {
+    const { items } = this.snapshot();
+    const ended = this.env.store?.recentItems(Date.now() - APPROVAL_RETENTION_MS) ?? [];
+    const todosOff = this.env.todosOff?.() === true;
+    return [...items, ...ended.filter(item => !this.entries.has(item.id) && !(todosOff && isTodosOwnCard(item)))];
   }
 
   /** The saved approvals couldn't be imported on this start; Approvals says so. */

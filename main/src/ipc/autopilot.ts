@@ -323,7 +323,7 @@ export function refusePersonOnly(manager: Pick<AutopilotManager, 'isAutopilotCal
 /** What the linked-file read needs: the stack, the approvals here, the to-dos' attachments, and where each Pane's worktree is. */
 interface ReadDocDeps {
   manager: Pick<AutopilotManager, 'snapshot'>;
-  queue: Pick<NotifyService['queue'], 'snapshot'>;
+  queue: Pick<NotifyService['queue'], 'keptItems'>;
   attachedFiles(): string[];
   scopes: ScopeLookup;
 }
@@ -340,7 +340,7 @@ export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: Read
     const { inline, bytes, approval } = decodeBoundary(options ?? {}, readDocOptionsSchema);
     const asked = { inline: inline === true, bytes: bytes === true };
     if (approval) {
-      const item = deps.queue.snapshot().items.find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
+      const item = deps.queue.keptItems().find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
       if (!item || !(item.links ?? []).some(link => 'path' in link && link.path === target)) {
         return { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } satisfies AutopilotDocument;
       }
@@ -350,9 +350,9 @@ export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: Read
   });
 }
 
-/** Files linked from the items a card can still show, finished ones too: their cards open them, here and from other machines. */
-export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
-  return queue.snapshot().items
+/** Files linked from this machine's approvals for as long as the store keeps them: their cards and the Session's file list open them, here and from other machines. */
+export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'keptItems'>): string[] {
+  return queue.keptItems()
     .filter(item => (item.machineId ?? 'local') === 'local')
     .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
 }
@@ -360,7 +360,7 @@ export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
 
-/** Only documents something put on the stack, the run's own docs, or a waiting item's links open here. */
+/** Only documents something put on the stack, the run's own docs, or a kept approval's links open here. */
 function documentIsKnown(manager: Pick<AutopilotManager, 'snapshot'>, file: string, links: (() => string[]) | undefined): boolean {
   const { stack, run } = manager.snapshot();
   return stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))

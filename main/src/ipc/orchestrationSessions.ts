@@ -341,7 +341,7 @@ export function registerOrchestrationSessionHandlers(
         files: await listSessionFiles({
           sessionId: session.id,
           machine: thisMachineName(),
-          approvals: queue?.snapshot().items ?? [],
+          approvals: queue?.keptItems() ?? [],
           attachments: todos?.sessionAttachments(session.id) ?? [],
           pages: (await readSessionStatusFile(sessionWorkspacePath(session.id)))?.pages ?? [],
           isServed: file => served.has(file),

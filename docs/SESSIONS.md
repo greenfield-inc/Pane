@@ -1447,8 +1447,8 @@ answers of 1 KB or more.
 `orchestration-sessions:files` takes a selector and lists the files Pane already
 records for that Session, newest first, for the phone's Files tab
 (`shared/types/sessionFiles.ts`). They come from the links on its and its
-workers' approvals that Approvals still lists (waiting, or ended in the last 24
-hours), the attachments of its to-dos and their sub-to-dos, and the `sources`
+workers' approvals (waiting, or ended in the last 7 days, as long as Pane keeps
+them; another machine's for the 24 hours Approvals lists them), the attachments of its to-dos and their sub-to-dos, and the `sources`
 and `links` pages in its `.agent/status.json`. Pane scans no folder, so a file nobody linked or
 attached isn't listed.
 
