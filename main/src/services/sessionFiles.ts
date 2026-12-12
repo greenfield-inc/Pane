@@ -9,11 +9,14 @@ import { targetKey } from './todos/reviewLinks';
 
 /** What Pane already records for one Session, and what opening a file here needs. */
 export interface SessionFileSources {
-  sessionId: string;
+  /** The Session, and the to-dos' own Sessions it requested. */
+  sessionIds: ReadonlySet<string>;
   /** This machine's name. */
   machine: string;
   /** Every approval whose links `autopilot:read-doc` serves, and other machines' (`NotifyQueue.keptItems`). */
   approvals: readonly NotifyItem[];
+  /** The machine of a worker Pane on another computer: its card is kept here, but its files are there. */
+  machineOfPane(paneId: string): string | undefined;
   /** Its to-dos' and sub-to-dos' attachments. */
   attachments: readonly TodoAttachment[];
   pages: SessionStatusFile['pages'];
@@ -38,8 +41,12 @@ function located(target: string): Pick<SessionFile, 'path' | 'url'> {
   return WEB.test(target) ? { url: target } : { path: target };
 }
 
-function approvalFiles(item: NotifyItem, machine: string): SessionFile[] {
-  const here = (item.machineId ?? 'local') === 'local';
+function approvalFiles(item: NotifyItem, sources: SessionFileSources): SessionFile[] {
+  // A to-do's review card only repeats what is attached to it already, under Pane's name.
+  if (item.todo?.kind === 'review') return [];
+  const elsewhere = (item.machineId ?? 'local') === 'local'
+    ? item.source.paneId && sources.machineOfPane(item.source.paneId)
+    : item.machine ?? 'another machine';
   const { session, name } = item.source;
   const versions = [...item.versions ?? [], { links: item.links, at: item.revision?.at ?? item.createdAt }];
   return (item.links ?? []).flatMap((link): SessionFile[] => {
@@ -49,10 +56,10 @@ function approvalFiles(item: NotifyItem, machine: string): SessionFile[] {
     const addedAt = versions.find(version => version.links?.some(other => ('path' in other ? other.path : 'url' in other && other.url) === target))?.at ?? item.createdAt;
     const file: SessionFile = {
       label: link.label, kind: kindOf(target, link.label), ...located(target),
-      addedBy: session?.orchestrator ? `${session.name} orchestrator` : name, addedAt, machine: here ? machine : item.machine ?? 'another machine',
+      addedBy: session?.orchestrator ? `${session.name} orchestrator` : name, addedAt, machine: elsewhere || sources.machine,
     };
-    if (file.path && here) file.approval = item.id;
-    if (file.path && !here) file.elsewhere = true;
+    if (file.path && !elsewhere) file.approval = item.id;
+    if (file.path && elsewhere) file.elsewhere = true;
     return [file];
   });
 }
@@ -67,7 +74,10 @@ function pageFile(page: SessionStatusFile['pages'][number], sources: SessionFile
   return [{ label: page.label, kind: kindOf(target, page.label), ...located(target), machine: sources.machine }];
 }
 
-/** One entry per file or page, the newest kept. Pane copies an approval's links onto its to-do; whoever linked it is still who added it. */
+/**
+ * One entry per file or page, the newest kept. Pane copies an approval's links onto its to-do; whoever linked it
+ * is still who added it. A kind someone gave it (a mock-up, say) outlives a newer link that only has its name to go by.
+ */
 function distinct(files: readonly SessionFile[]): SessionFile[] {
   const newest = new Map<string, SessionFile>();
   for (const file of files) {
@@ -80,6 +90,7 @@ function distinct(files: readonly SessionFile[]): SessionFile[] {
     const [kept, other] = (file.addedAt ?? 0) > (known.addedAt ?? 0) ? [file, known] : [known, file];
     const merged = { ...kept };
     if (kept.addedBy === 'Pane' && other.addedBy) merged.addedBy = other.addedBy;
+    if ((kept.kind === 'page' || kept.kind === 'other') && other.kind !== 'other') merged.kind = other.kind;
     if (!kept.approval && other.approval) merged.approval = other.approval;
     newest.set(key, merged);
   }
@@ -96,11 +107,11 @@ async function checked(file: SessionFile, sources: SessionFileSources): Promise<
 
 /** `orchestration-sessions:files`: the files Pane already records for a Session. It scans no folder and records nothing. */
 export async function listSessionFiles(sources: SessionFileSources): Promise<SessionFile[]> {
-  const { sessionId, machine } = sources;
+  const { sessionIds, machine } = sources;
   const files = distinct([
     ...sources.approvals
-      .filter(item => item.source.session?.id === sessionId || (item.connected?.kind === 'session' && item.connected.id === sessionId))
-      .flatMap(item => approvalFiles(item, machine)),
+      .filter(item => sessionIds.has(item.source.session?.id ?? '') || (item.connected?.kind === 'session' && sessionIds.has(item.connected.id)))
+      .flatMap(item => approvalFiles(item, sources)),
     ...sources.attachments.map((attachment): SessionFile => ({
       label: attachment.label, kind: kindOf(attachment.target, attachment.label, attachment.kind), ...located(attachment.target),
       addedBy: attachment.addedBy, addedAt: attachment.addedAt, machine,

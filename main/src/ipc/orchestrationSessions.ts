@@ -24,7 +24,7 @@ import { readSessionStatusFile } from '../services/sessionStatusFile';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { activeTodoService } from '../services/todos/todosFeature';
 import { itemLinkPaths } from './autopilot';
-import { openSessionPanes, paneThatOpensFile, previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
+import { paneFileOpener, previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
 import {
   decodeOrchestrationSessionPayload,
@@ -329,24 +329,32 @@ export function registerOrchestrationSessionHandlers(
   // The phone's Files tab: what approvals, to-dos and the status file already record; nothing here changes.
   commandRegistry.register(SESSION_FILES_CHANNEL, async (value: PaneCommandValue) => {
     return invokeSafely(async (): Promise<SessionFilesResult> => {
-      const session = await requireManager().get(decodeSelector(value));
+      const sessions = requireManager();
+      const { id, internalSessionId } = await sessions.get(decodeSelector(value));
       const queue = services.notifyService?.queue;
       const todos = activeTodoService(services);
       const served = new Set([...(queue ? itemLinkPaths(queue) : []), ...(todos?.attachedFiles() ?? [])]);
-      const own = services.sessionManager.getSession(session.internalSessionId);
+      const family = todos?.sessionFamily(id);
+      // A to-do it requested works in a Session of its own: that one's approvals and Panes count too.
+      const sessionIds = new Set([id, ...(family?.todos.flatMap(todo => todo.sessionId ?? []) ?? [])]);
+      const paneIds = new Set([...sessionIds].flatMap((sessionId) => {
+        const info = sessions.todoSessionInfo(sessionId);
+        return info ? [info.ownPaneId, ...info.paneIds] : [];
+      }));
       // The deepest folder first: a worktree inside another Pane's folder opens its own files.
-      const panes = [...(own && !own.archived ? [own] : []), ...openSessionPanes(services, session)]
+      const panes = [...paneIds].flatMap(paneId => services.sessionManager.getSession(paneId) ?? []).filter(pane => !pane.archived)
         .sort((left, right) => right.worktreePath.length - left.worktreePath.length);
       return {
         files: await listSessionFiles({
-          sessionId: session.id,
+          sessionIds,
           machine: thisMachineName(),
           approvals: queue?.keptItems() ?? [],
-          attachments: todos?.sessionAttachments(session.id) ?? [],
-          pages: (await readSessionStatusFile(sessionWorkspacePath(session.id)))?.pages ?? [],
+          machineOfPane: paneId => sessions.remoteMember(paneId)?.machine.label,
+          attachments: family?.attachments ?? [],
+          pages: (await readSessionStatusFile(sessionWorkspacePath(id)))?.pages ?? [],
           isServed: file => served.has(file),
-          paneForFile: file => paneThatOpensFile(services, panes, file),
-          paneForUrl: own && !own.archived ? own.id : panes[0]?.id,
+          paneForFile: paneFileOpener(services, panes),
+          paneForUrl: (panes.find(pane => pane.id === internalSessionId) ?? panes[0])?.id,
         }),
       };
     });

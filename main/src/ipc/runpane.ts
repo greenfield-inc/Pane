@@ -6089,8 +6089,8 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
  * hidden internal Pane whose worktree is the Session folder and which has no
  * project context, mirroring file.ts getFileContext.
  */
-async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPath: string): Promise<PanelOpenTarget> {
-  const { pathResolver, toFileSystem } = await browserFileContext(services, pane);
+async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPath: string, context = browserFileContext(services, pane)): Promise<PanelOpenTarget> {
+  const { pathResolver, toFileSystem } = await context;
 
   const basePath = toFileSystem(pane.worktreePath);
   let requested = path.isAbsolute(rawPath)
@@ -6120,12 +6120,20 @@ async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPat
   return { type: 'editor', title, filePath, customState: { filePath, isPreview: false, isDirty: false } };
 }
 
-/** The first of these Panes `runpane:panels:open` opens the file in: it asks the same check, so the two can't disagree. */
-export async function paneThatOpensFile(services: AppServices, panes: readonly Session[], file: string): Promise<string | undefined> {
-  for (const pane of panes) {
-    if (await resolvePanelOpenFile(services, pane, file).then(() => true, () => false)) return pane.id;
-  }
-  return undefined;
+/**
+ * Finds the first of these Panes `runpane:panels:open` opens a file in: it asks the same check, so the two
+ * can't disagree. A Pane's context is read once for all files: a Session's own Pane copies the whole store to give it.
+ */
+export function paneFileOpener(services: AppServices, panes: readonly Session[]): (file: string) => Promise<string | undefined> {
+  const contexts = new Map<string, ReturnType<typeof browserFileContext>>();
+  return async (file) => {
+    for (const pane of panes) {
+      const context = contexts.get(pane.id) ?? browserFileContext(services, pane);
+      contexts.set(pane.id, context);
+      if (await resolvePanelOpenFile(services, pane, file, context).then(() => true, () => false)) return pane.id;
+    }
+    return undefined;
+  };
 }
 
 function panelShowsOpenTarget(panel: ToolPanel, target: PanelOpenTarget): boolean {
@@ -6726,7 +6734,7 @@ export async function previewOrchestrationSessionArchive(
 }
 
 /** Each open Pane associated with the Session, once. */
-export function openSessionPanes(services: AppServices, session: Pick<OrchestrationSessionRecord, 'associations'>): Session[] {
+function openSessionPanes(services: AppServices, session: Pick<OrchestrationSessionRecord, 'associations'>): Session[] {
   return [...new Set(session.associations.map(association => association.paneId))]
     .map(paneId => services.sessionManager.getSession(paneId))
     .filter((pane): pane is Session => pane !== undefined && !pane.archived);

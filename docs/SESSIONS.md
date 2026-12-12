@@ -1449,7 +1449,8 @@ records for that Session, newest first, for the phone's Files tab
 (`shared/types/sessionFiles.ts`). They come from the links on its and its
 workers' approvals (waiting, or ended in the last 7 days, as long as Pane keeps
 them; another machine's for the 24 hours Approvals lists them), the attachments of its to-dos and their sub-to-dos, and the `sources`
-and `links` pages in its `.agent/status.json`. Pane scans no folder, so a file nobody linked or
+and `links` pages in its `.agent/status.json`. A to-do it requested counts with
+the approvals and Panes of that to-do's own Session. Pane scans no folder, so a file nobody linked or
 attached isn't listed.
 
 - A file or page recorded twice is listed once, as its newest entry.
@@ -1461,6 +1462,8 @@ attached isn't listed.
 - A file on another machine is marked `elsewhere`; read it from that machine.
 - `paneId` is the Session's open Pane that `runpane:panels:open` opens it in. It
   is absent when the file is outside all their worktrees.
+- A link whose path isn't absolute, or ends in `#section`, is left out:
+  `autopilot:read-doc` can't read it.
 
 A device paired Read only is refused: it can read neither approvals nor the
 files themselves. Clients read the list again on `notify:shared-changed`,

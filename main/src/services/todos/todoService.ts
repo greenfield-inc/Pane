@@ -410,11 +410,11 @@ export class TodoService extends EventEmitter {
     return this.store.attachedFiles();
   }
 
-  /** What is attached to a Session's to-dos, finished ones too, and to their sub-to-dos. */
-  sessionAttachments(sessionId: string): TodoAttachment[] {
-    return sessionTodos(this.store.list().map(todo => ({ todo })), sessionId)
-      .flatMap(({ todo }) => [todo, ...this.store.children(todo.number)])
-      .flatMap(todo => this.store.attachments(todo.number));
+  /** A Session's to-dos, finished ones too, and their sub-to-dos, with everything attached to them. */
+  sessionFamily(sessionId: string) {
+    const todos = sessionTodos(this.store.list().map(todo => ({ todo })), sessionId)
+      .flatMap(({ todo }) => [todo, ...this.store.children(todo.number)]);
+    return { todos, attachments: todos.flatMap(todo => this.store.attachments(todo.number)) };
   }
 
   /** Each to-do's attachments, own and from its sub-to-dos, as the list counts them. */
