@@ -40,7 +40,9 @@ import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile
 import { describeUpload } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
-import { draftAttachments, shownComposers } from './chatDrafts';
+import { attachAgain, clearSentMessage, draftAttachments, keptDrafts, returnSentAttachments, sentMessages, shownComposers } from './chatDrafts';
+import type { DraftPlace } from './keptDrafts';
+import { useDraftFill, useKeptDraft } from './useKeptDraft';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
@@ -336,6 +338,8 @@ export interface ChatTabPanelProps {
    * `composer`, that box replaces it (PR 7: typing there engages the Session on its machine).
    */
   watchOnly?: { placeholder: string } | { note: ReactNode } | { composer: ReactNode };
+  /** Keeps the unsent message on this computer through a restart (the desktop); without it, only while Pane runs. */
+  draftPlace?: DraftPlace;
   /** Shown instead of "Earlier messages" when they exist but can't be read from here yet (another machine's chat, D-19). */
   earlierNote?: ReactNode;
 }
@@ -365,7 +369,7 @@ function TurnsSkeleton() {
   </>;
 }
 
-export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote }: ChatTabPanelProps) {
+export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote, draftPlace }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
   // A Session the sidebar cursor only shows (T-87): its chat reads never start the agent,
   // and it paints the window the Session's one open or peek call returned.
@@ -379,6 +383,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const catalog = useChatAgents(client);
   const snapshot = useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot);
   const view = snapshot.view;
+  const keptDraft = useKeptDraft(viewer, draftPlace);
   const [busy, setBusy] = useState(false);
   /** Paged with Earlier or Newer messages: stay put until the reader scrolls back to the live end, even once the window reaches it. */
   const [paged, setPaged] = useState(() => leftAway(panelId));
@@ -452,6 +457,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   }, [canAttachImages, saveFile, panelId]);
   /** Why dropped, pasted or picked files were not attached; shown until dismissed or the next attempt. */
   const [attachProblems, setAttachProblems] = useState<string[]>([]);
+  const shownProblems = [...keptDraft.missing.map(name => `${name} is missing from your unsent message: Pane could not bring it back. Attach it again.`), ...attachProblems];
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const stopped = view?.status === 'stopped';
@@ -496,15 +502,18 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const settle = (receipt: AgentChatReceipt): boolean => {
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-    if (receipt.state === 'failed') return false;
+    if (receipt.state === 'failed') { void returnSentAttachments(viewer); return false; }
     composerMenu.clearPicks();
-    viewer.setDraft('');
-    runtime.thread.composer.setText('');
+    const rest = clearSentMessage(viewer);
+    // The box the chat has now: it may have been left, and shown again, since the send.
+    (shownComposers.get(viewer) ?? runtime.thread.composer).setText(rest);
+    keptDrafts?.sent(viewer);
     noteSendConfirmed(panelId);
     return true;
   };
   const deliver = (request: ChatTabSend, retry: boolean): Promise<boolean> => viewer.confirmDelivery(request, async () => {
     try {
+      if (retry) await keptDrafts?.beforeSend(viewer);
       const receipt = retry ? await client.send(panelId, request) : await client.receipt(panelId, request.operationId);
       if (!receipt) { viewer.setError('Pane has no record of that message yet. Retry sends it once, with the same ID.'); return false; }
       return settle(receipt);
@@ -513,14 +522,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // Pane refused it (too large, the chat stopped): with no record of it, nothing was sent, so the
       // composer is free again with the message still in it. Unreachable, it may have gone through.
       const known = await client.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
-      if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); return false; }
+      if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); void returnSentAttachments(viewer); return false; }
       if (known?.receipt) return settle(known.receipt);
       viewer.setError(`${reason} Check delivery before sending again.`);
       return false;
     }
   });
 
-  const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0;
+  // A restored file not back in the box yet would be left out of the message.
+  const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0 || (keptDraft.filesDue && !!attachments);
   const runtime = useExternalStoreRuntime({
     messages, convertMessage: toAssistantMessage,
     // The host queues a message sent while the agent works, so the composer never locks
@@ -546,9 +556,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         if (!match) throw new Error('This image could not be read. Attach it again.');
         return [{ mimeType: match[1], data: match[2] }];
       });
-      viewer.setDraft(text);
-      // The composer clears before onNew; keep the text until the host confirms it.
-      runtime.thread.composer.setText(text);
+      const typed = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+      sentMessages.set(viewer, { text: typed, attachments: message.attachments ?? [] });
+      // The composer clears before onNew; keep the text until the host confirms it, as it was typed:
+      // the paths of its files stay with `sentMessages`.
+      viewer.setDraft(typed);
+      runtime.thread.composer.setText(typed);
       const waitingPermissions = view?.permissions ?? [];
       // Sending returns to the live end, wherever the reader had paged to.
       setPaged(false);
@@ -576,7 +589,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // composer (a microtask queued on unmount) and cancels the adds still waiting.
   useLayoutEffect(() => {
     const composer = runtime.thread.composer;
-    const save = () => draftAttachments.set(viewer, composer.getState().attachments);
+    const save = () => {
+      const { attachments: inBox, submission } = composer.getState();
+      // Sending takes them out of the box a moment before the message is ready to go (`onNew`).
+      draftAttachments.set(viewer, submission ? [...submission.attachments, ...inBox] : inBox);
+      keptDrafts?.changed(viewer);
+    };
     if (restore.current?.runtime !== runtime) {
       const restoring: NonNullable<typeof restore.current> = { runtime, done: false, mounted: 0 };
       restore.current = restoring;
@@ -587,16 +605,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // refuses says why through attachmentAddError, below.
       void (async () => {
         for (const { id, type, name, contentType, content, file } of saved) {
-          const restored = content ? { id, type, name, contentType, content } : file;
-          if (!restored) continue;
+          const restored = type === 'image' && file ? file : content ? { id, type, name, contentType, content } : file;
           // On to the next once this one shows, without waiting for a file to copy again.
-          const count = composer.getState().attachments.length;
-          let stopWatching = () => {};
-          const shown = new Promise<void>(resolve => {
-            stopWatching = composer.subscribe(() => { if (composer.getState().attachments.length > count) resolve(); });
-          });
-          await Promise.race([composer.addAttachment(restored).catch(() => undefined), shown]);
-          stopWatching();
+          if (restored) await attachAgain(composer, restored);
         }
         restoring.done = true;
         // Left before every attachment was back: the saved list stays whole for next time.
@@ -614,6 +625,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (shownComposers.get(viewer) === composer) shownComposers.delete(viewer);
     };
   }, [runtime, viewer]);
+  useDraftFill(keptDraft, {
+    viewer, runtime, canAttach: !!attachments,
+    onUnsure: text => setDraftNote({ text, note: 'Pane closed while this message was being sent and could not check whether it arrived. Look for it in the conversation before you send it again.' }),
+  });
   // A game controller's dictation (added to the draft), Send (Y) and jump to bottom (frontend/src/controller).
   useControllerTarget(findRootRef, {
     panelId,
@@ -653,6 +668,19 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const input = () => document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
     const take = (draft: LaunchDraft) => {
       switchMark('chat:draft', { panelId, status: draft.send ? 'send' : 'text' });
+      const left = { text: viewer.snapshot().draft, attachments: draftAttachments.get(viewer)?.length ?? 0 };
+      // Nothing was typed there: the message restored in this box stays, and takes the focus.
+      if (!draft.text && (left.text || left.attachments)) {
+        const box = input();
+        if (!box || !draft.focused) return;
+        box.value = left.text;
+        box.focus({ preventScroll: true });
+        box.setSelectionRange(left.text.length, left.text.length);
+        return;
+      }
+      // A restored message is neither replaced nor sent along: it waits, and comes back once this one is sent.
+      const conflicts = draftConflicts(draft.text, left) || keptDrafts?.state(viewer).filesDue;
+      if (conflicts && keptDrafts?.setAside(viewer)) void runtime.thread.composer.clearAttachments();
       viewer.setDraft(draft.text);
       runtime.thread.composer.setText(draft.text);
       if (draft.send) launchSend.current = { text: draft.text, until: sendDeadline(draft, LAUNCH_SEND_MS), expiredNote: draft.expiredNote };
@@ -671,7 +699,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     // the box stays as it was, and the typed text is kept unsent beside the Session (#1781 review F-1).
     const takeHandedOver = (draft: LaunchDraft) => {
       const box = runtime.thread.composer.getState();
-      const attachments = Math.max(box.attachments.length, draftAttachments.get(viewer)?.length ?? 0);
+      const attachments = Math.max(box.attachments.length, draftAttachments.get(viewer)?.length ?? 0, keptDrafts?.state(viewer).filesDue ? 1 : 0);
       if (draftConflicts(draft.text, { text: box.text || viewer.snapshot().draft, attachments })) {
         switchMark('chat:draft', { panelId, status: 'declined' });
         declineChatDraft(panelId, draft);
@@ -846,10 +874,11 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
       {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
+      {keptDraft.olderWaits && <div role="status" className="chat-alert chat-alert-calm" data-testid="chat-older-draft">Another unsent message is kept for this chat. It comes back here once you send this one.</div>}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}
-      {!!attachProblems.length && <div role="alert" className="chat-alert chat-attach-alert">
-        <ul>{attachProblems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
-        <button type="button" className="chat-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setAttachProblems([])}><X className="h-3.5 w-3.5" /></button>
+      {!!shownProblems.length && <div role="alert" className="chat-alert chat-attach-alert">
+        <ul>{shownProblems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
+        <button type="button" className="chat-icon" aria-label="Dismiss" title="Dismiss" onClick={() => { setAttachProblems([]); keptDrafts?.dismissMissing(viewer); }}><X className="h-3.5 w-3.5" /></button>
       </div>}
       {turns.length > 0 && <div className="chat-header-bar">
         {/* A narrow chat has no room beside its replies: the photo and name sit here instead (chatTab.css). */}

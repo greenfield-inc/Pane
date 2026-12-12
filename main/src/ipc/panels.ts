@@ -545,6 +545,7 @@ const DAEMON_PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boolean), chatAgents: boundary.optional(boundary.boolean) });
@@ -1059,6 +1060,13 @@ export function registerPanelHandlers(
     }));
   commandRegistry.register('terminal:upload-cancel', (uploadId: PaneCommandValue) =>
     uploadStore(services.configManager).cancel(decodeBoundary(uploadId, boundary.nonEmptyString)));
+
+  // Whether a file sent here is still here, for a chat's restored draft. Null for a path outside
+  // the folder uploads land in (a WSL Pane's, say): nothing is told about any other file.
+  commandRegistry.register('terminal:upload-exists', (filePath: PaneCommandValue) => {
+    const landed = path.resolve(decodeBoundary(filePath, boundary.nonEmptyString));
+    return landed.startsWith(getAppSubdirectory('files') + path.sep) ? existsSync(landed) : null;
+  });
 
   // Check if a panel type should be auto-created (not previously closed by user)
   commandRegistry.register('panels:shouldAutoCreate', async (sessionId: string, panelType: string) => {
