@@ -16,7 +16,7 @@ import { scriptExecutionTracker } from '../scriptExecutionTracker';
 import type { ArchiveProgressManager } from '../archiveProgressManager';
 import type { AnalyticsManager } from '../analyticsManager';
 import type { DatabaseService } from '../../database/database';
-import type { SessionManager } from '../sessionManager';
+import type { SessionManager, SessionOwnerPane } from '../sessionManager';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { DEFAULT_UPDATE_IDLE_TIMING, UpdateIdleGate, type UpdateIdleTiming } from './updateIdleGate';
@@ -34,6 +34,8 @@ interface RestoreDeps {
   sessionManager: SessionManager;
   databaseService: DatabaseService;
   analyticsManager?: AnalyticsManager;
+  /** The owner Panes of Sessions that are not archived or moving, whose lead tabs resume too. */
+  sessionOwners?: () => ReadonlyArray<SessionOwnerPane>;
 }
 
 let gate: UpdateIdleGate | null = null;
@@ -163,21 +165,23 @@ export function cancelRestartToUpdate(): void {
 
 /**
  * On the launch after a restart to update: resumes every interrupted agent in
- * every project and reports what came back. Returns the result to the first
+ * every project and every Session's orchestrator tab, and reports what came back. Returns the result to the first
  * caller only; null on any other launch.
  */
-export async function takeUpdateRestoreResult({ sessionManager, databaseService, analyticsManager }: RestoreDeps): Promise<UpdateRestoreResult | null> {
+export async function takeUpdateRestoreResult({ sessionManager, databaseService, analyticsManager, sessionOwners }: RestoreDeps): Promise<UpdateRestoreResult | null> {
   if (restoreTaken) return null;
   restoreTaken = true;
   const note = takeRestoreNote(getAppDirectory());
   if (!note) return null;
 
-  const sessionIds = databaseService.getAllProjects()
-    .flatMap(project => sessionManager.getResumableSessions(project.id))
-    .map(session => session.sessionId);
+  const owners = sessionOwners ?? (() => []);
+  const sessionIds = [
+    ...databaseService.getAllProjects().flatMap(project => sessionManager.getResumableSessions(project.id)),
+    ...sessionManager.getResumableSessionOwners(owners),
+  ].map(session => session.sessionId);
   let panesFailed: number;
   try {
-    panesFailed = (await sessionManager.resumeInterruptedSessions(sessionIds)).failedSessionIds.length;
+    panesFailed = (await sessionManager.resumeInterruptedSessions(sessionIds, owners)).failedSessionIds.length;
   } catch (error) {
     console.error('[RestartToUpdate] Failed to resume Panes after the restart:', error);
     panesFailed = sessionIds.length;

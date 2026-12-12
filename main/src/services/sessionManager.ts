@@ -15,6 +15,7 @@ import type { Session as DbSession, CreateSessionData, UpdateSessionData, Conver
 import { TerminalSessionManager } from './terminalSessionManager';
 import { parseSessionTimestampMs } from './paneInactivity';
 import { pausedMarkSchema } from '../../../shared/types/autoPause';
+import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
 import { pausedMarkOf, type TerminalPausedMark, type TerminalPanelState, type ToolPanelState, type ResumableSession } from '../../../shared/types/panels';
 import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdentity';
@@ -164,6 +165,13 @@ import { teammatePaneCaller } from '../daemon/commandRegistry';
 import type { AnalyticsManager } from './analyticsManager';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import { comparePaneOrder, type NewPanePlacement, type PaneOrderSettings } from '../../../shared/utils/paneOrder';
+
+/** A Session's hidden owner Pane, the Session's current name and its lead (orchestrator) tab. */
+export interface SessionOwnerPane {
+  paneId: string;
+  name: string;
+  leadPanelId: string;
+}
 
 export class SessionManager extends EventEmitter {
   private activeSessions: Map<string, Session> = new Map();
@@ -1593,7 +1601,38 @@ export class SessionManager extends EventEmitter {
   }
 
   getResumableSessions(projectId: number): ResumableSession[] {
-    const dbSessions = this.db.getAllSessions(projectId);
+    const result = this.resumableOf(this.db.getAllSessions(projectId));
+    console.log(`[SessionManager] Resumable sessions for project ${projectId}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
+    return result;
+  }
+
+  /**
+   * The Session orchestrator tabs to resume. Their owner Panes have no project, so
+   * `getResumableSessions` never sees them. `owners` reads the owners of Sessions that are not
+   * archived or moving (`OrchestrationSessionManager.resumableOwnerPanes`); only each Session's
+   * lead tab is offered, named after the Session. A store that can't be read leaves the
+   * orchestrators out and nothing else.
+   */
+  getResumableSessionOwners(owners: () => ReadonlyArray<SessionOwnerPane>): ResumableSession[] {
+    let live: ReadonlyArray<SessionOwnerPane>;
+    try {
+      live = owners();
+    } catch (error) {
+      console.warn(`[SessionManager] Session orchestrators skipped: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
+    const result = live.flatMap(owner => {
+      const session = this.db.getSession(owner.paneId);
+      if (!session || session.archived) return [];
+      return this.resumableOf([session])
+        .map(resumable => ({ ...resumable, sessionName: `Session: ${owner.name}`, panels: resumable.panels.filter(panel => panel.panelId === owner.leadPanelId) }))
+        .filter(resumable => resumable.panels.length > 0);
+    });
+    console.log(`[SessionManager] Resumable Session orchestrators: ${result.length} of ${live.length} Session(s)`);
+    return result;
+  }
+
+  private resumableOf(dbSessions: DbSession[]): ResumableSession[] {
     const interruptedSessions = dbSessions.filter(s => s.status === 'interrupted');
 
     const result: ResumableSession[] = [];
@@ -1624,21 +1663,29 @@ export class SessionManager extends EventEmitter {
       }
     }
 
-    console.log(`[SessionManager] Resumable sessions for project ${projectId}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
     return result;
   }
 
   /**
    * Relaunches each interrupted agent panel on its saved conversation. A panel
    * that fails does not stop the others; its Pane stays interrupted and is
-   * returned in `failedSessionIds`.
+   * returned in `failedSessionIds`. A Session's owner Pane resumes only its lead tab, and only
+   * while `owners` still names it: a Session archived or moved since it was listed is skipped.
    */
-  async resumeInterruptedSessions(sessionIds: string[]): Promise<{ failedSessionIds: string[] }> {
+  async resumeInterruptedSessions(sessionIds: string[], owners: () => ReadonlyArray<SessionOwnerPane> = () => []): Promise<{ failedSessionIds: string[] }> {
     console.log(`[SessionManager] resumeInterruptedSessions called with ${sessionIds.length} session(s): ${sessionIds.join(', ')}`);
     const { terminalPanelManager } = await import('./terminalPanelManager');
     const failedSessionIds: string[] = [];
+    const ownerPanels = sessionIds.some(isOrchestrationInternalSessionId)
+      ? new Map(this.getResumableSessionOwners(owners).map(owner => [owner.sessionId, new Set(owner.panels.map(panel => panel.panelId))]))
+      : new Map<string, Set<string>>();
 
     for (const sessionId of sessionIds) {
+      const onlyPanels = ownerPanels.get(sessionId);
+      if (isOrchestrationInternalSessionId(sessionId) && !onlyPanels) {
+        console.log(`[SessionManager] Session orchestrator ${sessionId} skipped: its Session is archived, moving, or has no interrupted lead tab`);
+        continue;
+      }
       const dbSession = this.db.getSession(sessionId);
       if (!dbSession) {
         console.warn(`[SessionManager] Session ${sessionId} not found for resume`);
@@ -1652,6 +1699,7 @@ export class SessionManager extends EventEmitter {
       let failedPanelCount = 0;
 
       for (const panel of panels) {
+        if (onlyPanels && !onlyPanels.has(panel.id)) continue;
         if (panel.type === 'terminal') {
           const termState = parseTerminalResumeState(panel.state?.customState);
 

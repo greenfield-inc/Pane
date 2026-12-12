@@ -1970,6 +1970,14 @@ describe('OrchestrationSessionManager', () => {
     })).rejects.toThrow(/OpenCode.*custom resume/i);
   });
 
+  it('names the owner Panes whose orchestrator tabs resume after a restart: not archived Sessions, nor ones moving to another machine', () => {
+    const live = orchestrationRecord('live', 'Pane development');
+    const archived = { ...orchestrationRecord('archived', 'Archived'), archived: true };
+    const moving = { ...orchestrationRecord('moving', 'Moving'), move: { state: 'moved' as const, machine: 'laptop', moveId: 'move-1', at: '2026-09-16T12:00:00.000Z' } };
+    const fixture = createFixture('claude', { version: 1, sessions: [live, archived, moving] });
+    expect(fixture.manager.resumableOwnerPanes()).toEqual([{ paneId: 'live-terminal', name: 'Pane development', leadPanelId: 'live-claude' }]);
+  });
+
   it('starts the retention period at upgrade for a Session archived before archive retention existed', async () => {
     const before = Date.now();
     const record = { ...orchestrationRecord('archived-before-retention', 'Old archived'), archived: true };
