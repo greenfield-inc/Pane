@@ -6,13 +6,19 @@ import { agentInputInFlight, ALLOWED_CDP_METHODS, PageDriver, type BrowserPageCo
 function recordingPage() {
   const log: string[] = [];
   const sent: string[] = [];
+  const zoom = { scale: 1 };
+  const mouse: { type?: string; x?: number; y?: number }[] = [];
   const debug = Object.assign(new EventEmitter(), {
     attached: false,
     attach() { this.attached = true; },
     isAttached() { return this.attached; },
     detach() { this.attached = false; },
-    sendCommand: async (method: string, params?: { type?: string; enabled?: boolean }) => {
+    sendCommand: async (method: string, params?: { type?: string; enabled?: boolean; pageScaleFactor?: number; clip?: object; x?: number; y?: number }) => {
       sent.push(method);
+      if (method === 'Emulation.setPageScaleFactor') zoom.scale = params?.pageScaleFactor ?? 1;
+      if (method === 'Input.dispatchMouseEvent') mouse.push({ type: params?.type, x: params?.x, y: params?.y });
+      // As Chromium does: a capture of a box of the page puts a zoomed page back to 100%.
+      if (method === 'Page.captureScreenshot' && params?.clip) zoom.scale = 1;
       if (method === 'Emulation.setFocusEmulationEnabled') log.push(`emulation focus ${params?.enabled}`);
       if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') {
         debug.emit('message', {}, 'Page.javascriptDialogOpening', { type: 'confirm', message: 'Delete it?' });
@@ -35,6 +41,7 @@ function recordingPage() {
     getTitle: () => 'Sign up',
     isLoading: () => false,
     isDevToolsOpened: () => false,
+    setVisualZoomLevelLimits: async () => undefined,
     devToolsWebContents: null,
     insertText: async (text: string) => { await new Promise(resolve => setTimeout(resolve, 20)); log.push(`insert ${text}`); },
     sendInputEvent: (event: { type: string; keyCode: string }) => { log.push(`key ${event.type} ${event.keyCode} agent=${agentInputInFlight(1)}`); },
@@ -49,11 +56,12 @@ function recordingPage() {
       if (method === 'point') return { x: 10, y: 20 };
       if (method === 'select') return ['ca'];
       if (method === 'check') return { met: true };
+      if (code.includes('visualViewport; return')) return { scale: zoom.scale, left: 0, top: 0, width: 800 / zoom.scale, height: 600 / zoom.scale };
       return true;
     },
     debugger: debug,
   });
-  return { page, sent, log, reloads: () => reloads };
+  return { page, sent, log, zoom, mouse, reloads: () => reloads };
 }
 
 describe('page driver', () => {
@@ -84,6 +92,7 @@ describe('page driver', () => {
       { kind: 'touch', action: 'start', x: 1, y: 2 },
       { kind: 'wheel', x: 1, y: 2, dx: 0, dy: 10 },
       { kind: 'key', key: 'c', modifiers: 4 },
+      { kind: 'zoom', step: 'in' },
     ]);
     await driver.stopScreencast();
     await driver.setPageSize(undefined);
@@ -92,6 +101,41 @@ describe('page driver', () => {
     expect(sent.filter(method => !ALLOWED_CDP_METHODS.has(method))).toEqual([]);
     expect(sent.some(method => /^(Target|Browser|Storage|Network)\./.test(method) || method === 'Page.reload')).toBe(false);
     expect(reloads()).toBe(1);
+  });
+
+  it('lands clicks where they show on a zoomed page, an agent\'s and another screen\'s', async () => {
+    const { page, mouse } = recordingPage();
+    const driver = new PageDriver(page);
+    await driver.personInput([{ kind: 'zoom', step: 'in' }, { kind: 'zoom', step: 'in' }, { kind: 'zoom', step: 'in' }]);
+    expect(driver.zoom).toBe(2);
+    // Chromium multiplies what the debugger sends by the zoom, so a point of the picture is divided by it.
+    await driver.personInput([{ kind: 'mouse', action: 'down', x: 300, y: 200, button: 'left', clicks: 1, modifiers: 0 }]);
+    expect(mouse.at(-1)).toEqual({ type: 'mousePressed', x: 150, y: 100 });
+    await driver.hover(60, 40);
+    expect(mouse.at(-1)).toEqual({ type: 'mouseMoved', x: 30, y: 20 });
+    // A ref's point is already in the page's pixels; the agent's cursor is drawn where it shows.
+    await driver.snapshot();
+    const clicked = await driver.click({ ref: 'e1' }, 'left', false);
+    expect(mouse.at(-1)).toEqual({ type: 'mouseReleased', x: 10, y: 20 });
+    expect(clicked).toMatchObject({ x: 20, y: 40 });
+  });
+
+  it('gives a zoomed page its zoom back after a full-page screenshot', async () => {
+    const { page, zoom } = recordingPage();
+    const driver = new PageDriver(page);
+    await driver.personInput([{ kind: 'zoom', step: 'in' }]);
+    await driver.screenshot(true);
+    expect(zoom.scale).toBe(1.25);
+    expect(driver.zoom).toBe(1.25);
+  });
+
+  it('leaves the scale of a phone\'s layout alone', async () => {
+    const { page, sent } = recordingPage();
+    const driver = new PageDriver(page);
+    await driver.setPageSize({ width: 390, height: 844, mobile: true });
+    await driver.personInput([{ kind: 'zoom', step: 'in' }]);
+    expect(sent).not.toContain('Emulation.setPageScaleFactor');
+    expect(driver.zoom).toBeUndefined();
   });
 
   it('holds a dialog: every other action fails until it is answered', async () => {
