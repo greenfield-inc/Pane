@@ -524,15 +524,25 @@ export class SkillCacheManager {
       .update(idleWatchScript)
       .digest('hex');
 
-    if (this.guideWriteInFlight) {
-      if (this.guideWriteInFlight.fingerprint === fingerprint) {
-        return this.guideWriteInFlight.promise;
+    for (;;) {
+      while (this.guideWriteInFlight) {
+        if (this.guideWriteInFlight.fingerprint === fingerprint) {
+          return this.guideWriteInFlight.promise;
+        }
+        await this.guideWriteInFlight.promise.catch(() => undefined);
       }
-      await this.guideWriteInFlight.promise.catch(() => undefined);
-    }
 
-    if (this.lastGuideFingerprint === fingerprint && (await Promise.all(targetPaths.map(exists))).every(Boolean)) {
-      return;
+      if (this.lastGuideFingerprint === fingerprint && (await Promise.all(targetPaths.map(exists))).every(Boolean)) {
+        return;
+      }
+
+      // Another writer may have started while awaiting `exists` above; loop back
+      // so two write+chmod batches never overlap on the same target files.
+      if (this.guideWriteInFlight) {
+        continue;
+      }
+
+      break;
     }
 
     const legacyNotice = `# Moved\n\nPane Chat's instructions are now in \`${this.paneChatOrchestratorSkillPath}\`. Read that file and follow it.\n`;

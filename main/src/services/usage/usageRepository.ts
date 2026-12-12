@@ -71,14 +71,20 @@ function rowToFileCursor(row: UsageFileRow): UsageFileCursor {
  * uses for its sweeps.
  */
 export class UsageRepository {
-  private statements: ReturnType<UsageRepository['prepareStatements']> | null = null;
+  private readStatements: ReturnType<UsageRepository['prepareReadStatements']> | null = null;
+  private writeStatements: ReturnType<UsageRepository['prepareWriteStatements']> | null = null;
 
   constructor(private db: Database) {}
 
-  private prepareStatements() {
+  private prepareReadStatements() {
     return {
-      getCursor: this.db.prepare('SELECT * FROM usage_files WHERE path = ?'),
-      getAllCursors: this.db.prepare('SELECT * FROM usage_files'),
+      selectFileCursor: this.db.prepare('SELECT * FROM usage_files WHERE path = ?'),
+      selectAllFileCursors: this.db.prepare('SELECT * FROM usage_files'),
+    };
+  }
+
+  private prepareWriteStatements() {
+    return {
       insertEvent: this.db.prepare(`
         INSERT OR IGNORE INTO usage_events (
           id, provider, timestamp_ms, model,
@@ -112,23 +118,30 @@ export class UsageRepository {
     };
   }
 
-  private prepared() {
-    if (!this.statements) {
-      this.statements = this.prepareStatements();
+  private preparedReads() {
+    if (!this.readStatements) {
+      this.readStatements = this.prepareReadStatements();
     }
-    return this.statements;
+    return this.readStatements;
+  }
+
+  private preparedWrites() {
+    if (!this.writeStatements) {
+      this.writeStatements = this.prepareWriteStatements();
+    }
+    return this.writeStatements;
   }
 
   getFileCursor(path: string): UsageFileCursor | null {
     // SAFETY: The fixed SELECT * projection matches the usage_files schema.
-    const row = this.prepared().getCursor.get(path) as UsageFileRow | undefined;
+    const row = this.preparedReads().selectFileCursor.get(path) as UsageFileRow | undefined;
     return row ? rowToFileCursor(row) : null;
   }
 
   /** Load all stored file cursors in one query for full-scan passes. */
   getAllFileCursors(): Map<string, UsageFileCursor> {
     // SAFETY: The fixed SELECT * projection matches the usage_files schema.
-    const rows = this.prepared().getAllCursors.all() as UsageFileRow[];
+    const rows = this.preparedReads().selectAllFileCursors.all() as UsageFileRow[];
     const cursors = new Map<string, UsageFileCursor>();
     for (const row of rows) {
       cursors.set(row.path, rowToFileCursor(row));
@@ -170,7 +183,7 @@ export class UsageRepository {
     }>,
   ): number {
     if (entries.length === 0) return 0;
-    const { insertEvent: insert, deleteSmaller, deleteFileEvents, upsertFile } = this.prepared();
+    const { insertEvent: insert, deleteSmaller, deleteFileEvents, upsertFile } = this.preparedWrites();
 
     const run = this.db.transaction(() => {
       let inserted = 0;

@@ -9,7 +9,11 @@ export async function mapWithConcurrency<T, R>(
 ): Promise<R[]> {
   if (items.length === 0) return [];
 
-  const boundedLimit = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : items.length;
+  const boundedLimit = limit === Infinity
+    ? items.length
+    : Number.isFinite(limit)
+      ? Math.max(1, Math.floor(limit))
+      : 1;
   const laneCount = Math.min(boundedLimit, items.length);
   const results = new Array<R>(items.length);
   let next = 0;
