@@ -122,6 +122,8 @@ interface RemotePaneClientOptions {
   onResyncRequired?: () => void | Promise<void>;
   /** Resolves the host's name before the Tailscale fallback; the system resolver unless a test fakes it. */
   dnsLookup?: LookupFunction;
+  /** This computer's name, sent to the host as its device label; the OS hostname unless a test fakes it. */
+  hostname?: () => string;
   /**
    * The computer's routes, nearest first (D-51). The client connects on the first that answers,
    * moves to the next when one drops, and moves back when a nearer one answers again. Absent: the
@@ -341,6 +343,7 @@ export class RemotePaneClient {
   ) => void;
   private readonly onResyncRequired?: () => void | Promise<void>;
   private readonly dnsLookup: LookupFunction;
+  private readonly hostname: () => string;
   /** A relay profile's direct QUIC path and the probes that pick between it and the relay; null without `pane-direct`. */
   private readonly direct: DirectPath | null;
   /**
@@ -408,6 +411,7 @@ export class RemotePaneClient {
     this.onConnectionStateChange = options.onConnectionStateChange;
     this.onResyncRequired = options.onResyncRequired;
     this.dnsLookup = options.dnsLookup ?? defaultLookup;
+    this.hostname = options.hostname ?? getOsHostname;
     // The direct QUIC path rides on the relay route only.
     const relayRoute = this.routes.find((route) => route.kind === 'relay' && route.profile.relay);
     const directBin = relayRoute ? findPaneDirect() : null;
@@ -1052,7 +1056,8 @@ export class RemotePaneClient {
         ...this.authorizationHeader(),
         Accept: 'text/event-stream',
         'X-Pane-Client-Label': this.profile.label,
-        'X-Pane-Client-Device-Label': getRemoteClientDeviceLabel(),
+        // Percent-encoded: a Mac's name ("Sam’s MacBook Pro") is not a valid raw header value. The host decodes it.
+        'X-Pane-Client-Device-Label': encodeURIComponent(getRemoteClientDeviceLabel(this.hostname)),
         'X-Pane-Remote-Runtime-Id': REMOTE_RUNTIME_ID,
       };
       // Names this install, so the host knows it reads its cards ("Show cards on").
@@ -2867,8 +2872,8 @@ function extractRemoteErrorMessage(body: string): string | null {
   }
 }
 
-function getRemoteClientDeviceLabel(): string {
-  const localHostname = getOsHostname().trim();
+function getRemoteClientDeviceLabel(hostname: () => string): string {
+  const localHostname = hostname().trim();
   if (localHostname) {
     return localHostname.slice(0, 80);
   }

@@ -2289,7 +2289,7 @@ function getClientLabelFromRequest(request: IncomingMessage, fallback?: string |
 function getClientDeviceLabelFromHeaders(request: IncomingMessage): string | null {
   const value = getSingleHeaderValue(request.headers['x-pane-client-device-label']);
   if (!value) return value;
-  // Phones percent-encode their name; desktops send a plain hostname.
+  // Clients percent-encode their name; an older desktop sends a plain hostname.
   try {
     return decodeURIComponent(value).slice(0, 80);
   } catch {

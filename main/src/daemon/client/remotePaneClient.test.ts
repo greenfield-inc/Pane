@@ -296,7 +296,25 @@ describe('RemotePaneClient', () => {
       channel: 'session:created',
       args: [{ id: 'session-1' }],
     }]);
-    expect(server.getLastEventsClientDeviceLabel()).toBe(getOsHostname().slice(0, 80));
+    expect(server.getLastEventsClientDeviceLabel()).toBe(encodeURIComponent(getOsHostname().slice(0, 80)));
+
+    await client.disconnect();
+  });
+
+  it('connects from a computer whose name has a curly apostrophe', async () => {
+    // macOS names computers "Sam’s MacBook Pro" (U+2019), which Node refuses as a raw header value.
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const client = new RemotePaneClient({
+      id: 'profile-apostrophe',
+      label: 'Workstation',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, { eventSink: { send() {} }, hostname: () => 'Sam’s MacBook Pro' });
+
+    await client.connect();
+    expect(decodeURIComponent(server.getLastEventsClientDeviceLabel() ?? '')).toBe('Sam’s MacBook Pro');
 
     await client.disconnect();
   });
