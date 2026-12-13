@@ -46,7 +46,8 @@ interface Job {
 }
 
 /**
- * Picks files and sends them to the host one at a time, in the order picked.
+ * Picks files and sends them to the host one at a time, in the order picked. Each approval's files
+ * have a line of their own, so one that is large or keeps failing holds up only its own card.
  * Each finished upload hands its host path to `onUploaded`. Uploads run until
  * done, cancelled or refused; a failed one can be retried and resumes where
  * the host left off.
@@ -56,7 +57,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   const [receipts, setReceipts] = useState<UploadReceipt[]>([]);
   const [pickError, setPickError] = useState<string | null>(null);
   const jobs = useRef(new Map<string, Job>());
-  const queue = useRef<Promise<void>>(Promise.resolve());
+  const queues = useRef(new Map<string, Promise<void>>());
   const delivered = useRef(onUploaded);
   useEffect(() => {
     delivered.current = onUploaded;
@@ -112,19 +113,22 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   };
 
   const enqueue = (id: string) => {
-    queue.current = queue.current.then(() => run(id));
+    const line = jobs.current.get(id)?.target?.card ?? '';
+    queues.current.set(line, (queues.current.get(line) ?? Promise.resolve()).then(() => run(id)));
   };
 
-  const attach = async (source: AttachSource, target?: UploadTarget) => {
+  /** Resolves to whether any file was chosen. */
+  const attach = async (source: AttachSource, target?: UploadTarget): Promise<boolean> => {
     setPickError(null);
     let files: PickedFile[];
     try {
       files = await pickFiles(source);
     } catch (error) {
       setPickError(error instanceof Error ? error.message : String(error));
-      return;
+      return false;
     }
     attachFiles(files, target);
+    return files.length > 0;
   };
 
   /** Uploads files already on the phone: a drop, a paste or a share. */

@@ -1,11 +1,13 @@
-import { createContext, use, useState, type ReactNode } from 'react';
+import { createContext, use, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 
 import type { ReplyBoxName } from '@shared/approvalReply';
 
+import { useDaemon } from '@/daemon';
 import type { AttachSource } from '@/features/upload/pickFiles';
 import { useUploads } from '@/features/upload/useUploads';
 
-import { addBoxPath } from '../notify/replyDrafts';
+import { useNotifyShared } from '../notify/hooks';
+import { addBoxPath, cardIsOpen, clearPick } from '../notify/replyDrafts';
 
 interface ReplyUploads {
   uploads: ReturnType<typeof useUploads>;
@@ -18,11 +20,18 @@ const Context = createContext<ReplyUploads | null>(null);
 
 /**
  * The files being copied for every approval, above the screens: closing the composer, answering
- * another question or leaving the card doesn't stop one, and its path still lands on that card.
+ * another question or leaving the card doesn't stop one, and its path still lands on that card. A card
+ * that stops waiting (answered elsewhere, withdrawn) stops its files.
  */
 export function ReplyUploadsProvider({ children }: { children: ReactNode }) {
   // Every file here is attached with a target of its own.
   const uploads = useUploads('', () => undefined);
+  const { profile } = useDaemon();
+  const items = useNotifyShared().data?.items;
+  const stopClosed = useEffectEvent(() => {
+    for (const { id, target } of uploads.receipts) if (items && target && !cardIsOpen(profile.id, target.card, items)) uploads.cancel(id);
+  });
+  useEffect(() => stopClosed(), [items, uploads.receipts]);
   const [pickedFor, setPickedFor] = useState<string | null>(null);
   return <Context value={{ uploads, pickedFor, setPickedFor }}>{children}</Context>;
 }
@@ -37,10 +46,11 @@ export function useReplyUploads(card: string, paneId: string | undefined) {
     receipts,
     /** The names of the files still on their way: Send waits for them. */
     copying: receipts.filter(receipt => receipt.state !== 'done' && receipt.state !== 'failed').map(receipt => receipt.name),
-    /** Copies files for `box`; their paths replace the pick on question `replaces`, as typed words do. */
-    attach: (source: AttachSource, box: ReplyBoxName = 'reply', replaces?: number) => {
+    /** Copies files for `box`. Once some are chosen they take the pick off question `replaces`, as typed words do. */
+    attach: async (source: AttachSource, box: ReplyBoxName = 'reply', replaces?: number) => {
       setPickedFor(card);
-      return uploads.attach(source, { card, box, paneId: paneId ?? '', onUploaded: path => addBoxPath(card, path, box, replaces) });
+      const chosen = await uploads.attach(source, { card, box, paneId: paneId ?? '', onUploaded: path => addBoxPath(card, path, box) });
+      if (chosen && replaces !== undefined) clearPick(card, replaces);
     },
     cancel: uploads.cancel,
     retry: uploads.retry,

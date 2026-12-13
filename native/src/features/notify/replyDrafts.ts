@@ -4,7 +4,7 @@ import { boxText, isEmptyDraft, needsText, notedAnswer, optionBox, parseStoredDr
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
-import { draftAnswer, withSuggestion } from '@/features/approvals/answerInPlace';
+import { draftAnswer, landingBox, withSuggestion } from '@/features/approvals/answerInPlace';
 import { composerDraftStore } from '@/features/composer/composerDrafts';
 
 /**
@@ -27,22 +27,39 @@ function withoutPick(draft: ApprovalDraft, replaces: number | undefined): Approv
   return replaces === undefined || !draft.picks[replaces] ? draft : { ...draft, picks: draft.picks.map((pick, at) => (at === replaces ? '' : pick)) };
 }
 
+/**
+ * Takes the pick off question `at` as a recording or a file for its own words starts. What lands later
+ * (`addBoxWords`, `addBoxPath`) leaves picks alone: one made since is the person's last word.
+ */
+export function clearPick(card: string, at: number): void {
+  const draft = draftOf(card);
+  if (draft.picks[at]) setDraft(card, withoutPick(draft, at));
+}
+
 export function setBoxText(card: string, box: ReplyBoxName, text: string, replaces?: number): void {
   setDraft(card, withBoxText(text.trim() ? withoutPick(draftOf(card), replaces) : draftOf(card), box, text));
 }
 
 /** Dictated words, after what the box holds. The card may be off screen by now: they are kept on it. */
-export function addBoxWords(card: string, box: ReplyBoxName, words: string, replaces?: number): void {
-  if (words) setDraft(card, withBoxWords(withoutPick(draftOf(card), replaces), box, words));
+export function addBoxWords(card: string, box: ReplyBoxName, words: string): void {
+  const draft = draftOf(card);
+  if (words) setDraft(card, withBoxWords(draft, landingBox(draft, box), words));
 }
 
 /** A copied file's path on the asker's computer, on its own line after what the box holds. */
-export function addBoxPath(card: string, path: string, box: ReplyBoxName = 'reply', replaces?: number): void {
-  const draft = withoutPick(draftOf(card), replaces);
-  setDraft(card, withBoxText(draft, box, [boxText(draft, box).trimEnd(), path].filter(Boolean).join('\n')));
+export function addBoxPath(card: string, path: string, box: ReplyBoxName = 'reply'): void {
+  const draft = draftOf(card);
+  const landing = landingBox(draft, box);
+  setDraft(card, withBoxText(draft, landing, [boxText(draft, landing).trimEnd(), path].filter(Boolean).join('\n')));
 }
 
 const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
+const OVERRIDE = '/override';
+
+/** Whether a card of this computer can still be answered. An Override is for one already answered, so its own never closes. */
+export function cardIsOpen(profileId: string, card: string, items: readonly NotifyItem[]): boolean {
+  return card.endsWith(OVERRIDE) || items.some(item => item.state === 'waiting' && cardOf(profileId, item.id) === card);
+}
 
 /** The last answer sent from each card: the computer holds it a few seconds for Undo, which brings it back. */
 const sentDrafts = new Map<string, ApprovalDraft>();
@@ -81,7 +98,7 @@ export interface ApprovalReply {
 /** The person's unsent reply to a card, the same on every screen that shows it. */
 export function useApprovalReply(item: NotifyItem, override = false): ApprovalReply {
   const { profile } = useDaemon();
-  const card = `${cardOf(profile.id, item.id)}${override ? '/override' : ''}`;
+  const card = `${cardOf(profile.id, item.id)}${override ? OVERRIDE : ''}`;
   const draft = useReplyDraft(card);
   const picks = standingPicks(item, draft);
   const answerOf = (from: ApprovalDraft, going: string[]) => (override ? notedAnswer(item, going, pickedWords(item, going, from), from.text) : draftAnswer(item, going, from));

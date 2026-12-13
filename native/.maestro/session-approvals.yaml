@@ -32,11 +32,10 @@ name: Answer a Session's approvals in place
     id: answer-send-demo-ap-q5
     waitToSettleTimeoutMs: 50
 - extendedWaitUntil:
-    visible: "Still to answer: .*"
+    visible:
+      id: answer-left-0
     timeout: 5000
-- extendedWaitUntil:
-    notVisible: "Still to answer: .*"
-    timeout: 8000
+- waitForAnimationToEnd
 - assertVisible:
     id: answer-card-demo-ap-q5
 

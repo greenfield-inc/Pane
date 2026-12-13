@@ -12,9 +12,11 @@ type Draft = Pick<ApprovalDraft, 'text' | 'words'>;
 /**
  * Where a question's own words are kept. Apart from the approval's reply box, so a pick can set them
  * aside while a note made on the full approval stays with its pick. An open question has only the reply box.
+ * It is named by the question's title, also where that is the card's own: words typed for one question
+ * never answer another. An option's box (`optionBox`) keeps its words through a reworded card title.
  */
 export function ownWordsBox(item: NotifyItem, at: number): ReplyBoxName {
-  return item.ui === 'ask' ? 'reply' : optionBox(item, at, '');
+  return item.ui === 'ask' ? 'reply' : `own words\n${at}\n${questionsOf(item)[at]?.title ?? ''}`;
 }
 
 /** The question whose pick gives way to what is typed in `target`; none when the words go with the pick. */
@@ -50,16 +52,23 @@ export function answerBoxes(item: NotifyItem, picks: readonly string[]): ReplyBo
 
 /** What was typed on an open question before a suggestion took its place. */
 const TYPED_BEFORE = 'typed before';
+/** The suggestion that took it. It stands while it is still what the reply box holds. */
+const SUGGESTED = 'suggested';
 
 /** An open question's draft with `label` in its box; '' takes the suggestion off and brings back what was typed before it. */
 export function withSuggestion(item: NotifyItem, draft: ApprovalDraft, label: string): ApprovalDraft {
   const typed = item.suggestions?.includes(draft.text) ? draft.words?.[TYPED_BEFORE] ?? '' : draft.text;
-  return { ...draft, text: label || typed, words: { ...draft.words, [TYPED_BEFORE]: label ? typed : '' } };
+  return { ...draft, text: label || typed, words: { ...draft.words, [TYPED_BEFORE]: label ? typed : '', [SUGGESTED]: label } };
+}
+
+/** Where late words or a late file go: beside a suggestion tapped since they were started, as they would behind a pick. */
+export function landingBox(draft: Draft, box: ReplyBoxName): ReplyBoxName {
+  return box === 'reply' && draft.text && draft.words?.[SUGGESTED] === draft.text ? TYPED_BEFORE : box;
 }
 
 /** Every box this version of the approval can show, whatever is picked. */
 function boxesOf(item: NotifyItem): ReplyBoxName[] {
-  return ['reply', TYPED_BEFORE, ...questionsOf(item).flatMap((question, at) => [
+  return ['reply', TYPED_BEFORE, SUGGESTED, ...questionsOf(item).flatMap((question, at) => [
     ...(takesOwnWords(item) ? [ownWordsBox(item, at)] : []),
     ...question.choices.flatMap(({ label }) => (needsText(item, at, label) ? [optionBox(item, at, label)] : [])),
   ])];
@@ -173,12 +182,17 @@ export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered'>[]
   return { title: questions.length > 1 ? `Send ${questions.length} answers` : 'Send answer', ready };
 }
 
-/** The first question still open, and how a tap on an unfinished Send says so. Null once every question is answered. */
+/** The first question still open, and what a tap on an unfinished Send reads out. Null once every question is answered. */
 export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuestion[]): { at: number; message: string } | null {
   const left = questions.find(question => !question.answered);
   if (!left) return null;
   const name = asksSeveral(item) ? questionsOf(item)[left.at].title : item.title;
-  return { at: left.at, message: left.optionWords ? `Still needs your words: ${name}` : `Still to answer: ${name}` };
+  return { at: left.at, message: `${leftLine(left)}: ${name}` };
+}
+
+/** The line on the question itself, above its options. */
+export function leftLine(question: Pick<PlacedQuestion, 'optionWords'>): string {
+  return question.optionWords ? 'Still needs your words' : 'Still to answer';
 }
 
 /** The box the composer is typing into, on which approval. */

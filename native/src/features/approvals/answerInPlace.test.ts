@@ -106,6 +106,20 @@ describe('a question that changes', () => {
   });
 });
 
+it('treats a reworded title as a new question on a card that asks one thing', () => {
+  const approve: NotifyItem = { ...base, ui: 'approve', title: 'Run it on staging?' };
+  const plain: NotifyItem = { ...base, ui: 'options', title: 'Run it on staging?', choices: [{ label: 'Yes' }, { label: 'No' }] };
+  for (const asked of [approve, plain]) {
+    const box = ownWordsBox(asked, 0);
+    const draft = { text: '', words: { [box]: 'Yes, go ahead' } };
+    expect(draftAnswer(asked, [], draft)).toEqual({ picks: [''], text: 'Yes, go ahead' });
+    const reworded = { ...asked, title: 'Delete the table on production?' };
+    expect(boxStands(reworded, box)).toBe(false);
+    expect(strandedWords(reworded, draft)).toEqual([{ box, text: 'Yes, go ahead' }]);
+    expect(draftAnswer(reworded, [], draft)).toBeNull();
+  }
+});
+
 it('carries what the asker said about a question and the picked option', () => {
   const told: NotifyItem = { ...base, questions: [{ title: 'Merge?', why: ' CI is green. ', choices: [{ label: 'Merge', detail: 'Also deletes the old table' }, { label: 'Wait' }] }] };
   expect(placedQuestions(told, ['Merge'], { text: '' })[0]).toMatchObject({ why: 'CI is green.', pickedDetail: 'Also deletes the old table' });
