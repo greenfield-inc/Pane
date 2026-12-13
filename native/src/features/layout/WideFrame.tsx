@@ -110,6 +110,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
   // Home over a Pane, on a folded phone: 0 closed, 1 open. The Pane recedes to 92%, rounds its
   // corners and dims under it; with Reduce Motion it only dims, and Home fades in (HomeOver).
   const homeOver = useWideLayout(state => state.homeOver);
+  const nothingOpen = useWideLayout(state => state.open === null);
   const over = useSharedValue(0);
   useEffect(() => {
     const duration = reduced ? GLASS_MOTION.crossfade : homeOver ? GLASS_MOTION.homeOver.in : GLASS_MOTION.homeOver.out;
@@ -150,8 +151,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>
-                  {/* Docked Home stops at the open screen: its buttons stay in its bar. */}
-                  <ReachesColumn value={false}><HomeScreen /></ReachesColumn>
+                  {/* Docked Home stops at the open screen, so its buttons stay in its bar; with nothing open the window's strip is free, and Home's buttons go there. */}
+                  <ReachesColumn value={stripInPadding && nothingOpen}><HomeScreen /></ReachesColumn>
                 </ScreenFocus>
               </InColumn>
             </Animated.View>

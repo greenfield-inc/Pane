@@ -9,6 +9,7 @@ import { symbolOn, useTheme } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
+import { InColumn } from './wideLayout';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
 import { nativeMenuItems } from './stripNativeMenu';
 import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
@@ -92,10 +93,17 @@ export function ControlStrip({ children, more, group }: { children?: ReactNode; 
   return <Zones content={content} top={wide ? STRIP_TOP_INNER : STRIP_TOP} />;
 }
 
-/** Hands the focused screen's buttons to the window's strip. */
+/** Hands the focused screen's buttons to the window's strip. Docked Home is no screen of the stack: it has the strip whenever it asks. */
 function Hosted({ store, content }: { store: StripStore; content: StripContent }) {
+  return use(InColumn) ? <HostedContent store={store} content={content} focused /> : <HostedScreen store={store} content={content} />;
+}
+
+function HostedScreen({ store, content }: { store: StripStore; content: StripContent }) {
+  return <HostedContent store={store} content={content} focused={useIsFocused()} />;
+}
+
+function HostedContent({ store, content, focused }: { store: StripStore; content: StripContent; focused: boolean }) {
   const id = useId();
-  const focused = useIsFocused();
   useEffect(() => {
     store.show(id, focused ? content : null);
   });

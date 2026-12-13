@@ -28,7 +28,7 @@ import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
 import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
-import { badgeCount } from '@/features/layout/statusColumn';
+import { badgeCount, hasStatusColumn } from '@/features/layout/statusColumn';
 import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineChips } from '@/features/machines/MachineChips';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
@@ -47,7 +47,7 @@ import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/f
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
-import { useTheme } from '@/theme';
+import { symbolOn, useTheme } from '@/theme';
 import { GroupedRow, Icon, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
@@ -93,6 +93,9 @@ export function HomeScreen() {
   // On the iPhone Duo, Home's buttons are in the sidebar (ControlStrip), and folded its rows stop at the sidebar.
   const strip = useControlStrip();
   const keptSidebar = useSidebarInset();
+  // The same Home on both of the Duo's displays: Recent and Autopilot are buttons, in the sidebar when Home has it and in Home's bar when it doesn't (docked beside an open screen, or over a Pane).
+  const duo = hasStatusColumn(insets);
+  const barButtons = duo && !strip;
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -412,7 +415,7 @@ export function HomeScreen() {
     </GroupedRow>
   );
   // On the iPhone Duo, Recent is a sidebar button, so Pinned leads the list.
-  const recent = recentRows.length > 0 && !strip ? (
+  const recent = recentRows.length > 0 && !duo ? (
     <Card testID="home-recent" style={styles.cardGap}>
       <GroupRow testID="home-recent-header" icon={{ ios: 'clock', android: 'schedule' }} title="Recent" />
       {shownRecent.map(recentRow)}
@@ -507,7 +510,7 @@ export function HomeScreen() {
     <View>
       <StatusTiles counts={counts} fresh={fresh.total} selected={tile} onSelect={selectTile} />
       <View style={styles.below}>
-        {strip ? null : autopilotBars}
+        {duo ? null : autopilotBars}
         {tile === 'needs' ? needsYou
           : tile === 'all' ? (all ? <>{recent}<BoardHeader title={allOffline(feeds) ? 'Last seen' : 'All panes'} count={counts?.all} /></> : allPanes)
           : <BoardHeader title={tileTitle} count={counts?.[tile]} right={<Text variant="rowDetail" tone="muted">Newest first</Text>} />}
@@ -669,6 +672,40 @@ export function HomeScreen() {
             <Icon ios="sidebar.left" android="left_panel_close" size={17} color={theme.colors.text} />
           </Pressable>
         ) : null}
+        {barButtons && openAutopilot && autopilotState ? (
+          <Pressable
+            testID="home-bar-autopilot"
+            accessibilityRole="button"
+            accessibilityLabel={['Autopilot', autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'paused' ? 'paused' : autopilotState.kind === 'sentinel' ? 'Sentinel on' : 'running', autopilotNeeds > 0 ? `${autopilotNeeds} waiting for you` : null].filter(Boolean).join(', ')}
+            hitSlop={4}
+            onPress={openAutopilot}
+            style={({ pressed }) => [styles.roundButton, { backgroundColor: autopilotState.kind === 'start' ? (pressed ? theme.colors.surfacePressed : theme.colors.card) : theme.colors.autopilot, opacity: pressed ? 0.8 : 1 }]}
+          >
+            <Icon
+              ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
+              android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
+              size={17}
+              color={autopilotState.kind === 'start' ? theme.colors.autopilot : symbolOn(theme.colors.autopilot)}
+            />
+            {autopilotNeeds > 0 ? (
+              <View style={[styles.barBadge, { backgroundColor: theme.colors.card, borderColor: theme.colors.autopilot }]}>
+                <Text maxScale={1.2} numberOfLines={1} style={[styles.barBadgeText, { color: theme.colors.text }]}>{badgeCount(autopilotNeeds)}</Text>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
+        {barButtons ? (
+          <Pressable
+            testID="home-bar-recent"
+            accessibilityRole="button"
+            accessibilityLabel="Recent"
+            hitSlop={4}
+            onPress={() => router.push('/recent')}
+            style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
+          >
+            <Icon ios="clock" android="schedule" size={17} color={theme.colors.text} />
+          </Pressable>
+        ) : null}
         {strip ? null : <Pressable
           testID="open-settings"
           accessibilityRole="button"
@@ -742,6 +779,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16, paddingBottom: 8 },
   brand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 },
   brandTitle: { flexShrink: 1, fontSize: 21, letterSpacing: -0.2, fontWeight: '700' },
+  barBadge: { position: 'absolute', top: -4, right: -6, minWidth: 18, height: 18, borderRadius: 9, borderWidth: 1.5, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center' },
+  barBadgeText: { fontSize: 10, lineHeight: 13, fontWeight: '700' },
   roundButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   // The tiles bring their own 12 pt sides; everything below them sits in the same column.
   below: { paddingHorizontal: 12 },
