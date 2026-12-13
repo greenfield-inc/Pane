@@ -1150,6 +1150,29 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+// Both computers have a Session s1: a call sent to the computer the window shows would change the wrong one.
+test('with the window on another computer, this computer\'s Session still lists, switches, undoes and reloads here (T-218)', async ({ page }) => {
+  await openWithProfiles(page, switchedTo('greenfield/planner', 'claude', 'kept'));
+  await page.getByRole('button', { name: 'Session Backup rotation on build-box' }).click();
+  await expect.poll(() => page.evaluate(async () => (await window.electronAPI.config.get()).data?.remoteDaemon?.client)).toMatchObject({ mode: 'remote', activeProfileId: 'build' });
+
+  const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-switch-profile').click();
+  await page.getByTestId('session-switch-choice-profile:greenfield/planner').click();
+  const profileReadsFrom = (await (await mock(page)).evaluate(api => api.getMachineReads())).filter(read => read.channel === 'chat-tab:profiles').map(read => read.machineId);
+  expect([...new Set(profileReadsFrom)]).toEqual(['local']);
+
+  await page.getByRole('status').filter({ hasText: 'Spring sale launch now runs Greenfield planner' }).getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await profileRuns(page)).length).toBe(2);
+  await row.hover();
+  await page.getByRole('button', { name: 'Actions for Spring sale launch' }).click();
+  await page.getByTestId('session-reload-profile').click();
+  await expect.poll(async () => (await profileRuns(page)).map(run => [run.machineId, run.command.type])).toEqual([
+    ['local', 'switch-profile'], ['local', 'switch-profile'], ['local', 'reload-profile'],
+  ]);
+});
+
 test('a switch that starts a new conversation asks first in All machines, and a refusal says why (T-218)', async ({ page }) => {
   await openWithProfiles(page, { success: false, error: 'Claude is still replying. The Session was not switched.' });
   const choose = async () => {
