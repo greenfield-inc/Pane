@@ -28,7 +28,7 @@ interface RowBase {
 }
 
 /**
- * A question that waits on the person: its title, two lines of why, what it would run, and its answers
+ * A question that waits on the person: its title, two lines of why (a longer one ends in …, and the row opens the rest), what it would run, and its answers
  * one tap away. Once answered (`held`) it keeps its place and height for as long as Undo works.
  */
 export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, held, onHeldEnd, ...row }: RowBase & {
@@ -59,8 +59,8 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
     <Row
       {...row}
       title={item.title}
-      // An agent's permission prompt names what it would run there.
-      wholeTitle={item.agentPrompt !== undefined}
+      // Nobody answers what they can't read: beside answers the title wraps. A permission prompt names what it would run there.
+      wholeTitle={offered.kind === 'answers' || item.agentPrompt !== undefined}
       at={at}
       leading={<View style={styles.dotSlot}>{fresh ? <View testID={`${row.testID}-new`} style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}

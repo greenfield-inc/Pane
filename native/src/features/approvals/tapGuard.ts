@@ -1,34 +1,48 @@
-import { createContext, use, useCallback, useLayoutEffect, useRef } from 'react';
+import { createContext, use, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { AccessibilityInfo } from 'react-native';
 
 /** How long answers ignore a tap after what is under the finger may have changed: a second tap aimed at what was there. */
 const SETTLE_MS = 500;
 
-/** Whether what is on screen has stood still long enough to answer. Without a list around it, it always has. */
-export const TapGuard = createContext<() => boolean>(() => true);
+/**
+ * When what is on screen last changed, or null until it has stood still long enough to answer.
+ * Without a list around it, nothing changes.
+ */
+export const TapGuard = createContext<() => number | null>(() => 0);
 
 /**
  * Guards the answer buttons under it (`<TapGuard value={…}>`). `arrangement` names everything that
- * says where they are and what they answer: a row that came, left, moved or changed version changes it.
+ * says where they are and what they answer: a row that came, left, moved or was reworded changes it.
+ * A screen reader's user picks a button, not a spot on the screen, so with one on there is no wait.
  */
-export function useTapGuard(arrangement: string): () => boolean {
+export function useTapGuard(arrangement: string): () => number | null {
   const changedAt = useRef(-Infinity);
+  const spoken = useRef(false);
   useLayoutEffect(() => { changedAt.current = performance.now(); }, [arrangement]);
-  return useCallback(() => performance.now() - changedAt.current >= SETTLE_MS, []);
+  useEffect(() => {
+    const hear = (on: boolean) => { spoken.current = on; };
+    const changes = AccessibilityInfo.addEventListener('screenReaderChanged', hear);
+    void AccessibilityInfo.isScreenReaderEnabled().then(hear);
+    return () => changes.remove();
+  }, []);
+  return useCallback(() => (spoken.current || performance.now() - changedAt.current >= SETTLE_MS ? changedAt.current : null), []);
 }
 
 /**
- * A button that answers. The moment the finger lands decides. A screen reader or a controller
- * activates the button it has chosen, not a place on the screen, so it has no such moment and always goes through.
+ * A button that answers. The finger must land on something that has stood still, and lift before it
+ * changes: the handler that runs is the newest one, and would answer what the person hasn't read.
+ * VoiceOver taps like a finger. A controller, or a reader that presses without a touch, always goes through.
  */
 export function useGuardedPress(onPress: () => void): { onPressIn: () => void; onPress: () => void } {
-  const settled = use(TapGuard);
-  const early = useRef(false);
+  const stoodSince = use(TapGuard);
+  const landed = useRef<{ on: number | null } | null>(null);
   return {
-    onPressIn: () => { early.current = !settled(); },
+    onPressIn: () => { landed.current = { on: stoodSince() }; },
     onPress: () => {
-      const ignored = early.current;
-      early.current = false;
-      if (!ignored) onPress();
+      const touch = landed.current;
+      landed.current = null;
+      if (touch && (touch.on === null || touch.on !== stoodSince())) return;
+      onPress();
     },
   };
 }

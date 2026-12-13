@@ -2,7 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { miniReact } from '@/testing/miniReact';
 
+const reader = vi.hoisted(() => ({ on: false, changed: (_on: boolean): void => undefined }));
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
+vi.mock('react-native', () => ({
+  AccessibilityInfo: {
+    isScreenReaderEnabled: () => Promise.resolve(reader.on),
+    addEventListener: (_event: string, changed: (on: boolean) => void) => { reader.changed = changed; return { remove: () => undefined }; },
+  },
+}));
 
 const { TapGuard, useGuardedPress, useTapGuard } = await import('./tapGuard');
 
@@ -12,7 +19,7 @@ let answers: string[] = [];
 const show = (arrangement: string[]) => {
   const settled = miniReact.render(screen, () => useTapGuard(arrangement.join()));
   // SAFETY: miniReact's contexts hold their value.
-  (TapGuard as unknown as { value: () => boolean }).value = settled;
+  (TapGuard as unknown as { value: () => number | null }).value = settled;
   const top = arrangement[0];
   return miniReact.render(miniReact.create(), () => useGuardedPress(() => void answers.push(top)));
 };
@@ -46,7 +53,33 @@ it('ignores a finger that landed as a new approval arrived on top, however late 
   expect(answers).toEqual(['new']);
 });
 
-it('lets a screen reader answer at once: its activation has no finger landing', () => {
+it('ignores a press that lifts after its approval was reworded under the finger', () => {
+  const screenOf = (words: string, answers: () => void) => {
+    show([words]);
+    return miniReact.render(button, () => useGuardedPress(answers));
+  };
+  const button = miniReact.create();
+  const before = screenOf('version 1', () => void answers.push('v1'));
+  vi.advanceTimersByTime(1_000);
+  before.onPressIn();
+  const after = screenOf('version 2', () => void answers.push('v2'));
+  vi.advanceTimersByTime(800);
+  after.onPress();
+  expect(answers).toEqual([]);
+  tap(after);
+  expect(answers).toEqual(['v2']);
+});
+
+it('doesn’t wait while a screen reader is on, which may tap like a finger', () => {
+  reader.changed(true);
+  tap(show(['b']));
+  expect(answers).toEqual(['b']);
+  reader.changed(false);
+  tap(show(['c']));
+  expect(answers).toEqual(['b']);
+});
+
+it('lets through an activation with no finger landing, as a controller’s', () => {
   show(['b']).onPress();
   expect(answers).toEqual(['b']);
 });

@@ -38,6 +38,20 @@ it('gives the same phases back when nothing changed, so drawing settles', () => 
   expect(holdPhases(phases, [row('a')])).toBe(phases);
 });
 
+it('marks any reworded title, reason, command or option, also without a new version', () => {
+  const asked: NotifyItem = { ...item('a'), ui: 'options', context: 'Why', choices: [{ label: 'Yes', detail: 'Keeps the table' }, { label: 'No' }] };
+  const marks = [
+    asked,
+    { ...asked, title: 'Drop the table?' },
+    { ...asked, context: 'Another reason' },
+    { ...asked, detail: 'psql -c drop' },
+    { ...asked, choices: [{ label: 'Yes, all', detail: 'Keeps the table' }, { label: 'No' }] },
+    { ...asked, choices: [{ label: 'Yes', detail: 'Drops the table' }, { label: 'No' }] },
+  ].map(approvalMark);
+  expect(new Set(marks).size).toBe(marks.length);
+  expect(approvalMark({ ...asked })).toBe(marks[0]);
+});
+
 it('marks a new version and a new state as something else to answer', () => {
   const marks = [item('a'), { ...item('a'), version: 2 }, item('a', 'sent'), item('b')].map(approvalMark);
   expect(new Set(marks).size).toBe(4);
