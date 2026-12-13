@@ -1,5 +1,4 @@
 import { LegendList } from '@legendapp/list/react-native';
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -9,8 +8,8 @@ import { pausedMarkOf, type ToolPanel } from '@shared/types/panels';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 
 import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
-import { useTheme, withAlpha } from '@/theme';
-import { Icon, ListRow, Text } from '@/ui';
+import { useTheme } from '@/theme';
+import { Icon, ListRow, Segments, Text } from '@/ui';
 
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
@@ -118,10 +117,12 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
             <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
           </Pressable>
         </View>
-        <View accessibilityRole="tablist" style={[styles.segments, { backgroundColor: colors.skeleton }]}>
-          <Segment id="chat" title="Chat" selected={segment === 'chat'} onPress={onSegment} />
-          <Segment id="approvals" title="Approvals" count={waiting} selected={segment === 'approvals'} onPress={onSegment} />
-        </View>
+        <Segments<SessionSegment>
+          testIDPrefix="session-segment"
+          selected={segment}
+          onSelect={onSegment}
+          items={[{ id: 'chat', title: 'Chat' }, { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
+        />
         {openTab ? (
           <View testID="session-open-tab" accessible accessibilityRole="header" accessibilityLabel={`${openTab.title}, ${TAB_TYPES[openTab.type].label}`} style={styles.openTab}>
             <Icon {...tabIcon(openTab)} size={15} color={colors.textSecondary} />
@@ -150,37 +151,6 @@ const tabIcon = (panel: ToolPanel) => {
   const { ios, android } = TAB_TYPES[panel.type];
   return { ios, android };
 };
-
-function Segment({ id, title, count = 0, selected, onPress }: { id: SessionSegment; title: string; count?: number; selected: boolean; onPress?: (id: SessionSegment) => void }) {
-  const theme = useTheme();
-  const { colors } = theme;
-  const press = () => {
-    if (selected) return;
-    void Haptics.selectionAsync();
-    onPress?.(id);
-  };
-  return (
-    <Focusable onActivate={press} style={styles.fill}>
-      <Pressable
-        testID={`session-segment-${id}`}
-        accessibilityRole="tab"
-        accessibilityLabel={count > 0 ? `${title}, ${count} waiting` : title}
-        accessibilityState={{ selected }}
-        // 36 drawn, 44 to touch.
-        hitSlop={{ top: 4, bottom: 4 }}
-        onPress={press}
-        style={({ pressed }) => [styles.segment, selected && { backgroundColor: theme.scheme === 'dark' ? withAlpha(colors.text, 0.16) : colors.card, shadowColor: colors.shadow, ...styles.raised }, { opacity: pressed && !selected ? 0.6 : 1 }]}
-      >
-        <Text variant="callout" maxScale={MAX_TEXT_SCALE} numberOfLines={1} tone={selected ? 'primary' : 'secondary'} style={selected ? styles.bold : undefined}>{title}</Text>
-        {count > 0 ? (
-          <View style={[styles.badge, { backgroundColor: colors.warning }]}>
-            <Text testID="session-approvals-count" variant="caption" maxScale={MAX_TEXT_SCALE} style={[styles.badgeText, { color: colors.onWarning }]}>{count > 99 ? '99+' : String(count)}</Text>
-          </View>
-        ) : null}
-      </Pressable>
-    </Focusable>
-  );
-}
 
 const ACTIONS = {
   'new-tab': { title: 'New tab', ios: 'plus', android: 'add' },
@@ -282,14 +252,7 @@ const styles = StyleSheet.create({
   machine: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
   mark: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  fill: { flex: 1 },
   shrink: { flexShrink: 1 },
-  bold: { fontWeight: '600' },
-  segments: { flexDirection: 'row', marginHorizontal: 16, marginTop: 4, padding: 3, borderRadius: 22 },
-  segment: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 17, paddingHorizontal: 8 },
-  raised: { shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } },
-  badge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   openTab: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 24, marginTop: 8, paddingHorizontal: 16 },
   menuLabel: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
 });

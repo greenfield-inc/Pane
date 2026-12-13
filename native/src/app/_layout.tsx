@@ -206,8 +206,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="menu"
           options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }}
         />
-        {/* What waits on you, from Home's Approvals button. */}
-        <Stack.Screen name="approvals" options={{ title: 'Approvals', ...grouped }} />
+        {/* What waits on you, from Home's Approvals button; draws its own bar. */}
+        <Stack.Screen name="approvals" options={{ headerShown: false }} />
         <Stack.Screen
           name="sort-approvals"
           options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }}

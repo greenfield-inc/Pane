@@ -1,7 +1,7 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
-import { use, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { use, useEffect, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { nextNeedsYou, type NeedsYouItem } from '@shared/controller/needsYou';
@@ -25,9 +25,10 @@ import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { Button, Icon, SkeletonSwap, Text } from '@/ui';
+import { Button, Icon, SkeletonSwap } from '@/ui';
 
 import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
+import { Empty, OfflineNote, useClock } from './HomeNotes';
 import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
 import { homeScroll, useHomeView } from './homeView';
 import { SearchField } from './SearchField';
@@ -200,7 +201,7 @@ export function HomeScreen() {
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
-        <OfflineNote {...offlineWords(offline, now)} retryLabel={`Retry ${offline.map(feed => feed.name).join(' and ')}`} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} onRetry={() => offline.forEach(feed => feed.retry())} />
+        <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} />
       ) : null}
       {problems.map(feed => (
         <View key={feed.key} style={styles.note}>
@@ -262,36 +263,6 @@ export function HomeScreen() {
   );
 }
 
-/** The time rows are measured from, moved on every half minute so "now" doesn't stay "now". */
-function useClock(): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
-/** "Mac mini is offline. Its Sessions show what it last sent, at 9:14 AM.", with Retry. */
-function OfflineNote({ title, text, retryLabel, detail, onRetry }: { title: string; text: string; retryLabel: string; detail?: string; onRetry: () => void }) {
-  const theme = useTheme();
-  return (
-    <View testID="home-offline" accessibilityLiveRegion="polite" style={[styles.offline, { backgroundColor: theme.colors.skeleton }]}>
-      <Icon ios="desktopcomputer" android="desktop_windows" size={17} color={theme.colors.textSecondary} />
-      <View style={styles.fill}>
-        <Text variant="subhead" tone="secondary">
-          <Text variant="subhead" tone="secondary" style={styles.bold}>{title}</Text>
-          {` ${text}`}
-        </Text>
-        {detail ? <Text variant="footnote" tone="muted">{detail}</Text> : null}
-      </View>
-      <Pressable testID="home-offline-retry" accessibilityRole="button" accessibilityLabel={retryLabel} hitSlop={12} onPress={onRetry}>
-        <Text variant="subhead" tone="accent" style={styles.bold}>Retry</Text>
-      </Pressable>
-    </View>
-  );
-}
-
 /** Home with no Session to list, and what to do about it. A failed read already says so above. */
 function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {
   const theme = useTheme();
@@ -314,27 +285,8 @@ function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<ty
   );
 }
 
-function Empty({ title, message, action, testID }: { title: string; message: string; action?: ReactNode; testID: string }) {
-  const theme = useTheme();
-  return (
-    <View testID={testID} style={styles.empty}>
-      <View style={[styles.emptyIcon, { backgroundColor: theme.colors.skeleton }]}><Icon ios="bubble.left" android="chat_bubble" size={26} /></View>
-      <Text variant="headline" style={[styles.emptyTitle, styles.center]}>{title}</Text>
-      <Text variant="subhead" tone="muted" style={styles.center}>{message}</Text>
-      {action ? <View style={styles.action}>{action}</View> : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  bold: { fontWeight: '600' },
-  center: { textAlign: 'center' },
   centered: { flexGrow: 1, justifyContent: 'center' },
   note: { marginHorizontal: 16, marginBottom: 8 },
-  offline: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 2, marginHorizontal: 16, marginBottom: 8, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
-  empty: { alignItems: 'center', gap: 6, paddingHorizontal: 44, paddingVertical: 60 },
-  emptyIcon: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  emptyTitle: { fontSize: 18 },
-  action: { marginTop: 12 },
 });
