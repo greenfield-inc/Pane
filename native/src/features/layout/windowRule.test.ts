@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { columnRange, columnWidth, homeColumnWidth, isWide, orientationOf, RAIL_WIDTH } from './windowRule';
+import { columnRange, columnStops, columnWidth, homeColumnWidth, nearestStop, isWide, orientationOf, RAIL_WIDTH } from './windowRule';
 
 describe('the window rule', () => {
   it('draws Home beside the open screen from 600 × 480 dp', () => {
@@ -32,12 +32,23 @@ describe('the window rule', () => {
     expect(columnRange(1280)).toEqual({ min: 240, max: 500 });
   });
 
-  it('uses the dragged width while it fits, and the default until there is one', () => {
+  it('rests Home on a few standard widths: compact, the default and half the window', () => {
+    expect(columnStops(600)).toEqual([280]);
+    expect(columnStops(700)).toEqual([280, 350]);
+    // Compact is too close to the default here to be its own stop.
+    expect(columnStops(852)).toEqual([307, 426]);
+    expect(columnStops(1280)).toEqual([280, 352, 500]);
+    for (const width of [600, 700, 852, 1280]) expect(columnStops(width)).toContain(homeColumnWidth(width, undefined));
+  });
+
+  it('lands a dragged width on the nearest stop, and uses the default until there is one', () => {
     expect(homeColumnWidth(852, undefined)).toBe(307);
-    expect(homeColumnWidth(852, 420)).toBe(420);
+    expect(homeColumnWidth(852, 420)).toBe(426);
+    expect(homeColumnWidth(852, 340)).toBe(307);
     // Saved on a wider window: the open screen still keeps 320 dp.
-    expect(homeColumnWidth(700, 420)).toBe(380);
-    expect(homeColumnWidth(852, 100)).toBe(240);
+    expect(homeColumnWidth(700, 420)).toBe(350);
+    expect(homeColumnWidth(852, 100)).toBe(307);
+    expect(nearestStop([280, 352, 500], 430)).toBe(500);
   });
 
   it('collapses Home to a rail narrower than any column it can be dragged to', () => {

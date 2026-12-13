@@ -18,7 +18,7 @@ import { ColumnHandle } from './ColumnHandle';
 import { HomeOver } from './HomeOver';
 import { columnWidth, hasStatusColumn } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
-import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
+import { columnRange, columnStops, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
 /**
  * The signed-in app's frame. In a wide window Home is docked in a column to the left of the stack;
@@ -174,6 +174,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
             width={column}
             min={range.min}
             max={range.max}
+            stops={columnStops(width)}
             onRelease={(next, v) => {
               // A release on the width it already has starts no flight, so it must leave no speed behind.
               velocity.current = next === column ? 0 : v;
