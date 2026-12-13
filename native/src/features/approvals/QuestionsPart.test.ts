@@ -14,7 +14,7 @@ vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) 
 vi.mock('@/ui', () => ({ Button: 'Button', Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
 vi.mock('@/features/home/HomeNotes', () => ({ OfflineNote: 'OfflineNote' }));
-vi.mock('@/features/notify/NotifySheet', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
+vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: 'UploadReceipts' }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');

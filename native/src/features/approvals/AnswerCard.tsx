@@ -7,7 +7,7 @@ import type { NotifyItem } from '@shared/types/notify';
 import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
-import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
+import { ReplyStatusLines, RevisionLines } from '@/features/notify/QuestionForm';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';

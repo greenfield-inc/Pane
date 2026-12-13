@@ -278,8 +278,8 @@ the first answer from the terminal, Approvals, the strip or the phone wins.
   auto-accept edits", "Yes, and manually approve edits" and "No, keep
   planning".
 - **The phone** lists the prompt under home's **Needs you** with **Yes** and
-  **No**, and its alert carries the same two buttons. The question's sheet has
-  every choice.
+  **No**, and its alert carries the same two buttons. The approval's page
+  has every choice.
 - **Answered in the terminal**: Pane closes the question and lists it in
   Done today as "Answered in the terminal".
 - **The whole command, plan or tool input** is on the card, so Yes never

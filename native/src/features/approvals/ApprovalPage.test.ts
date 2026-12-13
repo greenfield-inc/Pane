@@ -22,7 +22,7 @@ vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false }) }));
-vi.mock('@/features/notify/NotifySheet', () => ({}));
+vi.mock('@/features/notify/QuestionForm', () => ({}));
 vi.mock('@/features/notify/replyDrafts', () => ({ useApprovalReply: () => ({ card: 'c', picks: [], words: [], text: '' }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: 'Notice' }));
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));

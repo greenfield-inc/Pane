@@ -58,7 +58,7 @@ vi.mock('@/features/panes/hooks', () => ({
 vi.mock('./hooks', () => {
   const sent = ([command]: [NotifyRemoteCommand]) => { phone.did.push(command.type); return Promise.resolve(); };
   const useCommand = () => ({ isPending: false, isError: false, mutate: sent, mutateAsync: sent });
-  return { useNotifyCommand: useCommand, useMachineNotifyCommand: useCommand, useNotifyShared: () => ({}), useMachineNotifyShared: () => ({}) };
+  return { useNotifyCommand: useCommand, useMachineNotifyCommand: useCommand, useNotifyShared: () => ({}) };
 });
 
 const { ApprovalCard, QuestionCard } = await import('@/features/chatTab/ChatTabDock');

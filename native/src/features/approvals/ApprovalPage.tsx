@@ -12,7 +12,7 @@ import { useClock } from '@/features/home/HomeNotes';
 import { rowTime } from '@/features/home/homeSessions';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyCommand } from '@/features/notify/hooks';
-import { accepted, QuestionForm } from '@/features/notify/NotifySheet';
+import { accepted, QuestionForm } from '@/features/notify/QuestionForm';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { Notice } from '@/features/panes/PaneKit';
 import { RowTouch } from '@/features/panes/RowTouch';

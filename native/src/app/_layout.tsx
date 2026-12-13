@@ -182,14 +182,6 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen
-          name="pane/[paneId]/notify"
-          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
-        />
-        <Stack.Screen
-          name="notify/[notifyId]"
-          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
-        />
-        <Stack.Screen
           name="pane/[paneId]/new-panel"
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />

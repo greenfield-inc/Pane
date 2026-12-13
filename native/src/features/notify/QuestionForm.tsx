@@ -1,22 +1,14 @@
-import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { originLine } from '@shared/approvalReceipts';
 import { needsText, optionBox, questionsOf } from '@shared/approvalReply';
-import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
+import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyLeaseTarget } from '@shared/types/notify';
 
-import { useHostsStore } from '@/auth/hostsStore';
-import { useDaemon } from '@/daemon';
-
-import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/panes/PaneKit';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
-import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
+import { Icon, Text, TextField } from '@/ui';
 
 import { useApprovalReply } from './replyDrafts';
-import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
-import { type AnsweredHere, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { leaseLengthText, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
 import { answerBoxes, askedTitle, ownWordsBox } from '@/features/approvals/answerInPlace';
 import { summaryItemId } from '@/features/approvals/approvals';
 import { ChangedLine } from '@/features/approvals/ChangedLine';
@@ -24,135 +16,6 @@ import { ReplyBox } from '@/features/approvals/ReplyBox';
 import { useReplyUploads } from '@/features/approvals/ReplyUploads';
 import { useCardVoice } from '@/features/approvals/ReplyVoice';
 import { Focusable } from '@/features/controller/Focusable';
-
-/**
- * One Notify question, drawn like the desktop card (frontend/src/components/notify/NotifyCard.tsx) in the app's sheet chrome.
- * `host` names another saved machine whose question this is.
- */
-export function NotifySheet({ notifyId, host }: { notifyId: string; host?: string }) {
-  const { profile } = useDaemon();
-  const other = useHostsStore(state => (host && host !== profile.id ? state.profiles.find(candidate => candidate.id === host) ?? null : null));
-  const live = useNotifyShared();
-  const remote = useMachineNotifyShared(other);
-  const shared = other ? remote : live;
-  // Set when the host accepts this phone's answer, so the sheet reads "Sent to" before the snapshot catches up.
-  const [answeredHere, setAnsweredHere] = useState<AnsweredHere | null>(null);
-  const onAccepted = (sent: NotifyRemoteCommand) => {
-    // A reply isn't held for Undo: the snapshot shows it being read.
-    if (sent.type !== 'answer' || isReply(sent.answer) || !shared.data) return;
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setAnsweredHere({ epoch: shared.data.epoch, revision: shared.data.revision });
-  };
-  const liveCommand = useNotifyCommand(onAccepted);
-  const remoteCommand = useMachineNotifyCommand(other, onAccepted);
-  const command = other ? remoteCommand : liveCommand;
-  const close = () => router.back();
-  const state = shared.data ? notifySheetState(shared.data, notifyId, answeredHere) : null;
-  // Undone on some screen: the question is open again, and a later answer from elsewhere reads "Answered on".
-  if (answeredHere && state?.kind === 'question') setAnsweredHere(null);
-  const undoing = command.isPending && command.variables[0].type === 'undo';
-  const error = command.isError ? command.error.message : null;
-  const done = state?.kind === 'done' && !undoing && !error;
-
-  useEffect(() => {
-    if (done) router.back();
-  }, [done]);
-
-  if (state?.kind === 'held' || state?.kind === 'done') {
-    const footer = state.kind === 'held' || undoing
-      ? <SheetButton testID="notify-undo" title="Undo" loading={undoing} onPress={() => command.mutate([{ type: 'undo', id: notifyId }])} />
-      : <SheetButton title="Close" onPress={close} />;
-    return (
-      <DialogSheet testID="notify-sheet" connectionBar={!other} title={state.title} onClose={close} footer={footer}>
-        <DialogSection divided={false}>
-          <SentLine summary={state.summary} />
-          {error ? <Notice testID="notify-error" danger message={error} /> : null}
-        </DialogSection>
-      </DialogSheet>
-    );
-  }
-
-  if (!state || state.kind === 'closed') {
-    const message = shared.isError ? shared.error.message : state?.message ?? '';
-    return (
-      <DialogSheet testID="notify-sheet" connectionBar={!other} title="Question" onClose={close} footer={
-        <SkeletonSwap loading={shared.isPending} style={styles.footer} skeleton={<SheetButtonsSkeleton />}>
-          <SheetButton title="Close" onPress={close} />
-        </SkeletonSwap>}>
-        <DialogSection divided={false}>
-          <SkeletonSwap loading={shared.isPending} skeleton={<QuestionSkeleton />}>
-            <Text testID="notify-closed" variant="subhead" tone={shared.isError ? 'danger' : 'secondary'}>{message}</Text>
-          </SkeletonSwap>
-        </DialogSection>
-      </DialogSheet>
-    );
-  }
-
-  const answer: SendAnswer = value => accepted(command.mutateAsync([notifyAnswerCommand(state.item, value)]));
-  return <QuestionSheet item={state.item} machine={other?.label ?? profile.label} otherMachine={Boolean(other)} answer={answer} busy={command.isPending} error={error} onClose={close} />;
-}
-
-function QuestionSheet({ item, machine, otherMachine, answer, busy, error, onClose }: {
-  item: NotifyItem;
-  /** The saved name of the machine that asked. */
-  machine: string;
-  /** It is not the machine the phone is on. */
-  otherMachine: boolean;
-  answer: SendAnswer;
-  busy: boolean;
-  error: string | null;
-  onClose: () => void;
-}) {
-  return (
-    <QuestionForm item={item} answer={answer} busy={busy} otherHost={otherMachine}>
-      {({ fields, actions }) => (
-        <DialogSheet
-          testID="notify-sheet"
-          connectionBar={!otherMachine}
-          title={NOTIFY_KIND_LABEL[item.ui]}
-          onClose={onClose}
-          closeDisabled={busy}
-          footer={actions.length > 0
-            ? actions.map(action => <SheetButton key={action.testID} {...action} style={styles.answer} />)
-            : <SheetButton title="Close" onPress={onClose} disabled={busy} />}
-        >
-          <DialogSection divided={false}>
-            <Text variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, machine)}</Text>
-            <Text testID="notify-title" variant="headline" selectable>{item.title}</Text>
-            {item.context ? <Text variant="subhead" tone="secondary" selectable>{item.context}</Text> : null}
-            <RevisionLines item={item} />
-            <ReplyStatusLines item={item} />
-            {fields}
-            {error ? <Notice testID="notify-error" danger message={error} /> : null}
-          </DialogSection>
-        </DialogSheet>
-      )}
-    </QuestionForm>
-  );
-}
-
-/** A question's body while it loads: where it came from, its title and two lines of context. */
-function QuestionSkeleton() {
-  return (
-    <View testID="notify-skeleton" accessible accessibilityLabel="Loading question" style={styles.bones}>
-      <Skeleton width="45%" height={12} style={styles.footnoteBone} />
-      <Skeleton width="80%" height={18} style={styles.headlineBone} />
-      <Skeleton height={14} style={styles.subheadBone} />
-      <Skeleton width="65%" height={14} style={styles.subheadBone} />
-    </View>
-  );
-}
-
-/** Two answer buttons side by side, in the sheet footer. */
-function SheetButtonsSkeleton() {
-  const theme = useTheme();
-  return (
-    <View style={styles.footer}>
-      <Skeleton height={40} radius={theme.radius.md} style={styles.answer} />
-      <Skeleton height={40} radius={theme.radius.md} style={styles.answer} />
-    </View>
-  );
-}
 
 /** One answer button: Deny, Approve or Send. */
 export interface QuestionAction {
@@ -171,19 +34,17 @@ export type SendAnswer = (answer: NotifyAnswer) => Promise<boolean>;
 export const accepted = (sent: Promise<unknown>): Promise<boolean> => sent.then(() => true, () => false);
 
 /**
- * A question's answer controls, shared by the sheet, the approval card and Autopilot's card:
+ * A question's answer controls, shared by the approval's page and Autopilot's card:
  * `fields` (options, the detail disclosure, suggestions, the reply box with its mic and Send) and
  * `actions` (a secret's and a lease's buttons, or Send where there is no box to hold it). An option
  * is picked with a tap and goes only with Send; one that needs words opens its own box.
  */
-export function QuestionForm({ item, answer, busy, override = false, otherHost = false, children }: {
+export function QuestionForm({ item, answer, busy, override = false, children }: {
   item: NotifyItem;
   answer: SendAnswer;
   busy: boolean;
   /** Answers an answered card again: a fresh draft, with the words as a note on the pick. */
   override?: boolean;
-  /** The question is another saved machine's, so this connection can't copy files to it. */
-  otherHost?: boolean;
   children: (parts: { fields: ReactNode; actions: QuestionAction[] }) => ReactNode;
 }) {
   const theme = useTheme();
@@ -194,7 +55,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
   // A permission prompt and a choice-only question take only their options (F-10).
   const replies = !lease && item.ui !== 'secret' && item.ui !== 'info' && !item.agentPrompt && !item.optionsOnly;
   // A file is copied into the asking Pane's folder, so it needs one, on the computer the phone is on.
-  const attaches = replies && item.source.paneId !== undefined && summaryItemId(item) !== null && !otherHost;
+  const attaches = replies && item.source.paneId !== undefined && summaryItemId(item) !== null;
   // A copy still on its way has no path to send yet.
   const copying = uploads.copying.length > 0;
   const deliver = () => {
@@ -215,7 +76,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
   } else if (item.ui === 'secret') {
     actions = [
       { testID: 'notify-decline', title: 'Decline', disabled: busy, onPress: () => { setSecret(''); void answer({ approved: false }); } },
-      // Sent as typed, then dropped from this sheet's state.
+      // Sent as typed, then dropped from this form's state.
       { testID: 'notify-save-secret', variant: 'primary', title: 'Save securely', loading: busy, disabled: !secret, onPress: () => { void answer({ text: secret }); setSecret(''); } },
     ];
   } else if (!replies && item.ui !== 'info') {
@@ -413,30 +274,9 @@ export function RevisionLines({ item }: { item: NotifyItem }) {
   );
 }
 
-/** The desktop's held line: a check and what was sent. */
-function SentLine({ summary }: { summary?: string }) {
-  const theme = useTheme();
-  return (
-    <View testID="notify-sent" style={styles.sent}>
-      <View style={[styles.check, { backgroundColor: theme.colors.success }]}>
-        <Icon ios="checkmark" android="check" size={12} color={theme.colors.onAccent} />
-      </View>
-      <Text variant="subhead" tone="secondary" numberOfLines={2} style={styles.fill}>{summary ?? 'Your answer'}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   bold: { fontWeight: '600' },
-  answer: { flex: 1 },
-  // The sheet footer's row, so a skeleton's buttons and Close sit where the answers do.
-  footer: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', gap: 12 },
-  // Each bone centered on its text's line: footnote 16, headline 24, subhead 20; the section adds 8 between.
-  bones: { gap: 8 },
-  footnoteBone: { marginVertical: 2 },
-  headlineBone: { marginVertical: 3 },
-  subheadBone: { marginVertical: 3 },
   choices: { gap: 8, marginTop: 4 },
   choice: { borderWidth: 1, overflow: 'hidden' },
   choiceRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10 },
@@ -448,9 +288,7 @@ const styles = StyleSheet.create({
   block: { padding: 12, borderWidth: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1 },
-  sent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   replyStatus: { gap: 2 },
   revision: { gap: 4 },
   leaseRows: { gap: 4 },
-  check: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
 });

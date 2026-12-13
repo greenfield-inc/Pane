@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { rowTime } from '@/features/home/homeSessions';
-import { ReplyStatusLines } from '@/features/notify/NotifySheet';
+import { ReplyStatusLines } from '@/features/notify/QuestionForm';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 

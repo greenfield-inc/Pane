@@ -36,7 +36,7 @@ vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () 
 vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('@/features/notify/AgentPromptActions', () => ({ AgentPromptActions: () => null }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false }), useNotifyShared: () => ({ data: { items: [] } }) }));
-vi.mock('@/features/notify/NotifySheet', () => ({ ReplyStatusLines: () => null, RevisionLines: () => null }));
+vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: () => null, RevisionLines: () => null }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
 vi.mock('@/features/panes/SwipeRow', () => ({ SwipeRow: () => null, useRowMenu: () => ({}), useSwipeRowAccessibility: () => ({}) }));
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));

@@ -11,7 +11,7 @@ import { sinceLabel } from '@/features/allMachines/allMachinesList';
 import { ApprovalActions, QuestionActions } from '@/features/approvals/ApprovalActions';
 import { receiptLines } from '@/features/approvals/approvals';
 import { useNotifyCommand } from '@/features/notify/hooks';
-import { accepted, QuestionForm } from '@/features/notify/NotifySheet';
+import { accepted, QuestionForm } from '@/features/notify/QuestionForm';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { scaleBox, useTheme, withAlpha } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
