@@ -5,7 +5,6 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
-import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
@@ -73,7 +72,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
 
 /** The chat card's two buttons, or the one that opens in full what can't be answered here. */
 function CollapsedActions({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
-  const { live } = useConnectionPresence();
+  const { live } = useAnsweringState();
   const answer = useSendAnswer(item, useApprovalReply(item));
   const recommended = recommendedPicks(item);
   const several = (item.questions?.length ?? 0) > 1;
@@ -90,8 +89,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
-  const { live } = useConnectionPresence();
-  const { target, setTarget } = useAnsweringState();
+  const { live, target, setTarget } = useAnsweringState();
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), answer.send);

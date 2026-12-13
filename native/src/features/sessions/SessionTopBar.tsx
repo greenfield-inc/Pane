@@ -9,7 +9,7 @@ import { pausedMarkOf, type ToolPanel } from '@shared/types/panels';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 
 import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
-import { useTheme } from '@/theme';
+import { useTheme, withAlpha } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
@@ -169,7 +169,7 @@ function Segment({ id, title, count = 0, selected, onPress }: { id: SessionSegme
         // 36 drawn, 44 to touch.
         hitSlop={{ top: 4, bottom: 4 }}
         onPress={press}
-        style={({ pressed }) => [styles.segment, selected && { backgroundColor: theme.scheme === 'dark' ? colors.surfacePressed : colors.card, shadowColor: colors.shadow, ...styles.raised }, { opacity: pressed && !selected ? 0.6 : 1 }]}
+        style={({ pressed }) => [styles.segment, selected && { backgroundColor: theme.scheme === 'dark' ? withAlpha(colors.text, 0.16) : colors.card, shadowColor: colors.shadow, ...styles.raised }, { opacity: pressed && !selected ? 0.6 : 1 }]}
       >
         <Text variant="callout" maxScale={MAX_TEXT_SCALE} numberOfLines={1} tone={selected ? 'primary' : 'secondary'} style={selected ? styles.bold : undefined}>{title}</Text>
         {count > 0 ? (
