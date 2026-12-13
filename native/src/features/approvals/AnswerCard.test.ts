@@ -30,6 +30,7 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unkn
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: false, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
+const { TapGuard } = await import('./tapGuard');
 
 let count = 0;
 let item: NotifyItem;
@@ -105,4 +106,29 @@ it('offers no Send while the computer is away', () => {
   expect(find(`answer-send-${item.id}`)).toBeUndefined();
   expect(words('answer-offline')).toBe('You can answer when Mac mini is back online.');
   expect(find(`answer-recommended-${item.id}`, true)?.props.disabled).toBe(true);
+});
+
+it('ignores a tap on an option or Send while the card has only just moved under the finger', () => {
+  // SAFETY: miniReact's contexts hold their value.
+  const guard = TapGuard as unknown as { value: () => boolean };
+  const always = guard.value;
+  const tap = (testID: string) => {
+    const button = find(testID);
+    // SAFETY: a button's handlers take nothing here.
+    const { onPressIn, onPress } = button?.props as { onPressIn: () => void; onPress: () => void };
+    onPressIn();
+    onPress();
+  };
+  item = { ...item, ui: 'approve', questions: undefined };
+  guard.value = () => false;
+  try {
+    tap('answer-option-0-0');
+    press('answer-option-0-0');
+    tap(`answer-send-${item.id}`);
+    expect(phone.sent).toEqual([]);
+  } finally {
+    guard.value = always;
+  }
+  tap(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([{ picks: ['Approve'] }]);
 });
