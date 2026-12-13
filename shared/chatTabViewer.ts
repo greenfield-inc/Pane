@@ -228,7 +228,11 @@ export class ChatTabViewer {
       const finishedStarting = this.state.view?.status === 'starting' && view.status !== 'starting';
       if (finishedStarting) switchMark('chat:ready', { panelId: this.panelId });
       this.publish({ view: { ...view, transcript: undefined } });
-      if ((newGeneration || finishedStarting) && view.status !== 'starting') void this.resync();
+      if ((newGeneration || finishedStarting) && view.status !== 'starting') {
+        // A read already on its way can hold the tab as it was before this: its answer must not be the last.
+        if (this.loading) this.resyncNeeded = true;
+        else void this.resync();
+      }
     });
     const reconnect = client.onReconnect?.(() => { void this.refresh(); });
     this.detach = () => { events(); states(); reconnect?.(); };
