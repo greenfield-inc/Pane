@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentTerminalCommand } from '../../../../shared/agents';
 import { AGENT_FARM_RESUME } from '../../../../shared/types/customCommandResume';
-import { imagesBlocked, opensInChat, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { firstMessageRequest, imagesBlocked, opensInChat, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
 
 const here: FirstMessageTarget = {
   here: true, machineName: 'This computer', runtimes: { distributions: [], promptAtLaunch: true, chatTabs: true },
@@ -43,5 +43,30 @@ describe('Create New first message delivery (T-63)', () => {
     // A remote Pane from before T-63 doesn't say: sent as before.
     expect(textBlocked({ ...windows, here: false, machineName: 'win-box', runtimes: { distributions: [] } })).toBeUndefined();
     expect(textBlocked({ ...windows, here: false, machineName: 'win-box' })).toMatch(/^On win-box .* on win-box,/);
+  });
+});
+
+describe('the classic New Session form\'s prompt', () => {
+  const template = { mode: 'generated' as const, initialTemplate: 'x {id}', resumeTemplate: 'x --resume {id}' };
+
+  it('rides on the create as the opening prompt the agent is sent once', () => {
+    expect(firstMessageRequest({ message: ' Close the refund backlog.\n', customResume: null, launchEdited: false })).toEqual({
+      openingPrompt: "Pane sent this once, with the person's first message from New Session:\n\nClose the refund backlog.",
+      customResume: null,
+    });
+  });
+
+  it('sends nothing when the field is empty, and keeps the launch settings as they were', () => {
+    expect(firstMessageRequest({ message: '  ', customResume: template, launchEdited: false })).toEqual({ customResume: template });
+  });
+
+  it('leaves out the default custom resume, which would start the agent without the prompt', () => {
+    expect(firstMessageRequest({ message: 'Fix it', customResume: template, launchEdited: false })).toMatchObject({ customResume: null, openingPrompt: expect.stringContaining('Fix it') });
+  });
+
+  it('refuses a prompt with a custom resume the person set themselves, and sends neither', () => {
+    const request = firstMessageRequest({ message: 'Fix it', customResume: template, launchEdited: true });
+    expect(request.blocked).toMatch(/can't take a first message/);
+    expect(request.openingPrompt).toBeUndefined();
   });
 });

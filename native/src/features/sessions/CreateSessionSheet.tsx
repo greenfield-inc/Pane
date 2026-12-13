@@ -8,6 +8,7 @@ import {
   type OrchestrationSessionCreateInput,
   type OrchestrationSessionListResult,
   type OrchestrationSessionView,
+  type SessionRuntimes,
 } from '@shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '@shared/types/paneChat';
 import type { RemotePaneConnectionProfile, RemotePwaAffordances, RemotePwaSessionAgents } from '@shared/types/remoteDaemon';
@@ -19,22 +20,22 @@ import { Notice } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
-import { agentChoice, sessionCreateInput } from './createSession';
+import { agentChoice, promptBlocked, sessionCreateInput } from './createSession';
 import { sessionsUnavailable, sessionViewArgs } from './hooks';
 
 /** Older hosts do not report their agents; the host still rejects one it cannot run. */
 const ALL_AGENTS: RemotePwaSessionAgents = { agents: [...CONFIGURED_AGENT_IDS], defaultAgent: DEFAULT_PANE_CHAT_AGENT };
 
 /**
- * New's Session form for any saved machine: what the Session is for and a name, both optional,
+ * New's Session form for any saved machine: a first prompt for the agent and a name, both optional,
  * then one collapsed Advanced section with that machine's agents and whatever `advanced` adds
  * (the machine picker, when the sheet shows the machine as one line). Create goes to that machine.
- * `purpose` is held by the sheet, so picking another machine keeps what was typed.
+ * `prompt` is held by the sheet, so picking another machine keeps what was typed.
  */
-export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced, onCreated }: {
+export function CreateSessionForm({ machine, prompt, onPromptChange, advanced, onCreated }: {
   machine: RemotePaneConnectionProfile;
-  purpose: string;
-  onPurposeChange: (purpose: string) => void;
+  prompt: string;
+  onPromptChange: (prompt: string) => void;
   advanced?: ReactNode;
   onCreated: (sessionId: string) => void;
 }) {
@@ -43,6 +44,8 @@ export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced,
   const { profile: current } = useDaemon();
   const sessions = useMachineQuery<OrchestrationSessionListResult>(machine, 'orchestration-sessions:list', [], { retry: false });
   const affordances = useMachineQuery<RemotePwaAffordances>(machine, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
+  // An older Pane has no answer; the prompt is then sent as before.
+  const runtimes = useMachineQuery<SessionRuntimes>(machine, 'orchestration-sessions:runtimes', [], { retry: false, staleTime: 5 * 60_000 });
   const send = useMachineCommand();
   const create = useMutation({
     mutationKey: CREATE_ON_MACHINE,
@@ -68,9 +71,11 @@ export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced,
   const agent = pickedAgent ?? sessionAgents.defaultAgent;
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
 
+  const blocked = promptBlocked({ prompt, agent, runtimes: runtimes.data, machine: machine.label });
+
   const submit = () => {
-    if (create.isPending) return;
-    create.mutate(sessionCreateInput({ name, purpose, agent, defaultName }));
+    if (create.isPending || blocked) return;
+    create.mutate(sessionCreateInput({ name, prompt, agent, defaultName }));
   };
 
   const fieldColors = { color: theme.colors.text, borderRadius: theme.radius.md, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised };
@@ -83,16 +88,16 @@ export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced,
     <View testID="new-session-sheet" style={styles.form}>
       <View style={styles.fields}>
         <TextInput
-          testID="new-session-purpose"
-          accessibilityLabel="What is this Session for? (optional)"
-          value={purpose}
-          placeholder="What is this Session for? (optional)"
+          testID="new-session-prompt"
+          accessibilityLabel={`First message to ${PANE_CHAT_AGENT_LABELS[agent]} (optional)`}
+          value={prompt}
+          placeholder={`Ask ${PANE_CHAT_AGENT_LABELS[agent]} to start on something (optional)`}
           placeholderTextColor={theme.colors.textMuted}
           selectionColor={theme.colors.accent}
           autoFocus
           multiline
-          onChangeText={onPurposeChange}
-          style={[theme.typography.body, styles.field, styles.purpose, fieldColors]}
+          onChangeText={onPromptChange}
+          style={[theme.typography.body, styles.prompt, fieldColors]}
         />
         <TextInput
           testID="new-session-name"
@@ -140,11 +145,13 @@ export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced,
       </AdvancedSection>
 
       {/* An unconfirmed create says to check the list before trying again. */}
+      {blocked ? <Notice testID="new-session-blocked" message={blocked} /> : null}
       {create.isError ? <Notice testID="new-session-error" danger message={create.error.message} /> : null}
       <Button
         testID="new-session-create"
         title={create.isPending ? 'Starting…' : `Start Session on ${machine.label}`}
         loading={create.isPending}
+        disabled={!!blocked}
         onPress={submit}
       />
     </View>
@@ -154,14 +161,14 @@ export function CreateSessionForm({ machine, purpose, onPurposeChange, advanced,
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   bold: { fontWeight: '600' },
-  // Tight, so Start stays above the keyboard on a phone with the purpose focused.
+  // Tight, so Start stays above the keyboard on a phone with the prompt focused.
   form: { gap: 16 },
   fields: { gap: 10 },
   section: { gap: 8 },
   // h-12 rounded-md border bg-surface-secondary px-3.
   field: { height: 48, paddingHorizontal: 12, borderWidth: 1 },
-  // Three lines of a first prompt; longer ones scroll inside the field.
-  purpose: { height: 84, paddingTop: 12, paddingBottom: 12, textAlignVertical: 'top' },
+  // Three lines to start with; grows with the prompt to about eight, then scrolls inside the field.
+  prompt: { paddingHorizontal: 12, borderWidth: 1, minHeight: 84, maxHeight: 200, paddingTop: 12, paddingBottom: 12, textAlignVertical: 'top' },
   agents: { gap: 8 },
   agent: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 12, borderWidth: 1 },
 });

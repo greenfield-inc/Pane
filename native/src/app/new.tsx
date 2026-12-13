@@ -50,7 +50,7 @@ function NewSheet() {
   const [kind, setKind] = useState<Kind>(params.kind ?? 'session');
   const [changing, setChanging] = useState(false);
   // Held here, so picking another machine (whose form starts over) keeps what was typed.
-  const [purpose, setPurpose] = useState('');
+  const [prompt, setPrompt] = useState('');
   const machine = saved.find(candidate => candidate.key === (pickedKey ?? start.key)) ?? current ?? saved[0];
   // The hint explains the selection only while the last pick made it.
   const lastPick = pickedKey === null && start.fromLastPick ? machine : undefined;
@@ -158,8 +158,8 @@ function NewSheet() {
             <CreateSessionForm
               key={machine.key}
               machine={machine.profile}
-              purpose={purpose}
-              onPurposeChange={setPurpose}
+              prompt={prompt}
+              onPromptChange={setPrompt}
               advanced={row === 'line' ? picker : undefined}
               onCreated={sessionId => created({ sessionId })}
             />
