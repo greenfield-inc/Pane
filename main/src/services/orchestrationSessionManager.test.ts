@@ -618,6 +618,27 @@ describe('OrchestrationSessionManager', () => {
         expect(fixture.store.read().sessions.find(session => session.id === id)).toEqual(before);
       }));
 
+      // T-220: the Session is checked again under the lock, since another window can change it while the snapshot is written.
+      it.each(['switch', 'reload'] as const)('refuses a %s whose Session changed while it waited, and keeps that change', async action => withChatTabs(async (fixture, farm) => {
+        const port = chatTabs();
+        fixture.manager.attachChatTabs(port);
+        const created = await fixture.manager.create({ name: 'Changes meanwhile', agent: 'claude' });
+        const id = created.session.id;
+        const seen = { agent: 'claude' as const, ref: 'pane/claude' };
+        const take = farm.snapshot.getMockImplementation();
+        if (!take) throw new Error('The snapshot mock has no implementation');
+        farm.snapshot.mockImplementationOnce(async folder => {
+          await switchTo(fixture, id, 'greenfield/orchestrator', 'kept');
+          port.relaunch.mockClear();
+          return take(folder);
+        });
+        await expect(action === 'switch'
+          ? fixture.manager.switchProfile({ sessionId: id }, { ref: 'greenfield/product-researcher', expect: { ...seen, effect: 'new-conversation' } })
+          : fixture.manager.reloadProfile({ sessionId: id }, 'user', seen)).rejects.toMatchObject({ code: 'SESSION_PROFILE_CHANGED', message: expect.stringContaining('changed since you chose') });
+        expect(port.relaunch).not.toHaveBeenCalled();
+        expect(fixture.store.read().sessions.find(session => session.id === id)).toMatchObject({ agentProfile: { ref: 'greenfield/orchestrator' } });
+      }));
+
       // Review F-3: a new conversation is given the whole outgoing one, or the switch doesn't happen.
       it('refuses a switch whose outgoing conversation can\'t be saved, and says so when it was empty', async () => withChatTabs(async fixture => {
         const port = chatTabs();

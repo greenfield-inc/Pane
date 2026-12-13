@@ -59,6 +59,6 @@ export function machineProfileHost(machineId: string, machineName: string): Sess
  */
 export function profileChangeBlockedReason(machineId: string, machineName: string, allowed: boolean | undefined): string | null {
   if (machineId === LOCAL_MACHINE_ID || allowed) return null;
-  if (allowed === false) return `${machineName} doesn't know this computer as yours, so this Session's profile changes only there. If both are yours, turn on This is my computer for this one in Settings › Remote Access › Computers on ${machineName}, then restart Pane here.`;
+  if (allowed === false) return `${machineName} doesn't know this computer as yours, so this Session's profile changes only there. If both are yours, turn on This is my computer for this one in Settings › Remote Access › Computers on ${machineName} (off and on again if it is on), then restart Pane here.`;
   return `This Session runs on ${machineName}, and its profile changes only there. Open Pane on ${machineName} and right-click the Session.`;
 }

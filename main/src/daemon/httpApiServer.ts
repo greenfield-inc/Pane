@@ -21,7 +21,7 @@ import {
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
-import { isOwnLinkedComputer, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
+import { isOwnCaller, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
 import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
@@ -1847,17 +1847,15 @@ export class PaneRemoteHttpApiServer {
   }
 
   /**
-   * Whether a request is proved to come from the owner's own full-access device: their Tailscale login
-   * with no token, or the token of a linked computer that is theirs (`isOwnLinkedComputer`). Every other
-   * caller is not: glasses; a Read only device; a paired phone or connection code, whose token doesn't say whose device holds it
-   * (a teammate can scan a code too); a computer not marked as the owner's; a web page let in without pairing.
+   * Whether a request is proved to come from the owner's own full-access device: their Tailscale login,
+   * or the token of a linked computer they marked as theirs (`isOwnCaller`). Every other caller is not:
+   * glasses; a Read only device; a paired phone or connection code, whose token doesn't say whose device
+   * holds it (a teammate can scan a code too); a web page let in without pairing.
    */
   private isOwnerDevice(request: IncomingMessage, auth: RemoteRequestAuthResult): boolean {
     if (!auth.ok || accessOf(auth) !== 'full') return false;
-    const ownerLogin = this.workspaceOwnerLogin(request) !== null;
-    if (!auth.client) return ownerLogin;
-    return auth.client.kind === 'computer' && auth.client.computerId !== undefined
-      && isOwnLinkedComputer(this.getRemoteConfig().client.computers, auth.client.computerId, ownerLogin);
+    if (auth.client && (auth.client.kind !== 'computer' || auth.client.computerId === undefined)) return false;
+    return isOwnCaller(this.getRemoteConfig().client.computers, auth.client, this.workspaceOwnerLogin(request) !== null);
   }
 
   /**

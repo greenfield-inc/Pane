@@ -52,6 +52,14 @@ export function SessionProfileMenuItems({ session, blocked = null, computer, rea
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { if (!session) setSubmenu(null); }, [session]);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  // The computer can stop taking changes while the list is open (a reconnect): the list goes, and its reason shows.
+  useEffect(() => {
+    if (!blocked) return;
+    clearTimeout(hoverTimer.current);
+    if (!submenu) return;
+    itemRef.current?.focus();
+    setSubmenu(null);
+  }, [blocked, submenu]);
   const open = (focus: boolean) => {
     if (blocked) return;
     const bounds = itemRef.current?.getBoundingClientRect();
@@ -111,7 +119,7 @@ export function SessionProfileMenuItems({ session, blocked = null, computer, rea
     </PopoverButton>
     {blocked && <p id={blockedId} data-testid="session-profile-blocked" className="whitespace-normal px-3 pb-1 pl-9 text-[11px] leading-tight text-text-tertiary">{blocked}</p>}
     <div role="separator" className="my-1 border-t border-border-primary" />
-    {session && submenu && (
+    {session && submenu && !blocked && (
       <SwitchProfileSubmenu
         session={session}
         x={submenu.x}
@@ -120,7 +128,7 @@ export function SessionProfileMenuItems({ session, blocked = null, computer, rea
         autoFocus={submenu.focus}
         readProfiles={readProfiles}
         computer={computer}
-          onBack={back}
+        onBack={back}
         onPick={choice => { setSubmenu(null); onClose(); onSwitch(session, choice); }}
       />
     )}

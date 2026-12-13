@@ -1208,6 +1208,28 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
+test('an open Switch profile list closes, and the reason shows, when the computer stops taking changes (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: true });
+  const allow = async (profileChanges: boolean | undefined) => (await mock(page)).evaluate((api, states) => api.emitMachineEvent({ type: 'machines', machines: states }),
+    machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges } : machine));
+  const item = page.getByTestId('session-switch-profile');
+  const submenu = page.getByTestId('session-switch-profile-menu');
+  await menuOfBackupRotation(page);
+  for (const answer of [false, undefined]) {
+    await item.click();
+    await expect(submenu).toBeVisible();
+    await allow(answer);
+    await expect(submenu).toHaveCount(0);
+    await expect(page.getByTestId('session-profile-blocked')).toBeVisible();
+    await expect(item).toBeFocused();
+    await allow(true);
+    // It doesn't open again by itself.
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await expect(submenu).toHaveCount(0);
+  }
+  expect(await profileRuns(page)).toEqual([]);
+});
+
 test('a computer that doesn\'t know this one as its owner\'s keeps both items disabled, and says how to change that (T-220)', async ({ page }) => {
   await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: false });
   await menuOfBackupRotation(page);

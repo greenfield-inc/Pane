@@ -66,6 +66,8 @@ export interface RemoteComputer {
   mineRelay?: { computerId: string; fingerprint: string };
   /** "This is my computer" in Settings › Remote Access, when the person set it; it wins over `mine` both ways. */
   mineOverride?: boolean;
+  /** The link the person turned `mineOverride` on for: its client record here and the relay id on it. Absent when the computer had none of its own. */
+  mineLink?: { clientId: string; computerId: string };
   routes: ComputerRoute[];
 }
 
@@ -115,11 +117,13 @@ const computerSchema = boundary.object({
   mine: boundary.optional(boundary.json),
   mineOverride: boundary.optional(boundary.json),
   mineRelay: boundary.optional(boundary.json),
+  mineLink: boundary.optional(boundary.json),
   routes: boundary.array(boundary.json),
 });
 
 const osSchema = boundary.enumeration('macOS', 'Windows', 'Linux');
 const mineSchema = boundary.literal('tailscale');
+const mineLinkSchema = boundary.object({ clientId: boundary.nonEmptyString, computerId: boundary.nonEmptyString });
 const relayKeySchema = boundary.object({ computerId: boundary.nonEmptyString, fingerprint: boundary.nonEmptyString });
 
 const reportSchema: BoundarySchema<ComputerRoutesReport> = boundary.object({
@@ -156,7 +160,7 @@ export function decodeComputers(value: JsonValue | undefined, log: (line: string
       log(`[computers] dropped saved computer ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
       return [];
     }
-    const { os, mine, mineOverride, mineRelay, routes: savedRoutes, ...fields } = saved;
+    const { os, mine, mineOverride, mineRelay, mineLink, routes: savedRoutes, ...fields } = saved;
     const routes = savedRoutes.flatMap((route) => {
       try {
         return [decodeBoundary(route, routeSchema)];
@@ -175,6 +179,8 @@ export function decodeComputers(value: JsonValue | undefined, log: (line: string
     if (decodeOptionalBoundary(mine, mineSchema)) computer.mine = 'tailscale';
     const override = decodeOptionalBoundary(mineOverride, boundary.boolean);
     if (override !== undefined) computer.mineOverride = override;
+    const link = decodeOptionalBoundary(mineLink, mineLinkSchema);
+    if (link && override === true) computer.mineLink = link;
     const bound = decodeOptionalBoundary(mineRelay, relayKeySchema);
     if (bound && computer.mine) computer.mineRelay = bound;
     return [computer];
@@ -282,17 +288,33 @@ export function isOwnComputer(computer: Pick<RemoteComputer, 'routes' | 'mine' |
   return computer.mineOverride ?? computer.mine === 'tailscale';
 }
 
+/** The link (client record) a computer calls this one with. */
+interface ComputerLink { id: string; computerId?: string }
+
 /**
- * Whether the linked computer with this relay id is the person's own (D-500): never when they turned
- * "This is my computer" off; else when it called with their Tailscale login (`ownerLogin`), they turned
- * the switch on, or its saved Tailscale mark was proved for that same relay id. A link alone doesn't say
- * whose computer it is, so one with none of these is not.
+ * Whether the person marked this saved computer as theirs for this very link: "This is my computer" is
+ * on, and was turned on while the computer held this client record under the same relay id. A link made
+ * since, by anyone, is another record, so the mark doesn't cover it until the person sets it again.
  */
-export function isOwnLinkedComputer(computers: readonly RemoteComputer[], relayId: string, ownerLogin: boolean): boolean {
-  const linked = computers.filter((computer) => computer.routes.some((route) => route.relay?.computerId === relayId));
-  if (linked.some((computer) => computer.mineOverride === false)) return false;
-  return ownerLogin || linked.length > 0 && linked.every((computer) => isOwnComputer(computer)
-    && (computer.mineOverride === true || computer.mineRelay?.computerId === relayId));
+export function isMarkedLink(computer: RemoteComputer, link: ComputerLink): boolean {
+  return computer.mineOverride === true && isOwnComputer(computer)
+    && computer.mineLink?.clientId === link.id && computer.mineLink.computerId === link.computerId;
+}
+
+/**
+ * Whether a caller on another computer is the person's own device. Their Tailscale login (`ownerLogin`)
+ * proves it only while no saved computer has "This is my computer" turned off: a login doesn't say which
+ * computer is calling, so with one off it could be that one. A link's token proves only the link, so the
+ * computer must be saved here under the link's relay id, and then the login or the
+ * person's mark on that very link (`isMarkedLink`) decides. A Tailscale mark alone doesn't: it says whose
+ * the computer is, not that the computer is what holds the token.
+ */
+export function isOwnCaller(computers: readonly RemoteComputer[], link: ComputerLink | null, ownerLogin: boolean): boolean {
+  const loginProves = ownerLogin && !computers.some((computer) => computer.mineOverride === false);
+  if (!link) return loginProves;
+  const linked = computers.filter((computer) => computer.routes.some((route) => route.relay !== undefined && route.relay.computerId === link.computerId));
+  // Turned off fails both: the login proves nothing while one is off, and off is no mark.
+  return linked.length > 0 && (loginProves || linked.every((computer) => isMarkedLink(computer, link)));
 }
 
 /** One route of a computer in the shape the connection code takes: the profile id is the computer's. */
@@ -528,7 +550,9 @@ export function applyRoutesReport(
     const remaining = computers.map((candidate) => (candidate.id === computerId
       ? { ...candidate, routes: candidate.routes.filter((route) => route.id !== via.id) }
       : candidate)).filter((candidate) => candidate.routes.length > 0);
-    return upsertComputer(remaining, { machineId: proven ? report.machineId : undefined, label: report.name, os: report.os, routes: [via, ...found] });
+    const moved = upsertComputer(remaining, { machineId: proven ? report.machineId : undefined, label: report.name, os: report.os, routes: [via, ...found] });
+    // Turned off stays off, whatever install id the computer reports next.
+    return computer.mineOverride === false ? { ...moved, computers: moved.computers.map((candidate) => (candidate.id === moved.id ? turnedOff(candidate) : candidate)) } : moved;
   }
   const reported = new Set(found.map((route) => route.id));
   const kept = computer.routes.filter((route) => route.source !== 'found' || reported.has(route.id) || route.id === via.id);
@@ -538,6 +562,7 @@ export function applyRoutesReport(
   // Another saved record with this install id and the key this route just checked is the same computer: fold it in.
   const twin = confirmed ? holder : undefined;
   if (twin) updated.routes = withRoutes(updated.routes, twin.routes);
+  const folded = twin?.mineOverride === false ? turnedOff(updated) : updated;
   const ownNames = new Set(provedYours ? found.flatMap((route) => (route.tailnetMachine && route.tailnetDomain ? [tailnetKey(route.tailnetMachine, route.tailnetDomain)] : [])) : []);
   // Another record's route under one of those names that a host reported (`found`) was a claim, and goes. A route
   // the person or this computer saved stays, and a record is never deleted: one left with no other route keeps it (review S-10).
@@ -548,9 +573,15 @@ export function applyRoutesReport(
     return routes.length === candidate.routes.length || routes.length === 0 ? candidate : { ...candidate, routes };
   };
   return {
-    computers: computers.filter((candidate) => candidate !== twin).map((candidate) => (candidate.id === computerId ? updated : withoutClaims(candidate))),
+    computers: computers.filter((candidate) => candidate !== twin).map((candidate) => (candidate.id === computerId ? folded : withoutClaims(candidate))),
     id: computerId,
   };
+}
+
+/** A computer with "This is my computer" turned off. */
+function turnedOff(computer: RemoteComputer): RemoteComputer {
+  const { mineLink: _mineLink, ...rest } = computer;
+  return { ...rest, mineOverride: false };
 }
 
 function tailnetKey(machine: string, domain: string): string {

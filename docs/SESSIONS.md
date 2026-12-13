@@ -166,19 +166,30 @@ other computers. There the list is that computer's profiles, the change runs on 
 the sheet before a new conversation names the computer and the provider that gets the
 transcript. A window switched to that computer offers the same. The Session's computer
 decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request reached it:
-- your Tailscale login, with no pairing token; or
-- the token of a linked computer that is yours: it called with your Tailscale login, its
-  saved Tailscale mark was proved for the same relay id, or **This is my computer** is on
-  for it there. The switch turned off refuses it whatever Tailscale says.
+- your Tailscale login, while **This is my computer** is turned off for no saved computer.
+  The login doesn't say which computer is calling, so with one off it proves nothing; or
+- the token of a linked computer you marked: **This is my computer** is turned on for it
+  there. The mark covers the link it had then (`RemoteComputer.mineLink`: the client record
+  and its relay id). A link made again, or by another device, isn't covered until you turn
+  the switch off and on; one another device made never is, so link the two directly.
+
+A linked computer calling with both needs a saved relay route here, and then either one.
+A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
+link's token. So while any computer is off, your other devices need their own mark to
+change profiles. Off lasts as long as the computer's saved entry.
 
 Everyone else is refused: teammates, Read only devices, paired phones and connection
-codes (their token doesn't say whose device holds it), glasses, a linked computer nothing
-says is yours, and a request that names an agent's tab. It says yes or no when a computer
-connects (`MachineState.profileChanges`); on no, or from an older Pane, which says nothing,
-both items are disabled with the reason and nothing is sent. A Read only computer's
-Sessions have no menu. The host checks what a request states, not that a person saw the
-sheet: a program that holds your computer's token or Tailscale login and calls the API
-itself, naming no tab, looks the same as a click.
+codes (their token doesn't say whose device holds it), glasses, a browser, and a request
+that names an agent's tab. The Session's computer says yes or no when a computer connects
+(`MachineState.profileChanges`) and decides again on every request; on no, or from an older
+Pane, which says nothing, both items are disabled with the reason and nothing is sent. A
+Read only computer's Sessions have no menu.
+
+Two limits. The host checks what a request states, not that a person saw the sheet: a
+program that holds your computer's token or Tailscale login and calls the API itself,
+naming no tab, looks the same as a click. And this guards the menu's commands only: a
+device with full access can already run commands on the computer
+([QR_PAIRING.md](QR_PAIRING.md)), so it doesn't contain one.
 
 - Between Claude profiles the switch happens at once and the conversation goes on
   (ACP `session/load` re-reads the Session folder's instructions, the profile's

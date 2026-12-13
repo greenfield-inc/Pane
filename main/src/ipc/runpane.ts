@@ -6615,7 +6615,7 @@ export function refuseProfileChangeUnlessOwner(outcome: string): void {
   if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
   throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
     `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
-    'Right-click the Session in Pane on the computer it runs on. If you own both computers, turn on This is my computer for the other one there, in Settings › Remote Access › Computers, then reconnect.');
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, turn on This is my computer for the other one there, in Settings › Remote Access › Computers (off and on again if it is on), then reconnect.');
 }
 
 /**

@@ -34,6 +34,8 @@ export interface ComputerRowProps {
   onSetMine: (mine: boolean | null) => Promise<string | null>;
   /** Tailscale is signed out or missing here, so its owner check can't run. */
   tailscaleSignedOut?: boolean;
+  /** "This is my computer" covers the link it has now, so it may change Session profiles here. */
+  changesProfiles?: boolean;
   onUnlink: () => void;
   onDetails: () => void;
   /** Under the row: the active computer's last error and its fixes. */
@@ -43,7 +45,7 @@ export interface ComputerRowProps {
 }
 
 /** One computer in Settings › Remote Access › Computers: its routes as pills, and its detail when expanded. */
-export function ComputerRow({ machine, expanded, onToggle, disabled, busy, password, onPasswordChange, onPasswordCancel, onPick, onLink, onAddRoute, onReorder, onSetMine, tailscaleSignedOut = false, onUnlink, onDetails, footer, localDetail }: ComputerRowProps) {
+export function ComputerRow({ machine, expanded, onToggle, disabled, busy, password, onPasswordChange, onPasswordCancel, onPick, onLink, onAddRoute, onReorder, onSetMine, tailscaleSignedOut = false, changesProfiles = false, onUnlink, onDetails, footer, localDetail }: ComputerRowProps) {
   const dimmed = machine.presence === 'dimmed';
   const computer = machine.computer;
   const detailId = `computer-detail-${machine.id}`;
@@ -93,7 +95,7 @@ export function ComputerRow({ machine, expanded, onToggle, disabled, busy, passw
       {footer}
       {localDetail && expanded && <div id={detailId}>{localDetail}</div>}
       {computer && expanded && (
-        <ComputerDetail id={detailId} computer={computer} readOnly={machine.readOnly === true} routes={machine.routes ?? []} onAddRoute={onAddRoute} onReorder={onReorder} onSetMine={onSetMine} tailscaleSignedOut={tailscaleSignedOut} onUnlink={onUnlink} onDetails={onDetails} />
+        <ComputerDetail id={detailId} computer={computer} readOnly={machine.readOnly === true} routes={machine.routes ?? []} onAddRoute={onAddRoute} onReorder={onReorder} onSetMine={onSetMine} tailscaleSignedOut={tailscaleSignedOut} changesProfiles={changesProfiles} onUnlink={onUnlink} onDetails={onDetails} />
       )}
     </div>
   );
@@ -132,10 +134,11 @@ function linkedSentence(computer: RemoteComputer): string {
 }
 
 /** Whether this computer keeps the saved one's chats and lets it change Session profiles here (T-220), and why, in one sentence (D-500). */
-function mineSentence(computer: RemoteComputer, tailscaleSignedOut: boolean): string {
-  if (computer.mineOverride === true) return 'This is my computer: you turned it on, so its chats are kept here to switch to at once, and it can change the profiles of Sessions here.';
-  if (computer.mineOverride === false) return 'You turned This is my computer off, so its chats are never kept here, and it can\'t change the profiles of Sessions here.';
-  if (computer.mine === 'tailscale') return 'Signed in to Tailscale as you, so its chats are kept here to switch to at once, and it can change the profiles of Sessions here.';
+function mineSentence(computer: RemoteComputer, tailscaleSignedOut: boolean, changesProfiles: boolean): string {
+  const profiles = changesProfiles ? 'It can change the profiles of Sessions here.' : 'To let it change the profiles of Sessions here, turn this off and on again. It must be linked with this computer directly, not through another device.';
+  if (computer.mineOverride === true) return `This is my computer: you turned it on, so its chats are kept here to switch to at once. ${profiles}`;
+  if (computer.mineOverride === false) return 'You turned This is my computer off, so its chats are never kept here and it can\'t change the profiles of Sessions here. While it is off, your Tailscale login alone lets no computer change them.';
+  if (computer.mine === 'tailscale') return `Signed in to Tailscale as you, so its chats are kept here to switch to at once. ${profiles}`;
   // No Tailscale identity here: the check can't run, which says nothing about whose computer it is.
   if (tailscaleSignedOut) return "Tailscale is signed out here, so Pane can't tell if this computer is yours, and its chats aren't kept here. Turn on This is my computer if it is yours.";
   return 'Not on your Tailscale login, so its chats are never kept here. Turn on This is my computer if it is yours.';
@@ -158,12 +161,13 @@ interface ComputerDetailProps {
   onReorder: (routeIds: string[]) => Promise<string | null>;
   onSetMine: (mine: boolean | null) => Promise<string | null>;
   tailscaleSignedOut: boolean;
+  changesProfiles: boolean;
   onUnlink: () => void;
   onDetails: () => void;
 }
 
 /** Routes in order with drag to reorder, Add route, who linked it, and unlink. */
-function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder, onSetMine, tailscaleSignedOut, onUnlink, onDetails }: ComputerDetailProps) {
+function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder, onSetMine, tailscaleSignedOut, changesProfiles, onUnlink, onDetails }: ComputerDetailProps) {
   // The order shown while a reorder saves; the saved order replaces it once the config reloads.
   const [order, setOrder] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -252,7 +256,7 @@ function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder,
           <>
             <dt className="text-text-tertiary">Yours</dt>
             <dd className="text-text-secondary" data-testid="computer-mine">
-              {mineSentence(computer, tailscaleSignedOut)}
+              {mineSentence(computer, tailscaleSignedOut, changesProfiles)}
               {computer.mineOverride !== undefined && (
                 <>
                   {' '}

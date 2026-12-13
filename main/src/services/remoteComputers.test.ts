@@ -143,6 +143,30 @@ describe('which saved computers are yours (D-500)', () => {
   });
 });
 
+describe('This is my computer, turned off', () => {
+  const route = (id: string) => ({ id: `relay:https://${id}.runpane.net`, kind: 'relay' as const, source: 'link' as const, baseUrl: `https://${id}.runpane.net`, token: 'tok', relay: { computerId: id, fingerprint: `fp-${id}` } });
+  const report = (machineId: string) => ({ machineId, name: 'k', relay: { id: 'k', address: 'https://k.runpane.net', fingerprint: 'fp-k', local: [] } });
+  const off: RemoteComputer = { id: 'k', label: 'k', machineId: 'k-install', mineOverride: false, routes: [route('k')] };
+
+  it('stays off when the computer reports another install id', () => {
+    expect(applyRoutesReport([off], 'k', off.routes[0], report('new-install')).computers.map((computer) => computer.mineOverride)).toEqual([false]);
+  });
+
+  it('stays off when its entry is folded into another for the same computer, and drops that one\'s mark', () => {
+    const marked: RemoteComputer = { id: 'again', label: 'k', mineOverride: true, mineLink: { clientId: 'c', computerId: 'k' }, routes: [route('k')] };
+    const { computers } = applyRoutesReport([off, marked], 'again', marked.routes[0], report('k-install'));
+    expect(computers).toMatchObject([{ id: 'again', mineOverride: false }]);
+    expect(computers[0]).not.toHaveProperty('mineLink');
+  });
+
+  it('reads the link a mark covers only beside a mark that is on', () => {
+    const saved = { id: 'k', label: 'k', mineLink: { clientId: 'c', computerId: 'k' }, routes: [{ ...route('k') }] };
+    expect(decodeComputers([{ ...saved, mineOverride: true }])[0].mineLink).toEqual(saved.mineLink);
+    expect(decodeComputers([{ ...saved, mineOverride: false }])[0]).not.toHaveProperty('mineLink');
+    expect(decodeComputers([saved])[0]).not.toHaveProperty('mineLink');
+  });
+});
+
 describe('merging computers', () => {
   const relayRoute = { id: 'relay:https://k7xq2m4n8p3r5t6v.runpane.net', kind: 'relay' as const, source: 'link' as const, baseUrl: 'https://k7xq2m4n8p3r5t6v.runpane.net', token: 'tok', relay: { computerId: 'k7xq2m4n8p3r5t6v', fingerprint: 'fp' } };
   const devbox: RemoteComputer = { id: 'relay-k7xq2m4n8p3r5t6v', label: 'devbox', machineId: 'devbox-install', routes: [relayRoute] };

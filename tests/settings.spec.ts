@@ -812,6 +812,7 @@ test.describe('Settings', () => {
 
       await mine.click();
       await expect(row.getByTestId('computer-mine')).toContainText('you turned it on, so its chats are kept here');
+      await expect(row.getByTestId('computer-mine')).toContainText('To let it change the profiles of Sessions here, turn this off and on again.');
       await row.getByRole('button', { name: 'Use Tailscale' }).click();
       await expect(row.getByTestId('computer-mine')).toContainText('Not on your Tailscale login');
       // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
