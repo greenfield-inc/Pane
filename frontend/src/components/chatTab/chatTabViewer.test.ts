@@ -601,6 +601,26 @@ describe('a state heard while a read is on its way', () => {
     expect(fake.get).toHaveBeenCalledTimes(2);
   });
 
+  it('opens on what was said while closed, when the connection dropped meanwhile and the older read never answers', async () => {
+    const fake = host(3);
+    let reconnected: (() => void) | undefined;
+    const client = { ...fake.client, onReconnect: (listener: () => void) => { reconnected = listener; return () => { reconnected = undefined; }; } };
+    const viewer = new ChatTabViewer(client, 'p');
+    const close = viewer.subscribe(() => undefined);
+    await settle();
+    fake.deferGet();
+    void viewer.refresh();
+    close();
+    // Dropped and back while closed: nobody listens for it.
+    expect(reconnected).toBeUndefined();
+    fake.append(false);
+    fake.get.mockImplementation(async () => ({ ...fake.view(), status: 'blocked', permissions: [permission] }));
+    viewer.subscribe(() => undefined);
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ status: 'blocked', permissions: [permission] });
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+  });
+
   it('keeps the earlier messages the person loaded when the connection returns', async () => {
     const { fake, viewer, reconnect } = open(1000);
     await settle();
