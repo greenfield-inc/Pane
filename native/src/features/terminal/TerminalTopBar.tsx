@@ -19,12 +19,12 @@ import { useMachines } from '../machines/useMachines';
 /**
  * The web app's status bar, drawn below the top safe area: back, the machine
  * dot and name, the pane name, and a "…" menu with host settings and, when a
- * terminal is open, Clear scrollback. Once the grace window passes, the
+ * terminal is open, Clear scrollback, or Copy last reply over a chat. Once the grace window passes, the
  * connection bar sits under it. `trailing` draws just left of the "…" menu (a
  * Session's Approvals pill), given the bar's width so it can shrink before the
  * title does.
  */
-export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { paneName: string; onClearScrollback?: () => void; trailing?: (barWidth: number | null) => ReactNode }) {
+export function TerminalTopBar({ paneName, onCopyReply, onClearScrollback, trailing }: { paneName: string; onCopyReply?: () => void; onClearScrollback?: () => void; trailing?: (barWidth: number | null) => ReactNode }) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -104,6 +104,14 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
           onDismiss={onDismiss}
           testID="terminal-menu"
         >
+          {onCopyReply ? (
+            <ListRow
+              testID="terminal-menu-copy-reply"
+              title="Copy last reply"
+              leading={<Icon ios="doc.on.doc" android="content_copy" size={18} color={colors.textSecondary} />}
+              onPress={() => choose(onCopyReply)}
+            />
+          ) : null}
           {onClearScrollback ? (
             <ListRow
               testID="terminal-menu-clear"

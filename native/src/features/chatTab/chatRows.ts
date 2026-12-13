@@ -66,6 +66,11 @@ export function splitFencedBlocks(text: string, languages: ReadonlySet<string>):
   return segments;
 }
 
+/** The newest reply that is finished and says something: what Copy last reply copies. */
+export function lastReply(turns: readonly ChatTurn[]): string | undefined {
+  return turns.filter(turn => !turn.running).map(responseText).findLast(Boolean);
+}
+
 function userText(message: AgentChatMessage): string | undefined {
   return message.parts.length === 1 && message.parts[0].type === 'text' ? message.parts[0].text : undefined;
 }
