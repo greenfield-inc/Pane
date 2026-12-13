@@ -46,6 +46,7 @@ export const GLASSES_CHANNELS: ReadonlySet<string> = new Set([
   'notify:remote-snapshot',
   'notify:remote-command',
   'runpane:workspace:state',
+  // Without the pinned profiles and Start pinned default, which a phone's New Session reads (`glassesPaneCaller`).
   'remote:pwa-affordances',
   // Asks your other computers for pairing secrets for these same glasses: the device comes from the
   // token's own record and the computers from this computer's discovery, never from the request.

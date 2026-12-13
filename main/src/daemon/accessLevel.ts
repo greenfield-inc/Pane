@@ -57,8 +57,9 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'todos:snapshot',
   'todos:detail',
   'loops:list',
-  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands or voice (`remote:pwa-affordances`).
+  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands, voice, pinned profiles or Start pinned default (`remote:pwa-affordances`).
   'remote:pwa-affordances',
+  // Not `profiles:photos`: the pictures are for New Session, and a read-only device starts none.
   // The same reads for runpane and the pane MCP.
   'runpane:repos:list',
   'runpane:panes:list',

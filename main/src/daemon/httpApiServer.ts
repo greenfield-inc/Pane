@@ -1469,7 +1469,7 @@ export class PaneRemoteHttpApiServer {
             'These glasses started a Session on this computer less than 30 seconds ago, so this one was not created.', 429, `Try again in ${seconds} s.`);
         }
         // Glasses never show the orchestrator's tab, so the Session starts as the person's settings say.
-        return this.commandRegistry.invokeRemote(channel, [input, { chatTabs: true, chatAgents: true }]);
+        return this.commandRegistry.invokeRemote(channel, [input, { chatTabs: true, chatAgents: true }], { glasses: true });
       });
       return;
     }
@@ -1483,7 +1483,7 @@ export class PaneRemoteHttpApiServer {
         return;
       }
       // Which glasses: the token's own record, never names, ids or computers from the request.
-      const { answer } = await answerInvoke(() => this.commandRegistry.invokeRemote(channel, [{ deviceId: client.id }]));
+      const { answer } = await answerInvoke(() => this.commandRegistry.invokeRemote(channel, [{ deviceId: client.id }], { glasses: true }));
       // The vouch takes seconds; glasses revoked meanwhile get none of the secrets it minted.
       if (!this.isStillAdmitted(glassesIdentity(client))) {
         refuse(403, 'ERR_GLASSES_ACCESS_WITHDRAWN', 'These glasses lost access to this computer while it asked your other computers for them; no pairing code was sent.',
@@ -1493,7 +1493,7 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, answer.statusCode, answer.payload, request);
       return;
     }
-    await this.respondToInvoke(request, response, invokeRequest.requestId, client.id, () => this.commandRegistry.invokeRemote(channel, args));
+    await this.respondToInvoke(request, response, invokeRequest.requestId, client.id, () => this.commandRegistry.invokeRemote(channel, args, { glasses: true }));
   }
 
   /** Trades the glasses' pairing secret for their device token. */

@@ -406,6 +406,8 @@ describe('daemon registry IPC bindings', () => {
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 
