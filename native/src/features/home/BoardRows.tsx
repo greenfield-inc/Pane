@@ -8,6 +8,7 @@ import { NewBadge } from '@/features/approvals/NewBadge';
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { useTheme } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
@@ -102,7 +103,7 @@ export function ApprovalRow({ title, detail, below, spoken = [], at, machine, st
         <SwipeRow testIDPrefix="approval" id={onArchive.swipeId} onArchive={onArchive.archive}>
           <View style={{ backgroundColor: theme.colors.background }}>{content}</View>
         </SwipeRow>
-      ) : content}
+      ) : <RowTouch>{content}</RowTouch>}
     </Focusable>
   );
 }
@@ -154,7 +155,7 @@ export function ActivityRow({ row, machine, onPress, swipe, background, fresh = 
         <SwipeRow testIDPrefix="pane" id={pane.id} {...actions}>
           <View style={{ backgroundColor: theme.colors.background }}>{content}</View>
         </SwipeRow>
-      ) : content}
+      ) : <RowTouch>{content}</RowTouch>}
     </Focusable>
   );
 }
