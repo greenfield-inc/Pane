@@ -193,9 +193,9 @@ export function cardState(item: NotifyItem | undefined): CardState {
   }
 }
 
-/** The document screen's back label: the item's Q-n, or its kind. */
+/** The document screen's back label: the item's Q-n, else Autopilot for its own, else "Approval", as its page is called. */
 export function docBackLabel(model: DecisionModel | undefined): string {
-  return model?.qn ?? model?.kind ?? 'Back';
+  return model?.qn ?? (model?.kind === 'Autopilot' ? 'Autopilot' : 'Approval');
 }
 
 /** A file's name from its path. */
