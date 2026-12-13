@@ -35,7 +35,7 @@ export function FooterButton({ title, detail, quiet = false, disabled = false, b
           style={({ pressed }) => [styles.button, { backgroundColor: quiet ? colors.skeleton : colors.accent, opacity: pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <View style={[styles.label, busy && styles.hidden]}>
-            <Text variant="headline" tone={tone} numberOfLines={fontScale > 1.3 ? 3 : 1} style={styles.title}>{title}</Text>
+            <Text variant="headline" tone={tone} maxScale={1.6} numberOfLines={fontScale > 1.3 ? 2 : 1} style={styles.title}>{title}</Text>
             {detail ? <Text variant="body" tone={tone} style={styles.detail}>{`· ${detail}`}</Text> : null}
           </View>
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={quiet ? colors.textMuted : colors.onAccent} /> : null}

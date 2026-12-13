@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Focusable } from '@/features/controller/Focusable';
 import { useTheme, withAlpha } from '@/theme';
@@ -8,6 +8,8 @@ import { Text } from './Text';
 
 /** The control is one height: its text stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
+/** Four parts have room for less. */
+const MAX_TEXT_SCALE_OF_FOUR = 1.15;
 
 export interface SegmentItem<T extends string> {
   id: T;
@@ -30,6 +32,11 @@ export function Segments<T extends string>({ items, selected, onSelect, testIDPr
 }) {
   const theme = useTheme();
   const { colors } = theme;
+  const { fontScale } = useWindowDimensions();
+  const four = items.length > 3;
+  const maxScale = four ? MAX_TEXT_SCALE_OF_FOUR : MAX_TEXT_SCALE;
+  // In larger text four names need the counts' room; a screen reader still says them.
+  const showsCounts = !four || fontScale <= 1.1;
   return (
     <View accessibilityRole="tablist" style={[styles.track, { backgroundColor: colors.skeleton }]}>
       {items.map(({ id, title, count = 0, alert = false, counts = 'waiting' }) => {
@@ -51,14 +58,14 @@ export function Segments<T extends string>({ items, selected, onSelect, testIDPr
               onPress={press}
               style={({ pressed }) => [styles.segment, on && { backgroundColor: theme.scheme === 'dark' ? withAlpha(colors.text, 0.16) : colors.card, shadowColor: colors.shadow, ...styles.raised }, { opacity: pressed && !on ? 0.6 : 1 }]}
             >
-              <Text variant="callout" maxScale={MAX_TEXT_SCALE} numberOfLines={1} tone={on ? 'primary' : 'secondary'} style={[styles.title, on && styles.bold]}>{title}</Text>
+              <Text variant="callout" maxScale={maxScale} numberOfLines={1} tone={on ? 'primary' : 'secondary'} style={[styles.title, on && styles.bold]}>{title}</Text>
               {count > 0 ? alert ? (
                 <View style={[styles.badge, { backgroundColor: colors.warning }]}>
-                  <Text testID={`${testIDPrefix}-${id}-count`} variant="caption" maxScale={MAX_TEXT_SCALE} style={[styles.badgeText, { color: colors.onWarning }]}>{count > 99 ? '99+' : String(count)}</Text>
+                  <Text testID={`${testIDPrefix}-${id}-count`} variant="caption" maxScale={maxScale} style={[styles.badgeText, { color: colors.onWarning }]}>{count > 99 ? '99+' : String(count)}</Text>
                 </View>
-              ) : (
-                <Text testID={`${testIDPrefix}-${id}-count`} variant="rowDetail" tone="muted" maxScale={MAX_TEXT_SCALE} style={styles.count}>{String(count)}</Text>
-              ) : null}
+              ) : showsCounts ? (
+                <Text testID={`${testIDPrefix}-${id}-count`} variant="rowDetail" tone="muted" maxScale={maxScale} style={styles.count}>{String(count)}</Text>
+              ) : null : null}
             </Pressable>
           </Focusable>
         );

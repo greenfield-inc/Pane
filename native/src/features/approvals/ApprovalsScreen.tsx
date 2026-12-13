@@ -103,7 +103,7 @@ export function ApprovalsScreen() {
   const parts: Record<Tab, ReactNode> = {
     waiting: (
       <View testID="approvals-section">
-        {board.offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} />)}
+        {board.offline.length > 0 ? <View style={styles.offline}>{board.offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} />)}</View> : null}
         {groupApprovals(tabs.waiting, sort).map((group, index) => (
           <View key={group.key} testID={`approval-group-${group.key}`}>
             {group.label ? <GroupHeader label={group.label} count={group.entries.length} machine={group.machineKey ? machineOf(group.machineKey) : undefined} /> : index === 0 ? <View style={styles.gap} /> : null}
@@ -226,6 +226,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 34, lineHeight: 41, letterSpacing: -0.6, paddingHorizontal: 16, paddingBottom: 8 },
   first: { paddingTop: 14 },
   gap: { height: 14 },
+  offline: { paddingTop: 10 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
   machine: { maxWidth: '40%' },
   dot: { width: 7, height: 7, borderRadius: 4 },
