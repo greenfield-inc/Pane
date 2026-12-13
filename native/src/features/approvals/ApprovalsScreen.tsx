@@ -170,8 +170,8 @@ export function ApprovalsScreen() {
         onSelect={setTab}
         items={[
           { id: 'waiting', title: 'Waiting', count: tabs.waiting.length + inTerminal.length, alert: true },
-          { id: 'agent', title: 'With agents', count: tabs.agents.length, counts: 'approvals' },
-          { id: 'answered', title: 'Done today', count: tabs.done.length, counts: 'approvals' },
+          { id: 'agent', title: 'With agents', count: tabs.agents.length, counts: tabs.agents.length === 1 ? 'approval' : 'approvals' },
+          { id: 'answered', title: 'Done today', count: tabs.done.length, counts: tabs.done.length === 1 ? 'approval' : 'approvals' },
         ]}
       />
       {/* A machine that isn't connected leaves the list: say why. */}

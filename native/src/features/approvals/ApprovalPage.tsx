@@ -119,9 +119,9 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
         onSelect={open}
         items={[
           { id: 'questions', title: 'Questions', count: asksQuestions(item) ? names.length : 0, counts: names.length === 1 ? 'question' : 'questions' },
-          { id: 'files', title: 'Files', count: item.links?.length, counts: 'files' },
+          { id: 'files', title: 'Files', count: item.links?.length, counts: item.links?.length === 1 ? 'file' : 'files' },
           ...(explainer ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
-          { id: 'activity', title: 'Activity', count: activityLines(item).length, counts: 'entries' },
+          { id: 'activity', title: 'Activity', count: activityLines(item).length, counts: activityLines(item).length === 1 ? 'entry' : 'entries' },
         ]}
       />
     </>
