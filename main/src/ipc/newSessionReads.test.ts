@@ -32,6 +32,7 @@ import type { AppServices } from './types';
  */
 
 const OWNER = 'owner@example.com';
+const TEAMMATE = 'teammate@example.com';
 const EVEN = 'https://even-app.example';
 const FULL = 'full-token';
 const READ = 'pane_read_token';
@@ -39,7 +40,7 @@ const READ = 'pane_read_token';
 const PROFILES = Array.from({ length: 12 }, (_, index) => `writer-${index}`);
 
 type Handler = Parameters<IpcMain['handle']>[1];
-/** What a request through Tailscale Serve carries. */
+/** What a request carries: through Tailscale Serve, its login too. */
 interface RequestHeaders {
   [name: string]: string;
 }
@@ -63,8 +64,13 @@ describe('what a phone\'s New Session reads', () => {
   let paneDir: string;
   let source: string;
   let saved: Partial<AppConfig>;
+  /** The Tailscale workspace listener. */
   let server: PaneRemoteHttpApiServer;
+  /** The listener that paired devices reach locally, directly or through the relay. */
+  let pairedServer: PaneRemoteHttpApiServer;
+  let visibility: WorkspaceAccessPolicy['visibility'];
   let registry: PaneCommandRegistry;
+  let services: AppServices;
   let windowHandlers: Map<string, Handler>;
   let glassesHeaders: RequestHeaders;
 
@@ -95,6 +101,7 @@ describe('what a phone\'s New Session reads', () => {
   beforeEach(async () => {
     const remoteDaemon = createDefaultRemoteDaemonConfig();
     const createdAt = '2026-12-13T00:00:00.000Z';
+    remoteDaemon.host.config = { ...remoteDaemon.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
     remoteDaemon.host.clients = [
       { id: 'phone', label: 'Phone', createdAt, tokenHash: hashDeviceToken(FULL) },
       { id: 'viewer', label: 'Viewer', createdAt, access: 'read', tokenHash: hashDeviceToken(READ, 'read') },
@@ -104,7 +111,7 @@ describe('what a phone\'s New Session reads', () => {
     // SAFETY: the handlers and the glasses store read only the fields saved above, and absent ones as unset.
     const getConfig = () => saved as AppConfig;
     const configManager = partial<ConfigManager>(Object.assign(new EventEmitter(), { getConfig }));
-    const services = partial<AppServices>({ configManager, getMainWindow: () => null });
+    services = partial<AppServices>({ configManager, getMainWindow: () => null });
     registry = new PaneCommandRegistry();
     windowHandlers = new Map();
     const ipcMain = { handle: (channel: string, handler: Handler) => { windowHandlers.set(channel, handler); } };
@@ -116,9 +123,11 @@ describe('what a phone\'s New Session reads', () => {
       getConfig,
       updateConfigWith: async (update) => { saved = { ...saved, ...update(getConfig()) }; return getConfig(); },
     }, { env: { PANE_GLASSES_ORIGINS: EVEN }, log: () => undefined });
-    const access = (): WorkspaceAccessPolicy => ({ ownerLogin: OWNER, visibility: 'owner', tailnetLogins: new Set([OWNER]), verifySecret: null });
+    visibility = 'owner';
+    const access = (): WorkspaceAccessPolicy => ({ ownerLogin: OWNER, visibility, tailnetLogins: new Set([OWNER, TEAMMATE]), verifySecret: null });
     server = new PaneRemoteHttpApiServer(registry, { getConfig }, { workspace: { listenPort: 0, pathSecret: 'secret', access, glasses } });
-    await server.start();
+    pairedServer = new PaneRemoteHttpApiServer(registry, { getConfig }, { glasses });
+    await Promise.all([server.start(), pairedServer.start()]);
 
     const { secret } = await glasses.createPairingSecret('Even G2', 'phone-a');
     const fromEven = { 'Tailscale-User-Login': OWNER, 'X-Forwarded-For': '100.101.102.103', Origin: EVEN };
@@ -129,14 +138,16 @@ describe('what a phone\'s New Session reads', () => {
 
   afterEach(async () => {
     readProfilesSwitchFrom(() => undefined);
-    await server.stop();
+    await Promise.all([server.stop(), pairedServer.stop()]);
   });
 
   const device = (token: string): RequestHeaders => ({ 'Tailscale-User-Login': OWNER, Authorization: `Bearer ${token}` });
+  /** The same device on the paired listener, where no Tailscale login comes with it. */
+  const withoutLogin = ({ 'Tailscale-User-Login': _login, 'X-Forwarded-For': _forwarded, ...headers }: RequestHeaders): RequestHeaders => headers;
 
-  function open(method: string, url: string, headers: RequestHeaders, body?: JsonValue): Promise<http.IncomingMessage> {
+  function open(method: string, url: string, headers: RequestHeaders, body?: JsonValue, to = server): Promise<http.IncomingMessage> {
     return new Promise((resolve, reject) => {
-      const request = http.request({ host: '127.0.0.1', port: server.getAddress()?.port, method, path: `/secret${url}`, agent: false, headers: { 'Content-Type': 'application/json', ...headers } }, resolve);
+      const request = http.request({ host: '127.0.0.1', port: to.getAddress()?.port, method, path: to === server ? `/secret${url}` : url, agent: false, headers: { 'Content-Type': 'application/json', ...headers } }, resolve);
       request.once('error', reject);
       request.end(body === undefined ? undefined : JSON.stringify(body));
     });
@@ -148,13 +159,13 @@ describe('what a phone\'s New Session reads', () => {
     return Buffer.concat(chunks).toString('utf8');
   }
 
-  async function call(channel: string, headers: RequestHeaders, args: JsonValue[] = []) {
-    const response = await open('POST', '/invoke', headers, { channel, args });
+  async function call(channel: string, headers: RequestHeaders, args: JsonValue[] = [], to = server) {
+    const response = await open('POST', '/invoke', headers, { channel, args }, to);
     return { status: response.statusCode, body: decodeBoundary(JSON.parse(await read(response)), boundary.jsonObject) };
   }
 
-  async function affordances(headers: RequestHeaders): Promise<JsonObject> {
-    const { status, body } = await call('remote:pwa-affordances', headers);
+  async function affordances(headers: RequestHeaders, to = server): Promise<JsonObject> {
+    const { status, body } = await call('remote:pwa-affordances', headers, [], to);
     expect(status).toBe(200);
     return decodeBoundary(body.result ?? null, boundary.jsonObject);
   }
@@ -174,9 +185,12 @@ describe('what a phone\'s New Session reads', () => {
       expect(await windowHandlers.get('profiles:photos')!(event)).toMatchObject({ success: true, data: { sources: { 'labtest/writer-0': 'plugin' }, titles: { 'labtest/writer-0': 'writer-0' } } });
     }, 60_000);
 
-    it('is refused to a Read only device and to glasses, and no other Profiles command reaches any device', async () => {
-      expect(await call('profiles:photos', device(READ))).toMatchObject({ status: 409, body: { ok: false, error: { code: 'ERR_READ_ONLY_ACCESS' } } });
-      expect(await call('profiles:photos', glassesHeaders)).toMatchObject({ status: 403, body: { ok: false, error: { code: 'ERR_GLASSES_CHANNEL_REFUSED' } } });
+    it('is refused to a Read only device and to glasses on either listener, and no other Profiles command reaches any device', async () => {
+      for (const to of [server, pairedServer]) {
+        const from = (headers: RequestHeaders) => (to === server ? headers : withoutLogin(headers));
+        expect(await call('profiles:photos', from(device(READ)), [], to)).toMatchObject({ status: 409, body: { ok: false, error: { code: 'ERR_READ_ONLY_ACCESS' } } });
+        expect(await call('profiles:photos', from(glassesHeaders), [], to)).toMatchObject({ status: 403, body: { ok: false, error: { code: 'ERR_GLASSES_CHANNEL_REFUSED' } } });
+      }
       expect((['full', 'read', 'glasses'] as const).map(access => mayInvoke(access, 'profiles:photos'))).toEqual([true, false, false]);
       expect(registry.listChannels().filter(channel => channel.startsWith('profiles:'))).toEqual(['profiles:photos']);
     });
@@ -186,6 +200,23 @@ describe('what a phone\'s New Session reads', () => {
       const { body } = await call('profiles:photos', device(FULL));
       expect(body.result).toEqual({ success: false, error: expect.stringContaining('Profiles is off on this computer') });
     });
+
+    it('says so when Agent Farm can\'t list the profiles, naming no file, and is empty only when there are none', async () => {
+      const { execPath } = process;
+      process.execPath = path.join(paneDir, 'missing-node');
+      try {
+        const { body } = await call('profiles:photos', device(FULL));
+        expect(body.result).toEqual({ success: false, error: expect.stringContaining('couldn\'t read the profile pictures') });
+        expect(JSON.stringify(body)).not.toContain('missing-node');
+        // The desktop's tab asks again in seconds, so it goes on as before.
+        expect(await windowHandlers.get('profiles:photos')!(event)).toMatchObject({ success: true, data: { profiles: {} } });
+      } finally {
+        process.execPath = execPath;
+      }
+      const bare = new PaneCommandRegistry();
+      registerProfileHandlers({ handle: () => undefined }, services, path.join(source, 'no-profiles'), bare);
+      expect(await bare.invoke('profiles:photos', [])).toEqual({ success: true, data: { profiles: {} } });
+    }, 60_000);
 
     it('on an older computer fails only that call, without a status that ends the phone\'s connection', async () => {
       const older = new PaneCommandRegistry();
@@ -215,6 +246,24 @@ describe('what a phone\'s New Session reads', () => {
     }, 60_000);
   });
 
+  it('gives both to a teammate let in with "Everyone on this tailnet", who may create Sessions, and neither under "Only me"', async () => {
+    const teammate = { 'Tailscale-User-Login': TEAMMATE };
+    expect((await call('profiles:photos', teammate)).status).toBe(403);
+    expect((await call('remote:pwa-affordances', teammate)).status).toBe(403);
+    visibility = 'tailnet';
+    const { status, body } = await call('profiles:photos', teammate);
+    expect(status).toBe(200);
+    const { result } = decodeBoundary(body, boundary.object({ result: boundary.object({ data: boundary.object({ profiles: boundary.record(boundary.string) }) }) }));
+    expect(Object.keys(result.data.profiles)).toHaveLength(PROFILES.length);
+    expect(await affordances(teammate)).toMatchObject({ pinnedProfiles: saved.pinnedProfiles, defaultSessionPinned: true });
+  }, 60_000);
+
+  it('gives both to a full-access phone on the paired listener', async () => {
+    const phone = withoutLogin(device(FULL));
+    expect(await call('profiles:photos', phone, [], pairedServer)).toMatchObject({ status: 200, body: { result: { success: true } } });
+    expect(await affordances(phone, pairedServer)).toMatchObject({ pinnedProfiles: saved.pinnedProfiles, defaultSessionPinned: true });
+  }, 60_000);
+
   describe('remote:pwa-affordances', () => {
     const added = { pinnedProfiles: ['labtest/writer-3', 'labtest/writer-1'], defaultSessionPinned: true };
 
@@ -224,8 +273,11 @@ describe('what a phone\'s New Session reads', () => {
       expect(await affordances(device(FULL))).toMatchObject({ pinnedProfiles: [], defaultSessionPinned: false });
     });
 
-    it.each(['Read only device', 'glasses'])('gives a %s neither', async (kind) => {
-      const answer = await affordances(kind === 'glasses' ? glassesHeaders : device(READ));
+    it.each([
+      ['Read only device', 'Tailscale'], ['glasses', 'Tailscale'], ['Read only device', 'paired'], ['glasses', 'paired'],
+    ])('gives a %s on the %s listener neither', async (kind, listener) => {
+      const headers = kind === 'glasses' ? glassesHeaders : device(READ);
+      const answer = await (listener === 'paired' ? affordances(withoutLogin(headers), pairedServer) : affordances(headers));
       expect(answer).toHaveProperty('os');
       expect(answer).not.toHaveProperty('pinnedProfiles');
       expect(answer).not.toHaveProperty('defaultSessionPinned');

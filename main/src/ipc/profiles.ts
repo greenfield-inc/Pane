@@ -198,8 +198,9 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
   ipcMain.handle('profiles:photos', () => respond(() => editor.photos()));
   // A paired phone's New Session shows the same pictures. It gets the pictures alone: titles come with
   // `chat-tab:profiles`, and where a picture came from is the Profiles tab's. Read-only devices and
-  // glasses are refused before this runs (daemon/accessLevel.ts, glassesAccess.ts).
-  commandRegistry?.register('profiles:photos', () => respond(async () => ({ profiles: (await editor.photos()).profiles })));
+  // glasses are refused before this runs (daemon/accessLevel.ts, glassesAccess.ts). It asks once and
+  // keeps the answer, so a listing that fails is an error here, not "no pictures".
+  commandRegistry?.register('profiles:photos', () => respond(async () => ({ profiles: (await editor.photos(true)).profiles })));
   // The photo is an SVG's text (T-83); Agent Farm checks it and keeps it as its own display override.
   ipcMain.handle('profiles:set-photo', (_event, ref: PaneCommandValue, svg: PaneCommandValue) => respond(() => editor.setPhoto(decodeBoundary(ref, text), decodeBoundary(svg, text))));
   ipcMain.handle('profiles:set-details', (_event, plugin: PaneCommandValue, profile: PaneCommandValue, details: PaneCommandValue) =>
