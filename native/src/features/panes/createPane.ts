@@ -7,7 +7,7 @@ import { generatePaneName, sanitizePaneName, type PaneNameBranchInfo } from '@sh
 
 import type { MachineCommand } from '@/daemon/machines';
 
-import type { Attempt } from '../newSession/attempt';
+import { newId, type Attempt } from '../newSession/attempt';
 import type { ProjectWithPanes } from './paneList';
 
 /** One entry of `projects:list-branches`. */
@@ -121,7 +121,8 @@ const FOLDER_PANE_POLLS = 60;
 /**
  * Creates a Pane in the repository's own folder and starts its agent. The host queues that create and
  * answers before the Pane exists, so this reads its list until the new Pane shows, then opens the tab.
- * A repeat of an unconfirmed `attempt` looks for the Pane its first try may have made.
+ * A repeat of an unconfirmed `attempt` looks for the Pane its first try may have made, and one of an
+ * attempt given up on creates again only when that Pane still isn't there.
  */
 export async function createFolderPane({ request: asked, agent, attempt, listPanes, create, startAgent, wait = ms => new Promise(resolve => { setTimeout(resolve, ms); }) }: {
   request: CreateSessionRequest;
@@ -132,15 +133,28 @@ export async function createFolderPane({ request: asked, agent, attempt, listPan
   startAgent: (request: RunpanePanelCreateRequest) => Promise<unknown>;
   wait?: (ms: number) => Promise<void>;
 }): Promise<{ paneId: string; agentProblem?: string }> {
-  const { request, panesBefore: before } = attempt.folder ??= { request: asked, panesBefore: new Set((await listPanes()).map(pane => pane.id)) };
-  await create(request);
+  const folder = attempt.folder ??= { request: asked, panesBefore: new Set((await listPanes()).map(pane => pane.id)) };
+  const { request, panesBefore: before } = folder;
   const name = request.worktreeTemplate ?? '';
+  // The host numbers a name already taken.
+  const isMade = (pane: { id: string; name: string }) => !before.has(pane.id) && (pane.name === name || pane.name.startsWith(`${name}-`));
+  let late = false;
+  if (folder.gaveUp) {
+    const panes = await listPanes().catch(() => undefined);
+    if (!panes) throw new RemoteUnconfirmedResultError('The computer’s list can’t be read to see whether the first Pane has turned up, so nothing new was sent. Try again once it answers.');
+    late = panes.some(isMade);
+    if (!late) {
+      folder.gaveUp = false;
+      attempt.id = newId();
+    }
+  }
+  if (!late) await create(request);
   let listed = false;
   for (let poll = 0; poll < FOLDER_PANE_POLLS; poll++) {
-    // The host numbers a name already taken. A read that fails is read again: the Pane is on its way.
+    // A read that fails is read again: the Pane is on its way.
     const panes = await listPanes().catch(() => undefined);
     listed = panes !== undefined;
-    const made = panes?.find(pane => !before.has(pane.id) && (pane.name === name || pane.name.startsWith(`${name}-`)));
+    const made = panes?.find(isMade);
     if (made) {
       try {
         await startAgent({ paneId: made.id, tool: { agent } });
@@ -157,8 +171,9 @@ export async function createFolderPane({ request: asked, agent, attempt, listPan
     await wait(FOLDER_PANE_POLL_MS);
   }
   if (!listed) throw new RemoteUnconfirmedResultError('The computer took the Pane, but its list can’t be read to see whether it was made. Check there before trying again: the Pane may already exist.');
-  // The host tells only its own window why a queued create failed. The list was read without it, so trying again is a new create.
-  throw new Error(`The Pane wasn’t there after 30 seconds, so it has probably failed: the project folder may have changes that stop it switching to ${request.baseBranch ?? 'that branch'}. Check the folder on the computer and commit or stash them, then try again.`);
+  // The host tells only its own window why a queued create failed.
+  folder.gaveUp = true;
+  throw new RemoteUnconfirmedResultError(`The Pane wasn’t there after 30 seconds, so it has probably failed: the project folder may have changes that stop it switching to ${request.baseBranch ?? 'that branch'}. Check the folder on the computer and commit or stash them, then try again. A slow computer may still add it.`);
 }
 
 /** Sends a built request to a computer, and says what to tell the person when only part of it worked. */

@@ -6,10 +6,15 @@ export interface Attempt {
   /** Starts each of its request ids. A computer runs a request id once, and gives a repeat the first answer. */
   id: string;
   /** A Pane in the repository's own folder: the first tap's request (New suggests another name once the Pane shows), and the Panes there before it. */
-  folder?: { request: CreateSessionRequest; panesBefore: ReadonlySet<string> };
+  folder?: {
+    request: CreateSessionRequest;
+    panesBefore: ReadonlySet<string>;
+    /** The computer took it, but the Pane hadn't come in time: the next tap looks for it, then creates under a new id. */
+    gaveUp?: boolean;
+  };
 }
 
-const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const unanswered = new WeakMap<object, Map<string, Attempt>>();
 
 /**

@@ -15,7 +15,7 @@ interface MachinePrefsState {
   all: boolean;
   /** The profile id New last created on; New starts there. */
   lastNew: string | null;
-  /** What New last made, and who the last Session was to (a `SessionChoice` key): New starts with both. */
+  /** Session or Pane, as New was last left or last made, and who the last Session was to (a `SessionChoice` key): New starts with both. */
   newKind: NewKind;
   newTo: string | null;
   setAll(all: boolean): void;

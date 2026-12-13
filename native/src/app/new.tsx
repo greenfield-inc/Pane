@@ -55,7 +55,9 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   };
   const usable = creatable(machines);
   const machine = usable.find(candidate => candidate.key === pickedKey) ?? usable.find(candidate => candidate.current) ?? usable[0];
-  const [kind, setKind] = useState<NewKind>(params.kind ?? newKind);
+  // What a link or button opened New on, until the person switches; their own switch is remembered, as on the desktop.
+  const [openedOn, setOpenedOn] = useState(params.kind);
+  const kind = openedOn ?? newKind;
   const [pickingMachine, setPickingMachine] = useState(false);
   const [dictating, setDictating] = useState(false);
   const [pane, setPane] = useState(() => {
@@ -98,9 +100,8 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
     failureHaptic();
     if (!inFront()) showToast({ message });
   };
-  // The person's own switch is remembered, as on the desktop; what a link opened New on isn't.
   const switchKind = (next: NewKind) => {
-    setKind(next);
+    setOpenedOn(undefined);
     setNewKind(next);
   };
   const started = session.text.trim().length > 0 || session.images.length > 0;

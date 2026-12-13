@@ -143,21 +143,34 @@ describe('createFolderPane', () => {
     expect(made.agentProblem).toContain('Look in the Pane before starting one');
   });
 
+  it('opens a Pane that turned up after New gave up on it, rather than making a second', async () => {
+    const draft = {};
+    const create = vi.fn(async () => undefined);
+    const startAgent = vi.fn(async () => undefined);
+    const run = (listPanes: () => Promise<{ id: string; name: string }[]>) => withAttempt(draft, 'mac', attempt => (
+      createFolderPane({ request, agent: 'codex', attempt, listPanes, create, startAgent, wait })
+    ));
+    await expect(run(async () => [])).rejects.toThrow('may still add it');
+    await expect(run(() => Promise.reject(new Error('offline')))).rejects.toThrow('nothing new was sent');
+    await expect(run(async () => [{ id: 'late', name: 'fix' }])).resolves.toEqual({ paneId: 'late' });
+    expect(create).toHaveBeenCalledOnce();
+    expect(startAgent).toHaveBeenCalledExactlyOnceWith({ paneId: 'late', tool: { agent: 'codex' } });
+  });
+
   it('says a Pane that never shows has probably failed and why, and lets the next try create it', async () => {
     const draft = {};
     const ids: string[] = [];
-    const create = vi.fn(async () => undefined);
-    const run = (listPanes: () => Promise<{ id: string; name: string }[]>) => withAttempt(draft, 'mac', attempt => {
-      ids.push(attempt.id);
-      return createFolderPane({ request: { ...request, baseBranch: 'main' }, agent: 'codex', attempt, listPanes, create, startAgent: async () => undefined, wait });
-    });
+    const run = (listPanes: () => Promise<{ id: string; name: string }[]>) => withAttempt(draft, 'mac', attempt => createFolderPane({
+      request: { ...request, baseBranch: 'main' }, agent: 'codex', attempt, listPanes, create: async () => { ids.push(attempt.id); }, startAgent: async () => undefined, wait,
+    }));
     await expect(run(async () => [])).rejects.toThrow(/probably failed.*stop it switching to main/);
-    expect(create).toHaveBeenCalledOnce();
-    // Its list couldn't be read: the Pane may be there, so the next try repeats this one.
+    // Still not there when looked for again, so this is a new create. Then its list can't be read: the Pane may be there.
     let reads = 0;
     const unread = () => (reads++ === 0 ? Promise.resolve([]) : Promise.reject(new Error('offline')));
-    await expect(run(unread)).rejects.toBeInstanceOf(RemoteUnconfirmedResultError);
+    await expect(run(unread)).rejects.toThrow('can’t be read to see');
+    // So the next try repeats that one.
     await expect(run(async () => [])).rejects.toThrow('probably failed');
+    expect(ids).toHaveLength(3);
     expect(ids[1]).not.toBe(ids[0]);
     expect(ids[2]).toBe(ids[1]);
   });
