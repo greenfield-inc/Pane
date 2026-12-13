@@ -27,7 +27,7 @@ export interface SessionRow {
   question?: string;
   message?: string;
   repliedAt?: number;
-  /** Epoch ms it sorts by: its latest reply or question, else when it was made, which pinning doesn't change. */
+  /** Epoch ms it sorts by: its latest reply or question, else when it was made (see `repliesReported`). */
   at: number;
 }
 
@@ -62,6 +62,9 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
   }
   const workingPanes = new Set(list.recent.flatMap(row => (row.type === 'pane' && row.pane.status === 'working' && !row.pane.paused ? [`${row.machineKey}:${row.pane.id}`] : [])));
   const snapshots = new Map(feeds.map(feed => [feed.key, feed.snapshot]));
+  // Where a machine reports replies, a Session without one sorts by when it was made, which pinning
+  // doesn't change. An older Pane reports none, so there the last change is the only sign of work.
+  const repliesReported = new Set(feeds.filter(feed => feed.snapshot?.sessions?.some(session => session.agentRepliedAt)).map(feed => feed.key));
 
   const rows = list.recent.flatMap((row): SessionRow[] => {
     if (row.type !== 'session') return [];
@@ -93,7 +96,7 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
       ...(newest?.text ? { question: newest.text } : {}),
       ...(message ? { message: message.text } : {}),
       ...(repliedAt === undefined ? {} : { repliedAt }),
-      at: Math.max(repliedAt ?? 0, newest?.at ?? 0) || (timeOf(session.createdAt) ?? row.activeAt),
+      at: Math.max(repliedAt ?? 0, newest?.at ?? 0) || ((repliesReported.has(machineKey) ? timeOf(session.createdAt) : undefined) ?? row.activeAt),
     }];
   });
   return { rows: rows.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key)), waiting: things.length };
@@ -139,6 +142,14 @@ function repliedLabel(at: number, now: number): string {
   if (label === 'Yesterday') return 'yesterday';
   if (/^\d+m$/.test(label)) return `${label.slice(0, -1)} min ago`;
   return dayStart(at) === dayStart(now) ? `at ${label}` : `on ${label}`;
+}
+
+/** When a machine was last heard, by the clock: a note that counted minutes would be read out again each minute. */
+function clockLabel(at: number, now: number): string {
+  const clock = new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (dayStart(at) === dayStart(now)) return `at ${clock}`;
+  const day = rowTime(at, now);
+  return `${day === 'Yesterday' ? 'yesterday' : `on ${day}`} at ${clock}`;
 }
 
 /** A row's time for a screen reader, which can take "2m" for two metres. */
@@ -188,7 +199,7 @@ export function offlineWords(feeds: ReadonlyArray<Pick<MachineFeed, 'name' | 'sn
   const seen = feeds.filter(feed => feed.offlineSince && feed.snapshot?.sessions).length;
   const title = `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} ${names.length > 1 ? 'are' : 'is'} offline.`;
   if (names.length === 1) {
-    return { title, text: seen ? `Its Sessions show what it last sent, ${repliedLabel(feeds[0].offlineSince ?? now, now)}.` : 'Its Sessions show here once it answers.' };
+    return { title, text: seen ? `Its Sessions show what it last sent, ${clockLabel(feeds[0].offlineSince ?? now, now)}.` : 'Its Sessions show here once it answers.' };
   }
   if (seen === 0) return { title, text: 'Their Sessions show here once they answer.' };
   return { title, text: seen === names.length ? 'Their Sessions show what they last sent.' : 'Their Sessions show what each last sent, if anything.' };

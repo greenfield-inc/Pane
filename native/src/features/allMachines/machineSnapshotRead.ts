@@ -21,6 +21,14 @@ export function channelUnavailable(error: Error | null): boolean {
 }
 
 /**
+ * Who is working, from the connected machine's own read: nothing once a read fails, though the query
+ * keeps its last answer, so rows go by the Panes' statuses instead of an old "Working".
+ */
+export function activityNow(read: { isError: boolean; data: SessionActivity[] | undefined }): SessionActivity[] | undefined {
+  return read.isError ? undefined : read.data;
+}
+
+/**
  * One machine's lists from six reads. `previous` is its last answer: a Pane that was working
  * then and is idle now reads as Ready, and a read that failed keeps its last list and is named in
  * `missed`. `readOnly` says the phone is paired Read only, so the reads such a machine refuses

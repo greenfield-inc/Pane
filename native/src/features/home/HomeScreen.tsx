@@ -272,7 +272,7 @@ function useClock(): number {
   return now;
 }
 
-/** "Mac mini is offline. Its Sessions show what it last sent, 5 min ago.", with Retry. */
+/** "Mac mini is offline. Its Sessions show what it last sent, at 9:14 AM.", with Retry. */
 function OfflineNote({ title, text, retryLabel, detail, onRetry }: { title: string; text: string; retryLabel: string; detail?: string; onRetry: () => void }) {
   const theme = useTheme();
   return (
