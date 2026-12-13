@@ -62,6 +62,7 @@ async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[];
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByTestId(`orchestration-session-${SHOP}`).click();
+  await page.getByRole('button', { name: 'Show details', exact: true }).click();
   const board = page.getByTestId('session-board');
   await expect(board).toBeVisible();
   return board;
@@ -119,14 +120,36 @@ test.describe('the live board in a Session Overview', () => {
     await expect(board.locator('summary').filter({ hasText: 'Pages' })).toHaveCount(0);
   });
 
-  test('fits a narrow split: each row names its step and nothing runs off the side', async ({ page }) => {
-    await page.setViewportSize({ width: 900, height: 900 });
-    const board = await openBoard(page);
+  test('fits the sidebar at its narrowest and its widest: nothing runs off the side and every control is inside it', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const board = await openBoard(page, { items: [question('gift-q', 'Can one gift card pay for two orders?', 'gift', 42)] });
+    const sidebar = page.getByRole('complementary', { name: 'Session overview' });
+    const separator = sidebar.getByRole('separator', { name: 'Resize Session sidebar' });
+    const spills = () => sidebar.evaluate(aside => {
+      const { left, right } = aside.getBoundingClientRect();
+      return [...aside.querySelectorAll('button, summary, p, h2, h3, table')].filter(node => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && (box.left < left - 1 || box.right > right + 1);
+      }).map(node => node.textContent);
+    });
+    for (const summary of await board.locator('summary').all()) await summary.click();
+
+    await separator.focus();
+    await page.keyboard.press('Home');
+    await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBe(240);
     await expect(board.getByText('Merge · #809', { exact: false })).toBeVisible();
-    expect(await board.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
-    // As narrow as a split gets: a row keeps only the dot of its step, and a card's button stays inside.
-    await page.setViewportSize({ width: 820, height: 900 });
+    // A row keeps only the dot of its step, and the name keeps a line of its own above the controls.
     await expect(board.getByTestId('session-board-row').first().locator('.session-board-dot:visible')).toHaveCount(1);
+    const header = sidebar.getByTestId('session-overview-header');
+    const name = await header.getByRole('heading').evaluate(heading => ({ cut: heading.scrollWidth - heading.clientWidth }));
+    expect(name.cut).toBe(0);
+    expect(await spills()).toEqual([]);
     expect(await board.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+
+    await separator.focus();
+    await page.keyboard.press('End');
+    await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBeGreaterThan(600);
+    await expect(board.getByRole('columnheader', { name: 'Merge' })).toBeVisible();
+    expect(await spills()).toEqual([]);
   });
 });
