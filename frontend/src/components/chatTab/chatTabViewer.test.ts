@@ -559,7 +559,7 @@ describe('a state heard while a read is on its way', () => {
     expect(viewer.snapshot().view).toMatchObject({ status: 'idle', permissions: [] });
   });
 
-  it.each(['answers', 'fails'])('reads once more when the connection dropped and came back during a read that then %s', async outcome => {
+  it.each(['answers', 'fails', 'never answers'])('reads afresh when the connection dropped and came back during a read that then %s', async outcome => {
     const { fake, viewer, say, reconnect } = open();
     await settle();
     let finish!: () => void;
@@ -570,12 +570,35 @@ describe('a state heard while a read is on its way', () => {
     // Said while the connection was down: the phone or desktop hears neither the message nor the new state.
     fake.append(false);
     reconnect();
+    await settle();
+    const fresh = () => {
+      expect(viewer.snapshot()).toMatchObject({ view: { status: 'idle', permissions: [] }, error: undefined });
+      expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+    };
+    // At once, without waiting for the old read; what that one says later changes nothing.
+    fresh();
+    if (outcome === 'never answers') return;
     finish();
     await running;
+    fresh();
+  });
+
+  it('shows a permission asked for while the chat was closed, when it is reopened during an older read', async () => {
+    const fake = host(3);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const release = fake.deferGet();
+    const close = viewer.subscribe(() => undefined);
+    close();
+    // Asked while nobody listens; only a read made after it knows.
+    fake.get.mockImplementation(async () => ({ ...fake.view(), status: 'blocked', permissions: [permission] }));
+    const deferred = fake.get.mock.results[0];
+    viewer.subscribe(() => undefined);
+    release();
+    await deferred.value;
     await settle();
     await settle();
-    expect(viewer.snapshot()).toMatchObject({ view: { status: 'idle', permissions: [] }, error: undefined });
-    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+    expect(viewer.snapshot().view).toMatchObject({ status: 'blocked', permissions: [permission] });
+    expect(fake.get).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the earlier messages the person loaded when the connection returns', async () => {
