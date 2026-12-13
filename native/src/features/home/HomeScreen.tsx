@@ -19,7 +19,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
-import { InColumn, screenId, useOpenFromHome, useOpenSheetFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
+import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
@@ -31,7 +31,7 @@ import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
 import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
 import { homeScroll, useHomeView } from './homeView';
 import { SearchField } from './SearchField';
-import { useSeenWaiting } from './seenStore';
+import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
 import { boardCounts, terminalWaiting } from './statusBoard';
@@ -90,7 +90,7 @@ export function HomeScreen() {
   // The machines whose lists are all in decide what is gone.
   const things = waitingThings(board, held);
   const complete = new Set(feeds.filter(feed => feed.snapshot && feed.offlineSince === undefined && !feed.waiting?.lists && !feed.waiting?.approvals).map(feed => feed.key));
-  useEffect(() => useSeenWaiting.getState().publish(things, complete), [things, complete]);
+  usePublishWaiting(things, complete);
 
   const sayOffline = offlineAlert(feeds, chipMachines);
   const openSession = (row: SessionRow) => {
@@ -296,7 +296,6 @@ function OfflineNote({ title, text, retryLabel, detail, onRetry }: { title: stri
 function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {
   const theme = useTheme();
   const open = useOpenFromHome();
-  const openSheet = useOpenSheetFromHome();
   if (none === 'loading' || none === 'failed') return null;
   if (none === 'unreachable') {
     return <Empty testID="sessions-unreachable" title={machine ? `Can’t reach ${machine}` : 'Can’t reach your machines'} message="Is it awake, with Pane open, and this phone online? Pane keeps trying." action={<Button testID="sessions-retry" pill title="Try again" onPress={onRetry} />} />;
@@ -309,7 +308,7 @@ function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<ty
       testID="sessions-empty"
       title="No Sessions yet"
       message="A Session holds one piece of work: its chat, its files and what it needs from you."
-      action={canCreate ? <Button testID="sessions-start" pill title="Start a Session" icon={<Icon ios="plus" android="add" size={16} color={theme.colors.onAccent} />} onPress={() => openSheet({ pathname: '/new', params: { kind: 'session' } })} /> : undefined}
+      action={canCreate ? <Button testID="sessions-start" pill title="Start a Session" icon={<Icon ios="plus" android="add" size={16} color={theme.colors.onAccent} />} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : undefined}
     />
   );
 }
