@@ -14,7 +14,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?}`), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The strip shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?}`), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The strip shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
@@ -603,10 +603,35 @@ retries on the next start.
 
 An approval has one reply box. Picks alone are an answer, as before: the call
 returns `{answer}`, or Pane types `answer: Q-20 → Yes, turn it on · One train
-(by you)`. Anything typed is a **reply**. Pane records it as the answer once
+(by you)`. Anything typed in the reply box is a **reply**. Pane records it as the answer once
 its reader gets it, and the approval closes with the typed text, like a pick.
 When the reply asks a question instead, the reader reopens the approval
 (D-245, D-258).
+
+**Words for one question.** On an approval that asks several questions, a
+screen can also send a pick or typed words for each (`{answers: [{pick?,
+words?}]}`). With every question covered that is an answer, not a reply: it is
+held for Undo like picks, then delivered once, with no `--took`. The call
+returns one entry per question in `answers`: the pick, the words as typed, or
+`<pick> — "<words>"` for both. `answer` and the tab's line join them, with
+words of their own in quotes:
+
+```text
+answer: Q-21 → Monday · "Sam, by email" · Yes (by you)
+```
+
+Such an answer must name the card's version it was typed on. Without one it is
+refused (`ERR_NOTIFY_INVALID`, or `ERR_NOTIFY_CHANGED` once the card has been
+updated), so words never land on another question. An Override and Autopilot's
+answer don't take this shape.
+
+A card takes these when its item in the machine's snapshot has
+`takesQuestionWords`. An older machine never sets it, and refuses the shape
+outright rather than lose the words, so a screen sends that machine one reply
+that names each question instead (`questionsAnswer` in
+`shared/approvalReply.ts`). So does a card with a question still open, or with
+the reply box used too. The desktop and today's phone app don't offer a box per
+question yet, apart from options that ask for words, which go as a reply.
 
 **The lines.** The reader's open call returns `{reply, picks?, id, replyId,
 next}`. Only that call is given `replyId`: it is private to the call, kept
