@@ -16,6 +16,7 @@ type HomePlaceHook = (ref: { current: unknown }, args: Args) => {
   start: { initialScrollIndex?: { index: number; viewOffset: number }; initialScrollOffset?: number };
   onScroll(offset: number): void;
   onScrollBeginDrag(): void;
+  onScrollToTop(): void;
   onContentSizeChange(height: number): void;
 };
 
@@ -126,6 +127,7 @@ describe('Home’s list, compiled as the app ships it', () => {
       },
       /** A scroll by the person, with no drag: a controller, a mouse or a screen reader. */
       scroll: (offset: number) => { go(offset); list.report(); },
+      tapStatusBar: () => { list.scroll(0); api.onScrollToTop(); },
       drag: (offset: number) => { api.onScrollBeginDrag(); list.scroll(offset); },
       draw: (nextKeys: readonly string[], more: Partial<Args> = {}) => {
         keys = nextKeys;
@@ -135,6 +137,7 @@ describe('Home’s list, compiled as the app ships it', () => {
       arrive: (nextKeys: readonly string[], more: Partial<Args> = {}) => { list.draw(nextKeys, more); list.settle(); },
       /** The list itself mounts: it starts where Home says. */
       mount: () => {
+        height = keys.length * ROW;
         const at = api.start.initialScrollIndex;
         go(at ? at.index * ROW - at.viewOffset : api.start.initialScrollOffset ?? 0);
       },
@@ -180,6 +183,34 @@ describe('Home’s list, compiled as the app ships it', () => {
     expect(next.offset).toBe(1000);
   });
 
+  it('jumps again when rows arrive before the list first reports its height', () => {
+    const again = homeAgain(1000, all.filter((_, index) => index % 2 === 1));
+    again.draw(all);
+    again.report();
+    expect(again.offset).toBe(400);
+    again.settle();
+    expect(again.offset).toBe(1000);
+  });
+
+  it('doesn’t go by the last filter’s height, which is another list’s', () => {
+    const waiting = home(all, { list: 'all:waiting' });
+    waiting.settle();
+    waiting.drag(1000);
+    waiting.unmount();
+
+    const long = rows('long', 60);
+    const again = home(long);
+    again.settle();
+    const half = all.filter((_, index) => index % 2 === 1);
+    again.draw(half, { list: 'all:waiting' });
+    again.mount();
+    again.draw(all, { list: 'all:waiting' });
+    again.report();
+    expect(again.offset).toBe(400);
+    again.settle();
+    expect(again.offset).toBe(1000);
+  });
+
   it('doesn’t take its own late report for the person’s scroll when rows change again before it', () => {
     const again = homeAgain(640);
     again.draw(['a', ...all]);
@@ -223,6 +254,17 @@ describe('Home’s list, compiled as the app ships it', () => {
     again.drag(80);
     again.arrive(['newer', 'new', ...all]);
     expect(again.offset).toBe(80);
+  });
+
+  it('stays at the top after a tap on the status bar, even while the list settles', () => {
+    const again = homeAgain(640);
+    again.arrive(['new', ...all]);
+    again.draw(['newer', 'new', ...all]);
+    again.tapStatusBar();
+    again.arrive(['newest', 'newer', 'new', ...all]);
+    expect(again.offset).toBe(0);
+    again.unmount();
+    expect(home(all).offset).toBe(0);
   });
 
   it('stops holding once it has been in view for a moment, not while a Session covers it', () => {

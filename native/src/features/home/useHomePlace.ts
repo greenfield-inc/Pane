@@ -30,8 +30,8 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
   const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** `offset` is undefined until the list reports one: it may start in place without saying so. */
   const latest = useRef<{ list: string | undefined; keys: readonly string[]; offset: number | undefined }>({ list, keys, offset: undefined });
-  /** The content's height on screen, which the list's own count is ahead of when rows arrive. */
-  const height = useRef(Infinity);
+  /** The content's height on screen, which the list's own count is ahead of when rows arrive. 0 until a list reports it, so a jump before that is made again. */
+  const height = useRef(0);
   const stoppedShort = useRef(false);
   const placed = useRef('');
   const searched = useRef(false);
@@ -86,6 +86,7 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     if (before === order) return;
     // A list that just got its first rows is a new one, which starts at `start`.
     if (before === '' || before === '[]') {
+      height.current = 0;
       stoppedShort.current = false;
       settle();
     } else putBack();
@@ -96,6 +97,11 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
   return {
     start: row ? { initialScrollIndex: { ...row, viewPosition: 0 } } : { initialScrollOffset: 0 },
     onScrollBeginDrag: () => { held.current = undefined; },
+    /** A tap on the iPhone's status bar, reported once the list is at its top. */
+    onScrollToTop: () => {
+      held.current = undefined;
+      read();
+    },
     /** A jump made before the list grew stops at its old end, so it is made again. */
     onContentSizeChange: (size: number) => {
       height.current = size;
