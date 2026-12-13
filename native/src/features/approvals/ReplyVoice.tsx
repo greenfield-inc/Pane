@@ -10,7 +10,8 @@ import { VoiceAudio } from '@/features/voice/VoiceAudio';
 import { addBoxWords } from '../notify/replyDrafts';
 
 type Voice = ReturnType<typeof useVoiceDictation>;
-interface Target { card: string; box: ReplyBoxName }
+/** `replaces`: the question whose pick these words stand in for. */
+interface Target { card: string; box: ReplyBoxName; replaces?: number }
 
 interface ReplyVoice {
   voice: Voice;
@@ -35,13 +36,13 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const asked = useRef(false);
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
-    addBoxWords(target.card, target.box, words);
+    addBoxWords(target.card, target.box, words, target.replaces);
     if (send && asked.current) senders.get(target.card)?.at(-1)?.();
   });
   const shared: Voice = {
     ...voice,
     start: (mode, confirmMs) => { asked.current = false; return voice.start(mode, confirmMs); },
-    finish: (send = false) => { asked.current = send; voice.finish(send); },
+    finish: (send = false) => { if (send) asked.current = true; voice.finish(send); },
   };
   return (
     <Context value={{ voice: shared, target, take: setTarget, senders }}>
@@ -82,9 +83,9 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
 }
 
 /** One box's dictation: idle unless the recording is its own. */
-export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
+export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number): Voice {
   const { voice, target, take } = useVoiceContext();
-  const here: Target = { card, box };
+  const here: Target = { card, box, replaces };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });

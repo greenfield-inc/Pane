@@ -26,12 +26,23 @@ export interface UploadReceipt {
   /** Retrying for more than five minutes without progress. */
   paused: boolean;
   error: string | null;
+  /** Where it goes, when it was attached with a target of its own. */
+  target?: UploadTarget;
+}
+
+/** One approval's box, for uploads that outlive the screen they were picked on (ReplyUploads). */
+export interface UploadTarget {
+  card: string;
+  box: string;
+  paneId: string;
+  onUploaded: (path: string) => void;
 }
 
 interface Job {
   file: PickedFile;
   controller: AbortController;
   nudge: (() => void) | null;
+  target?: UploadTarget;
 }
 
 /**
@@ -70,7 +81,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       const path = await uploadToHost({
         invoke: (channel, args) => client.invoke(channel, args),
         file: job.file,
-        sessionId,
+        sessionId: job.target?.paneId ?? sessionId,
         uploadId: id,
         signal: job.controller.signal,
         wait: (ms, signal) => new Promise<void>(resolve => {
@@ -91,7 +102,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
         }),
       });
       update(id, { state: 'done', receivedBytes: job.file.size, paused: false });
-      delivered.current(path);
+      (job.target?.onUploaded ?? delivered.current)(path);
       setTimeout(() => remove(id), DONE_VISIBLE_MS);
     } catch (error) {
       if (job.controller.signal.aborted) return;
@@ -104,7 +115,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
     queue.current = queue.current.then(() => run(id));
   };
 
-  const attach = async (source: AttachSource) => {
+  const attach = async (source: AttachSource, target?: UploadTarget) => {
     setPickError(null);
     let files: PickedFile[];
     try {
@@ -113,14 +124,14 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       setPickError(error instanceof Error ? error.message : String(error));
       return;
     }
-    attachFiles(files);
+    attachFiles(files, target);
   };
 
   /** Uploads files already on the phone: a drop, a paste or a share. */
-  const attachFiles = (files: readonly PickedFile[]) => {
+  const attachFiles = (files: readonly PickedFile[], target?: UploadTarget) => {
     for (const file of files) {
       const id = createUploadId();
-      jobs.current.set(id, { file, controller: new AbortController(), nudge: null });
+      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target });
       setReceipts(current => [...current, {
         id,
         name: file.name,
@@ -132,6 +143,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
         state: 'queued',
         paused: false,
         error: null,
+        target,
       }]);
       enqueue(id);
     }

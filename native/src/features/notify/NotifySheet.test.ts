@@ -25,7 +25,7 @@ vi.mock('@/ui', () => ({ Icon: 'Icon', Skeleton: 'Skeleton', SkeletonSwap: 'Skel
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/approvals/ReplyBox', () => ({ ReplyBox: 'ReplyBox' }));
 const phone = vi.hoisted((): { copies: { state: string }[]; phase: string; finishAndSend: () => boolean; deliver: () => void } => ({ copies: [], phase: 'idle', finishAndSend: () => false, deliver: () => undefined }));
-vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => ({ receipts: phone.copies }) }));
+vi.mock('@/features/approvals/ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: phone.copies, copying: phone.copies.filter(copy => copy.state !== 'done' && copy.state !== 'failed') }) }));
 vi.mock('@/features/approvals/ReplyVoice', () => ({
   useCardVoice: (_card: string, _boxes: string[], deliver: () => void) => {
     phone.deliver = deliver;

@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
+import { ReplyUploadsProvider } from '@/features/approvals/ReplyUploads';
 import { ReplyVoiceProvider } from '@/features/approvals/ReplyVoice';
 import { AndroidChrome } from '@/features/app/AndroidChrome';
 import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
@@ -94,11 +95,13 @@ export default function RootLayout() {
             {activeHost ? (
               <>
                 <DaemonProvider key={activeHost.id} profile={activeHost}>
-                  {/* Above the screens, so leaving an approval keeps the words being dictated to it. */}
+                  {/* Above the screens, so leaving an approval keeps the words being dictated and the files being copied to it. */}
                   <ReplyVoiceProvider>
-                    <WideFrame>
-                      <RootStack signedIn />
-                    </WideFrame>
+                    <ReplyUploadsProvider>
+                      <WideFrame>
+                        <RootStack signedIn />
+                      </WideFrame>
+                    </ReplyUploadsProvider>
                   </ReplyVoiceProvider>
                   <TerminalPrewarm />
                   <NotifyAlertCleanup />

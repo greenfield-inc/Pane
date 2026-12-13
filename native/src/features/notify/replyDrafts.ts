@@ -4,7 +4,7 @@ import { boxText, isEmptyDraft, needsText, notedAnswer, optionBox, parseStoredDr
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
-import { draftAnswer } from '@/features/approvals/answerInPlace';
+import { draftAnswer, withSuggestion } from '@/features/approvals/answerInPlace';
 import { composerDraftStore } from '@/features/composer/composerDrafts';
 
 /**
@@ -22,18 +22,23 @@ function setDraft(card: string, draft: ApprovalDraft): void {
   composerDraftStore.update(card, isEmptyDraft(draft) ? '' : storedDraft(draft));
 }
 
-export function setBoxText(card: string, box: ReplyBoxName, text: string): void {
-  setDraft(card, withBoxText(draftOf(card), box, text));
+/** Words of the person's own take the place of the pick on question `replaces`. */
+function withoutPick(draft: ApprovalDraft, replaces: number | undefined): ApprovalDraft {
+  return replaces === undefined || !draft.picks[replaces] ? draft : { ...draft, picks: draft.picks.map((pick, at) => (at === replaces ? '' : pick)) };
+}
+
+export function setBoxText(card: string, box: ReplyBoxName, text: string, replaces?: number): void {
+  setDraft(card, withBoxText(text.trim() ? withoutPick(draftOf(card), replaces) : draftOf(card), box, text));
 }
 
 /** Dictated words, after what the box holds. The card may be off screen by now: they are kept on it. */
-export function addBoxWords(card: string, box: ReplyBoxName, words: string): void {
-  if (words) setDraft(card, withBoxWords(draftOf(card), box, words));
+export function addBoxWords(card: string, box: ReplyBoxName, words: string, replaces?: number): void {
+  if (words) setDraft(card, withBoxWords(withoutPick(draftOf(card), replaces), box, words));
 }
 
 /** A copied file's path on the asker's computer, on its own line after what the box holds. */
-export function addBoxPath(card: string, path: string, box: ReplyBoxName = 'reply'): void {
-  const draft = draftOf(card);
+export function addBoxPath(card: string, path: string, box: ReplyBoxName = 'reply', replaces?: number): void {
+  const draft = withoutPick(draftOf(card), replaces);
   setDraft(card, withBoxText(draft, box, [boxText(draft, box).trimEnd(), path].filter(Boolean).join('\n')));
 }
 
@@ -65,7 +70,8 @@ export interface ApprovalReply {
   draft: ApprovalDraft;
   /** Picks `label` on question `at`; '' clears it. Nothing is sent. Returns the box the pick asks for words in, if any. */
   pick: (at: number, label: string) => ReplyBoxName | null;
-  type: (box: ReplyBoxName, text: string) => void;
+  /** Fills an open question with a suggestion, or takes it off ('') and brings back what was typed before it. */
+  suggest: (label: string) => void;
   canSend: boolean;
   /** The answer as it stands now, and how to clear what was sent once it is accepted. */
   read: () => { answer: NotifyAnswer | null; sent: ApprovalDraft };
@@ -88,7 +94,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
       setDraft(card, withPick(item, draftOf(card), at, label));
       return needsText(item, at, label) ? optionBox(item, at, label) : null;
     },
-    type: (box, text) => setBoxText(card, box, text),
+    suggest: label => setDraft(card, withSuggestion(item, draftOf(card), label)),
     canSend: answerOf(draft, picks) !== null,
     read: () => {
       const sent = draftOf(card);

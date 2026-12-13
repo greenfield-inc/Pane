@@ -13,12 +13,10 @@ interface Wanted {
   tap: number;
 }
 
-/** What is being typed into on a Session's approvals, and which cards are open in its chat. */
+/** What is being typed into on a Session's Approvals tab, and whether its approvals can be answered now. */
 interface Answering {
   target: AnswerTarget | null;
   setTarget: (target: AnswerTarget | null) => void;
-  opened: ReadonlySet<string>;
-  open: (itemId: string) => void;
   wanted: Wanted | null;
   bringIntoView: (itemId: string, at: number) => void;
   /** Whether answers can go now. Read once here: a card that mounts while the computer is away must not start its own grace period. */
@@ -27,30 +25,19 @@ interface Answering {
 
 const Context = createContext<Answering | null>(null);
 
-/** Around a Session's tabs, so an answer being typed in its chat is still being typed on its Approvals tab. */
+/** Around a Session's tabs, so an answer being typed is still being typed after a look at the chat. */
 export function AnsweringProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<AnswerTarget | null>(null);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const { live } = useConnectionPresence();
   const [wanted, setWanted] = useState<Wanted | null>(null);
-  const open = (itemId: string) => {
-    setOpened(current => new Set([...current, itemId]));
-    setWanted(null);
-  };
   const bringIntoView = (itemId: string, at: number) => setWanted(current => ({ itemId, at, tap: (current?.tap ?? 0) + 1 }));
-  return <Context value={{ target, setTarget, opened, open, wanted, bringIntoView, live }}>{children}</Context>;
+  return <Context value={{ target, setTarget, wanted, bringIntoView, live }}>{children}</Context>;
 }
 
 export function useAnsweringState(): Answering {
   const value = use(Context);
   if (!value) throw new Error('An approval card needs AnsweringProvider above it.');
   return value;
-}
-
-/** The card opened last in the Session's chat. */
-export function useLastOpened(): string | undefined {
-  const value = use(Context);
-  return value ? [...value.opened].at(-1) : undefined;
 }
 
 /** The question to bring into view, while its approval is one of `items` and still waits. */

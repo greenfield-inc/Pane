@@ -15,9 +15,6 @@ import { EmptyState, Icon, Text } from '@/ui';
 
 import { useOwnsBack } from '../app/backOwner';
 import { AnswerCard } from '../approvals/AnswerCard';
-import { AnswerComposer } from '../approvals/AnswerComposer';
-import { targetPosition } from '../approvals/answerInPlace';
-import { useAnswering, useLastOpened, useWanted } from '../approvals/Answering';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
@@ -43,7 +40,7 @@ function useSessionWorkers(sessionId: string | undefined) {
 /**
  * A chat tab in the phone's tab strip. The Session orchestrator's chat
  * lists its workers, each opening its Pane (D-18, D-19), and shows the Session's
- * approvals where they were asked, answered in place.
+ * approvals where they were asked, each opening in full.
  */
 export function ChatTabBody({ panel, panels, title }: {
   panel: ToolPanel;
@@ -59,9 +56,6 @@ export function ChatTabBody({ panel, panels, title }: {
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
-  const answering = useAnswering(approvals);
-  const wanted = useWanted(approvals);
-  const opened = useLastOpened();
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
@@ -102,11 +96,6 @@ export function ChatTabBody({ panel, panels, title }: {
         placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
         approvals={approvals}
         renderApproval={renderApproval}
-        show={answering
-          ? { key: `approval:${answering.item.id}`, position: targetPosition(answering.item, answering.target), follow: true }
-          : wanted ? { key: `approval:${wanted.item.id}`, position: targetPosition(wanted.item, wanted), time: wanted.tap }
-          : opened ? { key: `approval:${opened}`, position: 0 } : undefined}
-        answering={answering ? <AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /> : undefined}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
         empty={sessionId ? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done. Approvals show up here too." /> : undefined}
         onOpenFile={readOnly ? undefined : openFile}

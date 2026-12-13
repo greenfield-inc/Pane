@@ -10,7 +10,6 @@ import { useControllerActions } from '@/features/controller/useControllerActions
 import { setBoxText, useReplyDraft } from '@/features/notify/replyDrafts';
 import { AttachSheet } from '@/features/upload/AttachSheet';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
-import type { useUploads } from '@/features/upload/useUploads';
 import { DictationKeys } from '@/features/voice/DictationKeys';
 import { DictationMic, RecordingTime } from '@/features/voice/DictationMic';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '@/features/voice/DictationSheets';
@@ -18,6 +17,7 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
+import type { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
 /**
@@ -35,7 +35,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
   busy: boolean;
   onSend: () => void;
   /** Files can go with the reply; without it there is no +. */
-  uploads?: ReturnType<typeof useUploads>;
+  uploads?: ReturnType<typeof useReplyUploads>;
   autoFocus?: boolean;
   /** A controller's R2 dictates here. */
   dictatesByController?: boolean;

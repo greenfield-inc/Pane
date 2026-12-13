@@ -1,20 +1,24 @@
+import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { standingPicks } from '@shared/approvalReply';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
-import { useApprovalReply } from '@/features/notify/replyDrafts';
+import { setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
+import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 
-import { answerBoxes, answersInPlace, approvalCount, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, type PlacedQuestion } from './answerInPlace';
+import { answerBoxes, answersInPlace, approvalCount, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { isWithAgent } from './approvals';
+import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { useSendAnswer } from './useSendAnswer';
@@ -30,23 +34,21 @@ const useStacked = () => useWindowDimensions().fontScale > 1.6;
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /**
- * An approval answered where it stands, in a Session's chat (`inChat`) or on its Approvals tab. In
- * the chat it starts as a few lines with Go through them and Take recommended; opened, it is the
- * tab's card: options to pick, words of the person's own typed in the composer, and one Send once
- * every question is answered. What it can't take (a secret, a lease) opens in full.
+ * An approval on a Session's screen. In its chat (`inChat`) it is a few lines: Go through them opens
+ * it in full, and Take recommended answers it there. On the Approvals tab it is answered in place:
+ * options to pick, words of the person's own typed in the composer, and one Send once every question
+ * is answered. What it can't take there (a secret, a lease) opens in full.
  */
 export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyItem; sessionId: string; inChat?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
-  const { opened, open } = useAnsweringState();
   const stacked = useStacked();
   const list = item.state === 'answered' ? 'answered' : isWithAgent(item) ? 'agent' : 'waiting';
   const openInFull = () => openSessionApproval(sessionId, { id: item.id, list });
   const card = [styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }];
   if (item.state !== 'waiting') return <AnsweredCard item={item} onOpen={openInFull} />;
 
-  const inPlace = answersInPlace(item);
-  const expanded = inPlace && (!inChat || opened.has(item.id));
+  const inPlace = !inChat && answersInPlace(item);
   return (
     <View testID={`answer-card-${item.id}`} style={card}>
       <View style={styles.head}>
@@ -61,7 +63,8 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
           <Text variant="headline" accessibilityRole="header" style={stacked ? undefined : styles.fill}>{item.title}</Text>
           {inChat ? null : <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>}
         </View>
-        {expanded ? (
+        {!inChat && item.context?.trim() ? <Text testID={`answer-context-${item.id}`} selectable variant="subhead" tone="muted">{item.context.trim()}</Text> : null}
+        {inPlace ? (
           <Pressable testID={`answer-full-${item.id}`} accessibilityRole="link" accessibilityLabel="Files, Explainer and activity" accessibilityHint="Opens the approval in full" hitSlop={10} onPress={openInFull} style={({ pressed }) => [styles.link, { opacity: pressedOpacity(pressed) }]}>
             <Text variant="callout" tone="accent" style={[styles.bold, styles.shrink]}>Files, Explainer and activity</Text>
             <Icon ios="chevron.right" android="chevron_right" size={13} color={colors.accentText} />
@@ -70,23 +73,23 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
         <RevisionLines item={item} />
         <ReplyStatusLines item={item} />
       </View>
-      {expanded ? <AnswerForm item={item} /> : (
-        <CollapsedActions item={item} onOpen={inPlace ? () => open(item.id) : openInFull} />
-      )}
+      {inPlace ? <AnswerForm item={item} /> : <CardActions item={item} onOpen={openInFull} />}
     </View>
   );
 }
 
-/** The chat card's two buttons, or the one that opens in full what can't be answered here. */
-function CollapsedActions({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
+/** Opens the approval in full, or takes its recommended options. */
+function CardActions({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
   const { live } = useAnsweringState();
-  const answer = useSendAnswer(item, useApprovalReply(item));
+  const reply = useApprovalReply(item);
+  const answer = useSendAnswer(item, reply);
+  const { copying } = useReplyUploads(reply.card, item.source.paneId);
   const recommended = recommendedPicks(item);
   const several = (item.questions?.length ?? 0) > 1;
   return (
     <View style={styles.buttons}>
       <PillButton testID={`answer-open-${item.id}`} title={several ? 'Go through them' : 'Open'} primary onPress={onOpen} />
-      {recommended ? <PillButton testID={`answer-recommended-${item.id}`} title="Take recommended" hint={recommended.join(', ')} disabled={!live} busy={answer.busy} onPress={() => answer.sendPicks(recommended)} /> : null}
+      {recommended ? <PillButton testID={`answer-recommended-${item.id}`} title="Take recommended" hint={recommended.join(', ')} disabled={!live || copying.length > 0} busy={answer.busy} onPress={() => answer.sendPicks(recommended)} /> : null}
     </View>
   );
 }
@@ -99,7 +102,16 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const { live, target, setTarget, bringIntoView } = useAnsweringState();
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
-  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), answer.send);
+  const uploads = useReplyUploads(reply.card, item.source.paneId);
+  /** Sends the draft as it is now, dictated words included, or says which question it still lacks. */
+  const deliver = () => {
+    const { sent } = reply.read();
+    const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, sent), sent));
+    if (!left) return answer.send();
+    showToast({ message: left.message });
+    bringIntoView(item.id, left.at);
+  };
+  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
   const [showDetail, setShowDetail] = useState(false);
   const rule = { borderTopColor: colors.border };
   if (item.agentPrompt) {
@@ -110,22 +122,22 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     );
   }
   const questions = placedQuestions(item, reply.picks, reply.draft);
-  const { title, ready } = sendLabel(questions);
-  const left = stillToAnswer(item, questions);
-  const beside = replyBesideAnswers(item, reply.draft);
+  const { title, ready } = sendLabel(questions, uploads.copying);
+  const beside = replyBesideAnswers(item, reply.picks, reply.draft);
+  const stranded = strandedWords(item, reply.draft);
+  const dictating = voice.phase !== 'idle';
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
+  // The composer shows the files of the box it is typing into.
+  const receipts = uploads.receipts.filter(receipt => !typing(receipt.target?.box ?? ''));
   const pick = (question: PlacedQuestion, label: string, on: boolean) => {
-    if (item.ui === 'ask') return reply.type('reply', on ? '' : label);
+    if (item.ui === 'ask') return reply.suggest(on ? '' : label);
     const asksWords = reply.pick(question.at, on ? '' : label);
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
     // The box being typed into belongs to the answer this pick replaces.
     else if (target?.itemId === item.id && target.at === question.at) setTarget(null);
   };
   const send = () => {
-    if (left) {
-      showToast({ message: left.message });
-      bringIntoView(item.id, left.at);
-    } else if (!voice.finishAndSend()) answer.send();
+    if (!voice.finishAndSend()) deliver();
     setTarget(null);
   };
   return (
@@ -141,6 +153,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
       {questions.map(question => (
         <View key={question.at} testID={`answer-question-${question.at}`} style={[styles.section, rule]}>
           {question.title ? <Text variant="callout" style={styles.question}>{question.title}</Text> : null}
+          {question.why ? <Text testID={`answer-why-${question.at}`} selectable variant="footnote" tone="muted">{question.why}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
               <OptionPill key={option.label} testID={`answer-option-${question.at}-${index}`} label={option.label} detail={option.detail} recommended={option.recommended} on={option.on} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />
@@ -158,25 +171,37 @@ function AnswerForm({ item }: { item: NotifyItem }) {
               />
             ) : null}
           </View>
+          {question.pickedDetail ? <Text testID={`answer-detail-${question.at}`} selectable variant="footnote" tone="muted">{question.pickedDetail}</Text> : null}
           {question.optionWords ? <WordsLine testID={`answer-words-${question.at}`} text={question.optionWords.text} empty="Add your words to send this" onPress={() => setTarget({ itemId: item.id, at: question.at, box: question.optionWords?.box ?? 'reply' })} /> : null}
         </View>
       ))}
       {beside ? (
         <View style={[styles.section, rule]}>
-          <Text variant="footnote" tone="muted">Your reply goes with these answers</Text>
-          <WordsLine testID="answer-reply" text={beside} empty="" onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
+          <Text variant="footnote" tone="muted">{beside.label}</Text>
+          <WordsLine testID="answer-reply" text={beside.text} empty="" onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
         </View>
       ) : null}
+      {stranded.map(({ box, text }) => (
+        <View key={box} testID="answer-stranded" style={[styles.section, rule]}>
+          <Text variant="footnote" tone="muted">You typed this before the question changed. It won’t be sent.</Text>
+          <Text selectable variant="subhead">{text}</Text>
+          <View style={styles.strandedActions}>
+            <TextLink testID="answer-stranded-copy" title="Copy" onPress={() => void Clipboard.setStringAsync(text).then(() => showToast({ message: 'Copied' }))} />
+            <TextLink testID="answer-stranded-remove" title="Remove" onPress={() => setBoxText(reply.card, box, '')} />
+          </View>
+        </View>
+      ))}
       <View style={styles.send}>
+        <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {live ? (
           <PillButton
             testID={`answer-send-${item.id}`}
             title={title}
             primary={ready && reply.canSend}
             quiet={!ready}
-            hint={left ? 'Shows the question left to answer' : undefined}
-            disabled={ready && (!reply.canSend || voice.phase === 'starting')}
-            busy={answer.busy}
+            hint={!ready && !dictating ? 'Shows the question left to answer' : undefined}
+            disabled={uploads.copying.length > 0 || voice.phase === 'starting' || (ready && !reply.canSend && !dictating)}
+            busy={answer.busy || voice.phase === 'transcribing'}
             large
             onPress={send}
           />
@@ -184,6 +209,10 @@ function AnswerForm({ item }: { item: NotifyItem }) {
       </View>
     </>
   );
+}
+
+function TextLink({ title, onPress, testID }: { title: string; onPress: () => void; testID: string }) {
+  return <Pressable testID={testID} accessibilityRole="button" hitSlop={10} onPress={onPress} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}><Text variant="callout" tone="accent">{title}</Text></Pressable>;
 }
 
 function OfflineLine({ machine }: { machine: string }) {
@@ -302,5 +331,6 @@ const styles = StyleSheet.create({
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 44, borderRadius: 22, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
   tag: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
-  send: { paddingHorizontal: 14, paddingTop: 2, paddingBottom: 14 },
+  strandedActions: { flexDirection: 'row', gap: 20 },
+  send: { paddingHorizontal: 14, paddingTop: 2, paddingBottom: 14, gap: 8 },
 });

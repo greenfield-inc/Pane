@@ -1,12 +1,13 @@
 import * as Haptics from 'expo-haptics';
 
 import type { ApprovalDraft } from '@shared/approvalReply';
+import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '@shared/types/notify';
 
 import { useNotifyCommand } from '@/features/notify/hooks';
 import { isReply } from '@/features/notify/notifyQuestions';
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
-import { failureHaptic, toastFailure } from '@/ui';
+import { toastFailure } from '@/ui';
 import { dismissToast, showToast } from '@/ui/toast';
 
 /** How long a computer holds an answer before its agent gets it (NOTIFY_UNDO_MS in its notifyQueue.ts). */
@@ -30,8 +31,9 @@ export function useSendAnswer(item: NotifyItem, reply: ApprovalReply) {
       // A sheet opening over the toast starts its time again; its Undo must not outlast the computer's hold.
       setTimeout(() => dismissToast(toast), UNDO_MS);
     }, (error: unknown) => {
-      failureHaptic();
-      toastFailure('Your answer wasn’t sent', error);
+      // The connection dropped with the answer on its way: the computer may have it.
+      if (error instanceof RemoteUnconfirmedResultError) toastFailure('Pane couldn’t confirm your answer arrived. The card shows it once it has', undefined);
+      else toastFailure('Your answer wasn’t sent', error);
     });
   };
   return {

@@ -14,15 +14,15 @@ import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/pane
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
-import { addBoxPath, setBoxText, useApprovalReply } from './replyDrafts';
+import { setBoxText, useApprovalReply } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
 import { type AnsweredHere, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
 import { answerBoxes, ownWordsBox } from '@/features/approvals/answerInPlace';
 import { summaryItemId } from '@/features/approvals/approvals';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
+import { useReplyUploads } from '@/features/approvals/ReplyUploads';
 import { useCardVoice } from '@/features/approvals/ReplyVoice';
 import { Focusable } from '@/features/controller/Focusable';
-import { useUploads } from '@/features/upload/useUploads';
 
 /**
  * One Notify question, drawn like the desktop card (frontend/src/components/notify/NotifyCard.tsx) in the app's sheet chrome.
@@ -189,14 +189,14 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
   const reply = useApprovalReply(item, override);
   const [secret, setSecret] = useState('');
   const [showDetail, setShowDetail] = useState(false);
-  const uploads = useUploads(item.source.paneId ?? '', path => addBoxPath(reply.card, path));
+  const uploads = useReplyUploads(reply.card, item.source.paneId);
   const lease = item.ui === 'approve' && item.lease;
   // A permission prompt and a choice-only question take only their options (F-10).
   const replies = !lease && item.ui !== 'secret' && item.ui !== 'info' && !item.agentPrompt && !item.optionsOnly;
   // A file is copied into the asking Pane's folder, so it needs one, on the computer the phone is on.
   const attaches = replies && item.source.paneId !== undefined && summaryItemId(item) !== null && !otherHost;
   // A copy still on its way has no path to send yet.
-  const copying = uploads.receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
+  const copying = uploads.copying.length > 0;
   const deliver = () => {
     const { answer: value, sent } = reply.read();
     if (value && !busy && !copying) void answer(value).then(took => { if (took) reply.clear(sent); });
@@ -245,7 +245,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
             );
           })}
           {/* Words typed for this question on the Session's card: shown, edited and sent here too. */}
-          {replies && !override && questions.length > 1 && !reply.picks[at] && reply.draft.words?.[ownWordsBox(item, at)] !== undefined ? (
+          {replies && !override && !reply.picks[at] && reply.draft.words?.[ownWordsBox(item, at)] !== undefined ? (
             <ReplyBox testID={`notify-own-words-${at}`} card={reply.card} box={ownWordsBox(item, at)} label={`Your own words for ${question.title}`} placeholder="Your own words" canSend={canSend} busy={busy} onSend={send} />
           ) : null}
         </View>
