@@ -3,6 +3,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  pageZoomForInput,
   createMenuKeyState,
   menuKeyTakenFromWindow,
   areKeyboardShortcutsEnabled,
@@ -180,6 +181,16 @@ describe('appZoomForInput: View › Zoom keys main answers on Pane\'s window (T-
 
   it('zooms nothing off macOS, where there is no View menu', () => {
     expect(appZoomForInput(press('Equal', '=', { control: true }), {}, 'other')).toBeNull();
+  });
+
+  it('zooms a focused browser tab\'s page by the same keys, on every platform, and leaves bound keys alone', () => {
+    expect(pageZoomForInput(press('Equal', '=', { meta: true }), {}, 'mac')).toBe('in');
+    expect(pageZoomForInput(press('Minus', '-', { control: true }), {}, 'other')).toBe('out');
+    expect(pageZoomForInput(press('Digit0', ')', { control: true, shift: true }), {}, 'other')).toBe('reset');
+    // ⌘0 stays Focus Sidebar, in a browser tab too.
+    expect(pageZoomForInput(press('Digit0', '0', { meta: true }), {}, 'mac')).toBeNull();
+    const bound = { keyboardShortcutOverrides: { 'toggle-sidebar': 'mod+=' } };
+    expect(pageZoomForInput(press('Equal', '=', { meta: true }), bound, 'mac')).toBeNull();
   });
 
   it('steps half a zoom level like Electron\'s zoom roles, and Actual Size returns to level 0', () => {
