@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { unwrap } from '@/daemon/invoke';
 
-import { drawsQuickly, picturesRetryMs, profilePicture } from './profilePictures';
+import { drawsQuickly, picturesMayCome, picturesRetryMs, profilePicture } from './profilePictures';
 
 const svg = '<svg viewBox="0 0 1 1"><title>Zoë</title></svg>';
 const pictures = { profiles: { 'acme/writer': `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, 'acme/png': 'data:image/png;base64,AAAA', 'acme/bad': 'data:image/svg+xml;base64,%%%' } };
@@ -54,7 +54,7 @@ describe('a picture that repeats parts of itself', () => {
   });
 });
 
-it('asks again after a failed read, never after an answer or on a computer too old to have pictures', () => {
+it('asks again after a failed read, never after an answer, nor a computer without pictures or with Profiles off', () => {
   const failure = (response: unknown) => {
     try {
       unwrap(response, 'profiles:photos');
@@ -65,5 +65,14 @@ it('asks again after a failed read, never after an answer or on a computer too o
   };
   expect(picturesRetryMs(failure({ success: false, error: 'Profiles could not be listed' }))).toBeGreaterThan(0);
   expect(picturesRetryMs(failure({ success: true, data: { profiles: {} } }))).toBe(false);
-  expect(picturesRetryMs(new Error('No Pane daemon command registered for channel "profiles:photos"'))).toBe(false);
+  // What a computer answers however often it is asked.
+  const never = [
+    new Error('No Pane daemon command registered for channel "profiles:photos". This Pane does not have that command.'),
+    failure({ success: false, error: 'Profiles is off on this computer. Turn it on in Settings > Advanced > Experimental > Profiles.' }),
+  ];
+  for (const error of never) {
+    expect(picturesMayCome(error), error?.message).toBe(false);
+    expect(picturesRetryMs(error), error?.message).toBe(false);
+  }
+  expect(picturesMayCome(failure({ success: false, error: 'Pane couldn\'t read the profile pictures on this computer.' }))).toBe(true);
 });

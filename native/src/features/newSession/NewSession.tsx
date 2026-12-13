@@ -36,7 +36,7 @@ import { machineBlocked } from './newMachine';
 import { Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
-import { picturesRetryMs, profilePicture, type ProfilePictures } from './profilePictures';
+import { picturesMayCome, picturesRetryMs, profilePicture, type ProfilePictures } from './profilePictures';
 import { ALL_AGENTS, machineRead, sessionOptions, startsPinned } from './sessionOptions';
 
 export interface NewSessionProps {
@@ -69,7 +69,11 @@ export function NewSession({ machine, busy, dictating, onDictating, page, setPag
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
   const profiles = useMachineQuery<AgentFarmProfileList>(profile, 'chat-tab:profiles', [], { retry: false, staleTime: 60_000 });
   // Pictures and pins only add to what shows: a computer too old to have them leaves initials, its own order and Start pinned off.
-  const pictures = useMachineQuery<ProfilePictures>(profile, 'profiles:photos', [], { retry: false, staleTime: 5 * 60_000, refetchInterval: ({ state }) => picturesRetryMs(state.error), enabled: !!profiles.data?.profiles.length }).data;
+  const pictures = useMachineQuery<ProfilePictures>(profile, 'profiles:photos', [], {
+    retry: false, staleTime: 5 * 60_000, refetchInterval: ({ state }) => picturesRetryMs(state.error),
+    refetchOnWindowFocus: ({ state }) => picturesMayCome(state.error), refetchOnReconnect: ({ state }) => picturesMayCome(state.error),
+    enabled: !!profiles.data?.profiles.length,
+  }).data;
   const pinned = startsPinned(draft.pinned, affordances.data);
   const runtimes = useMachineQuery<SessionRuntimes>(profile, 'orchestration-sessions:runtimes', [], { retry: false, staleTime: 60_000 });
 

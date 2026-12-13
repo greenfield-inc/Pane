@@ -8,11 +8,13 @@ const SVG_DATA_URL = 'data:image/svg+xml;base64,';
 export type ProfilePictures = Pick<ProfilePhotos, 'profiles'>;
 
 /**
- * How long until New asks for the pictures again, or false. A read that failed, as when the computer
- * couldn't list its profiles, isn't "no pictures"; an empty answer, or a computer too old to have the
- * channel, is.
+ * Whether asking a computer for its pictures again could help. One too old to have the channel, or with
+ * Profiles off, answers the same each time, so New asks it once and then not until it is opened again.
  */
-export const picturesRetryMs = (error: Error | null): number | false => (error && !channelUnavailable(error) ? 15_000 : false);
+export const picturesMayCome = (error: Error | null): boolean => !channelUnavailable(error) && !error?.message.includes('Profiles is off on this computer');
+
+/** How long until New asks for the pictures again, or false. A read that failed isn't "no pictures"; an empty answer is. */
+export const picturesRetryMs = (error: Error | null): number | false => (error && picturesMayCome(error) ? 15_000 : false);
 
 /**
  * A profile's picture as SVG text, or undefined, which draws its initials: the pictures haven't come
