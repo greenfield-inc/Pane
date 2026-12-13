@@ -5,7 +5,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ undone: 0, offers: [] as unknown[] }));
+const phone = vi.hoisted(() => ({ undone: 0, offers: [] as unknown[], sent: [] as unknown[] }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
@@ -21,8 +21,8 @@ vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActi
 vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
-vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false }) }));
-vi.mock('@/features/notify/QuestionForm', () => ({}));
+vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false, mutateAsync: ([command]: [unknown]) => { phone.sent.push(command); return Promise.resolve(); } }) }));
+vi.mock('@/features/notify/QuestionForm', () => ({ accepted: () => Promise.resolve(true), QuestionForm: 'QuestionForm' }));
 vi.mock('@/features/notify/replyDrafts', () => ({ useApprovalReply: () => ({ card: 'c', picks: [], words: [], text: '' }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: 'Notice' }));
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
@@ -33,7 +33,7 @@ vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./AskBox', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useRetitled: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
-vi.mock('./QuestionsPart', () => ({ asksQuestions: () => true, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
+vi.mock('./QuestionsPart', () => ({ asksQuestions: (shown: NotifyItem) => shown.ui !== 'secret', pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
 vi.mock('./SummaryTab', () => ({}));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
@@ -43,10 +43,11 @@ vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing
 const { ApprovalPage } = await import('./ApprovalPage');
 
 const item: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'sent', answerSummary: 'Ship', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Ship' }, { label: 'Wait' }] };
-const page = (state: NotifyItem['state']) => draw(createElement(ApprovalPage, {
-  item: { ...item, state }, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
+const draws = (shown: NotifyItem) => draw(createElement(ApprovalPage, {
+  item: shown, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
   onStep: () => undefined, onLeave: () => undefined, leaveTitle: 'Done', onRefresh: () => Promise.resolve(),
-})).find(element => element.props.testID === 'notify-undo');
+}));
+const page = (state: NotifyItem['state']) => draws({ ...item, state }).find(element => element.props.testID === 'notify-undo');
 
 it('offers Undo for a question’s answer while it is held, also one sent from another device', () => {
   const undo = page('sent');
@@ -57,4 +58,11 @@ it('offers Undo for a question’s answer while it is held, also one sent from a
   expect(phone.offers.at(-1)).toEqual(['q1', true]);
   expect(page('answered')).toBeUndefined();
   expect(phone.offers.at(-1)).toEqual(['q1', false]);
+});
+
+it('says which version of a secret’s request was on screen', () => {
+  const form = draws({ ...item, ui: 'secret', state: 'waiting', choices: undefined, secret: { project: 'web', name: 'API_KEY' }, version: 2 }).find(element => element.type === 'QuestionForm' as never);
+  // SAFETY: the form hands its answer to this prop.
+  (form?.props.answer as (answer: object) => void)({ approved: false });
+  expect(phone.sent).toEqual([{ type: 'answer', id: 'q1', answer: { approved: false }, version: 2 }]);
 });

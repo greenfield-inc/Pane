@@ -6,8 +6,8 @@ import type { NotifyItem, NotifyRemoteCommand } from '@shared/types/notify';
 
 import { dragSideways, drawn, drawTouchable, slippedTap, tap } from '@/testing/touch';
 
-/** What was sent. */
-const phone = vi.hoisted(() => ({ did: [] as string[] }));
+/** What was sent, by its kind, and Approvals' commands whole. */
+const phone = vi.hoisted(() => ({ did: [] as string[], commands: [] as object[] }));
 
 vi.mock('react-native', async () => ({
   ActivityIndicator: () => null, Linking: {}, Platform: { OS: 'ios' }, ScrollView: 'RCTView', TextInput: () => null, View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
@@ -56,7 +56,7 @@ vi.mock('@/features/panes/hooks', () => ({
   useRespondToPermission: () => ({ isPending: false, isError: false, mutate: ([, answer]: [string, { behavior: string }]) => void phone.did.push(answer.behavior) }),
 }));
 vi.mock('./hooks', () => {
-  const sent = ([command]: [NotifyRemoteCommand]) => { phone.did.push(command.type); return Promise.resolve(); };
+  const sent = ([command]: [NotifyRemoteCommand]) => { phone.did.push(command.type); phone.commands.push(command); return Promise.resolve(); };
   const useCommand = () => ({ isPending: false, isError: false, mutate: sent, mutateAsync: sent });
   return { useNotifyCommand: useCommand, useMachineNotifyCommand: useCommand, useNotifyShared: () => ({}) };
 });
@@ -82,7 +82,7 @@ const secret = { ui: 'secret', choices: undefined, secret: { project: 'web', nam
 /** React draws what a press changed one step after it. */
 const redraw = () => vi.advanceTimersByTimeAsync(1_000);
 
-beforeEach(() => { vi.useFakeTimers(); phone.did.length = 0; });
+beforeEach(() => { vi.useFakeTimers(); phone.did.length = 0; phone.commands.length = 0; });
 afterEach(() => vi.useRealTimers());
 
 describe.each([
@@ -117,6 +117,12 @@ it('takes an option and Send on Autopilot’s card by a tap, never by a sideways
   expect(phone.did).toEqual([]);
   tap('notify-reply-send');
   expect(phone.did).toEqual(['answer']);
+});
+
+it('says which version of the question Autopilot’s card showed', () => {
+  drawTouchable(decision(ask({ ...secret, id: 'updated', version: 2 })));
+  tap('notify-decline');
+  expect(phone.commands).toEqual([{ type: 'answer', id: 'updated', answer: { approved: false }, version: 2 }]);
 });
 
 it('takes an agent’s questions step by step on taps, never on a sideways drag', async () => {
