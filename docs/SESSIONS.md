@@ -1478,8 +1478,29 @@ attached isn't listed.
 - A link whose path isn't absolute, or ends in `#section`, is left out:
   `autopilot:read-doc` can't read it.
 
-A device paired Read only is refused: it can read neither approvals nor the
-files themselves. Clients read the list again on `notify:shared-changed`,
+`autopilot:doc-preview` takes a listed file's `path` and `{ approval?, dark? }`
+and answers with a small picture of it for the phone's grid:
+`{ kind: 'image', dataUrl }`, or `{ kind: 'none' }` for a file that gets an icon
+(`main/src/services/filePreviews/`).
+
+- It is made from what `autopilot:read-doc` answers for the same file, so it is
+  refused wherever that is. An `elsewhere` file has none here; ask its own machine.
+- Images and HTML pages have one. A picture covers the design's 171 × 128 point
+  tile at 3x (513 × 384 pixels, at most 200 KB): the top of an image, or of a page
+  laid out 390 wide. `dark` draws a page for a dark screen.
+- A page is untrusted. It is drawn with scripts and network off, in a browser
+  session of its own and no window, one at a time, in at most 4 seconds. A page that only
+  scripts fill in comes out blank, so it has no preview.
+- Pictures are kept in memory, up to 16 MB, by the content they were made from: a
+  changed file, or a changed stylesheet or image in a page, gets a new one. A
+  file that gave none is tried again after 10 minutes.
+- It answers within 7 seconds. `busy` on a `none` means time ran out or the disk
+  didn't answer, and asking again may give a picture.
+- A headless host draws them too. One that can't (no graphics at all) answers
+  `none` for pages. A computer older than this doesn't know the channel; show icons.
+
+A device paired Read only is refused all three: it can read neither approvals nor
+the files themselves. Clients read the list again on `notify:shared-changed`,
 `todos:changed` and `orchestration-sessions:changed`. Nothing announces an edit
 to the status file or a deleted file, so they also read it when the tab opens.
 

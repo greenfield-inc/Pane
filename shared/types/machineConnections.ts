@@ -67,6 +67,7 @@ export const MACHINE_READ_CHANNELS = [
   'todos:snapshot',
   'todos:detail',
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   'notify:summary-page',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
