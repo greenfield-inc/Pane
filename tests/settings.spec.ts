@@ -183,6 +183,73 @@ test.describe('Settings', () => {
     expect(updates.at(-1)).toEqual({ chatPromptSuggestions: false });
   });
 
+  test('saving just the Session workflow persists it without a second Apply or a discard warning', async ({ page }) => {
+    await bootSettings(page, { platform: 'win32' });
+    const settings = page.getByTestId('settings-page');
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    await settings.getByRole('button', { name: 'Edit behavior…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Session behavior' });
+    await dialog.getByLabel('Orchestration instructions').selectOption('minimal');
+    await dialog.getByRole('button', { name: 'Save behavior' }).click();
+    await expect(dialog).toBeHidden();
+    await settings.getByRole('button', { name: 'General', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toHaveCount(0);
+    await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible();
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    await expect(settings.getByText('Minimal orchestration', { exact: true })).toBeVisible();
+    // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+    const config = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getConfig());
+    expect(config.defaultSessionInstructionMode).toBe('minimal');
+  });
+
+  test('editing behavior preserves a saved CLI workflow without offering Custom in the menu', async ({ page }) => {
+    await bootSettings(page, { initialConfig: { defaultSessionInstructionMode: 'custom' } });
+    const settings = page.getByTestId('settings-page');
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    await settings.getByRole('button', { name: 'Edit behavior…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Session behavior' });
+    const mode = dialog.getByLabel('Orchestration instructions');
+    await expect(mode).toHaveValue('custom');
+    await expect(mode.getByRole('option')).toHaveText(['Standard', 'Minimal']);
+    await dialog.getByLabel('Session behavior', { exact: true }).fill('Keep my workflow.');
+    await dialog.getByRole('button', { name: 'Save behavior' }).click();
+    await expect(dialog).toBeHidden();
+    const config = await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      return (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getConfig();
+    });
+    expect(config.defaultSessionInstructionMode).toBe('custom');
+    expect(config.defaultSessionProfile).toBe('Keep my workflow.');
+  });
+
+  test('a failed behavior save keeps the draft for retry and leaves pending command changes alone', async ({ page }) => {
+    await bootSettings(page, { initialConfig: {
+      defaultSessionResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+    } });
+    const settings = page.getByTestId('settings-page');
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    const resume = settings.getByLabel('Enable custom command resume');
+    await resume.uncheck();
+    await settings.getByRole('button', { name: 'Edit behavior…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Session behavior' });
+    const mode = dialog.getByLabel('Orchestration instructions');
+    await mode.selectOption('minimal');
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.failNextConfigUpdate('Save rejected');
+    });
+    const save = dialog.getByRole('button', { name: 'Save behavior' });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(mode).toHaveValue('minimal');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(resume).not.toBeChecked();
+    await expect(settings.getByRole('button', { name: 'Apply launch command' })).toBeEnabled();
+    await settings.getByRole('button', { name: 'General', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeVisible();
+  });
+
   test('hides unsupported Cursor as a default Pane Chat agent on Windows', async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'Win32' });

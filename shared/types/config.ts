@@ -1,3 +1,4 @@
+import type { SessionInstructionMode } from './sessionProfile';
 import type { DeviceSettings } from './devices';
 import type { TerminalOptionAsMeta } from '../terminal/terminalKeyPolicy';
 import type { BrowserSettings } from './browser';
@@ -100,6 +101,7 @@ export interface AppConfig {
   defaultSessionCommand?: string;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
+  defaultSessionInstructionMode?: SessionInstructionMode;
   defaultSessionPinned?: boolean;
   // Auto-check for updates
   autoCheckUpdates?: boolean;
@@ -345,6 +347,7 @@ export interface UpdateConfigRequest {
   defaultSessionCommand?: string;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
+  defaultSessionInstructionMode?: SessionInstructionMode;
   defaultSessionPinned?: boolean;
   terminalShortcuts?: TerminalShortcut[];
   keyboardShortcutsEnabled?: boolean;

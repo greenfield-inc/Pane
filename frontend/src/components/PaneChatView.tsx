@@ -1120,6 +1120,7 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
   const [command, setCommand] = useState(form.values.launchCommand);
   const [customResume, setCustomResume] = useState<CustomCommandResume | null>(form.values.customResume);
   const [profile, setProfile] = useState(form.values.profile);
+  const [instructionMode, setInstructionMode] = useState(form.values.instructionMode);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -1132,7 +1133,7 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave(form.saveInput({ launchCommand: command, profile, customResume }));
+      await onSave(form.saveInput({ launchCommand: command, profile, instructionMode, customResume }));
       onClose();
     } catch (cause) {
       // Save stays disabled while the current settings load.
@@ -1146,6 +1147,7 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
         setCommand(next.form.values.launchCommand);
         setCustomResume(next.form.values.customResume);
         setProfile(next.form.values.profile);
+        setInstructionMode(next.form.values.instructionMode);
       }
       setSaveError(next.message);
     } finally {
@@ -1160,7 +1162,8 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
         <ModalBody className="min-h-0 space-y-4">
           <p className="text-sm text-text-secondary">Saved changes apply the next time this Session terminal starts. Saving keeps the current conversation running.</p>
           {/* Remounted when a refusal refills the form, so its own profile draft starts from the refill. */}
-          <SessionLaunchFields key={form.revision} resume={customResume} onResumeChange={setCustomResume} command={command} profile={profile} customCommands={config?.customCommands} onCommandChange={setCommand} onProfileChange={setProfile} />
+          <SessionLaunchFields key={form.revision} resume={customResume} onResumeChange={setCustomResume} command={command} profile={profile} customCommands={config?.customCommands} onCommandChange={setCommand} instructionMode={instructionMode}
+            onProfileChange={values => { setProfile(values.profile); setInstructionMode(values.instructionMode); }} />
           {saveError && <p role="alert" className="text-sm text-status-error">{saveError}</p>}
         </ModalBody>
         <ModalFooter className="shrink-0">

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -231,16 +232,94 @@ describe('Session workspace instructions', () => {
     expect(discardSessionScaffold(record)).toBe(false);
   });
 
-  it('removes a pristine scaffold including its /wrap-up skill', async () => {
-    const record: OrchestrationSessionRecord = {
-      id: 'discard', name: 'Discard', agent: 'codex', internalSessionId: 'owner',
-      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor' },
+  function skillSession(instructionMode: OrchestrationSessionRecord['instructionMode']): OrchestrationSessionRecord {
+    return {
+      id: 'skills-' + instructionMode, name: 'Skills', agent: 'codex', internalSessionId: 'owner', instructionMode,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
       goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
       associations: [], activity: [], revision: 1, createdAt: '2026-11-04', updatedAt: '2026-11-04',
     };
+  }
+
+  it.each(['standard', 'minimal', 'custom'] as const)('keeps the %s skill selection local to a pristine, removable scaffold', async mode => {
+    const record = skillSession(mode);
     const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const codex = path.join(cwd, '.agents', 'skills');
+    const keep = mode === 'minimal' ? ['handoff', 'pane-work', 'wrap-up'] : ['wrap-up'];
+    expect((await fs.readdir(codex)).sort()).toEqual(keep);
+    for (const name of keep.filter(name => name !== 'wrap-up')) {
+      const directory = path.join(codex, name);
+      const entry = await fs.readFile(path.join(directory, 'SKILL.md'), 'utf8');
+      const link = /\]\(([^)]+)\)/.exec(entry)?.[1];
+      expect(path.resolve(directory, link ?? '')).toBe(path.join(root, 'skills', 'pane-chat', 'skills', name, 'SKILL.md'));
+    }
+    if (mode === 'standard') {
+      await expect(fs.access(settings)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      const bundled = await fs.readdir(path.join(__dirname, 'paneChatBundle', 'skills'));
+      const manual = [...bundled, 'pane-orchestrator'].filter(name => !keep.includes(name));
+      expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({
+        skillOverrides: Object.fromEntries(manual.map(name => [name, 'user-invocable-only'])),
+      });
+    }
+    expect(isPristineSessionWorkspace(record)).toBe(true);
     expect(discardSessionScaffold(record)).toBe(true);
     await expect(fs.access(cwd)).rejects.toThrow();
+  });
+
+  it('retires only unmodified Minimal guides when switching Codex back to Standard', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const skills = path.join(cwd, '.agents', 'skills');
+    const handoff = path.join(skills, 'handoff', 'SKILL.md');
+    expect(await fs.readFile(handoff, 'utf8')).toContain('runpane handoff');
+    await fs.appendFile(handoff, 'Personal notes.');
+    prepareSessionWorkspace(record.id, undefined, record);
+    prepareSessionWorkspace(record.id);
+    expect((await fs.readdir(skills)).sort()).toEqual(['handoff', 'wrap-up']);
+    expect(await fs.readFile(handoff, 'utf8')).toContain('Personal notes.');
+    expect(discardSessionScaffold({ ...record, instructionMode: 'standard' })).toBe(false);
+  });
+
+  it('refreshes its settings after a bundle change and leaves other Sessions alone', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const original = await fs.readFile(settings, 'utf8');
+    const older = original.replace('runpane', 'retired-skill');
+    await fs.writeFile(settings, older);
+    await fs.writeFile(settings + '.pane-sha256', createHash('sha256').update(older).digest('hex'));
+    prepareSessionWorkspace(record.id, undefined, record);
+    const other = skillSession('custom');
+    prepareSessionWorkspace(other.id, undefined, other);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(original);
+    expect(isPristineSessionWorkspace(record)).toBe(true);
+  });
+
+  it('leaves a linked Claude settings file and its target alone', async () => {
+    const record = skillSession('custom');
+    const cwd = prepareSessionWorkspace(record.id);
+    const target = path.join(root, 'outside.json');
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    await fs.symlink(target, settings);
+    prepareSessionWorkspace(record.id, undefined, record);
+    await expect(fs.readlink(settings)).resolves.toBe(target);
+    await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(discardSessionScaffold(record)).toBe(false);
+  });
+
+  it('preserves personal Claude settings and refuses to discard an edited scaffold', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const personal = '{"skillOverrides":{"runpane":"off","mine":"on"}}';
+    await fs.writeFile(settings, personal);
+    prepareSessionWorkspace(record.id, undefined, record);
+    expect(isPristineSessionWorkspace(record)).toBe(false);
+    expect(discardSessionScaffold(record)).toBe(false);
+    prepareSessionWorkspace(record.id);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(personal);
   });
 
   it('requires Pane delegation instead of silent fallbacks', async () => {

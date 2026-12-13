@@ -1460,6 +1460,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
 
 test('Session launch settings preserve custom arguments, profile, and agent across reload', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 });
+  const mode = page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Orchestration instructions');
   const savedCommand = 'af run orchestrator --model "large model"';
   const launchCommand = `${savedCommand} --label 'release planning'`;
   await installSessionsFixture(page, [], [], {
@@ -1467,6 +1468,7 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
     initialConfig: {
       defaultSessionCommand: 'codex --model default-model',
       defaultSessionProfile: 'Discuss the goal before delegating.',
+      defaultSessionInstructionMode: 'minimal',
       customCommands: [{ name: 'Agent Farm', command: savedCommand }],
     },
   });
@@ -1484,6 +1486,8 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   await expect(createDialog.getByLabel('Custom command and arguments')).toHaveValue('codex --model default-model');
   await createDialog.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Discuss the goal before delegating.');
+  await expect(mode).toHaveValue('minimal');
+  await mode.selectOption('standard');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Discard this draft.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
   await createDialog.getByLabel('Launch command', { exact: true }).selectOption({ label: 'Agent Farm' });
@@ -1491,6 +1495,8 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   await createDialog.getByLabel('Custom command and arguments').fill(launchCommand);
   await createDialog.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Discuss the goal before delegating.');
+  await expect(mode).toHaveValue('minimal');
+  await expect(mode.getByRole('option')).toHaveText(['Standard', 'Minimal']);
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Use the requested workflow.\nReport blockers.');
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Save behavior' })).toBeInViewport();
   await page.screenshot({ path: '/tmp/pane-session-behavior-editor.png' });
@@ -1504,12 +1510,14 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   const settings = page.getByRole('dialog', { name: 'Session settings', exact: true });
   await expect(settings.getByLabel('Custom command and arguments')).toHaveValue(launchCommand);
   await settings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  await expect(mode).toHaveValue('minimal');
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Use the requested workflow.\nReport blockers.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(settings.getByText(/Saved changes apply the next time/)).toBeVisible();
   await settings.getByLabel('Launch command', { exact: true }).selectOption('builtin');
   await expect(settings.getByLabel('Custom command and arguments')).toHaveValue('');
   await settings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  await mode.selectOption('standard');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Keep implementation in associated Panes.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Save behavior', exact: true }).click();
   await settings.getByRole('button', { name: 'Save for next launch', exact: true }).click();
@@ -1520,6 +1528,7 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   await page.getByRole('button', { name: 'Session settings', exact: true }).click();
   await expect(settings.getByLabel('Custom command and arguments')).toHaveValue('');
   await settings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  await expect(mode).toHaveValue('standard');
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Keep implementation in associated Panes.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
 });
@@ -1599,10 +1608,14 @@ test('Session app defaults save for new Sessions without changing existing launc
   await expect(appSettings.getByText('Pane runs the agent with its permission prompts off.', { exact: false })).toBeVisible();
   await appSettings.getByLabel('Custom command and arguments').fill('af run coordinator --quiet');
   await appSettings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  const mode = page.getByRole('dialog', { name: 'Edit Session behavior' }).getByLabel('Orchestration instructions');
+  await mode.selectOption('minimal');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Coordinate only the requested work.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Save behavior', exact: true }).click();
-  await appSettings.getByRole('button', { name: 'Apply Session defaults', exact: true }).click();
-  await expect(appSettings.getByRole('button', { name: 'Apply Session defaults', exact: true })).toBeDisabled();
+  const applyCommand = appSettings.getByRole('button', { name: 'Apply launch command', exact: true });
+  await expect(applyCommand).toBeEnabled();
+  await applyCommand.click();
+  await expect(applyCommand).toBeDisabled();
   await appSettings.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(appSettings).not.toBeVisible();
   await page.getByTestId('new-orchestration-session').click();
@@ -1610,6 +1623,7 @@ test('Session app defaults save for new Sessions without changing existing launc
   await createDialog.getByText('Launch command and behavior', { exact: true }).click();
   await expect(createDialog.getByLabel('Custom command and arguments')).toHaveValue('af run coordinator --quiet');
   await createDialog.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  await expect(mode).toHaveValue('minimal');
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Coordinate only the requested work.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
   await createDialog.getByRole('button', { name: 'Create Session', exact: true }).click();
@@ -1625,6 +1639,7 @@ test('Session app defaults save for new Sessions without changing existing launc
   await page.getByRole('button', { name: 'Session settings', exact: true }).click();
   await expect(sessionSettings.getByLabel('Custom command and arguments')).toHaveValue('codex --model existing');
   await sessionSettings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  await expect(mode).toHaveValue('standard');
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Keep this Session profile.');
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
 });
