@@ -193,6 +193,8 @@ export class OrchestrationSessionManager extends EventEmitter {
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
+  /** The last tab status being recorded; the next one starts after it (`notifyLiveActivity`). */
+  private lastRecorded: Promise<void> = Promise.resolve();
   /** Whether a Session agent's finished turn ended with a message the person can read (sessionReply.ts). */
   private replyProbe: ReplyProbe = createReplyProbe(hostReplyProbeSources(
     paneId => this.sessionManager.getSession(paneId)?.worktreePath,
@@ -1883,7 +1885,8 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean } = {}): Promise<void> {
     const endedTurns: Array<{ sessionId: string; turn: number; endedAt: string }> = [];
-    await withLock('orchestration-sessions', async () => {
+    // One after another, as they came: whoever waits for the lock may get it in any order.
+    const recorded = this.lastRecorded.then(() => withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const panel = panelManager.getPanel(panelId);
@@ -1931,7 +1934,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         for (const item of changed) this.emitChanged(item, item.activity.at(-1)?.kind ?? state);
       }
       for (const item of refreshed) this.emit('overview-updated', item);
-    });
+    }));
+    this.lastRecorded = recorded.catch(() => undefined);
+    await recorded;
     // A terminal tab's transcript is read outside the lock.
     for (const ended of endedTurns) {
       if (await this.replyProbe.turnEnded(panelId)) {
