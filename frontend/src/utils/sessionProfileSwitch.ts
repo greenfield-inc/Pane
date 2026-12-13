@@ -1,4 +1,4 @@
-import { agentLabel } from '../../../shared/agents';
+import { agentConfig, agentLabel } from '../../../shared/agents';
 import { plainProfileAgents, plainProfileRef, profileEntryName, profileSwitchEffect, type ProfileSwitchEffect } from '../../../shared/agentProfiles';
 import type { AgentFarmProfileEntry } from '../../../shared/types/agentFarmProfiles';
 import type { OrchestrationSessionProfileReloadRequest, OrchestrationSessionRecord, OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
@@ -58,14 +58,11 @@ export function profileReloadRequest(session: Pick<OrchestrationSessionSummary, 
   return { expect: { agent: session.agent, ref: session.agentProfile?.ref } };
 }
 
-/** Who runs the agents a Session can switch between, and so reads a transcript handed to one. */
-const AGENT_PROVIDERS = new Map([['claude', 'Anthropic'], ['codex', 'OpenAI']]);
-
 /** The words for a switch: the toast after it, and the sheet that asks first when the conversation can't go on. */
 export function profileSwitchText(session: Pick<OrchestrationSessionRecord, 'name' | 'agent'>, choice: Pick<ProfileSwitchChoice, 'agent' | 'label'>, computer?: string) {
   const to = agentLabel(choice.agent);
   const from = agentLabel(session.agent);
-  const provider = AGENT_PROVIDERS.get(choice.agent);
+  const provider = agentConfig(choice.agent)?.chat?.provider;
   return {
     done: `${session.name} now runs ${choice.label} · conversation kept`,
     confirmTitle: `Start a new ${to} conversation?`,

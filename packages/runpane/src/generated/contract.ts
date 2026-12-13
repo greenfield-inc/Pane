@@ -201,6 +201,7 @@ const CONTRACT_SECTION_9 = {
           "claude-acp"
         ],
         "profileModel": "claude-opus-5-5",
+        "provider": "Anthropic",
         "profileSwitchKeepsConversation": true
       },
       "models": {
@@ -284,7 +285,8 @@ const CONTRACT_SECTION_9 = {
         "registryIds": [
           "codex-acp"
         ],
-        "profileModel": "gpt-6-astra"
+        "profileModel": "gpt-6-astra",
+        "provider": "OpenAI"
       },
       "models": {
         "flag": "-m",
