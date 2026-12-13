@@ -100,11 +100,8 @@ describe('runpane sessions create, then a first message straight away', () => {
     const pane = await startPane(true);
     const { panelId, session } = await pane.create();
     const chat = getChatTabManager();
-    // The command returned, so the agent has started: the caller can send at once.
-    expect(chat.isRunning(panelId)).toBe(true);
-    expect(chat.view(panelId, 0, false).status).toBe('idle');
-
-    await expect(pane.submit(panelId, 'hold 2')).resolves.toMatchObject({ ok: true, delivery: { state: 'taken' } });
+    // The agent may still be starting: a message sent now waits for it.
+    await expect(pane.submit(panelId, 'hold 2')).resolves.toMatchObject({ ok: true });
     await expect.poll(() => chat.view(panelId).transcript?.messages.flatMap(message => message.parts), POLL).toContainEqual(expect.objectContaining({ type: 'text', text: 'Held.' }));
     await expect.poll(() => chat.view(panelId, 0).status, POLL).toBe('idle');
     const ended = Date.now();
@@ -118,15 +115,23 @@ describe('runpane sessions create, then a first message straight away', () => {
     expect(startTerminal).not.toHaveBeenCalled();
   });
 
-  it('says a chat tab\'s agent did not start when it refuses to, and keeps the Session', { timeout: 60_000 }, async () => {
+  it('keeps a Session whose chat can\'t start, says why, and keeps its first message', { timeout: 60_000 }, async () => {
     vi.stubEnv('SCRIPTED_AGENT_SIGNED_OUT', '1');
     const pane = await startPane(true);
-    await expect(pane.create()).rejects.toMatchObject({
-      code: 'ERR_SESSION_START_FAILED',
-      message: expect.stringMatching(/^Session “Sales \d+” was created, but its agent did not start: .*sign/i),
-      next: expect.stringContaining('runpane panels resume --panel'),
+    const { panelId, session } = await pane.create();
+    await expect(pane.submit(panelId, 'Plan the launch')).resolves.toMatchObject({ ok: true, delivery: { state: 'queued' } });
+
+    await expect(pane.registry.invoke('runpane:panels:wait', [{ panelId, condition: 'ready', timeoutMs: 20_000 }])).resolves.toMatchObject({
+      ok: false, stopped: true, blocked: { message: expect.stringMatching(/not signed in/i) },
     });
-    await expect(pane.registry.invoke('runpane:sessions:get', [{ name: `Sales ${sessionCount}` }])).resolves.toMatchObject({ ok: true });
+    expect(await pane.record(session.id)).toBeDefined();
+    const chat = getChatTabManager();
+    expect(chat.view(panelId).queue.map(item => item.text)).toEqual(['Plan the launch']);
+
+    // Signed in again, the message that waited is the first thing the agent gets.
+    vi.stubEnv('SCRIPTED_AGENT_SIGNED_OUT', '');
+    await pane.registry.invoke('runpane:panels:resume', [{ panelId }]);
+    await expect.poll(() => chat.view(panelId).transcript?.messages.flatMap(message => message.parts), POLL).toContainEqual(expect.objectContaining({ type: 'text', text: 'You said: Plan the launch' }));
     expect(startTerminal).not.toHaveBeenCalled();
   });
 

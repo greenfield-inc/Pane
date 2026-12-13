@@ -838,9 +838,8 @@ export function registerRunpaneHandlers(
       const view = await manager.create(input);
       // Start the agent now, as opening the Session in the app would, so a caller can wait for it and send a first prompt.
       try {
-        // Never a terminal for a chat tab: it would share the tab's id, and its idle would be recorded as the chat's.
-        if (view.panel.type === 'chat') await chatTabStarted(view.panel);
-        else await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
+        // Creating the Session already started a chat tab's agent. A terminal would share the tab's id, and its idle would be recorded as the chat's.
+        if (view.panel.type === 'terminal') await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
       } catch (error) {
         throw new PaneError('ERR_SESSION_START_FAILED', `Session “${view.session.name}” was created, but its agent did not start: ${reasonOf(error)}.`, `Start it with \`runpane panels resume --panel ${view.panel.id}\`, or open the Session in Pane.`);
       }
@@ -4278,13 +4277,6 @@ async function resumeChatTab(panel: ToolPanel): Promise<RunpanePanelResumeResult
     message: 'The chat tab\'s agent started again and loaded its conversation.',
     panel: panelToSummary(panelManager.getPanel(panel.id) ?? panel), nextCommand: `runpane panels wait --panel ${panel.id} --for idle --json`,
   };
-}
-
-/** Waits out the start that creating a Session began for its chat tab, and throws why when it failed. */
-async function chatTabStarted(panel: ToolPanel): Promise<void> {
-  const manager = getChatTabManager();
-  const { stopped } = await waitForChatTab(manager, panel, { panelId: panel.id, condition: 'initialized', timeoutMs: 120_000, intervalMs: 50 });
-  if (stopped) throw new Error(manager.view(panel.id, 0, false).problem?.message ?? 'its agent stopped');
 }
 
 function resolveTerminalPanel(panelId: string): ToolPanel {
