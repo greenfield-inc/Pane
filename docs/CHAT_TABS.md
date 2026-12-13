@@ -564,6 +564,10 @@ composer marks it in amber like a mode that never asks.
   that finished meanwhile). Closing the chat tab stops its copies. The host refuses a file only when it would leave less free space than
   Machine health's critical level. Every refusal says why, and nothing is attached for it.
   The phone app's paperclip opens its photo picker.
+- **Unsent text on the phone**: the phone app keeps each chat's unsent text through a
+  quit, a kill or an update and puts it back in that chat's box, without its photos.
+  It never sends it. A send the app quit in the middle of is settled by its receipt
+  (`chat-tab:receipt`): see [The composer](../native/README.md#the-composer).
 - The composer does not show the machine: the window's machine picker does, and
   an approval from a remote machine names it.
 
