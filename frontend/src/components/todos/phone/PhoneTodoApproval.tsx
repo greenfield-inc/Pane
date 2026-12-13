@@ -57,7 +57,7 @@ export function PhoneTodoApproval({ number, id, onSelect, onBack }: PhoneTodoApp
           order={order}
           onSelect={onSelect}
           groupLabel={`T-${number} approvals`}
-          onSent={onBack}
+          onDone={onBack}
         />
       </div>
     </PhoneScreen>

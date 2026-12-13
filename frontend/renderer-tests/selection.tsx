@@ -18,7 +18,7 @@ import { createDefaultRemoteDaemonConfig, type RemotePaneConnectionProfile } fro
 import { convertProfiles } from '../../shared/types/remoteComputers';
 import type { OrchestrationSessionCreateInput, OrchestrationSessionRecord, OrchestrationSessionView } from '../../shared/types/orchestrationSession';
 import type { Session } from '../src/types/session';
-import type { AppConfig, UpdateConfigRequest } from '../src/types/config';
+import type { AppConfig, UpdateConfigRequest } from '../../shared/types/config';
 import '../src/index.css';
 
 // Only the Electron transport boundary is faked. Clicks, stores and rendering
@@ -34,9 +34,11 @@ const records: OrchestrationSessionRecord[] = ['a', 'b'].map(id => ({ id, name: 
 const transportCalls: Array<{ method: string; payload?: unknown; data?: unknown }> = [];
 // sessionStorage is mock service storage, not application persistence. It survives
 // page reload in this test's fresh browser context, never touching a user profile.
+// These races pin the Session path that reads one call after another; with arrow keys opening
+// Sessions (T-87) a Session paints from the view cache instead, covered by its own tests.
 const savedMockConfig = sessionStorage.getItem('selection-mock-config');
 // SAFETY: Only this fixture writes the complete mock config to this private key.
-let mockConfig = savedMockConfig ? JSON.parse(savedMockConfig) as AppConfig : { appearance: DEFAULT_APPEARANCE, theme: 'dark', remoteDaemon: createDefaultRemoteDaemonConfig(), analytics: { enabled: false }, customCommands: [], defaultOrchestratorAgent: 'claude' } as AppConfig;
+let mockConfig = savedMockConfig ? JSON.parse(savedMockConfig) as AppConfig : { appearance: DEFAULT_APPEARANCE, theme: 'dark', remoteDaemon: createDefaultRemoteDaemonConfig(), analytics: { enabled: false }, customCommands: [], defaultOrchestratorAgent: 'claude', arrowKeysOpenSessions: false } as AppConfig;
 function sessionView(id: string): OrchestrationSessionView<Session> {
   const session = records.find(record => record.id === id);
   if (!session) throw new Error(`Unknown mock Session ${id}`);
@@ -70,6 +72,7 @@ const api = {
     return Promise.resolve({ success: true, data });
   }, runtimes: () => Promise.resolve({ success: true, data: { distributions: [] } }), update: (selector: { sessionId: string }) => wait('update', selector.sessionId), list: () => location.search.includes('events') ? wait('list', 'a') : Promise.resolve(list()), select: (selector: { sessionId: string }) => { transportCalls.push({ method: 'orchestrationSessions.select', payload: selector }); return wait('select', selector.sessionId); }, get: (selector: { sessionId: string }) => wait('get', selector.sessionId), overview: (selector: { sessionId: string }) => Promise.resolve({ success: true, data: { session: records.find(record => record.id === selector.sessionId), status: { state: 'idle' }, panes: [], activity: [], refreshedAt: '2026-01-01' } }) },
   terminal: methods,
+  machines: { list: () => Promise.resolve([]), onEvent: () => () => {} },
   remoteDaemon: { getConnectionState: defaultMethod, getHostState: defaultMethod, onConnectionStateChanged: () => () => {}, onHostStateChanged: () => () => {} },
   panels: { ...methods, getSessionPanels: (id: string) => wait('panels', id), setActivePanel: defaultMethod },
   config: { get: () => {

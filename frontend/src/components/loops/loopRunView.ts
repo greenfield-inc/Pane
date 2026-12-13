@@ -3,7 +3,7 @@ import type { AgentState } from '../../../../shared/types/agentStatus';
 import type { Session } from '../../types/session';
 import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
-import { rollupSessionAgentState } from '../../utils/agentStatus';
+import { rollupSessionAgentState } from '../../../../shared/utils/agentStatus';
 
 /**
  * `warning`: the run's Pane exists but may not be doing its job: its agent is

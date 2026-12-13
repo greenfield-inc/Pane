@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,7 +9,7 @@ import { Icon, ListRow, Text } from '@/ui';
 
 import { ComposerSheet, useAfterSheetCloses } from '../composer/ComposerSheet';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
-import { useShowsBack } from '../layout/wideLayout';
+import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { ConnectionBar, presenceLabel } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { MachineMark } from '../machines/MachineMark';
@@ -19,9 +19,11 @@ import { useMachines } from '../machines/useMachines';
  * The web app's status bar, drawn below the top safe area: back, the machine
  * dot and name, the pane name, and a "…" menu with host settings and, when a
  * terminal is open, Clear scrollback. Once the grace window passes, the
- * connection bar sits under it.
+ * connection bar sits under it. `trailing` draws just left of the "…" menu (a
+ * Session's Approvals pill), given the bar's width so it can shrink before the
+ * title does.
  */
-export function TerminalTopBar({ paneName, onClearScrollback }: { paneName: string; onClearScrollback?: () => void }) {
+export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { paneName: string; onClearScrollback?: () => void; trailing?: (barWidth: number | null) => ReactNode }) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -29,7 +31,11 @@ export function TerminalTopBar({ paneName, onClearScrollback }: { paneName: stri
   const { presence, notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [barWidth, setBarWidth] = useState<number | null>(null);
   const showsBack = useShowsBack();
+  // On a folded phone, a Pane opened from Home shows Home over it (HomeOver) and stays open under it.
+  const homeOver = useWideLayout(state => !state.wide && state.depth === 2);
+  const setHomeOver = useWideLayout(state => state.setHomeOver);
   const { afterClose, onDismiss } = useAfterSheetCloses();
   const choose = (action: () => void) => {
     afterClose(action);
@@ -38,16 +44,17 @@ export function TerminalTopBar({ paneName, onClearScrollback }: { paneName: stri
 
   return (
     <>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: 1 }}>
-        <View style={styles.row}>
+      {/* On the page's wash, with no line under it. */}
+      <View style={{ paddingTop: insets.top }}>
+        <View style={styles.row} onLayout={trailing ? ({ nativeEvent: { layout } }) => setBarWidth(layout.width) : undefined}>
           <View style={styles.leading}>
             {showsBack ? (
             <Pressable
               testID="terminal-back"
               accessibilityRole="button"
-              accessibilityLabel={paneName ? `Back from ${paneName}` : 'Back'}
+              accessibilityLabel={homeOver ? 'Home' : paneName ? `Back from ${paneName}` : 'Back'}
               hitSlop={6}
-              onPress={() => router.back()}
+              onPress={() => (homeOver ? setHomeOver(true) : router.back())}
               style={({ pressed }) => [
                 styles.back,
                 { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' },
@@ -78,6 +85,7 @@ export function TerminalTopBar({ paneName, onClearScrollback }: { paneName: stri
             </View>
           </View>
           {current?.readOnly ? <ReadOnlyChip /> : null}
+          {trailing?.(barWidth)}
           <Pressable
             testID="terminal-more"
             accessibilityRole="button"

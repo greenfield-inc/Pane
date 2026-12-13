@@ -51,7 +51,8 @@ const ATTEMPTS = 3;
 
 /** The target's side: a staging folder per move, under the Pane folder. */
 export class MoveReceiver {
-  constructor(private readonly root: string) {}
+  /** `maxFileBytes`: a file that unpacks larger than this is refused and removed (profile sync, review F-10). */
+  constructor(private readonly root: string, private readonly limits: { maxFileBytes?: number } = {}) {}
 
   moveDir(moveId: string): string {
     if (!MOVE_ID.test(moveId)) throw new PaneError('ERR_MOVE_ID', `"${moveId}" is not a move id, so nothing was written.`, 'Start the move again from the other machine.');
@@ -83,7 +84,13 @@ export class MoveReceiver {
     const hash = createHash('sha256');
     let bytes = 0;
     const count = new Transform({
-      transform(chunk: Buffer, _encoding, done) { hash.update(chunk); bytes += chunk.length; done(null, chunk); },
+      transform: (chunk: Buffer, _encoding, done) => {
+        hash.update(chunk);
+        bytes += chunk.length;
+        const max = this.limits.maxFileBytes;
+        if (max !== undefined && bytes > max) done(new Error(`it unpacks to more than ${max} bytes`));
+        else done(null, chunk);
+      },
     });
     try {
       await pipeline(fs.createReadStream(compressed), zlib.createGunzip(), count, fs.createWriteStream(target));
@@ -127,6 +134,16 @@ async function withRetry<T>(work: () => Promise<T>, label: string): Promise<T> {
   }
   const reason = last instanceof Error ? last.message : String(last);
   throw new PaneError('ERR_MOVE_SEND_FAILED', `Sending ${label} failed ${ATTEMPTS} times: ${reason}`, 'Check the connection between the two machines, then try again.');
+}
+
+/**
+ * A file's manifest entry: its size and SHA-256, and whether it is executable (#1762 F-2), which
+ * the transfer itself doesn't carry. Windows has no execute bits to send.
+ */
+export async function packageFile(packagePath: string, source: string): Promise<PackageFile> {
+  const digest = await fileDigest(source);
+  const executable = process.platform !== 'win32' && ((await fs.promises.stat(source)).mode & 0o111) !== 0;
+  return executable ? { path: packagePath, ...digest, executable: true } : { path: packagePath, ...digest };
 }
 
 /** Sends one file, compressed and in chunks; resolves with the target's checked size and SHA-256. */

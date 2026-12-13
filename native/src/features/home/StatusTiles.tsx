@@ -5,7 +5,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } fr
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme, type ThemeColors } from '@/theme';
-import { Skeleton, SPRING, Text } from '@/ui';
+import { Icon, Skeleton, SPRING, Text } from '@/ui';
 
 import { NewBadge } from '@/features/approvals/NewBadge';
 import { Focusable } from '@/features/controller/Focusable';
@@ -17,15 +17,16 @@ const ROWS: ReadonlyArray<ReadonlyArray<{ id: BoardTile; label: string; color: k
   { id: 'needs', label: 'Needs you', color: 'warning' },
 ], [
   { id: 'working', label: 'Working', color: 'accent' },
-  { id: 'ready', label: 'Ready', color: 'success' },
+  { id: 'pinned', label: 'Pinned', color: 'pinned' },
 ]];
 const ALL = ROWS.flat();
 
 type Rect = { x: number; y: number; width: number; height: number };
 
 /**
- * Four counts in a 2×2 grid. The selected tile wears its status color and filters the list below.
- * Needs you carries "+N" in its corner for what arrived since you last looked.
+ * Four counts in a 2×2 grid: All panes, Needs you, Working, Pinned (D-17). The selected tile wears
+ * its color and filters the list below. Needs you carries "+N" in its corner for what arrived since
+ * you last looked; Pinned's mark is a pin, the others' a dot.
  *
  * The selection is one ring that lives on the UI thread. It answers the finger, not React: the tile dips the frame the finger lands, and the ring
  * leaves for the new tile the frame the finger lifts, while the list below re-renders behind it.
@@ -182,7 +183,7 @@ function Tile({ id, label, color, count, fresh, on, onLayout, onRelease, onSelec
     });
   const pressStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - press.value * 0.035 }],
-    backgroundColor: press.value > 0.5 ? theme.colors.surfacePressed : theme.colors.surfaceRaised,
+    backgroundColor: press.value > 0.5 ? theme.colors.surfacePressed : theme.colors.card,
   }));
 
   return (
@@ -207,13 +208,22 @@ function Tile({ id, label, color, count, fresh, on, onLayout, onRelease, onSelec
               {count === undefined ? <Skeleton width={28} height={22} style={styles.countBone} /> : null}
             </View>
             <View style={styles.label}>
-              <View style={[styles.dot, { backgroundColor: color }]} />
+              <TileMark id={id} color={color} />
               <Text variant="rowDetail" tone="secondary" numberOfLines={1} maxScale={1.4}>{label}</Text>
             </View>
             <NewBadge count={fresh} testID="home-tile-needs-new" style={styles.fresh} />
           </Animated.View>
         </GestureDetector>
       </Focusable>
+    </View>
+  );
+}
+
+/** A tile's mark before its label: a pin for Pinned, a dot in its color for the rest, in one box so the labels line up. */
+function TileMark({ id, color }: { id: BoardTile; color: string }) {
+  return (
+    <View style={styles.mark}>
+      {id === 'pinned' ? <Icon ios="pin.fill" android="push_pin" size={10} color={color} /> : <View style={[styles.dot, { backgroundColor: color }]} />}
     </View>
   );
 }
@@ -228,6 +238,7 @@ const styles = StyleSheet.create({
   count: { fontSize: 26, lineHeight: 30, fontWeight: '700', fontVariant: ['tabular-nums'] },
   countBone: { position: 'absolute', left: 0, top: 4 },
   label: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
+  mark: { width: 10, height: 10, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   fresh: { position: 'absolute', top: 8, right: 8 },
 });

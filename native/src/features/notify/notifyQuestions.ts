@@ -120,26 +120,6 @@ export function revisionNote(item: NotifyItem): RevisionNote | null {
   return { version: item.version ?? 2, asked: revision.asked, by: revision.by, whatChanged: revision.whatChanged.filter(line => line.trim()) };
 }
 
-/**
- * An options answer from the phone. Picks alone keep today's answer (`{ choice }` for one
- * question, `{ picks }` for several, once each has one); anything typed goes as a reply,
- * `{ picks, text }`, with an empty string for each question left unpicked. Null: nothing to send.
- */
-export function optionsAnswer(item: NotifyItem, picks: readonly (string | undefined)[], typed: string): NotifyAnswer | null {
-  const count = item.questions?.length ?? 1;
-  const all = Array.from({ length: count }, (_, index) => picks[index] ?? '');
-  // A choice-only question ignores typed words: the host would refuse them (F-10).
-  const text = item.optionsOnly ? '' : typed.trim();
-  if (text) return { picks: all, text };
-  if (!all.every(Boolean)) return null;
-  return item.questions ? { picks: all } : { choice: all[0] };
-}
-
-/** Several questions' first picks: each question's recommended choice, or none (J1). */
-export function initialPicks(item: NotifyItem): string[] {
-  return (item.questions ?? []).map(question => question.choices.find(choice => choice.recommended)?.label ?? '');
-}
-
 /** A typed reply, which its reader takes as an answer or a question, rather than an answer as it stands. */
 export function isReply(answer: NotifyAnswer): boolean {
   return 'picks' in answer && Boolean(answer.text?.trim());

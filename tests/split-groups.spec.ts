@@ -108,9 +108,10 @@ test('a split pane keeps its tabs in the group strips and collapses the top row'
         boxShadow: style.boxShadow,
       };
     });
+    // Glass D1: no dividing line under a group's strip; High contrast draws it back.
     expect(styles).toEqual({
       backgroundColor: expectedBackground,
-      borderBottomWidth: '1px',
+      borderBottomWidth: '0px',
       borderTopWidth: '0px',
       borderLeftWidth: '0px',
       borderRightWidth: '0px',

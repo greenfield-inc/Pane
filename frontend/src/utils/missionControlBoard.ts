@@ -3,7 +3,7 @@ import type {
   MissionControlBoardColumn,
   MissionControlTileModel,
 } from '../../../shared/types/missionControl';
-import { rollupAgentState } from './agentStatus';
+import { rollupAgentState } from '../../../shared/utils/agentStatus';
 import { compareMissionControlTiles } from './missionControlGrouping';
 
 /**

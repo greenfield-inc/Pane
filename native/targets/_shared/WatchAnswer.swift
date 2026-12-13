@@ -24,8 +24,10 @@ struct WatchAnswerOutcome: Equatable {
   /// watch app, which the tap opened, shows `message` in full.
   var short: String {
     if self == .unreachable { return "iPhone not reachable" }
+    if self == .outdated { return "Out of date. Not sent" }
     switch status {
     case "sent": return "Sent"
+    case "opened": return "Look at your iPhone"
     case "unconfirmed": return "Check your iPhone"
     // The computer's reason (already answered, withdrawn) is in the app, which a tap opens.
     case "refused": return "Not sent. Tap for why."
@@ -34,6 +36,7 @@ struct WatchAnswerOutcome: Equatable {
   }
 
   static let unreachable = WatchAnswerOutcome(status: "retry", message: "iPhone not reachable. Not sent.")
+  static let outdated = WatchAnswerOutcome(status: "retry", message: "This question may be out of date. Not sent. Answer on your iPhone.")
   static let noReply = WatchAnswerOutcome(status: "unconfirmed", message: "May have been sent. Check your iPhone.")
   /// The tap ran where there is no link to the iPhone: the answer is one tap away in the app.
   static let needsApp = WatchAnswerOutcome(status: "retry", message: "Not sent. Tap to open Pane.")
@@ -115,7 +118,10 @@ enum WatchAnswerRoute {
   static var sender: ((_ question: String, _ value: String) async -> WatchAnswerOutcome)?
 
   static func send(question: String, value: String) async -> WatchAnswerOutcome {
-    guard let sender else { return .needsApp }
+    guard let sender else {
+      WatchLog.note("no link to the iPhone here (not the watch app): tap not sent")
+      return .needsApp
+    }
     return await sender(question, value)
   }
 }
@@ -130,9 +136,12 @@ enum WatchAnswerRoute {
 struct PaneAnswerIntent: AppIntent {
   static let title: LocalizedStringResource = "Answer in Pane"
   static let isDiscoverable = false
-  // From watchOS 26 Apple prefers `supportedModes`; this is the spelling
-  // that also works on watchOS 11.
+  // The intent runs in the watch app, in front. `openAppWhenRun` is the
+  // spelling watchOS 11 to 25 reads; watchOS 26 deprecates it for
+  // `supportedModes`, so both are given.
   static let openAppWhenRun = true
+  @available(watchOS 26.0, *)
+  static var supportedModes: IntentModes { .foreground(.immediate) }
 
   /// The question's id in the snapshot.
   @Parameter(title: "Question") var question: String
@@ -147,12 +156,20 @@ struct PaneAnswerIntent: AppIntent {
   }
 
   func perform() async throws -> some IntentResult {
+    WatchLog.note("card button: \(value) for \(question)")
+    await PaneAnswerIntent.run(question: question, value: value)
+    return .result()
+  }
+
+  /// Sends one answer and saves what became of it. The card's button comes
+  /// here through `perform`; the watch app's own buttons call it directly.
+  static func run(question: String, value: String) async {
     let outcome = await WatchAnswerRoute.send(question: question, value: value)
+    WatchLog.note("outcome: \(outcome.status) \(outcome.message)")
     WatchAnswerStore.save(WatchAnswerRecord(question: question, outcome: outcome, at: Date()))
     // The system redraws the widget whose button was tapped; this covers the
     // other shapes and a tap made in the app.
     WidgetCenter.shared.reloadAllTimelines()
-    return .result()
   }
 }
 #endif

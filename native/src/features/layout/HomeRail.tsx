@@ -19,22 +19,25 @@ const COUNTS: ReadonlyArray<{ tile: BoardTile; spoken: string; color: keyof Them
   { tile: 'all', spoken: 'All panes', color: 'allPanes' },
   { tile: 'needs', spoken: 'Needs you', color: 'warning' },
   { tile: 'working', spoken: 'Working', color: 'accent' },
-  { tile: 'ready', spoken: 'Ready', color: 'success' },
+  { tile: 'pinned', spoken: 'Pinned', color: 'pinned' },
 ];
 
 /** One Pane or Session the rail can open in a tap. */
 export interface RailRecent extends RailRecentItem {
   onOpen(): void;
+  /** A tap on a Session's waiting badge: opens the Session on its newest approval. */
+  onOpenWaiting?(): void;
 }
 
 /**
  * Home collapsed beside an open screen, as a place to work from rather than only to leave: expand,
- * the four counts as compact numbers (each expands Home on that list), then what you were last in,
+ * the four counts as compact numbers (each expands Home on that list), Autopilot when a computer
+ * here has it on, then what you were last in,
  * Panes and Sessions as initials with a status dot, one tap each, so you can move between them without
- * opening Home. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
+ * opening Home. A Session's amber badge is a button of its own: it opens the Session on its newest approval. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
  * short window the upper part scrolls.
  */
-export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, canCreate }: {
+export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, onSearch, onAutopilot, canCreate }: {
   counts: Partial<Record<BoardTile, number>> | undefined;
   /** "+N" on Needs: what waits on you that the phone hasn't shown you yet. */
   fresh?: number;
@@ -43,6 +46,8 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
   onExpand: () => void;
   onSelectTile: (tile: BoardTile) => void;
   onSearch: () => void;
+  /** Opens Autopilot; absent while no computer here has it on. */
+  onAutopilot?: () => void;
   /** Some machine here takes new work (not one paired read-only). */
   canCreate: boolean;
 }) {
@@ -72,7 +77,12 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
                 onPress={() => onSelectTile(tile)}
                 style={({ pressed }) => [styles.count, { borderRadius: theme.radius.md, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
               >
-                <View style={[styles.countDot, { backgroundColor: theme.colors[color] }]} />
+                {/* Pinned's mark is a pin, the others' a dot, in one box so the numbers line up. */}
+                <View style={styles.countMark}>
+                  {tile === 'pinned'
+                    ? <Icon ios="pin.fill" android="push_pin" size={9} color={theme.colors[color]} />
+                    : <View style={[styles.countDot, { backgroundColor: theme.colors[color] }]} />}
+                </View>
                 <Text variant="subhead" maxScale={MAX_TEXT_SCALE} style={[styles.countNum, { color: theme.colors.text }]}>{count === undefined ? '–' : String(count)}</Text>
                 <NewBadge count={fresher} testID="home-rail-needs-new" style={styles.fresh} />
               </Pressable>
@@ -80,8 +90,15 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
           })}
         </View>
 
+        {onAutopilot ? (
+          <RailButton testID="home-rail-autopilot" label="Autopilot" onPress={onAutopilot}>
+            <View style={[styles.autopilot, { borderRadius: theme.radius.md, backgroundColor: withAlpha(theme.colors.autopilot, 0.14) }]}>
+              <Icon ios="location" android="near_me" size={18} color={theme.colors.autopilot} />
+            </View>
+          </RailButton>
+        ) : null}
+
         {recent.length > 0 ? <>
-          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
           <Text variant="caption" tone="muted" maxScale={MAX_TEXT_SCALE} style={styles.section}>Recent</Text>
         </> : null}
 
@@ -106,9 +123,21 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
             {/* A Session is round, a Pane square-cornered, as in Home's list. */}
             <View style={[styles.avatar, { borderRadius: row.kind === 'session' ? 18 : theme.radius.md, backgroundColor: theme.colors.surfaceRaised, borderColor: theme.colors.border }]}>
               <Text variant="caption" maxScale={MAX_TEXT_SCALE} style={[styles.initials, { color: theme.colors.text }]}>{initials(row.name)}</Text>
-              <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.background }]} />
+              <View style={[styles.statusDot, { backgroundColor: statusColor(row.status), borderColor: theme.colors.grouped }]} />
             </View>
-            {row.waiting > 0 ? (
+            {row.waiting > 0 && row.onOpenWaiting ? (
+              <Pressable
+                testID={`home-rail-waiting-${row.key}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${row.waiting} waiting in ${row.name}`}
+                accessibilityHint="Opens the Session on its newest approval"
+                hitSlop={8}
+                onPress={row.onOpenWaiting}
+                style={({ pressed }) => [styles.waiting, { backgroundColor: theme.colors.warning, opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Text variant="caption" maxScale={1} style={[styles.waitingText, { color: theme.colors.onWarning }]}>{row.waiting}</Text>
+              </Pressable>
+            ) : row.waiting > 0 ? (
               <View style={[styles.waiting, { backgroundColor: theme.colors.warning }]}>
                 <Text variant="caption" maxScale={1} style={[styles.waitingText, { color: theme.colors.onWarning }]}>{row.waiting}</Text>
               </View>
@@ -162,11 +191,13 @@ const styles = StyleSheet.create({
   button: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   counts: { gap: 4, alignItems: 'center' },
   count: { width: 52, height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  autopilot: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  countMark: { width: 9, height: 9, alignItems: 'center', justifyContent: 'center' },
   countDot: { width: 7, height: 7, borderRadius: 4 },
   countNum: { fontWeight: '700', fontVariant: ['tabular-nums'] },
   fresh: { position: 'absolute', top: -4, right: -4 },
-  divider: { width: 32, height: StyleSheet.hairlineWidth, marginTop: 6, alignSelf: 'center' },
-  section: { alignSelf: 'center', fontWeight: '600', marginBottom: 2 },
+  // Space above it, not a line, sets Recent apart.
+  section: { alignSelf: 'center', fontWeight: '600', marginTop: 12, marginBottom: 2 },
   badge: { width: 56, height: 52, alignItems: 'center', justifyContent: 'center' },
   openEdge: { position: 'absolute', left: 0, top: 8, bottom: 8, width: 3, borderRadius: 2 },
   avatar: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },

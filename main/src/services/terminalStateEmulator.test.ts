@@ -287,6 +287,50 @@ describe('TerminalStateEmulator', () => {
     emulator.dispose();
   });
 
+  it('answers a primary device-attributes request, in order with an OSC 7501 query', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const asked: string[] = [];
+    emulator.onProgramStatusQuery = () => asked.push('7501');
+    emulator.onConsoleQuery = answer => asked.push(answer);
+    emulator.write('\x1b]7501;?\x1b\\\x1b[c');
+    emulator.write('\x1b[0c');
+    // A tertiary request and a primary answer are not requests for this.
+    emulator.write('\x1b[=c\x1b[?1;2c\x1b[1c');
+    await emulator.waitForIdle();
+    expect(asked).toEqual(['7501', '\x1b[?1;2c', '\x1b[?1;2c']);
+    emulator.dispose();
+  });
+
+  it('answers a cursor-position request with where the cursor is when it is asked', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const answers: string[] = [];
+    emulator.onConsoleQuery = answer => answers.push(answer);
+    emulator.write('\x1b[6n$ ls\x1b[6n\r\nab\x1b[6n');
+    await emulator.waitForIdle();
+    expect(answers).toEqual(['\x1b[1;1R', '\x1b[1;5R', '\x1b[2;3R']);
+
+    // After a resize the answer follows the reflowed screen, as the bundled ConPTY expects.
+    emulator.write('\r\n' + 'w'.repeat(30));
+    emulator.resize(20, 5);
+    emulator.write('\x1b[6n');
+    await emulator.waitForIdle();
+    expect(answers.at(-1)).toBe('\x1b[4;11R');
+    emulator.dispose();
+  });
+
+  it('answers the other requests the built-in Windows ConPTY answers itself, in the order asked', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const answers: string[] = [];
+    emulator.onConsoleQuery = answer => answers.push(answer);
+    // What a full-screen program asks at start: secondary attributes, status, DEC cursor, then primary attributes.
+    emulator.write('ab\x1b[>c\x1b[5n\x1b[?6n\x1b[c');
+    // Requests with other parameters, and a background-colour request, are not these.
+    emulator.write('\x1b[>1c\x1b[?15n\x1b[3n\x1b]11;?\x1b\\');
+    await emulator.waitForIdle();
+    expect(answers).toEqual(['\x1b[>0;276;0c', '\x1b[0n', '\x1b[?1;3R', '\x1b[?1;2c']);
+    emulator.dispose();
+  });
+
   it('ends OSC 7501 running records at a new shell prompt and every record at a full reset', async () => {
     const emulator = new TerminalStateEmulator(40, 5);
     emulator.write('\x1b]7501;state=done:id=lint\x1b\\\x1b]7501;state=working:id=build\x1b\\');
@@ -296,6 +340,47 @@ describe('TerminalStateEmulator', () => {
     emulator.write('\x1bc');
     await emulator.waitForIdle();
     expect(emulator.getProgramStatus()).toBeUndefined();
+    emulator.dispose();
+  });
+
+  it('reads OSC 7501 reports ended with BEL or ST, as Claude Code and Codex send them', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    // Claude Code 2.1.335 ends with BEL; Codex 0.172.0 with ST.
+    emulator.write('\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI=\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getProgramStatus()).toEqual({ state: 'blocked', kind: 'permission', app: 'claude-code', msg: 'trust this folder' });
+    emulator.write('\x1b]7501;state=clear\x07\x1b]7501;state=working:app=codex\x1b\\');
+    await emulator.waitForIdle();
+    expect(emulator.getProgramStatus()).toEqual({ state: 'working', app: 'codex' });
+    emulator.dispose();
+  });
+
+  it('stops reading OSC 9;4 progress once a program reports over OSC 7501, until a full reset', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    emulator.write('\x1b]9;4;1;40\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('4;1;40');
+    // A malformed report is not a report.
+    emulator.write('\x1b]7501;state=paused\x1b\\');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('4;1;40');
+    emulator.write('\x1b]7501;state=working\x1b\\\x1b]9;4;1;80\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('');
+    emulator.write('\x1bc\x1b]9;4;3\x07');
+    await emulator.waitForIdle();
+    expect(emulator.getOscProgress()).toBe('4;3');
+    emulator.dispose();
+  });
+
+  it('hands each OSC 7577 report body to its listener unread, and ignores the reserved `?`', async () => {
+    const emulator = new TerminalStateEmulator(40, 5);
+    const bodies: string[] = [];
+    emulator.onProgramResumeReport = body => bodies.push(body);
+    emulator.write('\x1b]7577;pid=7:time=1795543200:clear=1:mac=00\x1b\\\x1b]7577;?\x07\x1b]7577;pid=8:time=1:argv=dmlt:mac=11\x07$ ');
+    await emulator.waitForIdle();
+    expect(bodies).toEqual(['pid=7:time=1795543200:clear=1:mac=00', 'pid=8:time=1:argv=dmlt:mac=11']);
+    expect(emulator.getScreenText().trim()).toBe('$');
     emulator.dispose();
   });
 

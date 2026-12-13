@@ -23,15 +23,11 @@ export class ExecutionTracker extends EventEmitter {
     super();
   }
 
-  /**
-   * Start tracking a new prompt execution
-   */
   async startExecution(sessionId: string, worktreePath: string, promptMarkerId?: number, prompt?: string): Promise<void> {
     try {
       console.log(`[ExecutionTracker] Starting execution tracking for session ${sessionId}`);
       this.logger?.verbose(`Starting execution tracking for session ${sessionId}`);
 
-      // Get next execution sequence
       const executionSequence = await this.sessionManager.getNextExecutionSequence(sessionId);
 
       // Capture the current commit hash as the starting point
@@ -76,7 +72,6 @@ export class ExecutionTracker extends EventEmitter {
 
       this.logger?.verbose(`Ending execution tracking for session ${sessionId}`);
 
-      // Get the current commit hash
       const ctx = this.sessionManager.getProjectContext(sessionId);
       if (!ctx) {
         throw new Error(`No project context found for session ${sessionId}`);
@@ -85,7 +80,7 @@ export class ExecutionTracker extends EventEmitter {
 
       let executionDiff: GitDiffResult;
 
-      // Always get the diff between the before and after commits
+      // No new commit: capture the working directory diff. Otherwise diff the two commits.
       if (afterCommitHash === context.beforeCommitHash) {
         executionDiff = await this.gitDiffManager.captureWorkingDirectoryDiff(context.worktreePath, ctx.commandRunner);
         this.logger?.verbose(`No changes made during execution`);
@@ -99,7 +94,6 @@ export class ExecutionTracker extends EventEmitter {
         this.logger?.verbose(`Captured diff between commits ${context.beforeCommitHash} and ${afterCommitHash}`);
       }
 
-      // Get the commit message if a commit was made
       let commitMessage = '';
       if (afterCommitHash !== context.beforeCommitHash && afterCommitHash !== 'UNCOMMITTED') {
         try {
@@ -169,35 +163,15 @@ export class ExecutionTracker extends EventEmitter {
     }
   }
 
-  /**
-   * Check if execution is being tracked for a session
-   */
   isTracking(sessionId: string): boolean {
     return this.activeExecutions.has(sessionId);
   }
 
-  /**
-   * Get execution context for a session
-   */
   getExecutionContext(sessionId: string): ExecutionContext | undefined {
     return this.activeExecutions.get(sessionId);
   }
   async getExecutionDiffs(sessionId: string): Promise<ExecutionDiff[]> {
     const diffs = await this.sessionManager.getExecutionDiffs(sessionId);
-    // Commented out verbose logging
-    // console.log(`[ExecutionTracker] getExecutionDiffs returned ${diffs.length} diffs for session ${sessionId}`);
-    // if (diffs.length > 0) {
-    //   console.log(`[ExecutionTracker] First diff:`, {
-    //     id: diffs[0].id,
-    //     hasGitDiff: !!diffs[0].git_diff,
-    //     gitDiffLength: diffs[0].git_diff?.length || 0,
-    //     stats: {
-    //       additions: diffs[0].stats_additions,
-    //       deletions: diffs[0].stats_deletions,
-    //       filesChanged: diffs[0].stats_files_changed
-    //     }
-    //   });
-    // }
     return diffs;
   }
 }

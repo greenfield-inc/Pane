@@ -176,7 +176,7 @@ export function RemoteHostSwitcher({
     // A disabled row dims its mark and name, so the mark stays solid inside it.
     leading: <MachineMark letters={machine.letters} slot={machine.slot} presence={unpickable(machine) ? 'solid' : machine.presence} size="md" />,
     // Its letters and colour can change on this computer, whether or not it can be picked now.
-    trailing: <MachineMarkEditor machine={machine} />,
+    trailing: <MachineMarkEditor machine={machine} others={machines.filter((other) => other.id !== machine.id)} />,
     disabled: switching || unpickable(machine),
     onClick: () => void pick(machine),
   }));

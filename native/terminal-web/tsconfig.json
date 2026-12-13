@@ -1,4 +1,7 @@
 {
+  // The pages that run inside a WebView: the terminal and the PDF viewer. `pnpm typecheck`
+  // checks both through this one project, because a script added to package.json counts as a
+  // native change in the Expo fingerprint (the native-runtime PR check).
   "compilerOptions": {
     "strict": true,
     "target": "ES2022",
@@ -8,5 +11,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["page.ts"]
+  "include": ["page.ts", "../pdf-web/page.ts"]
 }

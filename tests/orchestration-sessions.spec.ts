@@ -87,6 +87,11 @@ for (const theme of ['light', 'night-owl']) {
   }
 }
 
+/** Opens one of the live board's folds: the Session's Panes, or its goal and activity. */
+async function openOverviewFold(page: Page, title: string): Promise<void> {
+  await page.getByTestId('session-overview').locator('summary').filter({ hasText: title }).click();
+}
+
 test('empty and folded sidebar sections keep their actions beside the headings', async ({ page }) => {
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -104,6 +109,42 @@ test('empty and folded sidebar sections keep their actions beside the headings',
     await expect(page.getByTestId('new-orchestration-session')).toBeInViewport();
     await expect(page.getByTestId('new-project')).toBeInViewport();
   }
+});
+
+test('a working Session shows only its spinner; hovering it names the count and the working Panes (T-163)', async ({ page }) => {
+  const attachedAt = '2026-11-30T10:00:00.000Z';
+  const assoc = (...ids: string[]) => ids.map(paneId => ({ paneId, panelIds: [], attachedAt }));
+  await installSessionsFixture(page, [
+    sessionFixture('s1', 'Pane Automations', '', '', '2026-11-30T10:03:00.000Z', assoc('p1')),
+    sessionFixture('s2', 'Custom Pricing', '', '', '2026-11-30T10:02:00.000Z', assoc('p2', 'p3', 'p4')),
+    sessionFixture('s3', 'Customer Support', '', '', '2026-11-30T10:01:00.000Z', assoc('p5', 'p6')),
+  ], ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id, index) => paneFixture(id, ['Fix login', 'Pricing API', 'Old plans', 'Pricing docs', 'Triage', 'Refunds'][index])));
+  await page.addInitScript(() => {
+    type ActivityList = () => Promise<{ success: true; data: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> }>;
+    // SAFETY: installSessionsFixture defines orchestrationSessions before the app loads.
+    const api = (window as typeof window & { electronAPI: { orchestrationSessions: { activityList?: ActivityList } } }).electronAPI;
+    api.orchestrationSessions.activityList = async () => ({ success: true, data: [
+      { sessionId: 's1', state: 'working', workingPanes: 1 },
+      { sessionId: 's2', state: 'working', workingPanes: 3 },
+    ] });
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.evaluate(() => {
+    // SAFETY: installElectronApiMock defines this test-only object before the app loads.
+    const mock = (window as typeof window & { __paneTestElectronMock: { emitPanelAgentStatus: (panelId: string, sessionId: string, state: string) => void } }).__paneTestElectronMock;
+    for (const id of ['p1', 'p2', 'p3', 'p4']) mock.emitPanelAgentStatus(`${id}-tab`, id, 'working');
+  });
+  const icon = (id: string) => page.getByTestId(`orchestration-session-${id}`).first().getByTestId('session-activity-icon');
+  await expect(icon('s1')).toHaveAccessibleName('1 agent working');
+  await expect(icon('s2')).toHaveAccessibleName('3 agents working');
+  // No count or "working" beside the spinner; an idle Session keeps its plain Pane count.
+  await expect(page.getByTestId('orchestration-session-s1').first()).toHaveText('Pane Automations');
+  await expect(page.getByTestId('orchestration-session-s2').first()).toHaveText('Custom Pricing');
+  await expect(page.getByTestId('orchestration-session-s3').first()).toHaveText('Customer Support2');
+
+  await icon('s2').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('3 agents workingPricing APIOld plansPricing docs');
 });
 
 test('Session runtime defaults to Windows and submits the selected installed distribution', async ({ page }) => {
@@ -168,7 +209,8 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   const roadmapOverview = page.getByTestId('session-overview');
   await expect(roadmapOverview.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
-  await expect(roadmapOverview.getByRole('heading', { name: 'Associated Panes', exact: true })).toBeVisible();
+  await expect(roadmapOverview.getByText('No work yet. Each Pane that joins this Session shows up here.', { exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Goal and activity');
   await expect(roadmapOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
   await expect(roadmapOverview.getByText('Created Session “Roadmap”.', { exact: true })).toBeVisible();
   await expect(roadmapOverview.getByRole('heading', { name: 'Goal', exact: true })).toBeVisible();
@@ -221,6 +263,7 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(page.getByRole('heading', { level: 1, name: 'Onboarding', exact: true })).toBeAttached();
   const onboardingOverview = page.getByTestId('session-overview');
   await expect(onboardingOverview.getByRole('heading', { name: 'Onboarding', exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Goal and activity');
   await expect(onboardingOverview.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
   await expect(onboardingOverview.getByText('Onboarding context stays here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Checklist context stays here.', { exact: true })).toHaveCount(0);
@@ -300,13 +343,19 @@ test('Session metadata refresh stays quiet and cannot steal a later selection', 
   const sessionsHeader = page.getByTestId('sessions-section-header');
   const beforeHeaderBox = await layoutBox(sessionsHeader);
   const beforeFirstRowBox = await layoutBox(firstSessionRow);
+  const selectCalls = () => page.evaluate(() => {
+    // SAFETY: installSessionsFixture adds these controls before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationSelectCalls: () => number } };
+    return mockWindow.__paneTestElectronMock.getOrchestrationSelectCalls();
+  });
+  // Clicking the Session already shown selects it once, or (arrow keys opening Sessions, T-87) not again.
+  const selectedByClick = await selectCalls();
   await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds these controls before the app loads.
     const mockWindow = window as typeof window & {
       __paneTestElectronMock: {
         setOrchestrationListDelay: (delayMs: number) => void;
         emitOrchestrationChanged: (kind?: string) => void;
-        getOrchestrationSelectCalls: () => number;
       };
     };
     mockWindow.__paneTestElectronMock.setOrchestrationListDelay(50);
@@ -318,11 +367,8 @@ test('Session metadata refresh stays quiet and cannot steal a later selection', 
   // A list refresh must not swap the open Session back to its opening skeleton.
   await expect(page.getByRole('status', { name: /^Opening / })).toHaveCount(0);
   await expect(page.getByTestId('session-workspace-skeleton')).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => {
-    // SAFETY: installSessionsFixture adds these controls before the app loads.
-    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationSelectCalls: () => number } };
-    return mockWindow.__paneTestElectronMock.getOrchestrationSelectCalls();
-  })).toBe(1);
+  // The refreshes select nothing.
+  expect(await selectCalls()).toBe(selectedByClick);
 
   await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds these controls before the app loads.
@@ -350,11 +396,8 @@ test('Session metadata refresh stays quiet and cannot steal a later selection', 
   expect(await layoutBox(firstSessionRow)).toEqual(beforeFirstRowBox);
   await expect(page.getByRole('heading', { level: 1, name: 'Beta', exact: true })).toBeAttached();
   await expect(page.getByRole('heading', { level: 1, name: 'Alpha', exact: true })).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => {
-    // SAFETY: installSessionsFixture adds these controls before the app loads.
-    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationSelectCalls: () => number } };
-    return mockWindow.__paneTestElectronMock.getOrchestrationSelectCalls();
-  })).toBe(2);
+  // Beta's click is the one selection since.
+  await expect.poll(selectCalls).toBe(selectedByClick + 1);
 });
 
 test('Session view follows an external agent switch without selecting again or reloading on event bursts', async ({ page }) => {
@@ -509,7 +552,7 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   // Sessions start collapsed until you open them.
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Expand Doozy fixes Panes' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Pane/managed pane sidebar', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('sidebar').getByRole('group', { name: 'Pinned', exact: true }).getByText('Pinned pane', { exact: true })).toBeVisible();
 
@@ -520,13 +563,13 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: 'Expand Pane evolution Panes' }).press('Enter');
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeVisible();
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeVisible();
   await expect(page.getByText('missing-pane', { exact: true })).toHaveCount(0);
   await evolutionRow.click();
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
   await childrenToggle.click();
   await expect(page.getByRole('button', { name: 'Expand Pane evolution Panes' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeHidden();
+  await expect(page.getByTestId('sidebar').getByRole('button', { name: 'Pane/pane chat to session', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Expand Pane evolution Panes' }).click();
   await expect(childrenToggle).toHaveAttribute('aria-expanded', 'true');
 
@@ -543,6 +586,8 @@ test('Sessions group live managed Panes while preserving the focused Pane rows',
 
   await expect(page.getByRole('heading', { level: 1, name: 'Pane evolution', exact: true })).toBeAttached();
   const evolutionOverview = page.getByTestId('session-overview');
+  await openOverviewFold(page, 'Panes');
+  await openOverviewFold(page, 'Goal and activity');
   await expect(evolutionOverview.getByText('Unstarted terminal', { exact: true })).toBeVisible();
   await expect(evolutionOverview.getByText('Initialized terminal', { exact: true })).toBeVisible();
   await expect(evolutionOverview.getByText('Working', { exact: true })).toBeVisible();
@@ -930,11 +975,12 @@ test('Session rows archive and restore without losing selection or associated Pa
   await page.getByRole('button', { name: 'Expand Alpha Panes' }).click();
   await expect(page.getByRole('button', { name: 'Associated Alpha Pane', exact: true })).toBeVisible();
 
-  // Archive asks first: Escape keeps the Session, and Enter archives it from the focused Archive button.
+  // Archive asks first: Escape keeps the Session, and Enter archives both from the focused button.
   const confirmArchive = page.getByRole('dialog', { name: 'Archive Alpha?' });
   await alphaRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
-  await expect(confirmArchive).toContainText('Archiving this Session also archives its Pane.');
+  await expect(confirmArchive).toContainText('This Session has 1 Pane inside it: pane-alpha. Archive the Pane too, or keep it under its project? You can undo right after.');
+  await expect(confirmArchive.getByRole('button', { name: /^(Cancel|Session only|Archive)/ })).toHaveText(['Cancel', 'Session only', 'Archive both']);
   await page.keyboard.press('Escape');
   await expect(confirmArchive).toBeHidden();
   await expect(alphaRow).toBeVisible();
@@ -942,7 +988,7 @@ test('Session rows archive and restore without losing selection or associated Pa
   await alphaRow.click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Archive Session', exact: true })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
-  await expect(confirmArchive.getByRole('button', { name: 'Archive', exact: true })).toBeFocused();
+  await expect(confirmArchive.getByRole('button', { name: 'Archive both', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
 
   await expect(alphaRow).toHaveCount(0);
@@ -958,13 +1004,9 @@ test('Session rows archive and restore without losing selection or associated Pa
     return mockWindow.__paneTestElectronMock.getOrchestrationSelectedSessionId();
   })).toBe('beta');
 
-  await page.getByRole('button', { name: 'Archived', exact: true }).click();
+  // Archived Sessions live in the archive icon's popover at the bottom of the sidebar.
+  await page.getByTestId('sidebar-archive-button').click();
   const archivedAlpha = page.getByTestId('archived-orchestration-session-alpha');
-  await expect(archivedAlpha).toBeVisible();
-  // The open Archived list survives the sidebar switching to the compact rail and back.
-  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Archived', exact: true })).toHaveAttribute('aria-expanded', 'true');
   await expect(archivedAlpha).toBeVisible();
   const archivedList = page.getByTestId('archived-orchestration-sessions').locator('..');
   await expect(archivedList.getByText('Panes', { exact: true })).toBeVisible();
@@ -1018,18 +1060,26 @@ test('archiving a Session asks first when one of its Panes has work in progress,
   const dialog = page.getByRole('dialog', { name: 'Archive Alpha?' });
 
   await archiveAlpha();
-  await expect(dialog).toContainText('Archiving this Session also archives its 2 Panes. This one has work in progress:');
+  await expect(dialog).toContainText('This Session has 2 Panes inside it. Archive them too, or only the Session? This one has work in progress:');
   await expect(dialog).toContainText('pane-busy · An agent is working or waiting for an answer');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(alphaRow).toBeVisible();
   expect(await archiveSelections()).toEqual([]);
 
+  // Session only archives no Pane, and Undo brings back just the Session.
+  await archiveAlpha();
+  await dialog.getByRole('button', { name: 'Session only', exact: true }).click();
+  await expect(alphaRow).toHaveCount(0);
+  expect(await archiveSelections()).toEqual([{ archivePaneIds: [], forcePaneIds: [] }]);
+  await page.getByRole('status').filter({ hasText: /^Archived Alpha(?! and)/ }).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(alphaRow).toBeVisible();
+
   // Keep sends only the Pane the person approved, so the host can never archive the kept one.
   await archiveAlpha();
   await dialog.getByRole('button', { name: 'Keep it open', exact: true }).click();
   await expect(alphaRow).toHaveCount(0);
-  expect(await archiveSelections()).toEqual([{ archivePaneIds: ['pane-safe'], forcePaneIds: [] }]);
+  expect((await archiveSelections()).at(-1)).toEqual({ archivePaneIds: ['pane-safe'], forcePaneIds: [] });
   await page.getByRole('status').filter({ hasText: 'Archived Alpha and its Pane' }).getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(alphaRow).toBeVisible();
   // SAFETY: installElectronApiMock adds this control before the app loads.
@@ -1300,7 +1350,9 @@ test('Session overview refreshes for associated Pane activity without reacting t
   await trackedSessionRow.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Tracked Session', exact: true })).toBeAttached({ timeout: 10_000 });
   const overview = page.getByTestId('session-overview');
-  await expect(overview.getByText('Tracked Pane', { exact: true })).toBeVisible();
+  await openOverviewFold(page, 'Panes');
+  const panes = overview.locator('details').filter({ has: page.locator('summary', { hasText: 'Panes' }) });
+  await expect(panes.getByText('Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('feature/tracked', { exact: true })).toBeVisible();
   await expect(overview.getByText('Tracked terminal', { exact: true })).toBeVisible();
   const initialOverviewCalls = await page.evaluate(() => {
@@ -1348,7 +1400,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(initialOverviewCalls + 1);
-  await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
+  await expect(panes.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('feature/renamed · archived', { exact: true })).toBeVisible();
   await expect(overview.getByText('Renamed terminal', { exact: true })).toBeVisible();
   await expect(overview.getByText('Uncommitted changes', { exact: true })).toBeVisible();
@@ -1394,7 +1446,7 @@ test('Session overview refreshes for associated Pane activity without reacting t
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationOverviewCalls: () => number } };
     return mockWindow.__paneTestElectronMock.getOrchestrationOverviewCalls();
   })).toBe(callsAfterAssociatedEvents);
-  await expect(overview.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
+  await expect(panes.getByText('Renamed Tracked Pane', { exact: true })).toBeVisible();
   await expect(overview.getByText('Should stay visible', { exact: true })).toHaveCount(0);
 });
 
@@ -1535,6 +1587,8 @@ test('Session app defaults save for new Sessions without changing existing launc
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   const appSettings = page.getByTestId('settings-page');
   await appSettings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+  // First launch no longer says it, so Settings does (D-19, D-123).
+  await expect(appSettings.getByText('Pane runs the agent with its permission prompts off.', { exact: false })).toBeVisible();
   await appSettings.getByLabel('Custom command and arguments').fill('af run coordinator --quiet');
   await appSettings.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true }).fill('Coordinate only the requested work.');
@@ -1807,7 +1861,7 @@ test('the Overview is the first tab of every Session\'s right split, beside the 
   await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
   await expect(groupStrips.nth(1).getByRole('button', { name: 'Close Overview' })).toHaveCount(0);
   const overviewPanel = page.locator(`[data-panel-group-id] [role="tabpanel"]`).filter({ has: page.getByRole('heading', { level: 2, name: 'Roadmap', exact: true }) });
-  await expect(overviewPanel.getByText('Plan the next release.', { exact: true })).toBeVisible();
+  await expect(overviewPanel.getByTestId('session-board')).toBeVisible();
   // The right sidebar keeps Files and Changes only.
   await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(page.getByRole('tablist', { name: 'Session inspector' }).getByRole('tab')).toHaveText(['Files', 'Changes', 'To-dos']);
@@ -2064,6 +2118,54 @@ function pointIn(box: { x: number; y: number; width: number; height: number }, e
   if (edge === 'right') return { x: box.x + box.width - 12, y };
   return { x: box.x + box.width / 2, y };
 }
+
+test('a Session dropped on another tiles beside it, survives a reload, and closes back to one', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [
+    sessionFixture('alpha', 'Alpha', 'Alpha goal.', 'Alpha context.', '2026-09-16T12:00:00.000Z'),
+    sessionFixture('beta', 'Beta', 'Beta goal.', 'Beta context.', '2026-09-16T12:01:00.000Z'),
+  ]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+
+  await page.getByTestId('orchestration-session-alpha').click();
+  const tiles = page.getByTestId('session-tile-header');
+  await expect(page.getByRole('heading', { level: 1, name: 'Alpha', exact: true })).toBeAttached();
+
+  // Drop Beta on the right quarter of Alpha's tile: an edge drop splits.
+  const stage = await layoutBox(page.getByTestId('session-tile-layout'));
+  await dragSessionOntoTile(page, 'orchestration-session-beta', {
+    x: stage.x + stage.width - 20,
+    y: stage.y + stage.height / 2,
+  });
+
+  await expect(tiles).toHaveCount(2);
+  await expect(tiles.nth(0)).toBeVisible();
+  await expect(tiles.nth(1)).toBeVisible();
+  await expect(tiles.nth(0)).toContainText('Alpha');
+  await expect(tiles.nth(1)).toContainText('Beta');
+  // Both tiles stay mounted and live; neither is a placeholder for the other.
+  await expect(page.locator('[data-session-content-id]')).toHaveCount(2);
+
+  // The layout is remembered per host, so reopening Sessions brings it back
+  // whole rather than dropping to the one Session that was selected. Writes are
+  // debounced like every other layout write, so wait for it to land.
+  await expect.poll(() => page.evaluate(
+    () => window.localStorage.getItem('__pane_test_session_workspace_layouts__') !== null,
+  )).toBe(true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-alpha').click();
+  await expect(tiles).toHaveCount(2, { timeout: 10_000 });
+  await expect(tiles.nth(0)).toContainText('Alpha');
+  await expect(tiles.nth(1)).toContainText('Beta');
+
+  // Closing a tile stops tiling that Session without touching the Session.
+  await page.getByRole('button', { name: 'Stop tiling Beta', exact: true }).click();
+  await expect(page.locator('[data-session-content-id]')).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Alpha', exact: true })).toBeAttached();
+  await expect(page.getByTestId('orchestration-session-beta')).toBeVisible();
+});
 
 test('dragging a Session tab to the stage edge opens a split beside the conversation', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('tabdrag', 'Tab drag demo', '', '', new Date(0).toISOString())]);
@@ -2635,7 +2737,7 @@ for (const [up, destination] of [['k', 'remote'], ['ArrowUp', 'remote'], ['k', '
     const rows = page.getByTestId('all-machines-session-row');
     await expect(rows).toHaveCount(24);
     await expect(rows.nth(7)).toContainText('Pane Development');
-    await expect(rows.nth(3)).toContainText('2 working');
+    await expect(rows.nth(3).getByTestId('session-activity-icon')).toHaveAccessibleName('2 agents working');
     const current = page.getByRole('button', { name: 'Session Pane Development on TM' });
     const target = destination === 'remote'
       ? page.getByRole('button', { name: 'Session Agent Farm Updates on TP' })
@@ -2659,7 +2761,7 @@ for (const [up, destination] of [['k', 'remote'], ['ArrowUp', 'remote'], ['k', '
       })) });
     }, { remote, approvals });
     await expect(rows.first()).toContainText('Sales Follow Ups');
-    await expect(rows.filter({ hasText: 'Agent Farm Updates' })).toContainText('2 working');
+    await expect(rows.filter({ hasText: 'Agent Farm Updates' }).getByTestId('session-activity-icon')).toHaveAccessibleName('2 agents working');
     await expect(rows.filter({ hasText: 'Workspaces' }).getByTestId('session-approvals-count')).toHaveText('2');
     await expect(target).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('01-highlighted-before-refresh.png') });
@@ -3749,7 +3851,92 @@ function sessionApprovalsSnapshot(): NotifySnapshot {
   };
 }
 
-test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves on to the next', async ({ page }) => {
+test('T-117: reading a Session beside its approval clears its bold, and a reply that lands there while shown is read too', async ({ page }) => {
+  const unread = { ...sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString()), readState: { clock: 2, viewed: 1, replied: 2 } };
+  await installSessionsFixture(page, [unread], [], { notifySnapshot: sessionApprovalsSnapshot() });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  // SAFETY: installElectronApiMock adds this control before the app loads.
+  const marks = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getSessionMarkViewedCalls: () => string[] } }).__paneTestElectronMock.getSessionMarkViewedCalls());
+  const chatPane = '__orchestration_session_plansterminal__';
+
+  // Home shows no Session: it stays unread, and nothing marked it viewed.
+  await expect(page.getByTestId('orchestration-session-plans').locator('[data-unread]')).toHaveCount(1);
+  expect(await marks()).toEqual([]);
+
+  // Choosing the orchestrator's approval shows its question, not the Session: still unread.
+  await page.getByTestId('approvals-nav').click();
+  await page.getByRole('button', { name: /^Real use: how do you want to use the new build/ }).click();
+  await page.waitForTimeout(500);
+  expect(await marks()).toEqual([]);
+  // Its Session live beside it, in the origin tab: reading it there reads it.
+  await page.getByTestId('approval-tab').last().click();
+  await expect(page.getByTestId('approvals-origin')).toContainText('Plan demo');
+  await expect.poll(marks).toContain(chatPane);
+
+  // SAFETY: installSessionsFixture adds this control before the app loads.
+  const setReadState = (readState: { clock: number; viewed: number; replied: number }) => page.evaluate(next => (window as typeof window & { __paneTestElectronMock: { setOrchestrationReadState: (sessionId: string, value: typeof next) => void } }).__paneTestElectronMock.setOrchestrationReadState('plans', next), readState);
+  // The host records the view: the bold clears.
+  await setReadState({ clock: 3, viewed: 3, replied: 2 });
+  await expect(page.getByTestId('orchestration-session-plans').locator('[data-unread]')).toHaveCount(0);
+
+  // A reply arrives while the Session is shown there, with the window in focus: read at once.
+  const before = (await marks()).length;
+  await setReadState({ clock: 4, viewed: 3, replied: 4 });
+  await expect.poll(async () => (await marks()).length).toBeGreaterThan(before);
+});
+
+test('T-117: a reply that lands behind the Overview or in a blurred window stays unread until the person sees it (review #1764 F-1)', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { initialLayout: overviewFoldedIntoChat('plans') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab').first()).toBeVisible();
+  type ReadMock = {
+    getSessionMarkViewedCalls: () => string[];
+    setOrchestrationReadState: (sessionId: string, value: { clock: number; viewed: number; replied: number }) => void;
+    emitWindowFocusChanged: (focused: boolean) => void;
+  };
+  // SAFETY: installElectronApiMock and installSessionsFixture add these controls before the app loads.
+  const marks = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: ReadMock }).__paneTestElectronMock.getSessionMarkViewedCalls().length);
+  // SAFETY: as above.
+  const reply = (clock: number, viewed: number) => page.evaluate(([c, v]) => (window as typeof window & { __paneTestElectronMock: ReadMock }).__paneTestElectronMock.setOrchestrationReadState('plans', { clock: c, viewed: v, replied: c }), [clock, viewed] as const);
+  // SAFETY: as above.
+  const focus = (focused: boolean) => page.evaluate(value => (window as typeof window & { __paneTestElectronMock: ReadMock }).__paneTestElectronMock.emitWindowFocusChanged(value), focused);
+  await expect.poll(marks).toBeGreaterThan(0);
+
+  // The agent tab in front, the window focused: a new reply is read at once.
+  let before = await marks();
+  await reply(2, 1);
+  await expect.poll(marks).toBeGreaterThan(before);
+  await reply(3, 3);
+
+  // The Overview in front: a reply that lands is left unread.
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  before = await marks();
+  await reply(4, 3);
+  await expect(page.getByTestId('orchestration-session-plans').locator('[data-unread]')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  expect(await marks()).toBe(before);
+  // Back to the conversation: now it's read.
+  await page.getByTestId('session-workspace-tabs').getByRole('tab').first().click();
+  await expect.poll(marks).toBeGreaterThan(before);
+  await reply(5, 5);
+
+  // The window loses focus (the document may still think it has it): a reply stays unread.
+  await focus(false);
+  before = await marks();
+  await reply(6, 5);
+  await expect(page.getByTestId('orchestration-session-plans').locator('[data-unread]')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  expect(await marks()).toBe(before);
+  await focus(true);
+  await expect.poll(marks).toBeGreaterThan(before);
+});
+
+test('T-88: ⇧↩ in a Session\'s column picks the recommended option, and ↩ sends it and moves on to the next', async ({ page }) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -3768,17 +3955,20 @@ test('T-88: ⇧↩ in a Session\'s column sends the recommended option and moves
   await page.getByTestId('session-approvals-button').click();
   const split = page.getByTestId('session-approval-split');
   await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
-  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
+  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
   await split.getByRole('radio', { name: /Rename it/ }).focus();
   await page.keyboard.press('Shift+Enter');
-  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] } }]);
+  await expect(split.getByRole('radio', { name: /Rename it/ })).toHaveAttribute('aria-checked', 'true');
+  expect(await answers()).toEqual([]);
+  await page.keyboard.press('Enter');
+  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
   await expect(split.getByTestId('approval-sent-before')).toContainText('Sent “Rename it” to Plan demo');
   await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
 });
 
-test('T-88: a Session\'s approvals open newest first, and the column moves on to the next after each Send until all caught up', async ({ page }, testInfo) => {
+test('T-88: a Session\'s approvals open newest first, and the column moves on to the next after each Send, then closes with a toast (T-156)', async ({ page }, testInfo) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -3808,7 +3998,7 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   await split.getByRole('radio', { name: /Rename it/ }).focus();
   await page.keyboard.press('1');
   await page.keyboard.press('ControlOrMeta+Enter');
-  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] } }]);
+  await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
   await expect(split.getByTestId('approval-sent-before')).toContainText('Sent “Rename it” to Plan demo');
@@ -3829,17 +4019,68 @@ test('T-88: a Session\'s approvals open newest first, and the column moves on to
   await expect.poll(answers).toHaveLength(3);
   await emit({ ...waiting, items: [{ ...realUse, state: 'sent', answerSummary: 'Copy to dev' }, { ...q20, state: 'answered' }, { ...q21, state: 'answered' }], queue: [] });
 
-  // None left: all caught up, with Undo and the way back focused.
-  const caughtUp = page.getByTestId('approval-caught-up');
-  await expect(caughtUp).toContainText('All caught up');
-  await expect(caughtUp).toContainText('Sent “Copy to dev” to Plan demo');
-  await expect(caughtUp.getByTestId('approval-caught-up-close')).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath('t88-06-session-all-caught-up.png') });
+  // None left: the column closes, back to what it covered, and a toast says what was sent (T-156).
+  await expect(split).toHaveCount(0);
+  await expect(page.getByTestId('approval-caught-up')).toHaveCount(0);
+  await expect(page.getByTestId('approval-sent-toast')).toContainText('Sent “Copy to dev” to Plan demo');
+  await page.screenshot({ path: testInfo.outputPath('t156-06-session-back-with-toast.png') });
 
-  // A new approval for the Session takes the caught-up column's place.
+  // A new approval for the Session opens its column again.
   const q22: NotifyItem = { ...q21, id: 'q22', title: 'Q-22: Ship the docs today?', createdAt: Date.now() };
   await emit({ ...waiting, items: [{ ...realUse, state: 'answered' }, q22], queue: ['q22'] });
-  await expect(split.getByTestId('approval-title')).toHaveText(q22.title);
+  await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toHaveText(q22.title);
+});
+
+test('D-121: Close, with a reason or none, moves a Session\'s column on as Send does: from the last card to the one above, then back with no toast', async ({ page }, testInfo) => {
+  const approvals = sessionApprovalsSnapshot();
+  const [realUse, q20] = approvals.items;
+  const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
+  const waiting = { ...approvals, items: [realUse, q20, q21], queue: ['q21', 'q20', 'real-use'] };
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { notifySnapshot: waiting, initialLayout: overviewFoldedIntoChat('plans') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab').first()).toBeVisible();
+  // SAFETY: installElectronApiMock adds these controls before the app loads.
+  const emit = (next: NotifySnapshot) => page.evaluate(([snapshot]) => (window as typeof window & { __paneTestElectronMock: { emitNotifySnapshot: (value: NotifySnapshot) => void } }).__paneTestElectronMock.emitNotifySnapshot(snapshot), [next] as const);
+  // SAFETY: installElectronApiMock adds these controls before the app loads.
+  const commands = () => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getNotifyCommands: () => unknown[] } }).__paneTestElectronMock.getNotifyCommands());
+  const closed = (item: NotifyItem, reason = ''): NotifyItem => ({ ...item, state: 'expired', closed: { by: 'you', reason, at: Date.now() } });
+
+  await page.getByTestId('session-approvals-button').click();
+  const split = page.getByTestId('session-approval-split');
+  // The last card, 3 of 3, as in the report: closed with a reason.
+  await split.getByRole('button', { name: 'Next approval' }).click();
+  await split.getByRole('button', { name: 'Next approval' }).click();
+  await expect(split.getByTestId('approval-pager')).toHaveText('3 of 3');
+  await expect(split.getByTestId('approval-title')).toHaveText(realUse.title);
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('textbox').fill('no longer relevant, I already handled it');
+  await page.screenshot({ path: testInfo.outputPath('d121-01-closing-last-card.png') });
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toEqual([{ type: 'close', id: 'real-use', reason: 'no longer relevant, I already handled it' }]);
+  await emit({ ...waiting, items: [closed(realUse, 'no longer relevant, I already handled it'), q20, q21], queue: ['q21', 'q20'] });
+  // It moves on: the nearest card above it, never staying on the closed one.
+  await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
+  await expect(split.getByTestId('approval-pager')).toHaveText('2 of 2');
+  await expect(split.getByTestId('approval-sent-before')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('d121-02-moved-on-after-close.png') });
+
+  // Closed with no reason: the same.
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toHaveLength(2);
+  expect((await commands())[1]).toEqual({ type: 'close', id: 'q20' });
+  await emit({ ...waiting, items: [closed(realUse), closed(q20), q21], queue: ['q21'] });
+  await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
+
+  // The last one closed: the column goes back, and no toast says anything was sent.
+  await split.getByTestId('approval-close-item').click();
+  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(commands).toHaveLength(3);
+  await emit({ ...waiting, items: [closed(realUse), closed(q20), closed(q21)], queue: [] });
+  await expect(split).toHaveCount(0);
+  await expect(page.getByTestId('approval-sent-toast')).toHaveCount(0);
 });
 
 /**
@@ -4090,7 +4331,7 @@ for (const keys of JOURNEY_KEYS) {
     expect(outline.ring).not.toBe(outline.accent);
     // 6. The tab keys walk the column's tabs while it has focus.
     await page.keyboard.press(keys.nextTab);
-    await expect(columnTab).toHaveText('Summary');
+    await expect(columnTab).toHaveText('Explainer');
     await step('column-next-tab', 'column');
     await page.keyboard.press(keys.prevTab);
     await expect(columnTab).toHaveText('Decide');
@@ -4201,12 +4442,14 @@ test('F-8: opened cold from the sidebar count, the approval waits for the saved 
   await expect(page.getByTestId('session-approval-split')).toHaveCount(0);
 });
 
+// With arrow keys opening Sessions off: Pane reads a Session one call after another, behind
+// a skeleton. On (the default, T-87), a Session not held keeps the previous one on screen, dimmed.
 test('A Session opens behind one skeleton of its workspace: bones only past 150 ms, unbroken from record to layout', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await installSessionsFixture(page, [
     sessionFixture('alpha', 'Alpha', 'Alpha goal.', 'Alpha context.', '2026-09-16T12:00:00.000Z'),
     sessionFixture('beta', 'Beta', 'Beta goal.', 'Beta context.', '2026-09-16T12:01:00.000Z'),
-  ]);
+  ], [], { initialConfig: { arrowKeysOpenSessions: false } });
   await page.clock.install();
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -4237,3 +4480,299 @@ test('A Session opens behind one skeleton of its workspace: bones only past 150 
   await expect(page.locator('[data-skeleton="waiting"]')).toHaveCount(0);
   await expect(page.locator('[data-skeleton="visible"]').first()).toBeAttached();
 });
+
+const profileCalls = (page: Page) => page.evaluate(() => {
+  // SAFETY: installSessionsFixture adds this control before the app loads.
+  const mockWindow = window as typeof window & { __paneTestElectronMock: { getProfileCalls: () => Array<{ action: string; sessionId: string; ref?: string }> } };
+  return mockWindow.__paneTestElectronMock.getProfileCalls();
+});
+
+for (const theme of ['light', 'night-owl']) {
+  test(`Switch profile switches at once with Undo, asks first across agents, and Reload clears the changed dot (T-63, J7, J8, ${theme})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const profile = (ref: string, harness: string, hidden = false) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden });
+    await installSessionsFixture(page, [
+      { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+      { ...sessionFixture('blog', 'Weekend blog post', '', '', '2026-09-16T12:01:00.000Z'), agentProfile: { ref: 'pane/claude', hash: 'h' } },
+    ], [], {
+      initialConfig: { theme, chatTabsEnabled: true, sessionProfilesEnabled: true },
+      agentFarmProfiles: { profiles: [
+        profile('pane/claude', 'claude', true), profile('pane/codex', 'codex', true),
+        profile('greenfield/orchestrator', 'claude'), profile('greenfield/planner', 'claude'), profile('greenfield/reviewer', 'codex'),
+        // A default install has many profiles: the submenu must still fit the window (QA F1).
+        ...Array.from({ length: 20 }, (_, index) => profile(`extra/p${index}`, 'claude')),
+      ] },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const row = page.getByTestId('orchestration-session-plan');
+    const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}-${theme}.png`) });
+
+    // A changed profile shows the amber dot on the row and in the menu.
+    await expect(row.getByTestId('session-profile-changed')).toBeVisible();
+    await row.click({ button: 'right' });
+    const reload = page.getByTestId('session-reload-profile');
+    await expect(reload).toContainText('Reload profile');
+    await expect(reload.getByText('changed')).toHaveCount(1);
+    await page.getByTestId('session-switch-profile').hover();
+    const submenu = page.getByTestId('session-switch-profile-menu');
+    await expect(submenu).toBeVisible();
+    await expect(submenu.getByText('Profiles on this computer')).toBeVisible();
+    await expect(submenu.getByRole('menuitemradio', { name: /Greenfield orchestrator/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/reviewer')).toContainText('greenfield/reviewer · new conversation');
+    await expect(submenu.getByTestId('session-switch-choice-agent:codex')).toContainText('no profile · new conversation');
+    await expect(submenu.getByTestId('session-switch-choice-profile:extra/p19')).toBeAttached();
+    const fits = await page.getByTestId('session-switch-profile-menu').evaluate(node => {
+      const box = node.closest('[data-terminal-popover]')!.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= window.innerHeight;
+    });
+    expect(fits).toBe(true);
+    await shot('j15-switch-submenu');
+
+    // A Claude profile: at once, with Undo.
+    await submenu.getByRole('textbox', { name: 'Filter profiles' }).fill('plan');
+    await expect(submenu.getByRole('menuitemradio')).toHaveCount(1);
+    await submenu.getByRole('textbox', { name: 'Filter profiles' }).press('Enter');
+    await expect(submenu).toHaveCount(0);
+    const toast = page.getByRole('status').filter({ hasText: 'now runs Greenfield planner' });
+    await expect(toast).toContainText('Session profiles plan now runs Greenfield planner · conversation kept');
+    await expect(row.getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Profile Greenfield planner');
+    await shot('j7-switch-undo-toast');
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    // Undo names the agent the Session ran before, so a profile variant comes back too (review F-9).
+    await expect.poll(() => profileCalls(page)).toEqual([
+      { action: 'switch', sessionId: 'plan', ref: 'greenfield/planner', agent: 'claude' },
+      { action: 'switch', sessionId: 'plan', ref: 'greenfield/orchestrator', agent: 'claude' },
+    ]);
+    await expect(row.getByTestId('profile-avatar')).toHaveAttribute('aria-label', 'Profile Greenfield orchestrator');
+
+    // Codex: asks first, and Cancel changes nothing. By keyboard: Shift+F10, then → opens the submenu.
+    await row.focus();
+    await page.keyboard.press('Shift+F10');
+    await page.getByTestId('session-switch-profile').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(submenu.getByRole('textbox', { name: 'Filter profiles' })).toBeFocused();
+    await page.keyboard.type('review');
+    await page.keyboard.press('Enter');
+    const sheet = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+    await expect(sheet).toContainText('Codex can\'t continue a Claude conversation, so a new one starts here and is given this transcript to read first.');
+    await expect(sheet).toContainText('Same Session, folder, Panes and to-dos.');
+    await shot('j8-cross-agent-confirm');
+    await sheet.getByRole('button', { name: 'Cancel' }).click();
+    await expect(sheet).toHaveCount(0);
+    expect((await profileCalls(page)).length).toBe(2);
+    await row.click({ button: 'right' });
+    await page.getByTestId('session-switch-profile').click();
+    await page.keyboard.type('review');
+    await page.keyboard.press('Enter');
+    await sheet.getByRole('button', { name: 'Switch' }).click();
+    await expect.poll(async () => (await profileCalls(page)).at(-1)).toEqual({ action: 'switch', sessionId: 'plan', ref: 'greenfield/reviewer', agent: 'codex' });
+    // No Undo for a new conversation.
+    await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+
+    // Reload clears the changed mark; a Session with nothing new says "up to date".
+    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    const blog = page.getByTestId('orchestration-session-blog');
+    await blog.click({ button: 'right' });
+    await expect(page.getByTestId('session-reload-profile')).toContainText('up to date');
+    // The icon keeps its width beside the note (QA F2).
+    expect((await layoutBox(page.getByTestId('session-reload-profile').locator('svg'))).width).toBe(16);
+    await shot('j15-session-menu');
+    await page.getByTestId('session-reload-profile').click();
+    await expect.poll(async () => (await profileCalls(page)).at(-1)).toEqual({ action: 'reload', sessionId: 'blog' });
+  });
+}
+
+// T-218, T-220: switched to another computer, this sidebar lists that computer's Sessions, whose profiles change only if it lets this one.
+const ON_STUDIO: JsonObject = { chatTabsEnabled: true, sessionProfilesEnabled: true, remoteDaemon: { host: { config: { enabled: false, listenHost: '127.0.0.1', listenPort: 42137, pairingRequired: true, allowInsecureHttpOnLoopback: true }, clients: [] },
+      client: { mode: 'remote', activeProfileId: 'studio', profiles: [{ id: 'studio', label: 'Studio', baseUrl: 'https://studio.example:8443', token: 'paired', transport: 'http+sse' }],
+        computers: [{ id: 'studio', label: 'Studio', routes: [{ id: 'public:https://studio.example:8443', kind: 'public', source: 'manual', baseUrl: 'https://studio.example:8443', token: 'paired' }] }] } } };
+
+test('Switch and Reload profile are disabled, with the reason, while the window shows another computer with an older Pane (T-218)', async ({ page }) => {
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ], [], {
+    initialConfig: ON_STUDIO,
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-plan').click({ button: 'right' });
+  for (const id of ['session-switch-profile', 'session-reload-profile']) {
+    await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId(id).click({ force: true });
+  }
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('This Session runs on Studio, and its profile changes only there. Open Pane on Studio and right-click the Session.');
+  await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+  expect(await profileCalls(page)).toEqual([]);
+});
+
+test('Switch and Reload profile work on the owner\'s other computer while the window shows it (T-220)', async ({ page }) => {
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ], [], {
+    initialConfig: ON_STUDIO,
+    machines: {
+      machineConnections: {
+        machines: [{ id: 'studio', label: 'Studio', kind: 'remote', status: 'online', offlineSince: null, profileChanges: true }],
+        reads: { studio: { 'chat-tab:profiles': { profiles: [{ ref: 'greenfield/reviewer', plugin: 'greenfield', version: '1.0.0', harness: 'codex', hidden: false }] } } },
+      },
+      machineRunAnswers: { studio: { 'reload-profile': { success: true, data: {} } } },
+    },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-plan');
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-switch-profile').click();
+  await expect(page.getByTestId('session-switch-profile-menu').getByText('Profiles on Studio')).toBeVisible();
+  await page.getByTestId('session-switch-choice-profile:greenfield/reviewer').click();
+  const sheet = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+  await expect(sheet).toContainText('This Session runs on Studio. Codex (OpenAI) on Studio gets the transcript.');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-reload-profile').click();
+  // Sent to Studio by name, never to whichever computer the window shows by then.
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: installSessionsFixture builds on the base mock, which has this control.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ machineId: string; command: { type: string } }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns().filter(run => run.command.type.endsWith('-profile'));
+  })).toEqual([{ machineId: 'studio', command: { type: 'reload-profile', sessionId: 'plan', request: { expect: { agent: 'claude', ref: 'greenfield/orchestrator' } } } }]);
+  expect(await profileCalls(page)).toEqual([]);
+});
+
+// Review F-10: another window turns Profiles off while a confirmation or an Undo waits.
+test('a waiting Switch confirmation and Undo go away when Profiles turns off (T-63 PR 4)', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const profile = (ref: string, harness: string, hidden = false) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden });
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
+  ], [], {
+    initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: true },
+    agentFarmProfiles: { profiles: [profile('pane/claude', 'claude', true), profile('greenfield/orchestrator', 'claude'), profile('greenfield/planner', 'claude'), profile('greenfield/reviewer', 'codex')] },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-plan');
+  const turnProfiles = (on: boolean) => page.evaluate(async (value) => {
+    // SAFETY: installSessionsFixture builds on the base mock, which has these controls.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitHostClientsChanged: (clients: never[]) => void } };
+    await window.electronAPI.config.update({ sessionProfilesEnabled: value });
+    // Main announces the new config to every window.
+    mockWindow.__paneTestElectronMock.emitHostClientsChanged([]);
+  }, on);
+  const pick = async (filter: string) => {
+    await row.click({ button: 'right' });
+    await page.getByTestId('session-switch-profile').click();
+    await page.keyboard.type(filter);
+    await page.keyboard.press('Enter');
+  };
+
+  await pick('review');
+  const sheet = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+  await expect(sheet).toBeVisible();
+  await turnProfiles(false);
+  await expect(sheet).toHaveCount(0);
+
+  await turnProfiles(true);
+  await pick('plan');
+  const toast = page.getByRole('status').filter({ hasText: 'now runs Greenfield planner' });
+  await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
+  await turnProfiles(false);
+  await expect(toast).toHaveCount(0);
+  expect((await profileCalls(page)).length).toBe(1);
+});
+
+for (const theme of ['light', 'night-owl']) {
+  test(`Switch profile and Reload profile stay out of the Session menu with Profiles off, as on main (T-63 PR 4, ${theme})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    // A Session that took a profile while Profiles was on, whose plugin has changed since.
+    await installSessionsFixture(page, [
+      { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+    ], [], {
+      initialConfig: { theme, chatTabsEnabled: true, sessionProfilesEnabled: false },
+      agentFarmProfiles: { profiles: [{ ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '1.0.0', harness: 'claude', hidden: false }] },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const row = page.getByTestId('orchestration-session-plan');
+    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    await row.click({ button: 'right' });
+    const menu = page.getByRole('menu', { name: 'Session actions for Session profiles plan' });
+    // Switch to chat carries a note under it (here, that the mock can't preview); only the item's start matters.
+    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
+    await expect(page.getByTestId('session-switch-profile')).toHaveCount(0);
+    await expect(page.getByTestId('session-reload-profile')).toHaveCount(0);
+    // main's 192px menu.
+    expect((await layoutBox(menu.locator('xpath=..'))).width).toBe(192);
+    await page.screenshot({ path: testInfo.outputPath(`menu-profiles-off-${theme}.png`) });
+    expect(await profileCalls(page)).toEqual([]);
+  });
+
+  // T-83 P3: greenfield 0.1.0 removed most profiles; a Session that ran one asks the person to pick again.
+  test(`A Session whose profile is gone shows a red dot, can't Reload, and asks to pick a profile again (T-83 P3, ${theme})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await installSessionsFixture(page, [
+      { ...sessionFixture('old', 'Ran a removed profile', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/implementer', hash: 'h' }, agentProfileGone: true },
+    ], [], {
+      initialConfig: { theme, chatTabsEnabled: true, sessionProfilesEnabled: true },
+      agentFarmProfiles: { profiles: [{ ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '0.1.0', harness: 'claude', hidden: false, title: 'Orchestrator' }] },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const row = page.getByTestId('orchestration-session-old');
+    await expect(row.getByTestId('session-profile-gone')).toHaveAttribute('title', /Switch profile to pick one again/);
+    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    await row.screenshot({ path: testInfo.outputPath(`row-profile-gone-${theme}.png`) });
+    await row.click({ button: 'right' });
+    await expect(page.getByTestId('session-switch-profile-pick-again')).toHaveText('pick again');
+    const reload = page.getByTestId('session-reload-profile');
+    await expect(reload).toContainText('profile gone');
+    await expect(reload).toHaveAttribute('aria-disabled', 'true');
+    await page.screenshot({ path: testInfo.outputPath(`menu-profile-gone-${theme}.png`) });
+    // aria-disabled keeps it focusable; a click does nothing.
+    await reload.dispatchEvent('click');
+    expect(await profileCalls(page)).toEqual([]);
+  });
+}
+
+for (const profilesOn of [false, true]) {
+  test(`a working Session's spinner opens its tooltip with Profiles ${profilesOn ? 'on' : 'off'}, the row's actions still work, and the row announces one status (T-163)`, async ({ page }) => {
+    const attachedAt = '2026-11-30T10:00:00.000Z';
+    const assoc = (...ids: string[]) => ids.map(paneId => ({ paneId, panelIds: [], attachedAt }));
+    await installSessionsFixture(page, [
+      sessionFixture('s2', 'Custom Pricing', '', '', '2026-11-30T10:02:00.000Z', assoc('p2', 'p3')),
+    ], ['p2', 'p3'].map((id, index) => paneFixture(id, ['Pricing API', 'Old plans'][index])), profilesOn ? { initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: true } } : {});
+    await page.addInitScript(() => {
+      type ActivityList = () => Promise<{ success: true; data: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> }>;
+      // SAFETY: installSessionsFixture defines orchestrationSessions before the app loads.
+      const api = (window as typeof window & { electronAPI: { orchestrationSessions: { activityList?: ActivityList } } }).electronAPI;
+      api.orchestrationSessions.activityList = async () => ({ success: true, data: [{ sessionId: 's2', state: 'working', workingPanes: 2 }] });
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defines this test-only object before the app loads.
+      const mock = (window as typeof window & { __paneTestElectronMock: { emitPanelAgentStatus: (panelId: string, sessionId: string, state: string) => void } }).__paneTestElectronMock;
+      for (const id of ['p2', 'p3']) mock.emitPanelAgentStatus(`${id}-tab`, id, 'working');
+    });
+    const button = page.getByTestId('orchestration-session-s2').first();
+    // The row: its open button and its hover slot.
+    const row = button.locator('xpath=..');
+    await button.getByText('Custom Pricing').hover();
+    // With Profiles on the hover slot covers the row's spinner and shows a copy of it, which screen readers skip.
+    await expect(row.getByRole('status')).toHaveCount(1);
+    await expect(row.getByRole('status')).toHaveAccessibleName('2 agents working');
+    const icon = row.getByTestId('session-activity-icon').last();
+    await icon.hover();
+    await expect(page.getByRole('tooltip')).toHaveText('2 agents workingPricing APIOld plans');
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    // The actions button and the row itself still answer a click.
+    await button.getByText('Custom Pricing').hover();
+    await row.getByRole('button', { name: 'Actions for Custom Pricing' }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await button.getByText('Custom Pricing').click();
+    await expect(button).toHaveAttribute('aria-current', 'page');
+  });
+}

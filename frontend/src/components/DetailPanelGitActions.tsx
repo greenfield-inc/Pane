@@ -1,10 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
-import type { GitCommands, GitStatus } from '../types/session';
+import type { GitCommands } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
 import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { Button } from './ui/Button';
 import { Kbd } from './ui/Kbd';
 import { Tooltip } from './ui/Tooltip';
-import { formatTimeAgo } from '../utils/timestampUtils';
+import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 
 interface GitBranchAction {
   id: string;

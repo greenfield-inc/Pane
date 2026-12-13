@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test';
+import type { AgentFarmProfileList } from '../shared/types/agentFarmProfiles';
+import type { ParsedYaml, ProfilePhotos, ProfilePlugin, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
+import type { ProfileSyncStatus } from '../shared/types/profileSync';
 import type { ArchiveProgressSnapshot } from '../shared/types/archiveProgress';
 import type { PaneChatAgent } from '../shared/types/paneChat';
 import type { PanePermissionRequest, PanePermissionResponse } from '../shared/types/permissions';
@@ -19,7 +22,7 @@ import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearanceConfig } from '
 import type { DiffManifest, DiffScope, FileDiffResult } from '../shared/types/gitDiff';
 import type { SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../shared/types/setupTransfer';
 import type { NotifyCommand, NotifySnapshot, NotifyWindowSize } from '../shared/types/notify';
-import type { PaneSecretsOverview, SecretLeaseStartRequest } from '../shared/types/paneSecrets';
+import type { PaneSecretEdit, PaneSecretsOverview, PaneSecretWebsite, SecretLeaseStartRequest } from '../shared/types/paneSecrets';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { RelayPairingInfo, RelayStatus } from '../shared/types/relay';
 import type { ComputerRoute, ComputerRoutesReport, RemoteComputer } from '../shared/types/remoteComputers';
@@ -100,6 +103,8 @@ export type ElectronApiMockOptions = {
   /** Whether main handed the title bar to the page (Window Controls Overlay). */
   windowControlsOverlayEnabled?: boolean;
   appearanceSnapshot?: boolean;
+  /** main's Custom theme state (custom-theme.json); absent: no Custom theme API, so the window keeps its cached theme. */
+  customTheme?: JsonObject;
   /** The chat this launch reopens: main's answer, and the outline it draws in the first frame (index.html). */
   launchChat?: { paneId: string; panelId: string; dockTerminal?: boolean };
   /** Main chose this launch to play the first-launch animation (index.html puts up its ground). */
@@ -122,6 +127,8 @@ export type ElectronApiMockOptions = {
   remoteConnectError?: string;
   initialArchiveProgress?: ArchiveProgressSnapshot;
   archiveRetryError?: string;
+  /** sessions.getArchivedWithProjects answer: projects, each with its archived Panes. */
+  archivedProjects?: Array<{ id: number; name: string; path: string; sessions: Array<{ id: string; name: string; projectId: number; status: string; archived: boolean; createdAt: string }> }>;
   /** git:identity answer; git:set-identity marks it configured. */
   gitIdentity?: { configured: boolean; name: string; email: string };
   /** Delay before git:identity answers with the identity as it was when called. */
@@ -160,7 +167,12 @@ export type ElectronApiMockOptions = {
   initialAgentUsage?: JsonObject;
   initialUsageReport?: JsonObject;
   initialLeaderboardStatus?: JsonObject;
+  /** The 30-day board. */
   initialLeaderboard?: JsonObject;
+  /** The 7-day board; the 30-day one answers without it. */
+  initialLeaderboard7d?: JsonObject;
+  /** The boards once the person has left. */
+  leaderboardAfterLeave?: JsonObject;
   forcedAgentUsageError?: string;
   detectedBranch?: string | null;
   detectedBranchByPath?: Record<string, string | null>;
@@ -193,6 +205,14 @@ export type ElectronApiMockOptions = {
   hostConnectedClients?: RemoteDaemonConnectedClient[];
   /** setup:choose-import fails with this PaneError text instead of previewing. */
   setupImportError?: string;
+  /** chat-tab:profiles, this computer's Agent Farm profiles (T-63). Absent: none, and no chatTab API without a chat panel. */
+  agentFarmProfiles?: AgentFarmProfileList;
+  /**
+   * window.electronAPI.profiles, the Profiles tab (T-63 PR 5): the plugins, each file's content by
+   * `plugin/path`, and photos. `saveError` makes every save fail with that PaneError text, as a
+   * plugin Agent Farm rejects does. Absent: no Profiles API, so no Profiles row.
+   */
+  profileEditor?: { overview: ProfilesOverview; files: Record<string, string>; photos?: ProfilePhotos; saveError?: string; sync?: ProfileSyncStatus };
   /** Each chat tab's conversation, by panel id (plain text turns). Absent: no messages. */
   chatMessages?: Record<string, Array<{ id: string; role: 'user' | 'assistant'; text: string }>>;
   /** Serves window.electronAPI.notify with this queue snapshot; absent, the API is too. */
@@ -597,6 +617,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const sessionDeleteCalls: string[] = [];
     const sessionRestoreCalls: string[] = [];
     const sessionFavoriteToggleCalls: string[] = [];
+    const sessionMarkViewedCalls: string[] = [];
     const paneOrderCalls: JsonValue[] = [];
     let newPanePlacement: 'top' | 'bottom' | null = null;
     const hostOutdated = (channel: string) => Promise.reject(new Error(`Error invoking remote method '${channel}': Error: build-box runs an older Pane that does not have this command (${channel}). Nothing was changed. Next: Update Pane on build-box (run \`runpane update\` there), then try again.`));
@@ -643,6 +664,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
 
     let archiveProgress = mockOptions.initialArchiveProgress ?? null;
 
+    let customThemeState: JsonObject = clone(mockOptions.customTheme ?? {});
     const emit = (channel: string, ...args: MockEventValue[]) => {
       const callbacks = listeners.get(channel);
       if (!callbacks) {
@@ -775,6 +797,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         }
         if (prop === 'onRelayStatusChanged') {
           return (callback: MockEventCallback) => subscribe('relay:status-changed', callback);
+        }
+        if (prop === 'onCustomThemeUpdated') {
+          return (callback: MockEventCallback) => subscribe('custom-theme:updated', callback);
         }
         if (prop === 'onConfigUpdated') {
           return (callback: MockEventCallback) => subscribe('config:updated', callback);
@@ -967,6 +992,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }
@@ -1019,6 +1048,13 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       if (channel === 'archive:get-progress') {
         return success(clone(archiveProgress));
       }
+      if (channel === 'archive:dismiss-completed') {
+        if (archiveProgress) {
+          const tasks = archiveProgress.tasks.filter(item => item.status !== 'completed' || (key !== undefined && item.sessionId !== key));
+          archiveProgress = { ...archiveProgress, tasks, totalCount: tasks.length };
+        }
+        return success(undefined);
+      }
       if (channel === 'archive:retry-cleanup' && mockOptions.archiveRetryError) {
         return Promise.resolve({ success: false, error: mockOptions.archiveRetryError });
       }
@@ -1068,6 +1104,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const machineLatencyCalls: string[] = [];
     const machineReads: Array<{ machineId: string; channel: string }> = [];
     const machineListeners = new Set<(event: MachineConnectionsEvent) => void>();
+    let leftLeaderboard = false;
     /** The usage report this computer answers, on `usage.getReport` and as a `machines:read`. */
     const usageReport = () => clone(mockOptions.initialUsageReport ?? {
       totals: {
@@ -1157,9 +1194,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     });
     /** What Settings asked of paneSecrets; values are never recorded. */
     type PaneSecretCall =
-      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; sites?: string[] }
-      | { action: 'setReference'; project: string; name: string; reference: string }
-      | { action: 'setSites'; project: string; name: string; sites: string[] }
+      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; website?: PaneSecretWebsite }
+      | { action: 'setReference'; project: string; name: string; reference: string; website?: PaneSecretWebsite }
+      | { action: 'edit'; project: string; name: string; website?: PaneSecretEdit['website']; newValue?: true }
       | { action: 'startLease'; request: SecretLeaseStartRequest }
       | { action: 'endLease'; leaseId: string }
       | { action: 'endAllLeases' | 'listVaults' }
@@ -1167,28 +1204,47 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       | { action: 'setMoveVault'; vault: string };
     const paneSecretCalls: PaneSecretCall[] = [];
     const sameSecret = (project: string, name: string) => (secret: { project: string; name: string }) => secret.project === project && secret.name === name;
-    const addReference = (project: string, name: string, reference: string) => {
+    /** A website as a listing shows it: `sites` when the secret is kept to it, `startSites` when it only starts there. */
+    const listedSites = (website?: PaneSecretWebsite) => ({
+      sites: website?.strict ? website.sites : undefined,
+      startSites: website && !website.strict && website.sites.length > 0 ? website.sites : undefined,
+    });
+    const addReference = (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
       paneSecrets.secrets = paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret));
       paneSecrets.references = [
         ...paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret)),
-        { project, name, reference, updatedAt: new Date().toISOString(), machine: 'this-mac' },
+        { project, name, reference, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
       ];
     };
     let leaseCount = 0;
     const paneSecretsApi = {
       list: () => Promise.resolve({ success: true, data: clone(paneSecrets) }),
-      set: (project: string, name: string, _value: string, sites?: string[]) => {
-        paneSecretCalls.push(sites ? { action: 'set', project, name, sites } : { action: 'set', project, name });
+      set: (project: string, name: string, _value: string, website?: PaneSecretWebsite) => {
+        paneSecretCalls.push(website ? { action: 'set', project, name, website } : { action: 'set', project, name });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
         paneSecrets.secrets = [
           ...paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret)),
-          { project, name, sites, updatedAt: new Date().toISOString(), machine: 'this-mac' },
+          { project, name, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
         ];
         return Promise.resolve({ success: true, data: replaced });
       },
-      setSites: (project: string, name: string, sites: string[]) => {
-        paneSecretCalls.push({ action: 'setSites', project, name, sites });
-        const withSites = <T extends { project: string; name: string }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, sites } : secret);
+      edit: (project: string, name: string, { value, website }: PaneSecretEdit) => {
+        const call: PaneSecretCall = { action: 'edit', project, name };
+        if (website) call.website = website;
+        if (value) call.newValue = true;
+        paneSecretCalls.push(call);
+        const stamp = { updatedAt: new Date().toISOString(), machine: 'this-mac' };
+        if (!website) {
+          paneSecrets.secrets = paneSecrets.secrets.map((secret) => (sameSecret(project, name)(secret) ? { ...secret, ...stamp } : secret));
+          return Promise.resolve({ success: true, data: true });
+        }
+        const saved = [...paneSecrets.secrets, ...paneSecrets.references].find(sameSecret(project, name));
+        const now = { sites: saved?.sites ?? saved?.startSites ?? [], strict: Boolean(saved?.sites) };
+        // As main does: an edit of a website that has changed since saves nothing.
+        if (JSON.stringify([now.sites, now.strict]) !== JSON.stringify([website.was.sites, website.was.strict])) {
+          return Promise.resolve({ success: false, error: `${project}/${name} was changed somewhere else in the meantime. Nothing was saved.` });
+        }
+        const withSites = <T extends { project: string; name: string }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, ...listedSites(website) } : secret);
         paneSecrets.secrets = paneSecrets.secrets.map(withSites);
         paneSecrets.references = paneSecrets.references.map(withSites);
         return Promise.resolve({ success: true, data: true });
@@ -1199,10 +1255,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         paneSecrets.references = paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret));
         return Promise.resolve({ success: true, data: true });
       },
-      setReference: (project: string, name: string, reference: string) => {
-        paneSecretCalls.push({ action: 'setReference', project, name, reference });
+      setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
+        paneSecretCalls.push(website ? { action: 'setReference', project, name, reference, website } : { action: 'setReference', project, name, reference });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
-        addReference(project, name, reference);
+        addReference(project, name, reference, website);
         return Promise.resolve({ success: true, data: replaced });
       },
       startLease: (request: SecretLeaseStartRequest) => {
@@ -1408,10 +1464,247 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         onState: () => () => undefined,
       };
     })() : undefined;
+    // New Session reads this computer's Agent Farm profiles through chatTab.profiles (T-63).
+    const profilesList = mockOptions.agentFarmProfiles;
+    const chatTabWithProfiles = profilesList ? { ...chatTabApi, profiles: () => Promise.resolve(clone(profilesList)) } : chatTabApi;
+    // The Profiles tab (T-63 PR 5): an in-memory copy of the plugins it edits. Saves mark Pane's own plugins Edited.
+    const profilesApi = mockOptions.profileEditor ? (() => {
+      const state = clone(mockOptions.profileEditor);
+      // Photos as Agent Farm resolves them (T-83, SVG only): yours over the plugin's own, by `plugin/profile`.
+      const photos: ProfilePhotos = state.photos ?? { profiles: {}, sources: {}, titles: {} };
+      const pluginPhotos = Object.fromEntries(Object.entries(photos.profiles).filter(([ref]) => photos.sources[ref] === 'plugin'));
+      const pristine = clone(state.files);
+      const pristinePlugins = clone(state.overview.plugins);
+      const sync: ProfileSyncStatus = state.sync ?? { running: false, lastSyncAt: 1, computers: [] };
+      const ok = <T,>(data: T) => Promise.resolve({ success: true, data: clone(data) });
+      const pluginOf = (name: string) => state.overview.plugins.find(plugin => plugin.name === name);
+      const result = (name: string, path: string) => ok({ plugin: pluginOf(name), path });
+      type TreeNode = ProfileTreeNode;
+      /** Drops file rows whose file is gone (as main leaves out a skill or reference that isn't there). */
+      const prune = (nodes: TreeNode[], files: string[]): TreeNode[] => nodes
+        .filter(node => node.kind !== 'file' || files.includes(node.path))
+        .map(node => (node.kind === 'file' ? node : { ...node, children: prune(node.children, files) }));
+      const syncTrees = (entry: ProfilePlugin) => { for (const profile of entry.profiles) profile.tree = prune(profile.tree, entry.files); };
+      /** Adds a row under a top-level folder of a profile's tree (Skills, Subagents, References), making the folder. */
+      const addRow = (tree: TreeNode[], profile: string, label: string, node: TreeNode) => {
+        let folder = tree.find(item => item.kind === 'folder' && item.label === label);
+        if (!folder) {
+          folder = { kind: 'folder', id: `${profile}/${label.toLowerCase()}`, label, children: [] };
+          const settings = tree.findIndex(item => item.kind === 'folder' && item.label === 'Settings');
+          tree.splice(settings < 0 ? tree.length : settings, 0, folder);
+        }
+        if (folder.kind === 'folder') folder.children.push(node);
+      };
+      /** A small YAML reader for previews: nested mappings by indentation, `- ` lists, `[a, b]` and `{ a: b }`. */
+      const parseYamlText = (source: string): ParsedYaml => {
+        const scalar = (text: string): JsonValue => {
+          const value = text.trim();
+          if (value.startsWith('[') && value.endsWith(']')) return value.slice(1, -1).split(',').map(item => item.trim()).filter(Boolean).map(scalar);
+          if (value.startsWith('{') && value.endsWith('}')) {
+            const object: Record<string, JsonValue> = {};
+            for (const pair of value.slice(1, -1).split(',')) { const at = pair.indexOf(':'); if (at > 0) object[pair.slice(0, at).trim()] = scalar(pair.slice(at + 1)); }
+            return object;
+          }
+          if (value === 'true' || value === 'false') return value === 'true';
+          if (/^-?\d+(\.\d+)?$/.test(value)) return Number(value);
+          return value.replace(/^["']|["']$/g, '');
+        };
+        const lines = source.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
+        if (lines.some(line => (line.match(/\[/g) ?? []).length !== (line.match(/\]/g) ?? []).length)) return { error: 'unexpected end of the stream within a flow collection at line 1, column 1' };
+        let index = 0;
+        const block = (indent: number): JsonValue => {
+          if (index < lines.length && lines[index].trimStart().startsWith('- ')) {
+            const list: JsonValue[] = [];
+            while (index < lines.length && lines[index].length - lines[index].trimStart().length === indent && lines[index].trimStart().startsWith('- ')) {
+              list.push(scalar(lines[index].trimStart().slice(2)));
+              index += 1;
+            }
+            return list;
+          }
+          const object: Record<string, JsonValue> = {};
+          while (index < lines.length) {
+            const line = lines[index];
+            const depth = line.length - line.trimStart().length;
+            if (depth < indent) break;
+            const at = line.indexOf(':');
+            const key = line.slice(0, at).trim();
+            const rest = line.slice(at + 1);
+            index += 1;
+            if (rest.trim()) object[key] = scalar(rest);
+            else if (index < lines.length) {
+              const next = lines[index].length - lines[index].trimStart().length;
+              object[key] = next > depth || lines[index].trimStart().startsWith('- ') ? block(next) : null;
+            } else object[key] = null;
+          }
+          return object;
+        };
+        return { data: lines.length ? block(lines[0].length - lines[0].trimStart().length) : null };
+      };
+      return {
+        list: () => ok(state.overview),
+        read: (plugin: string, file: string) => {
+          const content = state.files[`${plugin}/${file}`];
+          return content === undefined ? Promise.resolve({ success: false, error: `${plugin}/${file} doesn't exist. Open the profile again to see its files.` }) : ok(content);
+        },
+        save: (plugin: string, changes: Array<{ path: string; content: string }>) => {
+          if (state.saveError) return Promise.resolve({ success: false, error: state.saveError });
+          const entry = pluginOf(plugin);
+          for (const change of changes) {
+            state.files[`${plugin}/${change.path}`] = change.content;
+            if (entry && !entry.files.includes(change.path)) entry.files = [...entry.files, change.path].sort();
+          }
+          if (entry?.bundled && changes.some(change => !change.path.startsWith('covers/'))) entry.edited = true;
+          if (entry) for (const profile of entry.profiles) {
+            const cover = [`covers/${profile.name}.html`, `covers/${profile.name}.md`].find(file => entry.files.includes(file));
+            if (cover) profile.cover = cover;
+          }
+          return result(plugin, changes[0]?.path ?? '');
+        },
+        setDetails: (plugin: string, profile: string, details: { title: string; description: string }) => {
+          const summary = pluginOf(plugin)?.profiles.find(item => item.name === profile);
+          if (!summary) return Promise.resolve({ success: false, error: `${plugin} has no profile named ${profile}.` });
+          // `agent-farm profiles set` (T-83): Agent Farm keeps both apart from the plugin's files, so no
+          // file changes and a bundled plugin doesn't become Edited; empty goes back to the plugin's own.
+          const shipped = pristinePlugins.find(item => item.name === plugin)?.profiles.find(item => item.name === profile);
+          const title = details.title.trim() || shipped?.title;
+          const description = details.description.trim() || shipped?.description;
+          if (title) summary.title = title; else delete summary.title;
+          if (description) summary.description = description; else delete summary.description;
+          // Avatars take the title from the photos answer, as main gives it.
+          if (title) photos.titles[summary.ref] = title; else delete photos.titles[summary.ref];
+          return result(plugin, summary.entry);
+        },
+        parseYaml: (source: string) => ok(parseYamlText(source)),
+        newProfile: (name: string, agent: string) => {
+          const entry = `agents/${name}.md`;
+          state.files[`${name}/plugin.yaml`] = `name: ${name}\nversion: 0.1.0\ncli_major: 0\n`;
+          state.files[`${name}/profiles/${name}.yaml`] = `agent: ${name}\n`;
+          state.files[`${name}/${entry}`] = `---\nharness: ${agent}\n---\n\n# ${name}\n\nWho you are and what you do.\n`;
+          const files = [entry, 'plugin.yaml', `profiles/${name}.yaml`];
+          state.overview.plugins.push({ name, version: '0.1.0', bundled: false, edited: false, files, profiles: [{
+            name, ref: `${name}/${name}`, entry, harness: agent,
+            tree: [
+              { kind: 'file', id: `${name}/identity`, path: entry, label: `${name}.md`, note: 'identity' },
+              { kind: 'folder', id: `${name}/settings`, label: 'Settings', children: [{ kind: 'file', id: `${name}/settings/profiles/${name}.yaml`, path: `profiles/${name}.yaml`, label: `${name}.yaml` }] },
+            ],
+          }] });
+          return result(name, entry);
+        },
+        newFile: (plugin: string, profile: string, kind: string, name: string) => {
+          const entry = pluginOf(plugin);
+          const summary = entry?.profiles.find(item => item.name === profile);
+          if (!entry || !summary) return Promise.resolve({ success: false, error: `${plugin} has no profile named ${profile}.` });
+          const path = kind === 'skill' ? `skills/${name}/SKILL.md` : kind === 'subagent' ? `agents/${name}.md` : `references/${profile}/${name}.md`;
+          state.files[`${plugin}/${path}`] = `# ${name}\n`;
+          entry.files = [...entry.files, path].sort();
+          const id = `${profile}/new/${path}`;
+          if (kind === 'skill') addRow(summary.tree, profile, 'Skills', { kind: 'folder', id, label: name, children: [{ kind: 'file', id: `${id}/SKILL.md`, path, label: 'SKILL.md' }] });
+          else if (kind === 'subagent') addRow(summary.tree, profile, 'Subagents', { kind: 'subagent', id, alias: name, agent: `${plugin}/${name}`, label: name, mode: 'native', harness: summary.harness, identity: path, children: [{ kind: 'file', id: `${id}/identity`, path, label: `${name}.md`, note: 'identity' }] });
+          else addRow(summary.tree, profile, 'References', { kind: 'file', id, path, label: `${name}.md` });
+          if (entry.bundled) entry.edited = true;
+          return result(plugin, path);
+        },
+        restore: (plugin: string) => {
+          const entry = pluginOf(plugin);
+          if (!entry?.bundled) return Promise.resolve({ success: false, error: `${plugin} doesn't ship with Pane, so there's no Pane version to restore.` });
+          for (const key of Object.keys(state.files)) if (key.startsWith(`${plugin}/`)) delete state.files[key];
+          for (const [key, value] of Object.entries(pristine)) if (key.startsWith(`${plugin}/`)) state.files[key] = value;
+          const shipped = pristinePlugins.find(item => item.name === plugin);
+          // Your titles and descriptions (`profiles set`) stay: they aren't the plugin's files.
+          const details = new Map(entry.profiles.map(item => [item.name, { title: item.title, description: item.description }]));
+          if (shipped) Object.assign(entry, clone(shipped));
+          for (const item of entry.profiles) {
+            const kept = details.get(item.name);
+            if (kept?.title) item.title = kept.title;
+            if (kept?.description) item.description = kept.description;
+          }
+          entry.edited = false;
+          return result(plugin, entry.profiles[0]?.entry ?? 'plugin.yaml');
+        },
+        photos: () => ok(photos),
+        /** Not part of Pane's API: a spec changes a file "on disk", as an agent or sync would. Null removes it. */
+        writeOnDisk: (plugin: string, path: string, content: string | null) => {
+          const entry = pluginOf(plugin);
+          if (content === null) {
+            delete state.files[`${plugin}/${path}`];
+            if (entry) {
+              entry.files = entry.files.filter(file => file !== path);
+              syncTrees(entry);
+            }
+            return;
+          }
+          state.files[`${plugin}/${path}`] = content;
+          if (entry && !entry.files.includes(path)) entry.files = [...entry.files, path].sort();
+          // A new profiles/<name>.yaml is a new profile, as Agent Farm reads it.
+          const profile = /^profiles\/([a-z][a-z0-9_-]*)\.yaml$/.exec(path)?.[1];
+          if (entry && profile && !entry.profiles.some(item => item.name === profile)) {
+            entry.profiles = [...entry.profiles, { name: profile, ref: `${plugin}/${profile}`, entry: `agents/${profile}.md`, harness: 'claude', tree: [] }];
+          }
+        },
+        // Agent Farm checks the SVG's text; as main does, anything without an <svg> element is refused.
+        setPhoto: (ref: string, svg: string) => {
+          if (!/<svg[\s>]/i.test(svg)) return Promise.resolve({ success: false, error: 'That photo isn\'t an SVG image. Profile photos are SVG only. Choose an SVG file.' });
+          photos.profiles[ref] = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+          photos.sources[ref] = 'yours';
+          return ok(null);
+        },
+        // Removing yours shows the plugin's own photo again, or initials when it has none.
+        removePhoto: (ref: string) => {
+          if (pluginPhotos[ref]) {
+            photos.profiles[ref] = pluginPhotos[ref];
+            photos.sources[ref] = 'plugin';
+          } else {
+            delete photos.profiles[ref];
+            delete photos.sources[ref];
+          }
+          return ok(null);
+        },
+        // The saved-aside plugin notice (#1740 review F-3): dismiss drops it from the list for good.
+        dismissRecovery: (id: string) => {
+          if (state.overview.recovered) state.overview.recovered = state.overview.recovered.filter(item => item.id !== id);
+          return ok(null);
+        },
+        openRecovery: () => ok(null),
+        // Profile sync (T-63 PR 6): each other computer's state; Sync now reports the online ones up to date.
+        syncStatus: () => ok(sync),
+        syncNow: () => {
+          sync.computers = sync.computers.map(computer => (computer.state === 'offline' ? computer : { ...computer, state: 'up-to-date' as const, waiting: [] }));
+          sync.lastSyncAt = Date.now();
+          return ok(sync);
+        },
+        onSyncStatus: () => () => undefined,
+        onChanged: () => () => undefined,
+      };
+    })() : undefined;
+    /** Every call the renderer made to the Profiles API, by method; a spec checks none happen with Profiles off. */
+    const profilesCalls: string[] = [];
+    const record = <Args extends unknown[], Result>(name: string, method: (...args: Args) => Result) => (...args: Args): Result => {
+      profilesCalls.push(name);
+      return method(...args);
+    };
+    // writeOnDisk is the spec's own control, not something the renderer calls.
+    const recordedProfilesApi = profilesApi && {
+      ...profilesApi,
+      list: record('list', profilesApi.list),
+      read: record('read', profilesApi.read),
+      save: record('save', profilesApi.save),
+      newProfile: record('newProfile', profilesApi.newProfile),
+      newFile: record('newFile', profilesApi.newFile),
+      restore: record('restore', profilesApi.restore),
+      photos: record('photos', profilesApi.photos),
+      setPhoto: record('setPhoto', profilesApi.setPhoto),
+      removePhoto: record('removePhoto', profilesApi.removePhoto),
+      setDetails: record('setDetails', profilesApi.setDetails),
+      parseYaml: record('parseYaml', profilesApi.parseYaml),
+      dismissRecovery: record('dismissRecovery', profilesApi.dismissRecovery),
+      openRecovery: record('openRecovery', profilesApi.openRecovery),
+    };
     const electronAPI = {
+      // Absent without the option, so the Profiles row stays hidden in other specs.
+      profiles: recordedProfilesApi,
       autopilot: autopilotApi,
       todos: todosApi,
-      chatTab: chatTabApi,
+      chatTab: chatTabWithProfiles,
       notify: notifyApi,
       paneSecrets: paneSecretsApi,
       machines: machinesApi,
@@ -1442,6 +1735,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       getPlatform: () => Promise.resolve(mockOptions.platform ?? 'linux'),
       windowControlsOverlayEnabled: mockOptions.windowControlsOverlayEnabled === true,
       appearanceSnapshot: mockOptions.appearanceSnapshot === false ? undefined : clone(mockOptions.appearance.seeded),
+      customTheme: mockOptions.customTheme && {
+        get: () => Promise.resolve({ success: true, data: clone(customThemeState) }),
+        reset: () => Promise.resolve({ success: true }),
+      },
       launchIntro: mockOptions.launchIntro === true,
       launchChat: mockOptions.launchChat && {
         panelId: mockOptions.launchChat.panelId,
@@ -1595,10 +1892,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           lastSubmittedAtMs: null,
           doNotTrack: false,
         })),
-        join: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        leave: () => success(undefined),
-        sendNow: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        fetch: () => success(clone(mockOptions.initialLeaderboard ?? {
+        join: () => success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 }),
+        leave: () => { leftLeaderboard = true; return success(undefined); },
+        sendNow: () => {
+          trackCall('leaderboard:send-now', []);
+          return success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 });
+        },
+        fetch: (window?: string) => success(clone((leftLeaderboard ? mockOptions.leaderboardAfterLeave : undefined)
+          ?? (window === '7d' ? mockOptions.initialLeaderboard7d : undefined) ?? mockOptions.initialLeaderboard ?? {
           windowDays: 30,
           total: 0,
           entries: [],
@@ -1945,6 +2246,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           sessionFavoriteToggleCalls.push(sessionId);
           return success();
         },
+        markViewed: (sessionId: string) => {
+          sessionMarkViewedCalls.push(sessionId);
+          return success();
+        },
         reorderInProject: (projectId: number, paneIds: string[]) => {
           paneOrderCalls.push({ reorderInProject: { projectId, paneIds: clone(paneIds) } });
           if (mockOptions.paneOrderUnsupported) return hostOutdated('sessions:reorder-in-project');
@@ -1974,7 +2279,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return success(clone(mockSessions));
         },
         getAllWithProjects: () => success(clone(mockSessions)),
-        getArchivedWithProjects: () => success([]),
+        getArchivedWithProjects: () => success(clone(mockOptions.archivedProjects ?? [])),
         getResumable: () => success([]),
         getExecutions: () => success(clone(mockOptions.initialExecutions ?? [])),
         getGitCommands: () => success(clone(mockOptions.gitCommands ?? null)),
@@ -2367,6 +2672,12 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         getInvokeCalls(channel: string) {
           return clone(invokeCalls.get(channel) ?? []);
         },
+        getProfilesCalls() {
+          return clone(profilesCalls);
+        },
+        writeProfileFile(plugin: string, path: string, content: string | null) {
+          profilesApi?.writeOnDisk(plugin, path, content);
+        },
         setTodoReplyRefusal(on: boolean) {
           todoRepliesRefused = on;
           return todoReplyRefusal;
@@ -2586,6 +2897,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         getSessionFavoriteToggleCalls() {
           return clone(sessionFavoriteToggleCalls);
         },
+        /** Panes marked viewed (a Session's chat Pane when it was opened or read), in order. */
+        getSessionMarkViewedCalls() {
+          return clone(sessionMarkViewedCalls);
+        },
         getGitStageAndCommitCalls() {
           return clone(gitStageAndCommitCalls);
         },
@@ -2604,6 +2919,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         /** Which secrets Settings set or deleted; values are never recorded. */
         getPaneSecretCalls() {
           return clone(paneSecretCalls);
+        },
+        /** Replaces the typed secrets, as a sync from another machine does; Settings hears of it only when `announce` is true. */
+        syncPaneSecrets(secrets: PaneSecretsOverview['secrets'], announce: boolean) {
+          paneSecrets.secrets = clone(secrets);
+          if (announce) emit('pane-secrets:changed');
         },
         getNotifyWindowSizes() {
           return clone(notifyWindowSizes);
@@ -2632,6 +2952,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           todosState.snapshot = clone(snapshot);
           saveTodosState(todosState);
           emit('todos:changed');
+        },
+        /** Stands in for main after `runpane theme set`: the new Custom theme state, pushed to the window. */
+        emitCustomTheme(state: JsonObject) {
+          customThemeState = clone(state);
+          emit('custom-theme:updated', clone(state));
         },
         emitNotifySnapshot(snapshot: NotifySnapshot) {
           notifySnapshot = clone(snapshot);

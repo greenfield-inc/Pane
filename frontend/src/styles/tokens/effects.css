@@ -128,6 +128,13 @@
      240ms because it tells you where the surface came from; on the way out you
      have already decided and the only job left is to get out of the way. */
   --duration-sheet-exit: 160ms;
+  /* Floating glass (the palette, menus, dialogs) fades with its blur (glass
+     plan, D4). Closing is shorter than opening, for the same reason as sheets.
+     The sidebar's dock timings live in utils/sidebarDock.ts (220 ms in, 170 out). */
+  --duration-glass-in: 160ms;
+  --duration-glass-out: 110ms;
+  /* Reduce Motion: what slides or fades crossfades in this instead. */
+  --duration-crossfade: 120ms;
   
   /* Z-Index Scale */
   --z-0: 0;
@@ -143,6 +150,8 @@
   --z-dropdown: 9999;
   --z-sticky: 1100;
   --z-fixed: 1200;
+  /* A tab expanded to fill the main content (T-161): over every panel layer, under menus and dialogs. */
+  --z-expanded: 1300;
   --z-modal-backdrop: 10000;
   --z-modal: 10001;
   --z-popover: 10002;

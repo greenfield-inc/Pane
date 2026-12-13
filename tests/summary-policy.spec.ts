@@ -8,20 +8,20 @@ import { summaryPage } from '../main/src/services/notify/summaryPage';
 import { SUMMARY_FRAME_SANDBOX } from '../shared/utils/summaryPolicy';
 
 /**
- * An approval's Summary in a real HTML parser: the no-scripts policy must be the first element
+ * An approval's Explainer in a real HTML parser: the no-scripts policy must be the first element
  * of the real head, no script in the page may run, and nothing may load from the network,
  * whatever the page's markup or leading characters do.
  */
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-policy-'));
 const item: NotifyItem = {
-  id: 'q1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Q-1: Summary policy',
+  id: 'q1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Q-1: Explainer policy',
   source: { name: 'worker', agent: 'Claude' },
 };
 
-function served(name: string, source: string): string {
+async function served(name: string, source: string): Promise<string> {
   const file = path.join(dir, `${name}.html`);
   fs.writeFileSync(file, source);
-  const page = summaryPage({ ...item, summaryPage: file });
+  const page = await summaryPage({ ...item, summaryPage: file });
   if (page.kind !== 'page') throw new Error(`expected the asker's page, got ${page.kind}`);
   return page.html;
 }
@@ -46,8 +46,8 @@ const HOSTILE = {
 } satisfies Record<string, string>;
 
 for (const [name, source] of Object.entries(HOSTILE)) {
-  test(`Summary policy holds for a page with a ${name}`, async ({ page }) => {
-    const html = served(name.replace(/\W+/g, '-'), source);
+  test(`Explainer policy holds for a page with a ${name}`, async ({ page }) => {
+    const html = await served(name.replace(/\W+/g, '-'), source);
     const requests: string[] = [];
     await page.route('https://beacon.test/**', (route) => {
       requests.push(route.request().url());
@@ -82,10 +82,10 @@ for (const [name, source] of Object.entries(HOSTILE)) {
 }
 
 // End to end: a hostile page read from the asker's machine, shown by the real approval column.
-test('the approval column\'s Summary frame keeps a hostile page off the network and its scripts off', async ({ page }) => {
-  const project = { id: 913, name: 'Summary fixture', path: '/tmp/summary-fixture', active: true, created_at: new Date(0).toISOString(), updated_at: new Date(0).toISOString() };
+test('the approval column\'s Explainer frame keeps a hostile page off the network and its scripts off', async ({ page }) => {
+  const project = { id: 913, name: 'Explainer fixture', path: '/tmp/summary-fixture', active: true, created_at: new Date(0).toISOString(), updated_at: new Date(0).toISOString() };
   const session = {
-    id: 'summary-session', name: 'Summary pane', worktreePath: project.path, prompt: '', status: 'stopped', createdAt: new Date(0).toISOString(),
+    id: 'summary-session', name: 'Explainer pane', worktreePath: project.path, prompt: '', status: 'stopped', createdAt: new Date(0).toISOString(),
     lastActivity: new Date(0).toISOString(), output: [], jsonMessages: [], isRunning: false, permissionMode: 'ignore', projectId: project.id,
     displayOrder: 0, isFavorite: false, toolType: 'none', archived: false,
   };
@@ -116,7 +116,7 @@ test('the approval column\'s Summary frame keeps a hostile page off the network 
   await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
   await page.getByRole('button', { name: session.name, exact: true }).click();
   await page.getByTestId('approvals-nav').click();
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Explainer/ }).click();
   const frame = page.getByTestId('approval-summary-frame');
   await expect(page.frameLocator('[data-testid="approval-summary-frame"]').locator('body')).toContainText('x');
   expect(await frame.getAttribute('sandbox')).toBe(SUMMARY_FRAME_SANDBOX);
@@ -129,4 +129,46 @@ test('the approval column\'s Summary frame keeps a hostile page off the network 
   expect(inFrame).toEqual({ policy: ['META', 'Content-Security-Policy', NOTIFY_SUMMARY_CSP], ran: 'no' });
   await page.waitForTimeout(300);
   expect(requests).toEqual([]);
+});
+
+// T-181: the images, stylesheet and font beside an Explainer page are inlined, so they show under the
+// policy, which loads data: only; an SVG's script still never runs, and nothing outside its folder is read.
+test('an Explainer page shows the images, stylesheet and font beside it under the policy, and nothing hostile runs', async ({ page }) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-assets-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-outside-'));
+  fs.mkdirSync(path.join(folder, 'shots'));
+  // A 1x1 PNG.
+  fs.writeFileSync(path.join(folder, 'shots', 'a.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
+  fs.writeFileSync(path.join(folder, 'shots', 'hostile.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>parent.document.documentElement.dataset.ran = "yes"</script><rect width="4" height="4"/></svg>');
+  // A real font (Pane's own), loaded by an @font-face in the linked stylesheet.
+  fs.mkdirSync(path.join(folder, 'fonts'));
+  fs.copyFileSync(path.join(__dirname, '..', 'frontend', 'public', 'fonts', 'GeistMono-Variable.woff2'), path.join(folder, 'fonts', 'mono.woff2'));
+  fs.writeFileSync(path.join(folder, 'style.css'), '@font-face{font-family:T181;src:url(fonts/mono.woff2) format("woff2")}.bg{width:4px;height:4px;background:url(shots/a.png)}.f{font-family:T181,serif}');
+  fs.writeFileSync(path.join(outside, 'secret.png'), 'SECRET');
+  const file = path.join(folder, 'summary.html');
+  fs.writeFileSync(file, `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><img id="a" src="shots/a.png"><img id="svg" src="shots/hostile.svg"><img id="out" src="../${path.basename(outside)}/secret.png"><div class="bg" id="bg"></div><p class="f">font</p></body></html>`);
+  const served = await summaryPage({ ...item, summaryPage: file }, 'light', [folder]);
+  if (served.kind !== 'page') throw new Error(`expected the asker's page, got ${served.kind}`);
+  expect(served.html).not.toContain(Buffer.from('SECRET').toString('base64'));
+  await page.setContent('<!doctype html><body></body>');
+  const inFrame = await page.evaluate(async ({ srcdoc, sandbox }) => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', sandbox);
+    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+    frame.srcdoc = srcdoc;
+    document.body.append(frame);
+    await loaded;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const doc = frame.contentDocument;
+    const width = (id: string) => {
+      const image = doc?.getElementById(id);
+      // The frame's own HTMLImageElement isn't this window's, so read the property rather than test the class.
+      return image && 'naturalWidth' in image ? Number(image.naturalWidth) : -1;
+    };
+    const font = doc ? await doc.fonts.load('16px T181').then(faces => faces.length > 0 && doc.fonts.check('16px T181')) : false;
+    const bg = doc?.getElementById('bg');
+    const background = bg ? getComputedStyle(bg).backgroundImage : '';
+    return { a: width('a'), svg: width('svg'), out: width('out'), background: background.slice(0, 26), font, ran: document.documentElement.dataset.ran ?? doc?.documentElement.dataset.ran ?? 'no' };
+  }, { srcdoc: served.html, sandbox: SUMMARY_FRAME_SANDBOX });
+  expect(inFrame).toEqual({ a: 1, svg: 4, out: 0, background: 'url("data:image/png;base64', font: true, ran: 'no' });
 });

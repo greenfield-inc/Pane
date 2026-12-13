@@ -224,7 +224,7 @@ export function FileEditorView({
     autoSave.flush();
     positionTrackerRef.current?.cancel();
     void loadFile({ name: filePath.split(/[\\/]/).pop() || '', path: filePath, isDirectory: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- loads only when the tab points at another file
   }, [filePath]);
 
   // Reopening an agent-written file refreshes clean buffers; pending user edits win.
@@ -236,7 +236,7 @@ export function FileEditorView({
     lastReopenedAt.current = reopenedAt;
     if (!reopenedAt || hasUnsavedChanges) return;
     void loadFile({ name: filePath.split(/[\\/]/).pop() || '', path: filePath, isDirectory: false }, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- reloads only when the file is reopened or a load finishes
   }, [initialState?.reopenedAt, loading]);
 
   // Terminal links / re-opens can ask for a specific position. Matched by

@@ -32,12 +32,14 @@ describe('buildShortcutSheet', () => {
       'Open this Session’s approval (from its chat)',
       'Next / previous approval (from anywhere; set your own key)',
       'Next / previous approval (in the approval)',
-      'Decide, Summary and reference tabs',
+      'Decide, Explainer and reference tabs',
       'Move between options',
       'Pick the focused option',
+      'Highlight the next / previous option (stops at the ends)',
+      'Pick the highlighted option, then send',
       'Next / previous question',
       'Send your answer',
-      'Send the recommended options (nothing picked)',
+      'Pick the recommended options (nothing picked)',
       'Approvals list: move, open, back',
       'Approvals list: archive the focused row (Undo on its toast)',
       'Approvals list: Group by… (set your own key)',
@@ -46,11 +48,13 @@ describe('buildShortcutSheet', () => {
       'Answer all, from any app',
     ]);
     expect(caps(groups, 'approvals', 'Open or close Approvals')).toEqual(['⌘⇧A']);
+    expect(caps(groups, 'approvals', 'Highlight the next / previous option (stops at the ends)')).toEqual(['J', 'K']);
+    expect(caps(groups, 'approvals', 'Pick the highlighted option, then send')).toEqual(['↩']);
     expect(caps(groups, 'approvals', 'Open this Session’s approval (from its chat)')).toEqual(['⌘⌥A']);
     expect(caps(groups, 'approvals', 'Next / previous approval (from anywhere; set your own key)')).toEqual([]);
     expect(caps(groups, 'approvals', 'Next / previous question')).toEqual(['tab', '⇧tab']);
     expect(caps(groups, 'approvals', 'Send your answer')).toEqual(['⌘↩']);
-    expect(caps(groups, 'approvals', 'Send the recommended options (nothing picked)')).toEqual(['⇧↩']);
+    expect(caps(groups, 'approvals', 'Pick the recommended options (nothing picked)')).toEqual(['⇧↩']);
     expect(caps(groups, 'approvals', 'Approvals list: archive the focused row (Undo on its toast)')).toEqual(['⌫']);
     expect(caps(groups, 'approvals', 'Answer all, from any app')).toEqual(['⌃⇧Space']);
     expect(row(groups, 'approvals', 'Answer all, from any app')?.link).toBe('answer-all');
@@ -61,8 +65,8 @@ describe('buildShortcutSheet', () => {
     expect(caps(groups, 'tabs', 'Next Tab')).toEqual(['⌘⌥]']);
     expect(row(groups, 'tabs', 'Next Tab')?.changed).toBe(true);
     expect(row(groups, 'tabs', 'Close active tab')?.changed).toBe(false);
-    expect(caps(groups, 'approvals', 'Decide, Summary and reference tabs')).toEqual(['⌘⌥]', '⌘⌥[']);
-    expect(row(groups, 'approvals', 'Decide, Summary and reference tabs')?.changed).toBe(true);
+    expect(caps(groups, 'approvals', 'Decide, Explainer and reference tabs')).toEqual(['⌘⌥]', '⌘⌥[']);
+    expect(row(groups, 'approvals', 'Decide, Explainer and reference tabs')?.changed).toBe(true);
   });
 
   it('folds the 1–9 runs into one row, and an unassigned command reads as palette only', () => {
@@ -85,7 +89,10 @@ describe('buildShortcutSheet', () => {
     const groups = sheet({ platform: 'other' });
     expect(caps(groups, 'approvals', 'Open or close Approvals')).toEqual(['Ctrl+Shift+A']);
     expect(caps(groups, 'help', 'Show keyboard shortcuts (this sheet)')).toEqual(['Ctrl+K', 'Ctrl+/']);
-    expect(caps(groups, 'terminal', 'Clear (Ctrl+K then a key runs a two-step key)')).toEqual(['Ctrl+K']);
+    expect(caps(groups, 'terminal', 'Clear (a second key held with it runs a two-step key)')).toEqual(['Ctrl+K']);
+    expect(caps(groups, 'terminal', 'Copy Selection')).toEqual(['Ctrl+Shift+C']);
+    expect(caps(groups, 'terminal', 'Paste')).toEqual(['Ctrl+V', 'Ctrl+Shift+V']);
+    expect(caps(groups, 'terminal', 'New Line in an Agent Prompt')).toEqual(['Shift+Enter']);
     expect(caps(groups, 'approvals', 'Answer all, from any app')).toEqual(['Ctrl+Shift+Space']);
   });
 

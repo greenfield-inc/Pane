@@ -1,8 +1,9 @@
 import { GitBranch, Clock, FileText, Plus, Minus, GitPullRequest } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Session, GitStatus } from '../types/session';
-import { formatTimeAgo } from '../utils/timestampUtils';
+import type { Session } from '../types/session';
+import type { GitStatus } from '../../../shared/types/session';
+import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { pausedLabel, pausedReason } from '../utils/pause';
 import type { TerminalPausedMark } from '../../../shared/types/panels';
 

@@ -433,6 +433,7 @@ export function HeadlessFileTree({
   const handlePaste = useCallback(async (targetFile: FileItem | null) => {
     if (!clipboard || clipboard.paths.length === 0) return;
     const targetDir = getContextTargetDir(targetFile);
+    const pasted: string[] = [];
 
     try {
       for (const sourcePath of clipboard.paths) {
@@ -449,14 +450,16 @@ export function HeadlessFileTree({
           setError(`Failed to ${clipboard.mode === 'cut' ? 'move' : 'copy'}: ${result.error}`);
           return;
         }
+        pasted.push(sourcePath);
       }
 
-      refreshAfterPathsChanged([...clipboard.paths, targetDir]);
       if (clipboard.mode === 'cut') setClipboard(null);
     } catch (err) {
       console.error('Failed to paste:', err);
       setError(err instanceof Error ? err.message : 'Failed to paste item');
     } finally {
+      // Also when a later item failed: the ones already moved or copied show where they are now.
+      if (pasted.length > 0) refreshAfterPathsChanged([...pasted, targetDir]);
       setContextMenu(null);
     }
   }, [clipboard, getContextTargetDir, getParentPath, sessionId, refreshAfterPathsChanged]);
@@ -708,7 +711,7 @@ export function HeadlessFileTree({
         showSearch,
       });
     }
-  }, [expandedItems, searchQuery, showSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [expandedItems, searchQuery, showSearch]); // oxlint-disable-line react/exhaustive-deps -- reports tree state changes only; a new onTreeStateChange callback is not one
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -763,7 +766,8 @@ export function HeadlessFileTree({
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v' && clipboard) {
         e.preventDefault();
-        handlePaste(null);
+        // Into the selected folder, or beside the selected file, as Paste in the menu does.
+        handlePaste(selectedItems.length > 0 ? tree.getItemInstance(selectedItems[0])?.getItemData() ?? null : null);
       }
     };
 
@@ -1153,7 +1157,7 @@ export function HeadlessFileTree({
                 Open as file
               </span>
             </PopoverButton>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
           </>
         )}
         <PopoverButton onClick={() => openCreateDialog('file', contextMenu?.file ?? null)}>
@@ -1170,7 +1174,7 @@ export function HeadlessFileTree({
         </PopoverButton>
         {contextMenu?.file && (
           <>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton onClick={() => { if (contextMenu.file) startRename(contextMenu.file); }}>
               <span className="flex items-center gap-2">
                 <Pencil className="w-4 h-4" />
@@ -1205,7 +1209,7 @@ export function HeadlessFileTree({
         </PopoverButton>
         {contextMenu?.file && (
           <>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton onClick={handleCopyRelativePath}>
               <span className="flex items-center gap-2">
                 <Copy className="w-4 h-4" />
@@ -1229,7 +1233,7 @@ export function HeadlessFileTree({
                 {isRemoteMode ? ' (local only)' : ''}
               </span>
             </PopoverButton>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton variant="danger" onClick={() => { if (contextMenu.file) { handleDelete(contextMenu.file); setContextMenu(null); } }}>
               <span className="flex items-center gap-2">
                 <Trash2 className="w-4 h-4" />

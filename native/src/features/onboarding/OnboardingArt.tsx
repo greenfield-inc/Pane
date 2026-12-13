@@ -120,15 +120,15 @@ function ListCard({ children }: { children: ReactNode }) {
 
 /** Home as it will look: its four tiles and the Panes under them, while an agent finishes. */
 function AgentsArt({ active }: { active: boolean }) {
-  // Beats 0-1: fix-login works. Beats 2-3: it finished, and the tiles count it.
+  // Beats 0-1: fix-login works. Beats 2-3: it finished, so Working counts one fewer and All panes lists it.
   const finished = useStory(active, 4, 2) >= 2;
   return (
     <View style={styles.stack} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
       <Enter active={active} order={0}>
         <View pointerEvents="none" style={styles.tiles}>
           <StatusTiles
-            counts={{ all: 3, needs: 1, working: finished ? 1 : 2, ready: finished ? 1 : 0 }}
-            selected={finished ? 'ready' : 'working'}
+            counts={{ all: 3, needs: 1, working: finished ? 1 : 2, pinned: 1 }}
+            selected={finished ? 'all' : 'working'}
             onSelect={() => undefined}
           />
         </View>

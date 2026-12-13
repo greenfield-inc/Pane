@@ -7,7 +7,7 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import { ControllerSettingsSection } from '../../../controller/ControllerSettings';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { TerminalShortcut, UpdateConfigRequest } from '../../../types/config';
+import type { TerminalShortcut, UpdateConfigRequest } from '../../../../../shared/types/config';
 import type { KeyboardShortcutOverrides } from '../../../../../shared/utils/keyboardBindings';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { buildShortcutMap, resolveShortcutEnvironment } from '../../../utils/shortcutMap';
@@ -101,6 +101,18 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
             label="Enable Pane keyboard shortcuts"
             value={config.keyboardShortcutsEnabled !== false}
             onSave={(value) => persistence.saveConfig('keyboard-shortcuts', { keyboardShortcutsEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="arrow-keys-open-sessions"
+          label="Arrow keys open chat Sessions"
+          description="Moving through the Sessions sidebar with ↑ and ↓ shows each chat Session at once, while the cursor stays in the sidebar. Its agent starts only once the cursor rests on it for a second, or you press Enter or start typing. When off, the arrows only move the cursor and Enter opens."
+          saveState={persistence.saveStates['arrow-keys-open-sessions']}
+        >
+          <ImmediateToggle
+            label="Arrow keys open chat Sessions"
+            value={config.arrowKeysOpenSessions !== false}
+            onSave={(value) => persistence.saveConfig('arrow-keys-open-sessions', { arrowKeysOpenSessions: value })}
           />
         </SettingRow>
         <SettingRow

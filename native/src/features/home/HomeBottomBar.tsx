@@ -1,15 +1,14 @@
 import { router } from 'expo-router';
 import { use, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { useReadOnlyHost } from '@/daemon';
 import { InColumn, screenJustClosed, useWideLayout } from '@/features/layout/wideLayout';
 import { IconButton } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
-import { Icon, useKeyboardHeight } from '@/ui';
+import { Icon, useGlass, useKeyboardHeight } from '@/ui';
 import { Focusable } from '@/features/controller/Focusable';
 import { ListeningBar } from '@/features/controller/ListeningBar';
 import { useControllerActions } from '@/features/controller/useControllerActions';
@@ -29,14 +28,15 @@ export function bottomBarHeight(insetBottom: number): number {
 /**
  * Home's bottom bar, in thumb reach: Search panes, and + for a new Session or Pane
  * (none when no machine takes one, `canCreate`). It rides up with
- * the keyboard, and fades the list out under it. Docked beside an open screen, it rises only for
+ * the keyboard. It floats: the list scrolls on under its glass (Layers, muted), and lists pad their
+ * end by its height so their last row can rise clear of it. Docked beside an open screen, it rises only for
  * its own keyboard, not one the screen beside it opens.
  */
 export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; onQuery: (query: string) => void; canCreate: boolean }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
   const keyboardHeight = useKeyboardHeight();
+  const glass = useGlass();
   const returns = useReturnsToForeground();
   const inColumn = use(InColumn);
   const [typing, setTyping] = useState(false);
@@ -88,20 +88,10 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   const lift = useAnimatedStyle(() => ({ transform: [{ translateY: follows ? -Math.max(0, keyboardHeight.value - insets.bottom) : 0 }] }), [returns, insets.bottom, follows]);
   return (
     <Animated.View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }, lift]}>
-      {/* Keyed by its size: an Svg keeps drawing at its first one when a foldable opens or closes. */}
-      <Svg key={`${width}:${insets.bottom}`} style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Defs>
-          <LinearGradient id="home-bar-fade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={theme.colors.background} stopOpacity={0} />
-            <Stop offset="0.3" stopColor={theme.colors.background} stopOpacity={1} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#home-bar-fade)" />
-      </Svg>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <DictationSheets sheets={dictation} voice={voice} />
       {voice.phase === 'idle' ? null : <View style={styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
-      <View style={[styles.search, { backgroundColor: theme.colors.surfaceRaised }]}>
+      <View style={[styles.search, glass.style]}>
         <Icon ios="magnifyingglass" android="search" size={16} />
         <TextInput
           ref={input}

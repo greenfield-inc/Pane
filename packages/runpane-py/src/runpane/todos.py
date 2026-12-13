@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from .daemon_client import invoke_daemon
-from .notify import RunpaneError
+from .notify import RunpaneError, parse_todo_card_flags
 from .todo_times import cli_time_zone, format_snooze_time, format_until, read_snooze_time
 
 TODO_KEYS = ["ref", "number", "title", "state", "status", "reason", "parent", "sessionId", "requester", "assignee", "summary", "doneWhen", "attachmentCount", "updatedAt"]
@@ -97,6 +98,30 @@ def _attachment_json(attachment: Dict[str, Any]) -> Dict[str, Any]:
 
 def _activity_json(entry: Dict[str, Any]) -> Dict[str, Any]:
     return {key: entry.get(key) for key in ACTIVITY_KEYS}
+
+
+TODO_ASK_CARD_NEXT = (
+    "Fix the JSON and ask again, such as runpane todos ask T-12 \"<question>\" --title 'Ship the 0.3.0 bundle to everyone?' "
+    "--choices '[{\"label\":\"Ship it\",\"detail\":\"<consequence>\",\"recommended\":true},{\"label\":\"Wait\"}]'."
+)
+TODO_ESCALATE_CARD_NEXT = (
+    "Fix the JSON and escalate again, such as runpane todos comment T-12 \"<why>\" --escalate --title 'Ship the 0.3.0 bundle to everyone?' "
+    "--choices '[{\"label\":\"Ship it\",\"detail\":\"<consequence>\",\"recommended\":true},{\"label\":\"Wait\"}]'."
+)
+
+
+def _card_flags(parsed: Any) -> Dict[str, Any]:
+    """The card flags `todos ask` and `todos comment --escalate` share with notify (T-147)."""
+    return {"title": parsed.title, "context": parsed.notify_context, "choices": parsed.notify_choices, "questions": parsed.notify_questions}
+
+
+def _with_warnings(result: Dict[str, Any], raw: Dict[str, Any]) -> None:
+    """The card check's warnings: on stderr as notify prints them, and in --json only when there are some."""
+    warnings = [warning for warning in raw.get("warnings") or [] if isinstance(warning, str)]
+    for warning in warnings:
+        sys.stderr.write(f"Warning: {warning}\n")
+    if warnings:
+        result["warnings"] = warnings
 
 
 def _print_json(value: Dict[str, Any]) -> None:
@@ -284,19 +309,23 @@ def run_todos(parsed: Any) -> int:
         return _emit(parsed, result, [f"{result['todo']['ref']} is assigned to {assignee}."])
     if command == "todos ask":
         todo = todo_ref_from(parsed, "text")
-        request = with_caller({"todo": todo, "question": text_after_todo(parsed, "question", 'runpane todos ask T-12 "Which shortcuts?"')})
+        card = parse_todo_card_flags(_card_flags(parsed), TODO_ASK_CARD_NEXT)
+        request = with_caller({"todo": todo, "question": text_after_todo(parsed, "question", 'runpane todos ask T-12 "Which shortcuts?"'), **card})
         raw = _call(parsed, "ask", request)
         result = {"ok": True, "todo": raw.get("todo"), "routedTo": raw.get("routedTo"), "approvalId": raw.get("approvalId")}
+        _with_warnings(result, raw)
         who = "the person" if result["routedTo"] == "person" else "the requester"
         approval = f" (approval {result['approvalId']})" if result["approvalId"] else ""
         return _emit(parsed, result, [f"Asked {who} about {result['todo']}{approval}."])
     if command == "todos comment":
         todo = todo_ref_from(parsed, "text")
-        request = with_caller({"todo": todo, "body": text_after_todo(parsed, "message", 'runpane todos comment T-12 "Sheet done."')})
+        card = parse_todo_card_flags(_card_flags(parsed), TODO_ESCALATE_CARD_NEXT)
+        request = with_caller({"todo": todo, "body": text_after_todo(parsed, "message", 'runpane todos comment T-12 "Sheet done."'), **card})
         if parsed.escalate:
             request["escalate"] = True
         raw = _call(parsed, "comment", request)
         result = {"ok": True, "todo": raw.get("todo"), "activityId": raw.get("activityId")}
+        _with_warnings(result, raw)
         line = f"Commented on {result['todo']} and asked the person." if parsed.escalate else f"Commented on {result['todo']}."
         return _emit(parsed, result, [line])
     if command == "todos review":
@@ -305,7 +334,11 @@ def run_todos(parsed: Any) -> int:
         _set(request, "noAttachments", parsed.no_attachments)
         raw = _call(parsed, "review", request)
         result = {"ok": True, "todo": _todo_json(raw["todo"]), "approvalId": raw.get("approvalId")}
-        return _emit(parsed, result, [f"Sent for review: {format_todo_line(result['todo'])} (approval {result['approvalId']})"])
+        # The card was posted; its warnings follow, one line each, as notify's do (T-157).
+        warnings = [str(warning) for warning in raw.get("warnings") or []]
+        if warnings:
+            result["warnings"] = warnings
+        return _emit(parsed, result, [f"Sent for review: {format_todo_line(result['todo'])} (approval {result['approvalId']})", *(f"Warning: {warning}" for warning in warnings)])
     if command == "todos done":
         request = ref_request(parsed)
         _set(request, "personSaid", parsed.person_said)

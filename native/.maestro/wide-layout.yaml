@@ -45,3 +45,31 @@ name: Wide layout
     id: approvals-header
 - assertVisible:
     id: pane-detail-screen
+
+# A page opens beside the terminal (Home folds to its rail when that makes room), and the strip
+# offers the side panel's full screen. Expanded, the page shows alone;
+# the same button, or Back, brings the split back.
+- tapOn: "localhost:5173, page"
+- extendedWaitUntil:
+    visible:
+      id: split-right-column
+    timeout: 10000
+- tapOn:
+    id: side-panel-expand
+- assertNotVisible:
+    id: split-right-column
+- assertVisible:
+    id: browser-webview
+- tapOn:
+    id: side-panel-expand
+- assertVisible:
+    id: split-right-column
+- tapOn:
+    id: side-panel-expand
+- assertNotVisible:
+    id: split-right-column
+- back
+- assertVisible:
+    id: split-right-column
+- assertVisible:
+    id: pane-detail-screen

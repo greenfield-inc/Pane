@@ -117,6 +117,7 @@ export function SidebarSectionScreen() {
                 context={{
                   actions,
                   waitingFor: sessionId => waitingBySession.get(sessionKey(here.profile.id, sessionId)) ?? 0,
+                  onOpenWaiting: sessionId => actions.openSessionApprovals(sessionId, here.notify.data),
                   freshFor: row => ('sessionId' in row ? fresh.bySession.get(sessionKey(here.profile.id, row.sessionId)) : fresh.byPane.get(`${here.profile.id}:${row.paneId}`)) ?? 0,
                   onToggleSection: () => undefined,
                   onToggleSession: sessionId => toggleSession(here.profile.id, sessionId),

@@ -9,7 +9,7 @@ vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => Promise.res
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ profiles: state.profiles }) } }));
 vi.mock('@/features/demo/demoHost', () => ({ isDemoProfile: () => false }));
 vi.mock('./device', () => ({
-  devicePush: { platform: 'ios', getPermission: async () => 'granted', requestPermission: async () => 'granted', getDeviceToken: async () => 'apns', getInstallationId: async () => 'install', widgetsPlaced: async () => false },
+  devicePush: { platform: 'ios', getPermission: async () => 'granted', requestPermission: async () => 'granted', getDeviceToken: async () => 'apns', getInstallationId: async () => 'install', wantsSilentUpdates: async () => false },
   getInstallationId: async () => 'install',
   isLastToken: () => false,
 }));

@@ -23,6 +23,8 @@ export interface WidgetProfile {
   id: string;
   name: string;
   color: WidgetColor;
+  /** Paired read only (see `WidgetComputer.readOnly`). */
+  readOnly?: boolean;
 }
 
 export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
@@ -32,6 +34,8 @@ export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
   /** One file per computer. */
   files: SavedStateFiles;
   onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** The computer New last created on: the hold menu's New Pane creates there. */
+  lastNew?: string | null;
   now(): number;
   clock(at: number): string;
   /** Hands the snapshot to the widgets. */
@@ -58,6 +62,7 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
       feed: { key: profile.id, name: profile.name, snapshot: entry?.snapshot, ...(offlineSince === undefined ? {} : { offlineSince }) },
       color: profile.color,
       history: entry?.history ?? null,
+      ...(profile.readOnly ? { readOnly: true } : {}),
     });
     try {
       const answer = await deps.read(profile, previous?.snapshot);
@@ -74,7 +79,7 @@ export async function refreshWidgets<Profile extends WidgetProfile>(deps: Widget
   const answered = reads.filter(read => read.fresh).map(read => read.readAt ?? startedAt);
   const kept = reads.flatMap(read => (read.readAt === undefined ? [] : [read.readAt]));
   const updatedAt = Math.max(...(answered.length > 0 ? answered : kept.length > 0 ? kept : [startedAt]));
-  const snapshot = buildWidgetSnapshot({ computers: reads.map(read => read.computer), onPhone: deps.onPhone, updatedAt, now: deps.now(), clock: deps.clock });
+  const snapshot = buildWidgetSnapshot({ computers: reads.map(read => read.computer), onPhone: deps.onPhone, lastNew: deps.lastNew, updatedAt, now: deps.now(), clock: deps.clock });
   await deps.write(JSON.stringify(snapshot));
   return snapshot;
 }

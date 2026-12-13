@@ -52,7 +52,7 @@ internal object Links {
   const val ALL = "pane://home?tile=all"
   const val NEEDS = "pane://home?tile=needs"
   const val WORKING = "pane://home?tile=working"
-  const val READY = "pane://home?tile=ready"
+  const val PINNED = "pane://home?tile=pinned"
 }
 
 /** Which drawing of a widget fits the space the launcher gave it. */
@@ -102,7 +102,8 @@ internal object WidgetSizes {
 /**
  * What every Pane widget does to draw: read the snapshot file, keep the redraw timer running,
  * then draw [content] in this widget's appearance, and draw it again whenever a new frame is
- * published (see [WidgetStore]) or the person picks another appearance (see [AppearanceStore]).
+ * published (see [WidgetStore]) or the person picks another appearance or, on Recent Panes, what
+ * it shows (see [AppearanceStore], [RecentShowStore]).
  */
 internal suspend fun GlanceAppWidget.provideSnapshotContent(
   context: Context,
@@ -112,11 +113,16 @@ internal suspend fun GlanceAppWidget.provideSnapshotContent(
   WidgetStore.reload(context)
   WidgetRefreshWorker.sync(context)
   AppearanceStore.load(context)
+  RecentShowStore.load(context)
   val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
   provideContent {
     val frame by WidgetStore.frame.collectAsState()
     val picks by AppearanceStore.picks.collectAsState()
-    CompositionLocalProvider(LocalAppearance provides (picks[widgetId] ?: Appearance.System)) {
+    val shows by RecentShowStore.picks.collectAsState()
+    CompositionLocalProvider(
+      LocalAppearance provides (picks[widgetId] ?: AppearanceStore.default),
+      LocalRecentShow provides (shows[widgetId] ?: RecentShowStore.default),
+    ) {
       GlanceTheme {
         content(frame.snapshot, frame.now, WidgetSizes.layoutFor(LocalSize.current))
       }

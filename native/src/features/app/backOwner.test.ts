@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backIsOwned, backLeavesApp, onBackOwnersChange, ownBack } from './backOwner';
+import { backIsOwned, backLeavesApp, onBackOwnersChange, othersOwnBack, ownBack } from './backOwner';
 
 describe('who answers Back', () => {
   it('lets Android take Back only on the first screen with nothing of the app’s own to close', () => {
@@ -23,5 +23,15 @@ describe('who answers Back', () => {
     expect(backIsOwned()).toBe(false);
     expect(calls).toBe(4);
     stop();
+  });
+
+  it('tells an owner when something else takes Back too, so it can let that close first', () => {
+    const panel = ownBack();
+    expect(othersOwnBack()).toBe(false);
+    const viewer = ownBack();
+    expect(othersOwnBack()).toBe(true);
+    viewer();
+    expect(othersOwnBack()).toBe(false);
+    panel();
   });
 });

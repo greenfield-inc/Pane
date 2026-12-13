@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { API } from '../utils/api';
-import type { AppConfig, HtmlFileOpenMode, UpdateConfigRequest } from '../types/config';
+import type { AppConfig, HtmlFileOpenMode, UpdateConfigRequest } from '../../../shared/types/config';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 
@@ -45,6 +45,15 @@ export function isNotesEnabled(config: AppConfig | null): boolean {
 /** To-dos is experimental (T-39): every screen, shortcut and palette entry waits for this opt-in. */
 export function isTodosEnabled(config: AppConfig | null): boolean {
   return config?.todosEnabled === true;
+}
+
+/**
+ * Profiles is experimental (T-63): Pane's own Agent Farm everywhere, its telemetry switch, and the
+ * Profiles screens later PRs add wait for this opt-in. Saved as `sessionProfilesEnabled`; the
+ * removed Profiles engine's `profilesEnabled`, still saved on some computers, never turns it on.
+ */
+export function isProfilesEnabled(config: AppConfig | null): boolean {
+  return config?.sessionProfilesEnabled === true;
 }
 
 /** The computer this window shows: this one (`local`), or the saved machine it was switched to (All machines, T-37). */

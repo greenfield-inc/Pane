@@ -7,6 +7,10 @@ import { SkillCacheManager } from './skillCacheManager';
 import { buildPaneHomeSkill, buildPaneTodosSkill } from './paneHomeSkill';
 import { readTodosSwitchFrom } from './todos/todosFeature';
 import { withTodosText } from '../../../shared/todosText';
+import { withProfilesText } from '../../../shared/profilesText';
+import { withAutoContinueText } from '../../../shared/autoContinueText';
+import { readAutoContinueFrom } from './autoContinue/autoContinueFeature';
+import { readProfilesSwitchFrom } from './agentFarm/profilesFeature';
 import { prepareSessionWorkspace } from './sessionWorkspace';
 
 function normalizePathSeparators(value: string): string {
@@ -141,6 +145,7 @@ describe('SkillCacheManager Pane Chat guide', () => {
       tempDir = undefined;
     }
     readTodosSwitchFrom(() => undefined);
+    readProfilesSwitchFrom(() => undefined);
   });
 
   it('points the Pane Chat entry skill only at files that exist before any sync', async () => {
@@ -593,6 +598,48 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     expect(liveness).toContain("To-dos: this watch still keeps the workers on a to-do's sub-to-dos moving.");
   });
 
+  it('tells agents about Auto-continue only while it is on, and only where Pane can type', async () => {
+    const manager = new SkillCacheManager();
+    const sessionId = '__orchestration_session_auto__';
+    // SAFETY: the instructions read only the record's agent and tabs.
+    const record = { id: sessionId, name: 'Auto', agent: 'claude', panelIds: { claude: 'boss' } } as never;
+    const written = async () => {
+      await manager.ensurePaneChatGuide();
+      return {
+        session: await fs.readFile(path.join(prepareSessionWorkspace(sessionId, undefined, record), 'AGENTS.md'), 'utf8'),
+        guides: await Promise.all([
+          manager.paneChatOrchestratorSkillPath,
+          path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'),
+          path.join(manager.paneChatSkillsRoot, 'pane-autopilot', 'SKILL.md'),
+        ].map(file => fs.readFile(file, 'utf8'))),
+      };
+    };
+    const mentions = /auto-continue|From Pane, workers/i;
+    let on = false;
+    let tab: 'chat' | 'terminal' = 'chat';
+    readAutoContinueFrom({ config: () => ({ autoContinueSessions: on, usePtyHost: true }), tabType: () => tab });
+    try {
+      const off = await written();
+      for (const text of [off.session, ...off.guides]) expect(text).not.toMatch(mentions);
+      expect(off.session).toContain('with your watch armed, is fine');
+
+      on = true;
+      const chat = await written();
+      for (const text of [chat.session, ...chat.guides]) {
+        expect(text).toMatch(mentions);
+        expect(text).not.toContain('pane:auto-continue');
+      }
+      expect(chat.session).toContain("Don't run runpane watch for this Session");
+      expect(chat.session).not.toContain('with your watch armed');
+
+      // Pane can't type into a terminal under the isolated PTY host, so that orchestrator keeps its watch.
+      tab = 'terminal';
+      expect((await written()).session).toBe(off.session);
+    } finally {
+      readAutoContinueFrom({ config: () => undefined, tabType: () => undefined });
+    }
+  });
+
   it('writes no To-dos text for agents while To-dos is off, and all of it again once it is on (T-39)', async () => {
     const manager = new SkillCacheManager();
     const todoText = /to-do|todos|--todo/i;
@@ -628,11 +675,33 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     const bundle = path.join(__dirname, 'paneChatBundle', 'skills');
     for (const skill of ['pane-orchestration', 'runpane', 'orchestrate-sessions']) {
       const source = await fs.readFile(path.join(bundle, skill, 'SKILL.md'), 'utf8');
-      expect(on.get(path.join(manager.paneChatSkillsRoot, skill, 'SKILL.md')), skill).toBe(source.replace(/^<!-- \/?pane:todos -->\n/gm, '').replace(/<!-- \/?pane:todos -->/g, ''));
+      expect(on.get(path.join(manager.paneChatSkillsRoot, skill, 'SKILL.md')), skill).toBe(withAutoContinueText(withProfilesText(source.replace(/^<!-- \/?pane:todos -->\n/gm, '').replace(/<!-- \/?pane:todos -->/g, ''), false), false));
     }
     expect(on.get('Session folder AGENTS.md')).toContain('## To-dos: your work list');
     expect(on.get('Session folder AGENTS.md')).toContain("For a to-do's own Session, `runpane todos archive T-n`");
     for (const [name, text] of on) expect(text, name).not.toContain('pane:todos');
+  });
+
+  it('installs the linked-worker launch text only while Profiles is on; off keeps the earlier text (T-83 P3, review F-2)', async () => {
+    const manager = new SkillCacheManager();
+    const installed = () => fs.readFile(path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'), 'utf8');
+
+    await manager.ensurePaneChatGuide();
+    const off = (await installed()).replace(/\s+/g, ' ');
+    expect(off).toContain('"agent-farm run <profile>:<variant> --arg parent=<absolute status file> --arg source=<absolute source>"');
+    expect(off).toContain('`--agent-farm <profile>:<variant> --arg key=value …` for an Agent Farm profile, with `--initial-input`');
+    expect(off).not.toContain('--parent <your token>');
+    expect(off).not.toContain('Launch links');
+    expect(off).not.toContain('pane:profiles');
+    expect(off).not.toContain('pane:no-profiles');
+
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: true }));
+    await manager.ensurePaneChatGuide();
+    const on = (await installed()).replace(/\s+/g, ' ');
+    expect(on).toContain('Agent Farm linked agents:');
+    expect(on).toContain('add `--parent <your token>`, the token your Launch links print, for a linked agent');
+    expect(on).not.toContain('<profile>:<variant>');
+    expect(on).not.toContain('pane:profiles');
   });
 
   it('installs the wrap-up skill only where Session orchestrators look, not in the home skill workers get', async () => {

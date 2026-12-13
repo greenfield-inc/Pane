@@ -1,6 +1,6 @@
 import { decisionLine, receiptLine } from '@shared/approvalReceipts';
 import { approvalHolder } from '@shared/approvalStatus';
-import type { NotifyItem, NotifyLink, NotifySharedState } from '@shared/types/notify';
+import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 
 import { NOTIFY_KIND_LABEL } from '@/features/notify/notifyQuestions';
 
@@ -220,12 +220,14 @@ const LIST_NAMES: Record<ApprovalList, string> = { waiting: 'waiting', agent: 'w
 /**
  * The pager bar's count: "3 of 36" over the name of the list it steps through. Tapping it goes
  * back (D-38), most often to the Approvals list but to wherever the approval was opened from, so
- * `spoken` says "Back" to a screen reader. Null when `id` isn't listed.
+ * `spoken` says "Back" to a screen reader. Null when `id` isn't listed. Opened from a Session
+ * (`scope`), it steps through that Session's approvals alone and says so.
  */
-export function approvalPager(order: readonly string[], id: string, list: ApprovalList): { count: string; list: string; spoken: string } | null {
+export function approvalPager(order: readonly string[], id: string, list: ApprovalList, scope?: 'session'): { count: string; list: string; spoken: string } | null {
   const count = approvalPosition(order, id);
   if (!count) return null;
-  return { count, list: LIST_NAMES[list], spoken: `Approvals, ${count} ${LIST_NAMES[list]}. Back` };
+  const name = scope === 'session' ? 'in this Session' : LIST_NAMES[list];
+  return { count, list: name, spoken: `Approvals, ${count} ${name}. Back` };
 }
 
 /**
@@ -315,8 +317,25 @@ export function approvalLinkTarget(state: NotifySharedState | undefined, ref: st
   return list ? { id: ref, list } : null;
 }
 
-/** A related link's chip icon: a page, another approval, or a file. */
+/**
+ * Where a card's link to a Pane tab opens on the phone (#1975): as a tab beside the approval when
+ * the approval already shows that Pane's tabs, else on that Pane's own screen. A tab on a machine
+ * the phone isn't connected to opens from that machine.
+ */
+export type TabLinkOpen =
+  | { kind: 'tab'; panelId: string }
+  | { kind: 'pane'; paneId: string; panelId: string }
+  | { kind: 'elsewhere'; machine: string };
+
+export function tabLinkOpen(item: NotifyItem, link: NotifyTabLink): TabLinkOpen {
+  if (!summaryItemId(item)) return { kind: 'elsewhere', machine: item.machine ?? 'its machine' };
+  const workspace = approvalWorkspace(item);
+  return workspace.kind === 'pane' && workspace.paneId === link.pane ? { kind: 'tab', panelId: link.panel } : { kind: 'pane', paneId: link.pane, panelId: link.panel };
+}
+
+/** A related link's chip icon: a Pane tab, a page, another approval, or a file. */
 export function linkIcon(link: NotifyLink) {
+  if (isTabLink(link)) return { ios: 'macwindow', android: 'tab' } as const;
   if ('url' in link) return { ios: 'globe', android: 'language' } as const;
   if ('approval' in link) return { ios: 'checkmark.circle', android: 'check_circle' } as const;
   return { ios: 'doc.text', android: 'description' } as const;
@@ -403,7 +422,7 @@ export function questionSubtitle(item: NotifyItem): string | undefined {
 
 /**
  * The id `notify:summary-page` takes for `item` on the machine the phone is connected to. Only
- * that machine's own approvals have a Summary there: one it shows from another saved machine
+ * that machine's own approvals have an Explainer there: one it shows from another saved machine
  * (`machineId` set to that machine) is null, and opens from that machine instead.
  */
 export function summaryItemId(item: NotifyItem): string | null {

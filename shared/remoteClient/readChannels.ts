@@ -9,13 +9,17 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:keys',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
+  // The host's Agent Farm profiles (T-63); nothing on the host changes.
+  'chat-tab:profiles',
+  // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
+  'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
   'chat-tab:conversations',
   'chat-tab:files',
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
-  // An approval's Summary page, read or written from its card; nothing on the host changes.
+  // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
   'runpane:update:progress',
   // Machine health (Resources) on a linked machine; nothing on the host changes.
@@ -25,8 +29,9 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
-  // A machine's usage report (Usage & Limits, the leaderboard); nothing on the host changes.
+  // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
   // a frame is too large to keep as a write's answer, and nothing on the host changes.
   'devices:frame',
@@ -64,6 +69,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:archive-preview',
   // Host snapshots: reads only, creates no tab and starts no agent.
   'orchestration-sessions:snapshots',
+  // Reads a Session's view, tabs, layout and chat; creates no tab and starts no agent.
+  'orchestration-sessions:peek',
   'projects:get-all',
   'projects:get-running-script',
   'terminal:getAltScreenState',
@@ -124,11 +131,11 @@ export const REMOTE_READ_CHANNELS = new Set([
 
 
 /**
- * Writes the person makes live on a streamed browser page. Each is sent once, with no request id,
- * and never resent after a drop: a click or key that arrives minutes late could land on a page
- * that changed. The screen shows the stream as stopped and the person acts again.
+ * Writes sent once, with no request id, and never resent after a drop; the person acts again.
+ * A click or key on a streamed browser page could land minutes late on a page that changed. A
+ * command could run twice: a host that restarted has forgotten the request ids it already served.
  */
-export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver']);
+export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver', 'runpane:panels:run', 'runpane:panels:run-again']);
 
 /** Mutations the host de-duplicates by the operation ID they carry, so a retry cannot apply twice. */
 export const REMOTE_DEDUPLICATED_CHANNELS = new Set(['agent-chat:send', 'chat-tab:send']);
@@ -149,11 +156,12 @@ export const REMOTE_STREAMLESS_CHANNELS = new Set([
 /**
  * Idempotent viewer bookkeeping required to restore a connected workspace. `panels:initialize` starts a terminal only once;
  * `sessions:set-active-session` only tells the host which Pane to refresh git status for first.
+ * `ports:phone-address` gives a web port a phone address once; a browser tab shown while the workspace comes back asks for it on mount.
  */
 export const REMOTE_RESTORE_CHANNELS = new Set([
   'panels:initialize', 'terminal:resize', 'panels:resize-terminal', 'terminal:setVisibility',
   'terminal:ack', 'terminal:resetFlowControl', 'sessions:mark-viewed',
-  'panels:set-active', 'terminal:reply', 'sessions:set-active-session',
+  'panels:set-active', 'terminal:reply', 'sessions:set-active-session', 'ports:phone-address',
 ]);
 
 /** A host that runs each request id once refuses a write with this code, before running it, while its memory of answers is full; resending is safe. */

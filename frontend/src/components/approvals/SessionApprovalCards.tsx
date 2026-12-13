@@ -8,14 +8,15 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { relativeAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { useNow } from '../notify/useNow';
-import { dockApprovals, dockKey, latestReplied, questionsOf, referenceCount, statusKey } from './approvalCard';
+import { questionsOf } from '../../../../shared/approvalReply';
+import { dockApprovals, dockKey, latestReplied, referenceCount, statusKey } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { ApprovalKeyTip } from './ApprovalColumn';
 import { whenShown } from './approvalKeys';
 import { focusChatSoon } from '../../services/regionFocus';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { useTodosStore } from '../../stores/todosStore';
-import { todoRefOf } from '../todos/sessionTodos';
+import { todoRefOf } from '../../../../shared/sessionTodos';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 
 /**
@@ -90,7 +91,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
     // The card open on the right gets a darker neutral outline and an "Open" label; blue stays for
     // whichever side has keyboard focus (D-336, D-343).
     // Focusable itself, for the focus Dismiss hands on from the card before it.
-    <div tabIndex={-1} className={cn('rounded-2xl bg-surface-primary px-4 pb-2.5 pt-3 shadow-card outline-none ring-1 focus-visible:ring-2 focus-visible:ring-focus-ring-subtle', open ? 'ring-text-tertiary' : item.source.autopilot ? 'ring-autopilot-border' : 'ring-border-secondary')}
+    <div tabIndex={-1} className={cn('pane-copyable rounded-2xl bg-surface-primary px-4 pb-2.5 pt-3 shadow-card outline-none ring-1 focus-visible:ring-2 focus-visible:ring-focus-ring-subtle', open ? 'ring-text-tertiary' : item.source.autopilot ? 'ring-autopilot-border' : 'ring-border-secondary')}
       data-testid="session-approval-card" data-item-id={item.id} data-open={open || undefined}>
       <div className="flex items-center gap-1.5 text-[12.5px] text-text-tertiary">
         {/* Fixed box: the icon swaps, never its size. */}
@@ -123,7 +124,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
         )}
         <span className="ml-auto flex min-w-0 items-center gap-1 text-text-tertiary">
           {references && <span className="truncate">{references} ·</span>}
-          <button type="button" className="shrink-0 hover:text-text-primary hover:underline" onClick={() => onOpen('summary')} data-testid="session-approval-card-summary">Summary</button>
+          <button type="button" className="shrink-0 hover:text-text-primary hover:underline" onClick={() => onOpen('summary')} data-testid="session-approval-card-summary">Explainer</button>
         </span>
         {!open && (
           // The tooltip names the key that opens it from the chat (⌥⌘A); no badge (D-381).
@@ -139,11 +140,13 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
   );
 }
 
+// The line floats over the chat's conversation in the dock, so each tint is mixed onto the card
+// surface rather than over transparent: the conversation never shows through it (T-137).
 const LINE_TONE = {
   muted: 'bg-surface-tertiary text-text-secondary',
-  warning: 'bg-status-warning/10 text-status-warning-on-tint',
-  info: 'bg-status-info/10 text-status-info-on-tint',
-  success: 'bg-status-success/10 text-status-success-on-tint',
+  warning: 'bg-[color-mix(in_srgb,var(--color-status-warning)_10%,var(--color-surface-primary))] text-status-warning-on-tint',
+  info: 'bg-[color-mix(in_srgb,var(--color-status-info)_10%,var(--color-surface-primary))] text-status-info-on-tint',
+  success: 'bg-[color-mix(in_srgb,var(--color-status-success)_10%,var(--color-surface-primary))] text-status-success-on-tint',
 } satisfies Record<ApprovalStatus['tone'], string>;
 
 /**

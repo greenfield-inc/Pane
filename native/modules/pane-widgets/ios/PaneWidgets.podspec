@@ -15,9 +15,11 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
+  # ExpoReactNativeFactoryProvider, to start React Native on a background launch (BackgroundStart.swift).
+  s.dependency 'Expo'
 
   s.source_files = '*.swift'
-  s.frameworks = 'WidgetKit', 'WatchConnectivity'
+  s.frameworks = 'WidgetKit', 'WatchConnectivity', 'ActivityKit'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'SWIFT_COMPILATION_MODE' => 'wholemodule',

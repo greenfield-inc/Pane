@@ -90,6 +90,9 @@ const config = {
           'chrome': 'var(--color-bg-chrome)',
           'editor': 'var(--color-bg-editor)',
         },
+        // Inside the window (glass D2): a side column's tone, and a text field's tint.
+        'column': 'var(--color-column)',
+        'field': 'var(--color-field)',
         // Surface colors
         'surface': {
           'primary': 'var(--color-surface-primary)',

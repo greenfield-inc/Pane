@@ -16,8 +16,11 @@ import { uploadFileToHost } from '../../utils/hostUpload';
 import type { ChatTurnActions } from './ChatTurns';
 import { SessionApprovalCards } from '../approvals/SessionApprovalCards';
 import { referencedFile } from './chatReferences';
+import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import ChatTabPanel from './ChatTabPanel';
+import { useDraftPlace } from './useKeptDraft';
 import type { ChatRendering } from './chatRendering';
+import { useChatPhoto } from './useChatPhoto';
 
 /** A path the agent reported, relative to the tab's worktree when it is inside it. */
 function worktreeRelative(file: string, cwd: string | undefined): string {
@@ -38,10 +41,12 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   // SAFETY: the panel type 'chat' carries ChatPanelState as its custom state.
   const state = panel.state.customState as ChatPanelState | undefined;
   const workers = useSessionWorkers(DESKTOP_WORKERS, state?.orchestrationSessionId);
+  const sessionId = state?.orchestrationSessionId;
   // Dropped and pasted files land in the Pane's folder on its machine, local or remote, as the terminal's do.
   const saveFile = useMemo<SaveChatFile>(() => (file, onProgress, signal) => uploadFileToHost({
     invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file, sessionId: panel.sessionId, keepName: true, onProgress, signal,
   }), [panel.sessionId]);
+  const draftPlace = useDraftPlace(panel.id, panel.sessionId);
   // Stable, so a re-render here does not re-render every turn of the chat.
   const cwd = state?.cwd;
   // The Pane's device tabs, so device cards follow their device's state; other tabs' changes keep `actions` as it is.
@@ -69,9 +74,12 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   }), [cwd, root, panel.id, panel.sessionId, deviceTabs]);
   // Links in the chat open beside it, in this Pane (Settings > Links).
   const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId }), [panel.sessionId]);
+  // The agent's photo beside its replies, or at the top of a narrow chat (T-63 round 5; Profiles on only).
+  const photo = useChatPhoto(state);
   return <ChatTabPanel
     rendering={rendering}
     saveFile={saveFile}
+    draftPlace={draftPlace}
     workers={workers}
     panelId={panel.id}
     client={window.electronAPI.chatTab}
@@ -80,6 +88,8 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
     actions={actions}
     // A Session's orchestrator chat shows its approvals as light cards above the composer (P5).
     dock={state?.orchestrationSessionId ? <SessionApprovalCards sessionId={state.orchestrationSessionId} chatPanelId={panel.id} /> : undefined}
+    onReloadProfile={sessionId ? async () => { await useOrchestrationSessionStore.getState().reloadProfile(sessionId); } : undefined}
     pr={pr}
+    photo={photo}
   />;
 }

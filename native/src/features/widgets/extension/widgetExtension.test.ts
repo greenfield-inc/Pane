@@ -91,6 +91,33 @@ describe('the widget extension\'s refresh', () => {
     expect(snapshot.machines[0]?.label).toBe('Not up to date');
   });
 
+  // What Swift hands over when a reply did not fit its computer's share of a run (RunBudget.swift):
+  // that one read has no answer, the computer's other reads do, and every other computer is whole.
+  it('says what is missing when one of a computer\'s replies was left out for size, and leaves the other computers alone', async () => {
+    const asking = ok({ machine: 'studio', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [], items: [{ id: 'q-1', ui: 'approve', title: 'Merge?', state: 'waiting', createdAt: NOW - 60_000, source: { name: 'invoice-export', agent: 'Claude', paneId: 'p1' } }] });
+    const whole = { ...answers('invoice-export'), 'notify:remote-snapshot': asking };
+    const first = await refreshFromAnswers(input({ computers: [devbox, laptop], answers: { devbox: whole, laptop: answers('search-index') } }));
+    expect(snapshotOf(first.snapshot).waiting.map(question => question.question)).toEqual(['Merge?']);
+    const saved = Object.fromEntries(Object.entries(first.files).flatMap(([name, text]) => (text === null ? [] : [[name, text]])));
+
+    // The next run: the Studio's approvals reply is too large and is left out; its other replies fit.
+    const { 'notify:remote-snapshot': _tooLarge, ...fits } = whole;
+    const later = snapshotOf((await refreshFromAnswers(input({ computers: [devbox, laptop], answers: { devbox: fits, laptop: answers('search-index') }, files: saved, now: NOW + 60_000 }))).snapshot);
+    // Not offline, and not shown an approval that may be long settled: its line says it is behind.
+    expect(later.machines.map(machine => [machine.name, machine.reachable, machine.label])).toEqual([['Studio', true, 'Not up to date'], ['Laptop', true, '1 working']]);
+    expect(later.waiting).toEqual([]);
+    expect(later.pinned.map(row => row.name).sort()).toEqual(['invoice-export', 'search-index']);
+  });
+
+  it('draws a computer whose list of Panes was left out for size from its last answer, as one that did not answer', async () => {
+    const first = await refreshFromAnswers(input());
+    const saved = { [machineFileName('devbox')]: first.files[machineFileName('devbox')] ?? '' };
+    const { 'sessions:get-all-with-projects': _tooLarge, ...rest } = answers('invoice-export');
+    const later = snapshotOf((await refreshFromAnswers(input({ answers: { devbox: rest }, files: saved, now: NOW + 60_000 }))).snapshot);
+    expect(later.machines.map(machine => machine.reachable)).toEqual([false]);
+    expect(later.pinned.map(row => [row.name, row.faded])).toEqual([['invoice-export', true]]);
+  });
+
   it('deletes the saved answer of a computer that is no longer saved', async () => {
     const output = await refreshFromAnswers(input({ files: { [machineFileName('gone')]: '{}' } }));
     expect(output.files[machineFileName('gone')]).toBeNull();

@@ -4,6 +4,7 @@ import type {
   NotifyActor,
   NotifyAgentAction,
   NotifyAnswer,
+  NotifyAnswerCommand,
   NotifyCardsOnStatus,
   NotifyChoice,
   NotifySubQuestion,
@@ -26,14 +27,17 @@ import type {
   NotifyStripView,
   NotifyVersion,
 } from '../../../../shared/types/notify';
-import { NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
+import { mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/autopilotDecision';
+import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
 import { newestFirst } from '../../../../shared/approvalOrder';
+import { needsText } from '../../../../shared/approvalReply';
+import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
 /** Pane holds an answer this long so Undo can take it back. */
@@ -90,6 +94,8 @@ type Timer = ReturnType<typeof setTimeout>;
 interface Waiter {
   resolve: (result: NotifyResult) => void;
   detach: () => void;
+  /** Its 15 minutes ended during an Undo hold: the held answer still reaches it, and an Undo ends it. */
+  pastCap?: boolean;
 }
 
 interface Entry {
@@ -172,9 +178,11 @@ export interface WorkerQuestion {
   choices?: NotifyChoice[];
   /** Several questions from its status file, each with its own buttons, instead of `choices`. */
   questions?: NotifySubQuestion[];
+  /** Its small text: the report's --headline and --subhead, or its status file's needs_you.compact. */
+  compact?: NotifyItem['compact'];
   /** Set when Pane tidied its question by rule: the question and context as sent. */
   asSent?: NotifyItem['asSent'];
-  /** Its own Summary page, and its status file (read for where it stands). */
+  /** Its own Explainer page, and its status file (read for where it stands). */
   summaryPage?: string;
   statusFile?: string;
   /** To-dos (D-408): the to-do the worker's question is about. */
@@ -276,6 +284,8 @@ export interface NotifyUpdate {
   choices?: NotifyQuestion['choices'];
   questions?: NotifyQuestion['questions'];
   links?: NotifyQuestion['links'];
+  /** Either part replaces that part; the other is kept (S-9). */
+  compact?: NotifyQuestion['compact'];
 }
 
 /**
@@ -484,7 +494,7 @@ export class NotifyQueue extends EventEmitter {
     return result;
   }
 
-  run(command: { type: 'answer'; id: string; answer: NotifyAnswer }
+  run(command: NotifyAnswerCommand
     | { type: 'undo' | 'dismiss' | 'skip' | 'reopen'; id: string }
     | { type: 'close'; id: string; reason?: string }
     | { type: 'override'; id: string; answer: NotifyAnswer }
@@ -495,7 +505,9 @@ export class NotifyQueue extends EventEmitter {
     | { type: 'fix-reply'; id: string; as: 'answer' | 'question' }): void | Promise<void> {
     if ('id' in command) this.refuseWhileTodosOff(command.id);
     switch (command.type) {
-      case 'answer': return this.answer(command.id, command.answer);
+      case 'answer':
+        this.refuseEarlierVersion(command);
+        return this.answer(command.id, command.answer);
       case 'fix-reply': this.fixReply(command.id, command.as); break;
       case 'undo': this.undo(command.id); break;
       case 'close': this.closeBy(command.id, 'you', command.reason ?? ''); break;
@@ -508,6 +520,20 @@ export class NotifyQueue extends EventEmitter {
       case 'pause': this.pause(command.minutes); break;
       case 'resume': this.unpause(); break;
     }
+  }
+
+  /**
+   * Refuses an answer given to an earlier version of a waiting item: its asker updated it
+   * (`update`) after the screen that answers last read it, so the person may not have seen what
+   * they would be answering. An answer that names no version comes from a sender that predates
+   * the check, and is taken as before.
+   */
+  private refuseEarlierVersion(command: NotifyAnswerCommand): void {
+    const item = this.entries.get(command.id)?.item;
+    if (command.version === undefined || !item || item.state !== 'waiting') return;
+    const current = item.version ?? 1;
+    if (command.version === current) return;
+    throw new PaneError(NOTIFY_CHANGED_CODE, `This question changed: ${item.revision?.by ?? item.source.name} updated it after the version you answered (you saw version ${command.version}, it is now version ${current}). Nothing was sent.`, 'Review the new version, then answer again.');
   }
 
   /**
@@ -555,6 +581,7 @@ export class NotifyQueue extends EventEmitter {
       throw new PaneError('ERR_NOTIFY_NOT_SENT', `That question is waiting again (it was undone). Nothing was changed.`, 'Answer it again if you meant to.');
     }
     if (command.type === 'answer') {
+      this.refuseEarlierVersion(command);
       const invalidAnswer = (error: Error): never => {
         if (error instanceof PaneError) throw error;
         throw new PaneError('ERR_NOTIFY_INVALID', `${error.message} Nothing was sent.`, 'Answer with one of the question\'s choices, or the kind of answer it asks for.');
@@ -601,6 +628,7 @@ export class NotifyQueue extends EventEmitter {
     if (question.todo) item.todo = question.todo;
     if (question.questions?.length) item.questions = question.questions;
     else if (question.choices?.length) item.choices = question.choices;
+    if (question.compact) item.compact = question.compact;
     item.connected = question.connected ?? connectedOf(item, this.machine());
     const entry: Entry = { item, resumeLoop: false };
     this.entries.set(item.id, entry);
@@ -810,6 +838,9 @@ export class NotifyQueue extends EventEmitter {
     if (improved.questions) delete entry.item.choices;
     if (improved.choices) delete entry.item.questions;
     if (!improved.asSent) delete entry.item.asSent;
+    // A headline or subhead the relay gives replaces that part; the worker's other part stays.
+    if (improved.compact) improved.compact = { ...entry.item.compact, ...improved.compact };
+    if (improved.links) improved.links = keepingMainTab(entry.item.links, improved.links);
     Object.assign(entry.item, improved, title.trim() ? { title } : {});
     // It reads a reply when the worker's tab can't (D-258).
     if (by?.panelId) entry.item.relayedBy = { panelId: by.panelId, name: by.session ? `the ${by.session.name} orchestrator` : by.name };
@@ -832,20 +863,31 @@ export class NotifyQueue extends EventEmitter {
    * caller may not change it: the call itself then says why.
    */
   storedCard(target: { update: string; reader: NotifyReaderCaller } | { relays: string }): CardFields | undefined {
-    let entry: Entry | undefined;
-    try {
-      entry = 'update' in target ? this.forReader(target.reader, target.update, 'update') : this.relayEntry(target.relays);
-    } catch {
-      return undefined;
-    }
-    if (!entry) return undefined;
-    const { title, context, choices, questions, links } = entry.item;
+    const item = this.storedItem(target);
+    if (!item) return undefined;
+    const { title, context, choices, questions, links, compact, summaryPage } = item;
     const card: CardFields = { title };
+    if (summaryPage) card.summaryPage = summaryPage;
     if (context !== undefined) card.context = context;
     if (choices) card.choices = choices;
     if (questions) card.questions = questions;
     if (links) card.links = links;
+    if (compact) card.compact = compact;
     return card;
+  }
+
+  /** The item an --update or --relays call changes (and keeps serving, with its own source), when the caller may. */
+  storedItem(target: { update: string; reader: NotifyReaderCaller } | { relays: string }): NotifyItem | undefined {
+    try {
+      return ('update' in target ? this.forReader(target.reader, target.update, 'update') : this.relayEntry(target.relays))?.item;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Files the item under its Pane's Session, as a new card from this source is filed. */
+  filedSource(source: NotifySource): NotifySource {
+    return this.withSession(source);
   }
 
   private isRewrittenFrom(id: string): boolean {
@@ -1117,8 +1159,19 @@ export class NotifyQueue extends EventEmitter {
     const entry = this.forReader(caller, ref, 'update');
     const { item } = entry;
     // A version that answers the person's typed question quotes it; the asker's own update has none to quote.
-    if (item.reply && !update.asked.trim()) {
-      throw new PaneError('ERR_NOTIFY_INVALID', `${refOf(item)} has a question the person typed, and this update didn't say what it was. Nothing was changed.`, 'Run it again with --asked "<their question, as they typed it>".');
+    let asked = update.asked.trim();
+    let quoted: string | undefined;
+    if (item.reply && !asked) {
+      const typed = item.reply.text.trim();
+      // A caller that never read the reply (a loop's next run, after the run it went to exited) can't
+      // quote it, so Pane does, and says so: the person's words reach the new version either way (#1464).
+      if (typed && item.reply.state !== 'reading' && item.reply.state !== 'sent' && !this.readsReply(entry, caller, ref)) {
+        asked = typed;
+        const how = item.reply.reader ? `it went to ${item.reply.reader.name}` : 'no agent could read it when it came, such as after the run that asked had stopped';
+        quoted = `This call never read the person's reply to ${refOf(item)} (${how}): "${typed}". Pane saved it as this version's --asked, so the card shows it as what they asked. If this version doesn't answer it, run runpane notify --update ${ref.trim()} --asked "<their question>" --what-changed "<one line per change>" again.`;
+      } else {
+        throw new PaneError('ERR_NOTIFY_INVALID', `${refOf(item)} has a question the person typed${typed ? `: "${typed}"` : ''}, and this update didn't say what it was. Nothing was changed.`, 'Run it again with --asked "<their question, as they typed it>", and answer it in the new version.');
+      }
     }
     // A reply taken as the answer was a question after all: the new version waits on the person again.
     if (item.state !== 'waiting') this.reopenTakenReply(entry);
@@ -1142,12 +1195,13 @@ export class NotifyQueue extends EventEmitter {
       item.choices = update.choices;
       delete item.questions;
     }
-    if (update.links) item.links = update.links;
+    if (update.links) item.links = keepingMainTab(item.links, update.links);
+    if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
     item.version = (item.version ?? 1) + 1;
     const by = item.reply?.reader?.name ?? askerName(item);
-    item.revision = { asked: update.asked.trim(), whatChanged: update.whatChanged.split('\n').map(line => line.trim()).filter(Boolean), by, at: now };
+    item.revision = { asked, whatChanged: update.whatChanged.split('\n').map(line => line.trim()).filter(Boolean), by, at: now };
     // A newer reply still on its way to the reader stays; the one this version answers is done.
     if (item.reply?.state !== 'reading') item.reply = undefined;
     item.readyAgain = now;
@@ -1169,7 +1223,24 @@ export class NotifyQueue extends EventEmitter {
     }
     const result = this.wait(entry, returnAfterMs, signal);
     this.changed();
-    return result;
+    if (quoted === undefined) return result;
+    const warning = quoted;
+    return result.then(body => ({ ...body, warnings: [...body.warnings ?? [], warning] }));
+  }
+
+  /**
+   * Whether `caller` is the agent the reply went to: its reader's tab, or the open call it went
+   * back to (the asker's or the relaying orchestrator's agent, from its tab or by continuation id).
+   */
+  private readsReply(entry: Entry, caller: NotifyReaderCaller, ref: string): boolean {
+    const { item } = entry;
+    const reader = item.reply?.reader;
+    if (!reader) return false;
+    if (reader.panelId) return reader.panelId === caller.panelId;
+    if (entry.continuation !== undefined && entry.continuation === ref.trim()) return true;
+    if (!caller.panelId) return false;
+    if (reader.kind === 'orchestrator') return caller.panelId === item.relayedBy?.panelId;
+    return caller.panelId === item.source.panelId;
   }
 
   /**
@@ -2097,22 +2168,32 @@ export class NotifyQueue extends EventEmitter {
           const worker = entry.item.originKind === 'worker';
           if (remaining <= returnAfterMs && !uncapped) {
             // An answer in its Undo hold reaches this call when the hold ends.
-            if (entry.item.state === 'sent') return;
+            if (entry.item.state === 'sent') {
+              waiter.pastCap = true;
+              return;
+            }
             this.expire(entry.item.id, unavailable('Nobody answered within 15 minutes.'));
             return;
           }
           entry.resumeLoop = true;
           waiter.resolve(waitingResult(entry.item));
           // A relayed worker question keeps waiting for its worker even if the relay never resumes.
-          if (!worker) entry.graceTimer = setTimeout(() => this.callEnded(entry), NOTIFY_RESUME_GRACE_MS);
+          if (!worker) this.armGrace(entry);
         }, uncapped ? returnAfterMs : Math.min(returnAfterMs, Math.max(remaining, 0)));
       }
     });
   }
 
-  private answer(id: string, answer: NotifyAnswer, device?: string): void | Promise<void> {
+  /** A client on the resume loop has this long to call again before it counts as gone. */
+  private armGrace(entry: Entry): void {
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = setTimeout(() => this.callEnded(entry), NOTIFY_RESUME_GRACE_MS);
+  }
+
+  private answer(id: string, given: NotifyAnswer, device?: string): void | Promise<void> {
     const entry = this.entries.get(id);
     if (!entry || entry.item.state !== 'waiting') return;
+    const answer = withButtonLabels(entry.item, given);
     if (entry.item.agentPrompt?.inTerminal) {
       throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `${entry.item.source.agent} stopped waiting on Pane and is asking in its terminal now. Nothing was sent.`, 'Open the tab and answer in the terminal.');
     }
@@ -2144,6 +2225,9 @@ export class NotifyQueue extends EventEmitter {
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);
+    // The answer is kept for its asker's next resume, so the grace no longer ends the question.
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
     entry.holdTimer = setTimeout(() => this.deliver(entry, result), NOTIFY_UNDO_MS);
     this.setTransient({ kind: 'sent', itemId: id }, NOTIFY_UNDO_MS);
     this.changed();
@@ -2216,6 +2300,9 @@ export class NotifyQueue extends EventEmitter {
     delete entry.item.secretError;
     entry.item.answerSummary = summary;
     entry.item.answeredOn = device;
+    entry.item.answeredBy = { by: 'you' };
+    entry.item.quiet = undefined;
+    entry.item.readyAgain = undefined;
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);
@@ -2227,6 +2314,8 @@ export class NotifyQueue extends EventEmitter {
     entry.item.state = 'answered';
     entry.item.resolvedAt = Date.now();
     clearTimeout(entry.idleTimer);
+    clearTimeout(entry.graceTimer);
+    entry.graceTimer = undefined;
     this.handOverAnswer(entry, result);
     this.trimHistory();
     this.changed();
@@ -2236,6 +2325,8 @@ export class NotifyQueue extends EventEmitter {
     const entry = this.entries.get(id);
     if (!entry || entry.item.state !== 'sent') return;
     this.reopen(entry);
+    // Its call already waited its 15 minutes: with the answer taken back, nobody answered in time.
+    if (entry.waiter?.pastCap) this.expire(id, unavailable('Nobody answered within 15 minutes.'));
     this.changed();
   }
 
@@ -2249,10 +2340,14 @@ export class NotifyQueue extends EventEmitter {
     entry.item.answeredOn = undefined;
     entry.item.answeredBy = undefined;
     entry.item.dismissedAt = undefined;
+    // A chat tab question's typed answer rode along as a reply "Sent to" its agent: it never left.
+    if (entry.item.reply?.state === 'sent') entry.item.reply = undefined;
     this.save(entry);
     this.queue = [id, ...this.queue];
     this.skipped.delete(id);
     if (this.transient?.view.itemId === id) this.clearTransient();
+    // Its asker is between resume calls: the grace the answer stopped starts over.
+    if (entry.resumeLoop && !entry.waiter && entry.item.originKind !== 'worker') this.armGrace(entry);
   }
 
   /**
@@ -2559,6 +2654,16 @@ function waitingResult(item: NotifyItem): NotifyResult {
   };
 }
 
+/**
+ * New links for a card that names the tab the person must act in (a worker's --act-in): that tab
+ * stays the card's main action unless the new links name one of their own.
+ */
+function keepingMainTab(stored: NotifyQuestion['links'], next: NonNullable<NotifyQuestion['links']>): NonNullable<NotifyQuestion['links']> {
+  const main = mainTabLink(stored);
+  if (!main || mainTabLink(next)) return next;
+  return [main, ...next.filter(link => !('panel' in link) || link.panel !== main.panel)].slice(0, NOTIFY_LINKS_MAX);
+}
+
 function isOpen(item: NotifyItem): boolean {
   return item.state === 'waiting' || item.state === 'sent';
 }
@@ -2587,35 +2692,9 @@ function unavailable(reason: string): NotifyResult {
   return { unavailable: reason, next: ASK_IN_TERMINAL };
 }
 
-/** How the asker recognises its question in a typed line: its Q-n, else its title. */
-/** One line: a newline in an answer would submit early, and a control character is a key press. */
-function oneLine(text: string): string {
-  return text.replace(/\p{Cc}+/gu, ' ');
-}
-
-/** A tab's close line, for one close or several waiting for the same tab: `closed: Q-1, Q-2 (by you): <reason>`. */
-function closedLine(refs: readonly string[], tail: string): string {
-  return oneLine(`closed: ${refs.join(', ')} ${tail}`);
-}
-
-function askerRef(item: NotifyItem): string {
-  return leadingQn(item.title) ?? `"${item.title.length > 80 ? `${item.title.slice(0, 79)}…` : item.title}"`;
-}
-
-/** The line a tab receives: `answer: Q-39 → Yes (by you)`. */
-function answerLine(item: NotifyItem): string {
-  const by = item.answeredBy?.by === 'autopilot' ? 'Autopilot' : item.answeredBy?.by === 'orchestrator' ? 'the orchestrator' : 'you';
-  return `answer: ${askerRef(item)} → ${item.answerSummary ?? ''}${idTag(item)} (by ${by})`;
-}
-
 /** Who asked, as a person reads it: "the Doozy orchestrator", or the asking Pane's name. */
 function askerName(item: NotifyItem): string {
   return item.source.session?.orchestrator ? `the ${item.source.session.name} orchestrator` : item.source.name;
-}
-
-/** Without a Q-n, a line names the item's id too, so its reader can pass it to --took and --update. */
-function idTag(item: NotifyItem): string {
-  return leadingQn(item.title) ? '' : ` [id ${item.id}]`;
 }
 
 /** How an approval is named in an error: its Q-n, else its title. */
@@ -2623,20 +2702,9 @@ function refOf(item: NotifyItem): string {
   return leadingQn(item.title) ?? `"${item.title}"`;
 }
 
-/** The line a reader receives: `reply: Q-20 → "…" (picked: Yes · One train) (by you)`. */
-function replyLine(item: NotifyItem, reply: NotifyReply): string {
-  const picked = reply.picks?.length ? ` (picked: ${picksText(reply.picks)})` : '';
-  return `reply: ${askerRef(item)} → "${reply.text}"${picked}${idTag(item)} (by you)`;
-}
-
 /** What a reply recorded as the answer reads as: its picks, then the person's words. */
 function replySummary(reply: NotifyReply): string {
   return reply.picks?.length ? `${picksText(reply.picks)} — "${reply.text}"` : reply.text;
-}
-
-/** Picks in question order; one left unpicked reads "—", so each pick stays beside its own question. */
-function picksText(picks: readonly string[]): string {
-  return picks.map(pick => pick || '—').join(' · ');
 }
 
 /** What a reader with an open call does if the reply was a question: it names the reply's id, which only this call was given. */
@@ -2693,7 +2761,34 @@ function isBeingRead(item: NotifyItem | undefined): boolean {
   return item?.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question');
 }
 
-function toResult(item: NotifyItem, answer: NotifyAnswer): NotifyResult {
+/**
+ * S-4: a phone alert's button answers with its own text, which may be the choice's short word
+ * (shared/approvalCompact.ts); it answers for that choice, recorded and sent by its full label.
+ */
+function withButtonLabels(item: NotifyItem, answer: NotifyAnswer): NotifyAnswer {
+  if (item.ui !== 'options' || !item.choices?.length) return answer;
+  if ('choice' in answer) {
+    const label = choiceForButton(item, answer.choice);
+    return label && label !== answer.choice ? { ...answer, choice: label } : answer;
+  }
+  if ('picks' in answer && answer.picks.length === 1 && answer.picks[0]) {
+    const label = choiceForButton(item, answer.picks[0]);
+    return label && label !== answer.picks[0] ? { ...answer, picks: [label] } : answer;
+  }
+  return answer;
+}
+
+/** A released app, or an agent, can still answer with a bare pick where the option asks for words: it is refused and the card stays open. */
+function requireWords(item: NotifyItem, picks: readonly string[], words: string | undefined): void {
+  const bare = words?.trim() ? undefined : picks.find((pick, at) => needsText(item, at, pick));
+  if (bare === undefined) return;
+  throw new PaneError('ERR_NOTIFY_NEEDS_WORDS', `“${bare}” needs your words, so nothing was sent and the question is still open.`, 'Type what you want in the reply box, then send it.');
+}
+
+function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
+  const answer = withButtonLabels(item, given);
+  if ('picks' in answer) requireWords(item, answer.picks, answer.text);
+  if ('choice' in answer) requireWords(item, [answer.choice], answer.note);
   if ('picks' in answer) {
     const text = answer.text?.trim();
     // A built-in question's typed reply is the answer itself (J12).
@@ -2714,7 +2809,10 @@ function toResult(item: NotifyItem, answer: NotifyAnswer): NotifyResult {
     // A spoken or typed reply to an options question names a choice, or answers in its own words.
     const text = answer.text.trim();
     const choice = item.choices?.find(candidate => spokenForm(candidate.label) === spokenForm(text));
-    return { answer: choice?.label ?? text };
+    const word = choice ? undefined : compactText(item).words.findIndex(candidate => spokenForm(candidate.text) === spokenForm(text));
+    const named = choice?.label ?? (word !== undefined && word >= 0 ? item.choices?.[word]?.label : undefined);
+    if (named) requireWords(item, [named], undefined);
+    return { answer: named ?? text };
   }
   throw new Error(`That answer doesn't fit this ${item.ui} question.`);
 }

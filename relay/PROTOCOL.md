@@ -171,14 +171,20 @@ The relay accepts only the fields Pane sends, and each string at most
 - iOS `payload`: `eventId`, `hostProfileId`, `notifyId`, `paneId`,
   `sessionPaneId`, `panelId`, `notifyUi` (strings), `notifyClear` (boolean),
   `notifyChoices` (up to 3 strings), and `aps` with `alert` (`title`,
-  `body`), `sound`, `thread-id`, `category`, and `mutable-content` and
+  `subtitle`, `body`), `sound`, `thread-id`, `category`, and `mutable-content` and
   `content-available`, each set to 1. A widget update is a `background` push
   with only `eventId`, `hostProfileId` and `content-available`.
 - Android `message`: `token`, `notification` (`title`, `body`), `android`
   (`priority` `"high"`, `notification.tag`), and `data` with string values
   under `eventId`, `hostProfileId`, `notifyId`, `paneId`, `sessionPaneId`,
-  `panelId`, `notifyTag`, `notifyUi`, `notifyTitle`, `notifyBody`,
-  `notifyChoices` and `notifyClear`.
+  `panelId`, `notifyTag`, `notifyUi`, `notifyTitle`, `notifySubtitle`,
+  `notifyBody`, `notifyChoices` and `notifyClear`.
+
+A Notify question's alert reads its headline as the title, who asked as the
+subtitle (iOS `aps.alert.subtitle`, Android `data.notifySubtitle`), then its
+subhead. A relay older than the subtitle answers `bad-request`; the computer
+then sends the alert once more without it, and leaves it out of later alerts
+until it restarts, so no alert is lost to an older relay.
 
 The relay answers `{"t":"ok","req":"<n>","status":<provider HTTP status>,"body":"<provider body, at most 2 KiB>"}`
 when the provider answered, whatever its status, or

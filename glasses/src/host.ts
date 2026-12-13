@@ -4,7 +4,7 @@
 import { RemoteDaemonClient, RemoteRequestError, createFetchEventStreamTransport, type RemoteFetch } from '../../shared/remoteClient';
 import type { RemoteFetchResponse } from '../../shared/remoteClient/remoteDaemonClient';
 import { GLASSES_COMMANDS, decodeGlassesPairingCode, type GlassesPairResult } from '../../shared/types/glasses';
-import type { NotifyAnswer, NotifyRemoteCommand } from '../../shared/types/notify';
+import type { NotifyAnswer, NotifyAnswerCommand } from '../../shared/types/notify';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../shared/validation/boundaryDecoder';
 import {
   GlassesError,
@@ -235,6 +235,7 @@ const notifyStateSchema: BoundarySchema<NotifyCardState> = boundary.object({
     context: boundary.optional(boundary.string),
     choices: boundary.optional(boundary.array(boundary.object({ label: boundary.string }))),
     suggestions: boundary.optional(boundary.array(boundary.string)),
+    version: boundary.optional(boundary.number),
     state: boundary.enumeration('waiting', 'sent', 'answered', 'expired', 'info'),
     createdAt: boundary.number,
     source: boundary.object({ name: boundary.string, paneId: boundary.optional(boundary.string), panelId: boundary.optional(boundary.string) }),
@@ -779,7 +780,9 @@ export class HostConnection {
   }
 
   async answer(card: Card, answer: NotifyAnswer): Promise<void> {
-    const command: NotifyRemoteCommand = { type: 'answer', id: card.itemId, answer };
+    const command: NotifyAnswerCommand = { type: 'answer', id: card.itemId, answer };
+    // The version the card showed: the computer refuses an answer to a card its asker has since updated.
+    if (card.version !== undefined) command.version = card.version;
     await this.client.invoke('notify:remote-command', [command]);
   }
 

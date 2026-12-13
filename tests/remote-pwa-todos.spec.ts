@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import type { NotifyItem, NotifySharedState } from '../shared/types/notify';
+import type { NotifyItem, NotifyRemoteCommand, NotifySharedState } from '../shared/types/notify';
 import type { TodoAction, TodoActivity, TodoAttachment, TodoCreateInput, TodoDetail, TodoListRow, TodoRecord, TodosSnapshot } from '../shared/types/todos';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { emitRemoteHostEvent, openConnectedRemotePwa } from './remotePwaMock';
@@ -45,6 +45,8 @@ class TodoHost {
   items: NotifyItem[];
   revision = 1;
   commands: JsonValue[] = [];
+  /** Set by `update`: the host refuses an answer given to an earlier version, as the real one does. */
+  private version = 1;
   created: TodoCreateInput[] = [];
   acts: TodoAction[] = [];
   private nextNumber = 22;
@@ -98,6 +100,19 @@ class TodoHost {
 
   shared(): NotifySharedState {
     return { machine: 'devbox', epoch: 'e1', revision: this.revision, enabled: true, items: this.items, queue: this.items.filter(item => item.state === 'waiting').map(item => item.id), hidden: [] };
+  }
+
+  /** The asker updated Q-11 (`runpane notify --update`): the same item, reworded, one version on. */
+  update(title: string): void {
+    this.version += 1;
+    this.items = this.items.map(item => (item.id === APPROVAL ? { ...item, title, version: this.version, readyAgain: Date.now(), revision: { asked: '', whatChanged: ['Added GBP'], by: 'invoice-pdfs', at: Date.now() } } : item));
+    this.revision += 1;
+  }
+
+  /** Whether an answer command names the version Q-11 is at now; one that names none is taken, as from an older screen. */
+  takes(command: NotifyRemoteCommand): boolean {
+    const named = command.type === 'answer' ? command.version : undefined;
+    return named === undefined || named === this.version;
   }
 
   /** The person answered Q-11: it is sent, and T-12 is worked on again. */
@@ -162,6 +177,11 @@ async function openTodos(page: Page): Promise<TodoHost> {
       case 'notify:remote-snapshot': result = todoHost.shared(); break;
       case 'notify:remote-command':
         todoHost.commands.push(args[0] ?? null);
+        // SAFETY: the PWA sends one NotifyRemoteCommand.
+        if (!todoHost.takes((JSON.parse(raw) as { args: [NotifyRemoteCommand] }).args[0])) {
+          await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'ERR_NOTIFY_CHANGED', message: 'This question changed: invoice-pdfs updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.', next: 'Review the new version, then answer again.' } }) });
+          return;
+        }
         todoHost.answer();
         result = null;
         break;
@@ -324,11 +344,41 @@ test('R25: Answer opens the approval full screen, and Send returns to the to-do 
   await approval.getByText('EUR and USD', { exact: true }).click();
   await approval.getByTestId('approval-send').click();
   await expect.poll(() => todoHost.commands.length).toBe(1);
-  expect(todoHost.commands[0]).toMatchObject({ type: 'answer', id: APPROVAL });
+  // The answer names the version this screen showed, so the computer can refuse one for an earlier version.
+  expect(todoHost.commands[0]).toMatchObject({ type: 'answer', id: APPROVAL, version: 1 });
   await hostChanged(page);
   await expect(page.getByTestId('phone-todo-page')).toBeVisible();
   await expect(page.getByTestId('todo-chip-status')).toContainText('Working');
   await still(page, 'r25-working');
+});
+
+test('an answer to a question its asker has since updated is refused: the web app says so and shows the new version', async ({ page }) => {
+  const todoHost = await openTodos(page);
+  await page.locator('[data-testid="phone-todo-row"][data-todo="12"]').click();
+  await page.getByTestId('todo-thread-answer').click();
+  const approval = page.getByTestId('phone-todo-approval');
+  await expect(approval).toContainText(QUESTION);
+
+  // The computer has the new version; this screen has not heard (no event reaches it).
+  const reworded = 'Which currencies must the PDF support at launch, now that GBP is in scope?';
+  todoHost.update(reworded);
+  await approval.getByText('EUR and USD', { exact: true }).click();
+  await approval.getByTestId('approval-send').click();
+
+  await expect.poll(() => todoHost.commands.length).toBe(1);
+  expect(todoHost.commands[0]).toMatchObject({ type: 'answer', id: APPROVAL, version: 1 });
+  await expect(page.getByText(/This question changed: invoice-pdfs updated it/)).toBeVisible();
+  // Read again because of the refusal, with no event from the host: the new words, still waiting.
+  await expect(approval).toContainText(reworded);
+  await expect(approval).toContainText('Updated · ready again');
+  await still(page, 'changed-refused');
+  await page.getByRole('dialog', { name: 'Your answer was not sent' }).getByRole('button', { name: 'Close' }).last().click();
+
+  // Answering what is now shown is taken.
+  await approval.getByText('EUR and USD', { exact: true }).click();
+  await approval.getByTestId('approval-send').click();
+  await expect.poll(() => todoHost.commands.length).toBe(2);
+  expect(todoHost.commands[1]).toMatchObject({ type: 'answer', id: APPROVAL, version: 2 });
 });
 
 test('R28: browser back steps out approval → to-do → list → the Pane', async ({ page }) => {

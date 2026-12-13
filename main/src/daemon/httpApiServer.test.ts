@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, NATIVE_APP_WEBSOCKET_ORIGIN, type RemoteDaemonClientRecord, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry, teammatePaneCaller } from './commandRegistry';
 import { hashRemoteDaemonToken } from './auth';
+import type { WorkspaceSecretVerifier } from './workspacePassword';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { RecentWrites } from './recentWrites';
 import { PairingExchange } from './relay/pairingExchange';
 import { GlassesAccess } from './glassesAccess';
@@ -1062,6 +1064,111 @@ describe('PaneRemoteHttpApiServer', () => {
     expect(JSON.parse(zlib.gunzipSync(compressed.raw).toString('utf8'))).toEqual({ ok: true, result: sessions });
   });
 
+  it('strips duplicate buffers from remote terminal:getState responses', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:getState', async (panelId: string) => (
+      panelId === 'alt'
+        ? {
+            isInitialized: true,
+            isAlternateScreen: true,
+            scrollbackBuffer: 'unused-raw-scrollback',
+            alternateScreenBuffer: 'unused-raw-alt',
+            serializedBuffer: '\x1b[?1049hLIVE_FRAME',
+          }
+        : {
+            isInitialized: true,
+            isAlternateScreen: false,
+            scrollbackBuffer: 'normal-scrollback',
+            alternateScreenBuffer: 'stale-alt',
+          }
+    ));
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    const altRes = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:getState', args: ['alt'] }, 'secret-token');
+    expect(altRes.statusCode).toBe(200);
+    expect(altRes.body).toEqual({
+      ok: true,
+      result: {
+        isInitialized: true,
+        isAlternateScreen: true,
+        scrollbackBuffer: '',
+        alternateScreenBuffer: '',
+        serializedBuffer: '\x1b[?1049hLIVE_FRAME',
+      },
+    });
+
+    const normalRes = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:getState', args: ['normal'] }, 'secret-token');
+    expect(normalRes.statusCode).toBe(200);
+    expect(normalRes.body).toEqual({
+      ok: true,
+      result: {
+        isInitialized: true,
+        isAlternateScreen: false,
+        scrollbackBuffer: 'normal-scrollback',
+        alternateScreenBuffer: '',
+      },
+    });
+  });
+
+  it('scopes SSE terminal:output to visible panels once a client reports terminal visibility', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:setVisibility', async () => true);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    const stream = await openEventStream(server, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'scoped-runtime' });
+    expect((await stream.nextEvent()).event).toBe('ready');
+    expect((await stream.nextEvent()).event).toBe('heartbeat');
+
+    // Mark only panel-visible as visible for this runtime.
+    const vis = await requestJson(
+      server,
+      'POST',
+      '/invoke',
+      { channel: 'terminal:setVisibility', args: ['panel-visible', true, 'v1'], runtimeId: 'scoped-runtime' },
+      'secret-token',
+    );
+    expect(vis.statusCode).toBe(200);
+
+    server.getEventSink().send('terminal:output', { sessionId: 's1', panelId: 'panel-hidden', output: 'should-not-arrive' });
+    server.getEventSink().send('terminal:output', { sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' });
+
+    const received = await stream.nextEvent();
+    expect(JSON.parse(received.data.join('\n'))).toMatchObject({
+      channel: 'terminal:output',
+      args: [{ sessionId: 's1', panelId: 'panel-visible', output: 'must-arrive' }],
+    });
+    stream.close();
+  });
+
+  it('keeps a runtime\'s terminal viewers when its stale stream closes after it reconnected', async () => {
+    const clearViewers = vi.spyOn(terminalPanelManager, 'clearVisibilityViewersByPrefix').mockImplementation(() => undefined);
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+    const runtime = { 'X-Pane-Remote-Runtime-Id': 'phone-runtime' };
+
+    try {
+      // A half-open stream the phone gave up on, and the stream it reconnected with.
+      const stale = await openEventStream(server, 'secret-token', runtime);
+      const live = await openEventStream(server, 'secret-token', runtime);
+      await waitFor(() => server.getConnectedClients().length === 2);
+
+      stale.close();
+      await waitFor(() => server.getConnectedClients().length === 1);
+      expect(clearViewers).not.toHaveBeenCalled();
+
+      live.close();
+      await waitFor(() => server.getConnectedClients().length === 0);
+      expect(clearViewers.mock.calls).toEqual([['remote:client-1:phone-runtime']]);
+    } finally {
+      clearViewers.mockRestore();
+    }
+  });
+
   it('accepts browser SSE auth metadata from query params', async () => {
     const registry = new PaneCommandRegistry();
     const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
@@ -1544,7 +1651,10 @@ describe('workspace identity mode', () => {
     if (password !== undefined) headers.Authorization = `Bearer ${password}`;
     return headers;
   };
-  const passwordIs = (expected: string) => (secret: string) => (secret === expected ? 'valid' as const : 'invalid' as const);
+  const passwordIs = (expected: string): WorkspaceSecretVerifier => ({
+    check: async (secret) => (secret === expected ? 'valid' : 'invalid'),
+    isProved: (secret) => secret === expected,
+  });
 
   it('takes a linked computer\'s or phone\'s token from any login (D-51), and only the linked computer runs machine commands', async () => {
     const registry = new PaneCommandRegistry();
@@ -1616,7 +1726,7 @@ describe('workspace identity mode', () => {
   });
 
   it('answers 429 once the password check is throttled for a login', async () => {
-    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: () => 'throttled' }));
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: { check: async () => 'throttled', isProved: () => false } }));
     const response = await requestJson(server, 'POST', invokePath, invoke, undefined, as(owner, 'any guess'));
     expect(response.statusCode).toBe(429);
     expect(JSON.stringify(response.body)).toContain('ERR_WORKSPACE_PASSWORD_THROTTLED');
@@ -1638,6 +1748,52 @@ describe('workspace identity mode', () => {
     const stream = await openEventStream(server, 'correct horse', as(owner), '/serve-secret/events');
     await expect(stream.nextEvent()).resolves.toMatchObject({ event: 'ready' });
     stream.close();
+  });
+
+  it('keeps sending events to a client whose password was proved, without checking the password again', async () => {
+    let checks = 0;
+    const verifier = passwordIs('correct horse');
+    const counted: WorkspaceSecretVerifier = { ...verifier, check: (secret, login) => { checks += 1; return verifier.check(secret, login); } };
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: counted }));
+    const stream = await openEventStream(server, 'correct horse', as(owner), '/serve-secret/events');
+    await stream.nextEvent();
+    await stream.nextEvent();
+    const before = checks;
+
+    server.getEventSink().send('session:created', { id: 'session-1' });
+    await expect(stream.nextEvent()).resolves.toMatchObject({ event: 'daemon-event' });
+    expect(checks).toBe(before);
+    stream.close();
+  });
+
+  it('does not keep an event client that left while its password was still being checked', async () => {
+    let finishCheck: () => void = () => {};
+    let checking = false;
+    const slow: WorkspaceSecretVerifier = {
+      check: () => new Promise((resolve) => {
+        checking = true;
+        finishCheck = () => resolve('valid');
+      }),
+      isProved: () => true,
+    };
+    const server = await startWorkspaceServer(() => ownerOnly({ verifySecret: slow }));
+    const address = server.getAddress();
+    if (!address) throw new Error('Remote HTTP API server is not listening');
+    const request = http.request({
+      host: address.host,
+      port: address.port,
+      path: '/serve-secret/events',
+      method: 'GET',
+      headers: { ...as(owner, 'correct horse') },
+    });
+    request.on('error', () => {});
+    request.end();
+    await vi.waitFor(() => expect(checking).toBe(true));
+    request.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finishCheck();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(server.getConnectedClients()).toEqual([]);
   });
 
   it('counts only the owner\'s desktop as reading this computer\'s cards, never a teammate naming a machine', async () => {
@@ -1919,5 +2075,101 @@ describe('workspace identity mode', () => {
     const discovery = await requestJson(server, 'POST', '/invoke', { channel: 'runpane:workspaces:machines', args: [] }, 'secret-token', as(owner));
     expect(discovery.statusCode).toBe(403);
     expect(discovery.body).toMatchObject({ error: { code: 'ERR_WORKSPACE_DISCOVERY_OWNER_REQUIRED' } });
+  });
+});
+
+describe('stopping with kept-alive clients', () => {
+  const agents: http.Agent[] = [];
+  afterEach(() => {
+    for (const agent of agents.splice(0)) agent.destroy();
+  });
+
+  /** An agent that keeps every socket open until the server closes it, as a browser or Node's global agent would. */
+  function keepAliveAgent(): http.Agent {
+    const agent = new http.Agent({ keepAlive: true });
+    agents.push(agent);
+    return agent;
+  }
+
+  function send(
+    server: PaneRemoteHttpApiServer,
+    agent: http.Agent,
+    method: 'GET' | 'POST',
+    path: string,
+    body?: JsonValue,
+  ): Promise<{ statusCode: number; body: string }> {
+    const address = server.getAddress();
+    if (!address) throw new Error('Remote HTTP API server is not listening');
+    return new Promise((resolve, reject) => {
+      const headers: RequestHeaders = { Authorization: 'Bearer secret-token' };
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const request = http.request({ host: address.host, port: address.port, path, method, headers, agent }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => resolve({ statusCode: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        response.on('error', reject);
+      });
+      request.once('error', reject);
+      if (body !== undefined) request.write(JSON.stringify(body));
+      request.end();
+    });
+  }
+
+  async function timedStop(server: PaneRemoteHttpApiServer): Promise<number> {
+    const startedAt = Date.now();
+    await server.stop();
+    return Date.now() - startedAt;
+  }
+
+  it('returns promptly with a kept-alive client whose request already finished', async () => {
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));
+    await server.start();
+    const agent = keepAliveAgent();
+    await expect(send(server, agent, 'GET', '/health')).resolves.toMatchObject({ statusCode: 200 });
+
+    expect(await timedStop(server)).toBeLessThan(1000);
+  });
+
+  it('lets a request that is running when stop() starts answer, then closes its connection', async () => {
+    const registry = new PaneCommandRegistry();
+    let finish = () => {};
+    const started = new Promise<void>((resolveStarted) => {
+      registry.register('sessions:get-all', () => new Promise((resolve) => {
+        finish = () => resolve([{ id: 'session-1' }]);
+        resolveStarted();
+      }));
+    });
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    await server.start();
+    const answer = send(server, keepAliveAgent(), 'POST', '/invoke', { channel: 'sessions:get-all', args: [] });
+    await started;
+
+    const stopped = timedStop(server);
+    setTimeout(() => finish(), 100);
+    await expect(answer).resolves.toEqual({ statusCode: 200, body: JSON.stringify({ ok: true, result: [{ id: 'session-1' }] }) });
+    expect(await stopped).toBeLessThan(1000);
+  });
+
+  it('closes a connection whose request is still running once the grace period ends', async () => {
+    const registry = new PaneCommandRegistry();
+    const started = new Promise<void>((resolveStarted) => {
+      registry.register('sessions:get-all', () => {
+        resolveStarted();
+        return new Promise(() => {});
+      });
+    });
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()), { stopGraceMs: 300 });
+    await server.start();
+    const answer = send(server, keepAliveAgent(), 'POST', '/invoke', { channel: 'sessions:get-all', args: [] });
+    const outcome = answer.then(() => 'answered', () => 'cut off');
+    await started;
+
+    const stopped = timedStop(server);
+    const early = await Promise.race([outcome, new Promise((resolve) => setTimeout(() => resolve('still open'), 150))]);
+    expect(early).toBe('still open');
+    const elapsed = await stopped;
+    expect(elapsed).toBeGreaterThanOrEqual(250);
+    expect(elapsed).toBeLessThan(1500);
+    await expect(outcome).resolves.toBe('cut off');
   });
 });

@@ -48,8 +48,11 @@ internal data class Machine(
 
 internal data class Unreachable(val since: String, val note: String)
 
-/** Home's four counts. Null is a count the phone can't vouch for: it draws as a dash. */
-internal data class Counts(val all: Int?, val needs: Int?, val working: Int?, val ready: Int?)
+/**
+ * Home's four counts (All panes, Needs you, Working, Pinned), and Ready, which the Needs you widget
+ * still draws. Null is a count the phone can't vouch for: it draws as a dash.
+ */
+internal data class Counts(val all: Int?, val needs: Int?, val working: Int?, val ready: Int?, val pinned: Int?)
 
 internal data class WidgetSnapshot(
   val updatedAt: Long,
@@ -68,7 +71,7 @@ internal data class WidgetSnapshot(
       updatedAt = 0,
       state = SnapshotState.Loading,
       unreachable = null,
-      counts = Counts(null, null, null, null),
+      counts = Counts(null, null, null, null, null),
       machines = emptyList(),
       pinned = emptyList(),
       recent = emptyList(),
@@ -114,7 +117,13 @@ internal data class WidgetSnapshot(
         unreachable = root.optJSONObject("unreachable")?.let {
           Unreachable(since = string(it, "since") ?: "earlier", note = string(it, "note") ?: "Can't reach your computer.")
         },
-        counts = Counts(count(counts, "all"), count(counts, "needs"), count(counts, "working"), count(counts, "ready")),
+        counts = Counts(
+          all = count(counts, "all"),
+          needs = count(counts, "needs"),
+          working = count(counts, "working"),
+          ready = count(counts, "ready"),
+          pinned = count(counts, "pinned"),
+        ),
         machines = list(root, "machines", ::machine),
         pinned = list(root, "pinned", ::paneRow),
         recent = list(root, "recent", ::paneRow),

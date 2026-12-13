@@ -1,3 +1,4 @@
+import { isReadStateChange } from '../../../shared/sessionUnread';
 import { create } from 'zustand';
 import { API, type IPCResponse } from '../utils/api';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
@@ -68,6 +69,8 @@ const READS_FOR_EVENT = {
   'permission:resolved': ['permissions'],
   'notify:shared-changed': ['notify'],
   'remote:settings-changed': [],
+  // A profile changed there; the main process syncs profiles, and the sidebar lists need nothing (T-63 PR 6).
+  'profiles:changed': [],
   // A Session member's report, for the main process's Session journal; nothing to refresh here.
   'workspace:entry': [],
   // Machine health is read by the Resources page itself; the sidebar lists need nothing.
@@ -236,7 +239,25 @@ const EMPTY_SNAPSHOT: MachineSnapshot = { projects: [], sessions: [], statuses: 
  * arrive. A resync re-reads that machine whole. Each list has at most one read in flight;
  * events that arrive meanwhile read it once more when it settles. Returns the stop function.
  */
+let feedUsers = 0;
+let stopFeed: (() => void) | undefined;
+
+/** The sidebar and open @ menus share the same machine subscriptions. */
 export function startAllMachinesFeed(): () => void {
+  stopFeed ??= connectAllMachinesFeed();
+  feedUsers += 1;
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    feedUsers -= 1;
+    if (feedUsers !== 0) return;
+    stopFeed?.();
+    stopFeed = undefined;
+  };
+}
+
+function connectAllMachinesFeed(): () => void {
   const pending = new Map<string, { keys: Set<ReadKey>; timer: ReturnType<typeof setTimeout> }>();
   /** `<machine id>\n<list>` of each read in flight, and of each one asked for again meanwhile. */
   const inFlight = new Set<string>();
@@ -336,6 +357,8 @@ export function startAllMachinesFeed(): () => void {
   const onEvent = (event: MachineConnectionsEvent) => {
     if (event.type === 'machines') setMachines(event.machines);
     else if (event.type === 'resync') schedule(event.machineId, ALL_READS);
+    // A view or a reply changes only a Session's read state: its list, not its activity.
+    else if (isReadStateChange(event)) schedule(event.machineId, ['sessions']);
     else schedule(event.machineId, READS_FOR_EVENT[event.channel] ?? ALL_READS);
   };
 

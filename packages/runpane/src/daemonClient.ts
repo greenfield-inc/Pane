@@ -1,9 +1,9 @@
+import { getPanePanelId, getPaneSessionId, resolvePaneDir } from './env';
 import { createHash, X509Certificate } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import tls, { type PeerCertificate } from 'node:tls';
@@ -23,8 +23,8 @@ interface PaneDaemonRequestFrame {
  * only to refuse what an agent may not do (Autopilot answering an approval), never to grant.
  */
 function daemonCaller(env: NodeJS.ProcessEnv = process.env): PaneDaemonRequestFrame['caller'] {
-  const paneId = env.PANE_SESSION_ID?.trim();
-  const panelId = env.PANE_PANEL_ID?.trim();
+  const paneId = getPaneSessionId(env);
+  const panelId = getPanePanelId(env);
   if (!paneId && !panelId) return undefined;
   const caller: NonNullable<PaneDaemonRequestFrame['caller']> = {};
   if (paneId) caller.paneId = paneId;
@@ -76,6 +76,8 @@ interface InvokeOptions {
   thisMachine?: boolean;
   /** `Infinity` waits as long as the call takes, for requests that wait on a person. */
   timeoutMs?: number;
+  /** `timeoutMs` covers all of a machine's routes together. Otherwise each route gets that long. */
+  oneDeadline?: boolean;
   eventInclude?: string[] | null;
 }
 
@@ -152,8 +154,45 @@ function doctorCommand(paneDir: string | undefined): string {
   return `\`runpane doctor --pane-dir ${/^[\w./:@\\-]+$/.test(paneDir) ? paneDir : `'${paneDir.replace(/'/g, `'\\''`)}'`}\``;
 }
 
+/**
+ * How soon a running Pane re-creates a deleted Unix socket: PANE_DAEMON_SOCKET_CHECK_INTERVAL_MS
+ * in main/src/daemon/server.ts. The Python CLI quotes the same number (`daemon_client.py`).
+ */
+const DAEMON_SOCKET_RECREATE_SECONDS = 5;
+
+/**
+ * No socket where Pane listens. Either Pane is not running, or something deleted its socket while
+ * it ran (a /tmp cleanup); a running Pane re-creates it within seconds, and an older one only on
+ * restart. The wording matches the Python CLI's.
+ */
+function missingUnixSocketError(socketPath: string, appDirectory: string, paneDir: string | undefined): PaneDaemonClientError {
+  return new PaneDaemonClientError(
+    `No Pane daemon socket at ${socketPath} (ENOENT). Pane is not running for ${appDirectory}, or its socket was deleted while it ran; a running Pane re-creates it within ${DAEMON_SOCKET_RECREATE_SECONDS} s. Nothing was changed.`,
+    'ENOENT',
+    true,
+    `Open Pane on this machine. If it is already open, wait ${DAEMON_SOCKET_RECREATE_SECONDS} s and try again; if it still fails, quit and reopen Pane. Then check the connection with ${doctorCommand(paneDir)}.`,
+  );
+}
+
+/** Why runpane could not reach Pane at all; nothing reached Pane. */
+function connectError(endpoint: PaneDaemonEndpoint, appDirectory: string, error: NodeJS.ErrnoException, paneDir: string | undefined): PaneDaemonClientError {
+  // Pane creates its data folder on first launch, so without one Pane has never run here.
+  const paneHasRun = fs.existsSync(appDirectory);
+  if (endpoint.transport === 'unix' && error.code === 'ENOENT' && paneHasRun) {
+    return missingUnixSocketError(endpoint.path, appDirectory, paneDir);
+  }
+  return new PaneDaemonClientError(
+    `Could not connect to Pane daemon at ${endpoint.path} (${error.code ?? error.message}). Pane is not running for ${appDirectory}, or it was started with a different PANE_DIR. Nothing was changed.`,
+    error.code ?? 'ERR_RUNPANE_DAEMON_CONNECT_FAILED',
+    true,
+    paneHasRun
+      ? `Open Pane on this machine, then check the connection with ${doctorCommand(paneDir)}.`
+      : `Pane has not run on this machine yet. Install Pane from https://runpane.com (free), open it, then restart this agent session so its Pane tools connect.`,
+  );
+}
+
 export function resolvePaneDirectory(paneDir?: string): string {
-  return paneDir ?? process.env.PANE_DIR ?? process.env.FOOZOL_DIR ?? path.join(os.homedir(), '.pane');
+  return resolvePaneDir(paneDir);
 }
 
 export function getPaneDaemonEndpoint(appDirectory: string, platform: NodeJS.Platform = process.platform): PaneDaemonEndpoint {
@@ -346,7 +385,8 @@ function routeName(route: RemoteRoute): string {
 /**
  * Calls `channel` on another machine's Pane. Routes are tried in order: one that does not connect,
  * whose Pane is not running, or that refuses the credential gives way to the next. A request that
- * reached a Pane never goes to a second route, so nothing runs twice.
+ * reached a Pane never goes to a second route, so nothing runs twice. Each
+ * route gets `timeoutMs`, or with `oneDeadline` they share it.
  */
 export async function invokeRemoteDaemon<T>(
   target: RemoteDaemonTarget,
@@ -354,6 +394,7 @@ export async function invokeRemoteDaemon<T>(
   args: unknown[],
   resultSchema: BoundarySchema<T>,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  oneDeadline = false,
 ): Promise<T> {
   // The caller goes to other machines too, so their guard refuses what this tab may not do (D-66).
   const body: RemoteInvokeBody = { channel, args };
@@ -372,13 +413,14 @@ export async function invokeRemoteDaemon<T>(
       'Add a route in Pane: Settings › Remote Access › Computers › Add route.',
     );
   }
+  const deadline = Date.now() + timeoutMs;
   const missed: string[] = [];
   let refusal: PaneDaemonClientError | undefined;
   for (const [index, route] of routes.entries()) {
     const headers: InvokeHeaders = { 'Content-Type': 'application/json' };
     if (route.token) headers.Authorization = `Bearer ${route.token}`;
     const last = index === routes.length - 1;
-    const outcome = await postRoute(route, target.machine, headers, text, timeoutMs, last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
+    const outcome = await postRoute(route, target.machine, headers, text, oneDeadline ? Math.max(1, deadline - Date.now()) : timeoutMs, last ? undefined : route.kind === 'lan' ? LAN_ROUTE_CONNECT_TIMEOUT_MS : ROUTE_CONNECT_TIMEOUT_MS);
     const answer = readRouteOutcome(target.machine, route, channel, timeoutMs, outcome);
     if (!('missed' in answer)) {
       answeredRoutes.set(target, route);
@@ -464,7 +506,7 @@ export async function invokeDaemon<T>(
   options: InvokeOptions = {},
 ): Promise<T> {
   if (routedTarget && !options.thisMachine) {
-    const result = await invokeRemoteDaemon(routedTarget, channel, args, boundary.optional(boundary.json), options.timeoutMs);
+    const result = await invokeRemoteDaemon(routedTarget, channel, args, boundary.optional(boundary.json), options.timeoutMs, options.oneDeadline);
     return decodeResult(channel, withRoutedMachineHints(result), resultSchema);
   }
   const appDirectory = resolvePaneDirectory(options.paneDir);
@@ -553,15 +595,7 @@ export async function invokeDaemon<T>(
           false,
           `Check whether the command took effect before running it again; then check the connection with ${doctorCommand(options.paneDir)}.`,
         )
-        : new PaneDaemonClientError(
-          `Could not connect to Pane daemon at ${endpoint.path} (${error.code ?? error.message}). Pane is not running for ${appDirectory}, or it was started with a different PANE_DIR. Nothing was changed.`,
-          code,
-          true,
-          // Pane creates its data folder on first launch, so without one Pane has never run here.
-          fs.existsSync(appDirectory)
-            ? `Open Pane on this machine, then check the connection with ${doctorCommand(options.paneDir)}.`
-            : `Pane has not run on this machine yet. Install Pane from https://runpane.com (free), open it, then restart this agent session so its Pane tools connect.`,
-        ) });
+        : connectError(endpoint, appDirectory, error, options.paneDir) });
     });
 
     socket.once('close', () => {

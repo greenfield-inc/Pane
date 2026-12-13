@@ -12,7 +12,6 @@ import type { Project } from '../types/project';
 export function useActiveProjectEnvironment(): ProjectEnvironment | undefined {
   const projectId = useSessionStore((state) => {
     if (!state.activeSessionId) return undefined;
-    if (state.activeMainRepoSession?.id === state.activeSessionId) return state.activeMainRepoSession.projectId;
     return state.sessions.find((session) => session.id === state.activeSessionId)?.projectId;
   });
   const [environment, setEnvironment] = useState<ProjectEnvironment | undefined>(undefined);

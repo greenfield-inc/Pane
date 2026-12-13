@@ -6,7 +6,7 @@ import type { AutopilotSnapshot, AutopilotStackEntry } from '@shared/types/autop
 import type { NotifyItem } from '@shared/types/notify';
 
 import {
-  answerBar,
+  autopilotEntries,
   autopilotRowState,
   autopilotUnsupported,
   cardState,
@@ -64,6 +64,35 @@ describe('home\'s Autopilot row', () => {
     expect(autopilotRowState(snapshot({ state: 'stopped' }))).toEqual({ kind: 'start' });
     expect(autopilotRowState(snapshot({ state: 'paused' }))).toEqual({ kind: 'paused' });
     expect(autopilotRowState(snapshot())).toEqual({ kind: 'open', count: 2 });
+  });
+
+  it('shows a bar for the connected computer only while its Autopilot is on', () => {
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot() }], 'mac')).toEqual([{ machineKey: 'mac', snapshot: snapshot(), here: true }]);
+    // Off (or a computer paired Read only, which answers as off), not read yet, or older than Autopilot.
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot({ enabled: false }) }], 'mac')).toEqual([]);
+    expect(autopilotEntries([{ key: 'mac', snapshot: undefined }], 'mac')).toEqual([]);
+    // On but never started still shows: the bar is where Start is.
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot({ state: 'stopped', panelId: null }) }], 'mac')).toHaveLength(1);
+  });
+
+  it('on All, shows a bar per computer with Autopilot on, the connected one first', () => {
+    const machines = [
+      { key: 'studio', snapshot: snapshot({ state: 'paused' }) },
+      { key: 'linux', snapshot: snapshot({ enabled: false }) },
+      { key: 'mac', snapshot: snapshot() },
+      { key: 'old', snapshot: undefined },
+    ];
+    expect(autopilotEntries(machines, 'mac').map(entry => [entry.machineKey, entry.here])).toEqual([['mac', true], ['studio', false]]);
+    // The connected computer has it off: another computer's bar still shows.
+    expect(autopilotEntries(machines, 'linux').map(entry => [entry.machineKey, entry.here])).toEqual([['studio', false], ['mac', false]]);
+  });
+
+  it('drops another computer\'s bar once that computer stops answering', () => {
+    // Its last good snapshot said Running; the read after it failed, so nothing vouches for that now.
+    const machines = [{ key: 'mac', snapshot: snapshot() }, { key: 'studio', snapshot: snapshot(), unanswered: true }];
+    expect(autopilotEntries(machines, 'mac').map(entry => entry.machineKey)).toEqual(['mac']);
+    // It answers again: the bar is back.
+    expect(autopilotEntries([{ key: 'mac', snapshot: snapshot() }, { key: 'studio', snapshot: snapshot(), unanswered: false }], 'mac').map(entry => entry.machineKey)).toEqual(['mac', 'studio']);
   });
 
   it('says why Start can\'t run and what to do', () => {
@@ -125,14 +154,6 @@ describe('the approval full screen', () => {
     expect(docBackLabel(own)).toBe('Autopilot');
     expect(fileName('/pane/autopilot/runs/1/docs/close-out.html')).toBe('close-out.html');
   });
-
-  it('puts two options in the bottom bar, asks to pick from more, and takes text for an open question', () => {
-    expect(answerBar(decisionModel(item()), { kind: 'open' })).toBe('buttons');
-    const three = item({ choices: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] });
-    expect(answerBar(decisionModel(three), { kind: 'open' })).toBe('pick');
-    expect(answerBar(decisionModel(item({ ui: 'ask', choices: undefined })), { kind: 'open' })).toBe('text');
-    expect(answerBar(decisionModel(item({ state: 'answered' })), cardState(item({ state: 'answered' })))).toBe('none');
-  });
 });
 
 describe('a card\'s state', () => {
@@ -157,7 +178,6 @@ describe('a card\'s state', () => {
   it('answers a worker\'s question like any other', () => {
     const asked = item({ ui: 'ask', choices: undefined, originKind: 'worker', title: 'Q-39: run the script?' });
     expect(cardState(asked)).toEqual({ kind: 'open' });
-    expect(answerBar(decisionModel(asked), cardState(asked))).toBe('text');
   });
 
   it('takes no answer for an older machine\'s mirror, a prompt only the terminal can answer, or a gone item', () => {

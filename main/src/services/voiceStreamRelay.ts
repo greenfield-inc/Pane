@@ -7,6 +7,7 @@
 import WebSocket, { type RawData } from 'ws';
 import { buildDeepgramListenUrl, DEEPGRAM_LISTEN_ENDPOINT, type VoiceStreamErrorCode } from '../../../shared/voice/deepgramLive';
 import { voiceKeyProblem } from '../../../shared/voice/voiceKeys';
+import type { VoiceDictationLanguage } from '../../../shared/types/voiceTranscription';
 
 const OPEN = 1;
 const CONNECTING = 0;
@@ -52,15 +53,19 @@ function refuse(client: VoiceRelayClient, { code, message }: Refusal): void {
 export function relayDeepgramLive(
   client: VoiceRelayClient,
   deepgramApiKey: string,
-  endpoint: string = DEEPGRAM_LISTEN_ENDPOINT,
-  onOpen?: () => void,
+  { endpoint = DEEPGRAM_LISTEN_ENDPOINT, language, onOpen }: {
+    endpoint?: string;
+    /** The dictation language saved on this computer. */
+    language: VoiceDictationLanguage;
+    onOpen?: () => void;
+  },
 ): void {
   const keyProblem = voiceKeyProblem('deepgramApiKey', deepgramApiKey);
   if (keyProblem) {
     refuse(client, { code: 'ERR_VOICE_KEY_INVALID', message: `The Deepgram key saved on this computer can't be used. ${keyProblem.message} ${KEY_FIX}` });
     return;
   }
-  const upstream = new WebSocket(buildDeepgramListenUrl(endpoint), {
+  const upstream = new WebSocket(buildDeepgramListenUrl({ endpoint, language }), {
     headers: {
       Authorization: `Token ${deepgramApiKey}`,
     },

@@ -52,6 +52,7 @@ export function TodosRailButton({ buttonClass, activeClass, idleClass }: { butto
     <button
       type="button"
       data-testid="compact-todos"
+      data-sidebar-destination
       data-compact-rail-item
       onClick={toggleTodos}
       aria-pressed={nav.open}

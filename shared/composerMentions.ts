@@ -24,6 +24,7 @@
  * SOFTWARE.
  */
 import { insertRankedSearchResult, normalizeSearchQuery, scoreQueryMatch, type RankedSearchResult } from './searchRanking';
+import { sessionMentionText } from './sessionMentions';
 import type { ChatTabCommand, ChatTabMentions } from './types/chatTab';
 
 /**
@@ -217,7 +218,7 @@ export function applyPick(text: string, trigger: ComposerTrigger, reference: str
 export interface ComposerMark { start: number; end: number }
 
 /** Moves marks with an edit. Editing inside a mark, or typing onto its end, removes it. */
-export function moveMarks(marks: readonly ComposerMark[], previous: string, next: string): ComposerMark[] {
+export function moveMarks<Mark extends ComposerMark>(marks: readonly Mark[], previous: string, next: string): Mark[] {
   if (previous === next || !marks.length) return [...marks];
   const limit = Math.min(previous.length, next.length);
   let start = 0;
@@ -229,7 +230,7 @@ export function moveMarks(marks: readonly ComposerMark[], previous: string, next
   const delta = next.length - previous.length;
   return marks.flatMap(mark => {
     if (mark.end < start || (mark.end === start && !/^\S/.test(added || next.slice(start, start + 1)))) return [mark];
-    if (mark.start > end || (mark.start === end && !/\S$/.test(added || next.slice(0, start)))) return [{ start: mark.start + delta, end: mark.end + delta }];
+    if (mark.start > end || (mark.start === end && !/\S$/.test(added || next.slice(0, start)))) return [{ ...mark, start: mark.start + delta, end: mark.end + delta }];
     return [];
   });
 }
@@ -268,7 +269,8 @@ export function messageReferences(text: string, names: ReadonlySet<string>): Mes
 }
 
 /** `text` cut at its references, in order. */
-export function referenceSegments(text: string, names: ReadonlySet<string>): Array<{ text: string; start: number; reference?: MessageReference }> {
+export function referenceSegments(prompt: string, names: ReadonlySet<string>): Array<{ text: string; start: number; reference?: MessageReference }> {
+  const text = sessionMentionText(prompt);
   const segments: Array<{ text: string; start: number; reference?: MessageReference }> = [];
   let at = 0;
   for (const reference of messageReferences(text, names)) {

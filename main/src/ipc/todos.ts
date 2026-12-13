@@ -10,6 +10,7 @@ import {
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { paneCommandCaller, type IpcMainHandleLike, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { isKnownZone, isoInZone } from '../services/todos/snoozeClock';
+import { askedCardFields, checkCardFields } from './notify';
 import type { TodoActor, TodoService } from '../services/todos/todoService';
 import { requireTodosOn } from '../services/todos/todosFeature';
 import type { AppConfig } from '../types/config';
@@ -43,6 +44,11 @@ function requireTodoService(services: Pick<TodoHandlerServices, 'todoService' | 
 }
 
 const optionalString = boundary.optional(boundary.string);
+
+/** The card check's warnings ride on the result only when there are some, so the JSON stays as before otherwise. */
+function withWarnings<Result extends object>(result: Result, warnings: readonly string[]): Result & { warnings?: string[] } {
+  return warnings.length ? { ...result, warnings: [...warnings] } : result;
+}
 const optionalStrings = boundary.optional(boundary.array(boundary.string));
 const optionalNumbers = boundary.optional(boundary.array(boundary.number));
 const attachmentKind = boundary.optional(boundary.enumeration(...TODO_ATTACHMENT_KINDS));
@@ -275,23 +281,30 @@ export function registerTodoHandlers(ipcMain: IpcMainHandleLike, services: TodoH
   });
 
   register('runpane:todos:ask', async (value: PaneCommandValue): Promise<RunpaneTodoAskResult> => {
-    const request = decodeBoundary(value, boundary.object({ todo: boundary.string, question: boundary.string, ...callerField }));
-    const todoNumber = requireRef(request.todo);
-    const result = await service().ask(todoNumber, request.question, agentActor(request.callerPanelId));
-    return { ok: true, todo: todoRef(todoNumber), routedTo: result.routedTo, approvalId: result.approvalId ?? null };
+    const { todo, question, callerPanelId, ...card } = decodeBoundary(value, boundary.object({ todo: boundary.string, question: boundary.string, ...askedCardFields, ...callerField }));
+    checkCardFields(card);
+    const todoNumber = requireRef(todo);
+    const result = await service().ask(todoNumber, question, agentActor(callerPanelId), card);
+    return withWarnings({ ok: true, todo: todoRef(todoNumber), routedTo: result.routedTo, approvalId: result.approvalId ?? null }, result.warnings);
   });
 
   register('runpane:todos:comment', async (value: PaneCommandValue): Promise<RunpaneTodoCommentResult> => {
-    const request = decodeBoundary(value, boundary.object({ todo: boundary.string, body: boundary.string, escalate: boundary.optional(boundary.boolean), ...callerField }));
-    const todoNumber = requireRef(request.todo);
-    const activity = await service().comment(todoNumber, request.body, agentActor(request.callerPanelId), { escalate: request.escalate });
-    return { ok: true, todo: todoRef(todoNumber), activityId: activity.id };
+    const { todo, body, escalate, callerPanelId, ...card } = decodeBoundary(value, boundary.object({ todo: boundary.string, body: boundary.string, escalate: boundary.optional(boundary.boolean), ...askedCardFields, ...callerField }));
+    const hasCard = Object.values(card).some(field => field !== undefined);
+    if (hasCard && !escalate) throw new PaneError('ERR_TODO_CARD_NEEDS_ESCALATE', 'The title, context, choices and questions are for the person\'s card, which only --escalate raises. Nothing was posted.', `Pass --escalate when you can't settle the question, or post the comment without the card fields.`);
+    checkCardFields(card);
+    const todoNumber = requireRef(todo);
+    const warnings: string[] = [];
+    const activity = await service().comment(todoNumber, body, agentActor(callerPanelId), { escalate, card: hasCard ? card : undefined, warnings });
+    return withWarnings({ ok: true, todo: todoRef(todoNumber), activityId: activity.id }, warnings);
   });
 
   register('runpane:todos:review', async (value: PaneCommandValue): Promise<RunpaneTodoReviewResult> => {
     const request = decodeBoundary(value, boundary.object({ todo: boundary.string, summary: optionalString, noAttachments: optionalString, ...callerField }));
     const result = await service().review(requireRef(request.todo), { summary: request.summary, noAttachments: request.noAttachments }, agentActor(request.callerPanelId));
-    return { ok: true, todo: runpaneTodo(service(), result.todo.number), approvalId: result.approvalId };
+    const reply: RunpaneTodoReviewResult = { ok: true, todo: runpaneTodo(service(), result.todo.number), approvalId: result.approvalId };
+    if (result.warnings?.length) reply.warnings = result.warnings;
+    return reply;
   });
 
   register('runpane:todos:done', (value: PaneCommandValue): RunpaneTodoResult => {

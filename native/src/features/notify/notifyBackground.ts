@@ -28,7 +28,7 @@ import { commandForAction, IOS_BUTTONS_OPEN_APP, NOTIFY_CATEGORY, notifyCategori
 const TASK = 'pane-notify-background';
 const ANDROID_CHANNEL = 'pane-notify';
 const opensApp = Platform.OS === 'ios' && IOS_BUTTONS_OPEN_APP;
-// Presses already handled; declared before the launch response below is answered.
+// Presses already handled, by alert and button; declared before the launch response below is answered.
 const answered = new Set<string>();
 
 const setup = (async () => {
@@ -88,9 +88,10 @@ async function answerFromAlert(response: Notifications.NotificationResponse): Pr
 
 /** A short local alert, only when a button's answer didn't surely reach the agent. */
 async function postNotice(push: NotifyPush, title: string | null, result: Exclude<NotifySendResult, { status: 'sent' }>): Promise<void> {
-  // Tapping it opens the question while it may still be waiting or its answer needs checking, otherwise the Pane.
+  // Tapping it opens the question while it may still be waiting (a changed one does, with its new
+  // version to read) or its answer needs checking, otherwise the Pane.
   const data: Record<string, string> = { hostProfileId: push.host, [LOUD_NOTICE]: '1' };
-  if (result.status !== 'refused') data.notifyId = push.notifyId;
+  if (result.status !== 'refused' || result.changed) data.notifyId = push.notifyId;
   if (push.paneId) data.paneId = push.paneId;
   await Notifications.scheduleNotificationAsync({
     content: { title: title || 'Pane', body: result.message, data, sound: 'default' },
@@ -140,6 +141,10 @@ async function handBackGrant(payload: unknown): Promise<boolean> {
 /** Android: draw the question's alert, with its buttons, from the data-only message. */
 async function showAndroidAlert(push: NotifyPush): Promise<void> {
   await setup;
+  // The host's tag, so a later alert for the same question replaces this one.
+  const identifier = push.tag ?? push.notifyId;
+  // The question waits again (an Undo, or a new version): its buttons answer once more.
+  for (const key of answered) if (key.startsWith(`${identifier}:`)) answered.delete(key);
   let categoryIdentifier: string | undefined;
   if (push.ui === 'approve') categoryIdentifier = NOTIFY_CATEGORY.approve;
   if (push.ui === 'ask') categoryIdentifier = NOTIFY_CATEGORY.ask;
@@ -151,13 +156,14 @@ async function showAndroidAlert(push: NotifyPush): Promise<void> {
   // The routing keys again, so a tap or a button finds the question.
   const data: Record<string, string | string[]> = { hostProfileId: push.host, notifyId: push.notifyId, notifyChoices: push.choices };
   if (push.ui) data.notifyUi = push.ui;
+  if (push.version !== undefined) data.notifyVersion = String(push.version);
   if (push.paneId) data.paneId = push.paneId;
   if (push.sessionPaneId) data.sessionPaneId = push.sessionPaneId;
   if (push.panelId) data.panelId = push.panelId;
   await Notifications.scheduleNotificationAsync({
-    // The host's tag, so a later alert for the same question replaces this one.
-    identifier: push.tag ?? push.notifyId,
-    content: { title: push.title, body: push.body, data, categoryIdentifier, sound: 'default' },
+    identifier,
+    // Who asked goes in the header (Android's sub-text); expanded, the alert shows the whole body.
+    content: { title: push.title, ...(push.subtitle ? { subtitle: push.subtitle } : {}), body: push.body, data, categoryIdentifier, sound: 'default' },
     trigger: { channelId: ANDROID_CHANNEL },
   });
 }

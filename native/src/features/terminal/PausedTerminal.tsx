@@ -34,7 +34,8 @@ export function PausedTerminal({ panelId, mark, resuming, onResume }: {
     <View testID="paused-terminal" style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
       <View
         testID="paused-bar"
-        style={[styles.bar, { backgroundColor: theme.colors.surfaceRaised, borderBottomColor: theme.colors.border }]}
+        // Its raised fill sets it apart from the terminal, with no line under it.
+        style={[styles.bar, { backgroundColor: theme.colors.surfaceRaised }]}
       >
         <PausedBadge />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={styles.label} accessibilityRole="header">
@@ -88,7 +89,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   dimmed: { opacity: DIMMED_OPACITY },
   // The desktop banner: h-34 px-3.5, a pause glyph, the label, Resume on the right.
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingLeft: 14, paddingRight: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingLeft: 14, paddingRight: 8 },
   label: { flex: 1 },
   bold: { fontWeight: '600' },
   resume: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 28, paddingHorizontal: 10 },

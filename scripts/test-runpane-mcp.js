@@ -14,7 +14,7 @@ const { after } = require('node:test');
 const rootDir = path.resolve(__dirname, '..');
 const runpaneDir = path.join(rootDir, 'packages', 'runpane');
 const dist = (file) => path.join(runpaneDir, 'dist', file);
-const sdk = (subpath) => require(require.resolve(`@modelcontextprotocol/sdk/${subpath}`, { paths: [runpaneDir] }));
+const sdk = (subpath) => require(require.resolve(`@modelcontextprotocol/sdk/${subpath}`, { paths: [rootDir] }));
 const { Client } = sdk('client/index.js');
 const { StdioClientTransport } = sdk('client/stdio.js');
 const Ajv = require(require.resolve('ajv', { paths: [rootDir] }));
@@ -239,6 +239,19 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   const parsed = parseRunpaneArgs(argv);
   assert.deepEqual([parsed.todoArgs, parsed.doneWhen, parsed.noStart], [['- Fix the sheet'], ['Opens with ?', 'Approvals work'], true]);
   assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', 'T-12', '- done', '--escalate', '--json']);
+  // T-147: the card fields go as notify's JSON flags.
+  const cardChoices = [{ label: 'Accept', detail: 'Clear error', recommended: true }, { label: 'Wait' }];
+  assert.deepEqual(
+    buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: 'Not mine to say.', escalate: true, title: 'Retire old names?', context: 'It bends D-474.', choices: cardChoices }),
+    ['todos', 'comment', 'T-12', 'Not mine to say.', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json'],
+  );
+  assert.deepEqual(
+    buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
+    ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
+  );
+  // Fix round 1: asking an agent requester is plain text; the schema says the card fields are only for the person.
+  assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
+  assert.match(byName('todos_ask').description, /never an approval/);
   // todos_snooze takes the same --until text as the CLI, which reads it in its own zone (round 9, T-17).
   assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);
@@ -261,7 +274,11 @@ test('notify types its inputs, so a model passes choices as objects, and needs n
   assert.equal(choices.maxItems, 9);
   assert.equal(choices.items.type, 'object');
   assert.deepEqual(choices.items.required, ['label']);
-  assert.deepEqual(Object.keys(choices.items.properties).sort(), ['detail', 'label', 'recommended', 'was']);
+  assert.deepEqual(Object.keys(choices.items.properties).sort(), ['detail', 'label', 'needsText', 'recommended', 'short', 'was']);
+  assert.equal(choices.items.properties.short.maxLength, 12);
+  const { headline, subhead } = notify.inputSchema.properties;
+  assert.equal(headline.maxLength, 40);
+  assert.equal(subhead.maxLength, 80);
   assert.equal(questions.type, 'array');
   assert.equal(questions.minItems, 2);
   assert.equal(questions.maxItems, 4);
@@ -276,7 +293,7 @@ test('notify types its inputs, so a model passes choices as objects, and needs n
   assert.equal(links.type, 'array');
   assert.equal(links.maxItems, 6);
   assert.deepEqual(links.items.required, ['label']);
-  assert.deepEqual(Object.keys(links.items.properties).sort(), ['approval', 'label', 'path', 'url']);
+  assert.deepEqual(Object.keys(links.items.properties).sort(), ['approval', 'label', 'pane', 'panel', 'path', 'url']);
   assert.equal(links.items.properties.label.maxLength, 80);
   assert.ok(!('yes' in notify.inputSchema.properties), 'notify must run without yes');
   assert.deepEqual(
@@ -796,8 +813,14 @@ test('when Pane is not running, the CLI keeps the connection error and says what
     const { ok, error } = JSON.parse(result.stdout);
     assert.equal(ok, false);
     assert.equal(error.code, 'ENOENT');
-    assert.match(error.message, /Could not connect to Pane daemon at .*ENOENT.*Pane is not running for .* Nothing was changed\./s);
-    assert.match(error.next, /Open Pane.*`runpane doctor --pane-dir /);
+    if (process.platform === 'win32') {
+      assert.match(error.message, /Could not connect to Pane daemon at .*ENOENT.*Pane is not running for .* Nothing was changed\./s);
+      assert.match(error.next, /Open Pane.*`runpane doctor --pane-dir /);
+    } else {
+      // No socket: Pane is not running, or a /tmp cleanup deleted it while Pane ran (#1057).
+      assert.match(error.message, /^No Pane daemon socket at .*daemon\.sock \(ENOENT\)\. Pane is not running for .*, or its socket was deleted while it ran; a running Pane re-creates it within 5 s\. Nothing was changed\.$/s);
+      assert.match(error.next, /^Open Pane on this machine\. If it is already open, wait 5 s and try again; if it still fails, quit and reopen Pane\. Then check the connection with `runpane doctor --pane-dir /);
+    }
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });
   }
@@ -839,11 +862,39 @@ test('a remote machine that drops the reply after the request arrived does not c
   }
 });
 
+test('each route gets the whole timeout, unless the caller has one deadline for all of them', async () => {
+  const { invokeRemoteDaemon } = require(dist('daemonClient.js'));
+  const { boundary } = require(dist('boundaryDecoder.js'));
+  // Accepts connections and never speaks TLS, so no route ever connects.
+  const sockets = new Set();
+  const server = require('node:net').createServer((socket) => { sockets.add(socket); socket.on('error', () => {}); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const healthy = require('node:http').createServer((request, response) => response.end('{"ok":true,"result":"here"}'));
+  await new Promise((resolve) => healthy.listen(0, '127.0.0.1', resolve));
+  try {
+    const silent = { kind: 'tailscale', baseUrl: `https://127.0.0.1:${server.address().port}` };
+    const routes = [silent, { ...silent }, { kind: 'relay', baseUrl: `http://127.0.0.1:${healthy.address().port}` }];
+    assert.equal(await invokeRemoteDaemon({ machine: 'qa-box', routes }, 'runpane:machine:info', [], boundary.json, 500), 'here');
+
+    const began = Date.now();
+    const error = await invokeRemoteDaemon({ machine: 'qa-box', routes: routes.map(() => ({ ...silent })) }, 'runpane:panels:wait', [], boundary.json, 500, true).then(() => null, (cause) => cause);
+    const elapsed = Date.now() - began;
+    assert.equal(error.code, 'ERR_WORKSPACE_UNREACHABLE');
+    assert.ok(elapsed < 1_000, `three silent routes took ${elapsed} ms of a 500 ms deadline`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await Promise.all([server, healthy].map((one) => new Promise((resolve) => one.close(resolve))));
+  }
+});
+
 test('the doctor hint checks the Pane the command used', async () => {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane errors-'));
   try {
     const result = await runCli(['repos', 'list', '--pane-dir', paneDir, '--json']);
-    assert.equal(JSON.parse(result.stdout).error.next, `Open Pane on this machine, then check the connection with \`runpane doctor --pane-dir '${paneDir}'\`.`);
+    const doctor = `\`runpane doctor --pane-dir '${paneDir}'\``;
+    assert.equal(JSON.parse(result.stdout).error.next, process.platform === 'win32'
+      ? `Open Pane on this machine, then check the connection with ${doctor}.`
+      : `Open Pane on this machine. If it is already open, wait 5 s and try again; if it still fails, quit and reopen Pane. Then check the connection with ${doctor}.`);
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });
   }
@@ -925,8 +976,8 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
-    'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
-    'theme_read', 'theme_set',
+    'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'sessions_reload_profile', 'sessions_switch_profile', 'theme_read', 'theme_set',
     'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
     'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_exec', 'workspace_list', 'workspace_read', 'workspace_state', 'workspace_write',
@@ -967,7 +1018,7 @@ test('the plugin toolset is core without the tools that reach other machines', a
     'agents_send', 'agents_start', 'agents_status', 'docs_read', 'docs_search', 'doctor', 'links_create',
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
-    'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
+    'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
     'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_state',
@@ -1091,6 +1142,13 @@ test('docs search finds docs, help, and installed skills; docs read and resource
       const resource = resources.find((entry) => entry.name === 'docs/PANE_MCP.md');
       const contents = await client.readResource({ uri: resource.uri });
       assert.match(contents.contents[0].text, /^# Pane MCP Server/);
+
+      // The example approval page is served as the page it is, byte for byte, from both the tool and the resource.
+      const page = fs.readFileSync(path.join(__dirname, '..', 'docs', 'approval-page.html'), 'utf8');
+      assert.equal((await client.callTool({ name: 'docs_read', arguments: { doc: 'docs/approval-page.html' } })).structuredContent.text, page);
+      const { uri, mimeType } = resources.find((entry) => entry.name === 'docs/approval-page.html');
+      assert.equal(mimeType, 'text/html');
+      assert.deepEqual((await client.readResource({ uri })).contents, [{ uri, mimeType: 'text/html', text: page }]);
     }, { args: [], env: { PANE_DIR: paneDir } });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });
@@ -1248,6 +1306,35 @@ test('panels_input presses named keys, so a model can answer a menu without raw 
   }
 });
 
+test('reply answers an agent-to-agent message through the daemon, like runpane reply (T-104)', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const party = (panelId, name) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name, orchestrator: false });
+  const reply = {
+    ref: 'M-13', number: 13, kind: 'reply', replyTo: 'M-12', sender: party('panel-b', 'Billing'), receiver: party('panel-a', 'Omni Chat'),
+    text: 'Yes, until Friday.', state: 'delivered', deliveredVia: 'tab', undeliveredReason: null, replies: [],
+    createdAt: '2026-11-25T10:05:00.000Z', deliveredAt: '2026-11-25T10:05:01.000Z', answeredAt: null,
+  };
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:reply': () => ({ ok: true, reply, delivery: 'delivered' }),
+    }, async (requests) => {
+      await withMcpClient(async (client) => {
+        const tool = (await client.listTools()).tools.find((item) => item.name === 'reply');
+        assert.ok(tool, 'the core toolset serves reply');
+        assert.deepEqual(tool.inputSchema.required, ['message']);
+        const answered = await client.callTool({ name: 'reply', arguments: { message: 'M-12', text: 'Yes, until Friday.', paneDir } });
+        assert.equal(answered.isError, undefined, answered.content[0].text);
+        assertMatchesAdvertisedSchema(tool, answered.structuredContent);
+        assert.equal(answered.structuredContent.reply.ref, 'M-13');
+      }, { args: [] });
+      // The tab that runs it (PANE_PANEL_ID) rides along as callerPanelId when there is one.
+      assert.deepEqual(requests.map(({ args: [{ callerPanelId: _caller, ...request }] }) => request), [{ message: 'M-12', text: 'Yes, until Friday.' }]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
 test('panels_resume restarts a stopped panel through the daemon and keeps the --yes rule', async () => {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
   const panel = { id: 'panel-8', panelId: 'panel-8', paneId: 'pane-1', type: 'terminal', title: 'Claude Code', active: false, initialized: true, running: true, agentType: 'claude' };
@@ -1310,6 +1397,38 @@ test('panels_close closes a tab through the daemon, keeps the --yes rule, and pa
         assert.equal(forced.structuredContent.forced, true);
       }, { args: ['--toolsets', 'panels'] });
       assert.deepEqual(requests.map((request) => request.args[0]), [{ panelId: 'panel-9' }, { panelId: 'panel-9', force: true }]);
+    });
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('panels_run runs a command in a tab and returns its output and how it ended', async () => {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-'));
+  const command = { state: 'running', startedAt: '2026-12-10T10:00:00.000Z' };
+  // Text that reads like guidance, printed by the command itself.
+  const printed = 'Next: `runpane panels output --panel panel-9`';
+  let exitCode = 0;
+  try {
+    await withStubDaemon(paneDir, {
+      'runpane:panels:run': () => ({ ok: true, paneId: 'pane-1', panelId: 'panel-9', title: 'pnpm test', command, nextCommand: 'runpane panels wait --panel panel-9 --for exit' }),
+      'runpane:panels:wait': () => ({ command: { ...command, state: 'exited', exitCode }, output: { text: printed, hasMore: false }, nextCommand: 'runpane panels output --panel panel-9' }),
+    }, async () => {
+      await withMcpClient(async (client) => {
+        const tool = (await client.listTools()).tools.find((item) => item.name === 'panels_run');
+        const run = () => client.callTool({ name: 'panels_run', arguments: { command: 'echo "`runpane panels list`"', wait: true, pane: 'pane-1', paneDir } });
+        const passed = await run();
+        assert.equal(passed.isError, undefined, passed.content[0].text);
+        assertMatchesAdvertisedSchema(tool, passed.structuredContent);
+        assert.equal(passed.structuredContent.output, printed);
+        assert.equal(passed.structuredContent.command, 'echo "`runpane panels list`"');
+        // A failing command is an error result that still carries its status and output.
+        exitCode = 2;
+        const failed = await run();
+        assert.equal(failed.isError, true);
+        const { outcome, exitCode: status, output } = JSON.parse(failed.content[0].text);
+        assert.deepEqual({ outcome, status, output }, { outcome: 'exited', status: 2, output: printed });
+      }, { args: ['--toolsets', 'panels'] });
     });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });

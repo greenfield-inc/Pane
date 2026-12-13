@@ -1,3 +1,4 @@
+import type { CompactText } from '../approvalCompact';
 import type { MachineHealthCard } from './machineHealth';
 /**
  * Pane Notify: agents call the `notify` MCP tool (or `runpane notify`) and Pane shows the
@@ -59,6 +60,17 @@ export interface NotifyChoice {
   detail?: string;
   recommended?: boolean;
   /**
+   * The choice's button word on small surfaces (a phone alert, the Watch), up to 12 characters.
+   * Absent: Pane cuts one down from the label (shared/approvalCompact.ts). Older machines ignore it.
+   */
+  short?: string;
+  /**
+   * Picking it asks for the person's words ("Change something"): the card opens a text box in the
+   * choice, and nothing goes until there are words. They come back as the reply's text beside the
+   * pick. Alerts and the Watch leave its button out. Older machines and phones ignore it.
+   */
+  needsText?: boolean;
+  /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
    * choice whose label is unchanged but whose detail changed is reworded too; Pane marks both.
    */
@@ -66,6 +78,12 @@ export interface NotifyChoice {
 }
 
 /** One question of an options approval that asks several at once (Q-20's "Question 1 of 2"). */
+/** A heading and its plain text, shown in full on the Explainer Pane writes. */
+export interface NotifySummarySection {
+  heading: string;
+  text: string;
+}
+
 export interface NotifySubQuestion {
   title: string;
   choices: NotifyChoice[];
@@ -85,7 +103,43 @@ export interface NotifyAction {
  * A related link on a card (Approvals): a file on the asking machine, or an http(s) URL. A file
  * opens as a tab of the item's Pane; a URL opens as a browser tab there. Older agents send none.
  */
-export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string };
+export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | NotifyTabLink;
+
+/**
+ * A link to a tab of a Pane on the asking machine (#1975): the browser tab the person signs in on,
+ * a terminal, any tool tab. It opens that tab, live, beside the card.
+ */
+export interface NotifyTabLink {
+  label: string;
+  /** The tab's panel id. */
+  panel: string;
+  /** The Pane the tab is in. */
+  pane: string;
+  /**
+   * The same tab as a `pane://open` link. A Pane or phone from before tab links reads only this
+   * field, as a page it refuses to load, so the card still shows there; this build never opens it.
+   */
+  url: string;
+  /** The tab the person must act in (`runpane report --act-in`): the card's main action, not only a reference. */
+  main?: boolean;
+}
+
+/** Whether a link names a Pane tab. Checked before `'url' in link`: a tab link carries a url too. */
+export function isTabLink(link: NotifyLink): link is NotifyTabLink {
+  return 'panel' in link;
+}
+
+/** The tab link for a tab, as cards store it. */
+export function tabLink(label: string, pane: string, panel: string, main = false): NotifyTabLink {
+  const link: NotifyTabLink = { label, panel, pane, url: `pane://open?${new URLSearchParams({ pane, panel })}` };
+  if (main) link.main = true;
+  return link;
+}
+
+/** The tab the person must act in, when the card names one. */
+export function mainTabLink(links: readonly NotifyLink[] | undefined): NotifyTabLink | undefined {
+  return links?.find((link): link is NotifyTabLink => isTabLink(link) && link.main === true);
+}
 
 /** The to-do a card is about: its number on the asking machine, and its title for the label. */
 export interface NotifyTodoLink {
@@ -98,11 +152,28 @@ export interface NotifyTodoLink {
    * machines; on screen a link is matched with the card's `machineId`. Absent from older machines.
    */
   installId?: string;
+  /**
+   * A review card's attachments left off its References (T-154), shown as "+N more", which opens
+   * the to-do's page. Absent or 0: every attachment is a reference.
+   */
+  moreAttachments?: number;
 }
 
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
 export const NOTIFY_LINKS_MAX = 6;
 export const NOTIFY_LINK_LABEL_MAX = 80;
+
+/**
+ * The small text an agent writes once per card (D-28): what phones, widgets, the Watch and the Live
+ * Activity show in place of the whole title and subtitle. Either part may be absent: Pane cuts that
+ * part down from the card (shared/approvalCompact.ts). Older machines ignore it.
+ */
+export interface NotifyCompact {
+  /** Up to 40 characters, one line: what is asked, starting with the verb. */
+  headline?: string;
+  /** Up to 80 characters, one line: why it matters. */
+  subhead?: string;
+}
 
 /** What the agent asks for; the tool's input minus `resume`. */
 export interface NotifyQuestion {
@@ -123,6 +194,8 @@ export interface NotifyQuestion {
   action?: NotifyAction;
   /** Any ui: related files and pages, shown as chips on the card. */
   links?: NotifyLink[];
+  /** Any ui but info and secret: the agent's small text. Kept through an --update unless it gives new text. */
+  compact?: NotifyCompact;
   /** secret only: the Pane secret the answer is saved as. The card's title and context are the agent's label and reason. */
   secret?: NotifySecretTarget;
   /** secret only, set by the host: why the last save failed (never contains the value). The card stays waiting for another try. */
@@ -146,14 +219,19 @@ export interface NotifyQuestion {
    */
   asSent?: { title: string; context?: string };
   /**
-   * Set by the host: the asker's own Summary page (an .html passed as a worker's --summary-file,
-   * or `summary` in its needs_you). Absent: Pane writes the Summary from the card (P4).
+   * Set by the host: the asker's own Explainer page (an .html passed as a worker's --summary-file,
+   * or `summary` in its needs_you). Absent: Pane writes the Explainer from the card (P4).
    */
   summaryPage?: string;
   /** Set by Pane for its own machine health cards: the data their dialog shows. */
   machineHealth?: MachineHealthCard;
-  /** Set by the host for a worker's card: its status file, read for "where it stands" on the Summary. */
+  /** Set by the host for a worker's card: its status file, read for "where it stands" on the Explainer. */
   statusFile?: string;
+  /**
+   * Set by the host (T-147): text the card's title and subtitle only sum up, such as a to-do question
+   * as it was asked and why its requester couldn't settle it. Pane's own Explainer shows each in full.
+   */
+  summarySections?: NotifySummarySection[];
   /**
    * Set by the chat tab bridge for a built-in question that takes only its own choices: typed text
    * can't answer it and nobody could read it as a reply, so it has no reply box.
@@ -233,6 +311,8 @@ export interface NotifyCheckResult {
   check: true;
   card: Omit<NotifyRequest, 'caller' | 'returnAfterMs'>;
   warnings: string[];
+  /** The card's small text, each part marked as the agent's or cut down. Absent for a call that asks nothing. Older machines send none. */
+  small?: CompactText;
 }
 
 export type NotifyResultBody =
@@ -606,7 +686,7 @@ export interface NotifySharedState {
 
 /** Commands a connected screen or phone sends the host (`notify:remote-command`). */
 export type NotifyRemoteCommand =
-  | { type: 'answer'; id: string; answer: NotifyAnswer }
+  | NotifyAnswerCommand
   | { type: 'undo' | 'dismiss' | 'skip'; id: string }
   | { type: 'remind'; id: string; after: Exclude<NotifyRemindAfter, 'pane'> }
   /** A phone opens an item's link `index` beside its card, with the host's fallbacks (`paneId` is the Pane shown there). */
@@ -664,8 +744,28 @@ export type NotifyAnswer =
   | { approved: boolean; note?: string; lease?: NotifyLeaseGranted }
   | { text: string };
 
+/**
+ * The person's answer to a waiting item. `version` is the item's version on the screen that sent
+ * it: the machine holding the item refuses the answer when the asker has updated the item since
+ * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not checked.
+ */
+export interface NotifyAnswerCommand {
+  type: 'answer';
+  id: string;
+  answer: NotifyAnswer;
+  version?: number;
+}
+
+/** The error code of an answer refused because it was given to an earlier version of its item. */
+export const NOTIFY_CHANGED_CODE = 'ERR_NOTIFY_CHANGED';
+
+/** The answer command for `item` as a screen shows it: it names the version shown. */
+export function notifyAnswerCommand(item: Pick<NotifyItem, 'id' | 'version'>, answer: NotifyAnswer): NotifyAnswerCommand {
+  return { type: 'answer', id: item.id, answer, version: item.version ?? 1 };
+}
+
 export type NotifyCommand =
-  | { type: 'answer'; id: string; answer: NotifyAnswer }
+  | NotifyAnswerCommand
   | { type: 'undo'; id: string }
   /** ✕: hide from the strip; it keeps waiting in the inbox. */
   | { type: 'dismiss'; id: string }
@@ -727,7 +827,7 @@ export interface NotifyWindowSize {
 }
 
 /**
- * `notify:summary-page <id> [{ theme }]`: an approval's Summary as one HTML page, the same on the
+ * `notify:summary-page <id> [{ theme }]`: an approval's Explainer as one HTML page, the same on the
  * Mac, from another machine and on the phone. `page` is the asker's own page; `template` is the
  * one Pane writes from the card and the worker's status file. Either renders with scripts and
  * network off: the html carries a Content-Security-Policy that allows neither, and every viewer
@@ -738,11 +838,11 @@ export type NotifySummaryPage =
   | { kind: 'template'; html: string }
   | { kind: 'missing'; path?: string; message: string };
 
-/** The policy every Summary page is served with: no scripts, no network, inline styles and data: images only. */
+/** The policy every Explainer page is served with: no scripts, no network, inline styles and data: images only. */
 export const NOTIFY_SUMMARY_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
 /**
- * The largest HTML page a card's link or Summary sends whole, to another machine or the phone. A
+ * The largest HTML page a card's link or Explainer sends whole, to another machine or the phone. A
  * review or plan page inlines its screenshots as data: images (the only images the policy above
  * allows), so a real one runs to several MiB; a text file keeps its own, smaller limit.
  */

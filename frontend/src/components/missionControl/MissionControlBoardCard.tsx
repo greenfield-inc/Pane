@@ -2,10 +2,10 @@ import { memo } from 'react';
 import { GitBranch, GitPullRequest, MessageSquareWarning } from 'lucide-react';
 import { AgentStatusDot } from '../ui/AgentStatusDot';
 import { useConfigStore } from '../../stores/configStore';
-import { toAgentDisplayStatus } from '../../utils/agentStatus';
+import { toAgentDisplayStatus } from '../../../../shared/utils/agentStatus';
 import { buildTerminalFontFamily, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
 import { MIN_TILE_FONT_SIZE, rowHeight } from '../../utils/terminalFit';
-import { formatTimeAgo } from '../../utils/timestampUtils';
+import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import type { MissionControlBoardCardModel } from '../../utils/missionControlBoard';
 import { LiveTerminalSurface, SnapshotSurface } from './MissionControlTile';
 
@@ -117,6 +117,8 @@ export const MissionControlBoardCard = memo(function MissionControlBoardCard({
           {isLiveView && ptyDims ? (
             <LiveTerminalSurface
               panelId={tile.panelId}
+              sessionId={tile.sessionId}
+              isCliPanel
               cols={ptyDims.cols}
               rows={ptyDims.rows}
               height={previewHeight}

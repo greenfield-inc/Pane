@@ -69,6 +69,13 @@ describe('commandForAction', () => {
     expect(commandForAction(ask, 'reply', '   ')).toBeNull();
   });
 
+  it('names the version the alert was raised for, and none for an alert that carries none', () => {
+    expect(commandForAction({ ...approve, version: 2 }, 'approve')).toEqual({ type: 'answer', id: 'q2', answer: { approved: true }, version: 2 });
+    expect(commandForAction({ ...options, version: 1 }, 'choice.0')).toEqual({ type: 'answer', id: 'q1', answer: { choice: 'Ship it' }, version: 1 });
+    expect(commandForAction({ ...ask, version: 3 }, 'reply', 'use main')).toEqual({ type: 'answer', id: 'q3', answer: { text: 'use main' }, version: 3 });
+    expect(commandForAction(approve, 'approve')).not.toHaveProperty('version');
+  });
+
   it('leaves a plain tap to the sheet', () => {
     expect(commandForAction(approve, 'expo.modules.notifications.actions.DEFAULT')).toBeNull();
   });
@@ -98,6 +105,12 @@ describe('sendNotifyCommand', () => {
     const fetch = reply(409, { ok: false, error: { code: 'ERR_NOTIFY_ANSWERED', message: 'Already answered on Parsa’s MacBook. Nothing was sent.' } });
     await expect(sendNotifyCommand(sender(fetch), work, { type: 'answer', id: 'q1', answer: { approved: true } }))
       .resolves.toEqual({ status: 'refused', message: 'Already answered on Parsa’s MacBook. Nothing was sent.' });
+  });
+
+  it('marks a refusal for a question that changed, which still waits with a newer version to read', async () => {
+    const fetch = reply(409, { ok: false, error: { code: 'ERR_NOTIFY_CHANGED', message: 'This question changed: api-fix updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.', next: 'Review the new version, then answer again.' } });
+    await expect(sendNotifyCommand(sender(fetch), work, { type: 'answer', id: 'q1', answer: { approved: true }, version: 1 }))
+      .resolves.toEqual({ status: 'refused', changed: true, message: 'This question changed: api-fix updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent. Next: Review the new version, then answer again.' });
   });
 
   it('passes on what to do next when the host refuses a read-only phone', async () => {

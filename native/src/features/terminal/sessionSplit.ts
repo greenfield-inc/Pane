@@ -1,5 +1,7 @@
 import type { PanelLayoutNode, PanelOpenPlacement, SessionPanelLayout } from '@shared/types/panels';
 
+import type { TabView } from './panels';
+
 /**
  * Two tabs side by side in a wide Pane or Session: `left` is the route's tab, `right` the one
  * beside it, and `focus` the side the tab strip picks into. The phone keeps its own; it reads
@@ -46,11 +48,37 @@ export function focusedTab(state: SplitState): string | null {
   return state.focus === 'right' && state.right ? state.right : state.left;
 }
 
-/** Picking a tab in the strip: a tab already in a column focuses that column; another replaces the focused column's tab. */
-export function selectTab(state: SplitState, id: string): SplitState {
+export type Column = 'left' | 'right';
+
+/**
+ * The column a tab opens in where Home is docked, as on the desktop: agents and terminals on the
+ * left, and pages, files, Explorer, Diff and every other tab beside them on the right.
+ */
+export function homeColumn(view: TabView): Column {
+  return view === 'chat' || view === 'terminal' ? 'left' : 'right';
+}
+
+/**
+ * The tab that keeps the left column while a screen's own tab (an approval) shows on the right,
+ * where Home is docked: the Session's chat, else the Pane's first chat or terminal. Null when the
+ * Pane has neither, and the screen's own tab then shows alone.
+ */
+export function besideOwnTab(tabs: ReadonlyArray<{ id: string; view: TabView }>, chatId?: string): string | null {
+  const left = tabs.filter(tab => homeColumn(tab.view) === 'left');
+  return (left.find(tab => tab.id === chatId) ?? left[0])?.id ?? null;
+}
+
+/**
+ * Showing a tab. One already in a column focuses that column, wherever the person put it. Another
+ * replaces the tab in `column` (its `homeColumn` where Home is docked) and takes focus; with no
+ * column, on a phone, it replaces the focused column's tab. With no left tab (an approval showing
+ * its own card, which draws no right column) every tab opens on the left.
+ */
+export function selectTab(state: SplitState, id: string, column?: Column): SplitState {
   if (id === state.left) return { ...state, focus: 'left' };
   if (id === state.right) return { ...state, focus: 'right' };
-  return state.focus === 'right' && state.right ? { ...state, right: id } : { ...state, left: id, focus: 'left' };
+  const side = state.left === null ? 'left' : column ?? (state.focus === 'right' && state.right ? 'right' : 'left');
+  return side === 'right' ? { ...state, right: id, focus: 'right' } : { ...state, left: id, focus: 'left' };
 }
 
 /** Opens a tab in the right column; focus stays where it is. The left tab opened beside itself swaps places with the right one. */
@@ -61,13 +89,53 @@ export function openBeside(state: SplitState, id: string): SplitState {
 }
 
 /**
- * The host or an agent brought a tab forward. Where two columns fit, a split open goes beside
- * the left tab, which keeps its draft and keyboard; otherwise the tab shows as before.
+ * The host or an agent brought a tab forward. Where Home is docked (`column` is the tab's), a split
+ * open goes beside the left tab, which keeps its draft and keyboard, and any other goes to its
+ * column; on a phone the tab shows as before.
  */
-export function followOpen(state: SplitState, id: string, placement: PanelOpenPlacement | undefined, wide: boolean): SplitState {
-  return wide && placement === 'split' ? openBeside(state, id) : selectTab(state, id);
+export function followOpen(state: SplitState, id: string, placement: PanelOpenPlacement | undefined, column: Column | undefined): SplitState {
+  return column && placement === 'split' ? openBeside(state, id) : selectTab(state, id, column);
 }
 
 export function closeBeside(state: SplitState): SplitState {
   return { ...state, right: null, focus: 'left' };
+}
+
+/** What a screen with two tabs draws, and whether it offers the side panel's full-screen button. */
+export interface SidePanelView {
+  /** Both columns show. */
+  split: boolean;
+  /** The full-screen button shows: there is a side panel here to expand or shrink. */
+  offered: boolean;
+  /** The button reads as pressed, and Back shrinks the panel. */
+  expanded: boolean;
+}
+
+/**
+ * The side panel's full screen. It is offered only where two columns would show (`fits`, and a
+ * second tab to put beside the first); expanded, the screen draws one column, as it does folded.
+ * Where no split fits, the person's choice is kept but changes nothing and shows no button.
+ */
+export function sidePanelView({ fits, beside, expanded }: { fits: boolean; beside: boolean; expanded: boolean }): SidePanelView {
+  const offered = fits && beside;
+  return { split: offered && !expanded, offered, expanded: offered && expanded };
+}
+
+/** Expanding shows the right tab: the one column an expanded screen draws is the focused side's. */
+export function expandSide(state: SplitState): SplitState {
+  return state.right && state.focus !== 'right' ? { ...state, focus: 'right' } : state;
+}
+
+/**
+ * The split an expanded screen shows. Expanded draws the focused side alone, and a split the phone
+ * didn't pick itself (the desktop's, mirrored on opening a Pane, or a tab an agent opened beside the
+ * left one) arrives focused left, which would hide the side panel: so the right tab takes focus.
+ * `picked` is the side of a tab the person picked in the strip, or a link or alert named, since the
+ * panel was expanded: the left one stays in view, also when the desktop's split changes under it.
+ * In split view the state is shown as it is.
+ */
+export function sidePanelFocus(state: SplitState, expanded: boolean, picked: Column | null): SplitState {
+  if (!expanded) return state;
+  if (picked === 'left') return state.focus === 'left' ? state : { ...state, focus: 'left' };
+  return expandSide(state);
 }

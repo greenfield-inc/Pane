@@ -37,6 +37,20 @@ describe('the Android widgets open their Appearance setting', () => {
     }
   });
 
+  // The screen is exported, so any app can start it with any id. The module has no Kotlin test
+  // target, so the rule is read as text: nothing is saved or answered OK before the id is known
+  // to be one of Pane's own widgets, and "no widget known" is refused, not waved through.
+  it('goes on only for one of Pane\'s own widgets', () => {
+    const activity = readFileSync(join(RES, '..', 'java', 'expo', 'modules', 'panewidgets', 'WidgetAppearanceActivity.kt'), 'utf8').replace(/\r\n/g, '\n');
+    expect(activity).toContain('widgetId != AppWidgetManager.INVALID_APPWIDGET_ID && providerPackage != null && providerPackage == ownPackage');
+    const check = activity.indexOf('if (!isOwnWidget(widgetId, provider?.packageName, packageName)) {');
+    expect(check).toBeGreaterThan(0);
+    expect(activity.slice(check, check + 120)).toContain('setResult(RESULT_CANCELED, answer)');
+    for (const later of ['setResult(RESULT_OK, answer)', 'AppearanceStore.save(', 'AlertDialog.Builder(']) expect(activity.indexOf(later)).toBeGreaterThan(check);
+    // The check that could never fire: a foreign provider is never reported to this app.
+    expect(activity).not.toContain('provider != null && provider.packageName != packageName');
+  });
+
   it('the manifest declares that screen for the launcher to open', () => {
     const manifest = readFileSync(join(RES, '..', 'AndroidManifest.xml'), 'utf8');
     const activity = manifest.slice(manifest.indexOf('<activity'), manifest.indexOf('</activity>'));

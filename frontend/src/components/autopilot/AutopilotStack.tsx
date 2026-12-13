@@ -17,6 +17,9 @@ import { offlineRowText, splitWaiting } from '../approvals/approvalGroups';
 import { machineLabel, relativeAge, withMachineLabels } from '../notify/notifyFormat';
 import { useNow } from '../notify/useNow';
 import { AutopilotDocument, AutopilotWebPage } from './AutopilotDocument';
+import { ExpandableRegion } from '../expand/ExpandableRegion';
+import { ExpandButton } from '../expand/ExpandButton';
+import { autopilotExpandId } from '../../stores/expandedTabStore';
 import { AutopilotSessionOverview } from './AutopilotSessionOverview';
 import { itemKind, stackPositionLabel } from './autopilotFormat';
 
@@ -105,7 +108,7 @@ function WaitingMenu({ onClose }: { onClose: () => void }) {
   };
   return (
     <div ref={ref} role="menu" aria-label="What's waiting" data-testid="autopilot-waiting-menu"
-      className="absolute right-0 top-full z-40 mt-1 max-h-[60vh] w-[340px] overflow-y-auto rounded-xl bg-surface-primary p-1.5 shadow-card ring-1 ring-border-secondary">
+      className="absolute right-0 top-full z-40 mt-1 max-h-[60vh] w-[340px] overflow-y-auto pane-glass p-1.5">
       {waiting.length === 0 && stale.length === 0 && offline.length === 0 && <p className="px-3 py-3 text-[13px] text-text-tertiary">Nothing waits on you.</p>}
       {[...waiting, ...(staleOpen ? stale : [])].map((item) => (
         <button key={item.id} type="button" role="menuitem" onClick={() => bring(item.id)}
@@ -158,6 +161,7 @@ export function AutopilotStack() {
   const tabs = entry ? entry.tabs.filter((candidate) => candidate.kind !== 'item') : [];
   const tabIndex = entry ? Math.min(tabByEntry[entry.id] ?? 0, Math.max(0, tabs.length - 1)) : 0;
   const tab = tabs[tabIndex];
+  const expandId = entry && tab && (tab.kind === 'file' || tab.kind === 'url') ? autopilotExpandId(entry.id, tabIndex) : undefined;
   const showTab = (next: number) => { if (entry) setTabByEntry((current) => ({ ...current, [entry.id]: next })); };
   const target = entry ? openTarget(entry, item) : null;
   const sessionName = entry?.sessionName ?? item?.source.session?.name;
@@ -232,7 +236,8 @@ export function AutopilotStack() {
               )}
             </div>
             <h3 className="mt-1 truncate text-[16px] font-semibold text-text-primary" title={entry.title} data-testid="autopilot-entry-title">{entry.title}</h3>
-            <div className="scrollbar-thin -mb-px mt-2 flex h-9 items-end gap-1 overflow-x-auto" role="tablist" aria-label={`${entry.title}: tabs`} data-testid="autopilot-entry-tabs">
+            <div className="-mb-px mt-2 flex items-end">
+            <div className="scrollbar-thin flex h-9 min-w-0 flex-1 items-end gap-1 overflow-x-auto" role="tablist" aria-label={`${entry.title}: tabs`} data-testid="autopilot-entry-tabs">
               {tabs.length === 0 && <span className="flex h-9 items-center text-[13px] text-text-tertiary">No documents</span>}
               {tabs.map((candidate, candidateIndex) => (
                 <button key={`${candidate.kind}-${candidate.label}-${candidateIndex}`} type="button" role="tab" aria-selected={candidateIndex === tabIndex} onClick={() => showTab(candidateIndex)}
@@ -245,9 +250,16 @@ export function AutopilotStack() {
                 </button>
               ))}
             </div>
+            {expandId && <ExpandButton id={expandId} className="mb-1.5 ml-2" />}
+            </div>
           </div>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="autopilot-entry-body">
-            {tab ? <TabContent tab={tab} /> : (
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="autopilot-entry-body">
+            {/* A page or file expands to fill the main content, without reloading it (T-161). */}
+            {tab && expandId ? (
+              <ExpandableRegion id={expandId} label={tab.label}>
+                <div className="flex h-full min-h-0 flex-col overflow-hidden"><TabContent tab={tab} /></div>
+              </ExpandableRegion>
+            ) : tab ? <TabContent tab={tab} /> : (
               <p className="m-auto max-w-xs text-center text-[13px] text-text-tertiary" data-testid="autopilot-no-context">
                 {item ? 'Nothing more to show for this one. Its question is in the chat.' : 'Nothing to show for this one.'}
               </p>

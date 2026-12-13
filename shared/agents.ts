@@ -22,6 +22,12 @@ export interface AgentChatConfig {
   paneMcpHttp?: boolean;
   /** How the agent marks skills and takes them in a message; absent when it does not mark them (schema.json). */
   skills?: 'meta' | 'dollar';
+  /** The model of Pane's plain Agent Farm profile, pane/<agent> (T-63). */
+  profileModel?: string;
+  /** The company whose service reads this agent's conversations, named before a transcript is handed to it (T-220). */
+  provider?: string;
+  /** A switch to another Agent Farm profile of this agent keeps the conversation (T-63). */
+  profileSwitchKeepsConversation?: boolean;
   legacyClients?: boolean;
   registryIds?: readonly string[];
 }

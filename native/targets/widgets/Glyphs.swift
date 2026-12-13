@@ -19,6 +19,8 @@ enum Glyph {
   case machine(ThemedHex)
   /// A hollow rounded square: the "All panes" count.
   case allPanes
+  /// A pin: the "Pinned" count, in the muted text colour as the app draws it.
+  case pinned
 
   init(status: PaneStatus) {
     switch status {
@@ -73,6 +75,8 @@ struct GlyphView: View {
       RoundedRectangle(cornerRadius: 2.5 * unit).fill(look.machine(color))
     case .allPanes:
       RoundedRectangle(cornerRadius: 2 * unit).strokeBorder(look.allPanes, lineWidth: 1.5 * unit)
+    case .pinned:
+      PinMark().fill(look.muted)
     }
   }
 }
@@ -111,6 +115,19 @@ struct PaneMark: Shape {
     path.addEllipse(in: PaneMark.dot)
     let scale = min(rect.width, rect.height) / 512
     return path.applying(
+      CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: scale, y: scale)
+    )
+  }
+}
+
+/// A pin, from the same path data as the Android widgets' and hold menu's
+/// pin (a 24 by 24 box), scaled to fit.
+struct PinMark: Shape {
+  private static let pin = "M8,3h8v2l-1,1v5l3,3v2h-5v6l-1,1l-1,-1v-6h-5v-2l3,-3v-5l-1,-1z"
+
+  func path(in rect: CGRect) -> Path {
+    let scale = min(rect.width, rect.height) / 24
+    return SVGPath.path(PinMark.pin).applying(
       CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: scale, y: scale)
     )
   }

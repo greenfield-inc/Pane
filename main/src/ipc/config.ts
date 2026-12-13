@@ -1,7 +1,8 @@
 import { IpcMain } from 'electron';
 import { execFile } from 'child_process';
 import type { AppServices } from './types';
-import type { AppConfig, UpdateConfigRequest } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { UpdateConfigRequest } from '../../../shared/types/config';
 import { readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePwaAffordances, RemotePwaSessionAgents, RemoteSettingsPatch } from '../../../shared/types/remoteDaemon';
 import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';
@@ -248,7 +249,7 @@ export function registerConfigHandlers(
 
         const enumerateWindowsFonts = (): void => {
           const psCommand = `[System.Reflection.Assembly]::LoadWithPartialName('System.Drawing') | Out-Null; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }`;
-          execFile('powershell.exe', ['-NoProfile', '-Command', psCommand], { timeout: 10000 }, (psError, psStdout) => {
+          execFile('powershell.exe', ['-NoProfile', '-Command', psCommand], { timeout: 10000, windowsHide: true }, (psError, psStdout) => {
             if (psError) {
               console.warn('[Config] PowerShell font enumeration failed:', psError.message);
               resolve([]);

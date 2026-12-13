@@ -4,7 +4,7 @@ import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
-import type { AppConfig } from '../../frontend/src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 
 /** Requests wait for the test's answers; an answer given before its request waits for it. */
 function answeredByTest<T>() {
@@ -41,6 +41,12 @@ export interface PortsTest {
   finishLocalOpen: (() => void) | null;
   /** Makes the next `openLocalPage` calls wait for `finishLocalOpen`. */
   holdLocalOpens(): void;
+  /** Why main cannot open DevTools for the page; null opens them. */
+  devToolsError: string | null;
+  /** The open call itself is refused with this message. */
+  devToolsRejection: string | null;
+  /** The page ids main was asked to open DevTools for, in order. */
+  devToolsOpenedFor: number[];
   /** Whether the panel listens for this event on this `<webview>` now. */
   listensTo(webview: Element, type: string): boolean;
 }
@@ -90,6 +96,9 @@ const portsTest: PortsTest = {
   openExternalError: null,
   finishLocalOpen: null,
   holdLocalOpens: () => { localOpenHeld = true; },
+  devToolsError: null,
+  devToolsRejection: null,
+  devToolsOpenedFor: [],
   listensTo: (webview, type) => (webviewListeners.get(webview)?.get(type) ?? 0) > 0,
 };
 
@@ -105,8 +114,13 @@ Object.assign(window, {
       if (localOpenHeld) await new Promise<void>(resolve => { portsTest.finishLocalOpen = resolve; });
       return { success: true };
     },
-    invoke: (channel: string) => {
+    invoke: (channel: string, ...args: unknown[]) => {
       if (channel === 'ports:list') return portLists.request();
+      if (channel === 'browser-panel:open-devtools-inline') {
+        portsTest.devToolsOpenedFor.push(Number(args[0]));
+        if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
+        return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
+      }
       // This computer is the host, so a file page reads its own disk.
       if (channel === 'browser-panel:prepare-file') return Promise.resolve({ partition: null });
       return Promise.resolve(undefined);

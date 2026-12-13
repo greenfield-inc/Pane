@@ -15,6 +15,8 @@ export interface SidebarItemContext {
   actions: PaneActions;
   /** What waits on the person in a Session on this machine. */
   waitingFor: (sessionId: string) => number;
+  /** A tap on a Session row's waiting count: opens the Session on its newest approval. */
+  onOpenWaiting?: (sessionId: string) => void;
   /** What waits on the person in a Session or Pane on this machine that the phone hasn't shown yet. */
   freshFor?: (row: { sessionId: string } | { paneId: string }) => number;
   onToggleSection: (section: SidebarSection) => void;
@@ -76,6 +78,7 @@ export function SidebarItemView({ item, previous, first, context }: {
           waiting={context.waitingFor(item.session.id)}
           fresh={context.freshFor?.({ sessionId: item.session.id })}
           onOpen={() => actions.openSession(item.session.id)}
+          onOpenWaiting={context.onOpenWaiting ? () => context.onOpenWaiting?.(item.session.id) : undefined}
           onToggleNested={() => context.onToggleSession(item.session.id)}
           onTogglePinned={() => actions.toggleSessionPinned(item.session.id, !item.session.isPinned)}
           onArchive={() => actions.archiveSession(item.session.id)}

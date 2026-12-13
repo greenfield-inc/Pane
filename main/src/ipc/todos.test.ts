@@ -94,6 +94,15 @@ describe('to-do channels', () => {
     expect(await registry.invoke('todos:act', [{ kind: 'comment', number: 1, body: 'x', replyTo: theirs.id }])).toMatchObject({ success: false, error: expect.stringContaining('isn’t on T-1') });
   });
 
+  it('keeps a bare --escalate from another tab a plain comment, and refuses one with card fields (#1804 review)', async () => {
+    host.addRequester();
+    await registry.invoke('runpane:todos:create', [{ title: 'Invoices', callerPanelId: 'tA' }]);
+    expect(await registry.invoke('runpane:todos:comment', [{ todo: 'T-1', body: 'not mine to settle', escalate: true, callerPanelId: 's1-orch' }])).toMatchObject({ ok: true });
+    expect(service.detail(1).activity.some(row => row.body === 'not mine to settle')).toBe(true);
+    await expect(registry.invoke('runpane:todos:comment', [{ todo: 'T-1', body: 'with a card', escalate: true, title: 'Invoice currency?', callerPanelId: 's1-orch' }]))
+      .rejects.toMatchObject({ code: 'ERR_TODO_ESCALATE_NOT_REQUESTER' });
+  });
+
   describe('snoozing (round 9)', () => {
     // The service's clock reads 1 s past the epoch.
     const until = 1_000 + 3_600_000;

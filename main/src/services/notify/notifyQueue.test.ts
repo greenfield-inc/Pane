@@ -306,6 +306,74 @@ describe('NotifyQueue', () => {
     expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('answered');
   });
 
+  it('ends a call past its 15 minutes when the answer held at the cap is undone', async () => {
+    const { queue } = makeQueue();
+    let call = queue.ask({ question: sessionStore, source: outside, returnAfterMs: 50_000 });
+    const id = onlyId(queue);
+    for (let round = 0; round < 17; round += 1) {
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(await call).toMatchObject({ waiting: true });
+      call = queue.ask({ resume: id, source: outside, returnAfterMs: 50_000 });
+    }
+    await vi.advanceTimersByTimeAsync(49_000);
+
+    // Answered at 14:59 and undone at 15:01, after the cap passed during the hold.
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(2_000);
+    queue.run({ type: 'undo', id });
+    expect(await call).toEqual({ unavailable: 'Nobody answered within 15 minutes.', next: 'Ask in the terminal instead.' });
+    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('expired');
+  });
+
+  it('keeps an answer given late in the resume grace, though no resume arrives before its Undo hold ends', async () => {
+    const { queue } = makeQueue();
+    const first = queue.ask({ question: sessionStore, source: outside, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+
+    // 28 s into the 30 s grace: the Undo hold ends after it.
+    await vi.advanceTimersByTimeAsync(28_000);
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('answered');
+    expect(await queue.ask({ resume: id, source: outside })).toEqual({ answer: 'Keep Redis' });
+  });
+
+  it('gives a client between resume calls a new grace when an answer is undone, then expires it', async () => {
+    const { queue } = makeQueue();
+    const first = queue.ask({ question: sessionStore, source: outside, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    const state = () => queue.snapshot().items.find(item => item.id === id)?.state;
+
+    await vi.advanceTimersByTimeAsync(28_000);
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    queue.run({ type: 'undo', id });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(state()).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state()).toBe('expired');
+  });
+
+  it('keeps a question open when an option that needs words is answered without them, and takes the typed reply', async () => {
+    const { queue } = makeQueue();
+    const answer = queue.ask({ question: { ui: 'options', title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Change something', needsText: true }] }, source: claude });
+    const id = onlyId(queue);
+    const needsWords = expect.objectContaining({ code: 'ERR_NOTIFY_NEEDS_WORDS' });
+    // A released phone's button, its Watch, and a typed reply that only names the option.
+    expect(() => queue.run({ type: 'answer', id, answer: { choice: 'Change something' } })).toThrow(needsWords);
+    expect(() => queue.run({ type: 'answer', id, answer: { picks: ['Change something'] } })).toThrow(needsWords);
+    expect(() => queue.run({ type: 'answer', id, answer: { text: 'Change something.' } })).toThrow(needsWords);
+    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('waiting');
+    // The released phone's own note beside the pick.
+    queue.run({ type: 'answer', id, answer: { choice: 'Change something', note: 'Say by Friday' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await answer).toEqual({ answer: 'Change something', note: 'Say by Friday' });
+  });
+
   it('delivers an answer given between two resume calls to the next one', async () => {
     const { queue } = makeQueue();
     const first = queue.ask({ question: sessionStore, source: claude, returnAfterMs: 50_000 });
@@ -541,6 +609,59 @@ describe('NotifyQueue across machines', () => {
 
     expect(hostCall.result).toEqual({ answer: 'Keep Redis' });
     expect(laptopCall.result).toEqual({ approved: true });
+  });
+
+  describe('an answer names the version it was given to', () => {
+    /** A plan approval its asker has updated once: it is at version 2. */
+    const updatedOnce = () => {
+      const { queue: host } = makeQueue({}, 'mac-studio');
+      const call = ask(host, { ui: 'approve', title: 'Approve plan v1?' }, claude);
+      const id = onlyId(host);
+      void host.update({ panelId: claude.panelId }, id, { asked: '', whatChanged: 'Dropped the cache step', title: 'Approve plan v2?' });
+      expect(host.snapshot().items[0]).toMatchObject({ title: 'Approve plan v2?', version: 2, state: 'waiting' });
+      return { host, id, call };
+    };
+
+    it('refuses one given to an earlier version, from another screen or this one, and the question keeps waiting', () => {
+      const { host, id, call } = updatedOnce();
+      const stale = { type: 'answer' as const, id, answer: { approved: true }, version: 1 };
+      expect(() => host.runRemote(stale, 'Apple Watch', null)).toThrow(expect.objectContaining({
+        code: 'ERR_NOTIFY_CHANGED',
+        message: 'This question changed: auth-refactor updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.',
+        next: 'Review the new version, then answer again.',
+      }));
+      expect(() => host.run(stale)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      expect(host.snapshot().items[0]).toMatchObject({ state: 'waiting', version: 2 });
+      expect(call.result).toBeUndefined();
+    });
+
+    it('takes one given to the current version', async () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, "Parsa's iPhone", null);
+      expect(host.snapshot().items[0]).toMatchObject({ state: 'sent', answeredOn: "Parsa's iPhone" });
+    });
+
+    it('takes one that names no version, as a phone from before versions were sent gives it', () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true } }, "Parsa's iPhone", null);
+      expect(host.snapshot().items[0].state).toBe('sent');
+    });
+
+    it('counts an item never updated as version 1', () => {
+      const { queue: host } = makeQueue({}, 'mac-studio');
+      ask(host, migration, claude);
+      const id = onlyId(host);
+      expect(host.snapshot().items[0].version).toBeUndefined();
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, 'parsa-devbox', null)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      host.run({ type: 'answer', id, answer: { approved: true }, version: 1 });
+      expect(host.snapshot().items[0].state).toBe('sent');
+    });
+
+    it('says an answered question was answered, whichever version the late answer names', () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, "Parsa's iPhone", null);
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: false }, version: 1 }, 'Apple Watch', null)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    });
   });
 
   it('holds an answer from another device on every screen, and Undo from a third one brings it back everywhere', async () => {

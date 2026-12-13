@@ -4,6 +4,7 @@ import { API } from '../utils/api';
 import { useConfigStore } from '../stores/configStore';
 import { buildMachineList, machineOsFromPlatform, type MachineEntry, type MachineOs } from '../utils/machineList';
 import { useConnectionPresence } from './useConnectionPresence';
+import { saveColorRepair } from '../components/machines/saveMachineMark';
 import { createLatestSwitch } from '../utils/latestSwitch';
 import type { TailnetMachineList } from '../../../shared/types/workspaceAccess';
 import type { RemotePaneConnectionState } from '../../../shared/types/remoteDaemon';
@@ -36,6 +37,34 @@ const machineSwitches = createLatestSwitch(
     },
   },
 );
+
+/** What a press of a machine row needs: which machine, and whether there is anything to switch. */
+export interface MachinePress {
+  id: string;
+  kind: MachineEntry['kind'];
+  action: MachineEntry['action'];
+  computerId: string | undefined;
+}
+
+/**
+ * Queues a press of a machine row (latest wins, D-6). The machine the window is on has nothing to
+ * switch, but its press still goes through the queue, so a switch to another machine still dialing
+ * stops and the older one never lands (review 1781 R2-SF-1).
+ */
+export function requestMachinePress(machine: MachinePress, job: () => Promise<MachineSelectOutcome>) {
+  const run = machine.action === 'none' ? async (): Promise<MachineSelectOutcome> => ({ ok: true }) : job;
+  return machineSwitches.request({ machineId: machine.id, computerId: machine.kind === 'local' ? undefined : machine.computerId, job: run });
+}
+
+/** The newest machine switch requested so far: a change means a newer one (review 1781 R4-SF-1). */
+export function latestMachineSwitchTicket(): number {
+  return machineSwitches.latestTicket();
+}
+
+/** An engage the person moved off (T-132): its switch still waiting behind another one never runs. */
+export function withdrawMachineSwitch(machineId: string): boolean {
+  return machineSwitches.withdraw(press => press.machineId === machineId);
+}
 
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
@@ -119,6 +148,15 @@ export function useMachines({ connectionState, refreshMs, wrapConnect }: UseMach
     [connectionState, computers, tailnet, localName, localOs, connectionPresence, marks, machineStates],
   );
 
+  // A colour picked by hand that another machine's pick already had moves to a free one (D-42):
+  // save where it moved, so it stays there whichever machines are listed next time. Each repair is
+  // saved once, and only while the pick is still the colour it moved off (saveColorRepair).
+  useEffect(() => {
+    for (const machine of machines) {
+      if (machine.repairedColor) void saveColorRepair(machine.markKey, machine.repairedFrom, machine.repairedColor);
+    }
+  }, [machines]);
+
   const switchTo = useCallback(async (machine: MachineEntry, password?: string): Promise<MachineSelectOutcome> => {
     const connect = wrapConnect ?? (<T,>(run: () => Promise<T>) => run());
     const failure = `Could not connect to ${machine.name}.`;
@@ -151,9 +189,9 @@ export function useMachines({ connectionState, refreshMs, wrapConnect }: UseMach
   }, [fetchConfig, refresh, wrapConnect]);
 
   const select = useCallback(async (machine: MachineEntry, password?: string): Promise<MachineSelectOutcome> => {
-    if (machine.action === 'none') return { ok: true };
     if (machine.action === 'password' && password === undefined) return { ok: false, needsPassword: true };
-    const result = await machineSwitches.request({ machineId: machine.id, computerId: machine.kind === 'local' ? undefined : machine.computer?.id, job: () => switchTo(machine, password) });
+    const press = { id: machine.id, kind: machine.kind, action: machine.action, computerId: machine.computer?.id };
+    const result = await requestMachinePress(press, () => switchTo(machine, password));
     // A newer press replaced this one: it says nothing, and the newer one reports for both.
     return result.superseded ? { ok: true } : result.value;
   }, [switchTo]);

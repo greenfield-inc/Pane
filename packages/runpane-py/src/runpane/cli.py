@@ -31,6 +31,7 @@ from .installers import (
     should_reuse_existing_pane,
     spawn_pane,
     spawn_pane_captured,
+    unfinished_install_error,
 )
 from .workspaces import read_workspace_summary
 from .daemon_client import resolve_pane_directory
@@ -87,6 +88,8 @@ from .local_control import (
     run_sessions_list,
     run_sessions_overview,
     run_sessions_set_agent,
+    run_sessions_switch_profile,
+    run_sessions_reload_profile,
     run_sessions_update,
     run_sessions_pin,
     run_watch,
@@ -98,6 +101,8 @@ from .notify import RunpaneError, run_notify
 from .todos_feature import is_todo_command, todos_disabled_error, todos_on, without_todo_lines
 from .pairing_link import run_link
 from .todos import run_todos
+from .messages import run_messages
+from .run import EXIT_NOT_RUN, run_command_in_tab
 from .secrets import (
     run_secrets_delete,
     run_secrets_exec,
@@ -134,6 +139,7 @@ COMMAND_GROUP_HELP_TOPICS.add("lock")
 COMMAND_GROUP_HELP_TOPICS.add("machine")
 COMMAND_GROUP_HELP_TOPICS.add("loops")
 COMMAND_GROUP_HELP_TOPICS.add("todos")
+COMMAND_GROUP_HELP_TOPICS.add("messages")
 COMMAND_GROUP_HELP_TOPICS.add("secrets")
 COMMAND_GROUP_HELP_TOPICS.add("autopilot")
 COMMAND_GROUP_HELP_TOPICS.add("devices")
@@ -164,6 +170,9 @@ REPORT_STATES = ["ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
     "--ui": "notify_ui",
     "--context": "notify_context",
+    "--headline": "notify_headline",
+    "--subhead": "notify_subhead",
+    "--act-in": "report_act_in",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -184,9 +193,13 @@ AUTOPILOT_ITEM_COMMANDS = {"autopilot answer", "autopilot close", "autopilot rew
 # Flags one command owns; on any other they are refused rather than ignored.
 # Flags only some commands own; on any other they are refused rather than ignored.
 FLAG_OWNERS = {
+    "--profile": ("sessions switch-profile",),
+    "--variant": ("sessions switch-profile",),
+    "--new-conversation": ("sessions switch-profile",),
+    "--expect-revision": ("sessions switch-profile",),
     "--relays": ("notify",),
     "--about-session": ("notify",),
-    "--questions": ("notify", "report"),
+    "--questions": ("notify", "report", "todos ask", "todos comment"),
     "--took": ("notify",),
     "--took-as": ("notify",),
     "--close": ("notify",),
@@ -201,14 +214,17 @@ FLAG_OWNERS = {
     "--because": ("autopilot answer",),
     "--reason": ("secrets request", "secrets lease", "autopilot close", "todos drop"),
     "--id": ("secrets lease end",),
+    "--site": ("secrets set",),
     "--kind": ("machine cleanup", "todos attach"),
     "--done-when": ("todos create", "todos update"),
-    "--parent": ("todos create",),
+    "--parent": ("todos create", "panels create"),
     "--check": ("todos update", "notify"),
     "--uncheck": ("todos update",),
     "--label": ("todos attach",),
     "--no-start": ("todos create",),
     "--escalate": ("todos comment",),
+    "--await-reply": ("panels submit",),
+    "--for-person": ("panels submit",),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
     "--until": ("todos snooze",),
@@ -254,8 +270,16 @@ class ParsedArgs:
     agent: Optional[str] = None
     tool_command: Optional[str] = None
     chat: bool = False
+    # `panels create --chat`: the composer's Full access, permission mode, model and effort, set before the first prompt.
+    # --model and --effort keep the names the npm parser gives them (a handoff's receiver there).
+    full_access: bool = False
+    chat_mode: Optional[str] = None
+    handoff_model: Optional[str] = None
+    handoff_effort: Optional[str] = None
     agent_farm: Optional[str] = None
     launch_args: Dict[str, str] = field(default_factory=dict)
+    # `panels create --parent <token>`: the Agent Farm parent token of a linked agent started with --agent-farm (T-83 P3).
+    agent_farm_parent: Optional[str] = None
     title: Optional[str] = None
     url: Optional[str] = None
     file: Optional[str] = None
@@ -285,6 +309,8 @@ class ParsedArgs:
     # secrets lease: the secret names, given as words; secrets lease end --id: the lease to end.
     secret_names: Optional[List[str]] = None
     lease_id: Optional[str] = None
+    # secrets set --site: where agents start with the secret.
+    secret_sites: Optional[List[str]] = None
     reason: Optional[str] = None
     kind: Optional[str] = None
     exec_command: Optional[List[str]] = None
@@ -357,6 +383,11 @@ class ParsedArgs:
     # links create: print the https://runpane.com/open form of a start link.
     web: bool = False
     expect_report: Optional[bool] = None
+    # sessions switch-profile (T-171): the profile, its variant, new-conversation consent and the stale-read guard.
+    switch_profile: Optional[str] = None
+    switch_variant: Optional[str] = None
+    new_conversation: bool = False
+    expected_revision: Optional[int] = None
     wait_for_result: bool = False
     wait_timeout_ms: Optional[int] = None
     all: bool = False
@@ -382,6 +413,11 @@ class ParsedArgs:
     # `runpane notify`: the question fields as given; JSON ones are parsed and checked when it runs.
     notify_ui: Optional[str] = None
     notify_context: Optional[str] = None
+    # `--headline`, `--subhead`: the card's small text, on notify and report --state blocked.
+    notify_headline: Optional[str] = None
+    notify_subhead: Optional[str] = None
+    # `report --state blocked --act-in <panel-id>`: the tab the person must act in.
+    report_act_in: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
@@ -405,6 +441,10 @@ class ParsedArgs:
     notify_close: Optional[str] = None
     # `runpane todos <verb>`: the words after the verb (the to-do, then a title, target, id or text).
     todo_args: List[str] = field(default_factory=list)
+    # `runpane reply` and `runpane messages <verb>`: the message id, then reply's text.
+    message_args: List[str] = field(default_factory=list)
+    await_reply: bool = False
+    for_person: bool = False
     # todos create|update --done-when, repeatable; a JSON array of lines also works (the MCP tool's input).
     done_when: Optional[List[str]] = None
     todo_parent: Optional[str] = None
@@ -470,7 +510,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         own_args = effective_argv[: effective_argv.index("--")] if "--" in effective_argv else effective_argv
         print_failure(error, "--json" in own_args)
-        return 1
+        # `runpane run` keeps 1 for the command's own status.
+        return EXIT_NOT_RUN if is_run_argv(effective_argv) else 1
+
+
+def is_run_argv(argv: List[str]) -> bool:
+    """Whether argv is a `runpane run`, even when its options do not parse."""
+    args = list(argv)
+    take_leading_pane_dir(args)
+    return args[:1] == ["run"]
 
 
 def hook_words(argv: List[str]) -> List[str]:
@@ -697,8 +745,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     del args[:len(tokens)]
 
     parsed = ParsedArgs(command=command)
-    if parsed.command == "secrets exec":
-        parsed.exec_command = take_exec_command(args)
+    if parsed.command in {"secrets exec", "run"}:
+        parsed.exec_command = take_exec_command(args, parsed.command)
     if parsed.command == "secrets lease":
         parsed.secret_names = take_secret_names(args)
     if parsed.command == "relay":
@@ -708,6 +756,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.pairing_link = args.pop(0)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
+    if parsed.command == "reply" or parsed.command.startswith("messages "):
+        parsed.message_args = take_todo_words(args)
     if parsed.command == "inbox ack":
         while args and not args[0].startswith("-"):
             parsed.inbox_ids.append(args.pop(0))
@@ -807,18 +857,19 @@ def take_secret_names(args: List[str]) -> Optional[List[str]]:
     return names or None
 
 
-def take_exec_command(args: List[str]) -> Optional[List[str]]:
-    """`--` (or else the first word after exec's options) takes the rest of the line, like the npm CLI."""
+def take_exec_command(args: List[str], command_name: str) -> Optional[List[str]]:
+    """`--` (or else the first word after the command's options) takes the rest of the line, like the npm CLI."""
     if "--" in args:
         separator = args.index("--")
         command = args[separator + 1:]
         del args[separator:]
         return command
     # PowerShell drops `--` before a .ps1 shim sees it, so the first word that is not one of
-    # exec's own options (or its value) starts the command.
+    # the command's own options (or its value) starts the command line. On `run`, `--wait` is a switch.
+    value_flags = LOCAL_VALUE_FLAGS - {"--wait"} if command_name == "run" else LOCAL_VALUE_FLAGS
     start = 0
     while start < len(args) and args[start].startswith("-"):
-        start += 2 if args[start] in LOCAL_VALUE_FLAGS else 1
+        start += 2 if args[start] in value_flags else 1
     if start >= len(args):
         return None
     command = args[start:]
@@ -832,14 +883,17 @@ def validate_stack_push_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane autopilot stack push needs exactly one of --item <id>, --file <path>, --url <url>, or --session <id|name>.")
 
 
-# The commands that dispatch work and accept `--wait` for its result.
-WAIT_FOR_RESULT_COMMANDS = {"panels submit", "panels create", "panes create"}
+# The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end.
+WAIT_FOR_RESULT_COMMANDS = {"panels submit", "panels create", "panes create", "run"}
 
 
 def validate_wait_for_result_args(parsed: ParsedArgs) -> None:
-    if parsed.wait_timeout_ms is not None and not parsed.wait_for_result:
-        raise ValueError("--timeout only applies with --wait.")
-    if not parsed.wait_for_result:
+    if parsed.await_reply and parsed.wait_for_result:
+        raise ValueError("Pass either --wait (the worker's report) or --await-reply (the receiving agent's runpane reply), not both.")
+    # --await-reply and `messages wait` bound their wait for a reply.
+    if parsed.wait_timeout_ms is not None and not parsed.wait_for_result and not parsed.await_reply and parsed.command != "messages wait":
+        raise ValueError("--timeout only applies with --wait or --await-reply.")
+    if not parsed.wait_for_result or parsed.command == "run":
         return
     if parsed.expect_report is False:
         raise ValueError("--wait waits for the worker's report, so it cannot be combined with --no-expect-report.")
@@ -906,6 +960,10 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError('runpane report --state blocked requires --question "<what you need answered>".')
     if parsed.report_state != "blocked" and (parsed.notify_choices is not None or parsed.notify_questions is not None):
         raise ValueError("runpane report takes --choices and --questions only with --state blocked: they are the buttons on its question card.")
+    if parsed.report_state != "blocked" and (parsed.notify_headline is not None or parsed.notify_subhead is not None):
+        raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
+    if parsed.report_state != "blocked" and parsed.report_act_in is not None:
+        raise ValueError("runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.")
 
 
 def validate_conversation_args(parsed: ParsedArgs) -> None:
@@ -1052,7 +1110,7 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
                 raise ValueError("--tab requires a value.")
             parsed.stack_tabs.append(value)
         elif is_local_command and arg == "--wait" and parsed.command in WAIT_FOR_RESULT_COMMANDS:
-            # `lock acquire --wait <ms>` takes a value; on a dispatch command `--wait` is a switch.
+            # `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
             parsed.wait_for_result = True
         elif is_local_command and arg in FLAG_OWNERS and parsed.command not in FLAG_OWNERS[arg]:
             raise ValueError(f"{arg} is only valid with runpane {' or runpane '.join(FLAG_OWNERS[arg])}.")
@@ -1156,6 +1214,9 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--chat":
         parsed.chat = True
         return
+    if flag == "--full-access":
+        parsed.full_access = True
+        return
     if flag == "--remove-worktree":
         parsed.remove_worktree = True
         return
@@ -1217,6 +1278,9 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--read-only":
         parsed.read_only = True
         return
+    if flag == "--new-conversation":
+        parsed.new_conversation = True
+        return
     if flag in ("--expect-report", "--no-expect-report"):
         expect_report = flag == "--expect-report"
         if parsed.expect_report is (not expect_report):
@@ -1234,6 +1298,12 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
         return
     if flag == "--escalate":
         parsed.escalate = True
+        return
+    if flag == "--await-reply":
+        parsed.await_reply = True
+        return
+    if flag == "--for-person":
+        parsed.for_person = True
         return
     if flag == "--remind-me":
         parsed.remind_me = True
@@ -1275,7 +1345,10 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         parsed.done_when = [*(parsed.done_when or []), *json_lines(value)]
         return
     if flag == "--parent":
-        parsed.todo_parent = value
+        if parsed.command == "panels create":
+            parsed.agent_farm_parent = value
+        else:
+            parsed.todo_parent = value
         return
     if flag in {"--check", "--uncheck"}:
         lines = parse_done_when_lines(flag, value)
@@ -1347,8 +1420,26 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--tool-command":
         parsed.tool_command = value
         return
+    if flag == "--profile":
+        parsed.switch_profile = value
+        return
+    if flag == "--variant":
+        parsed.switch_variant = value
+        return
+    if flag == "--expect-revision":
+        parsed.expected_revision = parse_non_negative_int_flag(flag, value)
+        return
     if flag == "--agent-farm":
         parsed.agent_farm = value
+        return
+    if flag == "--mode":
+        parsed.chat_mode = value
+        return
+    if flag == "--model":
+        parsed.handoff_model = value
+        return
+    if flag == "--effort":
+        parsed.handoff_effort = value
         return
     if flag == "--arg":
         key, separator, rest = value.partition("=")
@@ -1400,6 +1491,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--env-remove":
         parsed.env_remove = [*(parsed.env_remove or []), *split_list(value)]
+        return
+    if flag == "--site":
+        parsed.secret_sites = [*(parsed.secret_sites or []), *split_list(value)]
         return
     if flag == "--only":
         parsed.only = [*(parsed.only or []), *split_list(value)]
@@ -1456,8 +1550,8 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         parsed.limit = limit
         return
     if flag == "--for":
-        if value not in {"initialized", "ready", "idle", "text"}:
-            raise ValueError("--for must be one of: initialized, ready, idle, text.")
+        if value not in {"initialized", "ready", "idle", "text", "exit"}:
+            raise ValueError("--for must be one of: initialized, ready, idle, text, exit.")
         parsed.wait_condition = value
         return
     if flag == "--contains":
@@ -1688,6 +1782,9 @@ def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:
 def read_value(args: List[str], index: int, flag: str, literal_values: Set[int]) -> str:
     if index in literal_values:
         return args[index]
+    # --site "" clears the saved website.
+    if flag == "--site" and index < len(args) and args[index] == "":
+        return ""
     # repos update settings take any text, and an empty value clears the setting.
     # A bare long flag (--json) means the value was left out; --flag=value passes one literally.
     clearable = flag in REPO_SETTING_FLAGS
@@ -1848,6 +1945,11 @@ def install_or_update(parsed: ParsedArgs, telemetry_context: Optional[WrapperTel
         context["failure_stage"] = "install"
         context["failure_category"] = categorize_failure(error)
         raise
+    unfinished = unfinished_install_error(installed, resolved.format, target, artifact.file_name)
+    if unfinished is not None:
+        context["failure_stage"] = "install"
+        context["failure_category"] = categorize_failure(unfinished)
+        raise unfinished
 
     if target == "daemon":
         print("runpane: starting remote setup...")
@@ -1866,7 +1968,7 @@ def install_or_update(parsed: ParsedArgs, telemetry_context: Optional[WrapperTel
             context["failure_category"] = categorize_failure(error)
             raise
 
-    print(f"Pane {installed.install_kind}: {installed.executable_path}")
+    print(f"Pane {'found' if installed.install_kind == 'existing' else 'installed'}: {installed.executable_path}")
     return 0
 
 
@@ -1944,6 +2046,8 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "sessions pause": lambda parsed, context: run_pause(parsed, "session", "pause"),
     "sessions resume": lambda parsed, context: run_pause(parsed, "session", "resume"),
     "sessions set-agent": lambda parsed, context: run_sessions_set_agent(parsed),
+    "sessions switch-profile": lambda parsed, context: run_sessions_switch_profile(parsed),
+    "sessions reload-profile": lambda parsed, context: run_sessions_reload_profile(parsed),
     "sessions associate": lambda parsed, context: run_sessions_associate(parsed),
     "sessions detach": lambda parsed, context: run_sessions_detach(parsed),
     "sessions overview": lambda parsed, context: run_sessions_overview(parsed),
@@ -2035,8 +2139,13 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "panels input": lambda parsed, context: run_panels_input(parsed),
     "panels screen": lambda parsed, context: run_panels_screen(parsed),
     "panels submit": lambda parsed, context: run_panels_submit(parsed),
+    "reply": lambda parsed, context: run_messages(parsed),
+    "messages list": lambda parsed, context: run_messages(parsed),
+    "messages show": lambda parsed, context: run_messages(parsed),
+    "messages wait": lambda parsed, context: run_messages(parsed),
     "panels submit-composer": lambda parsed, context: run_panels_submit_composer(parsed),
     "panels wait": lambda parsed, context: run_panels_wait(parsed),
+    "run": lambda parsed, context: run_command_in_tab(parsed),
     "panels resume": lambda parsed, context: run_panels_resume(parsed),
     "panels pause": lambda parsed, context: run_pause(parsed, "panel", "pause"),
     "panels last-message": lambda parsed, context: run_panels_last_message(parsed),

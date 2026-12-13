@@ -127,13 +127,15 @@ export function listMachines({ profiles, current, connection, presence, tailnet 
       domain,
     }));
 
-  // The same set desktop Pane colours from (frontend/src/utils/machineList.ts): every machine the
-  // listing names except refused ones, so one machine has one colour on both. Machines paired with a
-  // code that the listing doesn't name join the set too.
+  // The rule desktop Pane colours by (frontend/src/utils/machineList.ts): the computers saved here
+  // settle first and keep their colours apart; the rest of the listing (refused ones aside) takes
+  // what is left, so it never recolours a saved computer. With the same computers saved, one machine
+  // has one colour on both, unless a colour was picked by hand on that desktop.
+  const own = saved.map(machine => machine.colorName);
   const slots = assignMachineColorSlots([
+    ...own,
     ...listed.filter(machine => machine.state !== 'refused').map(machine => machine.name),
-    ...saved.map(machine => machine.colorName),
-  ]);
+  ], own);
   return [...saved, ...discovered].map(({ colorName, ...machine }) => ({ ...machine, slot: slots.get(colorName) ?? preferredMachineColorSlot(colorName) }));
 }
 

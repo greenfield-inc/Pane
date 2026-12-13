@@ -10,6 +10,7 @@ import type { AppConfig } from '../../types/config';
 import {
   countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
+  isTabLink,
   type NotifyCaller,
   type NotifyAgentAction,
   type NotifyCommand,
@@ -337,6 +338,8 @@ export class NotifyService {
         statusLabel: `${entry.paneName} status`,
         choices: entry.report?.choices,
         questions: entry.report?.questions,
+        compact: entry.report?.compact,
+        actIn: entry.report?.actIn ? { pane: entry.paneId, ...entry.report.actIn } : undefined,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
@@ -351,6 +354,7 @@ export class NotifyService {
         context: card.context,
         choices: card.choices,
         questions: card.questions,
+        compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
         ...summaryFiles(entry.report?.summaryPath, card.summaryPage),
@@ -474,7 +478,7 @@ export class NotifyService {
     if (update !== undefined) {
       return this.queue.update(reader, update, {
         asked: asked ?? '', whatChanged: whatChanged ?? '',
-        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links,
+        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact,
       }, returnAfterMs, signal);
     }
     // D-79: in a Pane Session only the orchestrator asks the person; a worker asks its orchestrator.
@@ -503,6 +507,20 @@ export class NotifyService {
       return this.queue.storedCard({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } });
     }
     return request.relays ? this.queue.storedCard({ relays: request.relays }) : undefined;
+  }
+
+  /**
+   * Where the item this request leaves serving came from: the stored item an --update or --relays
+   * changes (it keeps its source), else the new card's source as the queue files it. Its scope is
+   * what the item's pages load from when served, so the post-time check uses the same (T-181).
+   */
+  servedFrom(request: NotifyRequest): Pick<NotifyItem, 'source' | 'connected'> {
+    const source = this.describeSource(request.caller);
+    const stored = request.update !== undefined
+      ? this.queue.storedItem({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } })
+      : request.relays ? this.queue.storedItem({ relays: request.relays }) : undefined;
+    if (stored) return stored;
+    return { source: this.queue.filedSource(source), connected: source.autopilot ? this.aboutSession(request.aboutSession) : undefined };
   }
 
   /** Autopilot's own item links to the Session it's about, or to its chat (D-168). */
@@ -661,6 +679,8 @@ export class NotifyService {
     if (!target.online) {
       // The person typed an answer: say it went nowhere, rather than let the card fold away (F-2).
       if (command.type === 'answer') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} is offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`);
+      // An Undo that went nowhere must say so too: the answer is still on its way to the agent.
+      if (command.type === 'undo') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} is offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`);
       return;
     }
     if (command.type === 'answer') {
@@ -677,17 +697,32 @@ export class NotifyService {
         void this.deps.refreshMachine(target.machineId);
       }
     } catch (error) {
-      if (command.type === 'answer') this.queue.endSendingHere(command.id, false);
       const code = error instanceof Error && 'code' in error ? String(error.code) : '';
       console.warn(`[Notify] ${command.type} was not sent to ${target.machine}:`, error);
+      if (command.type === 'answer' && code === DELIVERY_UNKNOWN_CODE) {
+        // The machine may have taken the answer: the card keeps reading "Sent to" until its state says.
+        await this.deps.refreshMachine(target.machineId);
+        // Its state moved the card on, so the answer landed, and Undo works from here.
+        if (!this.queue.isSendingHere(command.id)) return;
+      }
+      if (command.type === 'answer') this.queue.endSendingHere(command.id, false);
       // The cards say so until a read of the machine succeeds: now, if the link is back, or on reconnect.
       if (UNREACHABLE_CODES.has(code)) this.queue.setRemote(target.machineId, { machine: target.machine, online: false });
       // Refused (another screen got there first, or the hold ended): the machine's state says how.
-      void this.deps.refreshMachine(target.machineId);
+      const refreshed = this.deps.refreshMachine(target.machineId);
       if (command.type === 'answer') {
         throw UNREACHABLE_CODES.has(code)
           ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} went offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`)
           : error;
+      }
+      if (command.type === 'undo') {
+        // Its reply may be all that was lost: the machine's state says whether the answer came back.
+        await refreshed;
+        if (this.queue.snapshot().items.find(item => item.id === command.id)?.state === 'sent') {
+          throw UNREACHABLE_CODES.has(code)
+            ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} went offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`)
+            : error;
+        }
       }
     }
   }
@@ -777,6 +812,17 @@ export class NotifyService {
       throw new PaneError('ERR_APPROVALS_LINK_GONE', 'That link is no longer on the card, so nothing was opened.', 'Open the link from the card again.');
     }
     const openLink = this.deps.openLink;
+    // A tab opens in its own Pane, whichever Pane shows beside the card.
+    if (isTabLink(link)) {
+      try {
+        await openLink(link.pane, link);
+        return;
+      } catch (error) {
+        throw new PaneError('ERR_APPROVALS_LINK_OPEN',
+          `Pane couldn't open the tab ${link.label} (${error instanceof Error ? error.message : String(error)}). Nothing was opened.`,
+          'The tab may be closed, or on another machine: open its Pane from the card.');
+      }
+    }
     // A Session's workspace Pane holds no checkout, so a file outside the shown Pane's worktree
     // opens there as a page (file://), as orchestrators show pages; only then the asking Pane.
     const attempts: Array<[string, NotifyLink]> = [];
@@ -796,7 +842,7 @@ export class NotifyService {
     }
     throw new PaneError('ERR_APPROVALS_LINK_OPEN',
       `Pane couldn't open ${link.label} as a tab (${failure instanceof Error ? failure.message : 'the card names no Pane'}). Nothing was opened.`,
-      'url' in link ? 'Open the address in your browser.' : 'Check the file still exists inside the asking Pane\'s folder.');
+      !isTabLink(link) && 'url' in link ? 'Open the address in your browser.' : 'Check the file still exists inside the asking Pane\'s folder.');
   }
 
   /**
@@ -896,7 +942,11 @@ export class NotifyService {
     return { name: caller.cwd ? path.basename(caller.cwd) : 'Outside Pane', agent };
   }
 
-  /** Coalesces a burst of queue changes into one snapshot per tick. */
+  /**
+   * Coalesces a burst of queue changes into one snapshot per tick. Deferred, so a card command's
+   * `notify:run` reply reaches the renderer before the snapshot it causes: a closed card's column
+   * moves on to the next card from the reply, before the card leaves Waiting (D-121). Keep it so.
+   */
   private scheduleBroadcast(): void {
     if (this.broadcastPending) return;
     this.broadcastPending = true;
@@ -1034,6 +1084,9 @@ export class NotifyService {
   }
 }
 
+/** The command left, and its reply was lost: the machine may or may not have run it. */
+const DELIVERY_UNKNOWN_CODE = 'ERR_REMOTE_DELIVERY_UNKNOWN';
+
 /** Failures that mean the machine wasn't reached, as opposed to the machine refusing the command. */
 const UNREACHABLE_CODES = new Set(['ERR_REMOTE_OFFLINE', 'ERR_REMOTE_TRANSPORT', 'ERR_MACHINE_OFFLINE', 'ERR_MACHINE_UNKNOWN']);
 
@@ -1051,8 +1104,8 @@ function appearanceKey(config: AppConfig): string {
 }
 
 /**
- * A worker card's Summary page and status file (P4): an .html passed as --summary-file is its
- * Summary; any other file is its status file, whose needs_you may name a Summary page beside it.
+ * A worker card's Explainer page and status file (P4): an .html passed as --summary-file is its
+ * Explainer; any other file is its status file, whose needs_you may name an Explainer page beside it.
  */
 export interface WorkerSummaryFiles {
   summaryPage?: string;
