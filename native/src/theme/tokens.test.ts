@@ -74,6 +74,11 @@ it.each(THEMES)('shows a chat\'s loading bones, code and buttons against its pag
   expect(contrast(chat.muted, chat.background, chat.background)).toBeGreaterThanOrEqual(1.07);
 });
 
+it.each(THEMES)('shows an approval\'s quiet buttons, notes and links against its page in %s', theme => {
+  const { colors } = phoneTheme(theme);
+  expect(contrast(colors.skeleton, colors.background, colors.background)).toBeGreaterThanOrEqual(1.07);
+});
+
 describe('text colors', () => {
   it.each(THEMES)(`keeps text, secondary and muted text at ${MIN_TEXT_CONTRAST}:1 on every surface in %s`, theme => {
     const { colors, chat } = phoneTheme(theme);

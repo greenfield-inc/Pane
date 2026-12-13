@@ -10,7 +10,7 @@ import { useNotifyCommand } from '@/features/notify/hooks';
 import { accepted, QuestionForm, type QuestionAction } from '@/features/notify/NotifySheet';
 import { Notice } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
-import { Button, Icon, Text, TextField } from '@/ui';
+import { Button, Icon, pressedOpacity, Text, TextField } from '@/ui';
 
 import type { ConnectedLink, ConnectedTarget } from './approvals';
 
@@ -122,7 +122,7 @@ export function ConnectedRow({ link }: { link: ConnectedLink }) {
       onPress={() => {
         if (target) openConnected(target);
       }}
-      style={({ pressed }) => [styles.connected, { borderRadius: theme.radius.md, backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised }]}
+      style={({ pressed }) => [styles.connected, { borderRadius: theme.radius.md, backgroundColor: theme.colors.skeleton, opacity: pressedOpacity(pressed) }]}
     >
       <Icon {...CONNECTED_ICON[link.kind]} size={14} color={theme.colors.textSecondary} />
       <Text variant="subhead" numberOfLines={1} style={styles.connectedText}>{link.text}</Text>
