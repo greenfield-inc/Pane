@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { standingPicks } from '@shared/approvalReply';
@@ -112,7 +111,6 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     bringIntoView(item.id, left.at);
   };
   const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
-  const [showDetail, setShowDetail] = useState(false);
   const rule = { borderTopColor: colors.border };
   if (item.agentPrompt) {
     return (
@@ -144,10 +142,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     <>
       {item.ui === 'approve' && item.detail ? (
         <View style={[styles.section, rule]}>
-          <Pressable testID={`answer-detail-${item.id}`} accessibilityRole="button" accessibilityState={{ expanded: showDetail }} hitSlop={8} onPress={() => setShowDetail(!showDetail)}>
-            <Text variant="callout" tone="accent">{showDetail ? 'Hide details' : item.detailLabel?.trim() || 'Show details'}</Text>
-          </Pressable>
-          {showDetail ? <Text selectable variant="footnote" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text> : null}
+          <Text testID={`answer-command-${item.id}`} selectable variant="footnote" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
         </View>
       ) : null}
       {questions.map(question => (

@@ -46,12 +46,14 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
   const command = rowCommand(item);
-  const subtitle = item.agentPrompt?.inTerminal ? inTerminalMessage(item) : questionSubtitle(item);
+  const subtitle = item.agentPrompt?.inTerminal ? inTerminalMessage(item) : item.agentPrompt ? undefined : questionSubtitle(item);
   const from = origin ? [originLine(item, ''), machineName].filter(Boolean).join(' · ') : undefined;
   return (
     <Row
       {...row}
       title={item.title}
+      // An agent's permission prompt names what it would run there.
+      wholeTitle={item.agentPrompt !== undefined}
       at={at}
       leading={<View style={styles.dotSlot}>{fresh ? <View testID={`${row.testID}-new`} style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
@@ -119,8 +121,9 @@ export function DoneRow({ item, at, machineName, ...row }: RowBase & { item: Not
   );
 }
 
-function Row({ title, at, leading, spoken, below, onArchive, onPress, now, last, testID, children }: RowBase & {
+function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive, onPress, now, last, testID, children }: RowBase & {
   title: string;
+  wholeTitle?: boolean;
   at?: number;
   leading: ReactNode;
   spoken: (string | undefined)[];
@@ -151,7 +154,7 @@ function Row({ title, at, leading, spoken, below, onArchive, onPress, now, last,
             style={({ pressed }) => [styles.text, { opacity: pressedOpacity(pressed) }]}
           >
             <View style={styles.titleLine}>
-              <Text variant="rowValue" numberOfLines={fontScale > 1.5 ? 3 : 1} style={[styles.fill, styles.bold]}>{title}</Text>
+              <Text variant="rowValue" numberOfLines={wholeTitle ? undefined : fontScale > 1.5 ? 3 : 1} style={[styles.fill, styles.bold]}>{title}</Text>
               {time ? <Text variant="rowDetail" tone="muted" maxScale={1.5} style={styles.time}>{time}</Text> : null}
             </View>
             {children}

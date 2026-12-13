@@ -206,7 +206,7 @@ function ApprovalHead({ item, machine, now, showsContext }: { item: NotifyItem; 
       <Text testID="notify-title" variant="largeTitle" accessibilityRole="header" selectable style={styles.title}>{item.title}</Text>
       {item.context && showsContext ? (
         <Pressable testID="approval-context" accessibilityRole="button" accessibilityLabel={item.context} accessibilityState={{ expanded: whole }} onPress={() => setWhole(!whole)}>
-          <Text variant="subhead" tone="secondary" numberOfLines={whole ? undefined : 2}>{item.context}</Text>
+          <Text variant="subhead" tone="secondary" numberOfLines={whole || item.agentPrompt ? undefined : 2}>{item.context}</Text>
         </Pressable>
       ) : null}
     </View>

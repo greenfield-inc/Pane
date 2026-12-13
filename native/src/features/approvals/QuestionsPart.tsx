@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { questionsOf, standingPicks } from '@shared/approvalReply';
@@ -43,7 +42,6 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
   const theme = useTheme();
   const { colors } = theme;
   const { target, setTarget } = useAnsweringState();
-  const [showDetail, setShowDetail] = useState(false);
   const { placed } = pageQuestions(item, reply);
   const question = placed[at];
   const asked = questionsOf(item)[at];
@@ -89,10 +87,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
       ) : null}
       {item.ui === 'approve' && item.detail ? (
         <View style={styles.detail}>
-          <Pressable testID="notify-show-detail" accessibilityRole="button" accessibilityState={{ expanded: showDetail }} hitSlop={10} onPress={() => setShowDetail(!showDetail)}>
-            <Text variant="callout" tone="accent">{showDetail ? 'Hide details' : item.detailLabel?.trim() || 'Show details'}</Text>
-          </Pressable>
-          {showDetail ? <Text testID="notify-detail" selectable variant="subhead" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text> : null}
+          <Text testID="notify-detail" selectable variant="subhead" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
         </View>
       ) : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={title ?? item.title} testID={`notify-question-${at}`} style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>

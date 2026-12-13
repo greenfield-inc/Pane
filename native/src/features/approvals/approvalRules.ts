@@ -93,9 +93,13 @@ export interface QuickAnswer { label: string; recommended: boolean; opens: boole
 /** A longer command is cut on the row. A shorter one is drawn whole, however many lines that takes. */
 const COMMAND_MAX = { characters: 160, lines: 4 };
 
-/** What approving would run, and whether the row shows all of it: nobody approves in one tap what they can't see. */
+/**
+ * What approving would run, and whether the row shows all of it: nobody approves in one tap what they
+ * can't see. An agent's own permission prompt has it in its context, or whole in its title.
+ */
 export function rowCommand(item: NotifyItem): { text: string; whole: boolean } | null {
-  const text = item.ui === 'approve' && !item.agentPrompt?.inTerminal ? item.detail?.trim() : undefined;
+  if (item.agentPrompt?.inTerminal) return null;
+  const text = (item.agentPrompt ? item.context : item.ui === 'approve' ? item.detail : undefined)?.trim();
   if (!text) return null;
   return { text, whole: text.length <= COMMAND_MAX.characters && text.split(/\r\n|\r|\n/).length <= COMMAND_MAX.lines };
 }

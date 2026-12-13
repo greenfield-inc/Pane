@@ -188,7 +188,6 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
   const theme = useTheme();
   const reply = useApprovalReply(item, override);
   const [secret, setSecret] = useState('');
-  const [showDetail, setShowDetail] = useState(false);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
   const lease = item.ui === 'approve' && item.lease;
   // A permission prompt and a choice-only question take only their options (F-10).
@@ -254,15 +253,9 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
       {item.ui === 'approve' && item.lease ? <LeaseLines lease={item.lease} error={item.leaseError} /> : null}
 
       {item.ui === 'approve' && item.detail ? (
-        showDetail ? (
-          <View style={[styles.block, block]}>
-            <Text selectable variant="footnote" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
-          </View>
-        ) : (
-          <Pressable testID="notify-show-detail" accessibilityRole="button" hitSlop={8} onPress={() => setShowDetail(true)}>
-            <Text variant="footnote" tone="accent">{item.detailLabel?.trim() || 'Show details'}</Text>
-          </Pressable>
-        )
+        <View style={[styles.block, block]}>
+          <Text selectable variant="footnote" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
+        </View>
       ) : null}
 
       {item.ui === 'secret' ? (

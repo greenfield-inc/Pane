@@ -71,6 +71,13 @@ it('shows on the Approvals tab what the asker explained, and nothing where they 
   expect(words('answer-detail-0')).toBe('Also deletes the old table');
 });
 
+it('shows all of the command an approval would run, however long', () => {
+  const detail = `${'DELETE FROM sessions;\n'.repeat(40)}COMMIT;`;
+  item = { ...item, ui: 'approve', questions: undefined, detail, detailLabel: 'Show the SQL' };
+  expect(words(`answer-command-${item.id}`)).toBe(detail);
+  expect(find(`answer-command-${item.id}`)?.props.numberOfLines).toBeUndefined();
+});
+
 it('says which question is left, then sends once all are answered', () => {
   press('answer-option-0-0');
   press(`answer-send-${item.id}`);

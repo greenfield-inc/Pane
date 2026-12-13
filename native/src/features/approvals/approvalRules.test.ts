@@ -87,6 +87,13 @@ describe('rowAnswers and canAsk', () => {
     expect(rowCommand(item({ detail: 'not a command' }))).toBeNull();
   });
 
+  it('holds an agent’s permission prompt to the same rule, where the command is in its context', () => {
+    const prompt = (context?: string) => item({ title: 'Run pnpm build?', context, choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No' } });
+    expect(rowAnswers(prompt())).toMatchObject({ answers: [{ opens: false }, { opens: false }] });
+    expect(rowCommand(prompt('rm -rf dist'))).toEqual({ text: 'rm -rf dist', whole: true });
+    expect(rowAnswers(prompt('x'.repeat(161)))).toMatchObject({ answers: [{ opens: true }, { opens: true }] });
+  });
+
   it('opens the approval for an option that asks for words', () => {
     expect(rowAnswers(item({ choices: [{ label: 'Ship' }, { label: 'Change it', needsText: true }] }))).toMatchObject({ answers: [{ opens: false }, { opens: true }] });
   });
