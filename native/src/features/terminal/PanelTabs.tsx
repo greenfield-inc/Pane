@@ -53,10 +53,6 @@ export interface LeadingTab {
   id: string;
   title: string;
   icon: { ios: SFSymbol; android: AndroidSymbol };
-  /** The word VoiceOver reads after its title, when the title doesn't say it. */
-  label?: string;
-  /** Closes it, after the long press's menu. Absent for a tab that can't be closed. */
-  onClose?: () => void;
 }
 
 export interface PanelTabsProps {
@@ -70,8 +66,8 @@ export interface PanelTabsProps {
   onClose?: (panel: ToolPanel) => void;
   /** A Session's agent chat, drawn with a chat icon. */
   chatId?: string;
-  leading?: readonly LeadingTab[];
-  onSelectLeading?: (id: string) => void;
+  leading?: LeadingTab;
+  onSelectLeading?: () => void;
   /** The side panel's full-screen button, where there is a side panel. */
   sidePanel?: { expanded: boolean; onToggle: () => void };
 }
@@ -83,7 +79,7 @@ export interface PanelTabsProps {
  * A screen's own `leading` tabs come first, in the same style. Where two tabs show side by side, the
  * desktop's Expand button sits before the +: it fills the screen with the side panel, and shrinks it.
  */
-export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading = [], onSelectLeading, sidePanel }: PanelTabsProps) {
+export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading, onSelectLeading, sidePanel }: PanelTabsProps) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
@@ -129,19 +125,17 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         accessibilityRole="tablist"
         testID="terminal-panel-tabs"
       >
-        {leading.map(({ onClose: close, ...tab }) => (
+        {leading ? (
           <StripTab
-            key={tab.id}
-            id={tab.id}
-            title={tab.title}
-            icon={tab.icon}
-            accessibilityLabel={tab.label ? `${tab.title}, ${tab.label}` : tab.title}
-            selected={tab.id === selectedId}
+            id={leading.id}
+            title={leading.title}
+            icon={leading.icon}
+            accessibilityLabel={leading.title}
+            selected={leading.id === selectedId}
             onLayout={onTabLayout}
-            onSelect={() => onSelectLeading?.(tab.id)}
-            onClose={close ? () => offerClose(tab.title, close) : undefined}
+            onSelect={() => onSelectLeading?.()}
           />
-        ))}
+        ) : null}
         {panels.map(panel => {
           const paused = Boolean(pausedMarkOf(panel));
           const view = tabView(panel);

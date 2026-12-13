@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, canAsk, questionStep, rowAnswers, sentAnswers } from './approvalPage';
+import { activityLines, canAsk, offlineWaiting, questionStep, rowAnswers, sentAnswers } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -81,4 +81,9 @@ describe('rowAnswers and canAsk', () => {
     expect(canAsk(item({ ui: 'secret' }))).toBe(false);
     expect(canAsk(item({ state: 'answered' }))).toBe(false);
   });
+});
+
+it('says how many wait on a machine that is offline, and when they come back', () => {
+  expect(offlineWaiting({ name: 'Mac mini', waiting: 1 })).toEqual({ title: 'Mac mini is offline.', text: '1 waiting. It comes back when it’s online.' });
+  expect(offlineWaiting({ name: 'Mac mini', waiting: 2 }).text).toBe('2 waiting. They come back when it’s online.');
 });

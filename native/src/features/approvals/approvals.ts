@@ -202,84 +202,6 @@ export function approvalPosition(order: readonly string[], id: string): string |
   return index < 0 ? null : `${index + 1} of ${order.length}`;
 }
 
-/** The cards Previous and Next step to from `id`. Null at either end: the pager never wraps around. */
-export interface ApprovalNeighbours {
-  previous: string | null;
-  next: string | null;
-}
-
-export function approvalNeighbours(order: readonly string[], id: string): ApprovalNeighbours {
-  const index = order.indexOf(id);
-  if (index < 0) return { previous: null, next: null };
-  return { previous: order[index - 1] ?? null, next: order[index + 1] ?? null };
-}
-
-/** What the pager bar calls each of Approvals' lists, under its count. */
-const LIST_NAMES: Record<ApprovalList, string> = { waiting: 'waiting', agent: 'with the agent', stale: 'stale', answered: 'answered' };
-
-/**
- * The pager bar's count: "3 of 36" over the name of the list it steps through. Tapping it goes
- * back (D-38), most often to the Approvals list but to wherever the approval was opened from, so
- * `spoken` says "Back" to a screen reader. Null when `id` isn't listed. Opened from a Session
- * (`scope`), it steps through that Session's approvals alone and says so.
- */
-export function approvalPager(order: readonly string[], id: string, list: ApprovalList, scope?: 'session'): { count: string; list: string; spoken: string } | null {
-  const count = approvalPosition(order, id);
-  if (!count) return null;
-  const name = scope === 'session' ? 'in this Session' : LIST_NAMES[list];
-  return { count, list: name, spoken: `Approvals, ${count} ${name}. Back` };
-}
-
-/**
- * Whether a sideways drag may flip the card. Not while the keyboard is up: the person is typing a
- * reply, and a drag in the box moves its caret.
- */
-export function flickAllowed({ keyboardVisible }: { keyboardVisible: boolean }): boolean {
-  return !keyboardVisible;
-}
-
-/** A flick must be at least this far sideways to count, however fast. */
-const FLICK_MIN_DISTANCE = 24;
-/** Points a second: a drag released faster than this flips without reaching the distance. */
-const FLICK_VELOCITY = 600;
-
-/**
- * What a sideways drag on the card does when the finger lifts. Left flips to the next card and
- * right to the one before, once it travelled a quarter of the card (at most 96 points) or was
- * flicked that way. `refused`: it would have flipped past the first or last card.
- */
-export function flickOutcome({ dx, vx, width }: { dx: number; vx: number; width: number }, { previous, next }: ApprovalNeighbours): 'next' | 'previous' | 'refused' | 'stay' {
-  'worklet';
-  const distance = Math.abs(dx);
-  const far = distance >= Math.min(96, width / 4);
-  const fast = distance >= FLICK_MIN_DISTANCE && Math.abs(vx) >= FLICK_VELOCITY && Math.sign(vx) === Math.sign(dx);
-  if (!far && !fast) return 'stay';
-  if (dx < 0) return next ? 'next' : 'refused';
-  return previous ? 'previous' : 'refused';
-}
-
-/**
- * What the approval screen shows for `selected`, given the order now and the order it last showed.
- * show: it's still listed. move: it was answered or withdrawn elsewhere, so step to the one that
- * followed it (or, at the end, the one before). home: it went and nothing is left. gone: it was
- * never on screen (an old alert) and nothing else waits, so say so instead of closing at once.
- */
-export type ApprovalSelection =
-  | { kind: 'show'; id: string }
-  | { kind: 'move'; id: string }
-  | { kind: 'home' }
-  | { kind: 'gone' };
-
-export function resolveSelection(order: readonly string[], selected: string, shown: readonly string[]): ApprovalSelection {
-  if (order.includes(selected)) return { kind: 'show', id: selected };
-  const at = shown.indexOf(selected);
-  if (at < 0) return order[0] !== undefined ? { kind: 'move', id: order[0] } : { kind: 'gone' };
-  const after = shown.slice(at + 1).find(id => order.includes(id));
-  const before = shown.slice(0, at).reverse().find(id => order.includes(id));
-  const next = after ?? before ?? order[0];
-  return next !== undefined ? { kind: 'move', id: next } : { kind: 'home' };
-}
-
 /** The tabs after an approval's own: a Session's (with its orchestrator chat), or one Pane's. */
 export type ApprovalWorkspace =
   | { kind: 'session'; sessionId: string; paneId: string }
@@ -395,10 +317,6 @@ export interface OfflineMachine {
   name: string;
   /** What was waiting there when it was last read. */
   waiting: number;
-}
-
-export function machineOfflineLine(machine: string, waiting: number): string {
-  return `${machine} offline · ${waiting} waiting · they come back when ${machine} is online`;
 }
 
 /** Each Pane's Session, from the host's Session list, for permission requests (which name only their Pane). */

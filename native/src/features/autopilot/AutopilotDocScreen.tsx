@@ -34,8 +34,9 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
   const autopilot = useAutopilot();
   const item = autopilotItems(autopilot.data, notify.data?.items).find(candidate => candidate.id === notifyId);
   // A document with no item (Sentinel's away log) opens from the chat and goes back to it.
-  const back = notifyId ? docBackLabel(item ? decisionModel(item) : undefined) : 'Chat';
-  const footer = notifyId ? `Back to ${back} to answer` : 'Back to the chat';
+  // One that isn't Autopilot's opens from its own page, whose bar names it.
+  const back = !notifyId ? 'Chat' : item ? docBackLabel(decisionModel(item)) : 'Approval';
+  const footer = !notifyId ? 'Back to the chat' : item ? `Back to ${back} to answer` : 'Back to the approval';
   const name = path ? fileName(path) : label ?? url ?? '';
   return (
     <View testID="autopilot-doc-screen" style={[styles.fill, { backgroundColor: colors.surface }]}>

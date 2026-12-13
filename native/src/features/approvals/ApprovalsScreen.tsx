@@ -24,7 +24,7 @@ import { Button, GroupedRow, Segments, SkeletonSwap, Text } from '@/ui';
 
 import { DoneRow, PermissionRow, WaitingApprovalRow, WithAgentRow } from './ApprovalListRow';
 import { ApprovalNav, NavButton } from './ApprovalNav';
-import { offlineWaiting } from './approvalPage';
+import { offlineWaiting } from './approvalRules';
 import { groupApprovals } from './approvals';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';

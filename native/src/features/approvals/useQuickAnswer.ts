@@ -9,7 +9,7 @@ import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { failureHaptic, toastFailure } from '@/ui';
 import { dismissToast, showToast } from '@/ui/toast';
 
-import { approvalFrom } from './approvalPage';
+import { approvalFrom } from './approvalRules';
 
 /** How long a computer holds an answer before its agent gets it (NOTIFY_UNDO_MS in its notifyQueue.ts). */
 const UNDO_MS = 3_000;

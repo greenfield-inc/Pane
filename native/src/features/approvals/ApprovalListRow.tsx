@@ -14,7 +14,7 @@ import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { doneDetail, rowAnswers } from './approvalPage';
+import { doneDetail, rowAnswers } from './approvalRules';
 import { questionSubtitle } from './approvals';
 import { useQuickAnswer } from './useQuickAnswer';
 
