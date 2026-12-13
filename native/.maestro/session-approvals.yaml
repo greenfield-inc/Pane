@@ -1,4 +1,4 @@
-# The sample Session on a phone: its Approvals tab, an answer typed in the Session's composer, a
+# The sample Session on a phone: its Approvals tab, an answer typed in the tab's composer, a
 # pick sent and undone, then sent; the ••• menu reaches the Overview. Needs no host.
 appId: com.dcouple.pane.mobile
 name: Answer a Session's approvals in place
@@ -23,12 +23,20 @@ name: Answer a Session's approvals in place
     timeout: 10000
 
 # Send with nothing answered says what is left, and sends nothing.
+- swipe:
+    start: 50%, 70%
+    end: 50%, 45%
+    duration: 900
+- waitForAnimationToEnd
 - tapOn:
     id: answer-send-demo-ap-q5
     waitToSettleTimeoutMs: 50
 - extendedWaitUntil:
     visible: "Still to answer: .*"
     timeout: 5000
+- extendedWaitUntil:
+    notVisible: "Still to answer: .*"
+    timeout: 8000
 - assertVisible:
     id: answer-card-demo-ap-q5
 
@@ -46,15 +54,9 @@ name: Answer a Session's approvals in place
     id: answer-use
 - assertVisible: ".*Ask the designer.*"
 
-# A pick, sent and undone: the pick is back on the card.
-- tapOn:
-    id: answer-own-0
-    childOf:
-      id: answer-card-demo-ap-q5
-- eraseText: 40
-- tapOn:
-    id: answer-cancel
+# A pick sets the words aside. Sent and undone, the pick is back on the card.
 - tapOn: "Account menu, recommended"
+- assertNotVisible: ".*Ask the designer.*"
 - tapOn:
     id: answer-send-demo-ap-q5
     waitToSettleTimeoutMs: 50

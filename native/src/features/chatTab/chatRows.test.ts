@@ -132,6 +132,15 @@ describe('approvals in a Session’s chat', () => {
   const keys = (approvals: NotifyItem[], options: { hasEarlier?: boolean } = {}) =>
     chatRows(turns, { open: new Set(), approvals, ...options }).map(row => (row.kind === 'approval' ? row.key : row.kind));
 
+  it('keeps answered approvals above a reply too long for its start to be loaded, and waiting ones below it', () => {
+    const reply = chatTurns([{ id: 'a9', role: 'assistant', parts: [{ type: 'text', text: 'Still going' }] }], { running: true });
+    const rows = chatRows(reply, { open: new Set(), hasEarlier: true, approvals: [{ ...asked('done', started), state: 'answered' }, asked('open', started)] });
+    const order = rows.map(row => row.key);
+    expect(order[0]).toBe('approval:done');
+    expect(order.at(-1)).toBe('approval:open');
+    expect(order.length).toBeGreaterThan(2);
+  });
+
   it('puts one after the turn it was asked in, and an older one first', () => {
     expect(keys([asked('old', started - 1), asked('new', started + 1)])).toEqual(['approval:old', 'user', 'fold', 'text', 'copy', 'approval:new']);
   });

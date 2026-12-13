@@ -5,12 +5,12 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 
-const phone = vi.hoisted((): { failures: string[]; send: () => Promise<unknown> } => ({ failures: [], send: () => Promise.resolve() }));
+const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; send: () => Promise<unknown> } => ({ failures: [], dismissed: [], send: () => Promise.resolve() }));
 
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, mutateAsync: () => phone.send() }) }));
 vi.mock('@/ui', () => ({ toastFailure: (what: string) => void phone.failures.push(what) }));
-vi.mock('@/ui/toast', () => ({ showToast: () => 1, dismissToast: () => undefined }));
+vi.mock('@/ui/toast', () => ({ showToast: () => 1, dismissToast: (id: number) => void phone.dismissed.push(id) }));
 
 const { useSendAnswer } = await import('./useSendAnswer');
 
@@ -34,4 +34,13 @@ it('says so when it was refused', async () => {
   phone.send = () => Promise.reject(new Error('No such approval'));
   useSendAnswer(item, reply).send();
   await vi.waitFor(() => expect(phone.failures).toEqual(['Your answer wasn’t sent']));
+});
+
+it('takes the Sent toast away when Undo is tapped on the card, which sends from a hook of its own', async () => {
+  phone.send = () => Promise.resolve();
+  useSendAnswer(item, reply).send();
+  await vi.waitFor(() => expect(clear).toHaveBeenCalled());
+  expect(phone.dismissed).toEqual([]);
+  useSendAnswer(item, reply).undo();
+  expect(phone.dismissed).toEqual([1]);
 });

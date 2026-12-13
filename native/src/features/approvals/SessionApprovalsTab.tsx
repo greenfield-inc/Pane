@@ -88,6 +88,8 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             getItemType={row => row.kind}
             estimatedItemSize={220}
             recycleItems={false}
+            // A sent card shrinks to two lines: holding the rows below it in place left a gap above them.
+            maintainVisibleContentPosition={false}
             extraData={sessionId}
             refreshing={refreshing}
             onRefresh={refresh}
