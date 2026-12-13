@@ -26,6 +26,8 @@ describe('what a chat shows', () => {
     ['an agent starting with an empty kept window', { view: view('starting'), transcript: transcript(0) }, 0, 'loading'],
     ['an agent about to start', { view: view('idle') }, 0, 'loading'],
     ['a first read that failed', { error: 'It did not answer within 30 s.' }, 0, 'failed'],
+    ['a read that failed while the agent was starting', { view: view('starting'), error: 'offline' }, 0, 'failed'],
+    ['the same with an empty kept window', { view: view('starting'), transcript: transcript(0), error: 'offline' }, 0, 'failed'],
     ['an agent that could not start', { view: view('stopped', { problem }) }, 0, 'problem'],
     ['an agent that failed in an empty chat', { view: view('stopped', { problem }), transcript: transcript(0) }, 0, 'problem'],
     ['a stopped chat that kept nothing', { view: view('stopped') }, 0, 'stopped'],
