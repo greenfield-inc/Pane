@@ -146,6 +146,16 @@ describe('ConfigManager appearance persistence', () => {
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).keyboardShortcutOverrides).toBeUndefined();
   });
 
+  it('ignores unknown Session instruction defaults and keeps a valid choice across reload', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ defaultSessionInstructionMode: 'unknown' }));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().defaultSessionInstructionMode).toBeUndefined();
+    await manager.updateConfig({ defaultSessionInstructionMode: 'minimal' });
+    await manager.reloadFromDisk();
+    expect(manager.getConfig().defaultSessionInstructionMode).toBe('minimal');
+  });
+
   it('preserves the OpenCode default orchestrator agent across reload', async () => {
     const manager = new ConfigManager();
     await manager.initialize();

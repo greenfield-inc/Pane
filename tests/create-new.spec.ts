@@ -212,6 +212,10 @@ test('More options holds the old Create Session settings, Back returns, and they
   await dialog(page).getByRole('switch', { name: 'Start pinned', exact: true }).click();
   await expect(dialog(page).getByLabel('Launch command', { exact: true })).toBeVisible();
   await expect(dialog(page).getByRole('button', { name: 'Edit behavior…', exact: true })).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'Edit behavior…', exact: true }).click();
+  const behavior = page.getByRole('dialog', { name: 'Edit Session behavior' });
+  await behavior.getByLabel('Orchestration instructions').selectOption('minimal');
+  await behavior.getByRole('button', { name: 'Save behavior' }).click();
   await dialog(page).getByLabel('Run agent in').selectOption('Ubuntu-24.04');
   await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(dialog(page).getByRole('heading', { name: 'What should we work on?', exact: true })).toBeVisible();
@@ -224,7 +228,7 @@ test('More options holds the old Create Session settings, Back returns, and they
   await page.keyboard.press('Escape');
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
-  expect((await createInputs(page))[0]).toMatchObject({ goal: 'Close the refund backlog.', isPinned: true, runtime: 'wsl', wslDistribution: 'Ubuntu-24.04' });
+  expect((await createInputs(page))[0]).toMatchObject({ goal: 'Close the refund backlog.', isPinned: true, instructionMode: 'minimal', runtime: 'wsl', wslDistribution: 'Ubuntu-24.04' });
   const configUpdates = await page.evaluate(() => {
     // SAFETY: installElectronApiMock installs this controller before the app loads.
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getConfigUpdates: () => JsonObject[] } };

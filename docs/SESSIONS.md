@@ -358,6 +358,56 @@ Use **Edit behavior…** during creation or in Session settings to open the
 separate behavior editor. **Back** discards the draft; **Save behavior** applies it
 to the form, which is persisted when you create the Session or save settings.
 
+The **Orchestration instructions** setting controls how much of
+Pane's workflow the agent receives. Under **Settings › AI & Agents › Session
+defaults**, **Save behavior** immediately saves the workflow and behavior text
+for new Sessions. **Apply launch command** saves the command and resume settings
+separately.
+
+- **Standard** is the default, including for existing Sessions. It includes
+  saved context and directs the agent to Pane's full orchestration guides.
+- **Minimal** keeps a short workflow covering delegation, verification,
+  reporting and [routine cleanup](#keeping-a-session-tidy).
+
+The CLI also accepts **Custom**, which uses the behavior text for the workflow.
+The menu offers Standard and Minimal. Editing the text of a saved Custom
+Session keeps its mode until you choose another one.
+
+Minimal and Custom keep the Session identity, goal, ownership rules, worker
+updates, replies and approval routing. When Auto-continue is active for the
+orchestrator, Pane delivers worker updates in place of a background watch.
+These modes leave history in the Session store
+for the agent to fetch when needed. Both skip the standard requirement to
+load the full guides and maintain a status page. Approvals work without the
+page. Custom leaves cleanup to your workflow.
+
+Both modes point to two short references that the agent can read as needed
+with `runpane docs read --doc <path>`.
+
+- [Session recovery](SESSION_RECOVERY.md) covers uncertain delivery,
+  interrupted workers, missing reports and lost events.
+- [Session coordination](SESSION_COORDINATION.md) covers remote dispatch,
+  shared checkouts, ports and resource locks.
+
+In Minimal, Claude Code and Codex both discover three Pane skills in the
+Session. `wrap-up` closes out work, `pane-work` covers recaps and priorities,
+and `handoff` covers transfers with `runpane handoff`. Pane points directly
+to its transfer guide even if the agent profile has its own handoff skill.
+
+Standard keeps each agent's usual discovery. Custom lists only `wrap-up`
+from the bundle. In Claude Code you can still call the other skills with
+slash commands. Agent Farm profiles and the optional home `pane` skill
+remain separate. Switching modes keeps the behavior text and conversation
+history.
+
+In the JSON for `runpane sessions create` and `update`, set `instructionMode`
+to `standard`, `minimal` or `custom`. The optional `profile` string supplies
+the behavior text. For example, a create payload can be
+
+```json
+{"name":"Release","instructionMode":"custom","profile":"Follow ~/guides/release.md."}
+```
+
 The command, Session behavior, and saved task context have separate purposes.
 A command selects how the agent runs; the behavior describes how it should act;
 saved goals, decisions, and next actions help it respond to later user input.
@@ -1210,11 +1260,14 @@ kept. Run it with `--dry-run` first.
 
 Every top-level [to-do](TODOS.md) you start gets its own Session, named
 "T-41 · Title" and kept out of the sidebar, with its own orchestrator. Its
-sub-to-dos stay in that Session. The generated instructions (the Session
-folder's `AGENTS.md` and the `pane-orchestrator` skill, from `todosSection()`
-in `main/src/services/sessionTidyRules.ts`; the bundled `pane-orchestration`
-skill says the same in its own words) make the to-do list the orchestrator's
-work list:
+sub-to-dos stay in that Session. When To-dos is enabled, Pane includes the
+full work-list rules in `AGENTS.md` for every Standard Session and for any
+Session created for a to-do, regardless of mode. Other Minimal and Custom
+Sessions get a short pointer to the to-do guide and the attachment rule.
+
+The full rules come from `todosSection()` in `main/src/services/sessionTidyRules.ts`.
+The generated `pane-orchestrator` skill and the bundled `pane-orchestration`
+skill also describe how the orchestrator uses the to-do list as its work list.
 
 - It creates to-dos and sub-to-dos as soon as work exists (`runpane todos
   create`, `--parent T-n`), assigns each sub-to-do to the worker tab doing it
@@ -1242,7 +1295,14 @@ launch restarts the orchestrators and assigned tabs of in-progress to-dos.
 
 ### Keeping a Session tidy
 
-The generated Session instructions have their own "Keep the Session tidy"
+In Minimal mode, the orchestrator closes tabs it opened once they are no
+longer needed. After a PR merges or closes, it archives the associated Pane
+only after a clean dry run and only if every tab has a recorded agent opener.
+It stays within this Session, preserves your tabs,
+unsent input, active workers and uncommitted or unpushed work, and briefly
+reports what it closed or archived. It never forces cleanup.
+
+The Standard Session instructions have their own "Keep the Session tidy"
 section (`main/src/services/sessionTidyRules.ts`, used by the Session folder's
 `AGENTS.md` and the generated `pane-orchestrator` skill; the bundled
 `pane-orchestration` skill carries the same rules). The orchestrator cleans up
@@ -1272,7 +1332,7 @@ Accept archives its Panes with the same checks:
 skill and writes a copy into each Session folder, at
 `.claude/skills/wrap-up/SKILL.md` (Claude Code, typed as `/wrap-up`) and
 `.agents/skills/wrap-up/SKILL.md` (Codex, as `$wrap-up` or from `/skills`).
-The Session's `AGENTS.md` points every orchestrator, Agent Farm's included, at
+In Standard and Minimal modes, `AGENTS.md` points the orchestrator at
 it for "wrap up" in plain words. Workers in feature Panes start in their own
 worktree and don't get it. Pane rewrites the copies on launch unless you
 replaced one with your own (it has no Pane marker). It:
@@ -2316,7 +2376,7 @@ default), a Session has one voice to the person: its orchestrator.
   person's fix of how it was taken. A worker may run `--took` and `--update`:
   they aren't new asks. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
   has the lines, the reader order and what the approval shows.
-- **Orchestrator mode.** The generated orchestrator skill, the Session's
+- **Standard mode.** The generated orchestrator skill, the Session's
   `AGENTS.md` and the orchestrator guide
   (`paneChatBundle/skills/pane-orchestration/SKILL.md`, "What waits on the
   person") tell the orchestrator that only it asks the person; to keep a
@@ -2380,6 +2440,18 @@ replace only the recorded entries. The bundled `wrap-up` skill is also copied
 into each Session folder when it is prepared (see
 [Keeping a Session tidy](#keeping-a-session-tidy)).
 
+In Minimal, Pane adds entries for `handoff` and `pane-work` to the Session's
+`.agents/skills/` for Codex. Each links to the installed guide so its
+references resolve alongside it. Pane leaves edited entries alone.
+
+For Minimal and Custom, Pane writes `skillOverrides` in the Session's
+`.claude/settings.json` and records its checksum alongside it. Claude Code
+applies these by name, so a personal skill with the same unprefixed name is
+also affected. If the settings file already belongs to you or you edit it,
+Pane leaves it alone and switching modes won't update its skill selection.
+The full guides remain readable through
+`runpane docs read --doc skills/<name>/SKILL.md` in every mode.
+
 To change Pane Chat behavior, edit the bundle or `buildPaneOrchestratorSkill()`
 in `skillCacheManager.ts`, then run `paneChatBundle.test.ts`.
 
@@ -2389,8 +2461,8 @@ without replacing unrelated user skills.
 
 `shared/types/sessionProfile.ts` defines the generic default profile and shared
 capability context. Generated guides and agent instruction files use this
-contract. The legacy shared Cursor rule is not always applied; Session-specific
-instructions belong to the Session's working directory. User-selected profiles
+contract. Cursor uses the shared rule on demand. The Session's own
+`AGENTS.md` directs Standard orchestrators to the full guide. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
 ## Terminal and Files

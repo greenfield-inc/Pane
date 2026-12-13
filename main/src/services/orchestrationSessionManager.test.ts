@@ -2438,6 +2438,63 @@ describe('OrchestrationSessionManager', () => {
     expect(restored.panel.state.customState?.initialCommand).toContain('claude');
   });
 
+  it('snapshots the instruction mode and switches workflows without losing Session behavior', async () => {
+    const fixture = createFixture();
+    const config = fixture.configManager.getConfig();
+    Object.assign(config, { defaultSessionInstructionMode: 'minimal' });
+    const created = await fixture.manager.create({ name: 'Short', goal: 'Review exports', context: 'x'.repeat(10000) });
+    const selector = { sessionId: created.session.id };
+    const instructions = () => fs.readFileSync(path.join(created.cwd, 'AGENTS.md'), 'utf8');
+    const settings = path.join(created.cwd, '.claude', 'settings.json');
+    const overrides = () => JSON.parse(fs.readFileSync(settings, 'utf8')).skillOverrides;
+    const checkEssentials = () => {
+      const text = instructions();
+      expect(text).toContain('[From the person, via Autopilot]');
+      expect(text).toContain('runpane docs read --doc docs/SESSION_RECOVERY.md');
+      expect(text).toContain('runpane docs read --doc docs/SESSION_COORDINATION.md');
+      expect(text).toContain('association.machine');
+      expect(text).not.toContain('Skip the standard Pane skills');
+      expect(text).toContain('suggestedCommand');
+      expect(overrides().runpane).toBe('user-invocable-only');
+      expect(text).not.toContain('pane-orchestrator');
+      expect(text).not.toContain('session/index.html');
+    };
+    checkEssentials();
+    expect(instructions()).toContain('runpane watch');
+    expect(instructions()).toContain('Review exports');
+    expect(instructions()).toContain('--source agent');
+    expect(instructions()).toContain('openedBy.source');
+    expect(instructions()).toContain('Close only tabs you opened');
+    expect(instructions()).toContain('runpane panes archive --pane <id> --dry-run');
+    expect(instructions()).toContain('Never force cleanup');
+    expect(instructions()).toContain('/wrap-up');
+    expect(instructions()).toContain('runpane docs read --doc skills/handoff/SKILL.md');
+    expect(instructions()).toContain('runpane docs read --doc skills/pane-work/SKILL.md');
+    expect(overrides().handoff).toBeUndefined();
+    expect(Buffer.byteLength(instructions())).toBeLessThan(7000);
+
+    Object.assign(config, { defaultSessionInstructionMode: 'standard' });
+    await fixture.manager.update(selector, { name: 'Renamed' });
+    expect((await fixture.manager.getView(selector)).session.instructionMode).toBe('minimal');
+    await fixture.manager.update(selector, { instructionMode: 'custom', profile: 'Use ~/guides/plan.md' });
+    await fixture.manager.getView(selector);
+    checkEssentials();
+    expect(instructions()).toContain('Use ~/guides/plan.md');
+    expect(instructions()).toContain('runpane notify --relays');
+    expect(instructions()).not.toContain('## Minimal workflow');
+    expect(instructions()).not.toContain('skills/handoff/');
+    expect(overrides().handoff).toBe('user-invocable-only');
+    expect(instructions()).not.toContain('runpane panes archive');
+    expect(instructions()).not.toContain('Close only tabs you opened');
+
+    await fixture.manager.update(selector, { instructionMode: 'standard' });
+    await fixture.manager.getView(selector);
+    expect(fs.existsSync(settings)).toBe(false);
+    expect(instructions()).toContain('pane-orchestrator');
+    expect(instructions()).toContain('## Keep the Session tidy');
+    expect(instructions()).toContain('Use ~/guides/plan.md');
+  });
+
   it('stages profile changes while the Session is running', async () => {
     const fixture = createFixture();
     const created = await fixture.manager.create({ name: 'Profile change', profile: 'Original profile' });

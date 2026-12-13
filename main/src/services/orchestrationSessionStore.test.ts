@@ -307,6 +307,16 @@ describe('OrchestrationSessionStore', () => {
     expect(sessions[1].agentProfile).toBeUndefined();
   });
 
+  it('keeps the Session and its behavior when its saved instruction mode is unknown', () => {
+    const filePath = createStorePath();
+    const data = createData(createRecord({ id: 'existing', profile: 'Check the build.' }));
+    Reflect.set(data.sessions[0], 'instructionMode', 'unknown');
+    fs.writeFileSync(filePath, JSON.stringify(data));
+    const [session] = new OrchestrationSessionStore(filePath).read().sessions;
+    expect(session).toMatchObject({ id: 'existing', profile: 'Check the build.' });
+    expect(session.instructionMode).toBeUndefined();
+  });
+
   it('rejects unsafe links and evidence-free reports at the persistence boundary', () => {
     const filePath = createStorePath();
     const store = new OrchestrationSessionStore(filePath);

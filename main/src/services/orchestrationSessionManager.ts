@@ -563,7 +563,8 @@ export class OrchestrationSessionManager extends EventEmitter {
         customResume: sessionResume,
         resume: input.resume,
         openingPrompt: input.openingPrompt?.trim() || undefined,
-        profile: input.profile ?? this.configManager.getConfig().defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+        instructionMode: input.instructionMode ?? config.defaultSessionInstructionMode,
+        profile: input.profile ?? config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
         internalSessionId,
         panelIds: {
           // A promoted terminal keeps its own panel as its agent's orchestrator.
@@ -675,6 +676,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         customResume,
         resume,
         profile: input.profile ?? current.profile,
+        instructionMode: input.instructionMode ?? current.instructionMode,
         goal: input.goal?.trim() ?? current.goal,
         context: input.context?.trim() ?? current.context,
         decisions: input.decisions ? [...input.decisions] : [...current.decisions],

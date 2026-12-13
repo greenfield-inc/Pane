@@ -349,6 +349,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     expect(codexSkill).toBe(canonicalSkill);
     expect(claudeSkill).toBe(canonicalSkill);
     expect(canonicalSkill).toContain('name: pane-orchestrator');
+    expect(canonicalSkill).not.toContain('Skip in Sessions');
     const guidePath = path.join(path.dirname(path.dirname(manager.paneChatOrchestratorSkillPath)), 'skills', 'pane-orchestration', 'SKILL.md');
     expect(normalizePathSeparators(canonicalSkill)).toContain(normalizePathSeparators(guidePath));
     await expect(fs.access(guidePath)).resolves.toBeUndefined();
@@ -601,12 +602,16 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
   it('tells agents about Auto-continue only while it is on, and only where Pane can type', async () => {
     const manager = new SkillCacheManager();
     const sessionId = '__orchestration_session_auto__';
-    // SAFETY: the instructions read only the record's agent and tabs.
-    const record = { id: sessionId, name: 'Auto', agent: 'claude', panelIds: { claude: 'boss' } } as never;
+    const instructions = async (instructionMode?: 'minimal' | 'custom') => {
+      // SAFETY: this fixture supplies the Session identity, goal, mode and orchestrator tab used by the instructions.
+      const record = { id: sessionId, name: 'Auto', goal: '', agent: 'claude', panelIds: { claude: 'boss' }, instructionMode } as never;
+      const folder = prepareSessionWorkspace(sessionId, undefined, record);
+      return fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+    };
     const written = async () => {
       await manager.ensurePaneChatGuide();
       return {
-        session: await fs.readFile(path.join(prepareSessionWorkspace(sessionId, undefined, record), 'AGENTS.md'), 'utf8'),
+        session: await instructions(),
         guides: await Promise.all([
           manager.paneChatOrchestratorSkillPath,
           path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'),
@@ -631,12 +636,30 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       }
       expect(chat.session).toContain("Don't run runpane watch for this Session");
       expect(chat.session).not.toContain('with your watch armed');
+      for (const mode of ['minimal', 'custom'] as const) {
+        const text = await instructions(mode);
+        expect(text).toContain("Don't run runpane watch for this Session");
+        expect(text).not.toContain('runpane watch --session');
+      }
 
       // Pane can't type into a terminal under the isolated PTY host, so that orchestrator keeps its watch.
       tab = 'terminal';
       expect((await written()).session).toBe(off.session);
+      expect(await instructions('minimal')).toContain('runpane watch --session');
     } finally {
       readAutoContinueFrom({ config: () => undefined, tabType: () => undefined });
+    }
+  });
+
+  it('keeps work-list rules for to-do Sessions without loading the full orchestrator guide', async () => {
+    readTodosSwitchFrom(() => ({ todosEnabled: true }));
+    for (const instructionMode of ['minimal', 'custom'] as const) {
+      // SAFETY: only the Session identity, goal, mode, to-do number and orchestrator tab are read here.
+      const record = { id: 'todo', name: 'Task', goal: '', agent: 'claude', panelIds: { claude: 'boss' }, instructionMode, todoNumber: 1 } as never;
+      const folder = prepareSessionWorkspace('todo', undefined, record);
+      const text = await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+      expect(text).toContain('runpane todos assign');
+      expect(text).not.toContain('pane-orchestrator');
     }
   });
 
@@ -725,7 +748,8 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
 
     expect(normalizePathSeparators(manager.cursorPaneOrchestratorRulePath)).toContain('/.cursor/rules/pane-orchestrator.mdc');
     expect(rule.startsWith('---\n')).toBe(true);
-    expect(rule).toContain('alwaysApply: true');
+    expect(rule).toContain('alwaysApply: false');
+    expect(rule).toContain('Skip when AGENTS.md has a Pane essentials section');
     expect(rule).not.toContain('name: pane-orchestrator');
     expect(rule).toContain('You are the user\'s Session orchestrator; associated Panes are the');
     expect(rule).toContain(canonicalSkill.split('---\n').slice(2).join('---\n').trim().slice(0, 120));
