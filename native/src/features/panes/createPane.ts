@@ -1,5 +1,6 @@
 import type { AgentLaunchPresetId } from '@shared/constants/agentLaunchPresets';
-import type { RunpanePaneCreateRequest, RunpanePaneCreateResult } from '@shared/types/runpaneOrchestration';
+import type { RunpanePaneCreateRequest, RunpanePaneCreateResult, RunpanePanelCreateRequest } from '@shared/types/runpaneOrchestration';
+import type { CreateSessionRequest } from '@shared/types/session';
 import { generatePaneName, sanitizePaneName, type PaneNameBranchInfo } from '@shared/utils/paneName';
 
 import type { ProjectWithPanes } from './paneList';
@@ -35,20 +36,93 @@ export interface CreatePaneDraft {
   agent: AgentLaunchPresetId;
   /** Starts the pane in the Pinned section (runpane calls favorites "pinned"). */
   pinned: boolean;
+  /** How many Panes to make; several get numbered names. Without a worktree there is always one. */
+  count?: number;
+  /** Off: the Pane works in the repository's own folder. */
+  worktree?: boolean;
+  /** The Session the new Panes join. They are listed under it, so they don't start pinned. */
+  sessionId?: string;
+  /** The repository's Pane names, so numbered ones skip those taken. */
+  existingNames?: readonly string[];
 }
 
-/** Builds the `runpane:panes:create` request, which creates the worktree and starts the agent in one call. */
-export function buildCreatePaneRequest(draft: CreatePaneDraft): { request: RunpanePaneCreateRequest } | { error: string } {
+/** The request that makes the draft: `panes` with worktrees and their agent, or `folder`, one Pane in the repository's own folder. */
+export type CreatePaneRequest =
+  | { kind: 'panes'; request: RunpanePaneCreateRequest }
+  | { kind: 'folder'; request: CreateSessionRequest; agent: AgentLaunchPresetId };
+
+/** Builds the create request. `runpane:panes:create` makes the worktree and starts the agent in one call. */
+export function buildCreatePaneRequest(draft: CreatePaneDraft): CreatePaneRequest | { error: string } {
   const name = sanitizePaneName(draft.name);
   if (draft.projectId === undefined) return { error: 'Choose a repository.' };
   if (!name) return { error: 'Give the pane a name.' };
   if (!draft.baseBranch) return { error: 'Choose a base branch.' };
+  const { projectId, baseBranch, agent, sessionId } = draft;
+  const pinned = draft.pinned && !sessionId;
+  if (draft.worktree === false) {
+    return {
+      kind: 'folder',
+      agent,
+      request: {
+        prompt: '', worktreeTemplate: name, count: 1, toolType: 'none', permissionMode: 'ignore', projectId, isMainRepo: true, baseBranch, startPinned: pinned,
+        ...(sessionId ? { associateSessionId: sessionId } : null),
+      },
+    };
+  }
   return {
+    kind: 'panes',
     request: {
-      repo: { id: draft.projectId },
-      panes: [{ name, baseBranch: draft.baseBranch, pinned: draft.pinned, tool: { agent: draft.agent } }],
+      repo: { id: projectId },
+      panes: paneNames(name, draft.count ?? 1, draft.existingNames ?? []).map(each => ({ name: each, baseBranch, pinned, tool: { agent } })),
+      ...(sessionId ? { associateSession: sessionId } : null),
     },
   };
+}
+
+/** One Pane keeps its name; several are numbered from 1, past any number taken. */
+function paneNames(name: string, count: number, existing: readonly string[]): string[] {
+  if (count <= 1) return [name];
+  const taken = new Set(existing);
+  const names: string[] = [];
+  for (let number = 1; names.length < count; number++) {
+    const numbered = `${name}-${number}`;
+    if (!taken.has(numbered)) names.push(numbered);
+  }
+  return names;
+}
+
+const FOLDER_PANE_POLL_MS = 500;
+const FOLDER_PANE_POLLS = 60;
+
+/**
+ * Creates a Pane in the repository's own folder and starts its agent. The host queues that create and
+ * answers before the Pane exists, so this reads its list until the new Pane shows, then opens the tab.
+ */
+export async function createFolderPane({ request, agent, listPanes, create, startAgent, wait = ms => new Promise(resolve => { setTimeout(resolve, ms); }) }: {
+  request: CreateSessionRequest;
+  agent: AgentLaunchPresetId;
+  listPanes: () => Promise<{ id: string; name: string }[]>;
+  create: (request: CreateSessionRequest) => Promise<unknown>;
+  startAgent: (request: RunpanePanelCreateRequest) => Promise<unknown>;
+  wait?: (ms: number) => Promise<void>;
+}): Promise<{ paneId: string; agentError?: string }> {
+  const before = new Set((await listPanes()).map(pane => pane.id));
+  await create(request);
+  const name = request.worktreeTemplate ?? '';
+  for (let poll = 0; poll < FOLDER_PANE_POLLS; poll++) {
+    // The host numbers a name already taken.
+    const made = (await listPanes()).find(pane => !before.has(pane.id) && (pane.name === name || pane.name.startsWith(`${name}-`)));
+    if (made) {
+      try {
+        await startAgent({ paneId: made.id, tool: { agent } });
+        return { paneId: made.id };
+      } catch (cause) {
+        return { paneId: made.id, agentError: cause instanceof Error ? cause.message : 'The computer gave no reason.' };
+      }
+    }
+    await wait(FOLDER_PANE_POLL_MS);
+  }
+  throw new Error('The computer took the Pane but it hasn\'t shown up yet. Check its list before trying again: the Pane may still appear.');
 }
 
 export function paneFromCreateResult(result: RunpanePaneCreateResult): { paneId: string; panelId?: string } {

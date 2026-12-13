@@ -85,6 +85,7 @@ export function CreatePaneForm({ machine, projectId, onCreated }: {
       setError(draft.error);
       return;
     }
+    if (draft.kind !== 'panes') return;
     setError(undefined);
     createPane.mutate(draft.request, {
       onSuccess: result => {

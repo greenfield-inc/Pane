@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { buildCreatePaneRequest, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName } from './createPane';
+import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName } from './createPane';
 import type { ProjectWithPanes } from './paneList';
 
 const branches = [
@@ -37,6 +37,7 @@ describe('suggestPaneName', () => {
 describe('buildCreatePaneRequest', () => {
   it('asks the host for one pane running the chosen agent on the chosen base branch, pinned if asked', () => {
     expect(buildCreatePaneRequest({ projectId: 3, name: '  fix: login?  ', baseBranch: 'origin/main', agent: 'codex', pinned: true })).toEqual({
+      kind: 'panes',
       request: {
         repo: { id: 3 },
         panes: [{ name: 'fix login', baseBranch: 'origin/main', pinned: true, tool: { agent: 'codex' } }],
@@ -73,5 +74,50 @@ describe('defaultProject', () => {
     expect(defaultProject(projects)?.id).toBe(2);
     expect(defaultProject([{ id: 1, name: 'pane' }, { id: 2, name: 'doozy' }])?.id).toBe(1);
     expect(defaultProject([])).toBeUndefined();
+  });
+});
+
+describe('several Panes, a Session, and no worktree', () => {
+  const draft = { projectId: 3, name: 'fix', baseBranch: 'origin/main', agent: 'claude' as const, pinned: true };
+
+  it('numbers several Panes, past the names already taken', () => {
+    const made = buildCreatePaneRequest({ ...draft, count: 3, existingNames: ['fix', 'fix-2'] });
+    expect(made).toMatchObject({ kind: 'panes', request: { panes: [{ name: 'fix-1' }, { name: 'fix-3' }, { name: 'fix-4' }] } });
+  });
+
+  it('joins a Session instead of the pinned section', () => {
+    expect(buildCreatePaneRequest({ ...draft, sessionId: 's1' })).toMatchObject({ request: { associateSession: 's1', panes: [{ pinned: false }] } });
+    expect(buildCreatePaneRequest(draft)).not.toHaveProperty('request.associateSession');
+  });
+
+  it('makes one Pane in the repository folder without a worktree, whatever the count', () => {
+    expect(buildCreatePaneRequest({ ...draft, worktree: false, count: 4 })).toMatchObject({
+      kind: 'folder', agent: 'claude', request: { isMainRepo: true, count: 1, worktreeTemplate: 'fix', projectId: 3, startPinned: true },
+    });
+  });
+});
+
+describe('createFolderPane', () => {
+  const request = { prompt: '', worktreeTemplate: 'fix' };
+  const wait = async () => undefined;
+
+  it('waits for the new Pane, not one that was there, then starts its agent', async () => {
+    const old = { id: 'old', name: 'fix' };
+    const listPanes = vi.fn().mockResolvedValueOnce([old]).mockResolvedValueOnce([old]).mockResolvedValue([old, { id: 'other', name: 'docs' }, { id: 'new', name: 'fix-1' }]);
+    const startAgent = vi.fn(async () => undefined);
+    await expect(createFolderPane({ request, agent: 'codex', listPanes, create: async () => undefined, startAgent, wait })).resolves.toEqual({ paneId: 'new' });
+    expect(startAgent).toHaveBeenCalledExactlyOnceWith({ paneId: 'new', tool: { agent: 'codex' } });
+  });
+
+  it('still opens the Pane when only its agent failed to start', async () => {
+    const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
+    const made = createFolderPane({ request, agent: 'codex', listPanes, create: async () => undefined, startAgent: async () => { throw new Error('Codex is missing'); }, wait });
+    await expect(made).resolves.toEqual({ paneId: 'new', agentError: 'Codex is missing' });
+  });
+
+  it('gives up with what to check, and never creates twice', async () => {
+    const create = vi.fn(async () => undefined);
+    await expect(createFolderPane({ request, agent: 'codex', listPanes: async () => [], create, startAgent: async () => undefined, wait })).rejects.toThrow('may still appear');
+    expect(create).toHaveBeenCalledOnce();
   });
 });
