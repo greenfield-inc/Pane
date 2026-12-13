@@ -7,7 +7,8 @@ recent activity together while the chat remains the focused work surface. A tab
 shares its parent Pane's worktree.
 
 In the sidebar, `+` opens an agent picker, an optional Session name field, and
-an optional "What is this Session for?" field that becomes the Session's goal.
+an optional first message. Pane sends it to the Session's agent once, when
+the agent is ready; an empty field sends nothing.
 Pane remembers the chosen agent as the default for future Sessions while
 existing Sessions keep their own agent. A blank name starts as `New chat` or
 `New chat 2`, and the Session agent renames it once, in 3 to 5 words, when it
@@ -302,13 +303,23 @@ dropped, and a waiting confirmation or Undo toast closes.
 No snapshot is taken, no launch gets `--snapshot`, and no tab gets `AGENT_FARM_SNAPSHOT`.
 
 **New** at the top of the sidebar opens one dialog with a Session/Pane toggle
-on top and that kind's form below. A Session shows **What is this Session
-for?** (focused when the dialog opens) and a name, both optional; a Pane shows
+on top and that kind's form below. A Session shows **First message to
+Claude** (naming the chosen agent, focused when the dialog opens, growing with
+the text) and a name, both optional; a Pane shows
 its repository and name. Everything else is under one collapsed **Advanced**
 section at its defaults: for a Session the agent (the collapsed row names it,
 such as "Claude · default"), Run agent in, Start pinned and the launch
 settings; for a Pane the base branch, Add to Session, Start pinned and the
 worktree options.
+
+The first message rides on the create as the Session's opening prompt, on this
+computer or another machine. The machine sends it once, when the agent's chat
+or terminal is ready, and never again on a restart or a restored Session; a
+Session with no typed name is named from it. Nothing is stored as the
+Session's goal. A custom resume command starts the agent without a first
+message: the app's default one is left out for that Session, and one you set
+under Advanced holds Create with the reason, as does a machine whose terminal
+(PowerShell or cmd, with chat tabs off) can't take one.
 
 When the desktop has saved other machines, New starts on the machine selected
 in the sidebar and says so in one line ("On Mac mini · Change"); **Change**

@@ -249,10 +249,10 @@ test('@ picks a Session on another machine and sends its reference only on submi
   }]);
 });
 
-test('New Session goal picks a Session and passes it to the new orchestrator', async ({ page }, info) => {
+test('New Session prompt picks a Session and passes it to the new orchestrator', async ({ page }, info) => {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.goto('/chat-tab-composer.html?sessions=1&newSession=1');
-  const goal = page.getByRole('textbox', { name: /What is this Session for/ });
+  const goal = page.getByRole('textbox', { name: /First message to Claude/ });
   await goal.pressSequentially('Review @Omni');
   await expect(page.getByRole('option', { name: /Omni Chat \+ MMS/ })).toBeVisible();
   await goal.press('Escape');

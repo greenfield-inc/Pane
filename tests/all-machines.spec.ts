@@ -1484,3 +1484,21 @@ test('New names the machine on one line with All machines off, and shows the pic
   await expect(picker.getByRole('radio', { name: /studio-mac/ })).toHaveAttribute('aria-checked', 'true');
   await shot('machine-picker-changed');
 });
+
+test('a prompt typed in New goes with the Session to the machine it is created on, as the agent\'s first message', async ({ page }) => {
+  await openAllMachines(page, 'light', { open: false });
+  await page.evaluate(() => localStorage.setItem('pane.new.lastMachine', 'devbox'));
+  const dialog = page.getByRole('dialog', { name: 'New', exact: true });
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog.getByRole('radiogroup', { name: 'Machine' }).getByRole('radio', { name: /parsa-devbox/ })).toHaveAttribute('aria-checked', 'true');
+  await dialog.getByRole('textbox', { name: 'First message to Claude (optional)', exact: true }).fill('Close the refund backlog.');
+  await dialog.getByRole('button', { name: 'Create Session on parsa-devbox', exact: true }).click();
+  await expect.poll(async () => (await (await mock(page)).evaluate(api => api.getMachineRuns())).filter(run => run.command.type === 'create-session')).toEqual([{
+    machineId: 'devbox',
+    command: { type: 'create-session', input: expect.objectContaining({
+      openingPrompt: "Pane sent this once, with the person's first message from New Session:\n\nClose the refund backlog.",
+      nameFromFirstMessage: true,
+      customResume: null,
+    }) },
+  }]);
+});

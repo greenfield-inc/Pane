@@ -2785,7 +2785,7 @@ test('New offers Session and Pane in one dialog and restores keyboard focus', as
   const dialog = page.getByRole('dialog');
   await expect(dialog).toHaveCount(1);
   await expect(dialog.getByRole('radio', { name: 'Session', exact: true })).toBeChecked();
-  await expect(dialog.getByRole('textbox', { name: /What is this Session for/ })).toBeFocused();
+  await expect(dialog.getByRole('textbox', { name: /First message to Claude/ })).toBeFocused();
   await expect(dialog.getByLabel('Run agent in')).toHaveCount(0);
   // One machine: no picker, and the Create button names no machine.
   await expect(dialog.getByRole('radiogroup', { name: 'Machine' })).toHaveCount(0);
@@ -2808,7 +2808,7 @@ async function evidence(page: Page, name: string) {
   if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
 }
 
-test('the New Session form shows a purpose and a name, keeps the rest under Advanced, and creates with the default agent', async ({ page }) => {
+test('the New Session form shows a first message and a name, keeps the rest under Advanced, and sends the message only when one is typed', async ({ page }) => {
   await installSessionsFixture(page, [], [], { distributions: ['Ubuntu-24.04'] });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -2823,7 +2823,7 @@ test('the New Session form shows a purpose and a name, keeps the rest under Adva
     dialog.getByLabel('Run agent in'),
   ];
 
-  await expect(dialog.getByRole('textbox', { name: /What is this Session for/ })).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: /First message to Claude/ })).toBeVisible();
   await expect(dialog.getByLabel('Session name (optional)', { exact: true })).toBeVisible();
   await expect(summary).toBeVisible();
   await expect(summary).toContainText('Advanced');
@@ -2847,6 +2847,30 @@ test('the New Session form shows a purpose and a name, keeps the rest under Adva
   const result = await page.evaluate(() => window.electronAPI.orchestrationSessions.list());
   expect(result.data?.sessions).toHaveLength(1);
   expect(result.data?.sessions[0]).toMatchObject({ agent: 'claude' });
+
+  // A typed prompt rides on the create as the agent's first message; it is not stored as a goal.
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  const prompt = dialog.getByRole('textbox', { name: 'First message to Claude (optional)', exact: true });
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveAttribute('placeholder', /Ask Claude to start on something/);
+  await prompt.fill('Close the refund backlog.\nStart with the oldest.');
+  await evidence(page, 'session-form-prompt');
+  await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const inputs = await page.evaluate(() => {
+    // SAFETY: installSessionsFixture adds this control before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => Array<Record<string, unknown>> } };
+    return mockWindow.__paneTestElectronMock.getOrchestrationCreateInputs();
+  });
+  expect(inputs).toHaveLength(2);
+  expect(inputs[0]).not.toHaveProperty('openingPrompt');
+  expect(inputs[0].goal).toBeUndefined();
+  expect(inputs[1]).toMatchObject({
+    openingPrompt: "Pane sent this once, with the person's first message from New Session:\n\nClose the refund backlog.\nStart with the oldest.",
+    nameFromFirstMessage: true,
+    customResume: null,
+  });
+  expect(inputs[1].goal).toBeUndefined();
 });
 
 test('the New Pane form shows the repository and name, and keeps the base branch and Add to Session under Advanced', async ({ page }) => {
@@ -2934,7 +2958,7 @@ test('New explains the missing repository and remains available from the compact
   await expect(page.getByText('A Pane needs a repository. Add one with the + beside Projects.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Create/ })).toHaveCount(0);
   await page.getByRole('radio', { name: 'Session', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: /What is this Session for/ })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: /First message to Claude/ })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(newButton).toBeFocused();
 });
