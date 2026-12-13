@@ -64,6 +64,11 @@ describe('New Session on the phone', () => {
     expect(off.profilesNote).toBe('Mac mini: Profiles is off on this computer.');
   });
 
+  it('ignores pins where there are no profiles to lead', () => {
+    const none = { data: { profiles: [] } };
+    expect(options({ profiles: none, pins: ['acme/writer'] }).choices).toEqual(options({ profiles: none }).choices);
+  });
+
   it('keeps a remembered profile while profiles load, and lets it go where it is missing', () => {
     expect(options({ profiles: 'loading' }, { toKey: 'profile:acme/writer' }).to?.profileRef).toBe('acme/writer');
     expect(options({ profiles: { data: { profiles: [] } } }, { toKey: 'profile:acme/writer' }).to?.key).toBe('agent:codex');
