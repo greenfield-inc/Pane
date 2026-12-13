@@ -73,6 +73,8 @@ test('configures model and effort by keyboard without changing a draft or host v
   const editor = page.getByRole('textbox', { name: 'Message agent' });
   await editor.fill('Retained configuration draft');
   const trigger = page.getByRole('button', { name: 'Conversation configuration' });
+  await trigger.hover();
+  await expect(page.getByRole('tooltip')).toContainText('Conversation configuration');
   await expect(trigger).toHaveAccessibleDescription('Sonnet 5.5 · High');
   await expect(trigger).toContainText('Sonnet 5.5', { useInnerText: true });
   await trigger.click();
@@ -126,12 +128,13 @@ test('configures model and effort by keyboard without changing a draft or host v
   await page.screenshot({ path: testInfo.outputPath('combined-configuration-closed.png') });
 });
 
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
 test('uploads an image from the menu or editor shortcut and retries an unconfirmed delivery unchanged', async ({ page }) => {
   await openComposer(page);
   const editor = page.getByRole('textbox', { name: 'Message agent' });
   const send = page.getByRole('button', { name: 'Send message' });
-  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-  const image = { name: 'drawing.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') };
+  const image = { name: 'drawing.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') };
   await expect(send).toBeDisabled();
   await page.getByRole('button', { name: 'Composer actions' }).click();
   const upload = page.getByRole('menuitem', { name: 'Upload image' });
@@ -166,23 +169,29 @@ test('uploads an image from the menu or editor shortcut and retries an unconfirm
   await expect(editor).toHaveValue('');
   const deliveries = await page.evaluate(() => window.qaDeliveries);
   expect(deliveries).toHaveLength(2);
-  expect(deliveries[0]).toEqual({ generation: 1, operationId: expect.any(String), text: 'Review this', images: [{ mimeType: 'image/png', data }] });
+  expect(deliveries[0]).toEqual({ generation: 1, operationId: expect.any(String), text: 'Review this', images: [{ mimeType: 'image/png', data: png }] });
   expect(deliveries[1]).toEqual(deliveries[0]);
 });
 
-test('reports rejected image drops and pastes without losing the draft', async ({ page }) => {
+test('reports rejected drops and pastes while keeping valid images, the draft and Send available', async ({ page }, testInfo) => {
+  if (testInfo.project.name === 'phone') await page.setViewportSize({ width: 320, height: 568 });
   await openComposer(page);
   const editor = page.getByRole('textbox', { name: 'Message agent' });
-  await editor.fill('Keep this');
-  const drop = await page.evaluateHandle(() => {
+  const draft = 'Review the attached images.\n'.repeat(8);
+  await editor.fill(draft);
+  const drop = await page.evaluateHandle(encoded => {
     const data = new DataTransfer();
+    const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+    for (let i = 1; i <= 8; i++) data.items.add(new File([bytes], `drawing-${i}.png`, { type: 'image/png' }));
     data.items.add(new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'too-big.png', { type: 'image/png' }));
     return data;
-  });
+  }, png);
   await editor.dispatchEvent('dragenter', { dataTransfer: drop });
   await editor.dispatchEvent('drop', { dataTransfer: drop });
   const alert = page.getByRole('alert');
   await expect(alert).toContainText('too-big.png was not attached. Choose an image up to 5 MiB');
+  await expect(page.getByRole('button', { name: 'Remove attachment' })).toHaveCount(8);
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeInViewport({ ratio: 1 });
   await editor.evaluate(input => {
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File(['unsupported'], 'photo.heic', { type: 'image/heic' }));
@@ -191,6 +200,6 @@ test('reports rejected image drops and pastes without losing the draft', async (
   await expect(alert).toContainText('photo.heic was not attached. Choose a PNG, JPEG, WebP or GIF');
   await alert.getByRole('button', { name: 'Dismiss' }).click();
   await expect(alert).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Remove attachment' })).toHaveCount(0);
-  await expect(editor).toHaveValue('Keep this');
+  await expect(page.getByRole('button', { name: 'Remove attachment' })).toHaveCount(8);
+  await expect(editor).toHaveValue(draft);
 });

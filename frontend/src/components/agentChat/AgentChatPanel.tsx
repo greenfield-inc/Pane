@@ -217,7 +217,7 @@ export default function AgentChatPanel({ panelId, client, connected = true }: { 
           tool?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
         }}>Approval needed</button>}
         <AgentChatPermissions permissions={unmatchedPermissions} disabled={disabled || answering} onAnswer={answer} />
-        {empty && <h2 className="chat-greeting">What would you like to work on?</h2>}
+        {empty && !upload.problems.length && <h2 className="chat-greeting">What would you like to work on?</h2>}
         <AttachmentAlert problems={upload.problems} dismiss={upload.dismiss} />
         <ComposerPrimitive.Root className="chat-composer" aria-busy={delivering} data-dragging={upload.dragging || undefined} {...upload.dragProps}>
           {delivering && <span className="sr-only" role="status">Confirming delivery…</span>}

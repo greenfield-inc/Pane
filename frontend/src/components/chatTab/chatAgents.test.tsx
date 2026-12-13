@@ -7,7 +7,7 @@ import { chatAgentLabel, menuChatAgents } from '../../../../shared/chatAgentMenu
 import { RemoteRequestError } from '../../../../shared/remoteClient/remoteDaemonClient';
 import { refreshChatAgents, useChatAgentsStore } from '../../stores/chatAgentsStore';
 import { agentIcon, agentIdIcon } from '../ui/brandIconRegistry';
-import { ChatModeChip, ChatRiskyModeMarker, riskySetting } from './ChatComposerControls';
+import { ChatModeChip } from './ChatComposerControls';
 
 function entry(id: string, fields: Partial<ChatAgentEntry> = {}): ChatAgentEntry {
   return { id, label: id, icon: id, source: 'config', installed: true, fullAccess: 'agent', switchFromTerminal: { ok: true }, ...fields };
@@ -63,14 +63,17 @@ describe('a chat Pane approves for', () => {
   const fullAccess = (on: boolean): AgentChatConfigOption => ({ id: 'pane.full-access', name: 'Full access', currentValue: on ? 'on' : 'off', options: [{ value: 'on', name: 'On' }, { value: 'off', name: 'Off' }] });
   const mode: AgentChatConfigOption = { id: 'mode', name: 'Mode', category: 'mode', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] };
 
-  it('marks Full access like a mode that never asks: an amber chip, and the phone marker', () => {
-    const on = arrangeComposerControls([mode, fullAccess(true)]);
-    const chip = renderToStaticMarkup(<ChatModeChip control={mode} risky={!!riskySetting(on)} phone={false} disabled={false} configure={() => undefined} />);
-    expect(chip).toContain('data-tone="warning"');
-    expect(renderToStaticMarkup(<ChatRiskyModeMarker setting={riskySetting(on)} />)).toContain('aria-label="Full access: On"');
+  const chip = (...controls: AgentChatConfigOption[]) => renderToStaticMarkup(
+    <ChatModeChip controls={arrangeComposerControls(controls)} phone={false} disabled={false} configure={() => undefined} />,
+  );
+
+  it('marks Full access on the mode chip or with its own shield when the agent has no modes', () => {
+    expect(chip(mode, fullAccess(true))).toContain('data-tone="warning"');
+    expect(chip(fullAccess(true))).toContain('aria-label="Full access: On"');
   });
 
   it('shows no marker while Full access is off', () => {
-    expect(riskySetting(arrangeComposerControls([mode, fullAccess(false)]))).toBeUndefined();
+    expect(chip(mode, fullAccess(false))).not.toContain('data-tone="warning"');
+    expect(chip(fullAccess(false))).toBe('');
   });
 });

@@ -48,12 +48,13 @@
 .chat-tool-content { display:flex; flex-direction:column; gap:8px; padding:4px 0 8px 24px; }
 .chat-permission { display:flex; flex-direction:column; gap:8px; padding-top:4px; }
 .chat-permission-options { display:flex; flex-wrap:wrap; gap:8px; }
-.chat-composer-footer { position:relative; width:100%; max-width:var(--thread-max-width); margin:0 auto; padding:8px 16px 24px; display:flex; flex-shrink:0; flex-direction:column; gap:16px; background:var(--chat-background); border-radius:var(--composer-radius) var(--composer-radius) 0 0; }
+/* Let a tall shelf and editor share the remaining height without moving Send off screen. */
+.chat-composer-footer { position:relative; width:100%; max-width:var(--thread-max-width); margin:0 auto; padding:8px 16px 24px; display:flex; min-height:0; flex-direction:column; gap:16px; background:var(--chat-background); border-radius:var(--composer-radius) var(--composer-radius) 0 0; }
 /* Center just a new conversation. The viewport itself stays mounted for scroll restoration. */
 .agent-chat[data-empty]::after { content:''; flex:1; }
 .chat-greeting { text-align:center; font:400 clamp(24px,4vw,34px)/1.2 var(--font-serif, Georgia, serif); letter-spacing:-.02em; text-wrap:balance; }
 .chat-composer {
-  display:flex; flex-direction:column; gap:10px; min-width:0; padding:14px 14px 10px;
+  display:flex; flex-direction:column; gap:10px; min-width:0; min-height:0; padding:14px 14px 10px;
   border:1px solid var(--chat-border); border-radius:20px; background:var(--chat-surface);
   box-shadow:var(--chat-shadow); container:chat-composer / inline-size;
 }
@@ -120,7 +121,7 @@
 .chat-tip { display:block; max-width:min(20rem,calc(100vw - 48px)); white-space:normal; overflow-wrap:anywhere; }
 
 /* Keep the whole file name available on hover, including when the chip has to shrink. */
-.chat-shelf { display:flex; flex-wrap:wrap; gap:8px; max-height:min(25vh,12rem); overflow-y:auto; overscroll-behavior:contain; }
+.chat-shelf { display:flex; flex-wrap:wrap; gap:8px; min-height:44px; max-height:min(25vh,12rem); overflow-y:auto; overscroll-behavior:contain; }
 .chat-shelf:empty { display:none; }
 .chat-attachment { display:inline-flex; align-items:center; gap:8px; max-width:min(16rem,100%); padding:5px; border:1px solid var(--chat-border); border-radius:11px; background:var(--chat-muted); color:var(--chat-foreground); font-size:12px; }
 .chat-shelf .chat-attachment[data-kind] {
@@ -137,7 +138,8 @@
 .chat-attachment > button { display:inline-flex; width:24px; height:24px; flex:none; align-items:center; justify-content:center; border-radius:6px; color:var(--chat-muted-foreground); }
 .chat-attachment > button:hover { background:var(--chat-surface); color:var(--chat-foreground); }
 .chat-attach-alert { display:flex; align-items:flex-start; gap:8px; }
-.chat-attach-alert > div { flex:1; min-width:0; max-height:min(20vh,10rem); overflow-y:auto; white-space:pre-line; overflow-wrap:anywhere; }
+.chat-composer-footer .chat-attach-alert { margin:0; padding-block:6px; min-height:42px; }
+.chat-attach-alert > div { flex:1; align-self:stretch; min-width:0; max-height:min(20vh,10rem); overflow-y:auto; white-space:pre-line; overflow-wrap:anywhere; }
 @media (max-width:480px), (pointer:coarse) {
   .chat-choice,.chat-segment { min-height:44px; }
   .chat-input { font-size:16px; }
@@ -160,4 +162,10 @@
   .chat-button:active:not(:disabled),.chat-send:active:not(:disabled) { transform:scale(.98); }
 }
 @media (max-width:480px) { .chat-composer-footer { padding-bottom:12px; } .chat-header { gap:4px; } }
+@media (max-height:400px) {
+  .chat-greeting { display:none; }
+  .chat-header:empty { min-height:24px; }
+  .agent-chat:not(.chat-tab) .chat-composer-footer { padding-block:8px; gap:8px; }
+  .agent-chat:not(.chat-tab) .chat-input { min-height:28px; }
+}
 @media (prefers-reduced-motion:reduce) { .chat-popover.pane-glass[data-state] { animation:none; } }

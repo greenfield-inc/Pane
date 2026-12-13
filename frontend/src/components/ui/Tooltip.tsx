@@ -120,6 +120,9 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   }, []);
 
   const show = useCallback(() => {
+    // A moving trigger can pass under the pointer as its menu updates.
+    // Leave the menu visible instead of covering it with its trigger's tip.
+    if (triggerRef.current?.matches('[aria-haspopup][aria-expanded="true"]')) return;
     cancelHide();
     cancelShow();
     if (delay > 0) {
@@ -156,7 +159,8 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
 
   // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
   const existingDescription = (children.props as { 'aria-describedby'?: string })['aria-describedby'];
-  const describedBy = [existingDescription, isOpen ? tooltipId : undefined]
+  // A description supplied on Tooltip itself already covers the tip, even before hover.
+  const describedBy = triggerProps['aria-describedby'] || [existingDescription, isOpen ? tooltipId : undefined]
     .filter(Boolean)
     .join(' ') || undefined;
 

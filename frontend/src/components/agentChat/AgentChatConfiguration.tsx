@@ -77,8 +77,8 @@ export function AgentChatConfiguration({ controls, disabled, configure }: Settin
   if (!fields.length) return null;
   const summary = modelSummary(controls);
   return <Dropdown className="chat-anchor chat-anchor-model" width="auto" items={[]} formLabel={configuration} menuClassName="chat-popover chat-model-menu"
-    trigger={<Tooltip content={<span className="chat-tip">{configuration} · {summary}</span>}>
-      <button type="button" disabled={disabled} aria-label={configuration} aria-describedby={summaryId} className="chat-chip chat-model">
+    trigger={<Tooltip aria-describedby={summaryId} content={<span className="chat-tip">{configuration} · {summary}</span>}>
+      <button type="button" disabled={disabled} aria-label={configuration} className="chat-chip chat-model">
         <span id={summaryId} hidden>{summary}</span>
         <SlidersHorizontal className="chat-model-icon" size={16} aria-hidden />
         {(model || !effort) && <span className="chat-model-name">{model ?? summary}</span>}

@@ -32,7 +32,7 @@ import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../..
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
-import { ChatModeChip, ChatRiskyModeMarker, riskySetting, usePhoneWidth } from './ChatComposerControls';
+import { ChatModeChip } from './ChatComposerControls';
 import { ChatContextRing, ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
@@ -108,6 +108,7 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
  * scrolls fully above it, and the input may grow to 40% of the chat's height.
  */
 function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>) {
+  const [phone, setPhone] = useState(false);
   useLayoutEffect(() => {
     const root = rootRef.current;
     const footer = footerRef.current;
@@ -117,11 +118,17 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
       root.style.setProperty('--chat-height', `${root.clientHeight}px`);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(entries => {
+      measure();
+      // Measure the footer because switching layouts changes the row's own width (D-118).
+      const dock = entries.find(entry => entry.target === footer);
+      if (dock) setPhone(dock.contentRect.width < 480);
+    });
     observer.observe(root);
     observer.observe(footer);
     return () => observer.disconnect();
   }, [rootRef, footerRef]);
+  return phone;
 }
 
 /**
@@ -457,9 +464,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
   const settingsLocked = disabled || view?.status !== 'idle' || !!view.permissions.length;
   const footerRef = useRef<HTMLDivElement>(null);
-  // The footer, not the composer's row: the phone layout changes the row's own width, which would flip it back.
-  const phone = usePhoneWidth(footerRef);
-  useDockSize(findRootRef, footerRef);
+  const phone = useDockSize(findRootRef, footerRef);
 
   /** True when the host took the message. */
   const settle = (receipt: AgentChatReceipt): boolean => {
@@ -752,7 +757,6 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const menuOpen = !!composerMenu.menu;
 
   const settings = { controls: composerRow, disabled: settingsLocked, configure };
-  const risky = riskySetting(composerRow);
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
       <FindBar panelId={panelId} />
@@ -898,9 +902,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           </div>
           <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
             <AgentChatActions {...settings} upload={upload.open} files={!!saveFile} refresh={disabled ? undefined : () => void viewer.refresh()} />
-            {composerRow.mode && (risky || composerRow.mode.currentValue !== 'default')
-              ? <ChatModeChip control={composerRow.mode} risky={!!risky} phone={phone} disabled={settingsLocked} configure={configure} />
-              : <ChatRiskyModeMarker setting={risky} />}
+            <ChatModeChip {...settings} phone={phone} />
             <div className="chat-composer-end">
               {dictation.phase !== 'idle' && <DictationRecording dictation={dictation} />}
               <ChatContextRing context={view?.context} onClear={clearable && !disabled ? requestClear : undefined} />
