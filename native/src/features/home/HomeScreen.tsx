@@ -16,7 +16,7 @@ import { sessionKey } from '@/features/approvals/approvals';
 import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { approvalRowSpoken, ApprovalRowLines } from '@/features/approvals/ApprovalRowLines';
-import { autopilotEntries } from '@/features/autopilot/autopilot';
+import { autopilotEntries, autopilotRowState } from '@/features/autopilot/autopilot';
 import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { Focusable } from '@/features/controller/Focusable';
@@ -406,7 +406,8 @@ export function HomeScreen() {
     </OpenMark>
     </GroupedRow>
   );
-  const recent = recentRows.length > 0 ? (
+  // On the iPhone Duo, Recent is a sidebar button, so Pinned leads the list.
+  const recent = recentRows.length > 0 && !strip ? (
     <Card testID="home-recent" style={styles.cardGap}>
       <GroupRow testID="home-recent-header" icon={{ ios: 'clock', android: 'schedule' }} title="Recent" />
       {shownRecent.map(recentRow)}
@@ -501,7 +502,7 @@ export function HomeScreen() {
     <View>
       <StatusTiles counts={counts} fresh={fresh.total} selected={tile} onSelect={selectTile} />
       <View style={styles.below}>
-        {autopilotBars}
+        {strip ? null : autopilotBars}
         {tile === 'needs' ? needsYou
           : tile === 'all' ? (all ? <>{recent}<BoardHeader title={allOffline(feeds) ? 'Last seen' : 'All panes'} count={counts?.all} /></> : allPanes)
           : <BoardHeader title={tileTitle} count={counts?.[tile]} right={<Text variant="rowDetail" tone="muted">Newest first</Text>} />}
@@ -563,6 +564,7 @@ export function HomeScreen() {
   const openAutopilot = firstAutopilot ? () => (firstAutopilot.here
     ? open({ pathname: '/autopilot', params: {} })
     : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined;
+  const autopilotState = firstAutopilot ? autopilotRowState(firstAutopilot.snapshot) : undefined;
   if (rail) {
     return (
       <HomeRail
@@ -632,17 +634,29 @@ export function HomeScreen() {
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
       </BesideColumn>
-      {/* The iPhone Duo's sidebar: Settings under the status column; at the bottom New, search, Recent, History and Autopilot as one group. */}
+      {/* The iPhone Duo's sidebar: Settings under the status column; Autopilot under it; at the bottom New, search, Recent and History as one group. */}
       <ControlStrip
         group={[
           canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} onPress={() => router.push('/new')} /> : null,
           <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
           <StripButton key="recent" testID="home-strip-recent" ios="clock" android="schedule" label="Recent" onPress={() => router.push('/recent')} />,
           <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,
-          openAutopilot ? <StripButton key="autopilot" testID="home-strip-autopilot" ios="airplane" android="flight" label="Autopilot" tint={theme.colors.autopilot} onPress={openAutopilot} /> : null,
         ]}
       >
         <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" onPress={() => router.push('/settings')} />
+        {/* Autopilot on its own under Settings, in its colour, with its state: how many are open, paused, or Sentinel. */}
+        {openAutopilot && autopilotState ? (
+          <StripButton
+            testID="home-strip-autopilot"
+            ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
+            android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
+            label={`Autopilot, ${autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'open' ? `running, ${autopilotState.count} open` : autopilotState.kind === 'paused' ? 'paused' : 'Sentinel'}`}
+            fill={autopilotState.kind === 'start' ? undefined : theme.colors.autopilot}
+            tint={theme.colors.autopilot}
+            badge={autopilotState.kind === 'open' && autopilotState.count > 0 ? String(autopilotState.count) : undefined}
+            onPress={openAutopilot}
+          />
+        ) : null}
       </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (

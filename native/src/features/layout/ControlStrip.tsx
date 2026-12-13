@@ -4,7 +4,7 @@ import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme';
-import { Icon, pressedOpacity, useGlass, useKeyboardHeight } from '@/ui';
+import { Icon, pressedOpacity, Text, useGlass, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING } from './statusColumn';
@@ -195,7 +195,7 @@ function useKeyboardUp(): boolean {
  * One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. In
  * the bottom group it is a plain symbol on the group's capsule.
  */
-export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint }: {
+export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
@@ -209,6 +209,10 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   checked?: boolean;
   /** The symbol's colour while it is on, or to mark the button's main action. */
   tint?: string;
+  /** A solid colour for a button that stands for a feature of its own (Autopilot): the symbol is drawn in white. */
+  fill?: string;
+  /** A short count or state at the button's corner. VoiceOver reads it from `label`. */
+  badge?: string;
 }) {
   const { colors } = useTheme();
   const glass = useGlass();
@@ -223,9 +227,14 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}
-      style={({ pressed }) => [styles.button, grouped ? null : [styles.round, glass.style, { shadowColor: colors.text }], { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
+      style={({ pressed }) => [styles.button, grouped ? null : [styles.round, glass.style, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
     >
-      <Icon ios={ios} android={android} size={20} color={tint ?? colors.text} />
+      <Icon ios={ios} android={android} size={20} color={fill ? '#fff' : tint ?? colors.text} />
+      {badge ? (
+        <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
+          <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -243,4 +252,6 @@ const styles = StyleSheet.create({
   group: { width: STRIP_BUTTON, borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   button: { width: STRIP_BUTTON, height: STRIP_BUTTON, alignItems: 'center', justifyContent: 'center' },
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
+  badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  badgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
 });
