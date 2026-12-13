@@ -1237,7 +1237,7 @@ test('a computer that doesn\'t know this one as its owner\'s keeps both items di
     await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
     await page.getByTestId(id).click({ force: true });
   }
-  await expect(page.getByTestId('session-profile-blocked')).toHaveText('build-box doesn\'t know this computer as yours, so this Session\'s profile changes only there. If both are yours: on build-box, open Settings › Remote Access › Computers, expand the computer you\'re using now and turn on This is my computer. Then restart Pane here.');
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('build-box doesn\'t know this computer as yours, so this Session\'s profile changes only there. If both are yours: on build-box, open Settings › Remote Access › Computers, expand the computer you\'re using now and choose This is my computer. Then restart Pane here.');
   await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
   expect(await profileRuns(page)).toEqual([]);
 });

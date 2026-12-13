@@ -820,36 +820,58 @@ test.describe('Settings', () => {
       expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }], [{ computerId: 'build-box', mine: null }]]);
     });
 
-    for (const [who, saved, why] of [
-      ['a computer Tailscale says is yours', { mine: 'tailscale' }, 'Signed in to Tailscale as you'],
-      ['a computer you marked before it was linked again', { mineOverride: true, mineLink: { clientId: 'earlier-link', computerId: 'bb' } }, 'You said this computer is yours'],
-    ] satisfies Array<[string, Partial<RemoteComputer>, string]>) {
-      test(`"This is my computer" is off until its current link is confirmed, and one click confirms it: ${who} (T-220)`, async ({ page }, testInfo) => {
-        const content = await openRemoteAccess(page, {
-          computers: [{ ...buildBox, ...saved }, travelLaptop],
-          hostClients: [{ id: 'current-link', label: 'Build Box', createdAt: '2026-01-01T00:00:00.000Z', tokenHash: 'hash', kind: 'computer', computerId: 'bb' }],
-        });
-        const row = content.getByTestId('machine-Build Box');
-        await row.getByRole('button', { name: 'Build Box routes and details' }).click();
-        const mine = row.getByRole('switch', { name: 'This is my computer' });
-        const sentence = row.getByTestId('computer-mine');
-        await expect(mine).not.toBeChecked();
-        await expect(sentence).toContainText(`${why}, so its chats are kept here. Its current link isn't confirmed: turn on This is my computer to let it change the profiles of Sessions here over that link.`);
-        await page.screenshot({ path: testInfo.outputPath('computer-mine-unconfirmed.png') });
+    const currentLink = { id: 'current-link', label: 'Build Box', createdAt: '2026-01-01T00:00:00.000Z', tokenHash: 'hash', kind: 'computer' as const, computerId: 'bb' };
+    const earlierMark = { mineOverride: true, mineLink: { clientId: 'earlier-link', computerId: 'bb' } };
+    const setMineCalls = async (page: Page) => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
+      return calls.map((call) => call.args);
+    };
+    for (const [who, saved, says, scheme] of [
+      ['a computer Tailscale says is yours', { mine: 'tailscale' }, 'Signed in to Tailscale as you, so its chats are kept here. Your Tailscale login already lets it change the profiles of Sessions here, until you turn it off.', 'light'],
+      ['a computer linked again since you marked it', earlierMark, 'You said this computer is yours, so its chats are kept here. Confirm its current link to let it change the profiles of Sessions here over that link.', 'dark'],
+      ['a newly linked computer', {}, "Its chats aren't kept here. If it is yours, confirm it: its chats are then kept here, and it can change the profiles of Sessions here. Signed in to Tailscale as you, it can change them even unconfirmed, until you turn it off.", 'light'],
+    ] satisfies Array<[string, Partial<RemoteComputer>, string, 'light' | 'dark']>) {
+      test(`an unconfirmed link shows Not confirmed, never off, and one key press confirms it or turns it off: ${who} (T-220)`, async ({ page }, testInfo) => {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const mine of [true, false]) {
+          const content = await openRemoteAccess(page, { computers: [{ ...buildBox, ...saved }, travelLaptop], hostClients: [currentLink] });
+          const row = content.getByTestId('machine-Build Box');
+          await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+          const sentence = row.getByTestId('computer-mine');
+          const toggle = row.getByRole('switch', { name: 'This is my computer' });
+          await expect(sentence).toContainText('Not confirmed');
+          await expect(sentence).toContainText(says);
+          await expect(toggle).toHaveCount(0);
+          await page.screenshot({ path: testInfo.outputPath(`computer-not-confirmed-${scheme}.png`) });
 
-        await mine.click();
-        await expect(mine).toBeChecked();
-        await expect(sentence).toContainText('It can change the profiles of Sessions here.');
-        await page.screenshot({ path: testInfo.outputPath('computer-mine-confirmed.png') });
-        // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
-        const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
-        expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }]]);
-
-        await mine.click();
-        await expect(mine).not.toBeChecked();
-        await expect(sentence).toContainText('You turned This is my computer off');
+          const confirm = row.getByRole('button', { name: 'This is my computer' });
+          await confirm.focus();
+          if (!mine) {
+            await page.keyboard.press('Tab');
+            await expect(row.getByRole('button', { name: 'Turn off' })).toBeFocused();
+            await page.screenshot({ path: testInfo.outputPath(`computer-turn-off-focused-${scheme}.png`) });
+          }
+          await page.keyboard.press('Enter');
+          if (mine) await expect(toggle).toBeChecked();
+          else await expect(toggle).not.toBeChecked();
+          await expect(toggle).toBeFocused();
+          await expect(sentence).not.toContainText('Not confirmed');
+          await expect(sentence).toContainText(mine ? 'It can change the profiles of Sessions here.' : 'You turned This is my computer off');
+          await page.screenshot({ path: testInfo.outputPath(`computer-${mine ? 'on' : 'off'}-${scheme}.png`) });
+          // Saved in one step, never by way of the other answer.
+          expect(await setMineCalls(page)).toEqual([[{ computerId: 'build-box', mine }]]);
+        }
       });
     }
+
+    test('an unconfirmed link doesn\'t say the Tailscale login allows it while another computer is turned off (T-220)', async ({ page }) => {
+      const content = await openRemoteAccess(page, { computers: [{ ...buildBox, mine: 'tailscale' }, { ...travelLaptop, mineOverride: false }], hostClients: [currentLink] });
+      const row = content.getByTestId('machine-Build Box');
+      await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+      await expect(row.getByTestId('computer-mine')).toContainText('Not confirmed');
+      await expect(row.getByTestId('computer-mine')).not.toContainText('Your Tailscale login');
+    });
 
     test('with Tailscale signed out here, "This is my computer" says Pane can\'t tell, not that the computer is someone else\'s', async ({ page }) => {
       const content = await openRemoteAccess(page, { tailnetMachines: { ok: false, reason: 'Tailscale is signed out', fix: 'Open Tailscale and sign in.' } });

@@ -256,6 +256,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
                     onReorder={(routeIds) => (machine.computer ? reorder(machine.computer.id, routeIds) : Promise.resolve(null))}
                     onSetMine={(mine) => (machine.computer ? setMine(machine.computer.id, mine) : Promise.resolve(null))}
                     tailscaleSignedOut={tailscaleSignedOut}
+                    loginAllowed={!machines.some((other) => other.computer?.mineOverride === false)}
                     linkMark={machine.computer ? linkMark(machine.computer, controller.config.host.clients) : 'none'}
                     onUnlink={() => unlink(machine)}
                     onDetails={() => onOpenMachine(machine.id)}

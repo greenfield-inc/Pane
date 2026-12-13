@@ -62,7 +62,7 @@ export function machineProfileHost(machineId: string, machineName: string): Sess
  */
 export function profileChangeBlockedReason(machineId: string, machineName: string, answer: ProfileChangesAnswer | undefined): string | null {
   if (machineId === LOCAL_MACHINE_ID || answer?.profileChanges) return null;
-  const steps = `on ${machineName}, open Settings › Remote Access › Computers, expand the computer you're using now and turn on This is my computer`;
+  const steps = `on ${machineName}, open Settings › Remote Access › Computers, expand the computer you're using now and choose This is my computer`;
   if (answer?.profileChangesLoginOff) return `${machineName} has This is my computer turned off for one of its computers, so your Tailscale login alone can't change profiles there. If both are yours: ${steps} (link the two first if they aren't linked). Then restart Pane here.`;
   if (answer?.profileChanges === false) return `${machineName} doesn't know this computer as yours, so this Session's profile changes only there. If both are yours: ${steps}. Then restart Pane here.`;
   return `This Session runs on ${machineName}, and its profile changes only there. Open Pane on ${machineName} and right-click the Session.`;

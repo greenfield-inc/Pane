@@ -6616,11 +6616,11 @@ export function refuseProfileChangeUnlessOwner(outcome: string): void {
   if (ownerLoginOffPaneCaller()) {
     throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
       `This is my computer is turned off for a computer saved on the one this Session runs on, so a Tailscale login alone can't change its profile. ${outcome}`,
-      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and turn on This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
+      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and choose This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
   }
   throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
     `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
-    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and turn on This is my computer, then restart Pane on the other computer.');
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
 }
 
 /**

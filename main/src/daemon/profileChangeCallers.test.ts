@@ -205,13 +205,26 @@ describe('profile changes from another computer (T-220)', () => {
     for (const answer of await change(on, caller)) {
       const text = JSON.stringify(answer);
       expect(text.includes('a Tailscale login alone can\'t change its profile')).toBe(isWhy);
-      expect(text).toContain('turn on This is my computer');
+      expect(text).toContain('choose This is my computer');
       expect(text).not.toContain('Tailnet Mac');
     }
     const ready = await readyFor(on, caller);
     expect(ready.profileChanges).toBe(false);
     expect(ready.profileChangesLoginOff).toBe(isWhy ? true : undefined);
     expect(JSON.stringify(ready)).not.toContain('Tailnet Mac');
+  });
+
+  it.each([
+    ['the owner\'s login', 'workspace', { login: OWNER }],
+    ['a marked computer\'s token', 'paired', { token: 'linked-token' }],
+    ['a marked computer\'s token with the owner\'s login', 'workspace', { token: 'linked-token', login: OWNER }],
+  ] satisfies Array<[string, 'workspace' | 'paired', Caller]>)('lets no remote caller set or clear "This is my computer": %s', async (_who, listener, caller) => {
+    const on = await host(listener, [SWITCH_ON]);
+    const before = await on.registry.invoke('computers:list');
+    for (const mine of [true, false, null]) {
+      expect(await post(on, caller, 'computers:set-mine', [{ computerId: 'other-mac', mine }])).toMatchObject({ ok: false, error: { code: 'ERR_COMPUTERS_LOCAL_ONLY' } });
+    }
+    expect(await on.registry.invoke('computers:list')).toEqual(before);
   });
 
   const refusedAnswer = { ok: true, result: { success: false } };

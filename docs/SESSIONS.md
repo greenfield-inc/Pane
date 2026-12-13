@@ -170,8 +170,9 @@ decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request r
   The login doesn't say which computer is calling, so with one off it proves nothing; or
 - the token of a linked computer you marked: **This is my computer** is turned on for it
   there. The mark covers the link it had then (`RemoteComputer.mineLink`: the client record
-  and its relay id). A link made again isn't covered: the switch then shows off, and one
-  click confirms the new link. One another device made never is, so link the two directly.
+  and its relay id). A link you haven't answered for, such as one made again, isn't covered:
+  Settings shows it as Not confirmed, with one click to confirm it and one to turn it off.
+  One another device made never is, so link the two directly.
 
 A linked computer calling with both needs a saved relay route here, and then either one.
 A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
