@@ -4,8 +4,8 @@ import { useEffect } from 'react';
 import type { NotifyRemoteCommand, NotifySharedState } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
-import { useMachineCommand, useMachineQuery } from '@/daemon/machines';
+import { invokeChannel, useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { sendToMachine, useMachineCommand, useMachineQuery } from '@/daemon/machines';
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
 import { waitingQuestions } from './notifyQuestions';
@@ -61,6 +61,27 @@ export function useMachineNotifyCommand(machine: RemotePaneConnectionProfile | n
     onSuccess: (_result, [command]) => onAccepted?.(command),
     // The question leaves the sheet and All machines once its machine says so.
     onSettled: () => (machine ? queryClient.invalidateQueries({ queryKey: [machine.id] }) : undefined),
+  });
+}
+
+/**
+ * Takes back an answer while its computer still holds it, and brings back what this phone had picked
+ * and typed. It goes to the computer the answer went to (`machine`; null: the one the phone was on
+ * then): a toast's Undo can be tapped after the phone moved to another computer, which closes the
+ * connection the answer was sent over.
+ */
+export function useUndoAnswer(machine: RemotePaneConnectionProfile | null) {
+  const queryClient = useQueryClient();
+  const { profile, client } = useDaemon();
+  const holder = machine ?? profile;
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const command: NotifyRemoteCommand = { type: 'undo', id };
+      if (holder.id === profile.id && client.getState().status === 'connected') await invokeChannel(client, 'notify:remote-command', [command]);
+      else await sendToMachine(holder, 'notify:remote-command', [command], `Your Undo may have reached ${holder.label}. Check the approval.`);
+      restoreSentDraft(holder.id, id);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: [holder.id, SNAPSHOT] }),
   });
 }
 

@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { OfflineNote } from '@/features/home/HomeNotes';
-import { setBoxText, useApprovalReply, useReplyDraft } from '@/features/notify/replyDrafts';
+import { clearSentDraft, draftOf, useApprovalReply, useReplyDraft } from '@/features/notify/replyDrafts';
 
 import { useAnsweringState } from './Answering';
 import { askAnswer } from './approvalRules';
@@ -22,8 +22,12 @@ export function AskBox({ item }: { item: NotifyItem }) {
   const draft = useReplyDraft(card);
   const uploads = useReplyUploads(card, item.source.paneId);
   const ask = useSendAnswer(item, {
-    read: () => ({ answer: askAnswer(item, draft.text), sent: draft }),
-    clear: () => setBoxText(card, 'reply', ''),
+    // Send can end a recording: its words are in the draft before this renders again.
+    read: () => {
+      const sent = draftOf(card);
+      return { answer: askAnswer(item, sent.text), sent };
+    },
+    clear: sent => void clearSentDraft(card, sent),
   });
   const voice = useCardVoice(card, ['reply'], ask.send);
   if (!live) return <OfflineNote testID="ask-offline" text="You can ask when it’s back online." />;

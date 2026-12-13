@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useEffectEvent, type ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
@@ -9,13 +9,15 @@ import { Focusable } from '@/features/controller/Focusable';
 import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
 import { inTerminalMessage, replyStateLine, type ReplyTone } from '@/features/notify/notifyQuestions';
+import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
-import { useQuickAnswer } from './useQuickAnswer';
+import { useGuardedPress } from './tapGuard';
+import { UNDO_MS, useSendAnswer } from './useSendAnswer';
 
 interface RowBase {
   onPress: () => void;
@@ -25,9 +27,14 @@ interface RowBase {
   testID: string;
 }
 
-/** A question that waits on the person: its title, two lines of why, what it would run, and its answers one tap away. */
-export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, ...row }: RowBase & {
+/**
+ * A question that waits on the person: its title, two lines of why, what it would run, and its answers
+ * one tap away. Once answered (`held`) it keeps its place and height for as long as Undo works.
+ */
+export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, held, onHeldEnd, ...row }: RowBase & {
   item: NotifyItem;
+  held: boolean;
+  onHeldEnd: () => void;
   at: number;
   /** New since the person last looked. */
   fresh: boolean;
@@ -41,7 +48,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
   onArchive?: () => void;
 }) {
   const { colors } = useTheme();
-  const answer = useQuickAnswer(item, machine);
+  const answer = useSendAnswer(item, useApprovalReply(item), machine);
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
@@ -58,13 +65,16 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       leading={<View style={styles.dotSlot}>{fresh ? <View testID={`${row.testID}-new`} style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
-      below={canAnswer ? (
-        <View style={styles.chips}>
-          {offered.kind === 'open'
-            ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
-            : offered.answers.map(({ label, recommended, opens }, index) => (
-              <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.send(label))} />
-            ))}
+      below={canAnswer || held ? (
+        <View>
+          <View style={[styles.chips, held && styles.hidden]} pointerEvents={held ? 'none' : 'auto'} accessibilityElementsHidden={held} importantForAccessibility={held ? 'no-hide-descendants' : 'auto'}>
+            {offered.kind === 'open'
+              ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
+              : offered.answers.map(({ label, recommended, opens }, index) => (
+                <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.sendPicks([label]))} />
+              ))}
+          </View>
+          {held ? <HeldAnswer testID={row.testID} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
         </View>
       ) : undefined}
     >
@@ -73,6 +83,28 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       {command ? <Text testID={`${row.testID}-command`} variant="footnote" tone="secondary" numberOfLines={command.whole ? undefined : 2} style={styles.command}>{command.text}</Text> : null}
       {status ? <Text testID={`${row.testID}-status`} variant="rowDetail" numberOfLines={1} style={{ color: tones[status.tone] }}>{status.text}</Text> : null}
     </Row>
+  );
+}
+
+/** Over an answered row's buttons: what was sent, where they were, and Undo at the far end, away from a second tap. */
+function HeldAnswer({ title, summary, undoing, onUndo, onEnd, testID }: { title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
+  const { colors } = useTheme();
+  const end = useEffectEvent(onEnd);
+  useEffect(() => {
+    const timer = setTimeout(() => end(), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const undo = useGuardedPress(() => onUndo?.());
+  return (
+    <View style={styles.held}>
+      <Icon ios="checkmark" android="check" size={16} color={colors.success} />
+      <Text testID={`${testID}-held`} variant="callout" numberOfLines={1} accessibilityLiveRegion="polite" style={[styles.fill, styles.bold, { color: colors.success }]}>{summary?.trim() || 'Sent'}</Text>
+      {onUndo ? (
+        <Pressable testID={`${testID}-undo`} accessibilityRole="button" accessibilityLabel={`Undo, ${title}`} accessibilityState={{ disabled: undoing, busy: undoing }} disabled={undoing} hitSlop={12} {...undo}>
+          <Text variant="callout" tone={undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -170,6 +202,7 @@ function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive,
 /** A button under a row: an answer it sends, or (`opens`) the way into the approval. */
 function Chip({ title, spoken, go = false, opens = false, disabled = false, onPress, testID }: { title: string; spoken: string; go?: boolean; opens?: boolean; disabled?: boolean; onPress: () => void; testID: string }) {
   const { colors } = useTheme();
+  const press = useGuardedPress(onPress);
   return (
     <Focusable enabled={!disabled} onActivate={onPress}>
       <Pressable
@@ -181,7 +214,7 @@ function Chip({ title, spoken, go = false, opens = false, disabled = false, onPr
         disabled={disabled}
         // 34 drawn, 44 to touch.
         hitSlop={{ top: 5, bottom: 5 }}
-        onPress={onPress}
+        {...press}
         style={({ pressed }) => [styles.chip, go ? { backgroundColor: colors.accent, borderColor: colors.accent } : { borderColor: colors.border }, { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
       >
         <Text variant="callout" tone={go ? 'onAccent' : 'secondary'} style={[styles.shrink, go && styles.bold]}>{title}</Text>
@@ -203,6 +236,8 @@ const styles = StyleSheet.create({
   dotSlot: { width: 8, height: 20, marginTop: 12, justifyContent: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   ring: { width: 18, height: 20, marginTop: 12, justifyContent: 'center' },
+  hidden: { opacity: 0 },
+  held: { ...StyleSheet.absoluteFill, marginTop: -3, flexDirection: 'row', alignItems: 'center', gap: 6, height: 34 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -3, paddingBottom: 12 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 34, borderRadius: 17, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 5 },
 });

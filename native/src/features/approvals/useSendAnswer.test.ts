@@ -2,15 +2,21 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { NotifyItem } from '@shared/types/notify';
+import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 
-const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; send: () => Promise<unknown> } => ({ failures: [], dismissed: [], send: () => Promise.resolve() }));
+interface Shown { message: string; action?: { onPress: () => void } }
+const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; shown: Shown[]; undone: unknown[]; by: string[]; send: () => Promise<unknown> } => ({ failures: [], dismissed: [], shown: [], undone: [], by: [], send: () => Promise.resolve() }));
 
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
-vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, mutateAsync: () => phone.send() }) }));
+vi.mock('@/features/notify/hooks', () => ({
+  useNotifyCommand: () => ({ isPending: false, mutateAsync: () => { phone.by.push('connection'); return phone.send(); } }),
+  useMachineNotifyCommand: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: () => { phone.by.push(String(machine?.id)); return phone.send(); } }),
+  useUndoAnswer: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: (id: string) => { phone.undone.push([machine?.id, id]); return Promise.resolve(); } }),
+}));
 vi.mock('@/ui', () => ({ toastFailure: (what: string) => void phone.failures.push(what) }));
-vi.mock('@/ui/toast', () => ({ showToast: () => 1, dismissToast: (id: number) => void phone.dismissed.push(id) }));
+vi.mock('@/ui/toast', () => ({ showToast: (toast: Shown) => phone.shown.push(toast), dismissToast: (id: number) => void phone.dismissed.push(id) }));
 
 const { useSendAnswer } = await import('./useSendAnswer');
 
@@ -19,7 +25,7 @@ const clear = vi.fn();
 // SAFETY: sending reads the draft and clears it, nothing else.
 const reply = { read: () => ({ answer: { picks: ['Approve'] }, sent: { picks: ['Approve'], text: '' } }), clear } as unknown as ApprovalReply;
 
-beforeEach(() => { phone.failures = []; clear.mockClear(); });
+beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [] }); clear.mockClear(); });
 
 it('does not say an answer failed when the connection dropped before the computer confirmed it', async () => {
   phone.send = () => Promise.reject(new RemoteUnconfirmedResultError('Connection lost'));
@@ -43,4 +49,29 @@ it('takes the Sent toast away when Undo is tapped on the card, which sends from 
   expect(phone.dismissed).toEqual([]);
   useSendAnswer(item, reply).undo();
   expect(phone.dismissed).toEqual([1]);
+});
+
+it('names each answer and its approval, so the toast of one is never read as another’s', async () => {
+  phone.send = () => Promise.resolve();
+  useSendAnswer(item, reply).sendPicks(['Approve']);
+  useSendAnswer({ ...item, id: 'q2', ui: 'options', title: 'Which region?', choices: [{ label: 'Frankfurt' }, { label: 'Iowa' }] }, reply).sendPicks(['Frankfurt']);
+  await vi.waitFor(() => expect(phone.shown).toHaveLength(2));
+  expect(phone.shown.map(toast => toast.message)).toEqual(['Approved · Run it?', 'Frankfurt · Which region?']);
+  phone.shown[0].action?.onPress();
+  expect(phone.undone).toEqual([[undefined, 'q1']]);
+});
+
+it('sends from the list to the computer that asked, and says when that one could not confirm', async () => {
+  // SAFETY: only its id is read.
+  const mini = { id: 'mini' } as RemotePaneConnectionProfile;
+  phone.send = () => Promise.reject(new RemoteUnconfirmedResultError('No reply'));
+  useSendAnswer(item, reply, mini).sendPicks(['Approve']);
+  await vi.waitFor(() => expect(phone.failures).toHaveLength(1));
+  expect(phone.failures[0]).toMatch(/couldn’t confirm/);
+  phone.send = () => Promise.resolve();
+  useSendAnswer(item, reply, mini).sendPicks(['Approve']);
+  await vi.waitFor(() => expect(phone.shown).toHaveLength(1));
+  phone.shown[0].action?.onPress();
+  expect(phone.by).toEqual(['mini', 'mini']);
+  expect(phone.undone).toEqual([['mini', 'q1']]);
 });

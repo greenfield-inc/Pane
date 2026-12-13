@@ -81,6 +81,8 @@ export const miniReact = {
       const { index, owner } = slot(() => ({ deps: undefined, ran: false }));
       owner.effects.push({ run, deps, slot: index });
     },
+    useCallback: <T>(callback: T) => callback,
+    useLayoutEffect: (run: () => void | (() => void), deps?: readonly unknown[]) => miniReact.hooks.useEffect(run, deps),
     useEffectEvent<A extends unknown[], R>(handler: (...args: A) => R) {
       const kept = slot(() => ({ handler })).value;
       kept.handler = handler;

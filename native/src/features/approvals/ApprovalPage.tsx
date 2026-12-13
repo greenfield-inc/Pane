@@ -32,10 +32,12 @@ import { AskBox } from './AskBox';
 import { useAnswering } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
+import { approvalMark } from './heldRows';
 import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
+import { TapGuard, useTapGuard } from './tapGuard';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
 
@@ -84,6 +86,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const command = useNotifyCommand(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
   const pending = command.isPending ? command.variables[0].type : null;
   const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView();
+
+  const settled = useTapGuard(approvalMark(item));
 
   const waiting = item.state === 'waiting';
   const steps = waiting && asksQuestions(item);
@@ -139,7 +143,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   let body: ReactNode;
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
   else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} fixing={pending === 'fix-reply'} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />;
-  else if (!waiting) body = <SentPart item={item} undoing={pending === 'undo'} onUndo={asksQuestions(item) ? undefined : () => command.mutate([{ type: 'undo', id: item.id }])} />;
+  else if (!waiting) body = <SentPart item={item} undoing={answer.undoing} onUndo={answer.undo} />;
   else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
@@ -176,7 +180,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
         {body}
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
-      {footer}
+      {/* Send becomes Next approval in the same place. */}
+      <TapGuard value={settled}>{footer}</TapGuard>
     </View>
   );
 }

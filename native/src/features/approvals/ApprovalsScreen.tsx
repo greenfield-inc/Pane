@@ -30,7 +30,9 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';
 import { notArchivedLine } from './archiveHold';
 import { ArchiveUndoBar } from './ArchiveUndo';
+import { approvalMark, useHeldRows } from './heldRows';
 import { openFromApprovals } from './openApproval';
+import { TapGuard, useTapGuard } from './tapGuard';
 
 const SCROLL_KEY = 'approvals';
 type Tab = 'waiting' | 'agent' | 'answered';
@@ -63,7 +65,9 @@ export function ApprovalsScreen() {
   const machineOf = (key: string) => chipMachines.find(machine => machine.key === key);
   // On All machines, a screen reader hears each row's machine.
   const nameOf = (key: string) => (all ? machineOf(key)?.name : undefined);
-  const tabs = approvalTabs(board);
+  const { held: answered, end: endHeld } = useHeldRows(board.waiting);
+  const tabs = approvalTabs(board, answered);
+  const groups = groupApprovals(tabs.waiting, sort);
   const inTerminal = terminalWaiting(board, held);
   const loading = !feedsAnswered(feeds).approvals;
 
@@ -89,6 +93,8 @@ export function ApprovalsScreen() {
           origin={origin}
           machine={here ? null : machine?.profile ?? null}
           canAnswer={!machine?.readOnly}
+          held={answered.has(row.key)}
+          onHeldEnd={() => endHeld(row.key)}
           // The card's Close with no reason, for this machine's questions it can close.
           onArchive={here && canClose(row.item) ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title }) : undefined}
         />
@@ -99,12 +105,18 @@ export function ApprovalsScreen() {
     );
   };
 
+  // Everything that says where a row's buttons are and what they answer.
+  const settled = useTapGuard(JSON.stringify([
+    tab, Boolean(notice), board.offline.map(({ key, waiting }) => [key, waiting]), [...archiving.failed.keys()],
+    groups.map(group => [group.key, group.entries.map(row => (row.type === 'question' ? `${row.machineKey}/${approvalMark(row.item)}` : row.key))]),
+  ]));
+
   const nothingWaiting = tabs.waiting.length + board.offline.length + inTerminal.length === 0;
   const parts: Record<Tab, ReactNode> = {
     waiting: (
       <View testID="approvals-section">
         {board.offline.length > 0 ? <View style={styles.offline}>{board.offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} />)}</View> : null}
-        {groupApprovals(tabs.waiting, sort).map((group, index) => (
+        {groups.map((group, index) => (
           <View key={group.key} testID={`approval-group-${group.key}`}>
             {group.label ? <GroupHeader label={group.label} count={group.entries.length} machine={group.machineKey ? machineOf(group.machineKey) : undefined} /> : index === 0 ? <View style={styles.gap} /> : null}
             <Card rows={group.entries} keyOf={row => row.key} render={(row, at) => waitingRow(row, at, group.entries, sort !== 'session' || !row.session)} />
@@ -159,6 +171,7 @@ export function ApprovalsScreen() {
   );
 
   return (
+    <TapGuard value={settled}>
     <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
       <ApprovalNav testID="approvals-back">
         <NavButton testID="approvals-sort" label="Sort approvals" ios="line.3.horizontal.decrease" android="sort" onPress={() => router.push('/sort-approvals')} />
@@ -169,7 +182,7 @@ export function ApprovalsScreen() {
         selected={tab}
         onSelect={setTab}
         items={[
-          { id: 'waiting', title: 'Waiting', count: tabs.waiting.length + inTerminal.length, alert: true },
+          { id: 'waiting', title: 'Waiting', count: tabs.waiting.filter(row => row.waiting).length + inTerminal.length, alert: true },
           { id: 'agent', title: 'With agents', count: tabs.agents.length, counts: tabs.agents.length === 1 ? 'approval' : 'approvals' },
           { id: 'answered', title: 'Done today', count: tabs.done.length, counts: tabs.done.length === 1 ? 'approval' : 'approvals' },
         ]}
@@ -194,6 +207,7 @@ export function ApprovalsScreen() {
       />
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
     </View>
+    </TapGuard>
   );
 }
 

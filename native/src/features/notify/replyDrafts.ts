@@ -14,7 +14,8 @@ import { composerDraftStore } from '@/features/composer/composerDrafts';
  */
 const NOTHING: ApprovalDraft = { picks: [], text: '' };
 
-function draftOf(card: string): ApprovalDraft {
+/** What a card's draft holds at this moment, which a component's last render may not have yet. */
+export function draftOf(card: string): ApprovalDraft {
   return parseStoredDraft(composerDraftStore.read(card).text) ?? NOTHING;
 }
 
@@ -40,6 +41,13 @@ export function addBoxWords(card: string, box: ReplyBoxName, words: string, repl
 export function addBoxPath(card: string, path: string, box: ReplyBoxName = 'reply', replaces?: number): void {
   const draft = withoutPick(draftOf(card), replaces);
   setDraft(card, withBoxText(draft, box, [boxText(draft, box).trimEnd(), path].filter(Boolean).join('\n')));
+}
+
+/** Empties a draft that went, unless something was typed or picked on it since. Says whether it did. */
+export function clearSentDraft(card: string, sent: ApprovalDraft): boolean {
+  if (!sameDraft(draftOf(card), sent)) return false;
+  setDraft(card, NOTHING);
+  return true;
 }
 
 const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
@@ -102,9 +110,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     },
     // Words or picks changed while the send was on its way stay.
     clear: sent => {
-      if (!sameDraft(draftOf(card), sent)) return;
-      sentDrafts.set(card, sent);
-      setDraft(card, NOTHING);
+      if (clearSentDraft(card, sent)) sentDrafts.set(card, sent);
     },
   };
 }

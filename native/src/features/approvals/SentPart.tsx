@@ -9,10 +9,10 @@ import { ApprovalActions } from './ApprovalActions';
 import { approvalFrom, sentAnswers } from './approvalRules';
 import { receiptLines } from './approvals';
 
-/** An approval that is dealt with: where the answer went, each question with its answer, and Undo while the computer holds it, unless the toast that says it went has it (no `onUndo`). */
-export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing: boolean; onUndo?: () => void }) {
+/** An approval that is dealt with: where the answer went, each question with its answer, and Undo while the computer holds it, wherever it was sent from. */
+export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing: boolean; onUndo: () => void }) {
   const { colors } = useTheme();
-  const held = onUndo !== undefined && item.state === 'sent';
+  const held = item.state === 'sent';
   const answers = item.state === 'expired' ? [] : sentAnswers(item);
   const receipts = receiptLines(item);
   const answered = item.state !== 'expired';

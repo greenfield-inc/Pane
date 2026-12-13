@@ -69,20 +69,25 @@ export function useMachineCommand() {
   const { profile: current, client } = useDaemon();
   return async <T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number): Promise<T> => {
     if (machine.id === current.id) return invokeChannel<T>(client, channel, args);
-    const sender = {
-      // The demo's sample machines answer in the app.
-      fetch: isDemoProfile(machine) ? demoConnection().fetch : streamingFetch,
-      runtimeId: await getRuntimeId(),
-      clientLabel: CLIENT_LABEL,
-      deviceLabel: DEVICE_LABEL,
-    };
-    const sent = await sendDirect(sender, machine, channel, args, {
-      unconfirmed,
-      timeoutMs,
-      refused: `${machine.label} refused it without saying why. Nothing changed. Open Pane on ${machine.label} to do it there.`,
-    });
-    if (sent.status === 'sent') return unwrap<T>(sent.result, channel);
-    if (sent.status === 'unconfirmed') throw new RemoteUnconfirmedResultError(sent.message);
-    throw new Error(sent.message);
+    return sendToMachine<T>(machine, channel, args, unconfirmed, timeoutMs);
   };
+}
+
+/** Sends a command straight to a saved machine's `/invoke`, whichever one the phone is on: see `useMachineCommand`. */
+export async function sendToMachine<T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number): Promise<T> {
+  const sender = {
+    // The demo's sample machines answer in the app.
+    fetch: isDemoProfile(machine) ? demoConnection().fetch : streamingFetch,
+    runtimeId: await getRuntimeId(),
+    clientLabel: CLIENT_LABEL,
+    deviceLabel: DEVICE_LABEL,
+  };
+  const sent = await sendDirect(sender, machine, channel, args, {
+    unconfirmed,
+    timeoutMs,
+    refused: `${machine.label} refused it without saying why. Nothing changed. Open Pane on ${machine.label} to do it there.`,
+  });
+  if (sent.status === 'sent') return unwrap<T>(sent.result, channel);
+  if (sent.status === 'unconfirmed') throw new RemoteUnconfirmedResultError(sent.message);
+  throw new Error(sent.message);
 }

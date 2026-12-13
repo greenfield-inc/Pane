@@ -14,8 +14,10 @@ import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
 import { useAnswering, useWanted } from './Answering';
 import { boxStands, targetPosition } from './answerInPlace';
+import { approvalMark } from './heldRows';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
+import { TapGuard, useTapGuard } from './tapGuard';
 import { useSessionTodoScope } from './useSessionTodoScope';
 
 /**
@@ -69,7 +71,9 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(timer);
   }, [tap, wantedAt, wantedShare, keyboard]);
   const empty = rows.length === 0;
+  const settled = useTapGuard(JSON.stringify(rows.map(row => (row.kind === 'label' ? row.key : approvalMark(row.item)))));
   return (
+    <TapGuard value={settled}>
     <View testID="session-approvals" style={styles.fill}>
       <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={styles.content}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
         {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
@@ -103,6 +107,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
       </SkeletonSwap>
       {answering && !reworded ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
+    </TapGuard>
   );
 }
 

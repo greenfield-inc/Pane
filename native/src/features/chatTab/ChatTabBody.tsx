@@ -15,7 +15,9 @@ import { EmptyState, Icon, Text } from '@/ui';
 
 import { useOwnsBack } from '../app/backOwner';
 import { AnswerCard } from '../approvals/AnswerCard';
+import { approvalMark } from '../approvals/heldRows';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
+import { TapGuard, useTapGuard } from '../approvals/tapGuard';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
@@ -56,6 +58,7 @@ export function ChatTabBody({ panel, panels, title }: {
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
+  const settled = useTapGuard(approvals.map(approvalMark).join());
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
@@ -89,7 +92,7 @@ export function ChatTabBody({ panel, panels, title }: {
     }
   }, [client, paneId, cwd]);
   // The chat stays mounted under the file, so its draft, images and reading place are kept.
-  return <View style={styles.fill}>
+  return <TapGuard value={settled}><View style={styles.fill}>
     <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
@@ -106,7 +109,7 @@ export function ChatTabBody({ panel, panels, title }: {
     {file && <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}>
       <FileViewer key={file.path} sessionId={paneId} path={file.path} size={file.size} back={{ label: 'Chat', onPress: close }} />
     </View>}
-  </View>;
+  </View></TapGuard>;
 }
 
 /** One line of the box: a long name is cut, since a placeholder wraps. */

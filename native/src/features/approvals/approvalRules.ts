@@ -38,6 +38,14 @@ export function sentAnswers(item: NotifyItem): { question: string; answer: strin
   return [{ question: questions.length === 1 ? questions[0].title : item.title, answer: summary }];
 }
 
+/** What a toast says went: the answer, then the approval, so two in a row can be told apart. */
+export function answeredLine(item: NotifyItem, answer: NotifyAnswer): string {
+  const picks = 'picks' in answer ? answer.picks : 'choice' in answer ? [answer.choice] : 'approved' in answer ? [answer.approved ? 'Approve' : 'Deny'] : [];
+  const count = 'answers' in answer ? answer.answers.length : picks.length;
+  const pick = item.ui === 'approve' ? { Approve: 'Approved', Deny: 'Denied' }[picks[0]] : picks[0];
+  return `${count > 1 ? `Sent ${count} answers` : pick ?? 'Sent'} · ${item.title}`;
+}
+
 /** A done row's second line: the answer, and who gave it when it wasn't the person. */
 export function doneDetail(item: NotifyItem): string | undefined {
   const receipt = receiptLine(item);

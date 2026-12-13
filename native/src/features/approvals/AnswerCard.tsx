@@ -20,6 +20,7 @@ import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { StrandedWords } from './StrandedWords';
+import { useGuardedPress } from './tapGuard';
 import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
@@ -227,6 +228,7 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
   const theme = useTheme();
   const { colors } = theme;
   const stacked = useStacked();
+  const press = useGuardedPress(onPress);
   return (
     <Focusable enabled={!disabled} onActivate={onPress}>
       <Pressable
@@ -236,7 +238,7 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
         accessibilityHint={detail}
         accessibilityState={own ? { selected: on, disabled } : { checked: on, disabled }}
         disabled={disabled}
-        onPress={onPress}
+        {...press}
         style={({ pressed }) => [styles.option, stacked && recommended && styles.wrap, {
           borderColor: on || typing ? colors.accentText : colors.border,
           backgroundColor: on ? withAlpha(colors.accent, 0.12) : pressed ? colors.surfacePressed : colors.background,
@@ -254,10 +256,11 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
 function PillButton({ title, hint, primary = false, quiet = false, disabled = false, busy = false, large = false, onPress, testID }: { title: string; hint?: string; primary?: boolean; quiet?: boolean; disabled?: boolean; busy?: boolean; large?: boolean; onPress: () => void; testID: string }) {
   const { colors } = useTheme();
   const inactive = disabled || busy;
+  const press = useGuardedPress(onPress);
   return (
     <View style={large ? styles.large : styles.button}>
       <Focusable enabled={!inactive} onActivate={onPress}>
-        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} onPress={onPress}
+        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
           style={({ pressed }) => [styles.pill, large && styles.largePill, { backgroundColor: primary ? colors.accent : colors.skeleton, opacity: disabled ? DISABLED_OPACITY : pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <Text variant="callout" tone={primary ? 'onAccent' : quiet ? 'muted' : 'primary'} style={[styles.bold, styles.center, busy && styles.hidden]}>{title}</Text>

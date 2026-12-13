@@ -6,6 +6,7 @@ import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import type { ApprovalWalk } from './approvalWalk';
+import { useGuardedPress } from './tapGuard';
 
 /** The bar under an approval that holds its one main button. */
 export function ApprovalFooter({ children }: { children: ReactNode }) {
@@ -27,11 +28,12 @@ export function FooterButton({ title, detail, quiet = false, disabled = false, b
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const inactive = disabled || busy;
+  const press = useGuardedPress(onPress);
   const tone = quiet ? 'muted' : 'onAccent';
   return (
     <View style={styles.fill}>
       <Focusable enabled={!inactive} onActivate={onPress}>
-        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(', ')} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} onPress={onPress}
+        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(', ')} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
           style={({ pressed }) => [styles.button, { backgroundColor: quiet ? colors.skeleton : colors.accent, opacity: pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <View style={[styles.label, busy && styles.hidden]}>
