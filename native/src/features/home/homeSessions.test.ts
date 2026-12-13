@@ -5,14 +5,14 @@ import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSess
 
 import type { MachineFeed } from '@/features/allMachines/allMachinesList';
 
-import { filterSessions, homeSessions, latestMessage, noSessions, rowPreview, rowSpoken, rowTime } from './homeSessions';
+import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, rowPreview, rowSpoken, rowTime } from './homeSessions';
 
 const NOW = new Date(2026, 11, 12, 14, 0).getTime();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
 type Extra = Partial<OrchestrationSessionRecord> & { latestMessage?: unknown; panes?: string[] };
 const session = (id: string, name: string, { panes = [], ...extra }: Extra = {}) => ({
-  id, name, internalSessionId: `chat-${id}`, updatedAt: ago(600), associations: panes.map(paneId => ({ paneId })), ...extra,
+  id, name, internalSessionId: `chat-${id}`, createdAt: ago(600), updatedAt: ago(600), associations: panes.map(paneId => ({ paneId })), ...extra,
 } as unknown as OrchestrationSessionRecord);
 
 const notify = (items: Array<{ id: string; title: string; at: number; session?: string; paneId?: string }>): NotifySharedState => ({
@@ -90,6 +90,28 @@ describe('homeSessions', () => {
     expect([rows['Pane Development'].working, rows.Docs.working, rows.Composer.working]).toEqual([false, false, true]);
   });
 
+  it('says nothing of who works from saved statuses, until the machine answers in this run', () => {
+    const saved: MachineFeed = { ...studio, snapshot: { ...studio.snapshot!, statuses: { ...statuses(['chat-a', 'p2']), saved: true } } };
+    expect(homeSessions([saved]).rows.filter(row => row.working)).toEqual([]);
+    const answered: MachineFeed = { ...saved, snapshot: { ...saved.snapshot!, activity: [{ sessionId: 'a', state: 'working', workingPanes: 0 }] } };
+    expect(homeSessions([answered]).rows.filter(row => row.working).map(row => row.session.id)).toEqual(['a']);
+  });
+
+  it('times a row by its agent\'s last reply when that is newer than its latest message, as after a cut-off turn', () => {
+    const cutOff = session('a', 'Cut off', { latestMessage: { text: 'Yesterday\'s news', at: ago(24 * 60) }, agentRepliedAt: ago(1) });
+    const other = session('b', 'Other', { latestMessage: { text: 'Hi', at: ago(60) } });
+    const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [other, cutOff] } }]);
+    expect(rows.map(row => [row.session.name, rowTime(row.at, NOW)])).toEqual([['Cut off', '1m'], ['Other', rowTime(NOW - 60 * 60_000, NOW)]]);
+  });
+
+  it('doesn\'t move a Session with no reply when it is pinned', () => {
+    const quiet = session('a', 'Quiet', { updatedAt: ago(0), isPinned: true });
+    const other = session('b', 'Other', { agentRepliedAt: ago(60) });
+    const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [quiet, other] } }]);
+    expect(rows.map(row => row.session.name)).toEqual(['Other', 'Quiet']);
+    expect(rowSpoken(rows[1], undefined, NOW)).toContain('Quiet, Pinned');
+  });
+
   it('keeps an offline machine\'s rows and counts, but not unread or working', () => {
     const { rows, waiting } = homeSessions([studio, { ...mini, offlineSince: 1 }]);
     expect(rows.find(row => row.machineKey === 'mini')).toMatchObject({ stale: true, unread: false, working: false, waiting: 1 });
@@ -156,8 +178,21 @@ describe('rowTime', () => {
 describe('rowSpoken', () => {
   it('names the Session first, then its state, its text, its time and its machine', () => {
     const rows = named([studio, { ...mini, offlineSince: 1 }]);
-    expect(rowSpoken(rows['Pane Development'], 'MacBook Pro', NOW)).toBe('Pane Development, Unread, 2 waiting, Working, Ship it?, 5m, MacBook Pro');
+    expect(rowSpoken(rows['Pane Development'], 'MacBook Pro', NOW)).toBe('Pane Development, Unread, 2 waiting, Working, Ship it?, 5 minutes ago, MacBook Pro');
     expect(rowSpoken(rows['Spanner migration'], undefined, NOW)).toBe('Spanner migration, 1 waiting, Map the column types, Offline');
+  });
+});
+
+describe('offlineWords', () => {
+  const snapshot = { projects: [], sessions: [] };
+  const seen = (name: string) => ({ name, snapshot, offlineSince: NOW - 5 * 60_000 });
+  const never = (name: string) => ({ name, snapshot: undefined, offlineSince: 0 });
+  it('names every machine, and promises only what it last sent', () => {
+    expect(offlineWords([seen('A')], NOW)).toEqual({ title: 'A is offline.', text: 'Its Sessions show what it last sent, 5 min ago.' });
+    expect(offlineWords([never('A')], NOW).text).toBe('Its Sessions show here once it answers.');
+    expect(offlineWords([seen('A'), seen('B'), seen('C')], NOW)).toEqual({ title: 'A, B and C are offline.', text: 'Their Sessions show what they last sent.' });
+    expect(offlineWords([seen('A'), never('B')], NOW).text).toBe('Their Sessions show what each last sent, if anything.');
+    expect(offlineWords([never('A'), never('B')], NOW).text).toBe('Their Sessions show here once they answer.');
   });
 });
 

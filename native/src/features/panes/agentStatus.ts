@@ -15,6 +15,8 @@ export interface AgentStatusSnapshot {
   agentType: Record<string, string>;
   /** Pane IDs whose agent finished while nobody looked at the pane here. */
   unseen: Record<string, true>;
+  /** Painted from the phone's saved file: the machine hasn't said yet in this run who is working. */
+  saved?: true;
 }
 
 export const emptyAgentStatus: AgentStatusSnapshot = { agentStatus: {}, agentStatusSession: {}, agentType: {}, unseen: {} };
