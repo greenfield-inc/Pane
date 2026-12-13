@@ -1,6 +1,9 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
-import { CHAT_LINE_HEIGHT } from './chatLine';
+import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
+
+vi.mock('react-native', () => ({ StyleSheet: { create: (styles: object) => styles, flatten: (styles: object[]) => Object.assign({}, ...styles) } }));
+const { default: libraryStyles } = await vi.importActual<{ default: (styles: object) => Record<string, { lineHeight?: number }> }>('react-native-marked/src/theme/styles');
 
 /** iOS's text layout still fits a line that is short of room by about this much (measured with UIKit on a Mac). */
 const FITS_WITHIN = 0.00003;
@@ -29,4 +32,13 @@ function cutOff(lineHeight: number): string[] {
 it('leaves room for the last line of a message wherever it sits in a long chat', () => {
   expect(cutOff(24)).toContainEqual(expect.stringContaining('2 lines at 20'));
   expect(cutOff(CHAT_LINE_HEIGHT)).toEqual([]);
+});
+
+it('leaves that room in every part of a reply the Markdown library gives a line', () => {
+  const lines = (styles: object) => Object.entries(libraryStyles(styles))
+    .flatMap(([name, style]) => style.lineHeight !== undefined ? [{ name, height: style.lineHeight }] : []);
+  expect(lines({}).map(({ name }) => name)).toEqual(expect.arrayContaining(['strong', 'em', 'link', 'codespan', 'codeText', 'li', 'h1', 'h6']));
+  for (const { name, height } of lines({ ...MARKDOWN_LINES, text: { lineHeight: CHAT_LINE_HEIGHT } })) expect.soft(cutOff(height), name).toEqual([]);
+  // Their size stays the library's own, but for the hundredth.
+  for (const [name, { lineHeight }] of Object.entries(MARKDOWN_LINES)) expect.soft(lines({}).find(own => own.name === name)?.height, name).toBe(Math.round(lineHeight));
 });
