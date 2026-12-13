@@ -27,7 +27,7 @@ CHOICES_EXPECTED = 'choices must be a JSON array of choices, such as [{"label":"
 SUGGESTIONS_EXPECTED = 'suggestions must be a JSON array of strings, such as ["main","release"].'
 ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" and "url", such as {"label":"Open PR","url":"https://github.com/org/repo/pull/1"}.'
 QUESTIONS_EXPECTED = 'questions must be a JSON array of 2 to 4 questions, such as [{"title":"Release notes","choices":[{"label":"Ship"},{"label":"Hold"}]},{"title":"Intel build","choices":[{"label":"Include"},{"label":"Skip"}]}].'
-LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"}].'
+LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"},{"label":"Sign-in tab","panel":"<panel-id>"}].'
 # The question fields `--update` may change; the approval keeps its ui and the rest.
 UPDATE_FIELDS = {"title", "context", "choices", "questions", "links", "headline", "subhead"}
 QUESTION_FIELDS = ("ui", "title", "context", "choices", "questions", "detail", "detailLabel", "suggestions", "action", "links", "headline", "subhead")
@@ -243,20 +243,50 @@ REPORT_OPTIONS_NEXT = (
 
 
 def parse_report_options(
-    title: str, choices: Optional[str], questions: Optional[str], compact: Optional[Mapping[str, Optional[str]]] = None
+    title: str, choices: Optional[str], questions: Optional[str], compact: Optional[Mapping[str, Optional[str]]] = None, act_in: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
-    """`runpane report --state blocked --choices|--questions|--headline|--subhead`: notify's own checks on the same input. None when none was given."""
+    """`runpane report --state blocked --choices|--questions|--headline|--subhead|--act-in`: notify's own checks on the same input. None when none was given."""
     small = compact_of(compact or {})
+    if act_in is not None and not act_in.strip():
+        raise invalid("actIn", "act-in must be the panel id of the tab the person must act in, from runpane panels list.")
+    tab: Dict[str, Any] = {} if act_in is None else {"actIn": act_in.strip()}
     if choices is None and questions is None:
-        return {"compact": small} if small else None
+        return {**tab, "compact": small} if small else (tab or None)
     try:
         parsed = parse_notify_question({"ui": "options", "title": title, "choices": choices, "questions": questions})
     except RunpaneError as error:
         raise RunpaneError(error.code, str(error), REPORT_OPTIONS_NEXT) from None
-    options: Dict[str, Any] = {"questions": parsed["questions"]} if "questions" in parsed else {"choices": parsed["choices"]}
+    options: Dict[str, Any] = {**tab, "questions": parsed["questions"]} if "questions" in parsed else {**tab, "choices": parsed["choices"]}
     if small:
         options["compact"] = small
     return options
+
+
+def parse_todo_card_flags(given: Mapping[str, Optional[str]], next: str) -> Dict[str, Any]:
+    """`runpane todos ask` and `todos comment --escalate` (T-147): the card fields notify takes, with notify's own checks.
+
+    Pane checks the card itself (a title over 160 characters or with a line break, two recommended options) as it does notify's.
+    """
+    card: Dict[str, Any] = {}
+    try:
+        title = given.get("title")
+        if title is not None:
+            if not title.strip():
+                raise invalid("title", "title is empty: give one line saying what you need, or leave --title out.")
+            card["title"] = title
+        if given.get("context") is not None:
+            card["context"] = given["context"]
+        choices = given.get("choices")
+        questions = given.get("questions")
+        if choices is not None and questions is not None:
+            raise invalid("questions", "questions asks several questions in place of choices; give choices or questions, not both.")
+        if choices is not None:
+            card["choices"] = parse_choices(parse_json(choices), "choices", "choices", False)
+        if questions is not None:
+            card["questions"] = parse_questions(questions, False)
+    except RunpaneError as error:
+        raise RunpaneError(error.code, str(error), next) from None
+    return card
 
 
 def notify_caller_fields(env: Mapping[str, str], cwd: str) -> Tuple[Dict[str, str], Dict[str, int]]:
@@ -284,6 +314,7 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
         recommended = item.get("recommended", _MISSING) if isinstance(item, dict) else _MISSING
         was = item.get("was", _MISSING) if isinstance(item, dict) else _MISSING
         short = item.get("short", _MISSING) if isinstance(item, dict) else _MISSING
+        needs_text = item.get("needsText", _MISSING) if isinstance(item, dict) else _MISSING
         if (
             not isinstance(item, dict)
             or not is_text(item.get("label"))
@@ -291,8 +322,9 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             or (recommended is not _MISSING and not isinstance(recommended, bool))
             or (was is not _MISSING and not is_text(was))
             or (short is not _MISSING and not isinstance(short, str))
+            or (needs_text is not _MISSING and not isinstance(needs_text, bool))
         ):
-            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false).')
+            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false).')
         if was is not _MISSING and not allow_was:
             raise invalid(field, f'{where}[{index}] has "was", the old label of a reworded choice, which only --update takes.')
         label = item["label"]
@@ -306,6 +338,8 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             choice["recommended"] = recommended
         if short is not _MISSING:
             choice["short"] = short
+        if needs_text is not _MISSING:
+            choice["needsText"] = needs_text
         if was is not _MISSING:
             choice["was"] = was
         choices.append(choice)
@@ -350,7 +384,7 @@ def parse_action(text: str) -> Dict[str, str]:
 
 
 def parse_links(text: str) -> List[Dict[str, str]]:
-    """Related files, pages and approvals for any ui: a label and exactly one of a path, an http(s) url, or an approval."""
+    """Related files, pages, approvals and Pane tabs for any ui: a label and exactly one of a path, an http(s) url, an approval, or a panel (with an optional pane)."""
     value = parse_json(text)
     if not isinstance(value, list):
         raise invalid("links", LINKS_EXPECTED)
@@ -358,19 +392,29 @@ def parse_links(text: str) -> List[Dict[str, str]]:
         raise invalid("links", f"links takes up to {MAX_LINKS} links; got {len(value)}.")
     links: List[Dict[str, str]] = []
     for index, item in enumerate(value):
-        targets = {key: item.get(key, _MISSING) if isinstance(item, dict) else _MISSING for key in ("path", "url", "approval")}
+        targets = {key: item.get(key, _MISSING) if isinstance(item, dict) else _MISSING for key in ("path", "url", "approval", "panel")}
+        pane = item.get("pane", _MISSING) if isinstance(item, dict) else _MISSING
         if (
             not isinstance(item, dict)
             or not is_text(item.get("label"))
-            or any(target is not _MISSING and not isinstance(target, str) for target in targets.values())
+            or any(target is not _MISSING and not isinstance(target, str) for target in [*targets.values(), pane])
         ):
-            raise invalid("links", f'links[{index}] must be an object with a non-empty "label" and one of "path", "url" or "approval".')
+            raise invalid("links", f'links[{index}] must be an object with a non-empty "label" and one of "path", "url", "approval" or "panel".')
         label = item["label"]
         if len(label) > MAX_LINK_LABEL:
             raise invalid("links", f"links[{index}] label takes up to {MAX_LINK_LABEL} characters; got {len(label)}.")
         if sum(1 for target in targets.values() if target is not _MISSING) > 1:
-            raise invalid("links", f'links[{index}] has more than one of "path", "url" and "approval"; give one.')
-        path, url, approval = targets["path"], targets["url"], targets["approval"]
+            raise invalid("links", f'links[{index}] has more than one of "path", "url", "approval" and "panel"; give one.')
+        path, url, approval, panel = targets["path"], targets["url"], targets["approval"], targets["panel"]
+        if pane is not _MISSING and panel is _MISSING:
+            raise invalid("links", f"links[{index}] pane only goes with panel; {TAB_FORM}.")
+        if panel is not _MISSING:
+            if not is_text(panel):
+                raise invalid("links", f"links[{index}] panel must be a tab's panel id, from runpane panels list.")
+            if pane is not _MISSING and not is_text(pane):
+                raise invalid("links", f"links[{index}] pane must be a Pane id; leave it out for a tab on this computer.")
+            links.append({"label": label, "panel": panel.strip()} if pane is _MISSING else {"label": label, "panel": panel.strip(), "pane": pane.strip()})
+            continue
         if path is not _MISSING:
             if not is_text(path):
                 raise invalid("links", f"links[{index}] path must be non-empty text.")
@@ -382,7 +426,9 @@ def parse_links(text: str) -> List[Dict[str, str]]:
             links.append({"label": label, "approval": approval})
             continue
         if url is _MISSING:
-            raise invalid("links", f'links[{index}] needs one of "path" (a file), "url" (a web page) or "approval" (another approval\'s id or Q-n).')
+            raise invalid("links", f'links[{index}] needs one of "path" (a file), "url" (a web page), "approval" (another approval\'s id or Q-n) or "panel" (a Pane tab\'s panel id).')
+        if re.match(r"pane:", url, re.IGNORECASE):
+            raise invalid("links", f"links[{index}] url is a pane:// link, and url is only for http(s) pages; {TAB_FORM}, with the panel id from the link's panel=.")
         local = local_file_url(url)
         if local is _MISSING:
             raise invalid("links", f"links[{index}] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); {PATH_FORM}.")
@@ -396,6 +442,7 @@ def parse_links(text: str) -> List[Dict[str, str]]:
 
 
 PATH_FORM = 'for a local file use {"label":…,"path":"/abs/path"}'
+TAB_FORM = 'link a Pane tab as {"label":…,"panel":"<panel-id>"}'
 
 
 # file:///abs/path or file://localhost/abs/path: the only file URLs that name a file on this computer.
@@ -575,7 +622,7 @@ def describe_notify_check(checked: Dict[str, Any]) -> str:
     links = card.get("links") or []
     if links:
         lines.append("Links:")
-        lines.extend(f"  {link.get('label')}: {link.get('path') or link.get('url') or link.get('approval') or ''}" for link in links)
+        lines.extend(f"  {link.get('label')}: {('tab ' + link['panel']) if link.get('panel') else link.get('path') or link.get('url') or link.get('approval') or ''}" for link in links)
     if isinstance(checked.get("small"), dict):
         lines.extend(describe_small_text(checked["small"]))
     warnings = checked["warnings"]

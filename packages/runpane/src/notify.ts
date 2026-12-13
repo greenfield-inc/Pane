@@ -16,6 +16,8 @@ export interface NotifyChoice {
   recommended?: boolean;
   /** The choice's button word on phones and the Watch, up to 12 characters; Pane checks it. */
   short?: string;
+  /** Picking it asks the person for their words first ("Change something"). */
+  needsText?: boolean;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
 }
@@ -40,7 +42,7 @@ interface NotifyAction {
 
 interface NotifyCaller { paneId?: string; panelId?: string; cwd?: string; agent?: string }
 
-type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string };
+type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | { label: string; panel: string; pane?: string };
 
 export interface NotifyQuestion {
   ui: NotifyUi;
@@ -133,7 +135,7 @@ const CHOICES_EXPECTED = 'choices must be a JSON array of choices, such as [{"la
 const SUGGESTIONS_EXPECTED = 'suggestions must be a JSON array of strings, such as ["main","release"].';
 const ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" and "url", such as {"label":"Open PR","url":"https://github.com/org/repo/pull/1"}.';
 const QUESTIONS_EXPECTED = 'questions must be a JSON array of 2 to 4 questions, such as [{"title":"Release notes","choices":[{"label":"Ship"},{"label":"Hold"}]},{"title":"Intel build","choices":[{"label":"Include"},{"label":"Skip"}]}].';
-const LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"}].';
+const LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"},{"label":"Sign-in tab","panel":"<panel-id>"}].';
 /** The question fields `--update` may change; the approval keeps its ui and the rest. */
 const UPDATE_FIELDS = new Set(['title', 'context', 'choices', 'questions', 'links', 'headline', 'subhead']);
 const NOTIFY_UNAVAILABLE_NEXT = 'Ask in the terminal instead.';
@@ -143,6 +145,7 @@ const choiceSchema = boundary.object({
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
   was: boundary.optional(boundary.nonEmptyString),
 });
 const subQuestionSchema = boundary.object({ title: boundary.nonEmptyString, choices: boundary.json, why: boundary.optional(boundary.string) });
@@ -152,6 +155,8 @@ const linkSchema = boundary.object({
   path: boundary.optional(boundary.string),
   url: boundary.optional(boundary.string),
   approval: boundary.optional(boundary.string),
+  panel: boundary.optional(boundary.string),
+  pane: boundary.optional(boundary.string),
 });
 const note = boundary.optional(boundary.string);
 const notifyResultBodySchema: BoundarySchema<NotifyResultBody> = boundary.union(
@@ -366,6 +371,8 @@ export interface ReportOptions {
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
   compact?: NotifyCompact;
+  /** `--act-in`: the panel id of the tab the person must act in. */
+  actIn?: string;
 }
 
 const REPORT_OPTIONS_NEXT = 'Fix the JSON and run runpane report again, such as '
@@ -375,18 +382,52 @@ const REPORT_OPTIONS_NEXT = 'Fix the JSON and run runpane report again, such as 
  * `runpane report --state blocked --choices|--questions`: notify's own checks on the same JSON, so
  * a report's card takes exactly what an options card takes. Undefined when neither was given.
  */
-export function parseReportOptions(title: string, choices: string | undefined, questions: string | undefined, compact: NotifyCompact = {}): ReportOptions | undefined {
+export function parseReportOptions(title: string, choices: string | undefined, questions: string | undefined, compact: NotifyCompact = {}, actIn?: string): ReportOptions | undefined {
   const small = compactOf(compact);
-  if (choices === undefined && questions === undefined) return small ? { compact: small } : undefined;
+  if (actIn !== undefined && !actIn.trim()) throw invalid('actIn', "act-in must be the panel id of the tab the person must act in, from runpane panels list.");
+  const tab: ReportOptions = actIn === undefined ? {} : { actIn: actIn.trim() };
+  if (choices === undefined && questions === undefined) return small ? { ...tab, compact: small } : actIn === undefined ? undefined : tab;
   try {
     const parsed = parseNotifyQuestion({ ui: 'options', title, choices, questions });
-    const options: ReportOptions = parsed.questions ? { questions: parsed.questions } : { choices: parsed.choices };
+    const options: ReportOptions = parsed.questions ? { ...tab, questions: parsed.questions } : { ...tab, choices: parsed.choices };
     if (small) options.compact = small;
     return options;
   } catch (error) {
     if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, REPORT_OPTIONS_NEXT);
     throw error;
   }
+}
+
+/** `runpane todos ask` and `todos comment --escalate` (T-147): the card fields notify takes. */
+export interface TodoCardFields {
+  title?: string;
+  context?: string;
+  choices?: NotifyChoice[];
+  questions?: NotifySubQuestion[];
+}
+
+/**
+ * Those flags with notify's own checks on the same JSON; Pane checks the card itself (a title
+ * over 160 characters or with a line break, two recommended options) as it does notify's.
+ */
+export function parseTodoCardFlags(given: Pick<NotifyQuestionFlags, 'title' | 'context' | 'choices' | 'questions'>, next: string): TodoCardFields {
+  const card: TodoCardFields = {};
+  try {
+    if (given.title !== undefined) {
+      if (!given.title.trim()) throw invalid('title', 'title is empty: give one line saying what you need, or leave --title out.');
+      card.title = given.title;
+    }
+    if (given.context !== undefined) card.context = given.context;
+    if (given.choices !== undefined && given.questions !== undefined) {
+      throw invalid('questions', 'questions asks several questions in place of choices; give choices or questions, not both.');
+    }
+    if (given.choices !== undefined) card.choices = parseChoices(parseJson(given.choices), 'choices', 'choices', false);
+    if (given.questions !== undefined) card.questions = parseQuestions(given.questions, false);
+  } catch (error) {
+    if (error instanceof RunpaneError) throw new RunpaneError(error.code, error.message, next);
+    throw error;
+  }
+  return card;
 }
 
 /**
@@ -410,18 +451,24 @@ export function notifyCallerFields(env: NodeJS.ProcessEnv, cwd: string): NotifyC
   return { caller, timing };
 }
 
-/** Related files, pages and approvals for any ui: a label and exactly one of a path, an http(s) url, or an approval. */
+/** Related files, pages, approvals and Pane tabs for any ui: a label and exactly one of a path, an http(s) url, an approval, or a panel (with an optional pane). */
 function parseLinks(text: string): NotifyLink[] {
   const value = parseJson(text);
   if (!Array.isArray(value)) throw invalid('links', LINKS_EXPECTED);
   if (value.length > MAX_LINKS) throw invalid('links', `links takes up to ${MAX_LINKS} links; got ${value.length}.`);
   return value.map((item, index): NotifyLink => {
-    const link = decodeOr(item, linkSchema, invalid('links', `links[${index}] must be an object with a non-empty "label" and one of "path", "url" or "approval".`));
+    const link = decodeOr(item, linkSchema, invalid('links', `links[${index}] must be an object with a non-empty "label" and one of "path", "url", "approval" or "panel".`));
     // Counts characters as Python does, so both wrappers accept the same labels.
     const length = [...link.label].length;
     if (length > MAX_LINK_LABEL) throw invalid('links', `links[${index}] label takes up to ${MAX_LINK_LABEL} characters; got ${length}.`);
-    const targets = [link.path, link.url, link.approval].filter((target) => target !== undefined).length;
-    if (targets > 1) throw invalid('links', `links[${index}] has more than one of "path", "url" and "approval"; give one.`);
+    const targets = [link.path, link.url, link.approval, link.panel].filter((target) => target !== undefined).length;
+    if (targets > 1) throw invalid('links', `links[${index}] has more than one of "path", "url", "approval" and "panel"; give one.`);
+    if (link.pane !== undefined && link.panel === undefined) throw invalid('links', `links[${index}] pane only goes with panel; ${TAB_FORM}.`);
+    if (link.panel !== undefined) {
+      if (!link.panel.trim()) throw invalid('links', `links[${index}] panel must be a tab's panel id, from runpane panels list.`);
+      if (link.pane !== undefined && !link.pane.trim()) throw invalid('links', `links[${index}] pane must be a Pane id; leave it out for a tab on this computer.`);
+      return link.pane === undefined ? { label: link.label, panel: link.panel.trim() } : { label: link.label, panel: link.panel.trim(), pane: link.pane.trim() };
+    }
     if (link.path !== undefined) {
       if (!link.path.trim()) throw invalid('links', `links[${index}] path must be non-empty text.`);
       return { label: link.label, path: link.path };
@@ -430,7 +477,8 @@ function parseLinks(text: string): NotifyLink[] {
       if (!link.approval.trim()) throw invalid('links', `links[${index}] approval must be another approval's id or Q-n.`);
       return { label: link.label, approval: link.approval };
     }
-    if (link.url === undefined) throw invalid('links', `links[${index}] needs one of "path" (a file), "url" (a web page) or "approval" (another approval's id or Q-n).`);
+    if (link.url === undefined) throw invalid('links', `links[${index}] needs one of "path" (a file), "url" (a web page), "approval" (another approval's id or Q-n) or "panel" (a Pane tab's panel id).`);
+    if (/^pane:/i.test(link.url)) throw invalid('links', `links[${index}] url is a pane:// link, and url is only for http(s) pages; ${TAB_FORM}, with the panel id from the link's panel=.`);
     const local = localFileUrl(link.url);
     if (local === null) throw invalid('links', `links[${index}] url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); ${PATH_FORM}.`);
     if (local !== undefined) return { label: link.label, path: local };
@@ -440,6 +488,7 @@ function parseLinks(text: string): NotifyLink[] {
 }
 
 const PATH_FORM = 'for a local file use {"label":…,"path":"/abs/path"}';
+const TAB_FORM = 'link a Pane tab as {"label":…,"panel":"<panel-id>"}';
 
 /** file:///abs/path or file://localhost/abs/path: the only file URLs that name a file on this computer. */
 const LOCAL_FILE_URL = /^file:\/\/(?:localhost)?(\/[^?#]*)(?:[?#].*)?$/iu;
@@ -478,7 +527,7 @@ function parseChoices(value: JsonValue | undefined, field: 'choices' | 'question
   if (value.length < 1 || value.length > MAX_CHOICES) throw invalid(field, `${where} takes 1 to ${MAX_CHOICES} choices; got ${value.length}.`);
   const labels = new Set<string>();
   return value.map((item, index) => {
-    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false).`));
+    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false).`));
     if (choice.was !== undefined && !allowWas) throw invalid(field, `${where}[${index}] has "was", the old label of a reworded choice, which only --update takes.`);
     if (labels.has(choice.label)) throw invalid(field, `${where}[${index}] repeats the label "${choice.label}"; each choice needs its own label.`);
     labels.add(choice.label);
@@ -691,7 +740,7 @@ async function checkNotifyCard(request: NotifyRequest, paneDir: string | undefin
 function describeNotifyCheck(checked: NotifyCheckResult): string {
   const { warnings } = checked;
   const card = decodeBoundary(checked.card, checkedCardSchema);
-  const links = (card.links ?? []).map(link => `  ${link.label}: ${link.path ?? link.url ?? link.approval ?? ''}`);
+  const links = (card.links ?? []).map(link => `  ${link.label}: ${link.panel !== undefined ? `tab ${link.panel}` : link.path ?? link.url ?? link.approval ?? ''}`);
   return [
     `Checked, not posted: ${card.title ?? card.update ?? ''}`,
     ...(card.context ? [`Context: ${card.context}`] : []),

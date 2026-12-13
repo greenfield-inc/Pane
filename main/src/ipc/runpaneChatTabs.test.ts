@@ -54,6 +54,7 @@ describe('runpane on a chat tab', () => {
     await manager.ensure(panel.id);
     const submitted = await submitChatTab(manager, panel, 'hello', { interrupt: false });
     expect(submitted).toMatchObject({ ok: true, sequenceName: 'acp', enter: 'none', delivery: { state: 'taken', evidence: 'acp-receipt' } });
+    await expect(waitForChatTab(manager, panel, { panelId: panel.id, condition: 'exit' })).rejects.toMatchObject({ code: 'ERR_RUNPANE_CHAT_HAS_NO_EXIT' });
     const waited = await waitForChatTab(manager, panel, { panelId: panel.id, condition: 'idle', timeoutMs: 10_000 });
     expect(waited).toMatchObject({ ok: true, matched: true, screen: { source: 'acpTranscript' } });
     expect(waited.screen.text).toContain('assistant: You said: hello');

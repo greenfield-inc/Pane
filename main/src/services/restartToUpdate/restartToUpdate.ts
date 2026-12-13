@@ -1,3 +1,4 @@
+import { isTestUpdatesEnabled } from '../../utils/env';
 import { app, powerMonitor, type BrowserWindow } from 'electron';
 import { PaneError } from '../../../../shared/paneError';
 import type {
@@ -41,7 +42,7 @@ let restoreTaken = false;
 
 /** Shortened timers and the Tonight window, for local update testing only. */
 function testTiming(): UpdateIdleTiming {
-  if (process.env.TEST_UPDATES !== 'true') return DEFAULT_UPDATE_IDLE_TIMING;
+  if (!isTestUpdatesEnabled()) return DEFAULT_UPDATE_IDLE_TIMING;
   const seconds = (name: string, fallbackMs: number): number => {
     const value = Number(process.env[name]);
     return Number.isFinite(value) && value >= 0 ? value * 1000 : fallbackMs;
@@ -146,7 +147,7 @@ export function restartToUpdate(source: RestartToUpdateSource): void {
     );
   }
   writeRestoreNote(getAppDirectory(), { source, fromVersion: app.getVersion(), toVersion, navigation: readNavigation() });
-  if (!app.isPackaged && process.env.TEST_UPDATES === 'true') {
+  if (!app.isPackaged && isTestUpdatesEnabled()) {
     // A dev build cannot install the update, so it relaunches in place to exercise the restore.
     app.relaunch();
     app.quit();

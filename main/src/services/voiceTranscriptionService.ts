@@ -3,6 +3,7 @@ import type { AnalyticsManager } from './analyticsManager';
 import type {
   VoiceDeepgramTokenResult,
   VoiceDeepgramStreamingMetadata,
+  VoiceDictationLanguage,
   VoiceTranscriptionChunk,
   VoiceTranscriptionRequest,
   VoiceTranscriptionResult,
@@ -12,6 +13,7 @@ import type {
 import { voiceKeyProblem, type VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
 import { PaneError } from '../../../shared/paneError';
 import { savedDeepgramKey } from './voiceStreamRelay';
+import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
 import {
   boundary,
   decodeBoundary,
@@ -30,7 +32,8 @@ const CLEANUP_MODEL = 'google/gemini-3.1-flash-lite' as const;
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_AUDIO_DURATION_MS = 15 * 60_000;
 const MAX_PROVIDER_ERROR_LENGTH = 400;
-const DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD = 0.462;
+/** Deepgram's pay-as-you-go streaming rates: $0.0077 a minute for English, $0.0092 for Multilingual. */
+const DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD = { en: 0.462, multi: 0.552 } as const satisfies Record<VoiceDictationLanguage, number>;
 
 const SUPPORTED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
@@ -55,6 +58,7 @@ You are an automatic-speech-recognition (ASR) post-processor. You receive a raw 
 - NEVER add, remove, paraphrase, reorder, or summarize content. Same words, same order, same meaning.
 - NEVER respond to the content. If the speaker asks a question, return the question. If the speaker requests code, return the request.
 - If the input is empty or unintelligible, return it unchanged.
+- NEVER translate. Keep every word in the language it was spoken in; a transcript may switch languages mid-sentence (for example English and Persian), and each part stays in its own language and script.
 
 # WHAT TO FIX
 
@@ -259,6 +263,7 @@ export class VoiceTranscriptionService {
       accessToken: payload.access_token,
       expiresIn,
       expiresAt: Date.now() + expiresIn * 1000,
+      language: dictationLanguageOf(this.configManager.getConfig()),
     };
   }
 
@@ -277,7 +282,8 @@ export class VoiceTranscriptionService {
     const completedAt = Date.now();
     const cleanupMs = completedAt - cleanupStartedAt;
     const asrMs = Math.max(0, Math.round(input.timings?.asrMs ?? 0));
-    const providerUsage = getDeepgramUsage(input.metadata, input.durationMs);
+    const language = dictationLanguageOf(this.configManager.getConfig());
+    const providerUsage = getDeepgramUsage(input.metadata, input.durationMs, language);
 
     const result: VoiceTranscriptionResult = {
       mode: 'streaming',
@@ -285,7 +291,7 @@ export class VoiceTranscriptionService {
       cleanupModel: cleanText.model,
       text: cleanText.text.trim(),
       rawText: input.rawText,
-      languages: ['en-US'],
+      languages: [language === 'en' ? 'en-US' : 'multi'],
       timings: {
         asrMs,
         cleanupMs,
@@ -729,6 +735,7 @@ function parseProviderUsage(value: JsonValue | VoiceDeepgramStreamingMetadata | 
 function getDeepgramUsage(
   metadata: VoiceDeepgramStreamingMetadata | undefined,
   durationMs: number | undefined,
+  language: VoiceDictationLanguage,
 ): ProviderUsage {
   const metadataUsage = parseProviderUsage(metadata);
   if (metadataUsage?.cost !== undefined) {
@@ -743,7 +750,7 @@ function getDeepgramUsage(
     : metadata?.duration;
   if (durationSeconds !== undefined && Number.isFinite(durationSeconds) && durationSeconds > 0) {
     return {
-      cost: Number(((durationSeconds / 3600) * DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD).toFixed(8)),
+      cost: Number(((durationSeconds / 3600) * DEEPGRAM_NOVA3_STREAMING_COST_PER_HOUR_USD[language]).toFixed(8)),
       costSource: 'estimate',
     };
   }

@@ -15,7 +15,7 @@ import { terminalPanelManager } from '../services/terminalPanelManager';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
-import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, pausedMarkOf } from '../../../shared/types/panels';
+import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import type { AppServices } from './types';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
@@ -27,6 +27,8 @@ import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { readBrowserPanelFile } from '../services/browserPanelFiles';
 import { prepareRemoteBrowserFiles } from '../daemon/client/remoteBrowserFiles';
 import { clearPaneBrowserData } from '../services/browserData';
+import { BROWSER_MOUNTS_CHANNEL, reportWindowMounts } from '../services/browser/browserHost';
+import { registerWebview } from '../services/browser/browserPanelHost';
 import { ChunkedUploadStore, type UploadStart } from '../services/chunkedUploadStore';
 import { MACHINE_HEALTH_DEFAULTS } from '../../../shared/types/machineHealth';
 import { agentConfig } from '../../../shared/agents';
@@ -543,6 +545,7 @@ const DAEMON_PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boolean), chatAgents: boundary.optional(boundary.boolean) });
@@ -557,6 +560,16 @@ const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boo
 export function clientShowsChatTab(options: PaneCommandValue | undefined, agent: string): boolean {
   const decoded = decodeOptionalBoundary(options, clientOptions);
   return decoded?.chatTabs === true && (decoded.chatAgents === true || agentConfig(agent)?.chat?.legacyClients === true);
+}
+
+/** A Pane's tabs as `panels:list` gives them to this client: chat tabs only when it can show them. */
+export function panelsForClient(sessionId: string, options: PaneCommandValue | undefined): ToolPanel[] {
+  return panelManager.getPanelsForSession(sessionId).filter(panel => panel.type !== 'chat' || clientShowsChatTab(options, decodeChatPanelState(panel.state.customState)?.agent ?? ''));
+}
+
+/** The host's last-used tab layout of a Pane, or null when it has none or it is unreadable. */
+export function storedPanelLayout(sessionId: string): SessionPanelLayout | null {
+  return parseStoredPanelLayout(sessionId, databaseService.getSessionPanelLayout(sessionId));
 }
 
 export function registerPanelHandlers(
@@ -676,8 +689,7 @@ export function registerPanelHandlers(
   // Clients list chat tabs only when they say they understand them (`clientShowsChatTab`).
   commandRegistry.register('panels:list', async (sessionId: string, options?: PaneCommandValue) => {
     try {
-      const panels = panelManager.getPanelsForSession(sessionId).filter(panel => panel.type !== 'chat' || clientShowsChatTab(options, decodeChatPanelState(panel.state.customState)?.agent ?? ''));
-      return { success: true, data: panels };
+      return { success: true, data: panelsForClient(sessionId, options) };
     } catch (error) {
       console.error('[IPC] Failed to list panels:', error);
       return { success: false, error: error instanceof Error ? error.message : String(error) };
@@ -701,7 +713,7 @@ export function registerPanelHandlers(
   // Layout get/set for split tab groups
   commandRegistry.register('panels:get-layout', async (sessionId: string) => {
     try {
-      return { success: true, data: parseStoredPanelLayout(sessionId, databaseService.getSessionPanelLayout(sessionId)) };
+      return { success: true, data: storedPanelLayout(sessionId) };
     } catch (error) {
       console.error('[IPC] Failed to get panel layout:', error);
       return { success: false, error: error instanceof Error ? error.message : String(error) };
@@ -809,7 +821,10 @@ export function registerPanelHandlers(
     if (!panel) return false;
 
     if (panel.type === 'terminal') {
-      return terminalPanelManager.isTerminalInitialized(panelId);
+      if (!commandOf(panel)) return terminalPanelManager.isTerminalInitialized(panelId);
+      // A finished command has nothing to start: its saved output is all a client shows.
+      await terminalPanelManager.settleLostCommand(panelId);
+      return terminalPanelManager.isTerminalInitialized(panelId) || Boolean(commandOf(panel)?.finishedAt);
     }
 
     if (panel.type === 'diff') {
@@ -848,7 +863,7 @@ export function registerPanelHandlers(
   
   commandRegistry.register('panels:send-terminal-input', async (panelId: string, data: string) => {
     try {
-      await terminalPanelManager.writeToTerminal(panelId, data);
+      await terminalPanelManager.writeViewerInput(panelId, data);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to send terminal input:', error);
@@ -863,7 +878,7 @@ export function registerPanelHandlers(
   commandRegistry.register('terminal:input', async (panelId: string, data: string) => {
     // Desktop, phone and remote web all type through here, so it is always a person.
     getMobilePushSender(services.configManager).observeInput(panelId, data);
-    return terminalPanelManager.writeToTerminal(panelId, data);
+    return terminalPanelManager.writeViewerInput(panelId, data);
   });
   
   // A reply to a query the agent asked its terminal, from a viewer that may not
@@ -1046,6 +1061,13 @@ export function registerPanelHandlers(
   commandRegistry.register('terminal:upload-cancel', (uploadId: PaneCommandValue) =>
     uploadStore(services.configManager).cancel(decodeBoundary(uploadId, boundary.nonEmptyString)));
 
+  // Whether a file sent here is still here, for a chat's restored draft. Null for a path outside
+  // the folder uploads land in (a WSL Pane's, say): nothing is told about any other file.
+  commandRegistry.register('terminal:upload-exists', (filePath: PaneCommandValue) => {
+    const landed = path.resolve(decodeBoundary(filePath, boundary.nonEmptyString));
+    return landed.startsWith(getAppSubdirectory('files') + path.sep) ? existsSync(landed) : null;
+  });
+
   // Check if a panel type should be auto-created (not previously closed by user)
   commandRegistry.register('panels:shouldAutoCreate', async (sessionId: string, panelType: string) => {
     return panelManager.shouldAutoCreatePanel(sessionId, panelType);
@@ -1054,8 +1076,13 @@ export function registerPanelHandlers(
   // Register a webview's panel/session context so the did-attach-webview popup handler
   // (in index.ts) can route popups to the correct browser panel.
   ipcMain.handle('browser-panel:register-webview', async (_, wcId: number, panelId: string, sessionId: string) => {
-    const viewLive = getPaneWebviewContextMap().get(wcId)?.viewLive;
-    getPaneWebviewContextMap().set(wcId, { panelId, sessionId, viewLive });
+    registerWebview(wcId, panelId, sessionId);
+    return { success: true };
+  });
+
+  // Whether the window mounts this computer's held browser tabs; main loads their pages itself when it doesn't.
+  ipcMain.handle(BROWSER_MOUNTS_CHANNEL, async (event, mounts: boolean) => {
+    reportWindowMounts(event.sender, mounts === true);
     return { success: true };
   });
 

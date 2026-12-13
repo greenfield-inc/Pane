@@ -1,8 +1,8 @@
 /**
  * Pane's find for any container of rendered content: a chat, a file preview,
- * an approval's column (Decide, its Summary frame, a web or text reference)
+ * an approval's column (Decide, its Explainer frame, a web or text reference)
  * and the Approvals screen around it. Each search goes to what is shown now:
- * - a Summary frame (`data-find-frame`): the page text inside the frame,
+ * - an Explainer frame (`data-find-frame`): the page text inside the frame,
  *   highlighted with the frame's own highlight registry;
  * - a web or HTML reference (`data-find-webview`): the page's find-in-page;
  * - anything else: the surface's rendered page text, like a file preview.
@@ -37,7 +37,7 @@ function sourceOf(root: Element | null): SourceKind {
   return 'page';
 }
 
-/** The Summary frame's body, or null while it has none Pane may read. */
+/** The Explainer frame's body, or null while it has none Pane may read. */
 function frameBody(root: Element | null): HTMLElement | null {
   const frame = root ? shown(root, FIND_FRAME_ATTRIBUTE) : null;
   if (!(frame instanceof HTMLIFrameElement)) return null;
@@ -99,7 +99,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     switchTimer = null;
   };
 
-  // Switching tab (Decide to Summary to a reference) changes what is searched: search again.
+  // Switching tab (Decide to Explainer to a reference) changes what is searched: search again.
   const watch = (root: HTMLElement) => {
     if (watcher) return;
     watcher = new MutationObserver(() => {
@@ -155,19 +155,21 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
  * Make a container searchable with Pane's find: the one way to do it for
  * rendered content (a terminal, a log or a browser tab brings its own adapter
  * to `usePanelFind`). `enabled: false` leaves it to a surface around it (the
- * Approvals screen searches its column itself).
+ * Approvals screen searches its column itself). `searchRef` searches only part
+ * of the root: focus anywhere in the root (the Profiles tree) routes ⌘F here,
+ * and only the file beside it is searched.
  */
-export function useSurfaceFind(findId: string, rootRef: RefObject<HTMLElement | null>, enabled = true): void {
-  const [adapter] = useState(() => createSurfaceFindAdapter(findId, () => rootRef.current));
+export function useSurfaceFind(findId: string, rootRef: RefObject<HTMLElement | null>, enabled = true, searchRef: RefObject<HTMLElement | null> = rootRef): void {
+  const [adapter] = useState(() => createSurfaceFindAdapter(findId, () => searchRef.current));
   useEffect(() => () => adapter.dispose(), [adapter]);
   usePanelFind(findId, rootRef, enabled ? adapter : null);
 
   const open = useFindBarOpen(findId);
   useEffect(() => {
-    const root = rootRef.current;
+    const root = searchRef.current;
     if (!enabled || !open || !root) return;
     return watchFindMode(findId, root);
-  }, [enabled, open, findId, rootRef]);
+  }, [enabled, open, findId, searchRef]);
 }
 
 /** A theme token as a colour the frame can use (it can't resolve Pane's variables). */
@@ -182,7 +184,7 @@ function tokenColor(name: string, fallback: string): string {
 }
 
 /**
- * A Summary frame finished loading: give it Pane's match colours, and send
+ * An Explainer frame finished loading: give it Pane's match colours, and send
  * Pane's keys (⌘F, ⌘G and the rest) pressed inside it on to Pane. The frame
  * runs no scripts of its own; Pane reads it as the same origin.
  */

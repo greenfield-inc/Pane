@@ -39,7 +39,8 @@ interface DetailPanelProps {
   onToggleCollapse?: () => void;
   onSwapLayout?: () => void;
   terminalShortcuts?: React.ReactNode;
-  onCommitClick?: (hash: string) => void;
+  /** A history row was clicked; olderHash is set for a shift-click range. */
+  onCommitClick?: (hash: string, olderHash?: string) => void;
   /** Inspector tab state; Files and Changes host the Explorer and Review panels. */
   inspectorTab?: InspectorTab;
   onInspectorTabChange?: (tab: InspectorTab) => void;
@@ -154,6 +155,7 @@ export function DetailPanel({
     <div
       ref={detailPanelRef}
       data-focus-region="right-panel"
+      data-expand-keep
       data-region-open={contentActive}
       className={`pane-detail-panel pane-detail-panel-vertical flex-shrink-0 min-w-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${isVisible && !immersiveMode && width > 0 ? 'border-l border-border-primary' : ''}`}
       style={{ width: isVisible && !immersiveMode ? `${width}px` : '0px' }}

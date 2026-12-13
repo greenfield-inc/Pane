@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { contextMenuEntriesSchema, type ContextMenuEntry } from '../../../../shared/types/contextMenu';
+import { resolveTerminalActionBindings } from '../../../../shared/utils/keyboardBindings';
 import {
   findSelectionTargets,
   terminalContextMenuChoiceSchema,
@@ -24,7 +25,7 @@ function menuFor(selection: string, overrides: Partial<TerminalContextMenuContex
     notesEnabled: false,
     isRemoteMode: false,
     isMac: false,
-    keyboardShortcutsEnabled: true,
+    bindings: resolveTerminalActionBindings({}, overrides.isMac ? 'mac' : 'other'),
     ...overrides,
   });
 }
@@ -53,10 +54,14 @@ describe('terminalContextMenuEntries', () => {
     expect(menuFor('words', { isMac: true }).find((entry) => entry.type === 'item' && entry.id === 'copy')).toMatchObject({ accelerator: 'Cmd+C' });
   });
 
-  it('lets main perform Paste, labelled with a key only where that key pastes', () => {
+  it('lets main perform Paste, labelled with the key that pastes now', () => {
     expect(menuFor('')[1]).toMatchObject({ type: 'paste', id: 'paste', accelerator: 'Ctrl+V' });
-    expect(menuFor('', { keyboardShortcutsEnabled: false })[1]).toMatchObject({ type: 'paste', accelerator: undefined });
-    expect(menuFor('', { isMac: true, keyboardShortcutsEnabled: false })[1]).toMatchObject({ type: 'paste', accelerator: 'Cmd+V' });
+    expect(menuFor('', { isMac: true })[1]).toMatchObject({ type: 'paste', accelerator: 'Cmd+V' });
+    const rebound = resolveTerminalActionBindings({ 'terminal-paste': null, 'terminal-copy': 'mod+alt+c' }, 'other');
+    expect(menuFor('', { bindings: rebound })[1]).toMatchObject({ type: 'paste', accelerator: 'Ctrl+Shift+V' });
+    expect(menuFor('words', { bindings: rebound })[0]).toMatchObject({ id: 'copy', accelerator: 'Ctrl+Alt+C' });
+    const unassigned = resolveTerminalActionBindings({ 'terminal-paste': null, 'terminal-paste-alternate': null }, 'other');
+    expect(menuFor('', { bindings: unassigned })[1]).toMatchObject({ type: 'paste', accelerator: undefined });
   });
 
   it('starts with Look Up for a selection on macOS, as the edit menu did', () => {

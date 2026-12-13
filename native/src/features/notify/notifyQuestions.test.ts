@@ -4,7 +4,7 @@ import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 import { approvalStatus } from '@shared/approvalStatus';
 
-import { initialPicks, isReply, leaseLengthText, notifySheetState, optionsAnswer, replyStateLine, replyStatus, revisionNote, waitingQuestions } from './notifyQuestions';
+import { isReply, leaseLengthText, notifySheetState, replyStateLine, replyStatus, revisionNote, waitingQuestions } from './notifyQuestions';
 
 const question: NotifyItem = {
   id: 'q1', ui: 'approve', title: 'Run the migration?', source: { paneId: 's1', name: 'api-fix', agent: 'Claude' }, state: 'waiting', createdAt: 2_000,
@@ -128,12 +128,6 @@ describe('the reply states (P7, J19)', () => {
     for (const item of items) expect(replyStateLine(item)?.text).toBe(approvalStatus(item)?.text);
   });
 
-  it('starts each of several questions on its recommended choice', () => {
-    const two: NotifyItem = { ...options, choices: undefined, questions: [{ title: 'Turn it on?', choices: [{ label: 'Yes' }, { label: 'No', recommended: true }] }, { title: 'How many?', choices: [{ label: 'One' }] }] };
-    expect(initialPicks(two)).toEqual(['No', '']);
-    expect(initialPicks(options)).toEqual([]);
-  });
-
   it('gives the detail screen What changed: the question asked and the asker’s lines', () => {
     expect(revisionNote(options)).toBeNull();
     const revised: NotifyItem = { ...options, version: 2, revision: { asked: 'Can it be undone?', whatChanged: ['Added an undo step', ''], by: 'doozy-overhaul', at: 9_000 } };
@@ -141,33 +135,11 @@ describe('the reply states (P7, J19)', () => {
   });
 });
 
-describe('optionsAnswer', () => {
-  const one: NotifyItem = { ...question, ui: 'options', choices: [{ label: 'Yes' }, { label: 'No' }] };
-  const two: NotifyItem = { ...question, ui: 'options', questions: [{ title: 'Turn it on?', choices: [{ label: 'Yes' }] }, { title: 'How many trains?', choices: [{ label: 'One train' }] }] };
-
-  it('keeps a pick alone as today’s choice answer', () => {
-    expect(optionsAnswer(one, ['Yes'], '  ')).toEqual({ choice: 'Yes' });
-    expect(isReply({ choice: 'Yes' })).toBe(false);
-  });
-
-  it('F-10: a choice-only question takes its pick and never typed words', () => {
-    const choiceOnly: NotifyItem = { ...one, optionsOnly: true };
-    expect(optionsAnswer(choiceOnly, ['Yes'], 'Teal')).toEqual({ choice: 'Yes' });
-    expect(optionsAnswer(choiceOnly, [], 'Teal')).toBeNull();
-  });
-
-  it('sends anything typed as a reply, with the pick or an empty string', () => {
-    expect(optionsAnswer(one, ['Yes'], ' Only if it can be undone ')).toEqual({ picks: ['Yes'], text: 'Only if it can be undone' });
-    expect(optionsAnswer(one, [], 'Can it be undone?')).toEqual({ picks: [''], text: 'Can it be undone?' });
+describe('isReply', () => {
+  it('is typed words, with or without a pick, and never a pick alone', () => {
     expect(isReply({ picks: [''], text: 'Can it be undone?' })).toBe(true);
-  });
-
-  it('sends several questions’ picks together once each has one, or with text whatever is picked', () => {
-    expect(optionsAnswer(two, ['Yes'], '')).toBeNull();
-    expect(optionsAnswer(two, ['Yes', 'One train'], '')).toEqual({ picks: ['Yes', 'One train'] });
     expect(isReply({ picks: ['Yes', 'One train'] })).toBe(false);
-    expect(optionsAnswer(two, [undefined, 'One train'], 'Why one?')).toEqual({ picks: ['', 'One train'], text: 'Why one?' });
-    expect(optionsAnswer(one, [], '')).toBeNull();
+    expect(isReply({ choice: 'Yes' })).toBe(false);
   });
 });
 

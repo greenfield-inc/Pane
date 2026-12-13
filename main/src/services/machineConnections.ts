@@ -8,7 +8,8 @@ import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { READ_ONLY_HOST_ANSWERS } from '../../../shared/remoteClient/readOnlyHost';
 import { PaneError, reasonOf } from '../../../shared/paneError';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import type { PaneEventArgument } from '../core/eventSink';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../shared/types/remoteDaemon';
 import type { OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
@@ -22,6 +23,7 @@ import {
   MACHINE_EVENT_CHANNELS,
   MACHINE_HEALTH_ACTIONS,
   MACHINE_READ_CHANNELS,
+  OWNER_ONLY_MACHINE_READS,
   type MachineHealthAction,
   type MachineConnectionsEvent,
   type MachineEventChannel,
@@ -85,6 +87,9 @@ export interface MachineConnectionsDeps {
 /** A relay key: the id and fingerprint a Same network or relay route is pinned to. */
 type RelayKey = { computerId: string; fingerprint: string };
 
+/** What a machine said about itself when it connected. */
+type HostFacts = Pick<NonNullable<Parameters<NonNullable<RemoteClientOptions['onConnectionStateChange']>>[2]>, 'hostMachineId' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'>;
+
 interface RemoteMachine {
   key: string;
   profile: RemotePaneConnectionProfile;
@@ -110,10 +115,17 @@ const MACHINE_HEALTH_ACTION_CHANNELS = {
   'stop-app': MACHINE_HEALTH_STOP_APP_CHANNEL,
 } as const satisfies Record<MachineHealthAction, string>;
 const eventChannels = new Set<string>(MACHINE_EVENT_CHANNELS);
+/** A shown chat's events: its messages as they change, and its view (status, approvals, questions). */
+const FOLLOWED_CHAT_CHANNELS = ['chat-tab:event', 'chat-tab:view'] as const;
+type FollowedChatChannel = typeof FOLLOWED_CHAT_CHANNELS[number];
+const isFollowedChatChannel = (channel: string): channel is FollowedChatChannel => FOLLOWED_CHAT_CHANNELS.some(candidate => candidate === channel);
+const followedChatSchema = boundary.object({ panelId: boundary.nonEmptyString });
+/** One followed chat's event, as the host sent it on `channel` (plain JSON; the renderer checks its fields). */
+export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonValue) => void;
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session'),
 });
 const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
@@ -127,12 +139,17 @@ const commandSchemas = {
   'create-session': boundary.object({ input: boundary.jsonObject }),
   'preview-switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString }),
   'switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString, panelIds: boundary.array(boundary.nonEmptyString) }),
+  'switch-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
+  'reload-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
   'machine-health': boundary.object({ action: boundary.enumeration(...MACHINE_HEALTH_ACTIONS), request: boundary.jsonObject }),
   'submit-to-agent': boundary.object({ panelId: boundary.nonEmptyString, input: boundary.nonEmptyString }),
   'todo-act': boundary.object({ action: boundary.jsonObject }),
   'todo-create': boundary.object({ input: boundary.jsonObject }),
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
 };
+
+/** Sent to another machine only when it said it takes them from this computer (`MachineState.profileChanges`); an older Pane refuses them. */
+const PROFILE_CHANGE_CHANNELS: ReadonlySet<string> = new Set(['orchestration-sessions:switch-profile', 'orchestration-sessions:reload-profile']);
 
 /**
  * The desktop's one connection to each saved machine, shared by key sharing and All machines.
@@ -146,6 +163,8 @@ export class MachineConnections {
   /** Per computer: when the side check last proved its owner, and when it may run again after one that didn't. */
   private readonly sideChecks = new Map<string, { provedAt?: number; failures: number; retryAt: number }>();
   private readonly listeners = new Set<(event: MachineConnectionsEvent) => void>();
+  /** The chats a window shows from another machine (T-116 PR 6), keyed `machine\0panel`: only these chats' events are passed on. */
+  private readonly followedChats = new Map<string, Set<FollowedChatListener>>();
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
@@ -194,6 +213,39 @@ export class MachineConnections {
   subscribe(listener: (event: MachineConnectionsEvent) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+
+  /**
+   * Passes on one chat's `chat-tab:event` and `chat-tab:view` from one machine (T-116 PR 6), for a
+   * window showing it read-only. They already arrive on the machine's stream; they never go on
+   * `machines:event`, so no other chat's content reaches the renderer. Returns the unfollow.
+   */
+  followChat(machineId: string, panelId: string, listener: FollowedChatListener): () => void {
+    const key = `${machineId}\0${panelId}`;
+    let listeners = this.followedChats.get(key);
+    if (!listeners) { listeners = new Set(); this.followedChats.set(key, listeners); }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && this.followedChats.get(key) === listeners) this.followedChats.delete(key);
+    };
+  }
+
+  private passOnChat(machineId: string, channel: string, argument: PaneEventArgument): void {
+    if (this.followedChats.size === 0 || !isFollowedChatChannel(channel)) return;
+    const panelId = decodeOptionalBoundary(argument, followedChatSchema)?.panelId;
+    const listeners = panelId ? this.followedChats.get(`${machineId}\0${panelId}`) : undefined;
+    if (!listeners) return;
+    // Only a followed chat's event is decoded: the stream carries every chat's content.
+    const payload = decodeOptionalBoundary(argument, boundary.json);
+    if (payload === undefined) return;
+    for (const listener of [...listeners]) {
+      try {
+        listener(channel, payload);
+      } catch (error) {
+        console.warn('[MachineConnections] A chat listener failed:', reasonOf(error));
+      }
+    }
   }
 
   /**
@@ -270,7 +322,9 @@ export class MachineConnections {
   }
 
   /** An event raised on this computer; list events are forwarded as `LOCAL_MACHINE_ID`'s. */
-  forwardLocal(channel: string, args: unknown[]): void {
+  forwardLocal(channel: string, args: PaneEventArgument[]): void {
+    // This computer's followed chat, shown read-only in a window on another machine (T-116 D-20).
+    if (this.followedChats.size > 0) this.passOnChat(LOCAL_MACHINE_ID, channel, args[0]);
     if (isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: LOCAL_MACHINE_ID, channel, args });
   }
 
@@ -280,13 +334,25 @@ export class MachineConnections {
         `Pane can't read "${channel}" from another machine: only its lists can be read this way. Nothing was read.`,
         `Use one of ${MACHINE_READ_CHANNELS.join(', ')}.`);
     }
-    const answer = this.machines.get(machineId)?.state.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) : undefined;
+    const saved = this.machines.get(machineId);
+    if (saved && OWNER_ONLY_MACHINE_READS.has(channel) && saved.state.mine !== true) {
+      throw new PaneError('MACHINE_READ_OWNER_ONLY',
+        `Pane reads "${channel}" only from your own computers, and ${saved.state.label} isn't marked as yours. Nothing was read.`,
+        'Open the Session there with Enter, or turn on "This is my computer" for it in Settings › Remote Access › Computers.');
+    }
+    const answer = saved?.state.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) : undefined;
     return { machineId, data: answer !== undefined ? answer : await this.invoke(machineId, { channel, args }) };
   }
 
   /** Runs one allowed command on the named machine. Anything outside the list is refused before it is sent. */
   async run(machineId: string, command: PaneCommandValue): Promise<MachineResult> {
-    return { machineId, data: await this.invoke(machineId, toInvocation(command), { write: true }) };
+    const invocation = toInvocation(command);
+    if (machineId !== LOCAL_MACHINE_ID && PROFILE_CHANGE_CHANNELS.has(invocation.channel) && this.machineState(machineId)?.profileChanges !== true) {
+      throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+        'That computer takes no profile change from this one. Nothing was sent.',
+        'Right-click the Session in Pane on that computer.');
+    }
+    return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
   }
 
   private retryOffline(): void {
@@ -368,14 +434,20 @@ export class MachineConnections {
         routes,
         unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
         prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
-        eventSink: { send: (channel, ...args) => { if (isCurrent() && isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args }); } },
+        eventSink: {
+          send: (channel, ...args) => {
+            if (!isCurrent()) return;
+            if (isMachineEventChannel(channel)) this.emit({ type: 'event', machineId: id, channel, args });
+            else this.passOnChat(id, channel, args[0]);
+          },
+        },
         onConnectionStateChange: (status, _error, metadata) => {
           if (!isCurrent()) return;
           if (metadata?.hostRoutes) void this.deps.routes?.saveReport(id, metadata.routeId, metadata.hostRoutes);
           const moved = metadata?.routeId !== undefined && machine.state.routeId !== metadata.routeId;
           if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
           const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
-          this.updateStatus(machine, status, metadata?.hostMachineId, metadata?.hostWorkspaceEntries);
+          this.updateStatus(machine, status, metadata);
           // Whether the mark counts depends on the route the connection is on now.
           const saved = this.savedComputer(id);
           if (saved && this.updateMine(machine, saved)) this.emitMachines();
@@ -504,11 +576,17 @@ export class MachineConnections {
     await machine.client.disconnect();
   }
 
-  private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, hostMachineId?: string, workspaceEntries?: boolean): void {
+  private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, host: HostFacts = {}): void {
     const { state } = machine;
-    const before = `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}`;
-    if (hostMachineId) state.installId = hostMachineId;
-    if (workspaceEntries !== undefined) state.workspaceEntries = workspaceEntries;
+    const facts = () => `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}|${state.profileChanges}|${state.profileChangesLoginOff}`;
+    const before = facts();
+    if (host.hostMachineId) state.installId = host.hostMachineId;
+    if (host.hostWorkspaceEntries !== undefined) {
+      state.workspaceEntries = host.hostWorkspaceEntries;
+      // Read from the same `ready` event, so a Pane that went back to an older version loses it.
+      state.profileChanges = host.hostProfileChanges;
+      state.profileChangesLoginOff = host.hostProfileChangesLoginOff;
+    }
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
@@ -528,7 +606,7 @@ export class MachineConnections {
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (`${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
+    if (facts() !== before) this.emitMachines();
   }
 
   private emitMachines(): void {
@@ -599,6 +677,15 @@ function toInvocation(command: PaneCommandValue): Invocation {
       case 'switch-to-chat': {
         const { sessionId, panelIds } = decodeBoundary(command, commandSchemas['switch-to-chat']);
         return { channel: 'chat-tab:switch-session', args: [sessionId, panelIds] };
+      }
+      case 'switch-profile': {
+        // The host decodes the request and checks it against what the person saw.
+        const { sessionId, request } = decodeBoundary(command, commandSchemas['switch-profile']);
+        return { channel: 'orchestration-sessions:switch-profile', args: [{ sessionId }, request] };
+      }
+      case 'reload-profile': {
+        const { sessionId, request } = decodeBoundary(command, commandSchemas['reload-profile']);
+        return { channel: 'orchestration-sessions:reload-profile', args: [{ sessionId }, request] };
       }
       case 'move-session': {
         // The Move dialog in All machines drives a move that machine runs; only the dialog's own calls pass.
@@ -687,6 +774,11 @@ const paneOverviewResultSchema = boundary.object({
       prState: boundary.optional(boundary.string),
     })),
     report: boundary.optional(boundary.object({ ...agentReportFields, panelId: boundary.string })),
+    pr: boundary.optional(boundary.object({
+      number: boundary.number, url: boundary.string, state: boundary.enumeration('open', 'merged', 'closed'),
+      checks: boundary.optional(boundary.enumeration('passed', 'failed', 'pending')),
+      openedAt: boundary.optional(boundary.string), endedAt: boundary.optional(boundary.string),
+    })),
   }),
 });
 

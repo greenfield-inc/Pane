@@ -187,7 +187,7 @@ describe('All machines feed', () => {
 
 describe('first looks in machine-menu order', () => {
   it('lists the first machine in the menu first even when it answers last', async () => {
-    vi.useFakeTimers();
+    stop();
     let answerLocal: () => void = () => undefined;
     const localAnswered = new Promise<void>(resolve => { answerLocal = resolve; });
     const sessionsOf = (machineId: string) => [{ id: `${machineId}-s`, name: machineId, archived: false, associations: [], createdAt: '2026-10-30T09:00:00Z' }];
@@ -203,16 +203,14 @@ describe('first looks in machine-menu order', () => {
       layout: { sessions: null, panes: {}, open: [], seeded: [] },
       entries: [{ id: 'local', name: 'studio-mac', os: 'macOS', slot: 0, letters: 'S', active: true }, { id: 'build', name: 'build-box', os: 'Linux', slot: 1, letters: 'B', active: false }],
     });
-    const stopFeed = startAllMachinesFeed();
+    stop = startAllMachinesFeed();
     await vi.advanceTimersByTimeAsync(50);
     expect(useAllMachinesStore.getState().layout.sessions).toEqual(['build:build-s']);
 
     answerLocal();
     await vi.advanceTimersByTimeAsync(50);
     expect(useAllMachinesStore.getState().layout.sessions).toEqual(['local:local-s', 'build:build-s']);
-    stopFeed();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
+
   });
 });
 

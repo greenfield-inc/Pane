@@ -2,7 +2,7 @@ import type { ReadOnlyMark } from './accessLevel';
 import type { JsonObject } from '../validation/boundaryDecoder';
 import type { TodoAction, TodoCreateInput } from './todos';
 import type { NotifyRemoteCommand } from './notify';
-import type { OrchestrationSessionCreateInput } from './orchestrationSession';
+import type { OrchestrationSessionCreateInput, OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest } from './orchestrationSession';
 import type { PanePermissionResponse } from './permissions';
 
 /**
@@ -38,6 +38,14 @@ export interface MachineState {
   routeId?: string;
   /** Whether the machine's Pane sends its Session members' reports; absent until it first answers. */
   workspaceEntries?: boolean;
+  /**
+   * Whether the machine lets this computer change its Sessions' profiles, as it said when it last
+   * connected: false when it doesn't know this computer as its owner's; absent before it first
+   * answers and from an older Pane, which lets no other computer.
+   */
+  profileChanges?: boolean;
+  /** With `profileChanges` false: it knows the person's Tailscale login, but a computer saved there is turned off. */
+  profileChangesLoginOff?: boolean;
   /** "read" when this computer only watches the machine (its saved token says so); absent for full access. */
   access?: ReadOnlyMark;
   /**
@@ -59,6 +67,8 @@ export const MACHINE_READ_CHANNELS = [
   'sessions:get-all-with-projects',
   'orchestration-sessions:list',
   'orchestration-sessions:runtimes',
+  // The Agent Farm profiles a Session can start with there (T-63).
+  'chat-tab:profiles',
   'permission:getPending',
   'notify:remote-snapshot',
   // To-dos (D-409): another machine's to-dos, for the To-dos list.
@@ -70,6 +80,11 @@ export const MACHINE_READ_CHANNELS = [
   'orchestration-sessions:activity-list',
   // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.
   'orchestration-sessions:snapshots',
+  // One Session's view, tabs, layout and newest 200 messages, read-only (T-87): the arrow keys show a
+  // Session the mirror lacks, and fill a mirrored one's full window behind its first paint (T-116 PR 6).
+  'orchestration-sessions:peek',
+  // A chat's earlier messages, read only (D-19): "Earlier messages" on another machine's shown chat.
+  'chat-tab:history',
   'projects:get-all',
   'projects:list-branches',
   'projects:detect-branch',
@@ -85,6 +100,12 @@ export const MACHINE_READ_CHANNELS = [
   'usage:get-report',
 ] as const;
 export type MachineReadChannel = typeof MACHINE_READ_CHANNELS[number];
+
+/**
+ * Reads that copy a chat's content ahead of opening it (T-116 PR 6): served only from the person's own
+ * machines (`MachineState.mine`), as the mirror is. A teammate's machine is refused before anything is sent.
+ */
+export const OWNER_ONLY_MACHINE_READS: ReadonlySet<string> = new Set<MachineReadChannel>(['orchestration-sessions:peek', 'chat-tab:history']);
 
 /** The events forwarded on `machines:event`: lists, statuses, permissions, Notify and settings, never terminal output. */
 export const MACHINE_EVENT_CHANNELS = [
@@ -107,6 +128,8 @@ export const MACHINE_EVENT_CHANNELS = [
   'permission:resolved',
   'notify:shared-changed',
   'remote:settings-changed',
+  // A profile changed there (a save, or one that arrived), so this desktop syncs again (T-63 PR 6).
+  'profiles:changed',
   'workspace:entry',
   'resource-monitor:machine-health-changed',
   'resource-monitor:machine-inventory-changed',
@@ -134,6 +157,9 @@ export type MachineCommand =
   /** What switching a Session's terminal agent tabs to chat would do, then doing it to the confirmed `panelIds`. */
   | { type: 'preview-switch-to-chat'; sessionId: string }
   | { type: 'switch-to-chat'; sessionId: string; panelIds: string[] }
+  /** Switch and Reload profile, as the person chose them; another machine takes them only with `MachineState.profileChanges`. */
+  | { type: 'switch-profile'; sessionId: string; request: OrchestrationSessionProfileSwitchRequest }
+  | { type: 'reload-profile'; sessionId: string; request: OrchestrationSessionProfileReloadRequest }
   /** Sends `input` to an agent tab as the person's message (`runpane panels submit`); Move to machine… uses it. */
   | { type: 'submit-to-agent'; panelId: string; input: string }
   /** The Move dialog's calls on the machine the Session lives on (`SESSION_MOVE_CHANNELS`). */

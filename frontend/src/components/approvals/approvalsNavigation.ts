@@ -233,6 +233,15 @@ export function openApprovals(itemId?: string): void {
 
 /** Leaves Approvals for exactly where you were. */
 function leaveApprovals(): void {
+  void leaveApprovalsFor();
+}
+
+/**
+ * Leaves Approvals for the view and Pane it was opened from; resolves once that Pane and Session are
+ * selected again. `restorePlace: false` skips focusing and scrolling where you were, for a page that
+ * opens over it (New, T-63 build 17).
+ */
+export async function leaveApprovalsFor({ restorePlace = true }: { restorePlace?: boolean } = {}): Promise<void> {
   const navigation = useNavigationStore.getState();
   if (navigation.activeView !== 'notify') return;
   const place = pendingReturn;
@@ -243,11 +252,13 @@ function leaveApprovals(): void {
   const back = navigation.leaveApprovals();
   const sessions = useSessionStore.getState();
   // Selecting a worker's item shows its Pane; going back restores the Pane you were on.
-  if (back.paneId !== sessions.activeSessionId) void sessions.setActiveSession(back.paneId);
+  const selected: Promise<void>[] = [];
+  if (back.paneId !== sessions.activeSessionId) selected.push(sessions.setActiveSession(back.paneId));
   if (back.view === 'pane-chat' && sessionId && useOrchestrationSessionStore.getState().selectedSessionId !== sessionId) {
-    void useOrchestrationSessionStore.getState().select({ sessionId }).catch(() => undefined);
+    selected.push(useOrchestrationSessionStore.getState().select({ sessionId }).catch(() => undefined));
   }
-  if (place) restoreReturnPlace(place);
+  if (place && restorePlace) restoreReturnPlace(place);
+  await Promise.all(selected);
 }
 
 /** The badge and the Notify shortcut: opens Approvals, or, while it is open, returns to where you were. */

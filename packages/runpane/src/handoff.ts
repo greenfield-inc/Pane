@@ -1,3 +1,4 @@
+import { getPaneOrchestrationSessionId, getPanePanelId, getPaneSessionId, hasPaneDirEnv } from './env';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -225,7 +226,7 @@ interface GitState {
 }
 
 function git(args: string[], cwd: string): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 }
 
 function tryGit(args: string[], cwd: string): string | null {
@@ -253,7 +254,7 @@ function readGitState(cwd: string): GitState {
     head,
     remote,
     remoteUrl,
-    dirty: execFileSync('git', ['status', '--porcelain', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean),
+    dirty: execFileSync('git', ['status', '--porcelain', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true }).split('\0').filter(Boolean),
     pushed: remoteHead !== null && tryGit(['merge-base', '--is-ancestor', head, remoteHead], root) !== null,
   };
 }
@@ -538,8 +539,8 @@ function senderSession(recorded: { agentType?: string; resumeId?: string } | und
  */
 async function planCarry(parsed: ParsedArgs, destination: HandoffDestination): Promise<CarryPlan> {
   if (parsed.handoffNoteOnly) return { fresh: 'You passed --note-only.' };
-  const paneId = process.env.PANE_SESSION_ID;
-  const panelId = process.env.PANE_PANEL_ID;
+  const paneId = getPaneSessionId();
+  const panelId = getPanePanelId();
   let recorded: { agentType?: string; resumeId?: string } | undefined;
   let panels: Array<{ id: string; agentType?: string; resumeId?: string }> = [];
   if (paneId && panelId) {
@@ -945,9 +946,9 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   let senderPanel: string | null | undefined;
   const origin = (state: GitState | null): NoteOrigin => ({
     originMachine: self,
-    originPane: process.env.PANE_SESSION_ID,
-    originPanel: senderPanel === undefined ? process.env.PANE_PANEL_ID : senderPanel ?? undefined,
-    originSession: process.env.PANE_ORCHESTRATION_SESSION_ID,
+    originPane: getPaneSessionId(),
+    originPanel: senderPanel === undefined ? getPanePanelId() : senderPanel ?? undefined,
+    originSession: getPaneOrchestrationSessionId(),
     repository: state?.repository,
     branch: state?.branch,
     head: state?.head,
@@ -1002,7 +1003,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
 
   // A Session's terminal sets PANE_ORCHESTRATION_SESSION_ID and a git ceiling, so its folder is
   // never a checkout. Anywhere inside git, even in a Session terminal, keeps the Pane route below.
-  const sessionId = process.env.PANE_ORCHESTRATION_SESSION_ID;
+  const sessionId = getPaneOrchestrationSessionId();
   if (sessionId && !tryGit(['rev-parse', '--show-toplevel'], cwd)) {
     return handOffSession({ parsed, sessionId, destination, machines, self, origin: origin(null), noteText, noteInfo, warnings, say });
   }
@@ -1018,7 +1019,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
     // the actual daemon: a leftover socket file is not proof it is listening.
     // Explicit instances and daemon/application errors must never change target.
     if (target || process.platform !== 'linux' || !insideWSL()
-      || parsed.paneDir || process.env.PANE_DIR || process.env.FOOZOL_DIR
+      || parsed.paneDir || hasPaneDirEnv()
       || !tailnet.ok || tailnet.self.os !== 'Windows'
       || !(error instanceof PaneDaemonClientError) || !error.connectionFailure
       || (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED')) throw error;
@@ -1028,7 +1029,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   }
   const { repo, remote: repoRemote } = await findRepo(remote, listed, state, parsed.repo);
   const senderShell = process.platform === 'win32' ? 'powershell' : (process.env.SHELL ?? 'sh');
-  const selectedDirectory = parsed.paneDir || process.env.PANE_DIR || process.env.FOOZOL_DIR;
+  const selectedDirectory = parsed.paneDir || hasPaneDirEnv();
   const controlPrefix = target
     ? ['runpane', 'workspace', remote.name]
     : ['runpane', ...(selectedDirectory ? ['--pane-dir', path.resolve(resolvePaneDirectory(parsed.paneDir))] : [])];
@@ -1146,8 +1147,8 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   if (senderPane) {
     result.receiver = { route: 'tab', reason: `A new tab in Pane ${senderPane}, which owns this checkout. The receiver shares this worktree and branch; stop changing the branch yourself.` };
     say(step('receiver', result.receiver.reason));
-  } else if (!target && process.env.PANE_SESSION_ID) {
-    result.receiver = { route: 'new-pane', reason: `Pane ${process.env.PANE_SESSION_ID} does not own ${state.root}, so the receiver gets its own new Pane instead of a tab. Run handoff from a terminal in the Pane that owns this checkout to keep one Pane per feature.` };
+  } else if (!target && getPaneSessionId()) {
+    result.receiver = { route: 'new-pane', reason: `Pane ${getPaneSessionId()} does not own ${state.root}, so the receiver gets its own new Pane instead of a tab. Run handoff from a terminal in the Pane that owns this checkout to keep one Pane per feature.` };
     warnings.push(result.receiver.reason);
     say(step('receiver', result.receiver.reason, false));
   } else {
@@ -1185,14 +1186,16 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       throw new Error(`runpane panes create failed on ${remote.name}: ${error instanceof Error ? error.message : String(error)}. The note was sent to ${notePath}. Check ${recovery('sessions', 'list')} before retrying to avoid a duplicate Pane.`);
     }
     const item = created.items[0];
-    if (item?.ok && item.sessionId && item.setupQueue) {
+    const setupWait = item?.ok ? item.setupQueue ?? item.setupPending : undefined;
+    if (item?.ok && item.sessionId && setupWait) {
       result.pane = { id: item.sessionId, name: item.name, worktreePath: item.worktreePath };
-      warnings.push(`Pane ${item.sessionId} was created and is queued for setup (${item.setupQueue.message}). The receiver starts after setup${resumedId ? ', resuming the session' : ' with the note'}; ${resumedId ? 'it is not checked' : 'its prompt is not verified'} yet, so do not retry. Check on it after setup: ${receiverStatus(item.sessionId)}`);
+      const setupState = item.setupQueue ? 'is queued for setup' : 'is still running setup';
+      warnings.push(`Pane ${item.sessionId} was created and ${setupState} (${setupWait.message}). The receiver starts after setup${resumedId ? ', resuming the session' : ' with the note'}; ${resumedId ? 'it is not checked' : 'its prompt is not verified'} yet, so do not retry. Check on it after setup: ${receiverStatus(item.sessionId)}`);
       for (const warning of warnings) say(`  ! ${warning}`);
       if (resumedId) {
         // The carry itself succeeded; only the check waits for setup, which is what inconclusive (exit 0) means.
         continuity.result = 'inconclusive';
-        continuity.reason = `Pane ${item.sessionId} is queued for setup; its agent resumes ${resumedId} after setup, so the continuity check has not run.`;
+        continuity.reason = `Pane ${item.sessionId} ${setupState}; its agent resumes ${resumedId} after setup, so the continuity check has not run.`;
         continuity.next = `After setup, check the receiver with ${receiverStatus(item.sessionId)} and, if its history is unclear, ask it: "${PROBE}". Then send it: ${receiverMessage(remote.name, item.worktreePath, notePath, true)}`;
         say(step('queued', continuity.reason, false));
         say(`Next: ${continuity.next}`);
@@ -1507,7 +1510,7 @@ interface Receiver {
  * gets its own Pane instead of a tab in the wrong worktree.
  */
 async function senderPaneForCheckout(parsed: ParsedArgs, gitRoot: string): Promise<string | undefined> {
-  const paneId = process.env.PANE_SESSION_ID;
+  const paneId = getPaneSessionId();
   if (!paneId) return undefined;
   try {
     const listed = await invokeDaemon('runpane:panes:list', [{}], paneListResultSchema, { paneDir: parsed.paneDir });

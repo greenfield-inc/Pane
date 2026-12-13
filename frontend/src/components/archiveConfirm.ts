@@ -41,7 +41,7 @@ function paneArchiveEffect(pane: Pick<Session, 'isMainRepo' | 'worktreeOwnership
 export function confirmPaneArchive(pane: Session, options: { label?: string; returnFocus?: HTMLElement | null } = {}): void {
   confirmArchive({
     name: options.label ?? paneLabel(pane),
-    message: `${paneArchiveEffect(pane)}\n\nYou can restore it from Archived at the bottom of the sidebar.`,
+    message: `${paneArchiveEffect(pane)}\n\nYou can restore it from the archive icon at the bottom of the sidebar.`,
     returnFocus: options.returnFocus,
     archive: async () => {
       try {
@@ -62,6 +62,6 @@ export function confirmMachineArchive(
   returnFocus?: HTMLElement | null,
 ): void {
   confirmArchive(target.kind === 'pane'
-    ? { name: paneLabel(target.pane), message: `On ${machineName}: ${paneArchiveEffect(target.pane)}\n\nYou can restore it from Archived on that machine.`, archive, returnFocus }
-    : { name: target.name || 'Untitled', message: `On ${machineName}: archiving this Session also archives its Panes. You can restore it from Archived on that machine.`, archive, returnFocus });
+    ? { name: paneLabel(target.pane), message: `On ${machineName}: ${paneArchiveEffect(target.pane)}\n\nYou can restore it from the archive icon on that machine.`, archive, returnFocus }
+    : { name: target.name || 'Untitled', message: `On ${machineName}: archiving this Session also archives its Panes. You can restore it from the archive icon on that machine.`, archive, returnFocus });
 }

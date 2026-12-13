@@ -70,6 +70,13 @@ app:
   listener, leaves Tailscale Serve alone, and on quit leaves the other Pane's
   daemon socket in place. It logs `Another Pane already serves <dir>` at startup. Quit it and
   give it its own `PANE_DIR`.
+- **The daemon socket** of each Pane lives in a `/tmp/pane-daemon-<uid>-<hash>`
+  folder named for its data directory, outside `PANE_DIR`. To clean up a test
+  instance, quit it (that removes its socket) and delete its own `PANE_DIR`;
+  `runpane doctor --pane-dir <dir> --json` prints its socket as
+  `daemon.endpoint.path`. Never `rm` a `/tmp/pane-daemon-*` glob: it also takes
+  the installed Pane's socket, and the local `runpane` CLI and `pane` MCP
+  server fail with ENOENT until Pane re-creates it (within 5 s).
 - **Analytics** are on by default in a fresh data directory. To keep a QA
   instance quiet, write `analytics.enabled: false` to its `config.json` before
   the first launch, or launch it with `RUNPANE_TELEMETRY_DISABLED=1`; either
@@ -190,19 +197,19 @@ To test approvals' timers without waiting, start a dev build with
   runs and reports but `CI result` does not wait for, each with the reason in
   its comment. A spec moves back to its required config once that is fixed.
   A failed Electron run uploads its traces and screenshots as the
-  `electron-test-results-<shard>` artifact.
+  `electron-test-results-<suite>-<shard>` artifact.
 - `pnpm test:chat-tabs` runs the chat tab journeys and the loop Session journey
   (`tests/loop-sessions.spec.ts`): it launches Electron from
   `main/dist` (run `pnpm build:main` first) with the scripted ACP agent, each
   test in its own temporary `PANE_DIR`, and serves the renderer from plain Vite.
-  CI runs the specs `playwright.chat-tabs.config.ts` lists, in two shards, with
+  CI runs the specs `playwright.chat-tabs.config.ts` lists, in four shards, with
   `PANE_ELECTRON_E2E=1` so the remote browser and browser auth specs run too.
 - A new spec runs only once a CI config lists it: CI fails until it is in
   `playwright.ci.minimal.config.ts`, `playwright.chat-tabs.config.ts`, or the
   `NOT_IN_CI` list in `scripts/ci-test-inventory.mjs` with its reason.
 - The tests load the renderer from Vite in Chromium, with a mocked Electron API
   (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone. To
-  start Vite, `pnpm test` and `pnpm test:ci` run `pnpm electron-dev` on port
+  start Vite, `pnpm test` runs `pnpm electron-dev` on port
   `4521`, which also opens an Electron window against your data directory, so
   set `PANE_DIR` for the run. Don't run two Playwright commands on the
   same port at once: the second can attach to or kill the first one's server.
@@ -265,9 +272,31 @@ It prints its port, its seed, and each phase with a timestamp:
 
 `--seed` repeats a schedule. `--scale 0.1` runs every duration ten times faster.
 `--up`, `--down` (ranges in seconds), `--long-drop` and `--refuse` change the
-defaults. Tests import `start()` from the script and drive the phases with
-`forceDown()` and `forceUp()`; see `scripts/flapping-link-proxy.test.mjs`, run
-by `pnpm test:flapping-proxy`.
+defaults. `--latency 50` adds a 50 ms round trip in every phase, in order and
+across drops, plus one more before a new connection's first bytes (its TCP
+handshake). It doesn't model TLS, which a Tailscale or HTTPS route pays 1-2
+more round trips for, nor jitter or bandwidth. Tests import `start()` from the
+script and drive the phases with `forceDown()` and `forceUp()`, and read the
+bytes it carried with `bytes()` and when it last delivered with
+`lastDelivered()`; see
+`scripts/flapping-link-proxy.test.mjs`, run by `pnpm test:flapping-proxy`.
+
+### Measuring another machine's Sessions on one computer
+
+`pnpm test:remote-switch` runs two isolated Panes from `pnpm build:main` (each
+with its own data folder, Electron profile and HOME; Workspaces off, and
+Tailscale off through `PANE_DISABLE_TAILSCALE=1`, so neither probes your real
+machines) and links them through the proxy: the host serves its remote API on
+`127.0.0.1` with a paired token, and the desktop saves it as a computer whose
+only route is the proxy (`tests/remoteRig.ts`). Chats run the scripted agent.
+It reports how long Enter on the host's Session takes to move the window and
+show the chat, the bytes over the link per open and per idle minute, arrow-key
+cursor moves at 30 key repeats a second (idle, and while a switch is in
+flight), and when a cut link shows as offline.
+Run `pnpm build:frontend` first. `REMOTE_SWITCH_RTT_MS` sets the latency
+(default 50), `REMOTE_SWITCH_OPENS` and `REMOTE_SWITCH_IDLE_MS` the samples.
+From a Pane terminal, unset `BROWSER` first: it points into your real `~/.pane`,
+and the isolation check refuses to start.
 
 ### Testing a Session move on one computer
 
@@ -286,7 +315,9 @@ through its daemon socket under that folder, never the network. Start the
 target with `PANE_MOVE_TEST_PEERS` too (naming the source, so you can also move
 back): a dev build that has test peers handles the move's incoming calls as
 remote commands, the way they arrive over Tailscale, so it hits the same checks
-as a real move. Packaged builds ignore the variable.
+as a real move. Packaged builds ignore the variable. Profile sync uses the same peers, so three
+instances that name each other in `PANE_MOVE_TEST_PEERS` sync profiles among
+themselves.
 
 ## Code Style
 
@@ -295,7 +326,8 @@ as a real move. Packaged builds ignore the variable.
 - `pnpm lint` runs Oxlint, the boundary-decoder conformance check, the
   agent-facts check and Knip; `pnpm lint:code` runs all but Knip. Blocking lint
   is the floor for new code. See [docs/lint/oxlint.md](docs/lint/oxlint.md) and
-  [docs/lint/anti-slop.md](docs/lint/anti-slop.md).
+  [docs/lint/anti-slop.md](docs/lint/anti-slop.md). Review checks that need
+  judgment are in [docs/lint/decision-lints.md](docs/lint/decision-lints.md).
 - Two-space indentation. `camelCase` for variables and functions, `PascalCase`
   for React components and types, `kebab-case` for other filenames.
 - There is no formatter; follow the surrounding code. The pre-push hook
@@ -481,4 +513,4 @@ The rebuild targets the host architecture. Use `npm rebuild
 better-sqlite3-multiple-ciphers` for Node tests, then `pnpm electron:rebuild`
 before running Electron again; only one ABI can be installed at a time.
 
-For native update/reconnect QA, set `PANE_DISABLE_OS_INTEGRATION=1` as well as an isolated `PANE_DIR` and `--user-data-dir`. This disables login-item, URL-protocol, MCP-registration, and managed home-skill writes (including removal when the setting is off). Use an isolated app/install target; it does not make a real user installation a safe test target. Close every test app and supervisor after collecting evidence.
+For native update/reconnect QA, set `PANE_DISABLE_OS_INTEGRATION=1` as well as an isolated `PANE_DIR` and `--user-data-dir`. This disables login-item, URL-protocol, MCP-registration, and managed home-skill writes (including removal when the setting is off). It does not stop Tailscale discovery: a test build on a Mac with Tailscale still lists and probes your real machines unless `PANE_DISABLE_TAILSCALE=1` is set too, which makes the app and both `runpane` CLIs (npm and Python) find no Tailscale (`tests/isolatedPane.ts` sets both). Use an isolated app/install target; it does not make a real user installation a safe test target. Close every test app and supervisor after collecting evidence.

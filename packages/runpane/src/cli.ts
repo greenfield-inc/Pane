@@ -14,6 +14,8 @@ import { runAsk, runModels } from './ask';
 import { runLinksCreate } from './links';
 import { runNotify } from './notify';
 import { runTodos } from './todos';
+import { runMessages } from './messages';
+import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
@@ -22,7 +24,7 @@ import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevi
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
 import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
-import { helpText, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
+import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
 import { describeFailure, printFailure, RunpaneError } from './errors';
@@ -35,7 +37,8 @@ import {
   resolveExistingPanePath,
   shouldReuseExistingPane,
   spawnPane,
-  spawnPaneCaptured
+  spawnPaneCaptured,
+  unfinishedInstallError
 } from './installers';
 import {
   runAgentsDoctor,
@@ -80,6 +83,8 @@ import {
   runLoopsSave,
   runLoopsSetEnabled,
   runSessionsSetAgent,
+  runSessionsSwitchProfile,
+  runSessionsReloadProfile,
   runSessionsUpdate,
   runSessionsPin,
   runReposAdd,
@@ -89,7 +94,8 @@ import {
   runReposUpdate,
   runWatch,
   runPrWatchCommand,
-  runWorkspaceState
+  runWorkspaceState,
+  isInteractiveShell
 } from './localControl';
 import { detectPlatform } from './platform';
 import { resolveRelease } from './releases';
@@ -168,7 +174,7 @@ export async function main(argv: string[]): Promise<number> {
 /** Commands that run on this machine only; everything else is a daemon call another machine can answer. */
 const THIS_MACHINE_ONLY = new Set<string>([
   'help', 'setup', 'install', 'update', 'version', 'doctor', 'daemon repair', 'agent-context', 'mcp',
-  'docs search', 'docs read', 'agents start', 'agents send', 'handoff', 'relay',
+  'docs search', 'docs read', 'agents start', 'handoff', 'relay',
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
@@ -334,6 +340,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
   },
+  'sessions switch-profile': async (parsed) => runSessionsSwitchProfile(parsed),
+  'sessions reload-profile': async (parsed) => runSessionsReloadProfile(parsed),
   'sessions associate': async (parsed, _telemetryContext) => {
     return runSessionsAssociate(parsed);
   },
@@ -445,12 +453,17 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'panels submit': async (parsed, _telemetryContext) => {
     return runPanelsSubmit(parsed);
   },
+  'reply': async (parsed) => runMessages(parsed),
+  'messages list': async (parsed) => runMessages(parsed),
+  'messages show': async (parsed) => runMessages(parsed),
+  'messages wait': async (parsed) => runMessages(parsed),
   'panels submit-composer': async (parsed, _telemetryContext) => {
     return runPanelsSubmitComposer(parsed);
   },
   'panels wait': async (parsed, _telemetryContext) => {
     return runPanelsWait(parsed);
   },
+  'run': async (parsed) => runCommandInTab(parsed),
   'panels resume': async (parsed, _telemetryContext) => {
     return runPanelsResume(parsed);
   },
@@ -610,10 +623,6 @@ async function runNoArgsEntrypoint(telemetryContext: WrapperTelemetryContext): P
   }
 
   return runInteractiveWizard(telemetryContext);
-}
-
-function isInteractiveShell(): boolean {
-  return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 
 async function runInteractiveWizard(telemetryContext: WrapperTelemetryContext): Promise<number> {
@@ -810,6 +819,12 @@ export async function installOrUpdate(parsed: ParsedArgs, telemetryContext?: Wra
     context.failureCategory = categorizeFailure(error);
     throw error;
   }
+  const unfinished = unfinishedInstallError(installed, { format: resolved.format, target, fileName: artifact.fileName });
+  if (unfinished) {
+    context.failureStage = 'install';
+    context.failureCategory = categorizeFailure(unfinished);
+    throw unfinished;
+  }
 
   if (target === 'daemon') {
     console.log('runpane: starting remote setup...');
@@ -878,6 +893,7 @@ if (require.main === module) {
     process.exitCode = code;
   }).catch((error) => {
     printFailure(error, wantsJsonOutput(process.argv.slice(2)));
-    process.exitCode = 1;
+    // `runpane run` keeps 1 for the command's own status.
+    process.exitCode = isRunArgv(process.argv.slice(2)) ? EXIT_NOT_RUN : 1;
   });
 }

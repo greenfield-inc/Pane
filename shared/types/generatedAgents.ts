@@ -63,7 +63,10 @@ export const AGENTS_CONFIG = {
         "paneMcpHttp": true,
         "registryIds": [
           "claude-acp"
-        ]
+        ],
+        "profileModel": "claude-opus-5-5",
+        "provider": "Anthropic",
+        "profileSwitchKeepsConversation": true
       },
       "models": {
         "flag": "--model",
@@ -145,7 +148,9 @@ export const AGENTS_CONFIG = {
         "skills": "dollar",
         "registryIds": [
           "codex-acp"
-        ]
+        ],
+        "profileModel": "gpt-6-astra",
+        "provider": "OpenAI"
       },
       "models": {
         "flag": "-m",

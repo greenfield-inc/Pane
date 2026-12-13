@@ -100,3 +100,42 @@ export function followOpen(state: SplitState, id: string, placement: PanelOpenPl
 export function closeBeside(state: SplitState): SplitState {
   return { ...state, right: null, focus: 'left' };
 }
+
+/** What a screen with two tabs draws, and whether it offers the side panel's full-screen button. */
+export interface SidePanelView {
+  /** Both columns show. */
+  split: boolean;
+  /** The full-screen button shows: there is a side panel here to expand or shrink. */
+  offered: boolean;
+  /** The button reads as pressed, and Back shrinks the panel. */
+  expanded: boolean;
+}
+
+/**
+ * The side panel's full screen. It is offered only where two columns would show (`fits`, and a
+ * second tab to put beside the first); expanded, the screen draws one column, as it does folded.
+ * Where no split fits, the person's choice is kept but changes nothing and shows no button.
+ */
+export function sidePanelView({ fits, beside, expanded }: { fits: boolean; beside: boolean; expanded: boolean }): SidePanelView {
+  const offered = fits && beside;
+  return { split: offered && !expanded, offered, expanded: offered && expanded };
+}
+
+/** Expanding shows the right tab: the one column an expanded screen draws is the focused side's. */
+export function expandSide(state: SplitState): SplitState {
+  return state.right && state.focus !== 'right' ? { ...state, focus: 'right' } : state;
+}
+
+/**
+ * The split an expanded screen shows. Expanded draws the focused side alone, and a split the phone
+ * didn't pick itself (the desktop's, mirrored on opening a Pane, or a tab an agent opened beside the
+ * left one) arrives focused left, which would hide the side panel: so the right tab takes focus.
+ * `picked` is the side of a tab the person picked in the strip, or a link or alert named, since the
+ * panel was expanded: the left one stays in view, also when the desktop's split changes under it.
+ * In split view the state is shown as it is.
+ */
+export function sidePanelFocus(state: SplitState, expanded: boolean, picked: Column | null): SplitState {
+  if (!expanded) return state;
+  if (picked === 'left') return state.focus === 'left' ? state : { ...state, focus: 'left' };
+  return expandSide(state);
+}

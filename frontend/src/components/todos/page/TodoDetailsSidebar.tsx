@@ -15,6 +15,7 @@ import { AgentAvatar, SectionAction, SectionLabel, SubTodoRows, agoText } from '
 import { ATTACHMENT_KIND_ICON, AttachField, attachmentIsHere, openAttachmentOutside } from './TodoAttach';
 import { fileOrigin, groupTodoFiles, todoFileRows, type TodoFileRow } from './todoFiles';
 import { useAttachDrop } from './thread/useThreadSend';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 export type TodoDetailsTab = 'details' | 'files';
 const TABS: readonly TodoDetailsTab[] = ['details', 'files'];
@@ -129,7 +130,7 @@ function DetailsTab({ detail, onOpenTodo }: { detail: TodoDetail; onOpenTodo: (n
         {detail.pr && (
           <Prop label="PR">
             {detail.pr.url
-              ? <LinkButton onClick={() => { if (detail.pr?.url) void window.electronAPI.openExternal(detail.pr.url); }}>{detail.pr.label}</LinkButton>
+              ? <LinkButton onClick={() => { if (detail.pr?.url) void reportActionFailure('Could not open the pull request', window.electronAPI.openExternal(detail.pr.url)); }}>{detail.pr.label}</LinkButton>
               : <span className="truncate">{detail.pr.label}</span>}
           </Prop>
         )}

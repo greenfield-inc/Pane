@@ -14,6 +14,9 @@ import { Kbd } from './ui/Kbd';
 import { useNotifyStore } from '../stores/notifyStore';
 import { shortcutLabel } from './notify/notifyFormat';
 import { Badge } from './ui/Badge';
+import { RenameDialog } from './CompactSessionMenu';
+import { isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../shared/types/orchestrationSession';
 
 const GUTTER = 8;
 // SAFETY: Electron supports WebkitAppRegion although React's CSSProperties omits it.
@@ -138,11 +141,16 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   const activeView = useNavigationStore(state => state.activeView);
   const activeSession = useSessionStore(state => {
     if (!state.activeSessionId) return undefined;
-    if (state.activeMainRepoSession?.id === state.activeSessionId) return state.activeMainRepoSession;
     return state.sessions.find(session => session.id === state.activeSessionId);
   });
   const activeSessionId = useSessionStore(state => state.activeSessionId);
   const orchestrationName = useOrchestrationSessionStore(state => state.sessions.find(session => session.id === state.selectedSessionId)?.name);
+  // Profiles on (T-63 build 18): double-clicking the open Session's name renames it, as the sidebar's Rename does.
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
+  const renamableSessionId = profiles && activeView === 'pane-chat' && orchestrationName && selectedSessionId
+    && selectedSessionId !== LEGACY_ORCHESTRATION_SESSION_ID ? selectedSessionId : null;
+  const [renaming, setRenaming] = useState<{ sessionId: string; name: string } | null>(null);
   // The Session this Pane belongs to, named in place of the project as a way
   // back. The selected Session is the one the Pane was opened from, if it holds it.
   const parentSession = useOrchestrationSessionStore(state => {
@@ -156,8 +164,11 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToPaneChat = useNavigationStore(state => state.navigateToPaneChat);
   const selectOrchestrationSession = useOrchestrationSessionStore(state => state.select);
+  // The repository view ('project') names its project alone, from the first frame: its own Pane loads after.
+  const viewedProjectName = useNavigationStore(state => (state.activeView === 'project' ? projects.find(project => project.id === state.activeProjectId)?.name : undefined));
   const paneTitle = activeView === 'sessions' ? resolvePaneTitle(activeSession, projects) : null;
-  const title = activeView === 'sessions' ? paneTitle ?? (activeSessionId ? { project: 'Pane', pane: activeSession?.name ?? activeSessionId } : null)
+  const title = activeView === 'project' ? (viewedProjectName ? { project: viewedProjectName, pane: '' } : null)
+    : activeView === 'sessions' ? paneTitle ?? (activeSessionId ? { project: 'Pane', pane: activeSession?.name ?? activeSessionId } : null)
     : activeView === 'pane-chat' && orchestrationName ? { project: 'Session', pane: orchestrationName } : null;
   const windowTitle = formatPaneTitle(title);
   // In All machines every row comes from some machine, so the header names the one this is on.
@@ -263,7 +274,12 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
                 <span className="flex-shrink-0 text-text-tertiary" aria-hidden="true">{parentSessionName ? '›' : '·'}</span>
                 <span
                   className="min-w-0 shrink-[9999] truncate font-medium text-text-secondary"
-                  style={HEAD_ELLIPSIS_STYLE}
+                  style={renamableSessionId ? { ...HEAD_ELLIPSIS_STYLE, ...NO_DRAG } : HEAD_ELLIPSIS_STYLE}
+                  data-testid="window-title-bar-name"
+                  {...(renamableSessionId && orchestrationName ? {
+                    title: `${orchestrationName}: double-click to rename`,
+                    onDoubleClick: () => setRenaming({ sessionId: renamableSessionId, name: orchestrationName }),
+                  } : {})}
                 >
                   <span style={LTR_RUN_STYLE}>{title.pane}</span>
                 </span>
@@ -303,6 +319,10 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
             </div>
           )}
         </div>
+      )}
+      {renaming && (
+        <RenameDialog noun="Session" initialName={renaming.name} onClose={() => setRenaming(null)} selectOnOpen
+          save={async name => { await useOrchestrationSessionStore.getState().update({ sessionId: renaming.sessionId }, { name }); }} />
       )}
     </div>
   );

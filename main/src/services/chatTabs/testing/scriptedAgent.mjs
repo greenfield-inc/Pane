@@ -40,6 +40,7 @@
 // SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD=1 runs a silent turn of its own shortly after each load.
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
+// SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -143,7 +144,7 @@ const app = agent()
     const page = all.slice(start, start + 2);
     return start + 2 < all.length ? { sessions: page, nextCursor: String(start + 2) } : { sessions: page };
   })
-  .onRequest(methods.agent.session.close, () => ({}))
+  .onRequest(methods.agent.session.close, () => new Promise(resolve => setTimeout(() => resolve({}), Number(process.env.SCRIPTED_AGENT_SLOW_CLOSE_MS ?? 0))))
   .onRequest('_session/async_task/stop', { parse: value => value }, async ({ params, client }) => {
     const session = sessions.get(params.sessionId);
     if (liveTasks.get(params.asyncTaskId) === params.sessionId && liveTasks.delete(params.asyncTaskId)) {
@@ -153,19 +154,21 @@ const app = agent()
     if (session) session.ownTurnStopped = true;
     return { stopped: true };
   })
+  .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
+  .onRequest(methods.agent.session.prompt, async request => {
+    const session = sessions.get(request.params.sessionId);
+    session.running = true;
+    try { return await prompt(request); } finally { session.running = false; }
+  })
   // As claude-agent-acp and codex-acp: into a running turn, or promptRequired when none runs and the client opted in.
+  // Registered after the prompt, as theirs is: the SDK tries handlers in order, one async step each, so a steer
+  // read together with its prompt would otherwise overtake it and find no turn.
   .onRequest('_session/steering', { parse: value => value }, ({ params }) => {
     const session = sessions.get(params.sessionId);
     if (!session?.running) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
     if (process.env.SCRIPTED_AGENT_STEER_FAILS === '1') return { outcome: 'failed' };
     (session.steered ??= []).push(params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'));
     return { outcome: 'injected' };
-  })
-  .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
-  .onRequest(methods.agent.session.prompt, async request => {
-    const session = sessions.get(request.params.sessionId);
-    session.running = true;
-    try { return await prompt(request); } finally { session.running = false; }
   });
 
 async function prompt({ params, client }) {
@@ -285,6 +288,14 @@ async function prompt({ params, client }) {
       const response = await client.request(methods.client.elicitation.create, { sessionId: id, mode: 'form', message: 'Which colour?', toolCallId, requestedSchema: { type: 'object', properties: { question_0: { type: 'string', title: 'Which colour?', oneOf: [{ const: 'Red', title: 'Red' }, { const: 'Blue', title: 'Blue' }] } } } });
       await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
       await say(`Answer: ${JSON.stringify(response)}`);
+      return { stopReason: 'end_turn' };
+    }
+    // A turn of tool calls only, as a watcher wake with nothing to say; and one that says something, then ends on a tool call.
+    if (word === 'quiet' || word === 'progress') {
+      if (word === 'progress') await say('Checking the workers.');
+      const toolCallId = `tool-${randomUUID()}`;
+      await send({ sessionUpdate: 'tool_call', toolCallId, title: 'runpane inbox', kind: 'execute', status: 'in_progress', rawInput: { command: 'runpane inbox' } });
+      await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { stdout: 'nothing new\n' } });
       return { stopReason: 'end_turn' };
     }
     if (word === 'plan') {

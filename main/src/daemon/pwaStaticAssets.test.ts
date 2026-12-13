@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getRemotePwaAssetResponse, isRemotePwaPath } from './pwaStaticAssets';
 
@@ -70,6 +71,32 @@ describe('Remote PWA static assets', () => {
 
     expect(response.statusCode).toBe(404);
     expect(response.body?.toString()).toContain('invalid');
+  });
+
+  it('compresses compressible assets with brotli/gzip and supports ETag 304 validation', async () => {
+    const distRoot = createRemoteDist();
+    const bigPayload = 'export const payload = ' + JSON.stringify('pane-remote-pwa-'.repeat(200)) + ';';
+    fs.writeFileSync(path.join(distRoot, 'assets', 'bundle.js'), bigPayload);
+
+    const brResponse = await getRemotePwaAssetResponse('/app/assets/bundle.js', {
+      distRoot,
+      acceptEncoding: 'gzip;q=0.8, br;q=1.0',
+    });
+    expect(brResponse.statusCode).toBe(200);
+    expect(brResponse.headers?.['Content-Encoding']).toBe('br');
+    expect(brResponse.headers?.Vary).toBe('Accept-Encoding');
+    expect(brResponse.headers?.ETag).toBeTruthy();
+    const brBuf = Buffer.isBuffer(brResponse.body) ? brResponse.body : Buffer.from(String(brResponse.body ?? ''));
+    expect(brBuf.byteLength).toBeLessThan(Buffer.byteLength(bigPayload));
+    expect(zlib.brotliDecompressSync(brBuf).toString('utf8')).toBe(bigPayload);
+
+    const notModified = await getRemotePwaAssetResponse('/app/assets/bundle.js', {
+      distRoot,
+      acceptEncoding: 'br, gzip',
+      ifNoneMatch: brResponse.headers?.ETag,
+    });
+    expect(notModified.statusCode).toBe(304);
+    expect(notModified.body).toBe('');
   });
 });
 

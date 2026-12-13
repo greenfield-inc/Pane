@@ -25,7 +25,8 @@ interface HorizontalDetailPanelProps {
   onToggleCollapse?: () => void;
   onSwapLayout?: () => void;
   terminalShortcuts?: React.ReactNode;
-  onCommitClick?: (hash: string) => void;
+  /** A history row was clicked; olderHash is set for a shift-click range. */
+  onCommitClick?: (hash: string, olderHash?: string) => void;
   inspectorTab?: InspectorTab;
   onInspectorTabChange?: (tab: InspectorTab) => void;
   filesPanel?: ToolPanel;
@@ -100,6 +101,7 @@ export function HorizontalDetailPanel({
     <div
       ref={detailPanelRef}
       data-focus-region="right-panel"
+      data-expand-keep
       data-region-open={contentActive && !isCollapsed}
       className={`pane-detail-panel pane-detail-panel-horizontal flex-shrink-0 bg-column flex flex-col overflow-visible ${maximized ? '' : 'relative'} ${immersiveMode ? '' : 'border-t border-border-primary'}`}
       style={immersiveMode

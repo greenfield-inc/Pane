@@ -103,6 +103,42 @@ describe('MachineConnections', () => {
     expect(events).toEqual([]);
   });
 
+  it('passes on only the chat a window follows, from its machine, and never on machines:event (T-116 PR 6)', () => {
+    const { machines, events, client } = setup(['studio-mac', 'build-box']);
+    events.length = 0;
+    const heard: Array<{ channel: string; payload: unknown }> = [];
+    const stop = machines.followChat('build-box', 'chat-1', (channel, payload) => heard.push({ channel, payload }));
+    const shown = { panelId: 'chat-1', generation: 2, revision: 7, index: 0, change: { type: 'append' } };
+
+    client('build-box').options.eventSink?.send('chat-tab:event', shown);
+    client('build-box').options.eventSink?.send('chat-tab:view', { panelId: 'chat-1', status: 'working' });
+    // Another chat on the same machine, and the same panel id on another machine, are not followed.
+    client('build-box').options.eventSink?.send('chat-tab:event', { ...shown, panelId: 'chat-2' });
+    client('studio-mac').options.eventSink?.send('chat-tab:event', shown);
+    stop();
+    client('build-box').options.eventSink?.send('chat-tab:event', shown);
+
+    expect(heard).toEqual([
+      { channel: 'chat-tab:event', payload: shown },
+      { channel: 'chat-tab:view', payload: { panelId: 'chat-1', status: 'working' } },
+    ]);
+    expect(events).toEqual([]);
+  });
+
+  it('passes on this computer\'s followed chat too, for its rows in a window showing another machine (T-116 D-20)', () => {
+    const { machines } = setup(['build-box']);
+    const heard: Array<{ channel: string; payload: unknown }> = [];
+    const stop = machines.followChat('local', 'chat-1', (channel, payload) => heard.push({ channel, payload }));
+    const shown = { panelId: 'chat-1', generation: 2, revision: 7, index: 0, change: { type: 'append' } };
+
+    machines.forwardLocal('chat-tab:event', [shown]);
+    machines.forwardLocal('chat-tab:event', [{ ...shown, panelId: 'chat-2' }]);
+    stop();
+    machines.forwardLocal('chat-tab:event', [shown]);
+
+    expect(heard).toEqual([{ channel: 'chat-tab:event', payload: shown }]);
+  });
+
   it('runs a rename on the named machine only', async () => {
     const { machines, client, connect } = setup(['studio-mac', 'build-box']);
     connect('build-box');
@@ -125,6 +161,54 @@ describe('MachineConnections', () => {
       ['chat-tab:preview-session-switch', ['s-1']],
       ['chat-tab:switch-session', ['s-1', ['p-1', 'p-2']]],
     ]);
+  });
+
+  it('switches and reloads a Session\'s profile on this computer, whichever machine the window shows (T-218)', async () => {
+    const { machines, invokeLocal } = setup(['build-box']);
+    const request = { ref: 'greenfield/planner', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'kept' } };
+
+    await machines.run('local', { type: 'switch-profile', sessionId: 's-1', request });
+    await machines.run('local', { type: 'reload-profile', sessionId: 's-1', request: { expect: request.expect } });
+
+    expect(invokeLocal.mock.calls).toEqual([
+      ['orchestration-sessions:switch-profile', [{ sessionId: 's-1' }, request]],
+      ['orchestration-sessions:reload-profile', [{ sessionId: 's-1' }, { expect: request.expect }]],
+    ]);
+  });
+
+  it('sends another machine a profile change only while that machine says it takes them from here (T-220)', async () => {
+    const { machines, client, connect, invokeLocal } = setup(['build-box']);
+    const request = { ref: 'greenfield/planner', expect: { agent: 'claude', effect: 'kept' } };
+    const commands = [{ type: 'switch-profile', sessionId: 's-1', request }, { type: 'reload-profile', sessionId: 's-1', request: { expect: { agent: 'claude' } } }];
+    const says = (hostProfileChanges: boolean | undefined) => {
+      client('build-box').options.onConnectionStateChange?.('restoring', null, { hostWorkspaceEntries: true, hostProfileChanges });
+      connect('build-box');
+    };
+
+    client('build-box').options.onConnectionStateChange?.('restoring', null, { hostWorkspaceEntries: true, hostProfileChanges: false, hostProfileChangesLoginOff: true });
+    connect('build-box');
+    expect(machines.machineState('build-box')).toMatchObject({ profileChanges: false, profileChangesLoginOff: true });
+
+    // An older Pane says nothing, and one that doesn't know this computer as its owner's says no.
+    for (const answer of [undefined, false]) {
+      says(answer);
+      expect(machines.machineState('build-box')?.profileChanges).toBe(answer);
+      for (const command of commands) await expect(machines.run('build-box', command)).rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    }
+    expect(client('build-box').invoke).not.toHaveBeenCalled();
+
+    says(true);
+    for (const command of commands) await machines.run('build-box', command);
+    expect(client('build-box').invoke.mock.calls).toEqual([
+      ['orchestration-sessions:switch-profile', [{ sessionId: 's-1' }, request]],
+      ['orchestration-sessions:reload-profile', [{ sessionId: 's-1' }, { expect: { agent: 'claude' } }]],
+    ]);
+    expect(invokeLocal).not.toHaveBeenCalled();
+
+    // Back on an older version after a restart: nothing is sent again.
+    says(undefined);
+    await expect(machines.run('build-box', commands[0])).rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    expect(client('build-box').invoke).toHaveBeenCalledTimes(2);
   });
 
   it('sends a Session\'s agent a message on that machine as the person, for Move to machine…', async () => {
@@ -602,6 +686,19 @@ describe('MachineConnections: which saved computers are yours (D-500)', () => {
 
     expect(mine('linked')).toBe(true);
     expect(mine('studio')).toBe(false);
+  });
+
+  it("reads a chat's earlier messages only from your own machines (T-116 PR 6, D-19)", async () => {
+    const { machines, mine, connect } = own([
+      { id: 'linked', label: 'linked', mineOverride: true, routes: [relayRoute('linked')] },
+      { id: 'teammate', label: 'teammate', routes: [relayRoute('teammate')] },
+    ], {});
+    connect('linked');
+    connect('teammate');
+    await vi.waitFor(() => expect(mine('linked')).toBe(true));
+
+    await expect(machines.read('linked', 'chat-tab:history', ['chat-1', 100, 50])).resolves.toMatchObject({ machineId: 'linked' });
+    await expect(machines.read('teammate', 'chat-tab:history', ['chat-1', 100, 50])).rejects.toMatchObject({ code: 'MACHINE_READ_OWNER_ONLY' });
   });
 
   it('never counts a computer it only watches as yours, whatever the switch says', async () => {

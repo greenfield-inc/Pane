@@ -45,7 +45,7 @@ asks, or only shows it.
 
 | Tier | Items | Rule |
 | --- | --- | --- |
-| 1 · automatic | Rollback copies and staged app copies of an update that a newer completed update replaced (the newest completed one always stays); Pane's own database migration backups once 30 days old and the database has opened cleanly since; archive cleanup jobs that failed (retried once a day) | Pane made it and nothing can use it now. Runs after each storage scan. Each run is listed under Recent cleanups. |
+| 1 · automatic | Rollback copies and staged app copies of an update that a newer completed update replaced (the newest completed one always stays; the completing update also removes them itself), or that ended before the running Pane's version (a newer release installed another way, such as the built-in updater); Pane's own database migration backups once 30 days old and the database has opened cleanly since; archive cleanup jobs that failed (retried once a day) | Pane made it and nothing can use it now. Runs after each storage scan. Each run is listed under Recent cleanups. |
 | 2 · ask | Finished Panes (PR merged or closed, folder missing, or idle 14 days); folders at an archived Pane's path that git confirms were its worktree; folders a failed worktree removal left at an archived Pane's path (git no longer lists them, they hold no checkout, and nothing in them changed for a day); agent temp folders of Panes that are gone, and agent temp items nobody touched for 2 days; scratch of paused Panes; pausing idle Panes under memory pressure; processes that left a Pane's tab; stopping or restarting a leaking process | A card or Resources lists each item with its size and reason. Archiving finished Panes, clearing agent temp, clearing paused scratch, removing archived Panes' folders and pausing idle Panes each have a switch in Settings › Machine health to do it automatically; every switch ships off. No switch covers folders a failed removal left behind: Pane removes those only when you choose Clear or run `runpane machine cleanup --kind orphaned-worktree-folder --yes`. Pane never stops a process unless you choose to. |
 | 3 · show only | Worktrees Pane did not create; files in Pane's data folder Pane did not write (such as database copies made by repair agents); other tools' data (`~/.claude`, `~/.codex`, npm cache, pnpm store, Xcode simulators); WSL disk images | Shown with size, owner and the command that frees it. Pane never deletes them, and `runpane machine cleanup` refuses them. |
 
@@ -80,20 +80,26 @@ and Restore brings it back. A deleted file is gone once the delete finishes.
 
 Cards are off by default: only a nearly full disk interrupts you
 ([Turning cards and notifications on](#turning-cards-and-notifications-on)).
-Memory pressure never raises a card or a notification; it shows in Resources.
+Memory pressure never raises a card or a notification; it shows in Resources
+and as a short busy toast (below).
 
 Pane raises four cards in Approvals. The disk card only warns and opens
 Resources. Each of the others lists every item its action covers; Review in
 Resources lets you choose item by item.
 
-Inside the Pane window, a waiting card also shows as a small popup in the
-bottom-left corner, with **Open Resources** and ✕. It never takes keyboard
-focus. A warning popup hides after Settings › Approvals › Updates hide after
-(6 seconds by default), held while the pointer is over the popups. A critical one (disk under the
-alert figure) is tinted red and stays until you dismiss it or
-the condition clears. ✕ dismisses it as on Notify's strip: the card keeps
-waiting in Approvals with every choice. Up to three popups stack, critical
-first.
+Inside the Pane window, a waiting critical card (disk under the alert figure)
+also shows as a red popup in the bottom-left corner, with **Open Resources**
+and ✕. It never takes keyboard focus and stays until you dismiss it or the
+condition clears. ✕ dismisses it as on Notify's strip: the card keeps waiting
+in Approvals with every choice. Up to three popups stack.
+
+Anything less shows as one small amber toast in the same corner for 5 seconds
+instead: `<machine> is busy` when this computer's memory pressure leaves
+normal (with cards on or off), or a warning card's title with its card's icon. Clicking it opens
+Resources for that machine. Toasts show one at a time, never while Settings or onboarding covers the
+window; on closing, only a warning that still applies shows. After a toast, that machine stays quiet for an
+hour, even if it calms down and gets busy again; the hour resets when Pane
+restarts. Warning cards still wait in Approvals and reach your phone as before.
 
 - **Disk space is low** (under the warning figure) and **Disk is almost full**
   (under the alert figure), with the free space and Open Resources. Neither
@@ -138,7 +144,8 @@ disk card and the desktop notification once per episode when free disk drops
 below the alert figure (5 GB by default). The episode ends when
 free space is back above the warning figure, or 2 GB above where it alerted. A
 linked computer's nearly full disk notifies here too. A card you answered Not now stays held
-for its 24 hours. Resources keeps showing everything, and the switches under Do
+for its 24 hours. The short busy toast still shows, at most once an hour per
+machine. Resources keeps showing everything, and the switches under Do
 it automatically keep working.
 
 ## Other apps

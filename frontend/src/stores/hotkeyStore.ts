@@ -28,6 +28,8 @@ import {
   buildInterceptionSets,
   normalizeKeyboardShortcutOverrides,
   resolveEffectiveChord,
+  resolveTerminalActionBindings,
+  type TerminalActionBindings,
 } from '../../../shared/utils/keyboardBindings';
 import {
   bindingSteps,
@@ -132,6 +134,18 @@ export function effectiveCatalogChord(id: KeyboardShortcutId): string | null {
   return resolveEffectiveChord(id, currentOverrides(), rendererKeyPlatform());
 }
 
+let terminalBindingsFor: { raw: unknown; platform: KeyPlatform; bindings: TerminalActionBindings } | null = null;
+
+/** The key each terminal action answers to now. Read on every terminal key press, so kept until the overrides change. */
+export function terminalActionBindings(): TerminalActionBindings {
+  const raw = useConfigStore.getState().config?.keyboardShortcutOverrides;
+  const platform = rendererKeyPlatform();
+  if (!terminalBindingsFor || terminalBindingsFor.raw !== raw || terminalBindingsFor.platform !== platform) {
+    terminalBindingsFor = { raw, platform, bindings: resolveTerminalActionBindings(currentOverrides(), platform) };
+  }
+  return terminalBindingsFor.bindings;
+}
+
 function registeredBinding(keys: string | undefined): string | null {
   if (!keys) return null;
   const parsed = parseChord(keys);
@@ -162,7 +176,32 @@ function rebuildIndex(hotkeys: Map<string, EffectiveHotkeyDefinition>): RebuiltH
   return { next, index };
 }
 
+/** How many surfaces cover the workspace now (the New Session page). */
+let workspaceCovers = 0;
+
+/**
+ * A page covering the workspace (the New Session page, T-63) turns off the
+ * commands that act on what it covers: the tab, Pane and terminal commands. The
+ * sidebar's and the app's own commands keep working. Returns the release.
+ */
+export function coverWorkspace(): () => void {
+  workspaceCovers += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    workspaceCovers -= 1;
+  };
+}
+
+/** Acts on the shown Pane or its tabs, so not while the workspace is covered. */
+function actsOnWorkspace(id: HotkeyId): boolean {
+  const entry = getCatalogEntry(id);
+  return !entry || entry.scope !== 'app' || entry.category === 'tabs';
+}
+
 function isGloballyAllowed(id: HotkeyId): boolean {
+  if (workspaceCovers > 0 && actsOnWorkspace(id)) return false;
   const config = useConfigStore.getState().config;
   return areKeyboardShortcutsEnabled(config)
     || (id === 'open-command-palette' && isCommandPaletteShortcutEnabled(config));
@@ -218,7 +257,7 @@ export function chordForEvent(event: KeyboardEventLike): string {
   return chordFromKeyboardEvent(event, rendererKeyPlatform());
 }
 
-export function isHotkeyEnabledForEvent(event: KeyboardEvent): boolean {
+export function isHotkeyEnabledForEvent(event: KeyboardEventLike): boolean {
   const chord = chordForEvent(event);
   if (!chord) return false;
   if (pendingSequence) return enabledFor(`${pendingSequence.first} ${chord}`).length === 1;

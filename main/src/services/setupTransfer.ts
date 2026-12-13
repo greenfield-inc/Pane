@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { AppConfig } from '../types/config';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import { PaneError } from '../../../shared/paneError';
+import { TERMINAL_OPTION_AS_META_VALUES } from '../../../shared/terminal/terminalKeyPolicy';
+import { configuredAgentSchema } from '../../../shared/agents';
 import { AGENT_LAUNCH_PRESETS } from '../../../shared/constants/agentLaunchPresets';
 import { normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_APPEARANCE, isTheme, normalizeAppearance, type Theme, type ThemeChoice } from '../../../shared/types/appearance';
@@ -74,12 +76,12 @@ const APPEARANCE_KEYS = [
 ] as const satisfies readonly (keyof SetupAppearance)[];
 
 const PREFERENCE_CONFIG_KEYS = [
-  'notifications', 'keyboardShortcutsEnabled', 'commandPaletteShortcutEnabled', 'keyboardShortcutOverrides',
-  'kittyKeyboardEnabled', 'terminalCopyOnSelect', 'terminalReferencesEnabled',
+  'notifications', 'keyboardShortcutsEnabled', 'commandPaletteShortcutEnabled', 'arrowKeysOpenSessions', 'keyboardShortcutOverrides',
+  'kittyKeyboardEnabled', 'terminalOptionAsMeta', 'terminalCtrlCCopiesSelection', 'terminalCopyOnSelect', 'terminalReferencesEnabled',
   'htmlFileOpenMode', 'enableCommitFooter', 'gitAttributionEnabled', 'autoCheckUpdates',
   'keepAwakeWhileSessionsActive', 'keepAwakeWhilePluggedIn', 'keepAwakeOnBattery', 'backgroundActivity', 'terminalPowerMode',
   'resumePausedOnOpen', 'autoPauseEnabled', 'autoPauseAfterHours', 'chatIdleReleaseMinutes',
-  'retention', 'voiceTranscriptionMode', 'missionControlEnabled', 'notesEnabled', 'todosEnabled',
+  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'autoContinueSessions', 'sessionProfilesEnabled',
   'sessionCreationPreferences',
 ] as const satisfies readonly (keyof SetupPreferences)[];
 
@@ -121,8 +123,11 @@ const FIELD_LABELS = {
   notifications: 'Notifications',
   keyboardShortcutsEnabled: 'Keyboard shortcuts',
   commandPaletteShortcutEnabled: 'Command Palette shortcut',
+  arrowKeysOpenSessions: 'Arrow keys open chat Sessions',
   keyboardShortcutOverrides: 'Changed key bindings',
   kittyKeyboardEnabled: 'Kitty keyboard',
+  terminalOptionAsMeta: 'Option as Meta',
+  terminalCtrlCCopiesSelection: 'Ctrl+C copies selected text',
   terminalCopyOnSelect: 'Copy on select',
   terminalReferencesEnabled: 'Terminal references',
   htmlFileOpenMode: 'HTML files open as',
@@ -140,9 +145,12 @@ const FIELD_LABELS = {
   terminalPowerMode: 'Terminal power mode',
   retention: 'Session retention',
   voiceTranscriptionMode: 'Voice transcription',
+  voiceDictationLanguage: 'Dictation language',
   missionControlEnabled: 'Mission Control',
   notesEnabled: 'Notes',
   todosEnabled: 'To-dos',
+  autoContinueSessions: 'Auto-continue Sessions',
+  sessionProfilesEnabled: 'Profiles',
   sessionCreationPreferences: 'New Pane defaults',
   auto_rename_sessions_to_pr: 'Rename Panes to their PR',
   sidebar_pane_row_layout: 'Sidebar Pane rows',
@@ -440,7 +448,7 @@ const resumeField = boundary.optional(boundary.nullable(customCommandResumeSchem
 
 const sectionSchemas = {
   agentPresets: boundary.object({
-    defaultOrchestratorAgent: boundary.optional(boundary.enumeration('claude', 'codex', 'cursor')),
+    defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
     defaultSessionCommand: stringField,
     defaultSessionResume: resumeField,
     defaultSessionProfile: stringField,
@@ -495,8 +503,11 @@ const sectionSchemas = {
     notifications: boundary.optional(boundary.object({ playSound: boundary.boolean, enabled: boundary.boolean })),
     keyboardShortcutsEnabled: booleanField,
     commandPaletteShortcutEnabled: booleanField,
+    arrowKeysOpenSessions: booleanField,
     keyboardShortcutOverrides: boundary.optional(boundary.record(keyboardOverrideValue)),
     kittyKeyboardEnabled: booleanField,
+    terminalOptionAsMeta: boundary.optional(boundary.enumeration(...TERMINAL_OPTION_AS_META_VALUES)),
+    terminalCtrlCCopiesSelection: booleanField,
     terminalCopyOnSelect: booleanField,
     terminalReferencesEnabled: booleanField,
     htmlFileOpenMode: boundary.optional(boundary.enumeration('preview', 'source')),
@@ -514,9 +525,12 @@ const sectionSchemas = {
     terminalPowerMode: boundary.optional(boundary.enumeration('performance', 'batterySaver')),
     retention: boundary.optional(boundary.object({ sessionActivity: boundary.optional(boundary.number), sessionInbox: boundary.optional(boundary.number) })),
     voiceTranscriptionMode: boundary.optional(boundary.enumeration('recorded', 'streaming')),
+    voiceDictationLanguage: boundary.optional(boundary.enumeration('multi', 'en')),
     missionControlEnabled: booleanField,
     notesEnabled: booleanField,
     todosEnabled: booleanField,
+    autoContinueSessions: booleanField,
+    sessionProfilesEnabled: booleanField,
     sessionCreationPreferences: boundary.optional(boundary.object({
       sessionCount: boundary.optional(boundary.number),
       toolType: boundary.optional(boundary.enumeration('claude', 'none')),

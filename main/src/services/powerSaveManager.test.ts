@@ -564,11 +564,19 @@ describe('PowerSaveManager', () => {
     });
   });
 
-  it('defaults keep-awake to on while sessions are active, off while plugged in and on battery, for a fresh ConfigManager', () => {
-    const config = new ConfigManager().getConfig();
+  it('on a new install, holds while an agent works plugged in and releases on battery', () => {
+    manager.dispose();
+    manager = new PowerSaveManager(new ConfigManager(), sessionManager, panelActivity, {
+      blocker: powerSaveBlocker,
+      powerSource,
+      helper: null,
+    });
 
-    expect(config.keepAwakeWhileSessionsActive).toBe(true);
-    expect(config.keepAwakeWhilePluggedIn).toBe(false);
-    expect(config.keepAwakeOnBattery).toBe(false);
+    panelActivity.setState('panel-1', 'working');
+    expect(powerSaveBlocker.start.mock.calls).toEqual([['prevent-app-suspension']]);
+
+    powerSource.unplug();
+    expect(powerSaveBlocker.stop).toHaveBeenCalledWith(42);
+    expect(powerSaveBlocker.start).toHaveBeenCalledTimes(1);
   });
 });

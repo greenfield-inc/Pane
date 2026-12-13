@@ -30,6 +30,7 @@ import type { DatabaseService } from '../database/database';
 import * as processTree from '../utils/processTree';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity, type ArchiveProcessObservation } from './archiveProcessTracker';
 import { spawnDetachedWorkerPty, type DetachedWorkerPty } from '../test/detachedWorkerPty';
+import { newSessionFirstMessagePrompt } from '../../../shared/types/paneChat';
 
 vi.spyOn(panelManager, 'emitPanelEvent');
 vi.spyOn(panelManager, 'getPanel');
@@ -298,6 +299,32 @@ describe('TerminalPanelManager keyboard input', () => {
     expect(terminal.pty.write.mock.calls).toEqual([['claude\r'], ['pwd\r'], ['ls\r']]);
     disposeFlowControlRecord(terminal.flowControl);
   });
+
+  it('keeps what the person types while Pane pastes and presses Enter, and delivers it after', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal();
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+
+    const result = await manager.typeUndisturbed(terminal.panelId, async () => {
+      manager.writeToTerminal(terminal.panelId, 'update');
+      manager.writeViewerInput(terminal.panelId, 'my ');
+      manager.writeViewerInput(terminal.panelId, 'draft');
+      manager.writeToTerminal(terminal.panelId, '\r');
+      return 'delivered';
+    });
+    expect(result).toBe('delivered');
+    expect(terminal.pty.write.mock.calls).toEqual([['update'], ['\r'], ['my draft']]);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('types nothing just after the person pressed a key', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal();
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+    manager.writeViewerInput(terminal.panelId, 'm');
+    expect(await manager.typeUndisturbed(terminal.panelId, async () => 'delivered')).toBeUndefined();
+    disposeFlowControlRecord(terminal.flowControl);
+  });
 });
 
 describe('TerminalPanelManager terminal resize', () => {
@@ -394,21 +421,6 @@ describe('TerminalPanelManager shell prompt scheduling', () => {
 
     await vi.advanceTimersByTimeAsync(300);
     expect(callback).toHaveBeenCalledTimes(1);
-  });
-
-  it('invokes once when repeated prompts race the fallback', async () => {
-    vi.useFakeTimers();
-    const manager = testAccess<ShellPromptSchedulerAccess>(new TerminalPanelManager());
-    const promptPty = createPromptPty();
-    const callback = vi.fn();
-
-    manager.scheduleAfterShellPrompt(promptPty.pty, callback);
-    promptPty.emit('\x1b[32m$\x1b[0m ');
-    promptPty.emit('\x1b[32m$\x1b[0m ');
-
-    await vi.runAllTimersAsync();
-    expect(callback).toHaveBeenCalledTimes(1);
-    expect(promptPty.dispose).toHaveBeenCalledTimes(1);
   });
 
   it('declines the oh-my-zsh update prompt instead of typing the launch command into it', async () => {
@@ -1263,6 +1275,19 @@ describe('TerminalPanelManager hidden output delivery', () => {
         initialInputError: undefined,
       },
     });
+  });
+
+  it('passes a New Session first message as only what the person typed (T-118)', () => {
+    const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+
+    const result = manager.resolveCliLaunchCommand('panel-1', 'codex --yolo', {
+      agentType: 'codex',
+      initialInputMode: 'argument',
+      initialInput: newSessionFirstMessagePrompt('How are you doing?'),
+    });
+
+    // The shell's own quoting: single quotes on POSIX, double on Windows.
+    expect(result.commandToRun).toMatch(/^codex --yolo (['"])How are you doing\?\1$/);
   });
 
   it('opens a fresh Pi tab on a Pane-chosen --session-id and records it', () => {

@@ -7,11 +7,12 @@ import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import type { VersionInfo } from '../../../types/session';
 import { API } from '../../../utils/api';
-import type { HtmlFileOpenMode } from '../../../types/config';
+import type { HtmlFileOpenMode } from '../../../../../shared/types/config';
 import { htmlFileOpenModeOf } from '../../../stores/configStore';
 import { DEFAULT_BACKGROUND_ACTIVITY, type BackgroundActivityProfile } from '../../../../../shared/types/backgroundActivity';
 import { KeepAwakeSetting } from './KeepAwakeSetting';
 import { PauseSettings } from './PauseSettings';
+import { PortProbeSettings } from './PortProbeSettings';
 
 interface GeneralSettingsProps {
   persistence: SettingsPersistence;
@@ -138,6 +139,10 @@ export function GeneralSettings({ persistence, onUpdate, onSendFeedback }: Gener
             onChange={(value) => void persistence.saveConfig('background-activity', { backgroundActivity: value })}
           />
         </SettingRow>
+      </SettingsSection>
+
+      <SettingsSection title="Ports" description="How the Ports list learns what each listening port serves.">
+        <PortProbeSettings persistence={persistence} />
       </SettingsSection>
 
       <SettingsSection title="Pause" description="Paused Panes stop their processes and keep their conversations until you resume them.">

@@ -6,7 +6,8 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isTodosEnabled } from '../../../stores/configStore';
+import { autoContinueEnabled } from '../../../../../shared/autoContinue';
+import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isTodosEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 import { useAutopilotStore } from '../../../stores/autopilotStore';
@@ -66,18 +67,6 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="Verbose logging"
             value={config.verbose === true}
             onSave={(value) => persistence.saveConfig('verbose-logging', { verbose: value })}
-          />
-        </SettingRow>
-        <SettingRow
-          settingId="developer-mode"
-          label="Developer mode"
-          description="Show raw agent JSON messages in an additional pane tab."
-          saveState={persistence.saveStates['developer-mode']}
-        >
-          <ImmediateToggle
-            label="Developer mode"
-            value={config.devMode === true}
-            onSave={(value) => persistence.saveConfig('developer-mode', { devMode: value })}
           />
         </SettingRow>
         <SettingRow
@@ -230,6 +219,30 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="To-dos"
             value={isTodosEnabled(config)}
             onSave={(value) => persistence.saveConfig('todos', { todosEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="auto-continue"
+          label="Auto-continue Sessions"
+          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
+          saveState={persistence.saveStates['auto-continue']}
+        >
+          <ImmediateToggle
+            label="Auto-continue Sessions"
+            value={autoContinueEnabled(config)}
+            onSave={(value) => persistence.saveConfig('auto-continue', { autoContinueSessions: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="profiles"
+          label="Profiles"
+          description="Run agents through Pane's own Agent Farm: the agent-farm command in Pane's terminals, chat tab profiles and Session moves use the copy bundled with Pane, with its own profiles. Its telemetry stays off until you turn it on in AI & Agents. Turning it off puts back the agent-farm on your PATH and Agent Farm's own telemetry setting; your profiles and settings are kept, and so is a telemetry setting you made before. The next command in an open terminal, and new tabs and Sessions, pick up the change; in a login Bash or Git Bash terminal that already ran agent-farm, run hash -r or open a new terminal."
+          saveState={persistence.saveStates.profiles}
+        >
+          <ImmediateToggle
+            label="Profiles"
+            value={isProfilesEnabled(config)}
+            onSave={(value) => persistence.saveConfig('profiles', { sessionProfilesEnabled: value })}
           />
         </SettingRow>
         <SettingRow

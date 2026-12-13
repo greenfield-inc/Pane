@@ -1,5 +1,5 @@
 import type { ConfigManager } from '../services/configManager';
-import type { PtyHostSpawnOpts } from '../ptyHost/types';
+import type { PtyHostSpawnOpts, PtyHostSpawnResult } from '../ptyHost/types';
 import { noopPaneEventSink, type PaneEventSink } from './eventSink';
 
 export interface PaneWebviewContext {
@@ -28,7 +28,7 @@ export interface PtyHandleLike {
  * concerns. Those stay in the Electron adapter around the runtime.
  */
 export interface PtyHostRuntime {
-  spawn(opts: PtyHostSpawnOpts): Promise<{ ptyId: string; pid: number }>;
+  spawn(opts: PtyHostSpawnOpts): Promise<PtyHostSpawnResult>;
   write(ptyId: string, data: string): Promise<void>;
   resize(ptyId: string, cols: number, rows: number): Promise<void>;
   kill(ptyId: string, signal?: NodeJS.Signals): Promise<void>;

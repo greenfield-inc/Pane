@@ -1,9 +1,12 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'events';
+import { describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from '../database/database';
+import { PowerSaveManager } from './powerSaveManager';
 import { SessionManager } from './sessionManager';
+import { terminalPanelManager } from './terminalPanelManager';
 import { panelManager } from '../test/setup';
 
 describe('paused Panes across app restarts', () => {
@@ -29,6 +32,42 @@ describe('paused Panes across app restarts', () => {
       expect(manager.getSession('paused-pane')?.paused).toEqual(paused);
       expect(manager.getSession('running-pane')?.paused).toBeUndefined();
     } finally {
+      panelManager.getPanel.mockReset();
+      db.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Panes resumed after an app restart', () => {
+  it('let the computer sleep until their agent works', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-resume-awake-'));
+    const db = new DatabaseService(path.join(tempDir, 'sessions.db'));
+    const manager = new SessionManager(db);
+    const agents = new EventEmitter();
+    const blocker = { start: vi.fn(() => 42), stop: vi.fn() };
+    const config = Object.assign(new EventEmitter(), { getConfig: () => ({}) });
+    const powerSource = Object.assign(new EventEmitter(), { isOnBattery: () => false });
+    const initializeTerminal = vi.spyOn(terminalPanelManager, 'initializeTerminal').mockResolvedValue(undefined);
+    let power: PowerSaveManager | undefined;
+    try {
+      db.initialize();
+      const project = db.createProject('repo', tempDir);
+      db.createSession({ id: 'pane', name: 'pane', initial_prompt: '', worktree_name: 'pane', worktree_path: tempDir, project_id: project.id, tool_type: 'none' });
+      db.updateSession('pane', { status: 'interrupted' });
+      db.createPanel({ id: 'pane:claude', sessionId: 'pane', type: 'terminal', title: 'Claude', state: { customState: { agentType: 'claude', agentSessionId: '0c4c1f2e-4b1b-4e8e-9c4a-2f8f5b8a1d11', initialCommand: 'claude', wasInterrupted: true } } });
+      panelManager.getPanel.mockImplementation((panelId: string) => db.getPanel(panelId));
+      power = new PowerSaveManager(config, manager, agents, { blocker, powerSource, helper: null });
+
+      expect(await manager.resumeInterruptedSessions(['pane'])).toEqual({ failedSessionIds: [] });
+      expect(initializeTerminal).toHaveBeenCalledTimes(1);
+      expect(blocker.start).not.toHaveBeenCalled();
+
+      agents.emit('agent-status', { panelId: 'pane:claude', state: 'working' });
+      expect(blocker.start).toHaveBeenCalledTimes(1);
+    } finally {
+      power?.dispose();
+      initializeTerminal.mockRestore();
       panelManager.getPanel.mockReset();
       db.close();
       fs.rmSync(tempDir, { recursive: true, force: true });

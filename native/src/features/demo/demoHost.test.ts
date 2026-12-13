@@ -257,6 +257,12 @@ describe('demo host', () => {
     }, { timeout: 5_000 });
     const page = await invokeChannel<AutopilotDocument>(client, 'autopilot:read-doc', ['/Users/you/code/storefront/tmp/plans/dark-mode/cover-sheet.html', { inline: true }]);
     expect(page).toMatchObject({ kind: 'html', html: expect.stringContaining('Dark mode for the storefront') });
+    // A PDF comes with its bytes for the viewer; any other file is a card, with bytes only when asked.
+    const folder = '/Users/you/code/storefront/tmp/plans/dark-mode';
+    const pdf = await invokeChannel<AutopilotDocument>(client, 'autopilot:read-doc', [`${folder}/color-terms.pdf`, { inline: true }]);
+    expect(pdf).toMatchObject({ kind: 'pdf', size: 3001, data: expect.stringMatching(/^JVBERi0x/u) });
+    expect(await invokeChannel<AutopilotDocument>(client, 'autopilot:read-doc', [`${folder}/brand-assets.zip`, { inline: true }])).toEqual({ kind: 'file', path: `${folder}/brand-assets.zip`, size: 680 });
+    expect(await invokeChannel<AutopilotDocument>(client, 'autopilot:read-doc', [`${folder}/brand-assets.zip`, { inline: true, bytes: true }])).toMatchObject({ kind: 'file', size: 680, data: expect.stringMatching(/^UEsDB/u) });
     client.disconnect();
   }, 10_000);
 });

@@ -130,7 +130,10 @@ async function openMarkdownPreview(page: Page, content: string) {
     };
     if (!wrap()) document.addEventListener('DOMContentLoaded', wrap, { once: true });
   });
-  await openPane(page);
+  // The editor tab is loaded on demand, after navigation, and asks for the file only once its code
+  // has run. Wait for the file itself, within the test's timeout, so the first assertion on the
+  // preview times its rendering alone and not the loading of the tab's code on a busy machine.
+  await Promise.all([page.waitForResponse('**/__find-preview/**'), openPane(page)]);
   return page.getByRole('tabpanel');
 }
 
@@ -181,17 +184,19 @@ test('markdown preview: matches scrolled into view by hand are highlighted', asy
   const tab = await openMarkdownPreview(page, many);
   const last = tab.getByText('Paragraph 1099 has a kiwi.');
   await expect(last).toBeAttached();
+  // The preview draws a document once: the paragraphs on screen now are still the ones on screen
+  // after the find bar has opened and searched. Redrawn paragraphs would leave the matches' ranges
+  // pointing at removed text, and made this test scroll to an element that was gone.
+  const firstDrawn = await last.elementHandle();
   await tab.getByText('Paragraph 0 has a kiwi.').click();
 
   await page.keyboard.press('ControlOrMeta+f');
   await findBar(page).getByRole('textbox', { name: 'Find' }).fill('kiwi');
   await expect(findBar(page)).toContainText('1 of 1100');
+  expect(await firstDrawn?.evaluate(node => node.isConnected)).toBe(true);
 
-  // The preview can re-render its paragraphs once more after loading; retry the scroll.
-  await expect(async () => {
-    await last.scrollIntoViewIfNeeded({ timeout: 1000 });
-    await expect(last).toBeInViewport({ timeout: 500 });
-  }).toPass();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
   await expect.poll(() => page.evaluate(() => {
     const target = Array.from(document.querySelectorAll('p')).find(p => p.textContent === 'Paragraph 1099 has a kiwi.');
     const highlight = CSS.highlights.get('pane-find-match');
@@ -201,7 +206,7 @@ test('markdown preview: matches scrolled into view by hand are highlighted', asy
   await expect(findBar(page)).toContainText('1 of 1100');
 });
 
-// ⌘F on approvals, the Approvals screen, the Summary and chats (keyboard-approvals C2, C3).
+// ⌘F on approvals, the Approvals screen, the Explainer and chats (keyboard-approvals C2, C3).
 
 const asker = { paneId: 'worker-pane', panelId: 'worker-panel', name: 'planner', agent: 'Claude', session: { id: 'plans', name: 'Pane UI/UX improvements', paneId: 'find-session' } };
 const approvals: NotifyItem[] = [
@@ -224,7 +229,7 @@ function notifySnapshot(items: NotifyItem[]): NotifySnapshot {
   };
 }
 
-const summaryHtml = '<!doctype html><html><head><title>Summary</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
+const summaryHtml = '<!doctype html><html><head><title>Explainer</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
 
 async function openApprovals(page: Page) {
   const terminal = panel('find-terminal', 'terminal', 'Terminal', 0, true, { isInitialized: true }, true);
@@ -282,9 +287,9 @@ test('Approvals screen: Cmd+F from the reply box searches the approval and keeps
   await expect(reply).toHaveValue('a draft answer');
 });
 
-test('Summary: Cmd+F finds text inside the sandboxed page, also with focus inside it', async ({ page }) => {
+test('Explainer: Cmd+F finds text inside the sandboxed page, also with focus inside it', async ({ page }) => {
   await openApprovals(page);
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Explainer/ }).click();
   const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
   await expect(frame.getByRole('heading', { name: 'What is decided' })).toBeVisible();
   const frameMatches = () => page.locator('[data-testid="approval-summary-frame"]').evaluate((element) => {
@@ -342,6 +347,32 @@ test('chat: Cmd+F from the composer searches the whole conversation', async ({ p
   await page.keyboard.press('Escape');
   await expect(findBar(page)).toHaveCount(0);
   await expect(composer).toHaveText('draft');
+});
+
+test('chat: Cmd+F finds a message far above the turns on screen in a long chat, and shows it', async ({ page }) => {
+  const chat = panel('find-chat', 'chat', 'Claude', 0, true, { agent: 'claude', launch: { kind: 'new' }, cwd: project.path, status: 'idle' });
+  // 150 turns: only the newest render until find opens (T-87 Phase 2).
+  const messages = Array.from({ length: 150 }, (_, turn) => [
+    { id: `u${turn}`, role: 'user' as const, text: `Request ${turn}: check module ${turn % 7}.` },
+    { id: `a${turn}`, role: 'assistant' as const, text: `Reply ${turn}: the module is fine.\n\n- one\n- two\n\nShort.` },
+  ]).flat();
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [chat], activeProjectId: project.id,
+    chatMessages: { [chat.id]: messages },
+  });
+  await openPane(page);
+  await expect(page.getByText('Reply 149:', { exact: false })).toBeVisible();
+  await expect(page.getByText('Request 3:', { exact: false })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Message Claude' }).click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('Request 3:');
+  await expect(findBar(page)).toContainText('1 of 1');
+  await expect(page.getByText('Request 3:', { exact: false })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(async () => expect(await page.locator('.chat-turn-row').count()).toBeLessThan(60)).toPass();
 });
 
 test('chat: the count keeps up while the conversation streams, not only once it pauses', async ({ page }) => {

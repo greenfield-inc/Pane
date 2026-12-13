@@ -1,6 +1,8 @@
 import { defineRule } from "@oxlint/plugins";
 import type { ESTree, Scope } from "@oxlint/plugins";
 
+import { unwrap } from "./shared.ts";
+
 /**
  * Every machine numbers its own to-dos T-1, T-2 and so on, so two machines each have a T-28 (T-51).
  * A to-do number read off a card or a row (`item.todo.number`, `entry.todoNumber`, `row.todo_id`)
@@ -40,14 +42,6 @@ function isTodoProperty(binding: Node): boolean {
   let property = binding.parent;
   if (property?.type === "AssignmentPattern") property = property.parent;
   return property?.type === "Property" && property.parent?.type === "ObjectPattern" && staticName(property.key, property.computed) === "todo";
-}
-
-function unwrap(node: Node): Node {
-  let current = node;
-  while (current.type === "ChainExpression" || current.type === "TSNonNullExpression" || current.type === "TSAsExpression" || current.type === "TSSatisfiesExpression" || current.type === "ParenthesizedExpression") {
-    current = current.expression;
-  }
-  return current;
 }
 
 /** Whether an identifier is bound to a row's destructured `todo`; set per file from its scopes. */

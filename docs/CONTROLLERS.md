@@ -59,7 +59,8 @@ so and offers the button.
 
 The words go into the box you are in: the chat tab's message box, the search
 field, an answer box, or a terminal agent's input line, typed as a paste with
-no Enter. Press Y to send.
+no Enter. Press Y to send. In a chat tab, Y pressed before the words are in
+waits for them, then sends everything as one message.
 
 While you talk, a chat tab shows the words dimmed in its message box and a
 terminal shows them on its bottom line; a search field or an answer box shows
@@ -108,8 +109,16 @@ token is created, so any working Deepgram key will do, whatever its role. While
 the window shows another computer, the audio goes to that computer's voice
 stream, since it holds the key.
 
+Live dictation hears any language Deepgram Nova-3 transcribes in its
+Multilingual mode, including a switch of language mid-sentence. To transcribe
+English only, which costs about 20% less, choose **English** under
+**Settings › Integrations › Voice transcription › Live dictation language**.
+The setting belongs to the computer that holds the key, so it applies to every
+way of dictating through that computer: the desktop mic, R2, the phone app, the
+web client and glasses. Recorded dictation (fal) transcribes English.
+
 The sentences and the settings addresses are in
-`shared/voice/microphoneAccess.ts`; `main/src/ipc/microphone.ts` reads what
+`shared/voice/microphoneAccess.ts`; `main/src/ipc/voice.ts` reads what
 the OS allows and opens the page.
 
 ## Button letters

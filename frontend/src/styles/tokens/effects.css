@@ -150,6 +150,8 @@
   --z-dropdown: 9999;
   --z-sticky: 1100;
   --z-fixed: 1200;
+  /* A tab expanded to fill the main content (T-161): over every panel layer, under menus and dialogs. */
+  --z-expanded: 1300;
   --z-modal-backdrop: 10000;
   --z-modal: 10001;
   --z-popover: 10002;

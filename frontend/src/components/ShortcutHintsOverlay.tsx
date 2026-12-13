@@ -1,4 +1,4 @@
-import type { TerminalShortcut } from '../types/config';
+import type { TerminalShortcut } from '../../../shared/types/config';
 import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { Kbd } from './ui/Kbd';
 import { useHotkeyStore } from '../stores/hotkeyStore';

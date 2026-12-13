@@ -24,6 +24,14 @@ export function backIsOwned(): boolean {
   return owners > 0;
 }
 
+/**
+ * For an owner's own handler: true when something else takes Back too. Listeners run newest first,
+ * so an owner that registered after a viewer opened returns false to let the viewer close first.
+ */
+export function othersOwnBack(): boolean {
+  return owners > 1;
+}
+
 export function onBackOwnersChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

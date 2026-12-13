@@ -83,6 +83,17 @@ describe('chunked upload to the real host handlers', () => {
     expect(files.filter(name => name.startsWith(`${sessionId()}_`))).toEqual([path.basename(landed)]);
   });
 
+  it('says whether a landed file is still there, and nothing about any other file', async () => {
+    const landed = await upload(memoryFile('kept.txt', 'kept'));
+    const exists = (file: string) => registry.invokeRemote('terminal:upload-exists', [file]);
+
+    expect(await exists(landed)).toBe(true);
+    await fs.rm(landed);
+    expect(await exists(landed)).toBe(false);
+    expect(await exists(path.join(path.dirname(landed), '..', '..', 'config.json'))).toBeNull();
+    expect(await exists('/etc/hosts')).toBeNull();
+  });
+
   it('refuses a file the host has no room for, and the client stops', async () => {
     // No disk has a petabyte free.
     config.machineHealth.diskCriticalGB = 1024 ** 2;

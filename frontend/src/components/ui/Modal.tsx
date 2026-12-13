@@ -14,6 +14,7 @@ export interface ModalProps {
   size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
   closeOnOverlayClick?: boolean;
   closeOnEscape?: boolean;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
   showCloseButton?: boolean;
   className?: string;
   ariaLabel?: string;
@@ -41,6 +42,7 @@ export const Modal: React.FC<ModalProps> = ({
   size = 'md',
   closeOnOverlayClick = true,
   closeOnEscape = true,
+  onEscapeKeyDown,
   showCloseButton = true,
   className,
   ariaLabel,
@@ -142,6 +144,7 @@ export const Modal: React.FC<ModalProps> = ({
           }}
           onEscapeKeyDown={(event) => {
             if (!closeOnEscape) event.preventDefault();
+            onEscapeKeyDown?.(event);
           }}
           onPointerDownOutside={(event) => {
             if (!closeOnOverlayClick) event.preventDefault();

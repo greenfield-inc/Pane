@@ -6,8 +6,10 @@ import { DriverChip } from '../../device/DeviceToolViews';
 import { browserInputQueue, clickCounter, fitFrame, keyboardField, modifiersOf, movesFocus, pagePoint, PhoneControl } from '../../../../../../shared/utils/browserStreamInput';
 import type { BrowserStream, StreamStop } from './useBrowserStream';
 import type { BrowserStreamClient } from './streamClient';
+import { pinchFactor } from '../../../../../../shared/utils/zoomSteps';
 import { SignInLine } from '../TabNotices';
 import { browserLoginLine } from '../../../../../../shared/types/browser';
+import { isImeComposing } from '../../../../utils/ime';
 
 /** How long the agent's cursor stays at a click before it fades (as on the host's own tab). */
 const CURSOR_SHOWN_MS = 1_200;
@@ -284,6 +286,7 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
     if (held) send({ kind: 'mouse', action: 'up', x: held.x, y: held.y, button: held.button, clicks: clicks.current, modifiers: 0 });
   };
 
+  const zooms = view?.zoom !== undefined;
   // A wheel turn scrolls the page, never Pane: the listener must not be passive to keep it.
   useEffect(() => {
     const element = boxRef.current;
@@ -294,15 +297,20 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
       const point = pagePoint(event.clientX - rect.left, event.clientY - rect.top, { width: rect.width, height: rect.height }, page);
       if (!point) return;
       event.preventDefault();
+      // A trackpad pinch arrives as wheel turns with Ctrl. A host from before zoom scrolls by them.
+      if (event.ctrlKey && zooms) {
+        send({ kind: 'pinch', ...point, factor: pinchFactor(event.deltaY) });
+        return;
+      }
       const lines = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? rect.height : 1;
       send({ kind: 'wheel', ...point, dx: event.deltaX * lines, dy: event.deltaY * lines });
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
-  }, [page, send]);
+  }, [page, send, zooms]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isImeComposing(event)) return;
     const chord = event.metaKey || event.ctrlKey;
     if (chord) {
       // Editing chords and chords on named keys (Cmd+Left, Cmd+Backspace, Cmd+Enter) go to the page;

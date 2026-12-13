@@ -11,6 +11,8 @@ interface KeyRecorderProps {
   defaultChord: string | null;
   /** Row has an explicit override or unassignment that Reset would remove. */
   customized: boolean;
+  /** The row is a terminal action, which may take the keys reserved for the terminal. */
+  terminalAction?: boolean;
   disabled?: boolean;
   /** Ids of elements describing the row (inline status/conflict text). */
   describedBy?: string;
@@ -20,7 +22,7 @@ interface KeyRecorderProps {
 }
 
 export function KeyRecorder({
-  label, chord, defaultChord, customized, disabled, describedBy, onRecord, onUnassign, onReset,
+  label, chord, defaultChord, customized, terminalAction, disabled, describedBy, onRecord, onUnassign, onReset,
 }: KeyRecorderProps) {
   const [recording, setRecording] = useState(false);
   const [status, setStatus] = useState('');
@@ -29,6 +31,7 @@ export function KeyRecorder({
   useKeyRecording({
     recording,
     defaultChord,
+    terminalAction,
     finish: (message) => {
       setRecording(false);
       setStatus(message);

@@ -18,6 +18,7 @@ afterEach(async () => {
 /** A stand-in for Deepgram (or another computer's voice stream) that records what reaches it. */
 async function farEnd(refuseWith?: number) {
   const received: Array<{ text: string; isBinary: boolean; authorization?: string }> = [];
+  const requestUrls: string[] = [];
   let closed = false;
   const server = new WebSocketServer({
     port: 0,
@@ -25,6 +26,7 @@ async function farEnd(refuseWith?: number) {
   });
   servers.push(server);
   server.on('connection', (socket, request) => {
+    requestUrls.push(request.url ?? '');
     socket.on('message', (data, isBinary) => {
       received.push({ text: data.toString(), isBinary, authorization: request.headers.authorization });
       if (!isBinary) socket.send(JSON.stringify({ type: 'Results', is_final: true, channel: { alternatives: [{ transcript: 'hello there' }] } }));
@@ -34,7 +36,7 @@ async function farEnd(refuseWith?: number) {
   await new Promise<void>(resolve => server.once('listening', resolve));
   // SAFETY: a TCP server that is listening reports an AddressInfo.
   const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, received, isClosed: () => closed, server };
+  return { url, received, requestUrls, isClosed: () => closed, server };
 }
 
 function makeWindow() {
@@ -59,7 +61,7 @@ function desktop(host: Partial<DictationStreamHost>) {
   registerDictationStreamHandlers({
     handle: (_channel, listener) => { openStream = listener; },
     on: (channel, listener) => { listeners.set(channel, listener); },
-  }, { deepgramApiKey: () => KEY, remoteHost: () => null, ...host });
+  }, { deepgramApiKey: () => KEY, dictationLanguage: () => 'multi', remoteHost: () => null, ...host });
   const window = makeWindow();
   return {
     window,
@@ -234,6 +236,21 @@ describe('the desktop dictation stream', () => {
       const unset = desktopDictationStreamHost(config() as never);
       expect(unset.deepgramApiKey()).toBe('from-the-environment');
       expect(unset.remoteHost()).toBeNull();
+    });
+
+    it('asks Deepgram for Multilingual unless English is saved', async () => {
+      vi.spyOn(remotePaneClientController, 'isRemoteModeActive').mockReturnValue(false);
+      const deepgram = await farEnd();
+      const languageSent = async (voiceDictationLanguage?: string) => {
+        // SAFETY: the host reads only getConfig().deepgramApiKey and voiceDictationLanguage.
+        const host = desktopDictationStreamHost({ getConfig: () => ({ deepgramApiKey: KEY, voiceDictationLanguage }) } as never);
+        await desktop({ ...host, deepgramListenEndpoint: deepgram.url }).open();
+        await vi.waitFor(() => expect(deepgram.requestUrls.length).toBeGreaterThan(0));
+        return new URL(deepgram.requestUrls.splice(0).join(''), deepgram.url).searchParams.get('language');
+      };
+      expect(await languageSent(undefined)).toBe('multi');
+      expect(await languageSent('en')).toBe('en-US');
+      expect(await languageSent('multi')).toBe('multi');
     });
 
     it("opens the shown computer's voice stream while the window shows another computer", () => {

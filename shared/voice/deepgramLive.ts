@@ -1,4 +1,4 @@
-import type { VoiceDeepgramStreamingMetadata } from '../types/voiceTranscription';
+import type { VoiceDeepgramStreamingMetadata, VoiceDictationLanguage } from '../types/voiceTranscription';
 import {
   boundary,
   decodeOptionalBoundary,
@@ -102,20 +102,32 @@ const resultsMetadataSchema = boundary.object({
   }),
 });
 
+/** The dictation language saved in config.json; Multilingual unless the person chose English. */
+export function dictationLanguageOf(config: { voiceDictationLanguage?: VoiceDictationLanguage }): VoiceDictationLanguage {
+  return config.voiceDictationLanguage === 'en' ? 'en' : 'multi';
+}
+
 /** Deepgram's streaming API. */
 export const DEEPGRAM_LISTEN_ENDPOINT = 'wss://api.deepgram.com/v1/listen';
 
-export function buildDeepgramListenUrl(endpoint: string = DEEPGRAM_LISTEN_ENDPOINT, keyterms = DEEPGRAM_STREAMING_KEYTERMS): string {
+/**
+ * The streaming URL for live dictation. `multi` is Nova-3's code-switching mode: it transcribes
+ * any of its multilingual languages, and the language may change mid-sentence.
+ */
+export function buildDeepgramListenUrl({ endpoint = DEEPGRAM_LISTEN_ENDPOINT, language = 'multi' }: {
+  endpoint?: string;
+  language?: VoiceDictationLanguage;
+} = {}): string {
   const url = new URL(endpoint);
   url.searchParams.set('model', 'nova-3');
-  url.searchParams.set('language', 'en-US');
+  url.searchParams.set('language', language === 'en' ? 'en-US' : 'multi');
   url.searchParams.set('smart_format', 'true');
   url.searchParams.set('punctuate', 'true');
   url.searchParams.set('interim_results', 'true');
   url.searchParams.set('endpointing', '300');
   url.searchParams.set('vad_events', 'true');
   url.searchParams.set('tag', 'pane-pwa-voice');
-  for (const term of keyterms) {
+  for (const term of DEEPGRAM_STREAMING_KEYTERMS) {
     url.searchParams.append('keyterm', term);
   }
   return url.toString();

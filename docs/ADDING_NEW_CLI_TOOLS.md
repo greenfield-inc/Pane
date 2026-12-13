@@ -232,7 +232,7 @@ the real CLI's ACP mode.
 ## Agents launched through a wrapper
 
 People often start a supported agent through their own command, such as
-`agent-farm run free-range` or a shell script. The launch command then says
+`agent-farm run greenfield/orchestrator` or a shell script. The launch command then says
 nothing about the agent, but Pane still needs to know it, because composer
 detection, `panels submit` staging, the agent-specific status manifest and the
 agent shown in `panels list` depend on the panel's `agentType`.
@@ -240,8 +240,8 @@ agent shown in `panels list` depend on the panel's `agentType`.
 Managed agent panels emit `agent.busy`, `agent.ready`, `agent.blocked`,
 `agent.unknown` and `agent.idle` events before identification. These reach the
 default agents-only workspace watch even without an `agentType`; ordinary shell
-panels do not emit them. For example, an Agent Farm variant picker can report
-`agent.blocked` before the agent starts. An untyped `panel.exited` is still
+panels do not emit them. For example, Agent Farm's workspace-trust question
+can report `agent.blocked` before the agent starts. An untyped `panel.exited` is still
 filtered by the agents-only watch.
 
 Pane decides a terminal panel's agent in this order, and records the source in

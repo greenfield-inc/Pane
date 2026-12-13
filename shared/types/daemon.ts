@@ -102,6 +102,7 @@ const daemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
 );
 
 export const DAEMON_OWNED_CHANNEL_PREFIXES = [
+  'agent-messages:',
   'agent-usage:',
   'autopilot:',
   'folders:',
@@ -122,6 +123,8 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'projects:',
   'relay:',
   'prompts:',
+  // Profile sync between your computers (T-63 PR 6).
+  'profile-sync:',
   'resource-monitor:',
   'runpane:',
   'session-import:',
@@ -137,6 +140,7 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
 export const DAEMON_OWNED_EXACT_CHANNELS = [
   'archive:get-progress',
   'archive:retry-cleanup',
+  'archive:dismiss-completed',
   'git:cancel-status-for-project',
   'git:clone-repo',
   'git:commit',

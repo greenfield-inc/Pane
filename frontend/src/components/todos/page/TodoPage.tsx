@@ -40,6 +40,7 @@ import { pruneForPage, readClosedTabs, readSplitHidden, writeClosedTabs, writeSp
 import { recallTodoView, rememberTodoView, restoreActiveTab } from './todoPageView';
 import { SnoozeMenu } from '../SnoozeMenu';
 import { SnoozeBanner, SnoozeHeaderButton, canSnoozeTodo, snoozeTarget, usePageSnooze } from './TodoSnoozed';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 export interface TodoPageProps {
   number: number;
@@ -342,7 +343,7 @@ function TodoPageLoaded({ detail, areaPx, rootRef, onBack, onOpenTodo, embedded,
   const openPr = useCallback(() => {
     const tab = split.all.find((item) => item.kind === 'attachment' && item.attachment.kind === 'pr');
     if (tab) openItem(tab);
-    else if (detail.pr?.url) void window.electronAPI.openExternal(detail.pr.url);
+    else if (detail.pr?.url) void reportActionFailure('Could not open the pull request', window.electronAPI.openExternal(detail.pr.url));
   }, [split.all, openItem, detail.pr?.url]);
   const scrollToSubTodos = useCallback(() => {
     const section = document.getElementById(todoSubTodosAnchor(number));
@@ -416,7 +417,7 @@ function TodoPageLoaded({ detail, areaPx, rootRef, onBack, onOpenTodo, embedded,
           onShowApproval={() => setApprovalBehind(false)} onLeaveApproval={() => setApprovalBehind(true)} onCloseApproval={closeApproval}
           onAttached={attached} idBase={idBase} />
       )}
-      <div className="relative flex min-h-0 flex-1" data-layout={tabs ? 'tabs' : 'split'} data-testid="todo-page-body">
+      <div className="relative flex min-h-0 flex-1" data-layout={tabs ? 'tabs' : 'split'} data-testid="todo-page-body" data-expand-stage>
         {/* Kept mounted under another tab, so its scroll and the composer's draft stay. */}
         <div className={cn('min-w-0 flex-1 flex-col', tabs && tabShown ? 'hidden' : 'flex')} data-testid="todo-page-main"
           {...(tabs ? { role: 'tabpanel', id: todoTabIds(idBase).page, 'aria-labelledby': todoTabIds(idBase).todoTab } : {})}>
@@ -473,7 +474,7 @@ function TodoPageLoaded({ detail, areaPx, rootRef, onBack, onOpenTodo, embedded,
         {detailsOpen && (
           <aside
             className={cn('flex min-h-0 shrink-0 flex-col border-l border-border-primary bg-column', detailsColumn ? 'relative' : 'absolute inset-y-0 right-0 z-20 max-w-full')}
-            style={{ width: details.renderedPx }} aria-label="To-do details" data-focus-region="right-panel" data-testid="todo-page-details" data-overlay={detailsColumn ? undefined : true}>
+            style={{ width: details.renderedPx }} aria-label="To-do details" data-focus-region="right-panel" data-expand-keep data-testid="todo-page-details" data-overlay={detailsColumn ? undefined : true}>
             {details.separatorVisible && (
               <OuterResizeSeparator label="Resize to-do details" orientation="vertical" value={details.effectivePx}
                 minimum={details.floor} maximum={details.cap} {...details.separatorHandlers} />

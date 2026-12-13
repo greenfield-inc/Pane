@@ -113,7 +113,6 @@
     "eslint/no-param-reassign": "off",
     "eslint/no-plusplus": "off",
     "eslint/no-promise-executor-return": "off",
-    "eslint/no-return-assign": "off",
     "eslint/no-script-url": "off",
     "eslint/no-shadow": "off",
     "eslint/no-template-curly-in-string": "off",
@@ -133,7 +132,6 @@
     "eslint/prefer-named-capture-group": "off",
     "eslint/prefer-object-has-own": "off",
     "eslint/prefer-promise-reject-errors": "off",
-    "eslint/prefer-regex-literals": "off",
     "eslint/prefer-template": "off",
     "eslint/preserve-caught-error": "off",
     "eslint/radix": "off",
@@ -366,7 +364,10 @@
     "anti-slop/no-unsafe-dictionary-type": "error",
     "anti-slop/no-widen-then-assert": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
-    "pane/no-bare-todo-number": "error"
+    "pane/lint-disable-hygiene": "error",
+    "pane/no-bare-todo-number": "error",
+    "pane/no-file-url-open-external": "error",
+    "pane/no-symlink-following-guard": "error"
   },
   "overrides": [
     {
@@ -384,9 +385,7 @@
       "files": [
         "frontend/src/**/*.{ts,tsx}",
         "main/src/**/*.ts",
-        "packages/runpane/src/**/*.ts",
-        "mobile/src/**/*.ts",
-        "mobile/scripts/**/*.mjs"
+        "packages/runpane/src/**/*.ts"
       ],
       "rules": {
         "typescript/no-require-imports": "error"
@@ -412,7 +411,60 @@
           {
             "allowConstantExport": true
           }
-        ]
+        ],
+        "pane/no-discarded-ipc-result": "error",
+        "pane/require-ime-safe-keydown": "error"
+      }
+    },
+    {
+      "files": [
+        "main/src/**/*.ts"
+      ],
+      "rules": {
+        "pane/no-bare-windows-spawn": "error"
+      }
+    },
+    {
+      "files": [
+        "main/src/daemon/client/connectionChecks.ts",
+        "main/src/daemon/sshRoute.ts",
+        "main/src/ipc/config.ts",
+        "main/src/services/agentUsageService.ts",
+        "main/src/services/archiveProcessTracker.ts",
+        "main/src/services/chatTabs/agentProcess.ts",
+        "main/src/services/devices/deviceJobs.ts",
+        "main/src/services/githubWatchClient.ts",
+        "main/src/services/machineHealth/otherApps.ts",
+        "main/src/services/machineHealth/processAttribution.ts",
+        "main/src/services/notify/notifyInstructions.ts",
+        "main/src/services/paneHomeSkill.ts",
+        "main/src/services/paneMcpRegistration.ts",
+        "main/src/services/repoFinder.ts",
+        "main/src/services/resourceMonitorService.ts",
+        "main/src/services/sessionImport/scan.ts",
+        "main/src/services/windowsKeepAwakeHelper.ts",
+        "main/src/utils/processTree.ts",
+        "main/src/utils/revealInFileManager.ts",
+        "main/src/utils/wslUtils.ts"
+      ],
+      "rules": {
+        "pane/no-bare-windows-spawn": "off"
+      }
+    },
+    {
+      "files": [
+        "main/src/ptyHost/**/*.ts",
+        "main/src/services/agentChat/**/*.ts",
+        "main/src/services/agentFarm/**/*.ts",
+        "main/src/services/autopilot/**/*.ts",
+        "main/src/services/browser/**/*.ts",
+        "main/src/services/loops/**/*.ts",
+        "main/src/services/machineHealth/**/*.ts",
+        "main/src/services/restartToUpdate/**/*.ts",
+        "main/src/services/sessionImport/**/*.ts"
+      ],
+      "rules": {
+        "pane/require-pane-error": "error"
       }
     }
   ]

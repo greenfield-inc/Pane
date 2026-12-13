@@ -4,6 +4,7 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { AsyncLocalStorage } from 'async_hooks';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
+import type { CallerOwner } from '../../../shared/types/remoteComputers';
 import { runpaneWaits } from '../services/agentStatus/midTurn';
 
 const invocationSignal = new AsyncLocalStorage<AbortSignal>();
@@ -12,8 +13,11 @@ export function paneCommandSignal(): AbortSignal | undefined {
   return invocationSignal.getStore();
 }
 
-/** A remote call: the Tailscale login of a caller who is not this computer's owner, and whether its device is paired Read only. */
-const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean }>();
+/**
+ * A remote call: the Tailscale login of a caller who is not this computer's owner, whether its device
+ * is paired Read only, and whether the transport proved it is one of the owner's own computers.
+ */
+const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean; owner: CallerOwner }>();
 
 const callerInvocation = new AsyncLocalStorage<PaneDaemonCaller>();
 
@@ -21,7 +25,7 @@ const callerInvocation = new AsyncLocalStorage<PaneDaemonCaller>();
  * Calls that hold the caller until something else happens (`runpane watch`, `panels wait`,
  * `notify`): while one is open, its tab is waiting, not mid-turn (agentStatus/midTurn.ts).
  */
-const RUNPANE_WAITING_CHANNELS = new Set(['runpane:workspace:wait', 'runpane:panels:wait', 'runpane:notify']);
+const RUNPANE_WAITING_CHANNELS = new Set(['runpane:workspace:wait', 'runpane:panels:wait', 'runpane:notify', 'runpane:messages:wait']);
 
 /** The agent's Pane and tab that sent the current request over the control socket; undefined for Pane's own UI. */
 export function paneCommandCaller(): PaneDaemonCaller | undefined {
@@ -46,6 +50,20 @@ export function teammatePaneCaller(): string | null {
 /** Whether the caller is a device paired Read only: a read it may run must also change nothing. */
 export function readOnlyPaneCaller(): boolean {
   return remoteInvocation.getStore()?.readOnly ?? false;
+}
+
+/**
+ * Whether the transport proved a remote caller is the owner's own full-access device
+ * (`PaneRemoteHttpApiServer.ownerOf`). False for local callers and for every caller it can't
+ * identify, which `teammatePaneCaller` reports as null like the owner.
+ */
+export function ownerDevicePaneCaller(): boolean {
+  return remoteInvocation.getStore()?.owner === 'own';
+}
+
+/** Whether a remote caller has the owner's Tailscale login, which proves nothing while a saved computer is turned off. */
+export function ownerLoginOffPaneCaller(): boolean {
+  return remoteInvocation.getStore()?.owner === 'login-off';
 }
 
 type PaneCommandObject = object;
@@ -133,7 +151,7 @@ export class PaneCommandRegistry {
     for (const guard of this.guards) guard(channel, args, callerInvocation.getStore());
 
     // A notify call waits for a person for hours; an update ends it like any other disconnect.
-    const mutation = !REMOTE_READ_CHANNELS.has(channel) && !channel.startsWith('runpane:update:') && channel !== 'runpane:notify';
+    const mutation = !REMOTE_READ_CHANNELS.has(channel) && !channel.startsWith('runpane:update:') && channel !== 'runpane:notify' && channel !== 'runpane:messages:wait';
     if (mutation && this.updateQuiescing) throw new PaneError('ERR_UPDATE_QUIESCING', 'Pane is saving this workspace for an update. The action was not sent.', 'Wait for the update to reconnect before submitting it.');
     const result = Promise.resolve(handler(...args));
     if (mutation) this.mutations.add(result);
@@ -155,8 +173,8 @@ export class PaneCommandRegistry {
   }
 
   /** Provenance is set by the HTTP transport, never by caller-supplied arguments. */
-  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
-    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false }, () => this.invoke(channel, args));
+  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; owner?: CallerOwner; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
+    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false, owner: from.owner ?? 'unknown' }, () => this.invoke(channel, args));
     return from.caller ? callerInvocation.run(from.caller, run) : run();
   }
 

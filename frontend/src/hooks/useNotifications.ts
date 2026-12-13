@@ -290,7 +290,7 @@ export function useNotifications() {
       prevAgentStatusRef.current = { ...agentStatus };
     });
     return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscription must be created once; the notify helpers read live state via refs
+    // oxlint-disable-next-line react/exhaustive-deps -- subscription must be created once; the notify helpers read live state via refs
   }, []);
 
   useEffect(() => {

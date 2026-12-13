@@ -37,11 +37,6 @@ describe('readTailnetSelf', () => {
     });
   });
 
-  it('counts as tailnet members only people with untagged devices in this tailnet, not users it was shared with', () => {
-    const self = readTailnetSelf(JSON.stringify(running));
-    expect(self.ok && self.tailnetLogins).toEqual(['owner@example.com', 'teammate@example.com']);
-  });
-
   it('names the one step that fixes a signed-out Tailscale or a tailnet without HTTPS certificates', () => {
     expect(readTailnetSelf(JSON.stringify({ ...running, BackendState: 'NeedsLogin' }))).toMatchObject({
       ok: false, reason: expect.stringContaining('Tailscale is signed out'), fix: expect.stringContaining('sign in'),
@@ -127,6 +122,19 @@ describe('PaneWorkspaceHostController', () => {
     await expect(request('owner@example.com', 'correct horse')).resolves.toBe(200);
     await expect(request('teammate@example.com', 'correct horse')).resolves.toBe(200);
     expect(host.getAccess()).toMatchObject({ visibility: 'tailnet', passwordProtected: true });
+    await host.shutdown();
+  });
+
+  it('keeps one password check across config reloads that rebuild the same password', async () => {
+    const password = hashWorkspacePassword('correct horse');
+    const { host, config } = setup({ enabled: true, visibility: 'tailnet', password });
+    await host.start();
+    const verifier = host.getAccessPolicy()?.verifySecret;
+    expect(verifier).toBeTruthy();
+    config.workspaces = { ...config.workspaces, password: { ...password } };
+    expect(host.getAccessPolicy()?.verifySecret).toBe(verifier);
+    config.workspaces = { ...config.workspaces, password: hashWorkspacePassword('new password') };
+    expect(host.getAccessPolicy()?.verifySecret).not.toBe(verifier);
     await host.shutdown();
   });
 

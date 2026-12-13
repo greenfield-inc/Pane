@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import type { MachineState } from '../../../shared/types/machineConnections';
 import type { NotifyItem } from '../../../shared/types/notify';
 import type { TodoListRow, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';

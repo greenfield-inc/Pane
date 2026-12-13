@@ -158,11 +158,13 @@ function RenameWorktreeDialog({ session, onClose }: { session: Session; onClose:
 }
 
 /** Asks for a new name and saves it with `save`, which throws to show why it failed. */
-export function RenameDialog({ noun, initialName, save, onClose }: {
+export function RenameDialog({ noun, initialName, save, onClose, selectOnOpen = false }: {
   noun: 'Pane' | 'Session';
   initialName: string;
   save: (name: string) => Promise<void>;
   onClose: () => void;
+  /** Opens with the name selected, so typing replaces it (the title's double-click, T-63 build 18 QA). */
+  selectOnOpen?: boolean;
 }) {
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
@@ -181,7 +183,8 @@ export function RenameDialog({ noun, initialName, save, onClose }: {
     <form onSubmit={event => { event.preventDefault(); void submit(); }}>
       <ModalHeader title={`Rename ${noun}`} />
       <ModalBody>
-        <Input label={`${noun} name`} autoFocus value={name} disabled={busy} onChange={event => setName(event.target.value)} fullWidth />
+        <Input label={`${noun} name`} autoFocus value={name} disabled={busy} onChange={event => setName(event.target.value)} fullWidth
+          onFocus={selectOnOpen ? event => event.currentTarget.select() : undefined} />
         {error && <p role="alert" className="mt-2 text-sm text-status-error">{error}</p>}
       </ModalBody>
       <ModalFooter>

@@ -137,7 +137,7 @@ export function relatedDocs(item: NotifyItem, entry?: AutopilotStackEntry): Rela
   const page = (label: string, url: string) => add({ key: `url:${url}`, kind: 'url', label, url, icon: 'globe', detail: urlDetail(url) });
   for (const link of item.links ?? []) {
     if ('path' in link) file(link.label, link.path);
-    else if ('url' in link) page(link.label, link.url);
+    else if ('url' in link && !('panel' in link)) page(link.label, link.url);
     // Another approval isn't a document: its card opens it.
   }
   for (const tab of entry?.tabs ?? []) {
@@ -174,16 +174,6 @@ export function cardState(item: NotifyItem | undefined): CardState {
     case 'info':
       return { kind: 'closed', message: 'An update. There is nothing to answer.' };
   }
-}
-
-/**
- * The approval screen's bottom bar: the options as buttons (two or fewer), "Pick one above"
- * (more), a text field (an open question), or nothing to press.
- */
-export function answerBar(model: DecisionModel, state: CardState): 'buttons' | 'pick' | 'text' | 'none' {
-  if (state.kind !== 'open' || !model.answerable) return 'none';
-  if (model.freeText) return 'text';
-  return model.options.length <= 2 ? 'buttons' : 'pick';
 }
 
 /** The document screen's back label: the item's Q-n, or its kind. */
