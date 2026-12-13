@@ -1,4 +1,4 @@
-import { nativeImage, session, WebContentsView, type NativeImage, type Session, type WebContents } from 'electron';
+import { nativeImage, session, WebContentsView, type Event, type NativeImage, type Rectangle, type Session, type WebContents } from 'electron';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_SUMMARY_CSP } from '../../../../shared/types/notify';
 import { attachDebugger } from '../debuggerLifetime';
@@ -26,13 +26,12 @@ const pages = new Map<string, string>();
 const NO_DNS_PREFETCH = ['--blink-settings=dnsPrefetchingEnabled=false'];
 
 /**
- * A bar, half black and half white, put under the part of a page that is kept once the page has loaded. A frame that
- * shows it was drawn after that, so it isn't an early or blank one. `user` styles win over the page's own.
+ * Magenta over everything a page shows, at any zoom or scroll. It is put on once the page has loaded and taken off
+ * again, so the frame after it is of the finished page and not an early or blank one. `user` styles win over the page's.
  */
-const BAR_HEIGHT = 12;
-// On the root, each of the first rule's properties would hold a fixed bar to the page instead of the screen.
-const BAR = `html{transform:none!important;translate:none!important;rotate:none!important;scale:none!important;perspective:none!important;contain:none!important;will-change:auto!important}
-html::after{content:""!important;display:block!important;position:fixed!important;inset:auto 0 0 0!important;width:auto!important;height:${BAR_HEIGHT}px!important;margin:0!important;border:0!important;padding:0!important;opacity:1!important;visibility:visible!important;transform:none!important;filter:none!important;animation:none!important;transition:none!important;clip-path:none!important;mask:none!important;z-index:2147483647!important;background:linear-gradient(90deg,#000 50%,#fff 50%)!important}`;
+const COVER = 'html::after{content:""!important;display:block!important;position:fixed!important;inset:-9999px!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;border:0!important;opacity:1!important;visibility:visible!important;transform:none!important;filter:none!important;animation:none!important;transition:none!important;clip-path:none!important;mask:none!important;mix-blend-mode:normal!important;z-index:2147483647!important;background:#f0f!important}';
+/** Added, rather than taking COVER away: removing a style didn't always repaint the page. */
+const UNCOVER = 'html::after{content:none!important}';
 
 let sealed: Session | undefined;
 let nextPage = 0;
@@ -57,15 +56,10 @@ function isBlank(pixels: Buffer): boolean {
   return true;
 }
 
-/** Whether a frame's last row is the bar. A page's own filter may have changed its colours, so either half may be the dark one. */
-function showsBar(frame: NativeImage): boolean {
-  const { width, height } = frame.getSize();
-  if (width !== PREVIEW_WIDTH || height <= PREVIEW_HEIGHT) return false;
-  const row = frame.crop({ x: 0, y: height - 1, width, height: 1 }).toBitmap();
-  const half = Math.floor(width / 2);
-  const side = (from: number) => row.subarray((from + 2) * 4, (from + half - 2) * 4);
-  const [left, right] = [side(0), side(half + 1)];
-  return isBlank(left) && isBlank(right) && Math.abs(left[0] - right[0]) > 100;
+/** Whether a frame is nothing but the cover: magenta, or green when the page inverts its colours. */
+function isCovered(pixels: Buffer): boolean {
+  const [blue, green, red] = pixels;
+  return isBlank(pixels) && Math.abs(red - blue) < 60 && Math.abs(red - green) > 100;
 }
 
 /**
@@ -78,15 +72,27 @@ async function capture(contents: WebContents, url: string, dark: boolean): Promi
   attachDebugger(contents);
   const send = (method: string, parameters: Record<string, JsonValue>) => contents.debugger.sendCommand(method, parameters);
   // An offscreen view in no window has no size of its own.
-  await send('Emulation.setDeviceMetricsOverride', { width: PAGE_WIDTH, height: Math.ceil(PAGE_HEIGHT) + BAR_HEIGHT, deviceScaleFactor: SCALE, mobile: true });
+  await send('Emulation.setDeviceMetricsOverride', { width: PAGE_WIDTH, height: Math.ceil(PAGE_HEIGHT), deviceScaleFactor: SCALE, mobile: true });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
   await contents.loadURL(url);
-  const finished = new Promise<NativeImage>((resolve) => {
-    contents.on('paint', (_event, _dirty, frame) => { if (showsBar(frame)) resolve(frame); });
+  /** The first frame from now on that is, or isn't, the cover. */
+  const nextFrame = (covered: boolean) => new Promise<{ tile: NativeImage; pixels: Buffer }>((resolve) => {
+    const look = (_event: Event, _dirty: Rectangle, frame: NativeImage) => {
+      const tile = frame.crop({ x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
+      const pixels = tile.toBitmap();
+      if (isCovered(pixels) !== covered) return;
+      contents.off('paint', look);
+      resolve({ tile, pixels });
+    };
+    contents.on('paint', look);
   });
-  await contents.insertCSS(BAR, { cssOrigin: 'user' });
-  const tile = (await finished).crop({ x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
-  return isBlank(tile.toBitmap()) ? undefined : tile.toJPEG(JPEG_QUALITY);
+  const cover = nextFrame(true);
+  await contents.insertCSS(COVER, { cssOrigin: 'user' });
+  await cover;
+  const finished = nextFrame(false);
+  await contents.insertCSS(UNCOVER, { cssOrigin: 'user' });
+  const { tile, pixels } = await finished;
+  return isBlank(pixels) ? undefined : tile.toJPEG(JPEG_QUALITY);
 }
 
 /** Ends the page's process and waits for that: the next page may be given the same process until it is gone. */

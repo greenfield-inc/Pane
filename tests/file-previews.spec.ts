@@ -95,7 +95,8 @@ for (const mode of ['desktop', 'headless'] as const) {
     const secret = path.join(pane.root, 'secret.css');
     writeFileSync(secret, 'html{background:red!important}');
 
-    const page = file('page.html', '<!doctype html><link rel="stylesheet" href="page.css"><h1>The plan</h1>');
+    // Wider than the screen at a fixed scale, so its layout is taller than what shows.
+    const page = file('page.html', '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="page.css"><h1>The plan</h1><div style="width:1400px">Wide</div>');
     file('page.css', 'html{background:green} @media (prefers-color-scheme:dark){html{background:red}}');
     const hostile = file('hostile.html', hostilePage(address, secret));
     const endless = file('endless.html', endlessPage());
