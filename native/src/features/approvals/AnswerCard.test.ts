@@ -111,7 +111,7 @@ it('offers no Send while the computer is away', () => {
 
 it('ignores a tap on an option or Send while the card has only just moved under the finger', () => {
   // SAFETY: miniReact's contexts hold their value.
-  const guard = TapGuard as unknown as { value: () => boolean };
+  const guard = TapGuard as unknown as { value: () => number | null };
   const always = guard.value;
   const tap = (testID: string) => {
     const button = find(testID);
@@ -121,7 +121,7 @@ it('ignores a tap on an option or Send while the card has only just moved under 
     onPress();
   };
   item = { ...item, ui: 'approve', questions: undefined };
-  guard.value = () => false;
+  guard.value = () => null;
   try {
     tap('answer-option-0-0');
     press('answer-option-0-0');
