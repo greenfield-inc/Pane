@@ -105,6 +105,17 @@ describe('createFilePreviews', () => {
     expect((await previews(fine, read(fine), false)).kind).toBe('image');
   });
 
+  it('checks a page crafted to be slow to search in no time', async () => {
+    const previews = createFilePreviews({ draw, shrink });
+    for (const part of ['data:image/a', 'data:image/a;', 'data:image/png;a=']) {
+      const file = write('crafted.html', part.repeat(Math.ceil(1024 * 1024 / part.length)));
+      const started = performance.now();
+      await previews(file, read(file), false);
+      // A few ms when bounded; minutes when not.
+      expect(performance.now() - started, part).toBeLessThan(2_000);
+    }
+  });
+
   it('goes on with the other pages in a folder after one that is slow to read', async () => {
     const previews = createFilePreviews({ draw, shrink });
     const [slow, next] = ['slow', 'next'].map(name => write(`${name}.html`, name));

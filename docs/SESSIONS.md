@@ -1493,7 +1493,8 @@ and answers with a small picture of it for the phone's grid:
   session of its own and no window, one at a time, in at most 4 seconds. A page that only
   scripts fill in comes out blank, so it has no preview.
 - An image over 50 megapixels has none, nor does a page or SVG with one inline as
-  a base64 PNG, JPEG, GIF or WebP. Other inline images aren't measured.
+  a base64 PNG, JPEG, GIF or WebP. Other inline images aren't measured, nor is one
+  whose size comes after its first 750 KB.
 - Pictures are kept in memory, up to 16 MB, by the content they were made from: a
   changed file, or a changed stylesheet or image in a page, gets a new one. A
   file that gave none is tried again after 10 minutes.

@@ -12,8 +12,8 @@ import { drawPage, PAGE_HEIGHT, shrinkImage } from './drawPage';
 const PREVIEW_LIMIT_BYTES = 200 * 1024;
 /** An image with more pixels than this isn't decoded. */
 const PIXEL_LIMIT = 50_000_000;
-/** An inline image in a page or an SVG, up to the part its size is read from. */
-const INLINE_IMAGE = /data:image\/([a-z.+-]+)[^,"'()<>\s]*;base64,([a-z0-9+/=]{0,1000000})/giu;
+/** An inline image in a page or an SVG, up to the part its size is read from. Every length is bounded: without that, a crafted page takes time that grows with the square of its size. */
+const INLINE_IMAGE = /data:image\/([a-z.+-]{1,20})(?:;[^,;"'()<>\s]{0,100}){0,4};base64,([a-z0-9+/=]{0,1000000})/giu;
 /** An image longer than this one way is drawn, not shrunk: its thumbnail would be large before it is cropped. */
 const SHRINK_ASPECT_LIMIT = 3;
 /** A request answers within this, inside the 8 seconds a phone waits. */
