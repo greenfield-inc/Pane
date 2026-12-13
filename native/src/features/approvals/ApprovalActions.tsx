@@ -24,7 +24,7 @@ export function QuestionActions({ actions }: { actions: readonly QuestionAction[
           <Button
             testID={action.testID}
             title={action.title}
-            variant={action.variant === 'danger' ? 'destructive' : 'primary'}
+            variant={action.variant === 'danger' ? 'destructive' : action.variant ?? 'secondary'}
             loading={action.loading}
             disabled={action.disabled}
             onPress={action.onPress}
