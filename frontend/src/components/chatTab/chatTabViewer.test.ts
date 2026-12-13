@@ -540,16 +540,16 @@ describe('a state heard while a read is on its way', () => {
     return { fake, viewer, say: (patch: Partial<ChatTabView>) => say({ ...fake.view(), transcript: undefined, ...patch }), reconnect: () => reconnect() };
   }
 
-  it.each([
+  it.each<[string, Partial<ChatTabView>]>([
     ['a permission the agent asks for', { status: 'blocked', permissions: [permission] }],
     ['the agent stopping', { status: 'stopped', problem: { code: 'exited', message: 'It stopped.', next: 'Restart it.', action: 'restart' } }],
-  ] as const)('keeps %s when the older answer lands last, and its messages still show', async (_, patch) => {
+  ])('keeps %s when the older answer lands last, and its messages still show', async (_, patch) => {
     const { fake, viewer, say, reconnect } = open();
     await settle();
     fake.append();
     const release = fake.deferGet();
     reconnect();
-    say(patch as Partial<ChatTabView>);
+    say(patch);
     release();
     await settle();
     expect(viewer.snapshot().view).toMatchObject(patch);
