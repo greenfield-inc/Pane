@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { useTheme } from '@/theme';
 import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
@@ -132,20 +133,22 @@ function ApprovalsRow({ row, sessionId }: { row: SessionApprovalRow; sessionId: 
   const closed = item.state === 'expired';
   const summary = item.answerSummary ?? item.closed?.reason;
   return (
-    <Pressable
-      testID={`answered-row-${item.id}`}
-      accessibilityRole="button"
-      accessibilityLabel={[closed ? 'Closed' : 'Answered', item.title, summary].filter(Boolean).join(', ')}
-      accessibilityHint="Opens the approval in full"
-      onPress={() => openSessionApproval(sessionId, { id: item.id, list: 'answered' })}
-      style={({ pressed }) => [styles.done, { borderBottomColor: colors.border, opacity: pressedOpacity(pressed) }]}
-    >
-      <View style={styles.mark}>{closed ? <Icon ios="minus.circle" android="do_not_disturb_on" size={15} /> : <Icon ios="checkmark" android="check" size={15} color={colors.success} />}</View>
-      <View style={styles.doneText}>
-        <Text variant="callout" numberOfLines={2}>{item.title}</Text>
-        {summary ? <Text variant="subhead" tone="muted" numberOfLines={2}>{summary}</Text> : null}
-      </View>
-    </Pressable>
+    <RowTouch>
+      <Pressable
+        testID={`answered-row-${item.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={[closed ? 'Closed' : 'Answered', item.title, summary].filter(Boolean).join(', ')}
+        accessibilityHint="Opens the approval in full"
+        onPress={() => openSessionApproval(sessionId, { id: item.id, list: 'answered' })}
+        style={({ pressed }) => [styles.done, { borderBottomColor: colors.border, opacity: pressedOpacity(pressed) }]}
+      >
+        <View style={styles.mark}>{closed ? <Icon ios="minus.circle" android="do_not_disturb_on" size={15} /> : <Icon ios="checkmark" android="check" size={15} color={colors.success} />}</View>
+        <View style={styles.doneText}>
+          <Text variant="callout" numberOfLines={2}>{item.title}</Text>
+          {summary ? <Text variant="subhead" tone="muted" numberOfLines={2}>{summary}</Text> : null}
+        </View>
+      </Pressable>
+    </RowTouch>
   );
 }
 

@@ -10,6 +10,7 @@ import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
 import { inTerminalMessage, replyStateLine, type ReplyTone } from '@/features/notify/notifyQuestions';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
@@ -200,7 +201,7 @@ function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive,
       </View>
     </View>
   );
-  return onArchive ? <SwipeRow testIDPrefix="approval" id={onArchive.swipeId} onArchive={onArchive.archive}>{content}</SwipeRow> : content;
+  return onArchive ? <SwipeRow testIDPrefix="approval" id={onArchive.swipeId} onArchive={onArchive.archive}>{content}</SwipeRow> : <RowTouch>{content}</RowTouch>;
 }
 
 /** A button under a row: an answer it sends, or (`opens`) the way into the approval. */

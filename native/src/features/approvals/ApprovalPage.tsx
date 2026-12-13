@@ -15,6 +15,7 @@ import { useNotifyCommand } from '@/features/notify/hooks';
 import { accepted, QuestionForm } from '@/features/notify/NotifySheet';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { Notice } from '@/features/panes/PaneKit';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { perfMark } from '@/features/perf/perfMarks';
 import { useTheme } from '@/theme';
 import { Segments, Text } from '@/ui';
@@ -181,7 +182,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} colors={[colors.accent]} progressBackgroundColor={colors.surfaceRaised} />}
       >
         {head}
-        {body}
+        <RowTouch>{body}</RowTouch>
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
       </UndoFrame>
