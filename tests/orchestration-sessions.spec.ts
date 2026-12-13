@@ -2859,11 +2859,11 @@ test('the New Session form shows a first message and a name, keeps the rest unde
   await expect(dialog).toHaveCount(0);
   const inputs = await page.evaluate(() => {
     // SAFETY: installSessionsFixture adds this control before the app loads.
-    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => Array<Record<string, unknown>> } };
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => Array<{ openingPrompt?: string; goal?: string; nameFromFirstMessage?: boolean; customResume?: null }> } };
     return mockWindow.__paneTestElectronMock.getOrchestrationCreateInputs();
   });
   expect(inputs).toHaveLength(2);
-  expect(inputs[0]).not.toHaveProperty('openingPrompt');
+  expect(inputs[0].openingPrompt).toBeUndefined();
   expect(inputs[0].goal).toBeUndefined();
   expect(inputs[1]).toMatchObject({
     openingPrompt: "Pane sent this once, with the person's first message from New Session:\n\nClose the refund backlog.\nStart with the oldest.",

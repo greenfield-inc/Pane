@@ -62,6 +62,13 @@ export function textBlocked(target: FirstMessageTarget): string | undefined {
   return `${where} this Session starts in a terminal whose shell (PowerShell or cmd) can't take a first message. Turn on Chat tabs in Settings › AI & Agents${target.here ? '' : ` on ${target.machineName}`}, or create it without one and send the message once it opens.`;
 }
 
+/** What a typed prompt adds to the create, or why the create has to wait. */
+export interface FirstMessageRequest {
+  openingPrompt?: string;
+  customResume: CustomCommandResume | null;
+  blocked?: string;
+}
+
 /**
  * What the classic New Session form's prompt adds to its create. Typed text rides as the opening
  * prompt, which the Session's agent is sent once when it is ready. A custom resume command starts
@@ -74,7 +81,7 @@ export function firstMessageRequest({ message, customResume, launchEdited }: {
   customResume: CustomCommandResume | null;
   /** The person changed the launch fields, so the custom resume is their choice, not a default. */
   launchEdited: boolean;
-}): { openingPrompt?: string; customResume: CustomCommandResume | null; blocked?: string } {
+}): FirstMessageRequest {
   const openingPrompt = newSessionFirstMessagePrompt(message);
   if (!openingPrompt) return { customResume };
   if (customResume && launchEdited) {

@@ -202,7 +202,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
       await onCreate({
         agent,
         name: name.trim() || undefined,
-        ...(request.openingPrompt ? { openingPrompt: request.openingPrompt } : {}),
+        openingPrompt: request.openingPrompt,
         launchCommand,
         profile,
         customResume: request.customResume,
