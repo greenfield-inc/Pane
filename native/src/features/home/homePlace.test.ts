@@ -56,7 +56,7 @@ describe('Home’s place after a Session on another machine was open', () => {
     for (const seen of place!.rows) {
       const keys = [seen.key, ...all.filter(key => key !== seen.key)];
       // The rows around it moved by one at most.
-      expect(Math.abs(offsetIn(place, keys)! - place!.offset)).toBeLessThanOrEqual(ROW);
+      expect(Math.abs(offsetIn(place, keys)! - (5 * ROW + 30))).toBeLessThanOrEqual(ROW);
     }
   });
 

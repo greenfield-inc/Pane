@@ -11,7 +11,6 @@ interface SeenRow {
  * rows can be missing, arrive late or have moved.
  */
 export interface HomePlace {
-  offset: number;
   rows: readonly SeenRow[];
 }
 
@@ -25,7 +24,7 @@ export function placeAt(keys: readonly string[], offset: number, height: number,
     const next = positionOf(index + 1);
     if (next === undefined || next > offset) rows.push({ key, index, top: position - offset });
   }
-  return { offset, rows };
+  return rows.length > 0 ? { rows } : undefined;
 }
 
 /**
@@ -42,4 +41,16 @@ export function rowToHold(place: HomePlace | undefined, keys: readonly string[])
   }).sort((a, b) => a.moved - b.moved);
   const held = found[Math.floor((found.length - 1) / 2)];
   return held && { index: held.index, viewOffset: held.viewOffset };
+}
+
+/** Scroll positions this close are the same one. */
+const SAME = 2;
+
+/** Whether a list scrolled to `offset` is where holding `place` puts it: at its end when it is too short to go that far, at its top while none of the rows is listed. */
+export function showsPlace(place: HomePlace | undefined, keys: readonly string[], offset: number, list: { contentLength: number; scrollLength: number; positionAtIndex(index: number): number | undefined }): boolean {
+  if (!place) return false;
+  const row = rowToHold(place, keys);
+  const target = row ? (list.positionAtIndex(row.index) ?? 0) - row.viewOffset : 0;
+  const end = Math.max(0, list.contentLength - list.scrollLength);
+  return Math.abs(offset - target) <= SAME || (target > end && Math.abs(offset - end) <= SAME);
 }

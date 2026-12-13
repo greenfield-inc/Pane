@@ -221,8 +221,6 @@ export function HomeScreen() {
             estimatedItemSize={83}
             extraData={[now, openNow, chipMachines]}
             {...scroll.start}
-            onScrollBeginDrag={scroll.onScrollBeginDrag}
-            onScrollToTop={scroll.onScrollToTop}
             onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
