@@ -14,11 +14,12 @@ import { DialogSection, DialogSheet, Notice, SheetButton } from '@/features/pane
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
-import { setBoxText, useApprovalReply } from './replyDrafts';
+import { useApprovalReply } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
 import { type AnsweredHere, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
-import { answerBoxes, ownWordsBox } from '@/features/approvals/answerInPlace';
+import { answerBoxes, askedTitle, ownWordsBox } from '@/features/approvals/answerInPlace';
 import { summaryItemId } from '@/features/approvals/approvals';
+import { ChangedLine } from '@/features/approvals/ChangedLine';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
 import { useReplyUploads } from '@/features/approvals/ReplyUploads';
 import { useCardVoice } from '@/features/approvals/ReplyVoice';
@@ -299,7 +300,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
               testID={`notify-suggestion-${index}`}
               accessibilityRole="button"
               // A suggestion is a starting point: it fills the box, and Send answers.
-              onPress={() => setBoxText(reply.card, 'reply', suggestion)}
+              onPress={() => reply.suggest(suggestion)}
               style={({ pressed }) => [styles.chip, block, pressed && { backgroundColor: theme.colors.surfacePressed }]}
             >
               <Text variant="subhead">{suggestion}</Text>
@@ -307,8 +308,9 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
           ))}
         </View>
       ) : null}
+      {reply.changed ? <ChangedLine onKeep={reply.keep} /> : null}
       {replies ? (
-        <ReplyBox testID="notify-reply" card={reply.card} box="reply" label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
+        <ReplyBox testID="notify-reply" card={reply.card} box="reply" asked={askedTitle(item)} label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
           canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} dictatesByController />
       ) : null}
     </>

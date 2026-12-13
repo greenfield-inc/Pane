@@ -16,6 +16,7 @@ import { answerBoxes, leftLine, placedQuestions, replyBesideAnswers, sendLabel, 
 import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
+import { ChangedLine } from './ChangedLine';
 import { questionStep } from './approvalRules';
 import { linkIcon, OLDER_MACHINE_NOTE } from './approvals';
 import type { useReplyUploads } from './ReplyUploads';
@@ -53,7 +54,11 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
   const noted = Boolean(item.readyAgain || replyStatus(item) || mainTabLink(item.links));
   const choices: (NotifyChoice & { on: boolean; recommended?: boolean })[] = question.options.map(option => ({ ...asked?.choices.find(choice => choice.label === option.label), ...option }));
   const pick = (label: string, on: boolean) => {
-    if (item.ui === 'ask') return reply.suggest(on ? '' : label);
+    if (item.ui === 'ask') {
+      reply.suggest(on ? '' : label);
+      if (target?.itemId === item.id) setTarget(null);
+      return;
+    }
     const asksWords = reply.pick(question.at, on ? '' : label);
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
     // The box being typed into belongs to the answer this pick replaces.
@@ -89,7 +94,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
           <Text testID="notify-detail" selectable variant="subhead" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
         </View>
       ) : null}
-      {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{leftLine(question)}</Text> : null}
+      {question.changed ? <View style={styles.changed}><ChangedLine onKeep={reply.keep} /></View> : !question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{leftLine(question)}</Text> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={title ?? item.title} testID={`notify-question-${at}`} style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
         {choices.map((choice, index) => (
           <Option key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
@@ -107,7 +112,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
           <Words testID="notify-reply-beside" text={together.text} empty="" disabled={busy} onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
         </View>
       ) : null}
-      {strandedWords(item, reply.draft).map(({ box, text }) => <View key={box} style={styles.together}><StrandedWords card={reply.card} box={box} text={text} /></View>)}
+      {strandedWords(item, reply.draft).map(({ box, text, why }) => <View key={box} style={styles.together}><StrandedWords card={reply.card} box={box} text={text} why={why} /></View>)}
       {receipts.length > 0 ? <View style={styles.together}><UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} /></View> : null}
     </View>
   );
@@ -220,6 +225,7 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
 }
 
 const styles = StyleSheet.create({
+  changed: { paddingHorizontal: 16, paddingBottom: 12 },
   left: { paddingHorizontal: 16, paddingBottom: 8, fontWeight: '600' },
   fill: { flex: 1, minWidth: 0 },
   gap: { height: 14 },

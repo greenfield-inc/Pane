@@ -31,6 +31,7 @@ vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { 
 
 const { AnswerCard } = await import('./AnswerCard');
 const { TapGuard } = await import('./tapGuard');
+const { setBoxText } = await import('@/features/notify/replyDrafts');
 
 let count = 0;
 let item: NotifyItem;
@@ -131,4 +132,20 @@ it('ignores a tap on an option or Send while the card has only just moved under 
   }
   tap(`answer-send-${item.id}`);
   expect(phone.sent).toEqual([{ picks: ['Approve'] }]);
+});
+
+it('holds an open question’s reply once the question is reworded, says so, and sends it when kept', () => {
+  const asked = { id: item.id, source: item.source, createdAt: 1, state: 'waiting', ui: 'ask' } as const;
+  item = { ...asked, title: 'Run it on staging?' };
+  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Yes, go ahead', undefined, item.title);
+  expect(find('answer-changed')).toBeUndefined();
+  item = { ...asked, title: 'Run it on production?' };
+  expect(words('answer-changed')).toContain('The question changed after you wrote this');
+  expect(words('answer-own-0')).toBe('Yes, go ahead');
+  press(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([]);
+  press('answer-changed-keep');
+  expect(find('answer-changed')).toBeUndefined();
+  press(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([{ picks: [], text: 'Yes, go ahead' }]);
 });

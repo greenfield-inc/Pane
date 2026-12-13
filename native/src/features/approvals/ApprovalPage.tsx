@@ -29,7 +29,7 @@ import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
 import { boxStands } from './answerInPlace';
 import { AskBox } from './AskBox';
-import { useAnswering } from './Answering';
+import { useAnswering, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
@@ -80,6 +80,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     typing?.done();
   });
   useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
+  // As on the Session's tab: an open question's words stay in the reply box, held.
+  useRetitled(answering?.item, () => stopAnswering());
   // The A that opened this item (+ or a row) can't also answer it.
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });

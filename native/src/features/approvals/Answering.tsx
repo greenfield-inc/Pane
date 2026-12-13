@@ -1,10 +1,10 @@
-import { createContext, use, useState, type ReactNode } from 'react';
+import { createContext, use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 
 import type { NotifyItem } from '@shared/types/notify';
 
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 
-import type { AnswerTarget } from './answerInPlace';
+import { askedTitle, type AnswerTarget } from './answerInPlace';
 
 /** A question to bring into view: a tap on an unfinished Send asks for it, each tap anew. */
 interface Wanted {
@@ -53,4 +53,17 @@ export function useAnswering(items: readonly NotifyItem[]): { item: NotifyItem; 
   const target = value?.target;
   const item = target && items.find(candidate => candidate.id === target.itemId && candidate.state === 'waiting');
   return item ? { item, target, done: () => value.setTarget(null) } : null;
+}
+
+/** Calls `onChange` when the open question being answered is reworded. A question with options has boxes named by its title (`boxStands`). */
+export function useRetitled(item: NotifyItem | undefined, onChange: () => void): void {
+  const id = item?.id;
+  const title = item && askedTitle(item);
+  const before = useRef({ id, title });
+  const changed = useEffectEvent(onChange);
+  useEffect(() => {
+    const last = before.current;
+    before.current = { id, title };
+    if (id === last.id && title !== undefined && last.title !== undefined && title !== last.title) changed();
+  }, [id, title]);
 }

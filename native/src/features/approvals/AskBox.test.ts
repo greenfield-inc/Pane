@@ -25,7 +25,7 @@ vi.mock('./ReplyVoice', () => ({ useCardVoice: (_card: string, _boxes: unknown, 
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: unknown, reply: Reply) => ({ busy: false, send: () => { const { answer, sent } = reply.read(); phone.sent.push(answer); phone.land = () => reply.clear(sent); } }) }));
 
 const { AskBox } = await import('./AskBox');
-const { addBoxWords, draftOf, setBoxText } = await import('@/features/notify/replyDrafts');
+const { addWords, draftOf, setBoxText, startLanding } = await import('@/features/notify/replyDrafts');
 
 const item: NotifyItem = { id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'A' }] };
 const card = 'approval/h/q/ask';
@@ -35,7 +35,7 @@ beforeEach(() => {
   setBoxText(card, 'reply', 'Is this safe');
   draw(createElement(AskBox, { item }));
   // Send ends the recording: its words land, then the sender runs, with no render between.
-  addBoxWords(card, 'reply', 'on production tonight?');
+  startLanding({ card, box: 'reply' }, () => item).land(addWords('on production tonight?'));
   phone.deliver();
 });
 

@@ -31,7 +31,7 @@ vi.mock('./ApprovalActions', () => ({ ApprovalActions: 'ApprovalActions' }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./AskBox', () => ({}));
-vi.mock('./Answering', () => ({ useAnswering: () => null }));
+vi.mock('./Answering', () => ({ useAnswering: () => null, useRetitled: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
 vi.mock('./QuestionsPart', () => ({ asksQuestions: () => true, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));

@@ -19,7 +19,7 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { replacedPick, targetLabel, type AnswerTarget } from './answerInPlace';
+import { askedTitle, replacedPick, targetLabel, type AnswerTarget } from './answerInPlace';
 import { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
@@ -36,7 +36,8 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const text = boxText(reply.draft, target.box);
   // Words of the person's own stand in place of a pick; an option's own words belong to it.
   const replaces = replacedPick(item, target);
-  const voice = useReplyVoice(reply.card, target.box, replaces);
+  const asked = target.box === 'reply' ? askedTitle(item) : undefined;
+  const voice = useReplyVoice(reply.card, target.box, replaces, asked);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);
@@ -47,7 +48,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const ready = dictating || receipts.length > 0 || Boolean(text.trim());
   // Closing ends a recording and keeps its words (useReplyVoice), and a file on its way still lands on the card.
   const keep = () => {
-    if (!dictating) setBoxText(reply.card, target.box, text, replaces);
+    if (!dictating) setBoxText(reply.card, target.box, text, replaces, asked);
     onDone();
   };
   const ripple = { color: chat.border, borderless: true, radius: 22 };
@@ -69,7 +70,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
         onChangeText={next => {
-          if (!dictating) setBoxText(reply.card, target.box, next, replaces);
+          if (!dictating) setBoxText(reply.card, target.box, next, replaces, asked);
         }}
         editable={!dictating}
         multiline
@@ -95,7 +96,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
       {sheets.saved ? <VoiceSavedNotice /> : null}
       {voice.error ? <VoiceMessage testID="answer-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, replaces)} />
+      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, replaces, asked)} />
       {uploads.pickError ? <Text testID="answer-attach-error" variant="footnote" tone="danger" onPress={uploads.clearPickError}>{uploads.pickError}</Text> : null}
     </View>
   );

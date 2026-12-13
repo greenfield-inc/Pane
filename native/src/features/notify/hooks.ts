@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
-import type { NotifyRemoteCommand, NotifySharedState } from '@shared/types/notify';
+import type { NotifyItem, NotifyRemoteCommand, NotifySharedState } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
@@ -9,7 +9,7 @@ import { sendToMachine, useMachineCommand, useMachineQuery } from '@/daemon/mach
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
 import { waitingQuestions } from './notifyQuestions';
-import { restoreSentDraft } from './replyDrafts';
+import { cardOf, restoreSentDraft } from './replyDrafts';
 
 const SNAPSHOT = 'notify:remote-snapshot';
 
@@ -20,6 +20,15 @@ export function useNotifyShared() {
   const shared = useInvokeQuery<NotifySharedState>(SNAPSHOT);
   useDaemonEvent('notify:shared-changed', () => void queryClient.invalidateQueries({ queryKey: [profile.id, SNAPSHOT] }));
   return shared;
+}
+
+/** Finds a card's approval as it is when called, for work that outlives the render it started in. */
+export function useItemOfCard(): (card: string) => NotifyItem | undefined {
+  const { profile } = useDaemon();
+  const items = useNotifyShared().data?.items;
+  const latest = useRef(items);
+  useEffect(() => { latest.current = items; });
+  return card => latest.current?.find(item => cardOf(profile.id, item.id) === card);
 }
 
 /**

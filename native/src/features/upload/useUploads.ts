@@ -35,7 +35,14 @@ export interface UploadTarget {
   card: string;
   box: string;
   paneId: string;
-  onUploaded: (path: string) => void;
+  /** Called for each file as it starts. Its `land` gets the path; `end` says none will come; `again` is a Retry. */
+  start: () => FileLanding;
+}
+
+interface FileLanding {
+  land: (path: string) => void;
+  end: () => void;
+  again: () => void;
 }
 
 interface Job {
@@ -43,6 +50,7 @@ interface Job {
   controller: AbortController;
   nudge: (() => void) | null;
   target?: UploadTarget;
+  landing?: FileLanding;
 }
 
 /**
@@ -103,11 +111,12 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
         }),
       });
       update(id, { state: 'done', receivedBytes: job.file.size, paused: false });
-      (job.target?.onUploaded ?? delivered.current)(path);
+      (job.landing?.land ?? delivered.current)(path);
       setTimeout(() => remove(id), DONE_VISIBLE_MS);
     } catch (error) {
       if (job.controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
+      job.landing?.end();
       update(id, { state: 'failed', paused: false, error: message });
     }
   };
@@ -117,25 +126,23 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
     queues.current.set(line, (queues.current.get(line) ?? Promise.resolve()).then(() => run(id)));
   };
 
-  /** Resolves to whether any file was chosen. */
-  const attach = async (source: AttachSource, target?: UploadTarget): Promise<boolean> => {
+  const attach = async (source: AttachSource, target?: UploadTarget) => {
     setPickError(null);
     let files: PickedFile[];
     try {
       files = await pickFiles(source);
     } catch (error) {
       setPickError(error instanceof Error ? error.message : String(error));
-      return false;
+      return;
     }
     attachFiles(files, target);
-    return files.length > 0;
   };
 
   /** Uploads files already on the phone: a drop, a paste or a share. */
   const attachFiles = (files: readonly PickedFile[], target?: UploadTarget) => {
     for (const file of files) {
       const id = createUploadId();
-      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target });
+      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target?.start() });
       setReceipts(current => [...current, {
         id,
         name: file.name,
@@ -154,7 +161,9 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   };
 
   const cancel = (id: string) => {
-    jobs.current.get(id)?.controller.abort();
+    const job = jobs.current.get(id);
+    job?.controller.abort();
+    job?.landing?.end();
     remove(id);
   };
 
@@ -166,6 +175,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       job.nudge();
       return;
     }
+    job.landing?.again();
     update(id, { state: 'queued', error: null });
     enqueue(id);
   };
@@ -174,7 +184,10 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   useEffect(() => {
     const running = jobs.current;
     return () => {
-      for (const job of running.values()) job.controller.abort();
+      for (const job of running.values()) {
+        job.controller.abort();
+        job.landing?.end();
+      }
     };
   }, []);
 
