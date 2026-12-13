@@ -207,6 +207,21 @@ it('sends only what stood when Send was pressed, and the words it waited for', a
   expect(said).toEqual(['Your answer changed, so it wasn’t sent. Check it and press Send again.']);
 });
 
+it.each([
+  ['reworded by a relay, which keeps its version', { title: 'Drop the production database?' }],
+  ['updated to a new version', { version: 2 }],
+])('sends nothing when the approval was %s after Send was pressed, and keeps the words', async (_how, change) => {
+  for (const box of ['reply', undefined]) {
+    phone.item = item = { ...item, id: `q-${++count}`, title: 'Run the migration?', version: 1 };
+    phone.said = [];
+    reply().pick(0, 'Approve');
+    const { sent, said } = await pressSend(() => { phone.item = item = { ...item, ...change }; }, box);
+    expect(sent).toEqual([]);
+    expect(said).toEqual(['This approval changed, so nothing was sent. Check it and press Send again.']);
+    expect(JSON.stringify(reply().draft)).toContain('hello');
+  }
+});
+
 it('sends nothing when a pick goes back as the words land', async () => {
   reply().pick(0, 'Approve');
   const place = { card: reply().card, box: ownWordsBox(item, 0), replaces: 0 };
