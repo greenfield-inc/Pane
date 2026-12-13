@@ -2,7 +2,7 @@ import path from 'path';
 import { forgetTab } from '../tabListener';
 import { PaneError } from '../../../../shared/paneError';
 import { getAppDirectory } from '../../utils/appDirectory';
-import { getPaneEventSink } from '../../core/runtime';
+import { getPaneDaemonEventSink, getPaneEventSink } from '../../core/runtime';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
 import { app } from 'electron';
@@ -107,6 +107,7 @@ export function getChatTabManager(): ChatTabManager {
       } },
     }),
     send: (channel, payload) => getPaneEventSink().send(channel, payload),
+    sendRemote: (channel, view) => getPaneDaemonEventSink().send(channel, view),
     spoolDirectory: path.join(getAppDirectory(), 'chat-tabs'),
     // The same agent-status stream terminal agent tabs feed: Session live activity,
     // update holds and keep-awake follow chat tabs too.

@@ -238,6 +238,13 @@ async function prompt({ params, client }) {
       await say('Done.');
       return { stopReason: 'end_turn' };
     }
+    // "think <ms> <text>": a model's time to first token, then the plain echo.
+    if (word === 'think') {
+      await new Promise(resolve => setTimeout(resolve, Number(rest[0] ?? 0)));
+      if (session.cancelled) return { stopReason: 'cancelled' };
+      await say(`You said: ${text}`);
+      return { stopReason: 'end_turn' };
+    }
     if (word === 'hold') {
       const toolCallId = `tool-${randomUUID()}`;
       await send({ sessionUpdate: 'tool_call', toolCallId, title: `sleep ${rest[0] ?? 0}`, kind: 'execute', status: 'in_progress', rawInput: { command: `sleep ${rest[0] ?? 0}` } });

@@ -350,7 +350,10 @@ Notes tab.
 ACP adapter in a host-owned process (`main/src/services/chatTabs/`). The host
 saves a secret-free launch and the ACP session ID, reloads the conversation on
 restart, keeps a bounded transcript window with older messages paged from disk,
-and publishes `chat-tab:state` and `chat-tab:event` to every client. Clients
+and publishes `chat-tab:view` and `chat-tab:event` to every client (older remote
+clients also get each view as `chat-tab:state`; this desktop's own window doesn't).
+A send the idle agent takes at once is published as one view, already out of the
+queue. Clients
 send `chat-tab:*` commands through the shared registry; none of them owns the
 process.
 

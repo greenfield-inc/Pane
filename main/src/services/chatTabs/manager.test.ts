@@ -457,16 +457,52 @@ describe('chat tab manager', () => {
     expect(stateReads).toHaveBeenCalledTimes(1);
   });
 
-  it('sends older clients the views of only the agents their decoder accepts (review F-1)', async () => {
-    const { manager, store, directory, sent } = harness();
+  it('sends older remote clients the views of only the agents their decoder accepts, and never this desktop\'s renderer (review F-1, T-210)', async () => {
+    const remote: ChatTabView[] = [];
+    const { manager, store, directory, sent } = harness(new MemoryStore(), {}, undefined, { sendRemote: (_channel, view) => remote.push(view) });
     store.add('claude-tab', newTab(directory));
     store.add('opencode-tab', { agent: 'opencode', launch: { kind: 'agent' }, cwd: directory, status: 'starting' });
     await manager.ensure('claude-tab');
     await manager.ensure('opencode-tab');
-    // SAFETY: chat-tab:view and chat-tab:state carry ChatTabViews.
+    // SAFETY: chat-tab:view carries ChatTabViews.
     const panels = (channel: string) => new Set(sent.filter(entry => entry.channel === channel).map(entry => (entry.payload as ChatTabView).panelId));
     expect(panels('chat-tab:view')).toEqual(new Set(['claude-tab', 'opencode-tab']));
-    expect(panels('chat-tab:state')).toEqual(new Set(['claude-tab']));
+    expect(sent.some(entry => entry.channel === 'chat-tab:state')).toBe(false);
+    expect(new Set(remote.map(view => view.panelId))).toEqual(new Set(['claude-tab']));
+  });
+
+  it('publishes one view for a send the idle agent takes at once, with the message already out of the queue (T-210)', { timeout: 30_000 }, async () => {
+    const { manager, store, directory, sent } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    await expect.poll(() => manager.view('p1').status, { timeout: 10_000 }).toBe('idle');
+    const from = sent.length;
+    manager.send('p1', { operationId: 'op-once', text: 'hold 1' });
+    // SAFETY: chat-tab:view carries ChatTabViews.
+    const views = sent.slice(from).filter(entry => entry.channel === 'chat-tab:view').map(entry => entry.payload as ChatTabView);
+    expect(views).toHaveLength(1);
+    expect(views[0].queue ?? []).toEqual([]);
+    expect(views[0].status).toBe('working');
+    // The user's message reaches viewers before the view that shows the turn working.
+    const firstUserEvent = sent.slice(from).findIndex(entry => entry.channel === 'chat-tab:event');
+    expect(firstUserEvent).toBeGreaterThanOrEqual(0);
+    expect(firstUserEvent).toBeLessThan(sent.slice(from).findIndex(entry => entry.channel === 'chat-tab:view'));
+    await expect.poll(() => manager.receipt('p1', 'op-once')?.state, { timeout: 10_000 }).toBe('completed');
+  });
+
+  it('still publishes a send that waits, with its queue entry, while the agent works (T-210)', { timeout: 30_000 }, async () => {
+    const { manager, store, directory, sent } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'op-busy', text: 'hold 30' });
+    await expect.poll(() => manager.view('p1').status, { timeout: 10_000 }).toBe('working');
+    const from = sent.length;
+    manager.send('p1', { operationId: 'op-wait', text: 'after' });
+    // SAFETY: chat-tab:view carries ChatTabViews.
+    const views = sent.slice(from).filter(entry => entry.channel === 'chat-tab:view').map(entry => entry.payload as ChatTabView);
+    expect(views).toHaveLength(1);
+    expect(views[0].queue?.map(item => item.operationId)).toEqual(['op-wait']);
+    await manager.cancel('p1');
   });
 
   it('explains a signed-out agent and does not retry by itself', async () => {
@@ -836,6 +872,22 @@ describe('chat tab manager', () => {
     await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 5000 }).toBe('completed');
     expect(userTexts(manager.view('p1'))).toEqual(['slow', 'third', 'second']);
     expect(() => manager.sendNow('p1', 'op-3')).toThrow(expect.objectContaining({ code: 'CHAT_NOT_QUEUED' }));
+  });
+
+  it('Send now on an agent without steering that waits for an approval publishes one view: the new queue, the approval withdrawn (T-210)', async () => {
+    const { manager, store, directory, sent } = harness(new MemoryStore(), { SCRIPTED_AGENT_NO_STEERING: '1' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'op-1', text: 'permission' });
+    await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
+    const from = sent.length;
+    manager.send('p1', { operationId: 'op-2', text: 'second', now: true });
+    // SAFETY: chat-tab:view carries ChatTabViews.
+    const views = sent.slice(from).filter(entry => entry.channel === 'chat-tab:view').map(entry => entry.payload as ChatTabView);
+    expect(views).toHaveLength(1);
+    expect(views[0].queue.map(item => item.operationId)).toEqual(['op-2']);
+    expect(views[0].permissions).toEqual([]);
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state, { timeout: 5000 }).toBe('completed');
   });
 
   it('editQueued changes what is delivered and keeps the message\'s images', async () => {
