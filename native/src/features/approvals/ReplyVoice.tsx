@@ -9,7 +9,7 @@ import { VoiceAudio } from '@/features/voice/VoiceAudio';
 import { showToast } from '@/ui/toast';
 
 import { useItemOfCard } from '../notify/hooks';
-import { addWords, readDraft, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
+import { addWords, draftOf, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
 
 type Voice = ReturnType<typeof useVoiceDictation>;
 interface Target { card: string; box: ReplyBoxName; landing: Landing }
@@ -43,13 +43,13 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
     const asOf = send ? pressed.current : null;
-    const before = readDraft(target.card);
+    const before = draftOf(target.card);
     if (words) target.landing.land(addWords(words));
     else target.landing.end();
     if (!asOf) return;
     // That Send was for the card as it looked then, and these words. Anything else on it now, such as a pick that went back, waits for another.
     if (!words) showToast({ message: 'Nothing was heard, so nothing was sent.', duration: UNSENT_MS });
-    else if (!sameDraft(before, asOf) || readDraft(target.card).picks.join('\n') !== asOf.picks.join('\n')) showToast({ message: 'Your answer changed, so it wasn’t sent. Check it and press Send again.', duration: UNSENT_MS });
+    else if (!sameDraft(before, asOf) || draftOf(target.card).picks.join('\n') !== asOf.picks.join('\n')) showToast({ message: 'Your answer changed, so it wasn’t sent. Check it and press Send again.', duration: UNSENT_MS });
     else senders.get(target.card)?.at(-1)?.();
   });
   // Refused, thrown away, nothing heard, or this computer left: no words are coming.
@@ -60,7 +60,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const shared: Voice = {
     ...voice,
     start: (mode, confirmMs) => { pressed.current = null; return voice.start(mode, confirmMs); },
-    finish: (send = false) => { if (send && target) pressed.current = readDraft(target.card); voice.finish(send); },
+    finish: (send = false) => { if (send && target) pressed.current = draftOf(target.card); voice.finish(send); },
   };
   return (
     <Context value={{ voice: shared, target, take, senders }}>
