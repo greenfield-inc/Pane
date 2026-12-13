@@ -90,7 +90,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
 
   const head = (
     <>
-      <ApprovalHead item={shownItem} machine={profile.label} now={now} showsContext={part === 'questions'} />
+      {/* Typing leaves the room to the question. */}
+      {answering ? null : <ApprovalHead item={shownItem} machine={profile.label} now={now} showsContext={part === 'questions'} />}
       {item.asSent && part === 'activity' ? (
         <View style={styles.tidied}>
           <Text testID="approval-tidied" variant="rowDetail" tone="muted">Tidied by Pane</Text>
@@ -125,7 +126,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   let body: ReactNode;
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
   else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} fixing={pending === 'fix-reply'} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />;
-  else if (!waiting) body = <SentPart item={item} undoing={pending === 'undo'} onUndo={() => command.mutate([{ type: 'undo', id: item.id }])} />;
+  else if (!waiting) body = <SentPart item={item} undoing={pending === 'undo'} onUndo={asksQuestions(item) ? undefined : () => command.mutate([{ type: 'undo', id: item.id }])} />;
   else if (steps) body = <QuestionsPart item={item} reply={reply} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
@@ -173,7 +174,9 @@ function ApprovalHead({ item, machine, now, showsContext }: { item: NotifyItem; 
   const slot = useMachines().find(candidate => candidate.current)?.slot ?? 0;
   const [whole, setWhole] = useState(false);
   const { target } = connectedLink(item, machine);
-  const origin = [approvalFrom(item), machine, rowTime(item.createdAt, now)].join(' · ');
+  const from = approvalFrom(item);
+  const where = `${machine} · ${rowTime(item.createdAt, now)}`;
+  const origin = `${from} · ${where}`;
   const openOrigin = target && (() => {
     if (target.kind === 'session') router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
     else if (target.kind === 'pane') router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
@@ -183,7 +186,9 @@ function ApprovalHead({ item, machine, now, showsContext }: { item: NotifyItem; 
     <View style={styles.head}>
       <Pressable testID="approval-origin" accessibilityRole={openOrigin ? 'link' : 'text'} accessibilityLabel={openOrigin ? `Open ${origin}` : origin} disabled={!openOrigin} hitSlop={10} onPress={openOrigin ?? undefined} style={styles.origin}>
         <View style={[styles.dot, { backgroundColor: theme.machine[slot % theme.machine.length] }]} />
-        <Text variant="rowDetail" tone="muted" numberOfLines={1} style={styles.shrink}>{origin}</Text>
+        {/* A long Session name gives way to its machine and time. */}
+        <Text variant="rowDetail" tone="muted" numberOfLines={1} style={styles.shrink}>{from}</Text>
+        <Text variant="rowDetail" tone="muted" numberOfLines={1}>{`· ${where}`}</Text>
       </Pressable>
       <Text testID="notify-title" variant="largeTitle" accessibilityRole="header" selectable style={styles.title}>{item.title}</Text>
       {item.context && showsContext ? (

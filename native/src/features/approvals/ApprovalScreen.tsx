@@ -56,7 +56,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
 
   const step = (stop: ApprovalStop) => {
     if (stop.machineKey === profile.id) router.setParams(approvalParams(stop.id));
-    else openFromApprovals(stop, list, profile.id);
+    // This one belongs to the machine being left, so it goes rather than sit under the switch.
+    else openFromApprovals(stop, list, profile.id, 'replace');
   };
   const leave = () => {
     if (inSession && router.canGoBack()) router.back();

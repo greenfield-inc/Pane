@@ -1,4 +1,4 @@
-import { router, useNavigation } from 'expo-router';
+import { router, useNavigation, useRoute } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -18,10 +18,12 @@ export function ApprovalNav({ testID, children }: { testID: string; children?: R
   const { colors } = useTheme();
   const showsBack = useShowsBack();
   const navigation = useNavigation();
+  const { key } = useRoute();
   // Where this screen was opened from stays under it for as long as it shows.
   const [label] = useState(() => {
-    const state = navigation.getState();
-    return backLabel(state?.routes[state.index - 1]?.name);
+    const routes = navigation.getState()?.routes ?? [];
+    // Its own place, not the top one's: coming from another machine opens Approvals and an approval together.
+    return backLabel(routes[routes.findIndex(route => route.key === key) - 1]?.name);
   });
   return (
     <View style={styles.bar}>

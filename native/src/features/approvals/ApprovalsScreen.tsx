@@ -161,7 +161,7 @@ export function ApprovalsScreen() {
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
       <ApprovalNav testID="approvals-back">
-        <NavButton testID="approvals-sort" label="Sort approvals" ios="arrow.up.arrow.down" android="swap_vert" onPress={() => router.push('/sort-approvals')} />
+        <NavButton testID="approvals-sort" label="Sort approvals" ios="line.3.horizontal.decrease" android="sort" onPress={() => router.push('/sort-approvals')} />
       </ApprovalNav>
       <Text variant="largeTitle" accessibilityRole="header" maxScale={1.3} style={styles.title}>Approvals</Text>
       <Segments<Tab>

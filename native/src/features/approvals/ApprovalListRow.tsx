@@ -46,7 +46,8 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
-  const subtitle = item.agentPrompt?.inTerminal ? inTerminalMessage(item) : questionSubtitle(item);
+  // One tap can approve it from here, so a card with no reason still shows what it would run.
+  const subtitle = item.agentPrompt?.inTerminal ? inTerminalMessage(item) : questionSubtitle(item) ?? item.detail?.trim();
   const from = origin ? [originLine(item, ''), machineName].filter(Boolean).join(' · ') : undefined;
   return (
     <Row
@@ -63,7 +64,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
             : offered.answers.map(({ label, recommended }, index) => {
               // An option that asks for words opens the approval, where they are typed.
               const opens = needsText(item, 0, label);
-              return <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={recommended ? `${label}, recommended` : label} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.send(label))} />;
+              return <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.send(label))} />;
             })}
         </View>
       ) : undefined}

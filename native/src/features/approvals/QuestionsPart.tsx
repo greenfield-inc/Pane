@@ -195,7 +195,7 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
             {note ? <Text variant="subhead" tone="muted">{note}</Text> : null}
             {reworded ? <Text variant="rowDetail" tone="muted">{reworded}</Text> : null}
           </View>
-          {own ? <Icon ios="pencil" android="edit" size={17} /> : null}
+          {own ? <View style={styles.pencil}><Icon ios="pencil" android="edit" size={17} /></View> : null}
         </Pressable>
       </Focusable>
       {children ? <View style={styles.words}>{children}</View> : null}
@@ -219,6 +219,7 @@ const styles = StyleSheet.create({
   labelLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   label: { flexShrink: 1, fontWeight: '500' },
   tag: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
+  pencil: { alignSelf: 'center' },
   words: { paddingLeft: 48, paddingRight: 14, paddingBottom: 13 },
   together: { paddingHorizontal: 16, paddingBottom: 16, gap: 4 },
   elsewhere: { paddingHorizontal: 16, paddingTop: 18, gap: 12 },
