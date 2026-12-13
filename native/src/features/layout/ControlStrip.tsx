@@ -1,7 +1,7 @@
 import { useIsFocused } from 'expo-router';
 import { createContext, Fragment, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text, useGlass, useKeyboardHeight } from '@/ui';
@@ -13,7 +13,7 @@ import { STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRI
 interface StripContent {
   /** Under the status column: Back or Close, or a screen's one main control. */
   top: ReactNode;
-  /** At the bottom, above the group: the "…" button. */
+  /** At the bottom, above the group and apart from it: the "…" button, or a screen's one standout control. */
   more: ReactNode;
   /** At the bottom: the screen's actions, drawn as one capsule. */
   group: readonly ReactNode[];
@@ -195,7 +195,7 @@ function useKeyboardUp(): boolean {
  * One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. In
  * the bottom group it is a plain symbol on the group's capsule.
  */
-export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge }: {
+export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, pulse }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
@@ -213,6 +213,8 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   fill?: string;
   /** A short count or state at the button's corner. VoiceOver reads it from `label`. */
   badge?: string;
+  /** A ring in the fill's colour that breathes while the feature is at work (`calm`) or beats while it waits for the person (`urgent`). Still with Reduce Motion on. */
+  pulse?: 'calm' | 'urgent';
 }) {
   const { colors } = useTheme();
   const glass = useGlass();
@@ -229,6 +231,7 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
       onLongPress={onLongPress}
       style={({ pressed }) => [styles.button, grouped ? null : [styles.round, glass.style, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
     >
+      {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
       <Icon ios={ios} android={android} size={20} color={fill ? '#fff' : tint ?? colors.text} />
       {badge ? (
         <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
@@ -237,6 +240,22 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
       ) : null}
     </Pressable>
   );
+}
+
+/** The ring around a button whose feature is at work or waiting: it spreads from the button and fades, over and over. */
+function Pulse({ color, urgent }: { color: string; urgent: boolean }) {
+  const still = useReducedMotion();
+  const beat = useSharedValue(0);
+  useEffect(() => {
+    if (still) return;
+    beat.value = withRepeat(withTiming(1, { duration: urgent ? 1100 : 2600, easing: Easing.out(Easing.quad) }), -1, false);
+    return () => cancelAnimation(beat);
+  }, [beat, still, urgent]);
+  const ring = useAnimatedStyle(() => ({
+    opacity: still ? 0.5 : (urgent ? 0.7 : 0.45) * (1 - beat.value),
+    transform: [{ scale: still ? 1.12 : 1 + (urgent ? 0.5 : 0.3) * beat.value }],
+  }));
+  return <Animated.View pointerEvents="none" style={[styles.pulse, { borderColor: color }, ring]} />;
 }
 
 /** The strip's Back button. `label` says where it goes when that isn't plain "Back". */
@@ -253,5 +272,6 @@ const styles = StyleSheet.create({
   button: { width: STRIP_BUTTON, height: STRIP_BUTTON, alignItems: 'center', justifyContent: 'center' },
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  pulse: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2, borderWidth: 3 },
   badgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
 });

@@ -565,6 +565,8 @@ export function HomeScreen() {
     ? open({ pathname: '/autopilot', params: {} })
     : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined;
   const autopilotState = firstAutopilot ? autopilotRowState(firstAutopilot.snapshot) : undefined;
+  // What Autopilot has put to the person and not had answered.
+  const autopilotNeeds = firstAutopilot && firstAutopilot.snapshot.state !== 'stopped' ? firstAutopilot.snapshot.stack.entries.filter(entry => entry.doneAt === undefined).length : 0;
   if (rail) {
     return (
       <HomeRail
@@ -634,8 +636,23 @@ export function HomeScreen() {
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
       </BesideColumn>
-      {/* The iPhone Duo's sidebar: Settings under the status column; Autopilot under it; at the bottom New, search, Recent and History as one group. */}
+      {/* The iPhone Duo's sidebar: Settings under the status column; at the bottom Autopilot on its own, then New, search, Recent and History as one group. */}
       <ControlStrip
+        // Autopilot on its own above the group, in its colour. It shows its state, and moves while there is
+        // something to know: a slow ring while Sentinel is on, a quick one and a count while it waits for an answer.
+        more={openAutopilot && autopilotState ? (
+          <StripButton
+            testID="home-strip-autopilot"
+            ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
+            android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
+            label={['Autopilot', autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'paused' ? 'paused' : autopilotState.kind === 'sentinel' ? 'Sentinel on' : 'running', autopilotNeeds > 0 ? `${autopilotNeeds} waiting for you` : null].filter(Boolean).join(', ')}
+            fill={autopilotState.kind === 'start' ? undefined : theme.colors.autopilot}
+            tint={theme.colors.autopilot}
+            badge={autopilotNeeds > 0 ? String(autopilotNeeds) : undefined}
+            pulse={autopilotNeeds > 0 ? 'urgent' : autopilotState.kind === 'sentinel' ? 'calm' : undefined}
+            onPress={openAutopilot}
+          />
+        ) : undefined}
         group={[
           canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} onPress={() => router.push('/new')} /> : null,
           <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
@@ -644,19 +661,6 @@ export function HomeScreen() {
         ]}
       >
         <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" onPress={() => router.push('/settings')} />
-        {/* Autopilot on its own under Settings, in its colour, with its state: how many are open, paused, or Sentinel. */}
-        {openAutopilot && autopilotState ? (
-          <StripButton
-            testID="home-strip-autopilot"
-            ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
-            android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
-            label={`Autopilot, ${autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'open' ? `running, ${autopilotState.count} open` : autopilotState.kind === 'paused' ? 'paused' : 'Sentinel'}`}
-            fill={autopilotState.kind === 'start' ? undefined : theme.colors.autopilot}
-            tint={theme.colors.autopilot}
-            badge={autopilotState.kind === 'open' && autopilotState.count > 0 ? String(autopilotState.count) : undefined}
-            onPress={openAutopilot}
-          />
-        ) : null}
       </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (
