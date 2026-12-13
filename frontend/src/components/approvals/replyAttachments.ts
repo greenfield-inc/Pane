@@ -40,7 +40,7 @@ export function replyWithAttachments(text: string, attachments: readonly ReplyAt
 }
 
 /**
- * Attachments kept by draft key, outside any one mounted reply box (F-1): a copy still running when
+ * Attachments kept by the card, outside any one mounted reply box (F-1): a copy still running when
  * the person opens a reference and comes back lands in the box shown then, and paging away and back
  * keeps the chips, as the words are kept.
  */

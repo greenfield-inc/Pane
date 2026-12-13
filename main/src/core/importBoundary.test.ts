@@ -20,7 +20,7 @@ describe('daemon/client import boundary', () => {
       'services/sessionManager.ts',
       'services/scriptExecutionTracker.ts',
       'services/taskQueue.ts',
-      'services/panels/cli/AbstractCliManager.ts',
+      'services/panels/claude/claudeCodeManager.ts',
       'services/panels/logPanel/logsManager.ts',
     ];
 

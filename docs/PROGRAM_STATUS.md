@@ -83,10 +83,10 @@ record is left, the tab reads its screen again.
   `ESC ] 7501 ; ? ESC \`. The reply repeats the query, as the spec defines;
   Pane does not add the optional `states` and `kinds` lists, because it
   supports exactly the spec's own.
-- On Windows the reply goes to the program as key presses
-  (win32-input-mode), because the Windows console layer drops an escape
-  sequence it does not know when a terminal writes one. See
-  [Windows](#windows) for what still cannot work there.
+- On Windows the reply goes as written in a tab on the console layer Pane
+  bundles. In a tab on the one built into Windows it goes as key presses
+  (win32-input-mode), because that one drops an escape sequence it does not
+  know when a terminal writes one. See [Windows](#windows).
 - `progress` is accepted and not shown.
 - Once a program has reported, Pane stops reading its OSC 9;4 progress for
   the tab's status until a full reset.
@@ -107,12 +107,55 @@ Captured from each program's raw output on 4 December 2026:
 
 A program that asks first sends the query and then a device-attributes
 request (`CSI c`), and takes the protocol as unsupported when that second
-answer arrives first, as the spec suggests. On Windows the console layer
-(ConPTY) answers `CSI c` itself, at once, before any terminal's reply can
-arrive. So Claude Code, Antigravity and Pi never report in a Windows terminal,
-in Pane or any other, and that includes WSL tabs on Windows. Pane reads their
-screens there, as it did before the protocol existed. Pi can be told to
-report anyway with `PI_PROGRAM_STATUS=1`. Programs that report without asking
-(Codex, a script) work on Windows.
+answer arrives first, as the spec suggests. The console layer built into
+Windows (ConPTY) answers `CSI c` itself, at once, before any terminal's reply
+can arrive. On it Claude Code and Pi never report, in Pane or any other
+terminal.
+
+So Pane starts most terminal tabs on a newer ConPTY that ships inside it
+(`conpty.dll` and `OpenConsole.exe` from node-pty, the pair Windows Terminal
+uses). That one passes `CSI c` to the terminal and returns the answers in the
+order they were asked.
+
+| Tab | ConPTY | A program that asks first |
+| --- | --- | --- |
+| A tab Pane starts an agent in, whatever its shell | Bundled | Reports. |
+| A PowerShell, cmd or WSL terminal | Bundled | Reports. |
+| A plain Git Bash terminal | Built into Windows | Does not report. Pane reads its screen. |
+
+"Pane starts an agent in" means Pane types the launch command itself: a tab
+made from an agent button, `runpane panes create --agent`, `panels create
+--agent` or `--tool-command`. Pane saves that with the tab (`agentLaunch`), so
+the tab keeps its ConPTY across restarts. A plain Git Bash terminal where you
+run an agent by hand stays a plain Git Bash terminal, also after Pane has
+noticed the agent and after a restart.
+
+- A plain Git Bash terminal keeps the built-in ConPTY because Git Bash, on the
+  bundled one, reorders what you type while a Windows program is finishing
+  (seen with Git for Windows 2.55.0), and its prompt runs `git.exe` after every
+  command. A program that reads the keys itself, as an agent does, is not
+  affected. One case is left: after the agent in an agent tab exits, the tab
+  is a Git Bash prompt on the bundled ConPTY, and text typed before that
+  prompt is ready can arrive out of order.
+- The bundled ConPTY asks the terminal `CSI c` when it starts and the cursor
+  position (`CSI 6 n`) after a resize, and waits for the answers. Pane's main
+  process answers both from its model of the screen, so a tab with no window
+  attached starts and resizes without a wait.
+- Pane's main process also answers the requests the built-in ConPTY answered
+  itself and the bundled one passes on: `CSI c`, `CSI > c`, `CSI 5 n`,
+  `CSI 6 n` and `CSI ? 6 n`, in the order the program asked them. A window's
+  own answers to those are dropped, so each is answered once. Other requests
+  (the background colour, `OSC 11`; keyboard flags, `CSI ? u`) are answered by
+  an attached window, as on the built-in ConPTY. If the main process's screen
+  model stops, the window's answers go through instead.
+- Before a tab starts, Pane checks that `conpty.dll` and `OpenConsole.exe` are
+  in the install. When either is missing, or the bundled ConPTY fails to
+  start, Pane logs a `[conpty]` line and starts that tab on the built-in one.
+- `PANE_DISABLE_BUNDLED_CONPTY=1` in Pane's environment keeps every tab on
+  the built-in ConPTY.
+- Programs that report without asking (Codex, a script) work on both. Pi can
+  be told to report without asking with `PI_PROGRAM_STATUS=1`.
+
+The code is `main/src/ptyHost/bundledConpty.ts`.
 
 The parser is `main/src/services/agentStatus/programStatus.ts`.

@@ -4,7 +4,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import type { MachineCommand, MachineReadChannel, MachineResult, MachineState } from '../../../shared/types/machineConnections';
 import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type SessionRuntimes } from '../../../shared/types/orchestrationSession';
 import { agentFarmProfileListSchema, type AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
-import type { CreateSessionRequest } from '../types/session';
+import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { MachineEntry, MachineOs } from './machineList';
 import { startOwnPaneCreation } from './ownPaneCreations';
 

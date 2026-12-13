@@ -137,7 +137,7 @@ an agent requester, they are ignored with a warning.
   subtitle and the options it was given. When nobody gave a title, Pane writes
   one from the question's first sentence (never the whole text). The whole
   question, and the requester's reason when it escalated, are in the card's
-  Summary.
+  Explainer.
 - When the requester is you, or the requesting Session is gone, the question
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos
@@ -277,8 +277,8 @@ with its **plan beside it** in a split at half the width.
   one shared module (`frontend/src/utils/mainSplits.ts`); Session panel splits
   will adopt it in a follow-up.
 - **The Session's Overview** is a tab in the split, after the plan, when the
-  to-do (or its parent) has a Session on this machine: the same goal, next
-  step, decisions, Panes and activity as the Session's own Overview tab.
+  to-do (or its parent) has a Session on this machine: the same live board as
+  the Session's own [Overview tab](SESSIONS.md#session-sidebar-and-archive).
 - **To the Session and back.** The agents chip (or Session in the details)
   opens the to-do's Session chat. A bar above the Session's tabs reads
   "← T-12 · Invoice PDFs" with the to-do's status; one click returns to the
@@ -413,9 +413,8 @@ page loads the newest 500 rows of activity.
 
 ## On the phone
 
-To-dos come to the web app (the Remote PWA in a phone browser, and the
-Capacitor shell that bundles it) under **To-dos** in its drawer, with the
-waiting count. The iPhone app doesn't have them yet.
+To-dos come to the web app (the Remote PWA in a phone browser) under
+**To-dos** in its drawer, with the waiting count. The iPhone app doesn't have them yet.
 
 - The list is one column: filter pills that scroll sideways, rows of two
   lines (the title, then T-n and the reason) and **+** for a new to-do.

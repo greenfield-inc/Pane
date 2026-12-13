@@ -2,7 +2,7 @@ import Database from "better-sqlite3-multiple-ciphers";
 import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
 import { readFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import { createRequire } from "node:module";
 import type {
   Project,
@@ -24,7 +24,7 @@ import type {
   ToolPanelState,
   ToolPanelMetadata,
 } from "../../../shared/types/panels";
-import type { GitStatus } from "../types/session";
+import type { GitStatus } from "../../../shared/types/session";
 import {
   boundary,
   decodeBoundary,
@@ -35,7 +35,7 @@ import type { ProjectEnvVar } from "../../../shared/types/projectEnvVars";
 import { JOURNEYS, type Journey, type JourneyTimingSummary } from "../../../shared/types/journeyTimings";
 import { PanelBufferStore, splitPanelBufferState, type PanelBuffers } from "./panelBuffers";
 import { ensureUsageRollup } from "../services/usage/usageRollup";
-import { ensureArchiveCleanup, readArchiveCleanupJobs, readArchiveCleanupJob, writeArchiveCleanupJob, type ArchiveCleanupJob } from './archiveCleanup';
+import { ensureArchiveCleanup, readArchiveCleanupJobs, readArchiveCleanupJob, writeArchiveCleanupJob, deleteCompletedArchiveCleanupJobs, type ArchiveCleanupJob } from './archiveCleanup';
 import {
   migratePanelBuffers,
   unwrapStringWrappedPanelState,
@@ -2212,7 +2212,7 @@ export class DatabaseService {
 
           if (!hasDiffPanel) {
             // Create diff panel for this session
-            const panelId = uuidv4();
+            const panelId = randomUUID();
             const now = new Date().toISOString();
 
             this.db
@@ -3595,6 +3595,10 @@ export class DatabaseService {
 
   saveArchiveCleanupJob(job: ArchiveCleanupJob): void {
     writeArchiveCleanupJob(this.db, job);
+  }
+
+  deleteCompletedArchiveCleanupJobs(sessionId?: string): void {
+    deleteCompletedArchiveCleanupJobs(this.db, sessionId);
   }
 
   archiveSession(id: string, cleanup?: ArchiveCleanupJob): boolean {

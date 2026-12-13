@@ -10,12 +10,14 @@ import { useDictationStore } from '../../frontend/src/stores/dictationStore';
 import type { AgentChatConfigOption, AgentChatMessage } from '../../shared/types/agentChat';
 import { SessionApprovalCards } from '../../frontend/src/components/approvals/SessionApprovalCards';
 import { useNotifyStore } from '../../frontend/src/stores/notifyStore';
+import { setHostAccess } from '../../frontend/src/stores/readOnlyHostStore';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem } from '../../shared/types/notify';
 import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, ChatTabFile, ChatTabSend, ChatTabSwitchBanner, ChatTabView } from '../../shared/types/chatTab';
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
 // ?labels=default uses the "Default (recommended)" model, as Autopilot showed (D-120); ?labels=long a very long one.
+// ?labels=codex names the settings as Codex does; ?labels=claude has Claude's five.
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'dark' ? ['dark', 'dusk', 'dusk-oled'] : ['light', 'folio'];
 document.documentElement.classList.add(...theme);
@@ -26,8 +28,13 @@ const option = (value: string, name: string) => ({ value, name });
 const controls: AgentChatConfigOption[] = [
   { id: 'mode', name: 'Mode', category: 'mode', currentValue: params.get('mode') ?? 'bypassPermissions', options: [option('default', 'Default'), option('acceptEdits', 'Accept edits'), option('plan', 'Plan mode'), option('bypassPermissions', 'Bypass permissions'), option('agent-full-access', 'Full access')] },
   { id: 'model', name: 'Model', category: 'model', currentValue: longLabels ? 'default' : labels === 'long' ? 'long' : 'opus', options: [option('default', 'Default (recommended)'), option('opus', 'Opus 5.5'), option('sonnet', 'Sonnet 5.5'), option('long', 'Claude Opus 5.5 with the extended one-million-token context window')] },
-  { id: 'effort', name: 'Effort', category: 'thought_level', currentValue: longLabels ? 'default' : 'medium', options: [option('default', 'Default'), option('low', 'Low'), option('medium', 'Medium'), option('high', 'High')] },
+  { id: 'effort', name: labels === 'codex' ? 'Reasoning effort' : 'Effort', category: 'thought_level', currentValue: longLabels ? 'default' : 'medium', options: [option('default', 'Default'), option('low', 'Low'), option('medium', 'Medium'), option('high', 'High')] },
   { id: 'fast_mode', name: 'Fast mode', category: 'model_config', currentValue: 'off', options: [option('on', 'On'), option('off', 'Off')] },
+  ...(labels === 'codex' ? [{ id: 'collaboration_mode', name: 'Collaboration mode', category: 'collaboration_mode', currentValue: 'default', options: [option('default', 'Default'), option('plan', 'Plan')] }] : []),
+  ...(labels === 'claude' ? [
+    { id: 'ultracode', name: 'Ultracode', category: 'model_config', currentValue: 'off', options: [option('on', 'On'), option('off', 'Off')] },
+    { id: 'agent', name: 'Agent', category: 'model_config', currentValue: 'default', options: [option('default', 'Default'), option('explorer', 'explorer')] },
+  ] : []),
 ];
 const view: ChatTabView = {
   panelId: 'composer', agent: 'claude', generation: 1, status: params.has('working') ? 'working' : 'idle', canAttachImages: true, commands: [], permissions: [], questions: [], queue: [], messageCount: 1, controls,
@@ -286,7 +293,7 @@ window.qaDictation = state => {
   act: () => { window.qaCalls.push('act'); },
   dismiss: () => useDictationStore.setState({ problem: null }),
     ...named,
-    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+    startedAt: named.phase === 'listening' || named.phase === 'transcribing' ? Date.now() - 7000 : 0,
   });
 };
 const dictationParam = params.get('dictation');
@@ -307,13 +314,18 @@ if (params.has('sessions')) {
     snapshots: { studio: { sessions: [omni], projects: [], statuses: [], activity: [], notify: null, permissions: [] } },
   });
 }
+// ?host=read: this window has read-only access to the chat's computer, so the composer is hidden.
+if (params.get('host') === 'read') setHostAccess('read');
+// ?watch=note|placeholder: a chat you only watch, with a note in place of the composer, or a composer that takes no text.
+const watchParam = params.get('watch');
+const watchOnly = watchParam === 'note' ? { note: 'Build box is offline. This is what it last sent.' } : watchParam === 'placeholder' ? { placeholder: 'Watching Build box' } : undefined;
 const root = createRoot(document.getElementById('root')!);
 // window.qaSwitchAway(): unmounts the panel and mounts it again, as leaving its Pane and coming back does.
 // In StrictMode, as the desktop app's development build renders it.
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
     </div>
   </div>
   <LinkPopoverHost />

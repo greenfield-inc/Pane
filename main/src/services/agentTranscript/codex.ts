@@ -1,5 +1,5 @@
+import { getCodexHomeDir } from '../../utils/env';
 import { promises as fs } from 'fs';
-import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { decodeJsonLine, listDir, textContent, timestampMs, type TranscriptEntry } from './tail';
@@ -21,7 +21,7 @@ const META_READ_BYTES = 64 * 1024;
 const rolloutCwds = new Map<string, string | null>();
 
 function codexSessionsRoot(): string {
-  return path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+  return path.join(getCodexHomeDir(), 'sessions');
 }
 
 const userContent = textContent('input_text');

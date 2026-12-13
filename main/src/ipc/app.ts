@@ -10,7 +10,7 @@ import { contextMenuEntriesSchema } from '../../../shared/types/contextMenu';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
-import { decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import {
   overlayColorsSchema,
   WINDOW_CONTROLS_OVERLAY_COLORS_KEY,
@@ -23,6 +23,11 @@ import {
   windowBackgroundColorSchema,
   WINDOW_BACKGROUND_COLORS_KEY,
 } from '../utils/windowBackgroundColor';
+
+const journeyTimingSchema = boundary.object({
+  journey: boundary.enumeration('create_pane', 'switch_pane', 'send_prompt'),
+  durationMs: boundary.number,
+});
 
 export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): void {
   const { app } = services;
@@ -263,4 +268,29 @@ export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): vo
       return { success: false, error: error instanceof Error ? error.message : 'Failed to get all preferences' };
     }
   });
+
+  // The terminal's paste key: pastes the system clipboard into whatever has
+  // focus in the asking window, as the Edit and right-click menus' Paste do.
+  // The page gets a real paste event, which carries text, bitmaps and copied
+  // files alike, whatever letter the keyboard layout types for the key.
+  ipcMain.handle('clipboard:paste-focused', (event) => {
+    event.sender.paste();
+  });
+
+  // Launch runs from process start, which only main knows; a renderer reload is not a launch.
+  let launchRecorded = false;
+  ipcMain.handle('journeys:app-ready', () => {
+    if (launchRecorded) return;
+    launchRecorded = true;
+    services.databaseService.recordJourneyTiming('app_launch', process.uptime() * 1000);
+  });
+
+  ipcMain.handle('journeys:record', (_event, request: PaneCommandValue) => {
+    const timing = decodeOptionalBoundary(request, journeyTimingSchema);
+    if (timing && Number.isFinite(timing.durationMs) && timing.durationMs >= 0) {
+      services.databaseService.recordJourneyTiming(timing.journey, timing.durationMs);
+    }
+  });
+
+  ipcMain.handle('journeys:summary', () => ({ success: true, data: services.databaseService.getJourneyTimingSummary() }));
 }

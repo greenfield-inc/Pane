@@ -5,8 +5,6 @@ import type { TodoAttachment, TodoDetail, TodoListRow, TodoRecord, TodoShownStat
 
 // Round 8, T-4 (renderer only, fixture to-dos and Sessions): a to-do opens its Session, the Session's
 // breadcrumb returns to the same to-do, and the to-do's split has the Session's Overview tab.
-// Stills land in R8_SHOTS_DIR when it is set.
-const SHOTS = process.env.R8_SHOTS_DIR;
 const HOUR = 3_600_000;
 const NOW = Date.now();
 const ISO = new Date(NOW - 3 * HOUR).toISOString();
@@ -209,21 +207,3 @@ test('the split offers the Session’s Overview after the plan, never selected f
   await openTodo(page, 20);
   await expect(page.locator('[data-testid="todo-split-tab"][data-key^="overview:"]')).toHaveCount(0);
 });
-
-for (const dark of [false, true]) {
-  const theme = dark ? 'dark' : 'light';
-  test(`stills: the breadcrumb and the Overview tab (${theme})`, async ({ page }) => {
-    test.skip(!SHOTS, 'stills only with R8_SHOTS_DIR');
-    await open(page, dark);
-    await openTodo(page, 12);
-    await tabs(page).nth(1).click();
-    await expect(page.getByTestId('session-overview-of')).toContainText('invoice-pdfs');
-    await page.screenshot({ path: `${SHOTS}/T4-overview-tab-${theme}.png` });
-    await page.getByTestId('todo-chip-agents').click();
-    await expect(crumb(page)).toBeVisible();
-    await crumb(page).focus();
-    await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Tab');
-    await page.screenshot({ path: `${SHOTS}/T4-breadcrumb-${theme}.png` });
-  });
-}

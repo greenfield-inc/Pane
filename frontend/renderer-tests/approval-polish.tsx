@@ -11,7 +11,7 @@ import { openSessionApproval, useApprovalColumnStore } from '../src/stores/appro
 import { useConfigStore } from '../src/stores/configStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
 import { useErrorStore } from '../src/stores/errorStore';
-import type { AppConfig } from '../src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // Approvals polish (T-151): the real column with a review card and a worker's question. Only the

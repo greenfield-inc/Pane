@@ -11,7 +11,7 @@ const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.goto(`/chat-tab-composer.html?${query}`);
-  await expect(page.getByRole('toolbar', { name: 'Chat status' })).toBeVisible();
+  await expect(page.locator('.chat-composer')).toBeVisible();
 }
 const width = () => test.info().project.name === 'phone' ? 360 : 960;
 
@@ -110,7 +110,7 @@ for (const theme of ['light', 'dark']) {
   test(`the Clear confirmation is opaque (${theme})`, async ({ page }) => {
     await open(page, `status=1&working=1&conversation=1&long=1&theme=${theme}&width=${width()}`);
     // Clear conversation is in the context panel, which opens outside the dock.
-    await page.locator('.chat-statusline .chat-status-item').first().click();
+    await page.getByTestId('chat-context-ring').click();
     await page.getByRole('button', { name: 'Clear conversation' }).click();
     await expect(page.locator('.chat-composer-footer').getByRole('alertdialog', { name: 'Clear the conversation?' })).toBeVisible();
     expect((await seeThrough(page)).problems, 'with the Clear confirmation').toEqual([]);

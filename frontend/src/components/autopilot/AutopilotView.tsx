@@ -18,7 +18,7 @@ import { workingAgents } from '../../../../shared/chatTabPresentation';
 import { AutopilotItemRows } from './AutopilotItemRows';
 import { AutopilotDecisionCard } from './AutopilotDecisionCard';
 import { SentinelAwayCard, SentinelLogRows } from './AutopilotSentinelLog';
-import { showActionError } from '../../stores/errorStore';
+import { showActionError, reportActionFailure } from '../../stores/errorStore';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { offlineRows, offlineRowText } from '../approvals/approvalGroups';
 import { withMachineLabels } from '../notify/notifyFormat';
@@ -28,6 +28,7 @@ import { useObservedContentBox } from '../../hooks/useObservedContentBox';
 import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { OuterResizeSeparator } from '../ui/OuterResizeSeparator';
 import { Bone, Skeleton, TextBone, LoadingStatus, useSkeletonHold } from '../ui/Skeleton';
+import { useDraftPlace } from '../chatTab/useKeptDraft';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
 import { AWAY_BLOCK, controlLine, ITEMS_BLOCK, LOG_BLOCK, queuedControlLabel } from '../../../../shared/autopilotTranscript';
 
@@ -197,7 +198,8 @@ function RunMenu({ snapshot, pending }: { snapshot: AutopilotSnapshot; pending: 
         <div role="menu" className="pane-glass absolute right-0 top-full z-dropdown mt-1 w-72 p-1.5">
           {folder && (
             <button type="button" role="menuitem" className={item} title={folder} data-testid="autopilot-folder"
-              onClick={() => { setOpen(false); void window.electronAPI.openExternal(`file://${folder}`); }}>
+              // oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a folder; the refusal now shows
+              onClick={() => { setOpen(false); void reportActionFailure('Could not open the folder', window.electronAPI.openExternal(`file://${folder}`)); }}>
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
               <span className="min-w-0 flex-1"><span className="block">Open its folder</span><span className="block truncate text-[11.5px] text-text-tertiary">{snapshot.run?.id}</span></span>
             </button>
@@ -308,6 +310,7 @@ export function AutopilotView() {
   const pending = useAutopilotStore((state) => state.pending);
   const { holding, reveal } = useSkeletonHold(!snapshot);
   const machine = useActiveMachineStore((state) => state.machine);
+  const draftPlace = useDraftPlace(snapshot?.panelId, 'autopilot');
   const navigateToSessions = useNavigationStore((state) => state.navigateToSessions);
   const approvalOpen = useApprovalColumnStore((state) => state.open.autopilot !== undefined);
   useStackKeys(approvalOpen);
@@ -347,8 +350,8 @@ export function AutopilotView() {
         <WalkBar snapshot={snapshot} />
         <AutopilotReach snapshot={snapshot} />
         {/* The Start card sits on the chat's surface, not in a band of its own. Before the first
-            Start the status line has nothing to show but its "…", so it stays out until then. */}
-        <div className={cn('agent-chat flex min-h-0 flex-1 flex-col', fresh && '[&_.chat-statusline]:hidden')}>
+            Start the status line has nothing to show, so it and its "…" stay out until then. */}
+        <div className={cn('agent-chat flex min-h-0 flex-1 flex-col', fresh && '[&_.chat-statusline]:hidden [&_.chat-anchor-status]:hidden')}>
           {/* Start follows Autopilot's state, not the chat's: after a restart the agent reloads its conversation but waits for Start. */}
           {snapshot.panelId && snapshot.state === 'stopped' && <StartCard snapshot={snapshot} pending={pending} />}
           <div className="min-h-0 flex-1">
@@ -361,6 +364,7 @@ export function AutopilotView() {
                   client={window.electronAPI.chatTab}
                   machine={machine}
                   placeholder="Message Autopilot…"
+                  draftPlace={draftPlace}
                   rendering={RENDERING}
                   // Stopped on purpose (before Start): the Start card above stands in for the stopped notice.
                   stoppedNotice={<span hidden />}

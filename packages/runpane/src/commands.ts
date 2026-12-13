@@ -97,6 +97,8 @@ export interface ParsedArgs {
   secretFiles?: string[];
   /** `secrets lease`: the secret names, given as words. */
   secretNames?: string[];
+  /** `secrets set --site`: where agents start with the secret. */
+  secretSites?: string[];
   /** `secrets lease end --id`: the lease to end. */
   leaseId?: string;
   reason?: string;
@@ -223,6 +225,8 @@ export interface ParsedArgs {
   /** `--headline`, `--subhead`: the card's small text, on notify and report --state blocked. */
   notifyHeadline?: string;
   notifySubhead?: string;
+  /** `report --state blocked --act-in <panel-id>`: the tab the person must act in. */
+  reportActIn?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
@@ -365,6 +369,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--because', ['autopilot answer']],
   ['--reason', ['secrets request', 'secrets lease', 'autopilot close', 'todos drop']],
   ['--id', ['secrets lease end']],
+  ['--site', ['secrets set']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
   ['--wait-ms', ['devices run']],
@@ -553,8 +558,8 @@ function invalidAgentError(value: string): Error {
   return new Error(`Invalid --agent "${value}". Expected one of: ${[...AGENTS].join(', ')}. With --chat, --agent takes any agent the host can run.`);
 }
 
-/** The commands that dispatch work and accept `--wait` for its result. */
-const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 'panels create', 'panes create']);
+/** The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end. */
+const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 'panels create', 'panes create', 'run']);
 
 function validateWaitForResultArgs(parsed: ParsedArgs): void {
   // `ask` bounds its one agent turn with --timeout.
@@ -565,7 +570,7 @@ function validateWaitForResultArgs(parsed: ParsedArgs): void {
   if (parsed.waitTimeoutMs !== undefined && !parsed.waitForResult && !parsed.awaitReply && parsed.command !== 'ask' && parsed.command !== 'messages wait') {
     throw new Error('--timeout only applies with --wait or --await-reply.');
   }
-  if (!parsed.waitForResult) return;
+  if (!parsed.waitForResult || parsed.command === 'run') return;
   if (parsed.expectReport === false) {
     throw new Error('--wait waits for the worker\'s report, so it cannot be combined with --no-expect-report.');
   }
@@ -666,13 +671,14 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     const separator = args.indexOf('--');
     return separator === -1 ? {} : { execCommand: args.splice(separator).slice(1) };
   }
-  if (command === 'workspace exec' || command === 'secrets exec') {
+  if (command === 'workspace exec' || command === 'secrets exec' || command === 'run') {
     const separator = args.indexOf('--');
     if (separator !== -1) return { execCommand: args.splice(separator).slice(1) };
     // PowerShell drops `--` before a .ps1 shim sees it, so the first word that is not
     // one of exec's own options (or its value) starts the command.
     let start = 0;
-    while (args[start]?.startsWith('-')) start += LOCAL_VALUE_FLAGS.has(args[start]) ? 2 : 1;
+    const takesValue = (arg: string) => LOCAL_VALUE_FLAGS.has(arg) && !(command === 'run' && arg === '--wait');
+    while (args[start]?.startsWith('-')) start += takesValue(args[start]) ? 2 : 1;
     return start < args.length ? { execCommand: args.splice(start) } : {};
   }
   if ((command === 'workspace read' || command === 'workspace write') && args[0] && !args[0].startsWith('-')) {
@@ -718,6 +724,13 @@ export function wantsJsonOutput(argv: string[]): boolean {
   }
 }
 
+/** Whether argv is a `runpane run`, here or on another machine, even when its options do not parse. */
+export function isRunArgv(argv: string[]): boolean {
+  const args = [...(splitWorkspacePassThrough(argv)?.command ?? argv)];
+  takeLeadingPaneDir(args);
+  return args[0] === 'run';
+}
+
 /** `runpane workspace <machine> <command...>` for any command other than read, write, and exec. */
 export function splitWorkspacePassThrough(argv: string[]): { machine: string; command: string[] } | null {
   const args = [...argv];
@@ -742,6 +755,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   }
   if (parsed.reportState !== 'blocked' && (parsed.notifyHeadline !== undefined || parsed.notifySubhead !== undefined)) {
     throw new Error('runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.');
+  }
+  if (parsed.reportState !== 'blocked' && parsed.reportActIn !== undefined) {
+    throw new Error('runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.');
   }
 }
 
@@ -872,7 +888,7 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       (parsed.stackTabs ??= []).push(value);
       continue;
     }
-    // `lock acquire --wait <ms>` takes a value; on a dispatch command `--wait` is a switch.
+    // `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
     if (isLocalCommand && arg === '--wait' && WAIT_FOR_RESULT_COMMANDS.has(parsed.command)) {
       parsed.waitForResult = true;
       continue;
@@ -1423,6 +1439,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     (parsed.envRemove ??= []).push(...splitList(value));
     return;
   }
+  if (flag === '--site') {
+    (parsed.secretSites ??= []).push(...splitList(value));
+    return;
+  }
   if (flag === '--only') {
     (parsed.only ??= []).push(...splitList(value));
     return;
@@ -1506,8 +1526,8 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     return;
   }
   if (flag === '--for') {
-    if (!['initialized', 'ready', 'idle', 'text'].includes(value)) {
-      throw new Error('--for must be one of: initialized, ready, idle, text.');
+    if (!['initialized', 'ready', 'idle', 'text', 'exit'].includes(value)) {
+      throw new Error('--for must be one of: initialized, ready, idle, text, exit.');
     }
     parsed.waitCondition = value;
     return;
@@ -1718,6 +1738,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.notifySubhead = value;
     return;
   }
+  if (flag === '--act-in') {
+    parsed.reportActIn = value;
+    return;
+  }
   if (flag === '--detail') {
     parsed.notifyDetail = value;
     return;
@@ -1911,6 +1935,8 @@ const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script'
 function readValue(args: string[], index: number, flag: string, literalValues: Set<number>): string {
   const value = args[index];
   if (literalValues.has(index)) return value;
+  // --site "" clears the saved website.
+  if (flag === '--site' && value === '') return value;
   // repos update settings take any text, and an empty value clears the setting.
   // A bare long flag (--json) means the value was left out; --flag=value passes one literally.
   const clearable = REPO_SETTING_FLAGS.includes(flag);

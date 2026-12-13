@@ -35,12 +35,12 @@ import { usePanelStore } from '../stores/panelStore';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
 import { panelApi } from '../services/panelApi';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
-import { setPendingViewCommit } from './panels/diff/pendingViewCommit';
+import { setPendingViewCommit, type ViewCommitEventDetail, type ViewCommitRequest } from './panels/diff/pendingViewCommit';
 import { PanelTabBar } from './panels/PanelTabBar';
 import { TabStripSkeleton } from './panels/TabStripSkeleton';
 import { TerminalSkeleton } from './panels/TerminalSkeleton';
 import { PanelContainer } from './panels/PanelContainer';
-import { getDockTerminalPanel } from '../utils/terminalDock';
+import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { SplitLayout } from './panels/SplitLayout';
 import { SessionProvider } from '../contexts/SessionContext';
 import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest, type TerminalPanelState } from '../../../shared/types/panels';
@@ -111,7 +111,8 @@ function isInspectorPanelType(type: ToolPanel['type']): boolean {
 }
 
 export const SessionView = memo(() => {
-  const { activeView, activeProjectId } = useNavigationStore();
+  const activeView = useNavigationStore(state => state.activeView);
+  const activeProjectId = useNavigationStore(state => state.activeProjectId);
   // The repository view renders its own Pane through ProjectView, which owns
   // that Pane's shown tab and memory; this view's layout stays out of it.
   const projectViewShown = activeView === 'project' && !!activeProjectId;
@@ -127,7 +128,8 @@ export const SessionView = memo(() => {
   const [currentUpstream, setCurrentUpstream] = useState<string | null>(null);
 
   // Config store for custom commands in terminal row pills
-  const { config, fetchConfig } = useConfigStore();
+  const config = useConfigStore(state => state.config);
+  const fetchConfig = useConfigStore(state => state.fetchConfig);
   useEffect(() => { if (!config) { fetchConfig(); } }, [config, fetchConfig]);
   const missionControlEnabled = isMissionControlEnabled(config);
   const navigateToSessions = useNavigationStore(state => state.navigateToSessions);
@@ -163,11 +165,6 @@ export const SessionView = memo(() => {
   // This ensures the component re-renders when git status or other session properties update
   const activeSession = useSessionStore((state) => {
     if (!state.activeSessionId) return undefined;
-    // Check main repo session first
-    if (state.activeMainRepoSession && state.activeMainRepoSession.id === state.activeSessionId) {
-      return state.activeMainRepoSession;
-    }
-    // Otherwise look in regular sessions
     return state.sessions.find(session => session.id === state.activeSessionId);
   });
   // A loop's run Pane: known from the loops already loaded, so its header and
@@ -220,7 +217,7 @@ export const SessionView = memo(() => {
   })));
 
   // History store for navigation
-  const { addToHistory } = useSessionHistoryStore();
+  const addToHistory = useSessionHistoryStore(state => state.addToHistory);
 
   // --- Layout debounced persist ---
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -242,8 +239,7 @@ export const SessionView = memo(() => {
       });
       // An archive or delete inside the debounce has already forgotten the
       // Pane; writing its layout back would revive the memory.
-      const { sessions, activeMainRepoSession } = useSessionStore.getState();
-      const live = activeMainRepoSession?.id === pending.sessionId || sessions.some(session => session.id === pending.sessionId);
+      const live = useSessionStore.getState().sessions.some(session => session.id === pending.sessionId);
       if (pending.remember && live) {
         rememberPaneLayout(pending.hostId, pending.sessionId, pending.layout);
       }
@@ -339,9 +335,7 @@ export const SessionView = memo(() => {
         if (cancelled) return;
         devLog.debug('[SessionView] Loaded panels:', loadedPanels);
         const sessionState = useSessionStore.getState();
-        const loadedSession = sessionState.activeMainRepoSession?.id === sid
-          ? sessionState.activeMainRepoSession
-          : sessionState.sessions.find(session => session.id === sid);
+        const loadedSession = sessionState.sessions.find(session => session.id === sid);
         const hasReviewPr = !!loadedSession?.gitStatus?.prUrl;
         const inFlight = (usePanelStore.getState().panels[sid] || []).filter(
           p => !preLoadIds.has(p.id) && !loadedPanels.some(lp => lp.id === p.id)
@@ -814,19 +808,19 @@ export const SessionView = memo(() => {
   }, [inspectorRequest, activeSession?.id, openInspector]);
 
   const handleCommitClick = useCallback(
-    async (commitHash: string) => {
+    async (commitHash: string, olderHash?: string) => {
       if (!activeSession || sessionPanels.length === 0) return;
       const diffPanel = sessionPanels.find(p => p.type === 'diff');
       if (!diffPanel) return;
-      // Store pending hash before dispatching — if the diff panel is not
+      // Store the pending request before dispatching — if the diff panel is not
       // currently active, CombinedDiffView is unmounted and will read this
       // module-level variable when it mounts after the panel switch.
-      setPendingViewCommit(activeSession.id, commitHash);
+      const request: ViewCommitRequest = olderHash === undefined ? { commitHash } : { commitHash, olderHash };
+      setPendingViewCommit(activeSession.id, request);
       openInspector('changes');
       window.setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('diff:view-commit', {
-          detail: { sessionId: activeSession.id, commitHash },
-        }));
+        const detail: ViewCommitEventDetail = { sessionId: activeSession.id, ...request };
+        window.dispatchEvent(new CustomEvent('diff:view-commit', { detail }));
       }, 0);
     },
     [activeSession, sessionPanels, openInspector]

@@ -30,7 +30,7 @@ export function cardTitle(item: HealthNotifyItem): string {
 }
 
 /** Opens Resources on this screen with the card's machine selected. */
-export async function reviewHealthCard(item: NotifyItem): Promise<void> {
+export async function reviewHealthCard(item: Pick<NotifyItem, 'machineId'>): Promise<void> {
   // Loaded on use: Notify surfaces render in windows and tests that have no navigation store.
   const { useNavigationStore } = await import('../../stores/navigationStore');
   useNavigationStore.getState().navigateToResources(item.machineId ?? 'local');
@@ -43,6 +43,12 @@ export interface CleanupRequest {
   machineName: string;
   prompt: string;
 }
+
+/**
+ * What main answers to Ask an agent. A host older than this desktop types into its Pane Chat and
+ * answers with no sessionId, so the window opens Pane Chat instead of a Session.
+ */
+export const askAgentReplySchema = boundary.object({ sessionId: boundary.optional(boundary.nonEmptyString) });
 
 /**
  * Hands the request to the agent of the machine's "Clean up" Session (main starts one when none is
@@ -70,9 +76,9 @@ export async function askAgentToCleanUp({ machineId, machineName, prompt }: Clea
       : `This is about the linked machine ${machineName}. Run each runpane command there as \`runpane workspace ${machineId} <command>\`. ${prompt}`;
     const { sessionId } = decodeBoundary(
       await window.electronAPI.invoke(MACHINE_HEALTH_ASK_AGENT_CHANNEL, { name: `Clean up ${machineName}`, prompt: request }),
-      boundary.object({ sessionId: boundary.nonEmptyString }),
+      askAgentReplySchema,
     );
-    await useOrchestrationSessionStore.getState().select({ sessionId });
+    if (sessionId) await useOrchestrationSessionStore.getState().select({ sessionId });
     useNavigationStore.getState().navigateToPaneChat();
   } catch (error) {
     showActionError('Could not ask an agent', error);

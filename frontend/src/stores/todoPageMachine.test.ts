@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import type { MachineState } from '../../../shared/types/machineConnections';
 import type { TodoDetail, TodoListRow, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';

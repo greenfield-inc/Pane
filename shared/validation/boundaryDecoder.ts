@@ -70,14 +70,17 @@ type InferObject<Fields extends ObjectFields> = {
   [Key in keyof Fields]: InferSchema<Fields[Key]>;
 };
 
-function cursor(value: unknown, path: DecodePath = [], issues?: BoundaryIssue[]): BoundaryCursor {
+const SILENT_FAIL = Symbol("boundary.silentFail");
+
+function cursor(value: unknown, path: DecodePath = [], issues?: BoundaryIssue[], silent = false): BoundaryCursor {
   return {
     value,
     path,
     child(key, childValue) {
-      return cursor(childValue, [...path, key], issues);
+      return cursor(childValue, silent ? path : [...path, key], issues, silent);
     },
     fail(message) {
+      if (silent) throw SILENT_FAIL;
       throw new BoundaryDecodeError(message, path);
     },
     collect(error) {
@@ -86,7 +89,7 @@ function cursor(value: unknown, path: DecodePath = [], issues?: BoundaryIssue[])
       return true;
     },
     strict() {
-      return cursor(value, path);
+      return cursor(value, path, undefined, silent);
     },
   };
 }
@@ -136,12 +139,13 @@ function decodeUnion<Schemas extends readonly BoundarySchema<unknown>[]>(
   schemas: Schemas,
   current: BoundaryCursor,
 ): InferSchema<Schemas[number]> {
+  const probe = cursor(current.value, current.path, undefined, true);
   for (const schema of schemas) {
     try {
       // SAFETY: Schemas[number] is the schema being decoded in this iteration.
-      return schema.decode(current.strict()) as InferSchema<Schemas[number]>;
+      return schema.decode(probe) as InferSchema<Schemas[number]>;
     } catch (error) {
-      if (!(error instanceof BoundaryDecodeError)) throw error;
+      if (error !== SILENT_FAIL && !(error instanceof BoundaryDecodeError)) throw error;
     }
   }
   return current.fail("did not match any allowed shape");
@@ -338,9 +342,9 @@ export function decodeOptionalBoundary<Value>(
   schema: BoundarySchema<Value>,
 ): Value | undefined {
   try {
-    return decodeBoundary(value, schema);
+    return schema.decode(cursor(value, [], undefined, true));
   } catch (error) {
-    if (error instanceof BoundaryDecodeError) return undefined;
+    if (error === SILENT_FAIL || error instanceof BoundaryDecodeError) return undefined;
     throw error;
   }
 }

@@ -24,6 +24,8 @@ name: Answer a Notify question
     id: approval-position
 - tapOn:
     id: notify-approve
+- tapOn:
+    id: notify-reply-send
 - assertVisible:
     id: notify-sent
 # Once the agent has it, the screen goes back home (nothing else waits) and Needs you clears.

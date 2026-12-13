@@ -1,5 +1,5 @@
 import type { CustomCommandResume } from '../../../../shared/types/customCommandResume';
-import type { AppConfig } from '../../types/config';
+import type { AppConfig } from '../../../../shared/types/config';
 
 /**
  * The resume template a Session made in Create New starts with (T-63 build 8). Create New has no

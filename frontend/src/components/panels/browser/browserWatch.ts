@@ -47,3 +47,23 @@ export function reportShownTabs(now: ReadonlyMap<string, WatchedTab>): void {
     document.removeEventListener('visibilitychange', resendAll);
   }
 }
+
+/**
+ * Whether this window mounts the pages of this computer's held tabs, as it tells main. It does
+ * while it shows this computer. Showing another one, it asks that computer for its tabs and never
+ * learns of this computer's, so main loads their pages itself (#1961). Undefined until the window
+ * knows which computer it shows: it says nothing then, and main gives it a moment.
+ */
+export function mountsThisComputersTabs(connectionKnown: boolean, mode: 'local' | 'remote'): boolean | undefined {
+  return connectionKnown ? mode !== 'remote' : undefined;
+}
+
+/**
+ * Whether the window draws a tab from its host's frames instead of mounting the tab's own page: a
+ * sign-in popup, a page main hosts itself (a second page here would be another page for the same
+ * tab), or a tab of the other computer this window shows. A tab this computer's agents hold is
+ * this computer's page, even while the window shows another computer.
+ */
+export function drawnFromHost(tab: { signInPopup: boolean; hosted: boolean; remote: boolean; held: boolean }): boolean {
+  return tab.signInPopup || tab.hosted || (tab.remote && !tab.held);
+}

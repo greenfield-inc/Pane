@@ -1,4 +1,4 @@
-import type { HtmlFileOpenMode } from '../../../types/config';
+import type { HtmlFileOpenMode } from '../../../../../shared/types/config';
 
 export function isHtmlFile(filePath: string): boolean {
   return /\.html?$/i.test(filePath);

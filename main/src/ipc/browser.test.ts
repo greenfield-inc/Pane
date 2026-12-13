@@ -33,6 +33,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
   const files: string[] = [];
   const params = new Map<string, unknown>();
   let attached = false;
+  let scale = 1;
   const page = Object.assign(events, {
     id,
     sent,
@@ -47,6 +48,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
     getTitle: () => 'Sign up',
     isLoading: () => false,
     isDevToolsOpened: () => false,
+    setVisualZoomLevelLimits: async () => undefined,
     devToolsWebContents: null,
     insertText: async () => undefined,
     sendInputEvent: () => undefined,
@@ -59,20 +61,22 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
       if (method === 'snapshot') return { snapshot: '- textbox "Email" [ref=e1]\n- button "Sign up" [ref=e2]', truncated: false, url, title: 'Sign up' };
       if (method === 'point') return { x: 40, y: 80 };
       if (method === 'check') return { met: true };
+      if (code.includes('visualViewport; return')) return { scale, left: 0, top: 0, width: 800 / scale, height: 600 / scale };
       return true;
     },
     debugger: Object.assign(new EventEmitter(), {
       attach: () => { attached = true; },
       isAttached: () => attached,
       detach: () => { attached = false; },
-      sendCommand: async (method: string, given?: { files?: string[]; expression?: string }) => {
+      sendCommand: async (method: string, given?: { files?: string[]; expression?: string; pageScaleFactor?: number }) => {
+        if (method === 'Emulation.setPageScaleFactor') scale = given?.pageScaleFactor ?? 1;
         sent.push(method);
         params.set(method, given);
         if (method === 'DOM.setFileInputFiles') files.push(...(given?.files ?? []));
         if (method === 'Page.captureScreenshot') return { data: pngOf(780, 1688).toString('base64') };
         if (method === 'Runtime.evaluate' && JSON.stringify(given).includes('innerWidth')) return { result: { value: { width: 800, height: 600, x: 0, y: 120, ratio: 2 } } };
         if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width: 800, height: 600 }, cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } };
-        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'load-1' } } };
         if (method === 'Page.createIsolatedWorld') return { executionContextId: 9 };
         if (method === 'Runtime.evaluate') return { result: { objectId: 'login-world' } };
         if (method === 'Runtime.callFunctionOn') return { result: { value: JSON.stringify(given).includes('this.check') ? { origin: new URL(url).origin } : {} } };
@@ -101,6 +105,7 @@ interface Fixture {
   archive(paneId: string): void;
   /** The tab's page stopped a sign-in that refuses to run inside apps, as the host reports it. */
   refuseSignIn(tabId: string, site: string, url: string): void;
+  host: BrowserHost;
 }
 
 function browserTab(id: string, paneId: string, openedByPanel?: string, url = 'http://localhost:4173/'): ToolPanel {
@@ -114,7 +119,7 @@ function agentTab(id: string, paneId: string, agent: string): ToolPanel {
   return { id, sessionId: paneId, type: 'terminal', title: agent, state: { isActive: false, customState: { agent } }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
 }
 
-function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: string[]; painting?: string[]; holds?: Partial<BrowserHoldSettings>; loading?: boolean; window?: { open: boolean }; openers?: Record<string, string>; logins?: BrowserLogins } = {}): Fixture {
+function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: string[]; painting?: string[]; holds?: Partial<BrowserHoldSettings>; loading?: boolean; window?: { open: boolean; mountsTabs?: boolean | 'unreported'; neverMounts?: boolean }; mounted?: string[]; released?: string[]; openers?: Record<string, string>; logins?: BrowserLogins } = {}): Fixture {
   const archived = new Set<string>();
   const goneListeners: Array<() => void> = [];
   const worktree = mkdtempSync(path.join(os.tmpdir(), 'pane-browser-tools-'));
@@ -147,6 +152,27 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     update: async (tab, state) => { tab.state = { ...tab.state, customState: state }; },
     page: (id) => pages.get(id),
     hasWindow: () => options.window?.open ?? true,
+    windowMountsTabs: () => {
+      if (!(options.window?.open ?? true)) return false;
+      const mounts = options.window?.mountsTabs ?? true;
+      return mounts === 'unreported' ? undefined : mounts;
+    },
+    // As main does: the hosted page goes, and a window that mounts tabs loads the tab's own view.
+    release: (id) => {
+      options.released?.push(id);
+      options.mounted?.splice(options.mounted.indexOf(id), 1);
+      pages.delete(id);
+    },
+    hosts: (id) => options.mounted?.includes(id) ?? false,
+    // As main does: a hidden page of its own for the tab, there at once.
+    mount: (tab) => {
+      options.mounted?.push(tab.id);
+      // SAFETY: browserTab builds every tab's customState as a BrowserPanelState.
+      const state = tab.state.customState as BrowserPanelState | undefined;
+      const page = fakePage(nextPage++, state?.currentUrl ?? 'http://localhost:4173/');
+      pages.set(tab.id, page);
+      return page;
+    },
     shotsDirectory: async () => path.join(worktree, '.shots'),
     showCursor: (panelId) => { options.cursors?.push(panelId); },
     name: () => 'studio-mac',
@@ -157,7 +183,8 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
       for (const id of options.held ?? []) if (!tabIds.includes(id)) pages.delete(id);
       for (const id of tabIds) {
         const tab = tabs.find(candidate => candidate.id === id);
-        if (!tab || pages.has(id)) continue;
+        // A window whose renderer mounts nothing (it shows another computer, or is frozen) adds no page.
+        if (!tab || pages.has(id) || options.window?.neverMounts) continue;
         // SAFETY: browserTab builds every tab's customState as a BrowserPanelState.
         const state = tab.state.customState as BrowserPanelState | undefined;
         pages.set(id, fakePage(nextPage++, state?.currentUrl ?? 'http://localhost:4173/'));
@@ -194,7 +221,7 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
   onTestFinished(registerBrowserHandlers(services, registry, host, options.holds, options.logins));
   const archive = (paneId: string) => { archived.add(paneId); for (const listener of goneListeners) listener(); };
   const refuseSignIn = (tabId: string, site: string, url: string) => { for (const listener of signInListeners) listener(tabId, { site, url }); };
-  return { registry, tabs, pages, setTools: (on) => { tools = on; }, worktree, download, shownDownloads, shownLogins, archive, refuseSignIn };
+  return { registry, tabs, pages, setTools: (on) => { tools = on; }, worktree, download, shownDownloads, shownLogins, archive, refuseSignIn, host };
 }
 
 const signal = new AbortController().signal;
@@ -418,6 +445,78 @@ describe('browser tools: tabs an agent holds (P4)', () => {
     await vi.waitFor(() => expect(held).toEqual([]), { timeout: 2_000 });
   });
 
+  // #1961: Pane's window showed another computer, so its renderer never mounted a local agent's tab.
+  it("loads a tab's page itself, at once, when the window does not mount this computer's tabs", async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, window: { open: true, mountsTabs: false, neverMounts: true } });
+    fixture.pages.delete('mine');
+    const started = Date.now();
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true, snapshot: expect.stringContaining('textbox "Email"') });
+    expect(mounted).toEqual(['mine']);
+    // No wait on the window: the call is not held back by it.
+    expect(Date.now() - started).toBeLessThan(2_000);
+    // The page main mounted stays the tab's page for the next call.
+    expect(await call(fixture, 'click', { ref: 'e2' })).toMatchObject({ ok: true });
+    expect(mounted).toEqual(['mine']);
+  });
+
+  it('loads the page itself when the window said it mounts tabs and then does not (a frozen or throttled renderer)', async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, window: { open: true, mountsTabs: true, neverMounts: true }, holds: { pageWaitMs: 150 } });
+    fixture.pages.delete('mine');
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(mounted).toEqual(['mine']);
+  });
+
+  it("leaves the page to a window that mounts it, so the person keeps the tab's own view", async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, held: [] });
+    fixture.pages.delete('mine');
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(mounted).toEqual([]);
+  });
+
+  it('gives a window that has not said yet (starting, reloading) a moment to mount the page, so the tab keeps its own view', async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, held: [], window: { open: true, mountsTabs: 'unreported' } });
+    fixture.pages.delete('mine');
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(mounted).toEqual([]);
+  });
+
+  it('loads the page itself when a window that has not said yet never mounts it', async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, window: { open: true, mountsTabs: 'unreported', neverMounts: true }, holds: { pageWaitMs: 150 } });
+    fixture.pages.delete('mine');
+    const started = Date.now();
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(mounted).toEqual(['mine']);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(140);
+  });
+
+  it('says the tab closed when there is nothing left to load a page for', async () => {
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { window: { open: true, mountsTabs: false, neverMounts: true } });
+    fixture.pages.delete('mine');
+    const host = fixture.host;
+    host.mount = () => undefined;
+    expect(await code(call(fixture, 'snapshot', {}))).toBe('ERR_BROWSER_NOT_SHOWING');
+  });
+
+  it('keeps a page awake while an agent uses it and for a while after, then lets it idle until the next call', async () => {
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { holds: { activeMs: 150, sweepMs: 40 } });
+    const page = fixture.pages.get('mine');
+    const awake = () => page?.params.get('Emulation.setFocusEmulationEnabled');
+    expect(awake()).toBeUndefined();
+    await call(fixture, 'snapshot', {});
+    // Awake, Chromium runs and paints the page wherever it is: a hidden window, a locked screen.
+    expect(awake()).toEqual({ enabled: true });
+    await vi.waitFor(() => expect(awake()).toEqual({ enabled: false }), { timeout: 2_000 });
+    // The tab's own view in the window idles as a hidden view does; it is never frozen under the person.
+    expect(page?.params.has('Page.setWebLifecycleState')).toBe(false);
+    await call(fixture, 'snapshot', {});
+    expect(awake()).toEqual({ enabled: true });
+  });
+
   it('keeps an agent at four held tabs when its calls to five tabs run at once', async () => {
     const held: string[] = [];
     const tabs = [1, 2, 3, 4, 5].map(n => browserTab(`t${n}`, 'pane-a', 'claude-a', `http://site-${n}.test/`));
@@ -534,6 +633,51 @@ describe('browser tabs: the screens that watch them', () => {
     expect(page).toMatchObject({ throttled: false, muted: false });
     await fromAfar(fixture, 'persons', 'phone-1', null);
     await vi.waitFor(() => expect(page).toMatchObject({ throttled: true, muted: false }));
+  });
+
+  it('keeps a page main hosts awake while this window draws it, and never turns its throttling off', async () => {
+    const mounted: string[] = [];
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, window: { open: true, mountsTabs: false, neverMounts: true }, holds: { ...holds, activeMs: 100, watch: { ...holds.watch, silentMs: 60_000 } } });
+    fixture.pages.delete('mine');
+    await call(fixture, 'snapshot', {});
+    const page = fixture.pages.get('mine');
+    const awake = () => page?.params.get('Emulation.setFocusEmulationEnabled');
+    const lifecycle = () => page?.params.get('Page.setWebLifecycleState');
+    await vi.waitFor(() => expect(awake()).toEqual({ enabled: false }), { timeout: 2_000 });
+    // Idle, a page in main's hidden window is stopped: nothing else would throttle it.
+    await vi.waitFor(() => expect(lifecycle()).toEqual({ state: 'frozen' }), { timeout: 2_000 });
+    // The person opens the tab here: the window draws the hosted page from frames, so it must run.
+    await fromHere(fixture, 'mine', { kind: 'desktop', onScreen: true, width: 1200, height: 700 });
+    await vi.waitFor(() => expect(awake()).toEqual({ enabled: true }), { timeout: 2_000 });
+    expect(lifecycle()).toEqual({ state: 'active' });
+    // An agent's call on a stopped page wakes it before anything else is asked of it.
+    await fromHere(fixture, 'mine', null);
+    await vi.waitFor(() => expect(lifecycle()).toEqual({ state: 'frozen' }), { timeout: 2_000 });
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ ok: true });
+    expect(lifecycle()).toEqual({ state: 'active' });
+    await fromAfar(fixture, 'mine', 'phone-1', phone);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(page).toMatchObject({ throttled: true });
+  });
+
+  it("gives a tab its own view back once the agent is done and the window can mount it, so it never stays a stream", async () => {
+    const mounted: string[] = [];
+    const released: string[] = [];
+    const window = { open: true, mountsTabs: false, neverMounts: true };
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { mounted, released, window, holds: { ...holds, idleMs: 300, activeMs: 50, watch: { ...holds.watch, silentMs: 60_000 } } });
+    fixture.pages.delete('mine');
+    await call(fixture, 'snapshot', {});
+    expect(mounted).toEqual(['mine']);
+    // The person watches the hosted page as a stream, and switches the window back to this computer.
+    await fromHere(fixture, 'mine', { kind: 'desktop', onScreen: true, width: 1200, height: 700 });
+    window.mountsTabs = true;
+    window.neverMounts = false;
+    // While the agent holds the tab its page stays put: moving it would reload it under the agent.
+    await new Promise(resolve => setTimeout(resolve, 120));
+    expect(released).toEqual([]);
+    // The agent's hold ends; the person still looks. The window takes the tab back.
+    await vi.waitFor(() => expect(released).toEqual(['mine']), { timeout: 3_000 });
+    expect(mounted).toEqual([]);
   });
 
   it('keeps a page painting for a phone that joins a tab this computer\'s window already shows', async () => {
@@ -720,6 +864,21 @@ describe('browser tabs: streaming a page to another screen', () => {
     const started = Date.now();
     expect(await code(call(fixture, 'click', { ref: 'e2' }))).toBe('ERR_BROWSER_STALE_REF');
     expect(Date.now() - started).toBeGreaterThanOrEqual(TOUCH_HOLD_MS - 300);
+  });
+
+  it('zooms the page from another screen, sized to it first, and every screen reads the zoom', async () => {
+    const fixture = setup([browserTab('persons', 'pane-a')], { holds });
+    await fixture.registry.invokeRemote('browser:watch', ['persons', 'phone-1', { ...phone, kind: 'desktop' }], { caller: undefined });
+    const view = async () => decodeBoundary(await fixture.registry.invokeRemote('browser:view', ['persons', 0], { caller: undefined }), browserTabViewSchema);
+    expect((await view()).zoom).toBe(1);
+    await input(fixture, 'persons', [{ kind: 'zoom', step: 'in' }]);
+    expect((await view()).zoom).toBe(1.25);
+    const sent = fixture.pages.get('persons')?.sent ?? [];
+    expect(sent.indexOf('Emulation.setPageScaleFactor')).toBeGreaterThan(sent.indexOf('Emulation.setDeviceMetricsOverride'));
+    await input(fixture, 'persons', [{ kind: 'pinch', x: 10, y: 20, factor: 2 }]);
+    expect((await view()).zoom).toBe(2.5);
+    await input(fixture, 'persons', [{ kind: 'zoom', step: 'reset' }]);
+    expect((await view()).zoom).toBe(1);
   });
 
   it('answers a page\'s dialog from a screen with the browser-side command alone, as the page stays blocked until then', async () => {
@@ -929,14 +1088,14 @@ describe('browser tools: Take over pressed during a call', () => {
   });
 });
 
-describe('browser tools: filling a saved login', () => {
+describe('browser tools: filling a secret', () => {
   const VALUE = 'canary-9f31-login';
   const SITE = 'https://bank.example';
 
   function savedLogins(overrides: Partial<BrowserLogins> = {}) {
     const used: PaneLoginUse[] = [];
     const logins: BrowserLogins = {
-      sites: (project, name) => (project === 'bank' && name === 'PIN' ? [SITE] : null),
+      sites: (project, name) => (project === 'bank' && name === 'PIN' ? { sites: [SITE] } : null),
       read: async () => ({ value: VALUE, sites: [SITE] }),
       record: async use => { used.push(use); },
       ...overrides,
@@ -960,21 +1119,41 @@ describe('browser tools: filling a saved login', () => {
     expect(JSON.stringify([result, used, fixture.shownLogins, view, fixture.tabs])).not.toContain(VALUE);
   });
 
-  it('reads no value for another site, a malformed request or a call that names no agent tab, and refuses a plain secret', async () => {
+  it('reads no value for another site, a malformed request or a call that names no agent tab, and passes on a name with no secret', async () => {
     let reads = 0;
     const { logins, used } = savedLogins({ read: async (_project, name) => {
-      if (name === 'PLAIN') throw new PaneError('SECRET_NOT_LOGIN', 'x', 'y');
+      if (name === 'MISSING') throw new PaneError('SECRET_NOT_FOUND', 'x', 'y');
       reads += 1;
       return { value: VALUE, sites: [SITE] };
     } });
     const fixture = setup([browserTab('mine', 'pane-a', 'claude-a', 'https://evil.test/')], { logins });
     expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_LOGIN_SITE');
-    expect(await code(call(fixture, 'fill', { ...request, name: 'PLAIN' }))).toBe('SECRET_NOT_LOGIN');
+    expect(await code(call(fixture, 'fill', { ...request, name: 'MISSING' }))).toBe('SECRET_NOT_FOUND');
     expect(await code(call(fixture, 'fill', { ref: 'e1', project: 'bank' }))).toBe('ERR_BROWSER_INVALID_REQUEST');
-    // Sites, origins and values in the request are ignored: they come only from the saved login.
+    // Sites, origins and values in the request are ignored: they come only from the saved secret.
     expect(await code(call(fixture, 'fill', { ...request, sites: ['https://evil.test'], site: 'https://evil.test', value: 'x' }))).toBe('ERR_BROWSER_LOGIN_SITE');
     expect(await code(call(fixture, 'fill', request, { paneId: 'pane-a' }))).toBe('ERR_BROWSER_NO_PANE');
     expect([reads, used]).toEqual([0, []]);
+  });
+
+  it('asks the agent to confirm a site a normal secret isn\'t saved for, then fills and records it there', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a', 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true })).toMatchObject({ ok: true });
+    expect(used).toMatchObject([{ site: 'https://login.bank.example' }]);
+    // A confirmation counts once.
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }))).toBe('ERR_BROWSER_CONFIRM_SITE');
+  });
+
+  it('takes no agent\'s confirmation for a question another agent was asked in the person\'s tab', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('persons', 'pane-a', undefined, 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }, codexInA))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true }, codexInA)).toMatchObject({ ok: true });
   });
 
   it('is only for agents that may act on the tab, in its own Pane, while the tools are on, and never for a teammate', async () => {

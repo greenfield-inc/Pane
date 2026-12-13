@@ -63,6 +63,8 @@ interface UseVoiceDictationResult {
   clearError: () => void;
   start: () => Promise<void>;
   stop: () => Promise<void>;
+  /** Ends the recording and throws its words away, also while they are still being turned into text. */
+  cancel: () => void;
   toggle: () => Promise<void>;
 }
 
@@ -93,6 +95,8 @@ export function useVoiceDictation({
   const socketRef = useRef<VoiceStreamSocket | null>(null);
   /** The hook's owner went away; a start still opening releases what it opened. */
   const disposedRef = useRef(false);
+  /** Counts the recordings thrown away: work of one that finishes later changes nothing. */
+  const cancelledRef = useRef(0);
   const stopStreamingRef = useRef<(notice?: string) => Promise<void>>(async () => {});
   /** The live service's own reason, shown instead of the generic drop notice. */
   const serverErrorRef = useRef<string | null>(null);
@@ -164,6 +168,7 @@ export function useVoiceDictation({
     }
 
     setIsTranscribing(true);
+    const run = cancelledRef.current;
     try {
       const audioDataUrl = await blobToDataUrl(audioBlob);
       const result = await onTranscribeAudio({
@@ -172,13 +177,13 @@ export function useVoiceDictation({
         durationMs,
         language: 'en',
       });
-      if (result.text.trim()) {
+      if (run === cancelledRef.current && result.text.trim()) {
         onTranscript(result.text.trim());
       }
     } catch (err) {
-      setError(getVoiceErrorMessage(err));
+      if (run === cancelledRef.current) setError(getVoiceErrorMessage(err));
     } finally {
-      setIsTranscribing(false);
+      if (run === cancelledRef.current) setIsTranscribing(false);
     }
   }, [clearRecordingTimer, onTranscribeAudio, onTranscript, stopMediaStream]);
 
@@ -364,6 +369,7 @@ export function useVoiceDictation({
     setIsRecording(false);
     setIsTranscribing(true);
     const stoppedAtMs = performance.now();
+    const run = cancelledRef.current;
 
     try {
       if (recorder && recorder.state !== 'inactive') {
@@ -375,6 +381,7 @@ export function useVoiceDictation({
         await delay(STREAM_FINALIZE_WAIT_MS);
         socket.send(JSON.stringify({ type: 'CloseStream' }));
       }
+      if (run !== cancelledRef.current) return;
 
       const rawText = buildStreamingRawTranscript(finalSegmentsRef.current, interimTranscriptRef.current);
       const asrMs = Math.max(0, Math.round(performance.now() - recordingStartedAtRef.current));
@@ -403,18 +410,22 @@ export function useVoiceDictation({
           shown = RAW_TEXT_NOTICE;
         }
       }
+      if (run !== cancelledRef.current) return;
       if (text.trim()) {
         onTranscript(text.trim());
       }
       if (shown) setError(shown);
     } catch (err) {
-      setError(getVoiceErrorMessage(err));
+      if (run === cancelledRef.current) setError(getVoiceErrorMessage(err));
     } finally {
       socket?.close();
-      mediaRecorderRef.current = null;
-      setIsTranscribing(false);
-      setActiveMode(null);
-      resetStreamingState();
+      // After a cancel these belong to the next recording.
+      if (run === cancelledRef.current) {
+        mediaRecorderRef.current = null;
+        setIsTranscribing(false);
+        setActiveMode(null);
+        resetStreamingState();
+      }
     }
   }, [clearRecordingTimer, clearStreamingKeepaliveTimer, onFinalizeStreamingAudio, onTranscript, resetStreamingState, stopMediaStream]);
 
@@ -451,6 +462,26 @@ export function useVoiceDictation({
     }
     await stopRecorded();
   }, [activeMode, stopRecorded, stopStreaming]);
+
+  const cancel = useCallback(() => {
+    cancelledRef.current += 1;
+    clearRecordingTimer();
+    clearStreamingKeepaliveTimer();
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
+      if (recorder.state !== 'inactive') recorder.stop();
+    }
+    chunksRef.current = [];
+    closeSocket(socketRef);
+    stopMediaStream();
+    resetStreamingState();
+    setIsRecording(false);
+    setIsTranscribing(false);
+    setActiveMode(null);
+  }, [clearRecordingTimer, clearStreamingKeepaliveTimer, resetStreamingState, stopMediaStream]);
 
   const toggle = useCallback(async () => {
     if (isRecording) {
@@ -489,6 +520,7 @@ export function useVoiceDictation({
     clearError,
     start,
     stop,
+    cancel,
     toggle,
   };
 }

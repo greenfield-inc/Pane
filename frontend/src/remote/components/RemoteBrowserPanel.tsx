@@ -285,7 +285,7 @@ function useRelayPage(url: string, panelId: string, onRelayAddress: RemoteBrowse
     );
     return () => { cancelled = true; };
     // The ask is keyed by its JSON; `preview` is rebuilt every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps -- askKey stands in for preview, which is rebuilt every render
   }, [askKey, url, reloadKey, onRelayAddress]);
 
   if (!url || !onRelayAddress) return null;

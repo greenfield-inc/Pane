@@ -2,6 +2,7 @@ import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
 import { ProgramStatusRecords, type ProgramStatus } from './agentStatus/programStatus';
+import { DEVICE_ATTRIBUTES_REPLY, DEVICE_STATUS_REPLY, SECONDARY_DEVICE_ATTRIBUTES_REPLY } from '../ptyHost/bundledConpty';
 
 const HEADLESS_SCROLLBACK_LINES = 2500;
 
@@ -60,6 +61,7 @@ export class TerminalStateEmulator {
   private idleResolvers: Array<() => void> = [];
   private disposed = false;
   private finalIsAlternateScreen = false;
+  private finalScrollbackFull = false;
   private finalSerializedBuffer = '';
   private finalScreenText = '';
   private finalScrollbackText = '';
@@ -72,6 +74,12 @@ export class TerminalStateEmulator {
   private programStatusReported = false;
   /** Called when a program asks whether this terminal reads OSC 7501 (`OSC 7501 ; ? ST`). */
   onProgramStatusQuery: (() => void) | undefined;
+  /**
+   * Called with this terminal's answer when a program, or the bundled Windows
+   * ConPTY, asks for device attributes (`CSI c`) or the cursor position
+   * (`CSI 6 n`). See ptyHost/bundledConpty.ts for who sends the answer.
+   */
+  onConsoleQuery: ((answer: string) => void) | undefined;
   /** Called with the body of each OSC 7577 resume report; the owner of the terminal's token verifies it. */
   onProgramResumeReport: ((body: string) => void) | undefined;
 
@@ -113,6 +121,33 @@ export class TerminalStateEmulator {
     });
     this.terminal.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
       this.win32InputMode = false;
+      return false;
+    });
+    // The requests the ConPTY built into Windows answers itself: device
+    // attributes (CSI c, CSI > c), device status (CSI 5 n) and the cursor
+    // position (CSI 6 n, CSI ? 6 n). This model sees them in order with an
+    // OSC 7501 query and knows the cursor with no renderer attached, so its
+    // owner can answer them all in the order they were asked.
+    const firstParamIsZero = (params: (number | number[])[]) => params.length <= 1 && (params[0] ?? 0) === 0;
+    this.terminal.parser.registerCsiHandler({ final: 'c' }, (params) => {
+      if (firstParamIsZero(params)) this.onConsoleQuery?.(DEVICE_ATTRIBUTES_REPLY);
+      return false;
+    });
+    this.terminal.parser.registerCsiHandler({ prefix: '>', final: 'c' }, (params) => {
+      if (firstParamIsZero(params)) this.onConsoleQuery?.(SECONDARY_DEVICE_ATTRIBUTES_REPLY);
+      return false;
+    });
+    const cursorReport = (prefix: string) => {
+      const { cursorX, cursorY } = this.terminal.buffer.active;
+      return `\x1b[${prefix}${cursorY + 1};${cursorX + 1}R`;
+    };
+    this.terminal.parser.registerCsiHandler({ final: 'n' }, (params) => {
+      if (params.length === 1 && params[0] === 5) this.onConsoleQuery?.(DEVICE_STATUS_REPLY);
+      if (params.length === 1 && params[0] === 6) this.onConsoleQuery?.(cursorReport(''));
+      return false;
+    });
+    this.terminal.parser.registerCsiHandler({ prefix: '?', final: 'n' }, (params) => {
+      if (params.length === 1 && params[0] === 6) this.onConsoleQuery?.(cursorReport('?'));
       return false;
     });
     // Capture OSC window/icon title (OSC 0 / OSC 2) — agents encode live status
@@ -243,9 +278,10 @@ export class TerminalStateEmulator {
    * rendered every PTY byte with cursor motions applied in place, so the text
    * is free of the overlapping-fragment corruption that plagues an ANSI-stripped
    * raw append log (spinners, progress bars, TUI status lines that repaint via
-   * cursor moves rather than carriage returns).
+   * cursor moves rather than carriage returns). With `joinWrapped`, a line the
+   * terminal wrapped reads as the one line its program printed.
    */
-  getScrollbackText(maxLines?: number): string {
+  getScrollbackText(maxLines?: number, joinWrapped = false): string {
     if (maxLines !== undefined && (!Number.isSafeInteger(maxLines) || maxLines < 0)) {
       throw new RangeError('maxLines must be a non-negative safe integer');
     }
@@ -254,7 +290,11 @@ export class TerminalStateEmulator {
     if (!this.disposed) {
       const buffer = this.terminal.buffer.active;
       for (let index = 0; index < buffer.length; index += 1) {
-        lines.push(buffer.getLine(index)?.translateToString(true) ?? '');
+        const row = buffer.getLine(index);
+        const continued = joinWrapped && buffer.getLine(index + 1)?.isWrapped === true;
+        const text = row?.translateToString(!continued) ?? '';
+        if (joinWrapped && row?.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+        else lines.push(text);
       }
     }
 
@@ -298,6 +338,11 @@ export class TerminalStateEmulator {
     else this.programStatus.dropFinished();
   }
 
+  /** Every row is in use, so earlier lines may have been dropped to make room. */
+  get scrollbackFull(): boolean {
+    return this.disposed ? this.finalScrollbackFull : this.terminal.buffer.normal.length >= this.terminal.rows + HEADLESS_SCROLLBACK_LINES;
+  }
+
   clearScrollback(): void {
     restoreCache.delete(this);
     this.terminal.clear();
@@ -306,6 +351,7 @@ export class TerminalStateEmulator {
   dispose(): void {
     if (this.disposed) return;
     this.finalIsAlternateScreen = this.isAlternateScreen;
+    this.finalScrollbackFull = this.scrollbackFull;
     // Preserve scrollback for reads that resume after natural exit or shutdown.
     // Explicit destruction drains and saves the model before disposal.
     this.finalSerializedBuffer = this.serializeForRestore(true);

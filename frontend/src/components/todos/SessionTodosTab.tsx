@@ -455,7 +455,7 @@ function TodoApproval({ sessionId, itemId, order, inChat, onSelect, onBack }: To
         groupLabel="To-do approvals"
         inChat={inChat}
         renderOrigin={(item) => <ApprovalOrigin item={item} />}
-        onSent={onBack}
+        onDone={onBack}
       />
     </div>
   );

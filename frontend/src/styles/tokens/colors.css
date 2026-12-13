@@ -674,9 +674,9 @@
   --color-machine-4: #bef264; /* lime */
   --color-machine-5: #ffc762; /* orange */
   --color-machine-6: #fd7466; /* rose */
-  /* A row's machine as a tint (the All machines sidebar): a deeper, muted wash of the same hue
-     on dark themes, a light soft one on light themes. Row text over it uses the -on-base
-     text colours (index.css, .pane-machine-tint; themeContrast.test.ts). */
+  /* A row's machine as a tint on the phone's All machines list (native/src/features/machines):
+     a deeper, muted wash of the same hue on dark themes, a light soft one on light themes.
+     The desktop sidebar shows only a faint bar (index.css, .pane-machine-bar; D-122). */
   --color-machine-1-tint: #4b3b7899;
   --color-machine-2-tint: #02515f99;
   --color-machine-3-tint: #6a2f5899;

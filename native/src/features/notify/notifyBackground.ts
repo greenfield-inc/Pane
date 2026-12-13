@@ -28,7 +28,7 @@ import { commandForAction, IOS_BUTTONS_OPEN_APP, NOTIFY_CATEGORY, notifyCategori
 const TASK = 'pane-notify-background';
 const ANDROID_CHANNEL = 'pane-notify';
 const opensApp = Platform.OS === 'ios' && IOS_BUTTONS_OPEN_APP;
-// Presses already handled; declared before the launch response below is answered.
+// Presses already handled, by alert and button; declared before the launch response below is answered.
 const answered = new Set<string>();
 
 const setup = (async () => {
@@ -141,6 +141,10 @@ async function handBackGrant(payload: unknown): Promise<boolean> {
 /** Android: draw the question's alert, with its buttons, from the data-only message. */
 async function showAndroidAlert(push: NotifyPush): Promise<void> {
   await setup;
+  // The host's tag, so a later alert for the same question replaces this one.
+  const identifier = push.tag ?? push.notifyId;
+  // The question waits again (an Undo, or a new version): its buttons answer once more.
+  for (const key of answered) if (key.startsWith(`${identifier}:`)) answered.delete(key);
   let categoryIdentifier: string | undefined;
   if (push.ui === 'approve') categoryIdentifier = NOTIFY_CATEGORY.approve;
   if (push.ui === 'ask') categoryIdentifier = NOTIFY_CATEGORY.ask;
@@ -157,8 +161,7 @@ async function showAndroidAlert(push: NotifyPush): Promise<void> {
   if (push.sessionPaneId) data.sessionPaneId = push.sessionPaneId;
   if (push.panelId) data.panelId = push.panelId;
   await Notifications.scheduleNotificationAsync({
-    // The host's tag, so a later alert for the same question replaces this one.
-    identifier: push.tag ?? push.notifyId,
+    identifier,
     // Who asked goes in the header (Android's sub-text); expanded, the alert shows the whole body.
     content: { title: push.title, ...(push.subtitle ? { subtitle: push.subtitle } : {}), body: push.body, data, categoryIdentifier, sound: 'default' },
     trigger: { channelId: ANDROID_CHANNEL },

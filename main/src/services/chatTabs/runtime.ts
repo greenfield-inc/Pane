@@ -50,7 +50,6 @@ const rpcError = boundary.object({ code: boundary.number, message: boundary.opti
  * Every failure that leaves the runtime is a PaneError. An ACP authRequired
  * error becomes CHAT_NOT_SIGNED_IN, which the tab shows as its sign-in state.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Rejections from the ACP connection are parsed here, at the protocol boundary.
 export function chatFailure(cause: unknown, fallback: { code: string; next: string } = { code: 'CHAT_AGENT_FAILED', next: 'Press Restart.' }): PaneError {
   if (cause instanceof PaneError) return cause;
   const rpc = decodeOptionalBoundary(cause, rpcError);

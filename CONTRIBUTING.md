@@ -70,6 +70,13 @@ app:
   listener, leaves Tailscale Serve alone, and on quit leaves the other Pane's
   daemon socket in place. It logs `Another Pane already serves <dir>` at startup. Quit it and
   give it its own `PANE_DIR`.
+- **The daemon socket** of each Pane lives in a `/tmp/pane-daemon-<uid>-<hash>`
+  folder named for its data directory, outside `PANE_DIR`. To clean up a test
+  instance, quit it (that removes its socket) and delete its own `PANE_DIR`;
+  `runpane doctor --pane-dir <dir> --json` prints its socket as
+  `daemon.endpoint.path`. Never `rm` a `/tmp/pane-daemon-*` glob: it also takes
+  the installed Pane's socket, and the local `runpane` CLI and `pane` MCP
+  server fail with ENOENT until Pane re-creates it (within 5 s).
 - **Analytics** are on by default in a fresh data directory. To keep a QA
   instance quiet, write `analytics.enabled: false` to its `config.json` before
   the first launch, or launch it with `RUNPANE_TELEMETRY_DISABLED=1`; either
@@ -190,19 +197,19 @@ To test approvals' timers without waiting, start a dev build with
   runs and reports but `CI result` does not wait for, each with the reason in
   its comment. A spec moves back to its required config once that is fixed.
   A failed Electron run uploads its traces and screenshots as the
-  `electron-test-results-<shard>` artifact.
+  `electron-test-results-<suite>-<shard>` artifact.
 - `pnpm test:chat-tabs` runs the chat tab journeys and the loop Session journey
   (`tests/loop-sessions.spec.ts`): it launches Electron from
   `main/dist` (run `pnpm build:main` first) with the scripted ACP agent, each
   test in its own temporary `PANE_DIR`, and serves the renderer from plain Vite.
-  CI runs the specs `playwright.chat-tabs.config.ts` lists, in two shards, with
+  CI runs the specs `playwright.chat-tabs.config.ts` lists, in four shards, with
   `PANE_ELECTRON_E2E=1` so the remote browser and browser auth specs run too.
 - A new spec runs only once a CI config lists it: CI fails until it is in
   `playwright.ci.minimal.config.ts`, `playwright.chat-tabs.config.ts`, or the
   `NOT_IN_CI` list in `scripts/ci-test-inventory.mjs` with its reason.
 - The tests load the renderer from Vite in Chromium, with a mocked Electron API
   (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone. To
-  start Vite, `pnpm test` and `pnpm test:ci` run `pnpm electron-dev` on port
+  start Vite, `pnpm test` runs `pnpm electron-dev` on port
   `4521`, which also opens an Electron window against your data directory, so
   set `PANE_DIR` for the run. Don't run two Playwright commands on the
   same port at once: the second can attach to or kill the first one's server.
@@ -319,7 +326,8 @@ themselves.
 - `pnpm lint` runs Oxlint, the boundary-decoder conformance check, the
   agent-facts check and Knip; `pnpm lint:code` runs all but Knip. Blocking lint
   is the floor for new code. See [docs/lint/oxlint.md](docs/lint/oxlint.md) and
-  [docs/lint/anti-slop.md](docs/lint/anti-slop.md).
+  [docs/lint/anti-slop.md](docs/lint/anti-slop.md). Review checks that need
+  judgment are in [docs/lint/decision-lints.md](docs/lint/decision-lints.md).
 - Two-space indentation. `camelCase` for variables and functions, `PascalCase`
   for React components and types, `kebab-case` for other filenames.
 - There is no formatter; follow the surrounding code. The pre-push hook

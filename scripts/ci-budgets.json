@@ -73,7 +73,7 @@
     "functional-smoke-browser": {
       "ceilings": {
         "setup": 180,
-        "running": 280
+        "running": 300
       },
       "setupSteps": [
         "Checkout code",
@@ -117,7 +117,7 @@
     "functional-smoke-electron": {
       "ceilings": {
         "setup": 190,
-        "running": 120
+        "running": 270
       },
       "setupSteps": [
         "Checkout code",

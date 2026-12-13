@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rollupAgentDisplayStatus, rollupAgentState, rollupSessionAgentState, toAgentDisplayStatus } from './agentStatus';
+import { rollupAgentDisplayStatus, rollupAgentState, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 
 describe('rollupSessionAgentState', () => {
   const agentStatus = { p1: 'working', p2: 'idle', p3: 'blocked' } as const;

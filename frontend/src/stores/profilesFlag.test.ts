@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import { SETTINGS_CATEGORIES, matchSettingsCategories } from '../components/settings/catalog';
 import { isProfilesEnabled } from './configStore';
 

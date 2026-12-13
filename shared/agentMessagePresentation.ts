@@ -36,20 +36,54 @@ export type ChatAgentLine =
   /** Pane's own line about an approval (`answer: Q-4 → … (by you)`), vouched for by its record: a system line (T-133). */
   | { type: 'pane'; kind: 'answer' | 'reply' | 'closed' | 'correction'; refs: string[] };
 
-const REPLY_ROUTE = /\n*Reply with runpane reply (M-[0-9]+) "…": it reaches ([^\n]+), who never sees your own chat\.\s*$/u;
-const REPLY_LINE = /^reply: (M-[0-9]+) → "([\s\S]*)" \(from ([^\n]+?)\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+const ROUTE_HEAD = /Reply with runpane reply (M-[0-9]+) "…": it reaches /u;
+const ROUTE_END = /, who never sees your own chat\.\s*$/u;
+const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
+const REPLY_FROM = '" (from ';
+const REPLY_END = /\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
 const FROM_PREFIX = /^\[From ([^\]\n]+)\][ \t]*\n?/u;
 const SESSION_ORCHESTRATOR = /^the "(.+)" Session orchestrator$/u;
-const PANE_IN_SESSION = /^(.+) \(in the "(.+)" Session\)$/u;
+const IN_SESSION_OPEN = ' (in the "';
+const IN_SESSION_CLOSE = '" Session)';
+const LINE_BREAK = /[\n\r\u2028\u2029]/u;
 const VIA_TODOS = /^(.+), via (To-dos T-[0-9]+)$/u;
 const ASKED_BY_ORCHESTRATOR = /^(To-dos T-[0-9]+), asked by its orchestrator$/u;
+
+/**
+ * `Worker (in the "Omni Chat" Session)` as its Pane and Session, both on one line; a Pane's name
+ * can hold the same words, so the Session starts at the last `(in the "`. These three readers work
+ * from the ends of the text, where one pattern for the whole of it retries from every character
+ * and takes seconds on a long pasted line.
+ */
+function paneInSession(name: string): { pane: string; session: string } | undefined {
+  if (!name.endsWith(IN_SESSION_CLOSE) || LINE_BREAK.test(name)) return undefined;
+  const sessionEnd = name.length - IN_SESSION_CLOSE.length;
+  const open = name.lastIndexOf(IN_SESSION_OPEN, sessionEnd - IN_SESSION_OPEN.length - 1);
+  return open < 1 ? undefined : { pane: name.slice(0, open), session: name.slice(open + IN_SESSION_OPEN.length, sessionEnd) };
+}
+
+/**
+ * Pane's last line on a message, `Reply with runpane reply M-12 "…": it reaches <sender>, who never
+ * sees your own chat.`: where it starts (the blank lines before it included), its id and its sender.
+ */
+function replyRoute(text: string): { index: number; ref: string; name: string } | undefined {
+  const end = ROUTE_END.exec(text);
+  if (!end) return undefined;
+  const lineStart = text.lastIndexOf('\n', end.index - 1) + 1;
+  const head = ROUTE_HEAD.exec(text.slice(lineStart, end.index));
+  const nameStart = head ? lineStart + head.index + head[0].length : end.index;
+  if (!head || nameStart === end.index) return undefined;
+  let index = lineStart + head.index;
+  while (text[index - 1] === '\n') index -= 1;
+  return { index, ref: head[1], name: text.slice(nameStart, end.index) };
+}
 
 /** The name Pane gives a tab (agentMessageHost: `the "Omni Chat" Session orchestrator`, `Worker (in the "Omni Chat" Session)`, a Pane's name) as a sender. */
 export function senderOfName(name: string): ChatSender {
   const orchestrator = SESSION_ORCHESTRATOR.exec(name);
   if (orchestrator) return { name: orchestrator[1], kind: 'Session orchestrator' };
-  const inSession = PANE_IN_SESSION.exec(name);
-  if (inSession) return { name: inSession[1], kind: `in ${inSession[2]}` };
+  const inSession = paneInSession(name);
+  if (inSession) return { name: inSession.pane, kind: `in ${inSession.session}` };
   if (name === 'the person') return { name: 'You', kind: '' };
   return { name, kind: 'agent' };
 }
@@ -66,15 +100,31 @@ function fromPrefix(inner: string): { sender: ChatSender } | { via: string } | u
 }
 
 /**
+ * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13; answer it with runpane reply M-13 "…"]`.
+ * The text can hold quotes and line breaks, so it runs to the last `" (from ` before the closing
+ * bracket; the sender is on one line.
+ */
+function replyLineParts(text: string): { replyTo: string; body: string; from: string; ref: string } | undefined {
+  const head = REPLY_HEAD.exec(text);
+  const end = head && REPLY_END.exec(text);
+  if (!head || !end) return undefined;
+  // The sender is at least one character.
+  const quote = text.lastIndexOf(REPLY_FROM, end.index - REPLY_FROM.length - 1);
+  if (quote < head[0].length) return undefined;
+  const from = text.slice(quote + REPLY_FROM.length, end.index);
+  return from.includes('\n') ? undefined : { replyTo: head[1], body: text.slice(head[0].length, quote), from, ref: end[1] };
+}
+
+/**
  * Reads a message typed into a tab. Undefined for the person's own message (and anything Pane can't
  * tell apart from one), which keeps the 'You' bubble.
  */
 export function classifyChatLine(text: string): ChatAgentLine | undefined {
-  const reply = REPLY_LINE.exec(text);
-  if (reply) return { type: 'reply', replyTo: reply[1], body: reply[2], sender: senderOfName(reply[3]), ref: reply[4] };
-  const route = REPLY_ROUTE.exec(text);
+  const reply = replyLineParts(text);
+  if (reply) return { type: 'reply', replyTo: reply.replyTo, body: reply.body, sender: senderOfName(reply.from), ref: reply.ref };
+  const route = replyRoute(text);
   const rest = route ? text.slice(0, route.index) : text;
-  const ref = route?.[1];
+  const ref = route?.ref;
   const prefix = FROM_PREFIX.exec(rest);
   const from = prefix ? fromPrefix(prefix[1].trim()) : undefined;
   const body = (from && prefix ? rest.slice(prefix[0].length) : rest).trim();
@@ -83,7 +133,7 @@ export function classifyChatLine(text: string): ChatAgentLine | undefined {
   if (from) return { type: 'message', sender: from.sender, body, ...routed };
   // A prefix Pane doesn't write (an agent's own "[From the "Omni Chat" Session orchestrator]") counts only on a message with an id.
   if (route && prefix) return { type: 'message', sender: senderOfName(prefix[1].trim()), body: rest.slice(prefix[0].length).trim(), ...routed };
-  if (route) return { type: 'message', sender: senderOfName(route[2]), body, ...routed };
+  if (route) return { type: 'message', sender: senderOfName(route.name), body, ...routed };
   return undefined;
 }
 
@@ -166,7 +216,7 @@ export function threadReplies(replies: readonly AgentMessageRecord[], byRef: Rea
 
 /** The loaded chat's messages that carry a reply line: the candidates for cards a reply can point up to. */
 export function routedTexts(texts: readonly string[]): string[] {
-  return texts.filter(text => REPLY_ROUTE.test(text));
+  return texts.filter(text => replyRoute(text) !== undefined);
 }
 
 /** The messages this tab received whose cards the loaded chat really shows: the same check a card passes. */
@@ -264,6 +314,69 @@ export function ownWorkerExchange(record: AgentMessageRecord, panelId: string | 
   const here = panelId !== undefined && sender.panelId === panelId ? sender : receiver;
   const there = here === sender ? receiver : sender;
   return here.orchestrator && !there.orchestrator;
+}
+
+/** A stretch of the messages a turn sent: one message drawn by itself, or a group under one header. */
+export interface SentRun {
+  /** The first message's M-n when this is a group; the group is known by it. */
+  group?: string;
+  records: AgentMessageRecord[];
+}
+
+/**
+ * A turn's sent messages, split for drawing (D-92): two or more messages in a row to this Session's own
+ * workers are one group, with one header; anything else (one such message, or a card to another
+ * Session) is drawn by itself, in the order sent.
+ */
+export function sentRuns(records: readonly AgentMessageRecord[], panelId: string | undefined): SentRun[] {
+  const runs: SentRun[] = [];
+  let own: AgentMessageRecord[] = [];
+  const close = () => {
+    if (own.length > 1) runs.push({ group: own[0].ref, records: own });
+    else runs.push(...own.map(record => ({ records: [record] })));
+    own = [];
+  };
+  for (const record of records) {
+    if (ownWorkerExchange(record, panelId)) own.push(record);
+    else { close(); runs.push({ records: [record] }); }
+  }
+  close();
+  return runs;
+}
+
+/** The group a sent message is drawn in, if any: its first message's M-n. */
+export function sentGroupOf(sentByTurn: ReadonlyMap<string, readonly AgentMessageRecord[]>, panelId: string | undefined, ref: string): string | undefined {
+  for (const sent of sentByTurn.values()) {
+    if (!sent.some(record => record.ref === ref)) continue;
+    return sentRuns(sent, panelId).find(run => run.group && run.records.some(record => record.ref === ref))?.group;
+  }
+  return undefined;
+}
+
+/** What a group's header says: how many messages, to whom, and how many still need attention. */
+export interface SentGroupSummary {
+  messages: number;
+  /** The receivers' short names, each once, in the order first written to. */
+  agents: string[];
+  undelivered: number;
+  waiting: number;
+  sending: number;
+  answered: number;
+}
+
+export function sentGroupSummary(records: readonly AgentMessageRecord[], byRef: ReadonlyMap<string, AgentMessageRecord>): SentGroupSummary {
+  const agents = new Map<string, string>();
+  const summary: SentGroupSummary = { messages: records.length, agents: [], undelivered: 0, waiting: 0, sending: 0, answered: 0 };
+  for (const record of records) {
+    agents.set(record.receiver.panelId ?? record.receiver.name, senderOfName(record.receiver.name).name);
+    const state = messageStatus(record, byRef)?.state;
+    if (state === 'undelivered') summary.undelivered += 1;
+    else if (state === 'waiting') summary.waiting += 1;
+    else if (state === 'sending') summary.sending += 1;
+    else if (state === 'answered') summary.answered += 1;
+  }
+  summary.agents = [...agents.values()];
+  return summary;
 }
 
 export interface RetriedAttempts {

@@ -20,9 +20,7 @@ import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { SpotlightManager } from '../services/spotlightManager';
 import { PermissionIpcServer } from '../services/permissionIpcServer';
 import { WorktreeManager } from '../services/worktreeManager';
-import { CliManagerFactory } from '../services/cliManagerFactory';
-import { CliToolRegistry } from '../services/cliToolRegistry';
-import type { AbstractCliManager } from '../services/panels/cli/AbstractCliManager';
+import { ClaudeCodeManager } from '../services/panels/claude/claudeCodeManager';
 import { GitDiffManager } from '../services/gitDiffManager';
 import { GitStatusManager } from '../services/gitStatusManager';
 import { onFetch } from '../services/worktreeBaseRefresh';
@@ -69,7 +67,8 @@ import { MachineHealthService } from '../services/machineHealth/machineHealthSer
 import { recheckItem, scanStorage } from '../services/machineHealth/storageInventory';
 import { readFootprints } from '../services/machineHealth/footprint';
 import { parseSessionTimestampMs } from '../services/paneInactivity';
-import { agentTempRoots, ignoredDirs, installPathOf, otherToolPaths, processCwds, readUpdateRecords, wslDiskImages } from '../services/machineHealth/inventorySources';
+import { readUpdateRecords } from '../../../packages/runpane/src/updateRetention';
+import { agentTempRoots, ignoredDirs, installPathOf, otherToolPaths, processCwds, wslDiskImages } from '../services/machineHealth/inventorySources';
 import { DB_CLEAN_OPEN_PREFERENCE } from '../services/machineHealth/reclaimRules';
 import { CleanupEngine } from '../services/machineHealth/cleanupEngine';
 import { FinishedPaneMonitor, findFinishedPanes } from '../services/machineHealth/finishedPanes';
@@ -95,6 +94,7 @@ import { panelManager } from '../services/panelManager';
 import { pausedMarkOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { createListeningPortMonitor } from '../services/listeningPorts';
+import { portProbeSettingsOf } from '../../../shared/types/portProbes';
 import { BackgroundActivity } from '../services/backgroundActivity';
 import type { ListeningPortsSnapshot } from '../../../shared/types/listeningPorts';
 import { PhonePreviewHost } from './phonePreviews';
@@ -111,7 +111,11 @@ import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { readTodosSwitchFrom, todosEnabled } from '../services/todos/todosFeature';
-import type { GitStatus } from '../types/session';
+import { autoContinueEnabled } from '../../../shared/autoContinue';
+import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
+import { SessionWaker } from '../services/autoContinue/sessionWaker';
+import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
+import type { GitStatus } from '../../../shared/types/session';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
@@ -201,6 +205,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const configManager = new ConfigManager();
   await configManager.initialize();
   readTodosSwitchFrom(() => configManager.getConfig());
+  readAutoContinueFrom({
+    config: () => configManager.getConfig(),
+    tabType: panelId => {
+      const type = panelManager.getPanel(panelId)?.type;
+      return type === 'chat' || type === 'terminal' ? type : undefined;
+    },
+  });
   // Outside edits to config.json (by hand, a script, an agent) reload at once.
   configManager.startWatching();
   installPaneRuntime(rendererEventSink, configManager, options.getPtyHostRuntime, getWebviewContextMap);
@@ -290,14 +301,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     if (context) void worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner);
   }
 
-  const cliManagerFactory = CliManagerFactory.getInstance(logger, configManager);
-  const defaultCliManager: AbstractCliManager = await cliManagerFactory.createManager('claude', {
-    sessionManager,
-    logger,
-    configManager,
-    additionalOptions: { permissionIpcPath },
-    skipValidation: true,
-  });
+  const claudeCodeManager = new ClaudeCodeManager(sessionManager, logger, configManager, permissionIpcPath);
   const gitDiffManager = new GitDiffManager(logger, analyticsManager);
   // Desktop only: a headless host has no window or person to wait for, so it keeps today's behaviour.
   const backgroundActivity = mode === 'desktop' ? new BackgroundActivity(configManager, { logger }) : null;
@@ -374,6 +378,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
         : Promise.resolve(true),
     ]).catch(error => logger.warn('[Todos] Could not rewrite agent instructions after To-dos was turned on or off', error instanceof Error ? error : undefined));
   });
+  // Auto-continue Sessions: the bundled guides say who starts an orchestrator's next turn.
+  let guidesHadAutoContinue = autoContinueEnabled(configManager.getConfig());
+  configManager.on('config-updated', (config: AppConfig) => {
+    if (autoContinueEnabled(config) === guidesHadAutoContinue) return;
+    guidesHadAutoContinue = autoContinueEnabled(config);
+    void skillCacheManager.ensurePaneChatGuide()
+      .catch(error => logger.warn('[AutoContinue] Could not rewrite the Pane Chat guides after the switch changed', error instanceof Error ? error : undefined));
+  });
   // Bundled Agent Farm: set up greenfield and the other bundled plugins in Pane's own Agent Farm
   // config root, without delaying startup. It never touches the person's own Agent Farm.
   // While Profiles is on, Agent Farm telemetry stays off unless Settings › AI & Agents turns it on for
@@ -438,7 +450,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const taskQueue = new TaskQueue({
     sessionManager,
     worktreeManager,
-    claudeCodeManager: defaultCliManager,
+    claudeCodeManager,
     gitDiffManager,
     executionTracker,
     worktreeNameGenerator,
@@ -496,8 +508,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     panes: sessionManager,
     gitStatus: gitStatusManager,
     journal: workspaceJournal,
+    onPullRequest: paneId => orchestrationSessionManager.notifyPullRequest(paneId),
     logger,
   });
+  orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));
   // Loop runs go through the registry's `runpane panes create`, which exists once handlers are registered.
   const loopManager = new LoopManager({
     repo: new LoopRepository(() => databaseService.getDb()),
@@ -593,7 +607,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       installPath,
       cleanOpenAt: () => Number(databaseService.getUserPreference(DB_CLEAN_OPEN_PREFERENCE)) || null,
       archiveJobsInFlight: () => new Set(archiveCleanupManager.getTasks().filter(task => task.status !== 'completed').map(task => task.sessionId)),
-      readUpdates: () => readUpdateRecords(getAppDirectory()),
+      readUpdates: async () => readUpdateRecords(getAppDirectory()),
+      appVersion: () => options.app?.getVersion() ?? '',
       listGitWorktrees,
       ignoredDirs: inventoryIgnoredDirs,
       processCwds,
@@ -612,8 +627,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     databaseService,
     sessionManager,
     worktreeManager,
-    cliManagerFactory,
-    claudeCodeManager: defaultCliManager,
+    claudeCodeManager,
     gitDiffManager,
     gitStatusManager,
     executionTracker,
@@ -713,6 +727,31 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     agentMessageTimer = setInterval(flushMessages, 3_000);
     terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
   }
+  // Auto-continue Sessions: starts an orchestrator's next turn when its workers or their PRs have news.
+  const sessionWaker = duties.housekeeping && services.sessionInbox && services.workspaceWatchLeases
+    ? new SessionWaker({
+      journal: workspaceJournal,
+      cursors: workspaceCursorStore,
+      leases: services.workspaceWatchLeases,
+      inbox: services.sessionInbox,
+      host: createSessionWakerHost(services, commandRegistry, orchestrationSessionManager),
+    })
+    : undefined;
+  sessionWaker?.start();
+  // What each Session's AGENTS.md says depends on the switch and, for terminals, on the isolated PTY host.
+  const sessionTextState = () => {
+    const config = configManager.getConfig();
+    return autoContinueEnabled(config) ? `on:${config.usePtyHost === true}` : 'off';
+  };
+  let sessionFoldersSay = sessionTextState();
+  configManager.on('config-updated', () => {
+    const next = sessionTextState();
+    if (next === sessionFoldersSay) return;
+    sessionFoldersSay = next;
+    void orchestrationSessionManager.refreshSessionInstructions()
+      .catch(error => logger.warn('[AutoContinue] Could not rewrite Session folders after the switch changed', error instanceof Error ? error : undefined))
+      .finally(() => sessionWaker?.sync());
+  });
   let todoTimer: ReturnType<typeof setInterval> | undefined;
   let todoLaunchTimer: ReturnType<typeof setTimeout> | undefined;
   if (duties.housekeeping) {
@@ -769,6 +808,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const window = options.getMainWindow();
       return window?.isVisible() && !window.isMinimized() ? gitStatusManager.getActiveSessionId() ?? undefined : undefined;
     },
+    commandLive: panelId => terminalPanelManager.isCommandLive(panelId),
     heldByUpdate: panel => {
       // SAFETY: auto-pause only passes terminal panels; their custom state is TerminalPanelState.
       const hold = (panel.state.customState as TerminalPanelState | undefined)?.updateResumeHold;
@@ -782,7 +822,17 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   configManager.on('config-updated', () => autoPauser.sync());
   // Terminal panels, agent CLIs (Claude, Codex) and chat tab agents all run processes inside a Pane.
   // Chat tab agents talk over stdio, not a PTY; their updates count as output too.
-  const paneProcessManagers = () => [terminalPanelManager, ...CliToolRegistry.getInstance().getAllManagers(), getChatTabManager()];
+  const paneProcessManagers = () => [terminalPanelManager, claudeCodeManager, getChatTabManager()];
+  // Settings › General › Ports. A hand-edited list that does not parse turns probes off; say so once per list.
+  let reportedProbeListError: string | undefined;
+  const portProbes = () => {
+    const settings = portProbeSettingsOf(configManager.getConfig());
+    if (settings.error && settings.error !== reportedProbeListError) {
+      console.warn(`[ListeningPorts] probes_off: portProbeExcludedPorts in config.json could not be read, so no port is probed until it is fixed. ${settings.error}`);
+    }
+    reportedProbeListError = settings.error;
+    return settings;
+  };
   const listeningPortMonitor = createListeningPortMonitor({
     terminalPanes: () => paneProcessManagers().flatMap(manager =>
       [...manager.getSessionPids()].flatMap(([sessionId, pids]) => {
@@ -793,11 +843,20 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     // Remote clients over the paired or the Tailscale transport. This desktop's own ports lists
     // ask for a read while they are on screen (useListeningPorts).
     watched: () => [remoteTransportController.getServer(), workspaceHost].some(server => server?.hasEventSubscriber('ports:changed')),
+    probes: portProbes,
     onChange: snapshot => {
       latestPorts = snapshot;
       publishPorts();
       void phonePreviews.update(snapshot);
     },
+  });
+  // A changed probe setting shows in the Ports list at once, not at the next output.
+  let probeSettingsKey = JSON.stringify(portProbeSettingsOf(configManager.getConfig()));
+  configManager.on('config-updated', () => {
+    const next = JSON.stringify(portProbeSettingsOf(configManager.getConfig()));
+    if (next === probeSettingsKey) return;
+    probeSettingsKey = next;
+    void listeningPortMonitor.refresh().catch(error => console.warn('[ListeningPorts] refresh_failed:', error));
   });
   // Ports pause while nobody is looking and catch up the moment someone is.
   backgroundActivity?.on('change', (away: boolean) => listeningPortMonitor.setPaused(away));
@@ -1194,8 +1253,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       gitStatusManager.stopPolling();
       sessionPrMonitor.stop();
       configManager.stopWatching();
-      await cliManagerFactory.shutdown();
+      await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
+      sessionWaker?.dispose();
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();
       remoteHostTailnetMonitor.stop();

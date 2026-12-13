@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 
@@ -47,13 +47,16 @@ export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: reado
   const theme = useTheme();
   const [file, setFile] = useState<{ path: string; size?: number }>();
   const close = useCallback(() => setFile(undefined), []);
+  // Only on the screen in front: a file left open on a screen underneath never takes that screen's Back.
+  const screenFocused = useIsFocused();
+  const viewerTakesBack = !!file && screenFocused;
   useEffect(() => {
-    if (!file) return;
+    if (!viewerTakesBack) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { close(); return true; });
     return () => back.remove();
-  }, [file, close]);
+  }, [viewerTakesBack, close]);
   // Back closes the file even on the app's first screen, so Android must not take the gesture then.
-  useOwnsBack(!!file);
+  useOwnsBack(viewerTakesBack);
   const paneId = panel.sessionId;
   const cwd = state?.cwd;
   const openFile = useCallback(async (reference: string) => {

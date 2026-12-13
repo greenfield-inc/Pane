@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { API } from '../utils/api';
-import type { AppConfig, HtmlFileOpenMode, UpdateConfigRequest } from '../types/config';
+import type { AppConfig, HtmlFileOpenMode, UpdateConfigRequest } from '../../../shared/types/config';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 

@@ -6,7 +6,6 @@ import type { AutopilotSnapshot, AutopilotStackEntry } from '@shared/types/autop
 import type { NotifyItem } from '@shared/types/notify';
 
 import {
-  answerBar,
   autopilotEntries,
   autopilotRowState,
   autopilotUnsupported,
@@ -155,14 +154,6 @@ describe('the approval full screen', () => {
     expect(docBackLabel(own)).toBe('Autopilot');
     expect(fileName('/pane/autopilot/runs/1/docs/close-out.html')).toBe('close-out.html');
   });
-
-  it('puts two options in the bottom bar, asks to pick from more, and takes text for an open question', () => {
-    expect(answerBar(decisionModel(item()), { kind: 'open' })).toBe('buttons');
-    const three = item({ choices: [{ label: 'A' }, { label: 'B' }, { label: 'C' }] });
-    expect(answerBar(decisionModel(three), { kind: 'open' })).toBe('pick');
-    expect(answerBar(decisionModel(item({ ui: 'ask', choices: undefined })), { kind: 'open' })).toBe('text');
-    expect(answerBar(decisionModel(item({ state: 'answered' })), cardState(item({ state: 'answered' })))).toBe('none');
-  });
 });
 
 describe('a card\'s state', () => {
@@ -187,7 +178,6 @@ describe('a card\'s state', () => {
   it('answers a worker\'s question like any other', () => {
     const asked = item({ ui: 'ask', choices: undefined, originKind: 'worker', title: 'Q-39: run the script?' });
     expect(cardState(asked)).toEqual({ kind: 'open' });
-    expect(answerBar(decisionModel(asked), cardState(asked))).toBe('text');
   });
 
   it('takes no answer for an older machine\'s mirror, a prompt only the terminal can answer, or a gone item', () => {

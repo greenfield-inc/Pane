@@ -26,7 +26,7 @@ const SLICE_MS = 8;
 /** Candidates ranked beyond the limit, for those that turn out to be gone or outside the folder. */
 const SPARE = 40;
 /** Names no reference could hold: a double quote, a line break or a control character. */
-// eslint-disable-next-line no-control-regex -- control characters are what this refuses
+// oxlint-disable-next-line eslint/no-control-regex -- control characters are what this refuses
 const UNWRITABLE = /["\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]/;
 
 /**

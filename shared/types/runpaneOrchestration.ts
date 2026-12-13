@@ -1,6 +1,6 @@
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
-import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
+import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
 import type { RunpaneAgent } from './generatedRunpaneContract';
 import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
 import type { TerminalGraphicsProtocol } from '../constants/terminalGraphics';
@@ -303,6 +303,11 @@ export interface RunpaneWorkspaceWaitRequest {
   /** Expected journal epoch for a numeric cursor; mismatch requires resynchronization. */
   epoch?: string;
   as?: string;
+  /**
+   * The watcher's own token for `as`, kept across its retries and reconnects. A request with the
+   * same owner replaces the earlier wait quietly; any other request supersedes it. Requires `as`.
+   */
+  owner?: string;
   from?: 'now' | 'earliest';
   timeoutMs?: number;
   limit?: number;
@@ -636,7 +641,7 @@ export type RunpanePanelActivityStatus = 'active' | 'idle';
 export type RunpanePaneAgentState = 'ready' | 'working' | 'blocked' | 'none';
 export type RunpaneAgentDetection = 'declared' | 'command' | 'process' | 'screen';
 export type RunpanePanelScreenSource = 'alternateScreen' | 'scrollback' | 'persistedOutput' | 'empty' | 'acpTranscript';
-export type RunpanePanelWaitCondition = 'initialized' | 'ready' | 'idle' | 'text';
+export type RunpanePanelWaitCondition = 'initialized' | 'ready' | 'idle' | 'text' | 'exit';
 export type RunpanePanelBlockerKind =
   | 'first-run-dialog'
   | 'codex-update'
@@ -656,6 +661,38 @@ export interface RunpanePanelStateSummary {
   isCliPanel?: boolean;
   agentType?: RunpaneAgentId;
   lastActivity?: string;
+}
+
+/** A `runpane run` tab's command and how it stands. */
+export interface RunpaneCommandState {
+  state: 'running' | NonNullable<TerminalCommand['outcome']>;
+  /** With `exited`: the command's own status; a signal counts as 128 plus its number. */
+  exitCode?: number;
+  signal?: number;
+  startedAt?: string;
+  finishedAt?: string;
+  /** Why it has no exit status, when it ended without one. */
+  reason?: string;
+}
+
+/** `runpane run`: start a command in a new tab. Waiting for it is `panels wait --for exit`. */
+export interface RunpanePanelRunRequest {
+  paneId: string;
+  command: string;
+  title?: string;
+  /** Show the tab; without it the tab opens in the background. */
+  focus?: boolean;
+  source?: RunpanePanelCreateSource;
+  callerPanelId?: string;
+}
+
+export interface RunpanePanelRunResult {
+  ok: boolean;
+  paneId: string;
+  panelId: string;
+  title: string;
+  command: RunpaneCommandState;
+  nextCommand: string;
 }
 
 export interface RunpanePanelBlockedState {
@@ -765,6 +802,8 @@ export interface RunpanePaneCreateSuccessItem {
   expectedReport?: TerminalExpectedReport;
   /** Set when the Pane's setup waits for a slot; its agent starts after setup, so there is no panel yet. */
   setupQueue?: { position: number; message: string };
+  /** Set when setup (dependency install, build script) outlasts the create timeout; its agent starts after setup, so there is no panel yet. */
+  setupPending?: { message: string };
   /** Set for a Pane with its own worktree: the base it started from and whether that base was refreshed. */
   base?: RunpanePaneBase;
 }
@@ -1134,6 +1173,8 @@ export interface RunpanePanelSummary {
   agentType?: RunpaneAgentId;
   agentDetection?: RunpaneAgentDetection;
   launchCommand?: string;
+  /** Set on a `runpane run` tab only. */
+  command?: RunpaneCommandState;
   isCliPanel?: boolean;
   /** The Pane's terminal dock: its plain shell, not a tool or agent tab. Omitted on every other panel. */
   dock?: boolean;
@@ -1360,7 +1401,8 @@ export interface RunpanePanelOpenResult {
   ok: true;
   paneId: string;
   panelId: string;
-  type: 'browser' | 'editor';
+  /** The tab's type: a page or file opens as `browser` or `editor`; a pane:// link to a tab gives that tab's own. */
+  type: ToolPanelType;
   title: string;
   url?: string;
   filePath?: string;
@@ -1455,6 +1497,8 @@ export interface RunpanePanelScreenResult {
   hasMore: boolean;
   text: string;
   state: RunpanePanelStateSummary;
+  /** Set on a `runpane run` tab only. */
+  command?: RunpaneCommandState;
   composer: {
     isPresent: boolean;
     hasUndeliveredText: boolean;
@@ -1488,6 +1532,8 @@ export interface RunpaneReportRequest {
   questions?: NotifySubQuestion[];
   /** `--state blocked` only: the card's small text (`--headline`, `--subhead`). */
   compact?: NotifyCompact;
+  /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
+  actIn?: string;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }
@@ -1643,6 +1689,10 @@ export interface RunpanePanelWaitRequest {
   contains?: string;
   timeoutMs?: number;
   intervalMs?: number;
+  /** `exit` on a `runpane run` tab: wait for the run that started then, even if Run again starts another. */
+  startedAt?: string;
+  /** `exit` on a `runpane run` tab: also answer with this many of the last output lines. */
+  outputLimit?: number;
 }
 
 export interface RunpanePanelWaitResult {
@@ -1658,6 +1708,10 @@ export interface RunpanePanelWaitResult {
   reason?: RunpaneReadinessReason;
   /** The panel's terminal is not running, so it cannot become ready until `panels resume`. */
   stopped?: true;
+  /** Set on a `runpane run` tab only. */
+  command?: RunpaneCommandState;
+  /** With `outputLimit`: the last lines the command in `command` printed. `hasMore`: earlier lines are not in `text`. */
+  output?: { text: string; hasMore: boolean };
   screen: { source: RunpanePanelScreenSource | 'acpTranscript'; text: string; hasMore: boolean };
   nextCommand?: string;
 }
@@ -1725,6 +1779,8 @@ export interface RunpaneInboxItem {
   reason?: string;
   /** A `blocked` item's prompt lines. */
   screenLines?: string[];
+  /** When Auto-continue told the orchestrator about it; absent while the switch is off. */
+  toldAt?: string;
 }
 
 export interface RunpaneInboxListRequest {
@@ -1775,4 +1831,10 @@ export interface RunpaneInboxAckResult {
   acknowledged: string[];
   /** Ids that matched no item (already acknowledged, or never existed). */
   unknown: string[];
+  /**
+   * Acknowledged items whose answer Pane could not type into the worker's tab and will not retry
+   * (#1976), each with why; an answer still queued for the tab is not listed
+   * (`undelivered`): pass the answer on with `runpane panels submit --panel <panelId>`.
+   */
+  undelivered?: RunpaneInboxAnswer[];
 }

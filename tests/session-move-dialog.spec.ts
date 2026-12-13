@@ -444,8 +444,7 @@ test(`the machine a Session left shows it moved, moving and arriving, with a rea
   await expect(arriving).toContainText('Arriving from build-box');
   await expect(arriving).toHaveAttribute('aria-disabled', 'true');
 
-  const archived = page.getByRole('button', { name: 'Archived' });
-  if (await archived.getAttribute('aria-expanded') === 'false') await archived.click();
+  await page.getByTestId('sidebar-archive-button').click();
   const moved = page.getByTestId('archived-orchestration-session-alpha');
   await expect(moved).toContainText('Moved to studio-b');
   await moved.getByRole('button', { name: /Pane UI\/UX improvements/ }).click();
@@ -479,8 +478,7 @@ test(`All machines shows a Session moving and one arriving on their own machine`
   await expect(rows.filter({ hasText: 'Release train' })).toContainText('Moving to studio-b');
   await expect(rows.filter({ hasText: 'Docs refresh' })).toContainText('Arriving from studio-a');
   await expect(page.getByRole('button', { name: 'Session Docs refresh on build-box (Arriving from studio-a)' })).toHaveAttribute('aria-disabled', 'true');
-  const archived = page.getByRole('button', { name: 'Archived' });
-  if (await archived.getAttribute('aria-expanded') === 'false') await archived.click();
+  await page.getByTestId('sidebar-archive-button').click();
   await expect(page.getByTestId('archived-orchestration-session-alpha')).toContainText('Moved to studio-b');
   await page.getByTestId('archived-orchestration-session-alpha').getByRole('button', { name: /Pane UI\/UX improvements/ }).click();
   await expect(page.getByTestId('moved-session-banner')).toContainText('This Session moved to studio-b on');

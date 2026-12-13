@@ -16,7 +16,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ROOTS = ['main/src', 'frontend/src', 'shared', 'native/src', 'packages/runpane/src', 'packages/runpane-py/src'];
 const CODE = /\.(?:[cm]?[jt]sx?|py)$/u;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'generated', '__tests__', '__pycache__', 'test', 'tests', 'testing']);
-const SKIP_FILES = /(?:\.(?:test|spec)\.[^/]+|^test_[^/]+\.py|^generated_contract\.py|^generatedAgents\.ts|^generatedRunpaneContract\.ts)$/u;
+const SKIP_FILES = /(?:\.(?:test|spec)\.[^/]+|^test_[^/]+\.py|^generated_contract\.py|^generatedAgents\.ts)$/u;
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*|#)/u;
 const ALLOWLIST_PATH = 'scripts/agent-names-allowlist.json';
 

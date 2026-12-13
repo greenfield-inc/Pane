@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
 
-// Evidence for the approval switch motion, Deck (not a CI spec; playwright.approval-switch.config.ts).
+// Evidence for the approval switch motion, Deck (not a CI spec; playwright.evidence.config.ts, project approval-switch).
 // The real Approvals screen, from a fixture snapshot. Every Web Animation is created paused and
 // driven by a virtual clock stepped 1/60 s per frame, so each saved frame is an exact frame of
 // the motion at that instant: slow motion is real frames, not a slowed video.
@@ -75,7 +75,7 @@ function snapshot(list: NotifyItem[]): NotifySnapshot {
 
 type Step = { at: number; key: string };
 
-/** The moment, in virtual ms: step on, back, three quick presses (interrupting), back, then ⇧↩ sends the recommended answers. */
+/** The moment, in virtual ms: step on, back, three quick presses (interrupting), back, then ⇧↩ picks the recommended answers and ↩ sends them. */
 interface Moment { steps: Step[]; end: number; reduced?: boolean }
 
 const MOMENTS = {
@@ -84,7 +84,8 @@ const MOMENTS = {
       { at: 400, key: 'ArrowRight' }, { at: 1000, key: 'ArrowLeft' },
       { at: 1600, key: 'ArrowRight' }, { at: 1660, key: 'ArrowRight' }, { at: 1720, key: 'ArrowRight' },
       { at: 2400, key: 'ArrowLeft' },
-      { at: 3000, key: 'Shift+Enter' },
+      { at: 2900, key: 'Shift+Enter' },
+      { at: 3000, key: 'Enter' },
     ],
     end: 3800,
   },

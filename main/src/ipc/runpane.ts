@@ -8,9 +8,10 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { paneCommandCaller, paneCommandSignal, readOnlyPaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, ownerDevicePaneCaller, ownerLoginOffPaneCaller, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
-import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, WorkspaceWatchCancelledError, WorkspaceWatchLeases } from '../services/workspaceWatchLeases';
+import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
+import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import { resolveProjectRegistration, projectRegistrationKey, validateProjectRepository } from '../services/projectRegistration';
@@ -24,14 +25,15 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { browserFileContext } from '../services/browserFileContext';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
-import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import { paneInactiveSince, parseSessionTimestampMs } from '../services/paneInactivity';
 import { chatPanelIdsOf, chatTabsNotPausedNote, panesWithStoppedRunScripts, pausePanes, restartRunScripts, terminalPanelIdsOf } from '../services/panePause';
 import { isOrchestrationInternalSessionId, resolveSessionRetention } from '../../../shared/types/orchestrationSession';
 import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
+import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
 import { escapeShellArg } from '../utils/shellEscape';
 import {
@@ -48,8 +50,8 @@ import { getPaneEventSink } from '../core/runtime';
 import { syncPaneHomeSkill } from '../services/paneHomeSkill';
 import { fastCheckWorkingDirectory, hasUntrackedWork, listCommitsAhead } from '../services/gitPlumbingCommands';
 import { assertNewBranchName } from '../services/worktreeManager';
-import { queuedSetupMessage } from '../services/taskQueue';
-import { assessComposerEvidence, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
+import { queuedSetupMessage, type TaskQueue } from '../services/taskQueue';
+import { assessComposerEvidence, firstNonEmptyLine, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
 import { presentStoppedPanel, projectWorkspaceEntry } from '../services/workspaceJournal';
 import { importSessionInboxFile, SessionInbox } from '../services/sessionInbox';
 import { ApprovalStore, thisMachineName } from '../services/approvals/approvalStore';
@@ -57,12 +59,13 @@ import { importJsonStoreOnce } from '../database/jsonStoreImport';
 import { ExpectedReportTracker, MAX_MISSING_REPORT_OUTPUT_LENGTH, type PanelLastOutput } from '../services/expectedReports';
 import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
-import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
+import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
 import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
   AGENT_REPORT_STATES,
   journalAgentReport,
+  ACT_IN_NOT_BLOCKED,
   normalizeAgentReport,
   readPanelAgentReport,
 } from '../services/agentReport';
@@ -94,7 +97,7 @@ import { CommandRunner } from '../utils/commandRunner';
 import type { Project } from '../database/models';
 import type { Session, SessionOutput } from '../types/session';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
-import { pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
+import { commandOf, pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
 import { withSessionFolderAccess } from '../services/agents/sessionFolderAccess';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
@@ -107,6 +110,7 @@ import {
   terminalGraphicsProtocols,
 } from '../../../shared/constants/terminalGraphics';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { parsePaneLink } from '../services/paneLinks';
 import { customCommandResumeSchema, effectiveCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
 import {
   decodeOrchestrationSessionPayload,
@@ -202,6 +206,9 @@ import type {
   RunpanePanelSubmitRequest,
   RunpanePanelSubmitResult,
   RunpanePanelWaitCondition,
+  RunpaneCommandState,
+  RunpanePanelRunRequest,
+  RunpanePanelRunResult,
   RunpanePanelWaitRequest,
   RunpanePanelWaitResult,
   RunpaneRepoAddRequest,
@@ -331,6 +338,8 @@ const RUNPANE_CHANNELS = [
   'runpane:panes:focus',
   'runpane:panes:archive',
   'runpane:panels:create',
+  'runpane:panels:run',
+  'runpane:panels:run-again',
   'runpane:panels:open',
   'runpane:panels:close',
   'runpane:panels:list',
@@ -405,6 +414,10 @@ const STOPPED_PANEL_WAIT_GRACE_MS = 2_000;
 const DEFAULT_RESUME_CONCURRENCY = 3;
 const MAX_RESUME_CONCURRENCY = 10;
 const DEFAULT_PANEL_WAIT_INTERVAL_MS = 500;
+/** An exit wait reads saved state, not a screen, so it can look often. */
+const DEFAULT_PANEL_EXIT_INTERVAL_MS = 50;
+/** How long an exit wait that ran out of time may still read the output for. */
+const TIMED_OUT_OUTPUT_MS = 250;
 /** How much of a blocking prompt a blocked result quotes. */
 const BLOCKED_PROMPT_LINES = 12;
 const BLOCKED_PROMPT_CHARS = 1_500;
@@ -442,6 +455,8 @@ const MUTATING_RUNPANE_ACTIONS = new Set([
   'panes:pin',
   'panes:rename',
   'panels:create',
+  'panels:run',
+  'panels:run-again',
   'panels:open',
   'panels:close',
   'panels:input',
@@ -561,16 +576,33 @@ const loopSetEnabledRequestSchema = boundary.object({ loopId: boundary.nonEmptyS
 const loopPreviewRequestSchema = boundary.object({ cron: boundary.string });
 
 /** Panels where a submit in flight is an owed answer: it is written only while an agent, not Pane's shell, has the foreground. */
-const agentOnlySubmits = new Set<string>();
+const agentOnlySubmits = new Map<string, (() => boolean) | undefined>();
 
-/** Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7). */
-export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>): Promise<T> {
-  agentOnlySubmits.add(panelId);
+/**
+ * Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7).
+ * With `wanted`, a Claude or Codex tab also gets Enter only while `wanted()` holds and its composer shows
+ * exactly the text Pane typed: never a menu, where Enter picks an option, and never the person's text.
+ */
+export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean): Promise<T> {
+  agentOnlySubmits.set(panelId, wanted);
   try {
     return await submit();
   } finally {
     agentOnlySubmits.delete(panelId);
   }
+}
+
+/** What this Claude or Codex tab's composer shows right now, next to the text Pane would send (readComposerFor). */
+export function composerFor(panelId: string, message: string | undefined, justTyped = false): 'empty' | 'holds' | 'other' {
+  const snapshot = terminalPanelManager.getTerminalSnapshot(panelId);
+  const screen = snapshot?.screenText;
+  if (!screen) return 'other';
+  const agentType = snapshot.agentType ?? detectAgentFromScreen(screen);
+  if (detectAgentState(getManifestForAgent(agentType), { screen, oscTitle: '', oscProgress: '' }).state === 'blocked') return 'other';
+  return readComposerFor(message, screen, agentType, {
+    typedText: terminalPanelManager.getInputScreenText(panelId),
+    ghostText: terminalPanelManager.getGhostScreenText(panelId),
+  }, justTyped);
 }
 
 export function registerRunpaneHandlers(
@@ -919,7 +951,9 @@ export function registerRunpaneHandlers(
       const manager = requireOrchestrationSessionManager(services);
       const overview = await manager.overview(parseOrchestrationSessionSelector(request));
       const locks = namedLocks.list(sessionLockFilter(overview.session));
-      return { ok: true, ...overview, locks };
+      // `pr` is the live board's; this command reports a Pane's pull request as `git` and `report`.
+      const panes = overview.panes.map(pane => ({ ...pane, pr: undefined }));
+      return { ok: true, ...overview, panes, locks };
     }, result => ({ resultCount: result.panes.length }));
   });
 
@@ -1444,6 +1478,8 @@ export function registerRunpaneHandlers(
   commandRegistry.register('runpane:panels:open', async (request: PaneCommandValue): Promise<RunpanePanelOpenResult> => {
     return withRunpaneAction(services, 'panels:open', {}, async () => {
       const normalized = parsePanelOpenRequest(request);
+      // A pane:// link to a tab names its own Pane: that tab comes forward, and nothing new opens.
+      if (normalized.url !== undefined && /^pane:/iu.test(normalized.url)) return openLinkedTab(sessionManager, normalized);
       const pane = resolvePane(sessionManager, normalized.paneId);
       if (pane.archived) {
         throw new Error(`Pane ${pane.id} is archived; panels cannot be opened in it`);
@@ -1623,11 +1659,60 @@ export function registerRunpaneHandlers(
     }));
   });
 
+  commandRegistry.register('runpane:panels:run', async (request: PaneCommandValue): Promise<RunpanePanelRunResult> => {
+    return withRunpaneAction(services, 'panels:run', {}, async () => {
+      const normalized = parsePanelRunRequest(request);
+      const pane = resolvePane(sessionManager, normalized.paneId);
+      if (pane.archived) {
+        throw new PaneError('ERR_RUNPANE_PANE_ARCHIVED', `Pane ${pane.name} is archived, so the command was not run. Nothing was changed.`, 'Restore the Pane from the Archived list in Pane, or run the command in another Pane with --pane <pane-id>.');
+      }
+      const initialState: TerminalPanelState = { command: { line: normalized.command } };
+      const panel = await panelManager.createPanel({
+        sessionId: pane.id,
+        type: 'terminal',
+        title: normalized.title ?? programTitle(normalized.command),
+        initialState,
+        metadata: { openedBy: panelOpener(normalized.source, normalized.callerPanelId) },
+        ...(normalized.focus ? { announceActivation: true } : { activate: false }),
+      });
+      // A start that fails stays on the tab, where the person can read why and run it again.
+      await terminalPanelManager.startCommand(panel.id, undefined, pane.worktreePath, sessionWslContext(services, pane.id))
+        .catch(error => console.warn(`[Runpane] The command in panel ${panel.id} did not start:`, error));
+      const command = requireCommandState(panel.id);
+      return {
+        ok: command.state !== 'failed-to-start',
+        paneId: pane.id,
+        panelId: panel.id,
+        title: panel.title,
+        command,
+        nextCommand: panelWaitCommand(panel.id, 'exit'),
+      };
+    }, result => ({ paneId: result.paneId, panelId: result.panelId, ok: result.ok, resultCount: 1 }));
+  });
+
+  // The Run again button on a finished tab: the only way a command that ran starts another time.
+  // `startedAt` names the run the button was shown for, so a repeated request starts nothing.
+  commandRegistry.register('runpane:panels:run-again', async (request: PaneCommandValue): Promise<RunpanePanelRunResult> => {
+    return withRunpaneAction(services, 'panels:run-again', {}, async () => {
+      const { panelId, startedAt } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString, startedAt: boundary.nullable(boundary.string) }));
+      const panel = resolveTerminalPanel(panelId);
+      // The owner's tab runs with the owner's project secrets.
+      const teammate = teammatePaneCaller();
+      if (teammate && !panel.metadata.teammate) throw teammateSecretRefusal(teammate, 'run the command in this tab again');
+      const pane = resolvePane(sessionManager, panel.sessionId);
+      await terminalPanelManager.startCommand(panel.id, startedAt ?? undefined, pane.worktreePath, sessionWslContext(services, pane.id));
+      return { ok: true, paneId: pane.id, panelId: panel.id, title: panel.title, command: requireCommandState(panel.id), nextCommand: panelWaitCommand(panel.id, 'exit') };
+    }, result => ({ paneId: result.paneId, panelId: result.panelId, ok: result.ok, resultCount: 1 }));
+  });
+
   commandRegistry.register('runpane:panels:resume', async (request: PaneCommandValue): Promise<RunpanePanelResumeResult> => {
     return withRunpaneAction(services, 'panels:resume', {}, async () => {
       const normalized = parsePanelResumeRequest(request);
       const target = resolveAgentPanel(normalized.panelId);
       if (target.type === 'chat') return resumeChatTab(target);
+      if (commandOf(target) && !terminalPanelManager.isCommandLive(target.id)) {
+        throw new PaneError('ERR_RUNPANE_COMMAND_NOT_RESUMABLE', `Tab ${target.title} ran one command, and Pane never runs a command again by itself, so nothing was started.`, 'Press Run again in the tab, or run it in a new tab with `runpane run -- <command>`.');
+      }
       return resumeTerminalPanel(services, resolveTerminalPanel(normalized.panelId), normalized);
     }, result => ({
       paneId: result.paneId,
@@ -1868,14 +1953,21 @@ export function registerRunpaneHandlers(
       throw new Error(`Terminal panel ${panel.id} is not initialized`);
     }
     if (normalized.source === 'user') getMobilePushSender(configManager).arm(panel.id);
+    await releaseReportOfExitedAgent(services, panel);
     const since = new Date().toISOString();
     let expectedReport: TerminalExpectedReport | undefined;
+    let reportDelivered = false;
     try {
       const result = await submitToPanel(normalized, panel, screen => {
         const toAgent = screen.state.agentType !== undefined || panelLaunchCommand(panel) !== undefined;
         if (shouldExpectReport(normalized, toAgent)) expectedReport = services.expectedReportTracker?.arm(panel.id, since, true);
-      }, () => { if (expectedReport) services.expectedReportTracker?.delivered(panel.id); });
-      if (result.inputBytes === 0 && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
+      }, () => {
+        if (expectedReport) {
+          services.expectedReportTracker?.delivered(panel.id);
+          reportDelivered = true;
+        }
+      });
+      if (!reportDelivered && expectedReport) services.expectedReportTracker?.cancelPending(panel.id, expectedReport);
       else if (expectedReport) result.expectedReport = { since: expectedReport.since };
       return result;
     } catch (error) {
@@ -1998,11 +2090,24 @@ export function registerRunpaneHandlers(
       // the message), so staging never waits for it to be idle.
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
-      const staged = await stageComposerText(panel, agentType, stagedInput);
+      const wanted = agentOnlySubmits.get(panel.id);
+      let mayPressEnter: (() => boolean) | undefined;
+      let staged: Pick<StagedComposerText, 'inputBytes'> = { inputBytes: 0 };
+      if (wanted) {
+        const shows = composerFor(panel.id, stagedInput);
+        if (shows === 'other' || !wanted()) return blocked('The composer is not empty, or this message is no longer wanted; no input was sent.');
+        // Text an earlier try left there is sent, never typed twice.
+        if (shows === 'empty') staged = await stageComposerText(panel, agentType, stagedInput);
+        const ready = () => composerFor(panel.id, stagedInput, shows === 'empty') === 'holds' && wanted();
+        for (let waited = 0; !ready() && waited < CODEX_PASTE_ECHO_TIMEOUT_MS; waited += DEFAULT_COMPOSER_VERIFY_INTERVAL_MS) await sleep(DEFAULT_COMPOSER_VERIFY_INTERVAL_MS);
+        mayPressEnter = ready;
+      } else {
+        staged = await stageComposerText(panel, agentType, stagedInput);
+      }
       const submission = await submitComposerForPanel(panel, normalized.interrupt ? 'enter' : 'auto', {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
         text: stagedInput,
-      }, beforeDelivery);
+      }, beforeDelivery, mayPressEnter);
       return {
         ok: normalized.interrupt ? submission.delivery?.state === 'taken' : submission.ok,
         panelId: panel.id,
@@ -2044,8 +2149,59 @@ export function registerRunpaneHandlers(
       };
     }
 
+    if (stagedInput.length > 0 && typesStartingMessage(agentType) && isLongPrompt(stagedInput)
+      && terminalPanelManager.isBracketedPasteEnabled(panel.id)) {
+      if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
+      if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
+      const pastePayload = bracketedPaste(stagedInput);
+      const pasteBytes = Buffer.byteLength(pastePayload, 'utf8');
+      terminalPanelManager.writeToTerminal(panel.id, pastePayload);
+      await sleep(300);
+      await waitForPanelOutputQuiet(panel.id);
+      if (shellTookOver()) beforeDelivery();
+      const afterStageScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
+      if (isComposerUnknown(panel, afterStageScreen, agentType)) {
+        const suggestedCommand = panelScreenCommand(panel.id);
+        return {
+          ok: false,
+          panelId: panel.id,
+          paneId: panel.sessionId,
+          inputBytes: pasteBytes,
+          enter: 'cr',
+          sequenceName: 'enter-cr',
+          verifiedSubmitted: false,
+          sentAt: new Date().toISOString(),
+          blocked: {
+            kind: 'composer-unknown',
+            message: `Pane pasted the text, then could not find the ${agentLabel(agentType ?? '')} composer in this panel, so it did not press Enter. A prompt, selector or dialog may have opened, where Enter would pick an option. Check the screen, then use \`panels submit-composer\` or \`panels input\`.`,
+            suggestedCommand,
+          },
+          ...promptFields,
+          warnings,
+          nextCommand: suggestedCommand,
+        };
+      }
+      if (!beforeDelivery()) {
+        return { ...blocked('Pane pasted the text, then could no longer confirm an agent in the foreground of this tab, so it did not press Enter. Check the screen before retrying.'), inputBytes: pasteBytes };
+      }
+      terminalPanelManager.writeToTerminal(panel.id, '\r');
+      return {
+        ok: true,
+        panelId: panel.id,
+        paneId: panel.sessionId,
+        inputBytes: pasteBytes + 1,
+        enter: 'cr',
+        sequenceName: 'enter-cr',
+        verifiedSubmitted: false,
+        sentAt: new Date().toISOString(),
+        ...promptFields,
+        warnings,
+        nextCommand: panelWaitCommand(panel.id),
+      };
+    }
+
     // An agent's CRs inside the text would each be an Enter; a shell keeps its bytes.
-    const input = ensureSubmitEnter(agentType === 'claude' || agentType === 'codex' ? stagedInput : submittedText);
+    const input = ensureSubmitEnter(agentType ? stagedInput : submittedText);
     // A busy Codex takes text and Enter in one write and holds the message
     // for its next turn; its transcript or queue hint says where it went.
     const probeBase = agentType === 'codex' && beforeScreen.composer.isPresent && stagedInput.length > 0
@@ -2147,16 +2303,18 @@ export function registerRunpaneHandlers(
       }
       // Its buttons take notify's own checks (count, distinct labels, choices or questions).
       checkNotifyOptions(normalized.choices, normalized.questions);
-      const report = normalizeAgentReport(normalized, new Date().toISOString());
+      // The state check comes first: --act-in on a report that isn't blocked is refused for that, not for its tab.
+      if (normalized.state !== 'blocked' && normalized.actIn !== undefined) throw new Error(ACT_IN_NOT_BLOCKED);
+      const report = normalizeAgentReport({ ...normalized, actIn: reportActIn(normalized.actIn, panel.sessionId) }, new Date().toISOString());
       // T-51: which machine sent the number, for the Session's machine.
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
       if (installId) report.installId = installId;
       // A blocked report becomes an approval card: it takes the card check before it's recorded (P3).
-      const card = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact }) : undefined;
+      const card = report.state === 'blocked' && report.question ? workerCard(report.summary, report.question, { summaryPath: report.summaryPath, readStatusFile: report.summaryTruncated, choices: report.choices, questions: report.questions, compact: report.compact, actIn: report.actIn ? { pane: panel.sessionId, ...report.actIn } : undefined }) : undefined;
       const warnings = card ? [...card.warnings] : [];
       const { summaryPage } = card ? summaryFiles(report.summaryPath, card.summaryPage) : {};
       if (card && (summaryPage || card.links?.some(link => 'path' in link && /\.html?$/iu.test(link.path)))) {
-        // C (T-181): the card's .html links and Summary page, checked for references that won't show on
+        // C (T-181): the card's .html links and Explainer page, checked for references that won't show on
         // another machine. Advice only: a check that fails never refuses the report.
         try {
           // The approval this report becomes: the worker's Pane, and the Session it is recorded on.
@@ -2251,7 +2409,17 @@ export function registerRunpaneHandlers(
       }
       const ids = normalized.ids?.map(id => id.trim()).filter(Boolean) ?? [];
       if (ids.length === 0) throw new Error('Name the inbox items to clear (ids), or pass all with a session.');
-      return { ok: true, ...sessionInbox.ack(ids, sessionId, normalized.decision) };
+      const outcome = sessionInbox.ack(ids, sessionId, normalized.decision);
+      // #1976: an answer Pane gave up typing into its worker's tab is named here, so the orchestrator
+      // passes it on. One still queued is not: Pane types it at the tab's next prompt, and a second
+      // copy from the orchestrator would reach the worker twice.
+      const unreached = outcome.acknowledged.flatMap((id) => {
+        const item = services.approvalStore?.readItem(id);
+        return item?.state === 'answered' && item.source.panelId && !item.delivered && item.undelivered
+          ? [{ ...inboxAnswer(item), undelivered: item.undelivered.reason }]
+          : [];
+      });
+      return unreached.length ? { ok: true, ...outcome, undelivered: unreached } : { ok: true, ...outcome };
     }, result => ({ resultCount: result.acknowledged.length }));
   });
 
@@ -2270,28 +2438,32 @@ export function registerRunpaneHandlers(
   services.workspaceWatchLeases = watchLeases;
   commandRegistry.register('runpane:workspace:wait', async (request: PaneCommandValue = {}): Promise<RunpaneWorkspaceWaitResult> => {
     return withRunpaneAction(services, 'workspace:wait', {}, async () => {
-      const normalized = parseWorkspaceWaitRequest(request);
-      const project = normalized.repo
-        ? resolveRepoSelector(databaseService.getAllProjects(), normalized.repo)
+      const requested = parseWorkspaceWaitRequest(request);
+      const project = requested.repo
+        ? resolveRepoSelector(databaseService.getAllProjects(), requested.repo)
         : undefined;
       // Validate selectors before taking over a healthy cursor.
-      const sessionRecord = normalized.session
-        ? await requireOrchestrationSessionManager(services).get({ sessionId: normalized.session })
+      const sessionRecord = requested.session
+        ? await requireOrchestrationSessionManager(services).get({ sessionId: requested.session })
         : undefined;
-      const lease = watchLeases.acquire(normalized.as, paneCommandSignal());
+      const session = sessionRecord ? { id: sessionRecord.id, name: sessionRecord.name } : undefined;
+      const filter: WorkspaceJournalFilter = {
+        kinds: requested.kinds,
+        paneIds: requested.paneIds,
+        sessionId: session?.id,
+        excludePaneIds: requested.excludePaneIds,
+        repoId: project?.id,
+        nameContains: requested.nameContains,
+        agentsOnly: requested.agentsOnly,
+        includeHeldInput: requested.includeHeldInput,
+        includeHeldInputPresence: requested.includeHeldInputPresence,
+      };
+      // Only a watch that hears everything Auto-continue reads may move its place; a narrower one under that name keeps its own.
+      const placeOf = requested.as ? workspaceCursorStore.get(requested.as)?.session : undefined;
+      const normalized = placeOf !== undefined && !readsWholePlace(filter, placeOf) ? { ...requested, as: `${requested.as}.part` } : requested;
+      const orchestrator = normalized.as ? orchestratorWatch(services, filter) : undefined;
+      const lease = watchLeases.acquire(normalized.as, paneCommandSignal(), normalized.owner, orchestrator);
       try {
-        const session = sessionRecord ? { id: sessionRecord.id, name: sessionRecord.name } : undefined;
-        const filter: WorkspaceJournalFilter = {
-          kinds: normalized.kinds,
-          paneIds: normalized.paneIds,
-          sessionId: session?.id,
-          excludePaneIds: normalized.excludePaneIds,
-          repoId: project?.id,
-          nameContains: normalized.nameContains,
-          agentsOnly: normalized.agentsOnly,
-          includeHeldInput: normalized.includeHeldInput,
-          includeHeldInputPresence: normalized.includeHeldInputPresence,
-        };
         const timeoutMs = Math.min(normalized.timeoutMs ?? DEFAULT_WORKSPACE_WAIT_TIMEOUT_MS, MAX_WORKSPACE_WAIT_TIMEOUT_MS);
         const limit = normalized.limit ?? DEFAULT_WORKSPACE_WAIT_LIMIT;
         const idleSchedule: WorkspaceIdleSchedule = { idleAfterMs: normalized.idleAfterMs ?? 0, backoff: normalized.idleBackoff ?? false };
@@ -2325,11 +2497,12 @@ export function registerRunpaneHandlers(
         if (normalized.as) {
           const evicted = workspaceCursorStore.evictStale();
           for (const name of evicted) consumerRuntime.delete(name);
+          const place = orchestrator && autoContinuePlace(workspaceCursorStore, orchestrator.sessionId, workspaceJournal.epoch);
           let named = workspaceCursorStore.get(normalized.as);
           if (!named) {
             cursor = normalized.from === 'earliest'
               ? Math.max(0, workspaceJournal.oldestGeneration - 1)
-              : workspaceJournal.generation;
+              : (place?.unread ? place.gen : undefined) ?? workspaceJournal.generation;
             workspaceCursorStore.create(normalized.as, cursor, workspaceJournal.epoch);
             reset = { reason: evicted.includes(normalized.as) ? 'unknown-consumer' : 'first-use' };
           } else if (named.epoch !== workspaceJournal.epoch) {
@@ -2339,6 +2512,12 @@ export function registerRunpaneHandlers(
           } else {
             named = workspaceCursorStore.commitPending(normalized.as) ?? named;
             cursor = named.gen;
+            // Pane told the orchestrator everything up to its place while this watch wasn't running. A narrower
+            // watch may ask for what Pane never tells, so it reads on from its own place.
+            if (orchestrator?.hearsAllWorkers && place && place.gen > cursor) {
+              cursor = place.gen;
+              workspaceCursorStore.advance(normalized.as, cursor, workspaceJournal.epoch);
+            }
           }
         }
 
@@ -2368,11 +2547,10 @@ export function registerRunpaneHandlers(
         let cadence: WatchCadence | undefined;
         if (cadenceOptions) {
           cadence = runtime?.cadence?.options.key === cadenceOptions.key ? runtime.cadence : new WatchCadence(cadenceOptions);
-          cursor = cadence.readCursor ?? cursor;
+          cursor = Math.max(cadence.readCursor ?? 0, cursor);
         }
 
         const deadlineAt = requestStartedAt + timeoutMs;
-        const startCursor = cursor;
         let readAny = false;
         let waited: Awaited<ReturnType<WorkspaceJournal['waitAfter']>>;
         let entries: RunpaneWorkspaceEntry[];
@@ -2389,15 +2567,20 @@ export function registerRunpaneHandlers(
               nextIdleDeadline(idleCandidates, idleSchedule, now) ?? Number.POSITIVE_INFINITY,
               cadence?.nextDeadline(now) ?? Number.POSITIVE_INFINITY,
             );
-            waited = await workspaceJournal.waitAfter(
-              cursor,
-              readFilter,
-              Math.max(0, parkUntil - now),
-              limit,
-              normalized.as ?? 'anonymous',
-              lease.signal,
+            const parkCursor = cursor;
+            waited = await parkUnderLease(
+              lease,
+              deadlineAt,
+              signal => workspaceJournal.waitAfter(
+                parkCursor,
+                readFilter,
+                Math.max(0, parkUntil - now),
+                limit,
+                normalized.as ?? 'anonymous',
+                signal,
+              ),
+              () => ({ ...workspaceJournal.readAfter(parkCursor, readFilter, limit), timedOut: true }),
             );
-            lease.signal.throwIfAborted();
             idleEntries = currentIdleEntries(workspaceIdleCandidates(workspaceStateReader, workspaceJournal, project?.id));
           }
           if (waited.dropped) {
@@ -2443,11 +2626,10 @@ export function registerRunpaneHandlers(
           // cadence flags) the re-read from the durable cursor re-delivers the held entries under
           // the new filter, and later entries already delivered may repeat: that is the accepted
           // at-least-once contract.
+          // A reused instance starts at its read cursor, which may already be past an entry it
+          // still holds; the store never moves a cursor back, so the hold alone bounds the save.
           const lowestUnflushed = cadence.lowestUnflushedGen();
-          const durableGen = Math.max(
-            startCursor,
-            Math.min(cursor, lowestUnflushed === undefined ? cursor : lowestUnflushed - 1),
-          );
+          const durableGen = Math.min(cursor, lowestUnflushed === undefined ? cursor : lowestUnflushed - 1);
           workspaceCursorStore.advance(normalized.as ?? '', durableGen, workspaceJournal.epoch, !normalized.ackNow);
         }
         // A reset drops the cadence; the idle window still moves forward.
@@ -2527,6 +2709,30 @@ export function registerRunpaneHandlers(
       return previewLoopSchedule(cron, Date.now());
     });
   });
+}
+
+/** The caller's own Session, when it is that Session's orchestrator watching (Auto-continue leaves to it what it hears). */
+function orchestratorWatch(services: AppServices, filter: WorkspaceJournalFilter): OrchestratorWatch | undefined {
+  const caller = paneCommandCaller();
+  const manager = services.orchestrationSessionManager;
+  const sessionId = caller?.panelId ? filter.sessionId ?? manager?.todoSessionOfPanel(caller.panelId, caller.paneId)?.sessionId : undefined;
+  if (!sessionId || manager?.todoSessionInfo(sessionId)?.orchestratorPanelId !== caller?.panelId) return undefined;
+  return { sessionId, filter, hearsAllWorkers: filter.sessionId === sessionId && narrowsNothing(filter) && (!filter.kinds || filter.kinds.includes('agent.report')) };
+}
+
+function narrowsNothing(filter: WorkspaceJournalFilter): boolean {
+  return !filter.paneIds?.length && !filter.excludePaneIds?.length && filter.repoId === undefined && !filter.nameContains;
+}
+
+/** Named kinds only: a watch without `--kinds` is never told about missing reports. With `agentsOnly` it misses the exit of a tab with no known agent. */
+function readsWholePlace(filter: WorkspaceJournalFilter, sessionId: string): boolean {
+  return filter.sessionId === sessionId && narrowsNothing(filter) && !filter.agentsOnly && WAKE_KINDS.every(kind => filter.kinds?.includes(kind));
+}
+
+/** Auto-continue's place for this Session, and whether what follows it still waits for the orchestrator. */
+function autoContinuePlace(cursors: WorkspaceCursorStore, sessionId: string, epoch: string): { gen: number; unread: boolean } | undefined {
+  const place = cursors.forSession(sessionId);
+  return place?.epoch === epoch ? { gen: place.gen, unread: place.readBy === 'pane' || place.tell === 'watch' } : undefined;
 }
 
 function requireLoopManager(services: AppServices): LoopManager {
@@ -2785,6 +2991,7 @@ function panelToSummary(panel: ToolPanel, dockPanelId?: string, launchExited = f
     agentType,
     agentDetection,
     launchCommand: optionalString(customState.launchCommand) ?? initialCommand,
+    command: commandState(panel),
     isCliPanel,
     dock: panel.id === dockPanelId || undefined,
     position: optionalNumber(panel.metadata.position),
@@ -2831,6 +3038,21 @@ async function readPanelLastOutput(panelId: string, sessionManager: AppServices[
   if (!screenText) return undefined;
   const lines = screenText.split('\n').map(line => line.trimEnd()).filter(line => line.trim().length > 0);
   return { text: lines.slice(-LAST_OUTPUT_SCREEN_LINES).join('\n'), source: 'screen' };
+}
+
+/**
+ * An agent that exited back to its tab's shell (a failed launch, a crash) can no longer report, and
+ * no panel exit says so. Settle what it owed before new work arrives, so the tab can be reused.
+ */
+async function releaseReportOfExitedAgent(services: AppServices, panel: ToolPanel): Promise<void> {
+  const tracker = services.expectedReportTracker;
+  if (!tracker?.expectation(panel.id) || !await terminalPanelManager.hasLaunchCommandExited(panel.id)) return;
+  const customState = isRecord(panel.state.customState) ? panel.state.customState : {};
+  await tracker.releaseExited(panel.id, {
+    paneId: panel.sessionId,
+    panelTitle: panel.title,
+    agentType: terminalPanelManager.getTerminalSnapshot(panel.id)?.agentType ?? optionalString(customState.agentType),
+  });
 }
 
 /**
@@ -3555,15 +3777,14 @@ async function createPaneItem(
     // A queued setup can wait longer than any caller should block, so report the
     // Pane now and launch its agent once setup finishes.
     const setupPosition = taskQueue.setupQueuePosition(session.id);
-    if (setupPosition !== undefined) {
-      void taskQueue.waitForSetup(session.id)
-        .then(async () => {
-          await createTerminalPanelForSession(services, session, tool, {
-            activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
-            openedBy: panelOpener(options.source, options.callerPanelId),
-          });
-        })
-        .catch(error => console.error(`[Runpane] Pane ${session.id} did not launch after queued setup:`, error));
+    const setupState = setupPosition === undefined
+      ? await taskQueue.waitForSetupWithin(session.id, Math.max(0, createDeadline - Date.now()))
+      : 'running';
+    if (setupState === 'running') {
+      launchAgentAfterSetup(services, session, tool, item, options, taskQueue);
+      const pending = setupPosition === undefined
+        ? { setupPending: { message: `Setup is still running after the ${Math.round((options.timeoutMs ?? DEFAULT_PANE_CREATE_TIMEOUT_MS) / 1000)}s create timeout. Its agent starts after setup.` } }
+        : { setupQueue: { position: setupPosition, message: `${queuedSetupMessage(setupPosition)}. Its agent starts after setup.` } };
       return {
         ok: true,
         index,
@@ -3574,15 +3795,11 @@ async function createPaneItem(
         worktreePath: session.worktreePath,
         nextCommand: `runpane panels list --pane ${session.id} --json`,
         tool: describeTool(tool),
-        setupQueue: {
-          position: setupPosition,
-          message: `${queuedSetupMessage(setupPosition)}. Its agent starts after setup.`,
-        },
+        ...pending,
         association,
         base: sessionResult.base,
       };
     }
-    await taskQueue.waitForSetup(session.id, Math.max(0, createDeadline - Date.now()));
 
     const { panel, readiness, initialInput, promptFile, attachments, warnings } = await createTerminalPanelForSession(services, session, tool, {
       expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
@@ -3624,6 +3841,25 @@ async function createPaneItem(
       : undefined;
     return createFailureItem(index, item, ownerError ?? error, createdSessionId, createdWorktreePath);
   }
+}
+
+/** Starts the Pane's agent, with its prompt or initial input, once setup finishes; a failed setup starts nothing. */
+function launchAgentAfterSetup(
+  services: AppServices,
+  session: Session,
+  tool: RunpaneResolvedTool,
+  item: RunpanePaneCreateItem,
+  options: PaneCreateItemOptions,
+  taskQueue: Pick<TaskQueue, 'waitForSetup'>,
+): void {
+  void taskQueue.waitForSetup(session.id)
+    .then(async () => {
+      await createTerminalPanelForSession(services, session, tool, {
+        activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
+        openedBy: panelOpener(options.source, options.callerPanelId),
+      });
+    })
+    .catch(error => console.error(`[Runpane] Pane ${session.id} did not launch after setup:`, error));
 }
 
 async function branchOwnerError(services: AppServices, repo: Project, branch: string): Promise<RunpaneCodedError | undefined> {
@@ -3823,6 +4059,8 @@ async function pauseTabs(services: AppServices, scope: RunpanePauseScope, panelI
   }
   const { paused, failed } = await pause({ at: new Date().toISOString(), by: 'manual' });
   const label = pauseScopeLabel(scope);
+  const panel = scope.kind === 'panel' ? panelManager.getPanel(scope.panelId) : undefined;
+  const commandTab = panel && commandOf(panel);
   return {
     ok: failed.length === 0,
     action: 'paused',
@@ -3833,8 +4071,9 @@ async function pauseTabs(services: AppServices, scope: RunpanePauseScope, panelI
     chatTabsNotPaused,
     message: `${failed.length > 0 ? `${label}: ${paused.length} tab(s) paused, ${failed.length} could not be paused.`
       : panelIds.length === 0 ? `${label} has no terminal tabs, so nothing was paused.`
+      : commandTab ? `${label}'s command ${paused.length > 0 ? 'was stopped' : 'had already ended'}. It does not run again by itself; Run again in the tab starts it.`
       : paused.length === 0 ? `${label} was already paused.` : `${label} is paused: ${paused.length} tab(s) stopped. Resume keeps their conversations.`}${chatTabsNotPausedNote(chatTabsNotPaused)}`,
-    nextCommand: `runpane ${pauseScopeArgument(scope)}`,
+    nextCommand: commandTab && panel ? panelOutputCommand(panel.id) : `runpane ${pauseScopeArgument(scope)}`,
   };
 }
 
@@ -4047,11 +4286,12 @@ function resolveTerminalPanel(panelId: string): ToolPanel {
   return panel;
 }
 
-async function buildPanelScreenResult(panel: ToolPanel, limit: number): Promise<RunpanePanelScreenResult> {
-  await terminalPanelManager.waitForTerminalState(panel.id);
+/** With `cached`, reads the screen as last drawn, without waiting for output still being drawn. */
+async function buildPanelScreenResult(panel: ToolPanel, limit: number, cached = false): Promise<RunpanePanelScreenResult> {
+  if (!cached) await terminalPanelManager.waitForTerminalState(panel.id);
   const liveSnapshot = terminalPanelManager.getTerminalSnapshot(panel.id);
   const customState = getTerminalCustomState(panel);
-  const state = panelStateSummary(panel, liveSnapshot, customState, await terminalPanelManager.hasLaunchCommandExited(panel.id));
+  const state = panelStateSummary(panel, liveSnapshot, customState, !cached && await terminalPanelManager.hasLaunchCommandExited(panel.id));
   const persisted = liveSnapshot ? null : panelDatabase.getPanelBuffers(panel.id);
   const { source, rawText } = selectPanelScreenText(liveSnapshot, customState, persisted);
   const bounded = boundSanitizedLines(rawText, limit);
@@ -4075,11 +4315,80 @@ async function buildPanelScreenResult(panel: ToolPanel, limit: number): Promise<
     hasMore: bounded.hasMore,
     text: bounded.text,
     state,
+    command: commandState(panel),
     composer,
     nextCommand: !state.running
-      ? panelResumeCommand(panel.id)
+      ? commandOf(panel) ? panelOutputCommand(panel.id) : panelResumeCommand(panel.id)
       : bounded.hasMore ? panelOutputCommand(panel.id) : panelWaitCommand(panel.id),
   };
+}
+
+/**
+ * How a `runpane run` tab's command stands, with a command lost to a crash read as `unknown` before
+ * anything has saved that. Undefined for every other tab.
+ */
+function commandState(panel: ToolPanel): RunpaneCommandState | undefined {
+  const command = commandOf(panelManager.getPanel(panel.id) ?? panel);
+  if (!command) return undefined;
+  const { startedAt, finishedAt, outcome, exitCode, signal } = command;
+  if (!finishedAt && terminalPanelManager.isCommandLive(panel.id)) return { state: 'running', startedAt };
+  const state = outcome ?? (startedAt ? 'unknown' : 'failed-to-start');
+  return { state, exitCode, signal, startedAt, finishedAt, reason: commandEndReason({ ...command, outcome: state }) };
+}
+
+function requireCommandState(panelId: string): RunpaneCommandState {
+  const state = commandState(resolvePanel(panelId));
+  if (!state) throw new PaneError('ERR_PANEL_NO_COMMAND', `Tab ${panelId} has no command.`, 'Run one in a new tab with `runpane run -- <command>`.');
+  return state;
+}
+
+/**
+ * Waits until a `runpane run` tab's command has ended, or any other tab's terminal has stopped. A
+ * command is waited for by its run: the one named in the request, else the one there at the start.
+ */
+async function waitForPanelExit(panel: ToolPanel, request: RunpanePanelWaitRequest): Promise<RunpanePanelWaitResult> {
+  const began = Date.now();
+  const timeoutMs = request.timeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS;
+  const intervalMs = request.intervalMs ?? DEFAULT_PANEL_EXIT_INTERVAL_MS;
+  const abandoned = paneCommandSignal();
+  const run = request.startedAt ?? commandState(panel)?.startedAt;
+  while (true) {
+    if (abandoned?.aborted) throw new PaneError('ERR_RUNPANE_WAIT_ABANDONED', `Nobody is waiting for panel ${panel.id} any more.`, `Wait again with \`${panelWaitCommand(panel.id, 'exit')}\`.`);
+    // Throws once the tab is closed.
+    const current = resolvePanel(panel.id);
+    const command = commandState(current);
+    const runAgain = command !== undefined && command.startedAt !== run;
+    const matched = runAgain || (command ? command.state !== 'running' : !terminalPanelManager.isTerminalInitialized(panel.id));
+    const remainingMs = timeoutMs - (Date.now() - began);
+    if (matched || remainingMs <= 0) {
+      // Out of time: a screen still being drawn must not hold the answer back.
+      const screen = await buildPanelScreenResult(current, DEFAULT_PANEL_SCREEN_LIMIT, !matched);
+      return {
+        ok: matched,
+        panelId: panel.id,
+        paneId: panel.sessionId,
+        condition: 'exit',
+        matched,
+        timedOut: !matched,
+        elapsedMs: Date.now() - began,
+        state: screen.state,
+        command: runAgain ? { state: 'unknown', startedAt: run, reason: 'Its tab has run the command again since, which replaced how this run ended.' } : command,
+        output: command && !runAgain && request.outputLimit ? await commandRunOutput(current, run, request.outputLimit, matched, screen.text) : undefined,
+        screen: { source: screen.source, text: screen.text, hasMore: screen.hasMore },
+        nextCommand: matched ? panelOutputCommand(panel.id) : panelWaitCommand(panel.id, 'exit'),
+      };
+    }
+    await sleep(Math.min(intervalMs, remainingMs));
+  }
+}
+
+/** The last lines of one run. A run still going answers from the screen when its output is slow to draw. */
+async function commandRunOutput(panel: ToolPanel, run: string | undefined, limit: number, ended: boolean, screenText: string): Promise<{ text: string; hasMore: boolean }> {
+  const read = panelScrollbackOutput(panel, limit);
+  const output = ended ? await read : await Promise.race([read, sleep(TIMED_OUT_OUTPUT_MS).then(() => ({ text: screenText, hasMore: true }))]);
+  // Run again started meanwhile, so what was read may be the new run's.
+  if (commandState(panel)?.startedAt !== run) return { text: '', hasMore: true };
+  return { text: output?.text ?? '', hasMore: output?.hasMore ?? terminalPanelManager.isCommandOutputTruncated(panel.id) };
 }
 
 function panelStateSummary(
@@ -4123,11 +4432,13 @@ function getTerminalCustomState(panel: ToolPanel): TerminalPanelState {
 }
 
 async function waitForPanel(panel: ToolPanel, request: RunpanePanelWaitRequest): Promise<RunpanePanelWaitResult> {
+  const { condition: asked } = request;
+  if (asked === 'exit') return waitForPanelExit(panel, request);
   const startedAt = Date.now();
   const timeoutMs = request.timeoutMs ?? DEFAULT_PANEL_WAIT_TIMEOUT_MS;
   const intervalMs = request.intervalMs ?? DEFAULT_PANEL_WAIT_INTERVAL_MS;
   let lastScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
-  let condition = request.condition ?? defaultWaitCondition(lastScreen.state);
+  let condition = asked ?? defaultWaitCondition(lastScreen.state);
   let requiresFirstEvaluation = true;
   let readyCandidate = false;
   const launched = Boolean(panelLaunchCommand(panel));
@@ -4135,7 +4446,7 @@ async function waitForPanel(panel: ToolPanel, request: RunpanePanelWaitRequest):
   while (requiresFirstEvaluation || Date.now() - startedAt <= timeoutMs) {
     requiresFirstEvaluation = false;
     lastScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
-    condition = request.condition ?? defaultWaitCondition(lastScreen.state);
+    condition = asked ?? defaultWaitCondition(lastScreen.state);
     // A stopped panel's saved screen can show an old prompt; it is not a live blocker.
     const blocked = lastScreen.state.running
       ? detectPanelBlocker(lastScreen.text, lastScreen.state.agentType, panel.id)
@@ -4239,7 +4550,7 @@ function readinessTimeoutReason(state: RunpanePanelStateSummary, timeoutMs: numb
   };
 }
 
-function defaultWaitCondition(state: RunpanePanelStateSummary): RunpanePanelWaitCondition {
+function defaultWaitCondition(state: RunpanePanelStateSummary): 'ready' | 'idle' {
   return state.isCliPanel ? 'ready' : 'idle';
 }
 
@@ -4249,7 +4560,7 @@ function defaultWaitCondition(state: RunpanePanelStateSummary): RunpanePanelWait
  * shell with no launch command is ready once it exists.
  */
 function isWaitConditionMatched(
-  condition: RunpanePanelWaitCondition,
+  condition: Exclude<RunpanePanelWaitCondition, 'exit'>,
   screen: RunpanePanelScreenResult,
   contains: string | undefined,
   blocked: RunpanePanelBlockedState | undefined,
@@ -4301,6 +4612,7 @@ function panelWaitResult(
     blocked,
     reason,
     stopped: stopped ? true : undefined,
+    command: commandState(panel),
     screen: {
       source: screen.source,
       text: screen.text,
@@ -4308,7 +4620,7 @@ function panelWaitResult(
     },
     nextCommand: blocked?.suggestedCommand ?? (matched || reason
       ? panelScreenCommand(panel.id)
-      : stopped ? panelResumeCommand(panel.id) : panelWaitCommand(panel.id, condition)),
+      : stopped ? commandOf(panel) ? panelOutputCommand(panel.id) : panelResumeCommand(panel.id) : panelWaitCommand(panel.id, condition)),
   };
 }
 
@@ -4463,6 +4775,8 @@ async function submitComposerForPanel(
   delivery: { cwd: string | undefined; text?: string },
   /** Runs right before the submit write; returning false writes nothing and blocks (an agentOnly submit found the shell). */
   beforeDelivery?: () => boolean | void,
+  /** Asked right before each Enter; false presses nothing, so a menu that just opened is never answered. */
+  mayPressEnter?: () => boolean,
 ): Promise<RunpanePanelSubmitComposerResult> {
   const beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
   const agentType = screenAgentType(beforeScreen);
@@ -4479,6 +4793,14 @@ async function submitComposerForPanel(
     };
   }
   let submit = resolveComposerSubmit(strategy, agentType, beforeScreen.state.activityStatus);
+  if (mayPressEnter?.() === false) {
+    const suggestedCommand = panelScreenCommand(panel.id);
+    return {
+      ok: false, panelId: panel.id, paneId: panel.sessionId, inputBytes: 0, strategy: submit.strategy, sequenceName: submit.sequenceName,
+      verifiedSubmitted: false, sentAt: new Date().toISOString(), nextCommand: suggestedCommand,
+      blocked: { kind: 'composer-unknown', message: 'The composer no longer shows just the text Pane typed, so Pane did not press Enter. A prompt or menu may have opened.', suggestedCommand },
+    };
+  }
   const probeBase = composerDeliveryProbe(panel, delivery.cwd, agentType, delivery.text);
   const probe = probeBase ? { ...probeBase, sentAtMs: Date.now() } : undefined;
   const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
@@ -4501,7 +4823,7 @@ async function submitComposerForPanel(
   // The staged text still sitting in the composer proves the first submit was
   // not taken (an agent mid-paste or busy can drop it). Retry once using the
   // current activity state; a busy Codex must still queue with Tab.
-  if ((strategy ?? 'auto') === 'auto' && verification.stagedTextVisible) {
+  if ((strategy ?? 'auto') === 'auto' && verification.stagedTextVisible && mayPressEnter?.() !== false) {
     const outputGenerationBeforeRetry = terminalPanelManager.getOutputGeneration(panel.id);
     submit = resolveComposerSubmit('auto', agentType, verification.latestScreen.state.activityStatus);
     terminalPanelManager.writeToTerminal(panel.id, submit.input);
@@ -5022,7 +5344,7 @@ async function panelScrollbackOutput(panel: ToolPanel, limit: number): Promise<{
   if (!text) return null;
 
   const allLines = text.split('\n');
-  const hasMore = allLines.length > limit;
+  const hasMore = allLines.length > limit || terminalPanelManager.isCommandOutputTruncated(panel.id);
   return { text: allLines.slice(-limit).join('\n'), hasMore, timestamp };
 }
 
@@ -5257,6 +5579,11 @@ function parseWorkspaceWaitRequest(value: PaneCommandValue): RunpaneWorkspaceWai
     throw new Error('Workspace wait epoch requires since and cannot be combined with as');
   }
   if (consumer && since !== undefined) throw new Error('Workspace wait request cannot include both as and since');
+  const owner = optionalString(value.owner)?.trim() || undefined;
+  if (owner && !WORKSPACE_CONSUMER_PATTERN.test(owner)) {
+    throw new Error('Workspace wait owner must contain 1-128 letters, numbers, dots, underscores, or hyphens');
+  }
+  if (owner && !consumer) throw new Error('Workspace wait owner requires as: only a named cursor has an owner');
   const session = optionalString(value.session)?.trim() || undefined;
   const paneIds = parseStringArray(value.paneIds, 'paneIds');
   if (session && paneIds?.length) {
@@ -5270,6 +5597,7 @@ function parseWorkspaceWaitRequest(value: PaneCommandValue): RunpaneWorkspaceWai
     since,
     epoch,
     as: consumer,
+    owner,
     from: value.from === 'earliest' ? 'earliest' : value.from === 'now' ? 'now' : undefined,
     timeoutMs: parseNonNegativeInteger(value.timeoutMs, 'timeoutMs'),
     limit: parsePositiveInteger(value.limit, 'limit'),
@@ -5648,12 +5976,13 @@ function parsePanelOpenRequest(value: PaneCommandValue): RunpanePanelOpenRequest
     throw new Error('Panel open request must be an object');
   }
 
-  const paneId = optionalString(value.paneId)?.trim();
-  if (!paneId) {
-    throw new Error('Panel open request must include paneId');
-  }
   const url = optionalString(value.url)?.trim();
   const filePath = optionalString(value.filePath)?.trim();
+  // A pane:// link to a tab names its own Pane, so it needs none beside it.
+  const paneId = optionalString(value.paneId)?.trim() || (url && /^pane:/iu.test(url) ? '' : undefined);
+  if (paneId === undefined) {
+    throw new Error('Panel open request must include paneId');
+  }
   if (Boolean(url) === Boolean(filePath)) {
     throw new Error('Panel open request must include exactly one of url or filePath');
   }
@@ -5686,6 +6015,46 @@ type PanelOpenTarget =
 
 const PANEL_OPEN_URL_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
 
+/**
+ * `runpane panels open --url pane://open?pane=<id>&panel=<id>`: brings that tab forward in its own
+ * Pane, as opening a page that is already open does. It never raises or focuses the window.
+ */
+async function openLinkedTab(sessionManager: AppServices['sessionManager'], request: RunpanePanelOpenRequest): Promise<RunpanePanelOpenResult> {
+  const otherLinks = 'Open a link to a Pane, a repository or a Session, or a pane://new link, with runpane links open --url <link>.';
+  let link: ReturnType<typeof parsePaneLink>;
+  try {
+    link = parsePaneLink(request.url ?? '');
+  } catch (error) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane can't open this pane:// link as a tab: ${reasonOf(error)}. Nothing was opened.`, 'Pass a link to a tab, pane://open?pane=<pane-id>&panel=<panel-id>, as runpane links create --pane <pane-id> --panel <panel-id> prints it.');
+  }
+  if (link.kind !== 'pane' || !link.panelId) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', 'runpane panels open takes a pane:// link only when it names a tab (pane://open?pane=<pane-id>&panel=<panel-id>). Nothing was opened.', otherLinks);
+  }
+  if (request.paneId && request.paneId !== link.paneId) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', `--pane ${request.paneId} and the link's Pane ${link.paneId} differ, so Pane can't tell which tab you mean. Nothing was opened.`, 'Leave --pane out: a pane:// link to a tab names its own Pane.');
+  }
+  const pane = resolvePane(sessionManager, link.paneId);
+  if (pane.archived) throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane ${pane.id} is archived, so its tabs can't be opened. Nothing was opened.`, `Restore it first with runpane panes restore --pane ${pane.id}.`);
+  const tab = panelManager.getPanel(link.panelId);
+  if (!tab || tab.sessionId !== pane.id) {
+    throw new PaneError('ERR_PANEL_OPEN_LINK', `Pane ${pane.id} has no tab ${link.panelId}: it may have been closed. Nothing was opened.`, `List its tabs with runpane panels list --pane ${pane.id} --json.`);
+  }
+  const placement = request.placement ?? 'split';
+  if (request.noFocus !== true) await panelManager.setActivePanel(pane.id, tab.id, placement);
+  const current = panelManager.getPanel(tab.id) ?? tab;
+  return {
+    ok: true,
+    paneId: pane.id,
+    panelId: current.id,
+    type: current.type,
+    title: current.title,
+    url: decodeOptionalBoundary(current.state.customState, boundary.object({ currentUrl: boundary.optional(boundary.string) }))?.currentUrl,
+    placement,
+    active: Boolean(current.state.isActive),
+    reused: true,
+  };
+}
+
 async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: Session): Promise<PanelOpenTarget> {
   let parsed: URL;
   try {
@@ -5694,7 +6063,7 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
     throw new Error(`Invalid URL: ${rawUrl}`);
   }
   if (!PANEL_OPEN_URL_PROTOCOLS.has(parsed.protocol)) {
-    throw new Error(`Unsupported URL scheme ${parsed.protocol} (use http, https, or file)`);
+    throw new Error(`Unsupported URL scheme ${parsed.protocol} (use http, https, or file, or a pane:// link to a tab)`);
   }
   if (parsed.protocol === 'file:' && process.platform === 'win32'
     && (services.sessionManager.getProjectContext(pane.id) || (pane.isHidden && isOrchestrationInternalSessionId(pane.id)))) {
@@ -5860,6 +6229,20 @@ function parsePanelLastMessageRequest(value: PaneCommandValue): RunpanePanelLast
   return { panelId, limit: parsePositiveInteger(value.limit, 'limit') };
 }
 
+/**
+ * `runpane report --act-in <panel-id>`: the tab the person must act in, which must be one of the
+ * reporting worker's own Pane, with its title as it reads now (the card's main action names it).
+ */
+function reportActIn(actIn: string | undefined, paneId: string): { panel: string; label: string } | undefined {
+  const panelId = actIn?.trim();
+  if (actIn === undefined) return undefined;
+  const tab = panelId ? panelManager.getPanel(panelId) : undefined;
+  if (!tab || tab.sessionId !== paneId) {
+    throw new PaneError('ERR_REPORT_ACT_IN', `--act-in ${panelId || '(empty)'} is not a tab of this Pane, so the card would open nothing. Nothing was recorded.`, `Pass the panel id of the tab the person must act in, from runpane panels list --pane ${paneId} --json.`);
+  }
+  return { panel: tab.id, label: tab.title?.trim() || 'the tab' };
+}
+
 const reportRequestSchema = boundary.object({
   paneId: boundary.optional(boundary.string),
   panelId: boundary.nonEmptyString,
@@ -5870,6 +6253,8 @@ const reportRequestSchema = boundary.object({
   summaryPath: boundary.optional(boundary.string),
   question: boundary.optional(boundary.string),
   ...agentReportOptionFields,
+  // As the CLI sends it: the panel id alone. The stored report keeps its title too.
+  actIn: boundary.optional(boundary.string),
   todo: boundary.optional(boundary.string),
 });
 
@@ -5937,6 +6322,19 @@ function parsePanelSubmitComposerRequest(value: PaneCommandValue): RunpanePanelS
   };
 }
 
+function parsePanelRunRequest(value: PaneCommandValue): RunpanePanelRunRequest {
+  const request = decodeBoundary(value, boundary.object({
+    paneId: boundary.nonEmptyString,
+    command: boundary.nonEmptyString,
+    title: boundary.optional(boundary.nonEmptyString),
+    focus: boundary.optional(boundary.boolean),
+    source: boundary.optional(boundary.enumeration('user', 'agent')),
+    callerPanelId: boundary.optional(boundary.nonEmptyString),
+  }));
+  if (!request.command.trim()) throw new Error('Panel run request must include a command');
+  return request;
+}
+
 function parsePanelWaitRequest(value: PaneCommandValue): RunpanePanelWaitRequest {
   if (!isRecord(value)) {
     throw new Error('Panel wait request must be an object');
@@ -5959,6 +6357,8 @@ function parsePanelWaitRequest(value: PaneCommandValue): RunpanePanelWaitRequest
     contains,
     timeoutMs: parsePositiveInteger(value.timeoutMs, 'timeoutMs'),
     intervalMs: parsePositiveInteger(value.intervalMs, 'intervalMs'),
+    startedAt: optionalString(value.startedAt),
+    outputLimit: parsePositiveInteger(value.outputLimit, 'outputLimit'),
   };
 }
 
@@ -5983,10 +6383,10 @@ function parseWaitCondition(value: PaneCommandValue, contains?: string): Runpane
   if (value === undefined || value === null || value === '') {
     return contains ? 'text' : undefined;
   }
-  if (value === 'initialized' || value === 'ready' || value === 'idle' || value === 'text') {
+  if (value === 'initialized' || value === 'ready' || value === 'idle' || value === 'text' || value === 'exit') {
     return value;
   }
-  throw new Error('Panel wait condition must be one of: initialized, ready, idle, text');
+  throw new Error('Panel wait condition must be one of: initialized, ready, idle, text, exit');
 }
 
 function parseRepoAddRequest(value: PaneCommandValue): Required<Pick<RunpaneRepoAddRequest, 'path' | 'name'>> & Pick<RunpaneRepoAddRequest, 'dryRun'> {
@@ -6195,6 +6595,32 @@ function resolvePane(sessionManager: AppServices['sessionManager'], paneId: stri
     throw paneNotFound(paneId);
   }
   return session;
+}
+
+/**
+ * `runpane sessions switch-profile` and `reload-profile` (T-171) change a profile only on the computer
+ * the command runs on (T-63 review F-1). Every remote caller is refused, the owner's own devices too.
+ */
+function refuseRemoteProfileChange(outcome: string): void {
+  if (!isRemotePaneCommand()) return;
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer, or run runpane sessions switch-profile there.');
+}
+
+/**
+ * The Session menu's Switch and Reload profile: from this computer, or from another computer proved to
+ * be its owner's (T-220). Any other remote caller is refused, and so is a request that names the agent
+ * tab it came from. A request from the owner's computer that names none can't be told from a click.
+ */
+export function refuseProfileChangeUnlessOwner(outcome: string): void {
+  if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
+  if (ownerLoginOffPaneCaller()) {
+    throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+      `This is my computer is turned off for a computer saved on the one this Session runs on, so a Tailscale login alone can't change its profile. ${outcome}`,
+      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and choose This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
+  }
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+    `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
 }
 
 /**
@@ -7204,6 +7630,17 @@ function resolveProjectByName(projects: Project[], selectorName: string): Projec
 
 const TOOL_COMMAND_TITLE_LIMIT = 40;
 
+/**
+ * A `runpane run` tab's own title: the program's name alone. Read-only viewers see titles, and the
+ * rest of the line can hold a key, as in `TOKEN=… ./deploy` or `curl -H …`.
+ */
+function programTitle(command: string): string {
+  const first = /^[^\s'"]+/u.exec(command.trim())?.[0] ?? '';
+  const program = first.split(/[\\/]/u).pop() ?? '';
+  // TOKEN=x cmd starts with a value, and a view-only guest sees the title.
+  return !first.includes('=') && /^[\w.-]{1,40}$/u.test(program) ? program : 'Command';
+}
+
 /** A tab title for a launched command: whole words up to the limit, never the dock's "Terminal". */
 function toolCommandTitle(command: string): string {
   const words = command.trim().split(/\s+/u);
@@ -7566,13 +8003,6 @@ function agentCommandExecutable(command: string): string {
     throw new Error(`Unsupported agent command executable: ${command}`);
   }
   return executable;
-}
-
-function firstNonEmptyLine(value: string | undefined): string | undefined {
-  return value
-    ?.split(/\r?\n/)
-    .map(line => line.trim())
-    .find(line => line.length > 0);
 }
 
 function commandErrorMessage(cause: unknown, fallback: string): string {
