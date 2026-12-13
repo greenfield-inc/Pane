@@ -1,0 +1,227 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createElement, useState, type ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { drawn, drawTouchable, finger } from '@/testing/touch';
+
+import type { NewComposerProps } from './NewComposer';
+import type { PickerSheetProps } from './PickerSheet';
+
+type Call = { channel: string; args: unknown[]; answer: (value: unknown) => void };
+/** The phone around New: what it read, what it sent, and where it went. */
+const phone = vi.hoisted(() => ({
+  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session',
+  composer: undefined as unknown, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+}));
+
+vi.mock('react-native', async () => ({
+  View: 'RCTView', ScrollView: 'RCTView', TextInput: () => null, Pressable: (await import('@/testing/touch')).Pressable,
+  Switch: ({ testID, value, onValueChange }: { testID: string; value: boolean; onValueChange: (value: boolean) => void }) => createElement('RCTView', { testID, onTouchEnd: () => onValueChange(!value) }),
+  Alert: { alert: () => undefined }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
+  useWindowDimensions: () => ({ height: 800, fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+}));
+vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAsync: () => undefined, NotificationFeedbackType: {} }));
+vi.mock('expo-file-system', () => ({}));
+vi.mock('expo-router', () => ({
+  router: { back: () => void phone.went.push('back'), push: () => void phone.went.push('push'), replace: () => void phone.went.push('replace') },
+  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind }), useNavigation: () => ({ isFocused: () => true }),
+}));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({}) }));
+vi.mock('@legendapp/list/react-native', () => ({
+  LegendList: ({ data, renderItem }: { data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode }) => data.map(item => createElement('RCTView', { key: item.key }, renderItem({ item }))),
+}));
+vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => Promise.resolve(null), setItem: () => Promise.resolve() } }));
+vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, radius: {}, typography: {}, uiScale: 1 }) }));
+vi.mock('@/ui', async () => {
+  const { Pressable } = await import('@/testing/touch');
+  const Inside = ({ children }: { children?: ReactNode }) => children;
+  const button = ({ testID, onPress, disabled, trailing }: { testID?: string; onPress?: () => void; disabled?: boolean; trailing?: ReactNode }) => createElement(Pressable, { testID, onPress, disabled }, typeof trailing === 'string' ? null : trailing);
+  return {
+    Button: button, ListRow: button, Text: () => null, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
+    ListSection: Inside, KeyboardAvoider: Inside, Segments: () => null, pageStyle: () => ({}), pressedOpacity: () => 1, failureHaptic: () => undefined, toastFailure: () => undefined,
+  };
+});
+vi.mock('@/ui/Sheet', () => ({ SHEET_MAX_WIDTH: 640 }));
+vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
+vi.mock('@/daemon/machines', () => ({
+  CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 1,
+  useMachineQuery: (_machine: unknown, channel: string) => ({ data: phone.reads[channel], error: null, isPending: false, isError: false, refetch: () => undefined }),
+  useMachineCommand: () => (_machine: unknown, channel: string, args: unknown[]) => (channel in phone.reads
+    ? Promise.resolve(phone.reads[channel])
+    : new Promise(answer => { phone.calls.push({ channel, args, answer }); })),
+}));
+vi.mock('@/features/controller/FocusScope', () => ({ FocusScope: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/features/machines/MachineMark', () => ({ MachineMark: () => null }));
+vi.mock('@/features/machines/useMachines', () => ({
+  useMachines: () => [{ key: 'mac', name: 'MacBook', os: 'macOS', slot: 0, state: 'solid', status: 'Connected', current: true, selectable: true, readOnly: false, profile: { id: 'mac', label: 'MacBook' } }],
+}));
+vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
+vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false, sessionViewArgs: (id: string) => [id] }));
+vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
+vi.mock('../chatTab/pickChatImages', () => ({}));
+vi.mock('../receive/received', () => ({}));
+vi.mock('../composer/ComposerSheet', () => ({ ComposerSheet: ({ children }: { children: ReactNode }) => children }));
+vi.mock('../home/homeSessions', () => ({ rowTime: () => 'now' }));
+vi.mock('./ProfileAvatar', () => ({ ProfileAvatar: () => null }));
+vi.mock('./NewComposer', async () => {
+  const { Pressable } = await import('@/testing/touch');
+  return {
+    NewComposer: (props: NewComposerProps) => {
+      phone.composer = props;
+      return createElement(Pressable, { testID: 'new-session-create', onPress: props.onSubmit, disabled: props.busy || props.blocked });
+    },
+  };
+});
+vi.mock('./PickerSheet', async original => {
+  const real = await original<typeof import('./PickerSheet')>();
+  return { PickerSheet: (props: PickerSheetProps) => { phone.sheets[props.testID] = props; return props.visible ? createElement(real.PickerSheet, props) : null; } };
+});
+
+const { default: NewRoute } = await import('@/app/new');
+const { newSessionDraft, useNewDrafts } = await import('./newDrafts');
+
+const tap = { x: 100, y: 40 };
+const drafts = () => useNewDrafts.getState();
+// SAFETY: the mocks above keep the props each was last drawn with.
+const composer = () => phone.composer as NewComposerProps;
+const sheet = (testID: string) => phone.sheets[testID] as PickerSheetProps;
+const projects = (active: number) => [1, 2].map(id => ({ id, name: `repo-${id}`, active: id === active, sessions: [] }));
+/** Whether New keeps Android's Back to itself; otherwise the stack closes it. */
+const backHeld = () => phone.backs.some(back => back());
+const settle = () => vi.advanceTimersByTimeAsync(50);
+const sent = (channel: string) => phone.calls.filter(call => call.channel === channel);
+
+let client: QueryClient;
+let close = () => undefined as void;
+function Phone() {
+  const [shown, setShown] = useState(true);
+  close = () => setShown(false);
+  return shown ? createElement(QueryClientProvider, { client }, createElement(NewRoute)) : null;
+}
+const open = (kind: 'session' | 'pane') => {
+  phone.kind = kind;
+  drawTouchable(createElement(Phone));
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  client = new QueryClient();
+  Object.assign(phone, {
+    calls: [], went: [], sheets: {}, composer: undefined,
+    reads: {
+      'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
+      'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
+    },
+  });
+  useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: [], sendAsked: null, sending: false, problem: null, mayLeave: false });
+});
+afterEach(async () => {
+  // New runs one create at a time, so each test's has to end before the next.
+  for (const call of phone.calls) call.answer(undefined);
+  await vi.advanceTimersByTimeAsync(60_000);
+  close();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(drafts().news).toEqual([]);
+  vi.useRealTimers();
+});
+
+describe('New, on Pane', () => {
+  /** Picks a Pane in the project folder and creates it; the computer takes it, but its list doesn't show it yet. */
+  const createInFolder = async () => {
+    open('pane');
+    finger('new-options', tap);
+    await settle();
+    finger('new-pane-worktree', tap);
+    await settle();
+    finger('new-options-back', tap);
+    await settle();
+    finger('new-pane-create', tap);
+    await settle();
+  };
+
+  it('creates in the repository first shown, though another is opened on the computer', async () => {
+    open('pane');
+    await settle();
+    phone.reads['sessions:get-all-with-projects'] = projects(2);
+    finger('new-pane-agent', tap);
+    await settle();
+    expect(sheet('new-pane-repo-sheet').selected).toBe('1');
+    finger('new-pane-create', tap);
+    await settle();
+    expect(sent('runpane:panes:create')).toMatchObject([{ args: [{ repo: { id: 1 } }] }]);
+  });
+
+  it('holds Close and Back until the computer has the Pane, then lets it go while the Pane is awaited', async () => {
+    await createInFolder();
+    const [create] = sent('sessions:create');
+    finger('new-cancel', tap);
+    expect(phone.went).toEqual([]);
+    expect(backHeld()).toBe(true);
+    create.answer(undefined);
+    await settle();
+    await vi.waitFor(() => expect(backHeld()).toBe(false));
+    finger('new-cancel', tap);
+    expect(phone.went).toEqual(['back']);
+  });
+});
+
+describe('New, on Session', () => {
+  it('lets no edit in while the message is on its way', async () => {
+    open('session');
+    composer().onText('fix teh login');
+    await settle();
+    finger('new-session-create', tap);
+    composer().onText('fix the login');
+    await settle();
+    expect(sent('orchestration-sessions:create')).toHaveLength(1);
+    expect(drafts()).toMatchObject({ sending: true, session: { text: 'fix teh login' } });
+  });
+
+  it('sends a dictation that ends in this New, and not one asked for by another', async () => {
+    open('session');
+    composer().onText('fix it');
+    await settle();
+    useNewDrafts.setState({ sendAsked: 'another New' });
+    await settle();
+    expect(phone.calls).toEqual([]);
+    composer().onDictated(text => `${text} now`, true);
+    await settle();
+    expect(sent('orchestration-sessions:create')).toHaveLength(1);
+    expect(drafts().session.text).toBe('fix it now');
+  });
+});
+
+describe.each([
+  { what: 'Create Pane', kind: 'pane' as const, button: 'new-pane-create', happened: () => phone.calls.length },
+  { what: 'Create Session', kind: 'session' as const, button: 'new-session-create', happened: () => phone.calls.length },
+  { what: 'a pick', kind: 'pane' as const, button: 'new-pane-repo', happened: () => Number(sheet('new-pane-repo-sheet').visible) },
+  { what: 'Close', kind: 'session' as const, button: 'new-cancel', happened: () => phone.went.length },
+])('$what', ({ kind, button, happened }) => {
+  it('is pressed by a tap, never by a sideways drag', async () => {
+    open(kind);
+    await settle();
+    finger(button, { x: 100, y: 40 }, { x: 140, y: 42 }, { x: 180, y: 44 });
+    finger(button, { x: 180, y: 40 }, { x: 140, y: 42 }, { x: 180, y: 40 });
+    await settle();
+    expect(happened()).toBe(0);
+    finger(button, { x: 100, y: 40 }, { x: 108, y: 42 });
+    await settle();
+    expect(happened()).toBe(1);
+  });
+});
+
+// A sheet is a window of its own on the phone, but still New's child to React, which is who hands out the touch.
+it('picks from a sheet by a tap, never by a sideways drag', async () => {
+  open('pane');
+  finger('new-pane-repo', tap);
+  await settle();
+  const option = 'new-pane-repo-sheet-2';
+  expect(drawn(option)).toBe(true);
+  finger(option, { x: 100, y: 40 }, { x: 140, y: 42 }, { x: 180, y: 44 });
+  await settle();
+  expect(sheet('new-pane-repo-sheet')).toMatchObject({ selected: '1', visible: true });
+  finger(option, tap);
+  await settle();
+  expect(sheet('new-pane-repo-sheet')).toMatchObject({ selected: '2', visible: false });
+});

@@ -18,6 +18,7 @@ import { newBack, useNewDrafts, type NewPage } from '@/features/newSession/newDr
 import { NewSession } from '@/features/newSession/NewSession';
 import { PickerSheet } from '@/features/newSession/PickerSheet';
 import { Notice } from '@/features/panes/PaneKit';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { useSessions } from '@/features/sessions/hooks';
 import { useTheme } from '@/theme';
 import { BottomGap, failureHaptic, toastFailure, KeyboardAvoider, pageStyle, Segments } from '@/ui';
@@ -169,5 +170,10 @@ export default function NewRoute() {
     const held = BackHandler.addEventListener('hardwareBackPress', () => true);
     return () => held.remove();
   }, [holding]);
-  return <FocusScope onBack={back}><NewScreen page={page} setPage={setPage} /></FocusScope>;
+  return (
+    <FocusScope onBack={back}>
+      {/* A sideways drag that starts on Create, a pick or a recent Session never presses it. */}
+      <RowTouch style={styles.fill}><NewScreen page={page} setPage={setPage} /></RowTouch>
+    </FocusScope>
+  );
 }
