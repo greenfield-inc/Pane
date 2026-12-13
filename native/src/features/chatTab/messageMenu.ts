@@ -14,6 +14,9 @@ export function messageMenu(text: string, onSelect: (text: string) => void) {
   const copy = () => copyMessage(text);
   const select = () => onSelect(text);
   return {
+    // The list reports a scroll whenever it redraws, and would take the press: every few seconds, and all the while
+    // an agent writes. Moving the finger still ends it.
+    cancelable: false,
     onLongPress: () => showActionMenu({
       actions: [
         { label: 'Copy', icon: { ios: 'doc.on.doc', android: 'content_copy' }, onPress: copy },

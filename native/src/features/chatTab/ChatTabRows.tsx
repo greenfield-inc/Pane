@@ -57,7 +57,7 @@ function Markdown({ text, copy = text, actions }: { text: string; copy?: string;
     h1: { marginVertical: 0 }, h2: { marginVertical: 0 }, h3: { marginVertical: 0 }, h4: { marginVertical: 0 }, h5: { marginVertical: 0 }, h6: { marginVertical: 0 },
   } });
   // Not one element to a screen reader: its links are reached on their own.
-  return <Pressable testID="chat-reply" accessible={false} onLongPress={menu.onLongPress} style={styles.reply}>{content}</Pressable>;
+  return <Pressable testID="chat-reply" accessible={false} cancelable={menu.cancelable} onLongPress={menu.onLongPress} style={styles.reply}>{content}</Pressable>;
 }
 
 const renderCodeBlock = (code: string, key: string, containerStyle?: ViewStyle, textStyle?: TextStyle) => <CodeBlock key={key} code={code} containerStyle={containerStyle} textStyle={textStyle} />;
@@ -107,7 +107,7 @@ function UserBubble({ children, at, text, actions }: { children: ReactNode; at?:
     const timer = setTimeout(() => setShown(false), 3000);
     return () => clearTimeout(timer);
   }, [shown]);
-  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => setShown(!shown) : undefined} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
+  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => setShown(!shown) : undefined} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
     <View style={[styles.user, { backgroundColor: theme.colors.skeleton }]}>{children}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
   </Pressable>;
