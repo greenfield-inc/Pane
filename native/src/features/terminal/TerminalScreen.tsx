@@ -331,7 +331,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }, [backShrinks, setExpanded]);
   const terminalActive = focusedPanel !== null && tabView(focusedPanel) === 'terminal' && !pausedMarkOf(focusedPanel);
   const chatId = focusedPanel !== null && tabView(focusedPanel) === 'chat' ? focusedPanel.id : undefined;
-  const onCopyReply = chatId ? () => copyLastReply(chatTabViewerFor(profile.id, chatId, client).viewer.snapshot()) : undefined;
+  const onCopyReply = chatId ? () => void copyLastReply(chatTabViewerFor(profile.id, chatId, client)) : undefined;
   const title = session ? session.session.name || 'Untitled' : pane.data?.name ?? '';
 
   // Clear scrollback sits in the bar above the focused terminal, which owns it.

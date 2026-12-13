@@ -2,12 +2,16 @@ import * as Clipboard from 'expo-clipboard';
 import type { AccessibilityActionEvent } from 'react-native';
 
 import { chatTurns } from '@shared/chatTabPresentation';
-import type { ChatTabViewerState } from '@shared/chatTabViewer';
+import type { ChatTabViewer } from '@shared/chatTabViewer';
+import type { ChatTabClient } from '@shared/types/chatTab';
 
 import { showActionMenu, toastFailure } from '@/ui';
 import { showToast } from '@/ui/toast';
 
 import { lastReply } from './chatRows';
+
+/** As many of the newest messages as a chat opens on. */
+const NEWEST = 200;
 
 /** Copies a message as Markdown, and says so. */
 export function copyMessage(text: string): void {
@@ -15,7 +19,19 @@ export function copyMessage(text: string): void {
 }
 
 /** Copy last reply, in the ••• menu: the way to copy for a keyboard, which has no long press. */
-export function copyLastReply({ view, transcript }: Pick<ChatTabViewerState, 'view' | 'transcript'>): void {
+export async function copyLastReply({ chat, viewer }: { chat: Pick<ChatTabClient, 'get'>; viewer: Pick<ChatTabViewer, 'panelId' | 'snapshot'> }): Promise<void> {
+  const shown = viewer.snapshot();
+  let { view, transcript } = shown;
+  // Scrolled far back, the chat no longer holds its newest messages.
+  if (shown.hasNewer) {
+    try {
+      view = await chat.get(viewer.panelId, NEWEST);
+      transcript = view.transcript;
+    } catch (error) {
+      toastFailure('Couldn’t copy the last reply', error);
+      return;
+    }
+  }
   const running = view?.status === 'working' || view?.status === 'blocked';
   const reply = lastReply(chatTurns(transcript?.messages ?? [], { running }));
   if (reply) copyMessage(reply);
