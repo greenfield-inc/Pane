@@ -161,11 +161,24 @@ with the new profile's photo; replies on either side keep the photo of the profi
 that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 
 **All machines** has both items too, by right-click or the row's **⋯** button, for
-this computer's Sessions, whichever machine the window shows. A Session's profile
-changes only on the computer it runs on (`SESSION_PROFILE_LOCAL_ONLY`): for a Session
-on another computer you have full access to, there or in a window switched to that
-computer, both items are disabled and say to right-click it in Pane on that computer.
-A Read only computer's Sessions have no menu.
+this computer's Sessions, whichever machine the window shows, and for Sessions on your
+other computers. There the list is that computer's profiles, the change runs on it, and
+the sheet before a new conversation names the computer and the provider that gets the
+transcript. A window switched to that computer offers the same. The Session's computer
+decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request reached it:
+- your Tailscale login, with no pairing token; or
+- the token of a linked computer that is yours: it called with your Tailscale login, its
+  saved Tailscale mark was proved for the same relay id, or **This is my computer** is on
+  for it there. The switch turned off refuses it whatever Tailscale says.
+
+Everyone else is refused: teammates, Read only devices, paired phones and connection
+codes (their token doesn't say whose device holds it), glasses, a linked computer nothing
+says is yours, and a request that names an agent's tab. It says yes or no when a computer
+connects (`MachineState.profileChanges`); on no, or from an older Pane, which says nothing,
+both items are disabled with the reason and nothing is sent. A Read only computer's
+Sessions have no menu. The host checks what a request states, not that a person saw the
+sheet: a program that holds your computer's token or Tailscale login and calls the API
+itself, naming no tab, looks the same as a click.
 
 - Between Claude profiles the switch happens at once and the conversation goes on
   (ACP `session/load` re-reads the Session folder's instructions, the profile's
@@ -184,8 +197,8 @@ A Read only computer's Sessions have no menu.
 - The menu sends what the person saw: the Session's agent and profile, and whether
   the switch keeps the conversation. The host refuses a switch when either changed
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
-  agent the Session ran before, so a profile variant comes back too. Both commands
-  answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+  agent the Session ran before, so a profile variant comes back too. Reload sends the
+  agent and profile the person saw, checked the same way; from another computer it must.
 - Agents and scripts on that computer run the same switch and reload with
   `runpane sessions switch-profile --session <id|name> --profile <ref>` and
   `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,

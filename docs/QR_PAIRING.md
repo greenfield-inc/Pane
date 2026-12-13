@@ -133,7 +133,8 @@ group when it pairs, after asking (below).
 pill for every route Pane can reach it on and a dot on the route in use.
 Expand a row to see its routes in order, drag them to reorder, add one with
 **Add route** (it opens **Add a device › Computer**), and see who linked it ("Linked by Ana's iPhone"). **This is my computer** says
-whether the computer's chats are kept on this one to switch to at once: on by
+whether the computer's chats are kept on this one to switch to at once, and whether
+it may change the profiles of this one's Sessions: on by
 itself when its Tailscale owner is your login here, and yours to turn on (a
 relay-only computer) or off; **Use Tailscale** goes back to the check. With
 Tailscale signed out here, the row says Pane can't tell whose computer it is

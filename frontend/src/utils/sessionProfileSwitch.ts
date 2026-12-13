@@ -70,8 +70,8 @@ export function profileSwitchText(session: Pick<OrchestrationSessionRecord, 'nam
     done: `${session.name} now runs ${choice.label} · conversation kept`,
     confirmTitle: `Start a new ${to} conversation?`,
     confirmReason: choice.agent === session.agent
-      ? `${to} keeps each profile's conversations apart, so a new one starts here and is given this transcript to read first.`
-      : `${to} can't continue a ${from} conversation, so a new one starts here and is given this transcript to read first.`,
+      ? `${to} keeps each profile's conversations apart, so a new one starts ${computer ? `on ${computer}` : 'here'} and is given this transcript to read first.`
+      : `${to} can't continue a ${from} conversation, so a new one starts ${computer ? `on ${computer}` : 'here'} and is given this transcript to read first.`,
     /** For a Session on another computer: where it runs, and who gets the transcript. */
     confirmWhere: computer ? `This Session runs on ${computer}. ${to}${provider ? ` (${provider})` : ''} on ${computer} gets the transcript.` : undefined,
   };

@@ -131,11 +131,11 @@ function linkedSentence(computer: RemoteComputer): string {
   return 'Found on Tailscale; not linked';
 }
 
-/** Whether this computer keeps the saved one's chats, and why, in one sentence (D-500). */
+/** Whether this computer keeps the saved one's chats and lets it change Session profiles here (T-220), and why, in one sentence (D-500). */
 function mineSentence(computer: RemoteComputer, tailscaleSignedOut: boolean): string {
-  if (computer.mineOverride === true) return 'This is my computer: you turned it on, so its chats are kept here to switch to at once.';
-  if (computer.mineOverride === false) return 'You turned This is my computer off, so its chats are never kept here.';
-  if (computer.mine === 'tailscale') return 'Signed in to Tailscale as you, so its chats are kept here to switch to at once.';
+  if (computer.mineOverride === true) return 'This is my computer: you turned it on, so its chats are kept here to switch to at once, and it can change the profiles of Sessions here.';
+  if (computer.mineOverride === false) return 'You turned This is my computer off, so its chats are never kept here, and it can\'t change the profiles of Sessions here.';
+  if (computer.mine === 'tailscale') return 'Signed in to Tailscale as you, so its chats are kept here to switch to at once, and it can change the profiles of Sessions here.';
   // No Tailscale identity here: the check can't run, which says nothing about whose computer it is.
   if (tailscaleSignedOut) return "Tailscale is signed out here, so Pane can't tell if this computer is yours, and its chats aren't kept here. Turn on This is my computer if it is yours.";
   return 'Not on your Tailscale login, so its chats are never kept here. Turn on This is my computer if it is yours.';
