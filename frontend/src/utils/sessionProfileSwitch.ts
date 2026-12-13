@@ -59,13 +59,13 @@ export function profileReloadRequest(session: Pick<OrchestrationSessionSummary, 
 }
 
 /** Who runs the agents a Session can switch between, and so reads a transcript handed to one. */
-const AGENT_PROVIDERS: Readonly<Record<string, string>> = { claude: 'Anthropic', codex: 'OpenAI' };
+const AGENT_PROVIDERS = new Map([['claude', 'Anthropic'], ['codex', 'OpenAI']]);
 
 /** The words for a switch: the toast after it, and the sheet that asks first when the conversation can't go on. */
 export function profileSwitchText(session: Pick<OrchestrationSessionRecord, 'name' | 'agent'>, choice: Pick<ProfileSwitchChoice, 'agent' | 'label'>, computer?: string) {
   const to = agentLabel(choice.agent);
   const from = agentLabel(session.agent);
-  const provider = AGENT_PROVIDERS[choice.agent];
+  const provider = AGENT_PROVIDERS.get(choice.agent);
   return {
     done: `${session.name} now runs ${choice.label} · conversation kept`,
     confirmTitle: `Start a new ${to} conversation?`,
