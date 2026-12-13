@@ -171,6 +171,7 @@ span.chat-model { color:var(--color-text-secondary,var(--chat-foreground)); back
 .chat-latest { position:absolute; top:-44px; align-self:center; z-index:10; display:flex; align-items:center; justify-content:center; width:36px; height:36px; border-radius:999px; border:1px solid var(--chat-border); background:var(--chat-background); }
 .chat-latest:disabled { visibility:hidden; }
 .chat-alert { margin:8px 16px; padding:12px; border:1px solid var(--chat-destructive); border-radius:8px; color:var(--chat-destructive); background:color-mix(in oklab,var(--chat-destructive) 5%,transparent); font-size:14px; }
+.chat-alert-calm { border-color:var(--chat-border); color:var(--chat-muted-foreground); background:transparent; }
 .chat-recovery { margin:16px; max-width:28rem; padding:16px; border-radius:16px; background:color-mix(in oklab,var(--chat-destructive) 6%,transparent); font-size:14px; }
 .chat-recovery p+p { margin-top:8px; color:var(--chat-muted-foreground); }
 .chat-diagnostics { max-height:45vh; overflow:auto; font-size:12px; }

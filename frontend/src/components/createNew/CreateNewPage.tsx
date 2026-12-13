@@ -70,6 +70,7 @@ import {
   type ImageAttachment,
 } from './createNewMemory';
 import { ToField } from './ToField';
+import { keepUnshownDraft } from '../chatTab/useKeptDraft';
 import { imagesBlocked, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
@@ -541,7 +542,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           // The draft isn't lost: in a chat it waits, unsent, in the Session's composer.
           const kept = view.panel.type === 'chat';
           if (kept) {
-            chatTabViewer(chat, view.panel.id).setDraft(text);
+            const viewer = chatTabViewer(chat, view.panel.id);
+            viewer.setDraft(text);
+            keepUnshownDraft(viewer, view.panel.id, view.panel.sessionId);
             await Promise.all(images.map(image => addDraftAttachment(chat, view.panel.id, image.file))).catch(() => undefined);
           }
           useErrorStore.getState().showError({

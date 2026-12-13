@@ -620,6 +620,29 @@ conversation. If the agent exits, the tab shows why with **Restart**, which
 loads the same conversation. An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
 
+**An unsent message is kept** (desktop): its text, picked @Sessions and
+attachments come back in the same chat after Pane quits, updates, reloads or
+crashes. Nothing is sent for you.
+
+- It is saved as you type on the computer you type on, in this app's own
+  browser storage (`frontend/src/components/chatTab/keptDrafts.ts`), never on the
+  chat's machine, in a log or in telemetry. A crash can lose about the last
+  quarter second of typing. One not touched for 90 days is dropped.
+- The saved copy goes when the host takes the message, you empty the box, you
+  close the chat tab or you delete its archived Pane. Archiving keeps it. If
+  Pane closes during a send, it asks the host whether the message arrived; when
+  it can't find out, the text comes back with a note to check the conversation.
+- Each chat on each machine has its own. A Session moved to another machine
+  leaves its unsent message behind.
+- Messages are saved as one ordered list: the one in the box, then those
+  waiting. Text already in the box when a saved message is read (typed as Pane
+  opened, say) stays; the saved one waits, the chat says so, and it comes back
+  once that text is sent. Anything added after a send left is a message of its
+  own, so it stays when the host confirms that send.
+- An attachment that can't be brought back is named in the chat, and the rest
+  comes back without it. A file already copied to the chat's machine is used
+  from there if it still exists.
+
 Auto-pause (Settings > Pause) stops the agent of a chat tab idle for
 `chatIdleReleaseMinutes` (30 by default), which frees its memory. It skips the
 Pane on screen and a tab that is working, holds a queued message or waits on the
