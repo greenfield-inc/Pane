@@ -992,6 +992,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }

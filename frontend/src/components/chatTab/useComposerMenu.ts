@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObje
 import { applyPick, COMPOSER_MENU_TEXT, commandRows, commandText, fileReference, isMidMessageSlash, matchedParts, messageReferences, moveMarks, type ComposerMark, type ComposerTrigger } from '../../../../shared/composerMentions';
 import { sessionMentionPrompt, type SessionMention } from '../../../../shared/sessionMentions';
 import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
+import type { ChatTabViewer } from '../../../../shared/chatTabViewer';
 import type { ChatMenuCommand } from './chatCommands';
 import { rowId, type ComposerMenu, type ComposerRow } from './composerRows';
 import { useComposerTrigger } from './useComposerTrigger';
@@ -12,6 +13,11 @@ import { useSessionMentionRows } from './useSessionMentionRows';
 type PickedMark = ComposerMark & { session?: SessionMention };
 type PickedReferences = { text: string; marks: PickedMark[] };
 const savedPicks = new WeakMap<object, PickedReferences>();
+/** The references picked in a chat's draft, while they still fit its text: saved and put back with it. */
+export const draftPicks = {
+  read: (owner: ChatTabViewer, text: string): PickedMark[] => { const picks = savedPicks.get(owner); return picks?.text === text ? picks.marks : []; },
+  write: (owner: ChatTabViewer, text: string, marks: PickedMark[]): void => { savedPicks.set(owner, { text, marks }); },
+};
 const NO_SKILLS = new Set<string>();
 const EMPTY_PICKS: PickedReferences = { text: '', marks: [] };
 

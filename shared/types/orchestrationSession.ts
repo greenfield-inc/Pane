@@ -598,3 +598,11 @@ export interface OrchestrationSessionProfileSwitchRequest {
   agent?: PaneChatAgent;
   expect: { agent: PaneChatAgent; ref?: string; effect: 'kept' | 'new-conversation' };
 }
+
+/**
+ * What the person saw when they chose Reload profile: the Session's agent and profile. The host refuses
+ * the reload when either changed. A reload always keeps the conversation, so it states no effect.
+ */
+export interface OrchestrationSessionProfileReloadRequest {
+  expect: { agent: PaneChatAgent; ref?: string };
+}

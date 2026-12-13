@@ -18,6 +18,7 @@ import { SessionApprovalCards } from '../approvals/SessionApprovalCards';
 import { referencedFile } from './chatReferences';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import ChatTabPanel from './ChatTabPanel';
+import { useDraftPlace } from './useKeptDraft';
 import type { ChatRendering } from './chatRendering';
 import { useChatPhoto } from './useChatPhoto';
 
@@ -45,6 +46,7 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   const saveFile = useMemo<SaveChatFile>(() => (file, onProgress, signal) => uploadFileToHost({
     invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file, sessionId: panel.sessionId, keepName: true, onProgress, signal,
   }), [panel.sessionId]);
+  const draftPlace = useDraftPlace(panel.id, panel.sessionId);
   // Stable, so a re-render here does not re-render every turn of the chat.
   const cwd = state?.cwd;
   // The Pane's device tabs, so device cards follow their device's state; other tabs' changes keep `actions` as it is.
@@ -77,6 +79,7 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   return <ChatTabPanel
     rendering={rendering}
     saveFile={saveFile}
+    draftPlace={draftPlace}
     workers={workers}
     panelId={panel.id}
     client={window.electronAPI.chatTab}

@@ -699,6 +699,7 @@ function QuestionCard({
       placeholder={box === 'reply' ? placeholder : 'What should change?'}
       onSend={sendReply}
       canSend={reply.canSend && !item.unreachable}
+      sendTip={item.unreachable ? unreachableText(item) : reply.canSend ? 'Send reply · Enter' : 'Send reply'}
       enterSends
       boxRef={replyField}
       onFieldFocusRequest={onFieldFocusRequest}
