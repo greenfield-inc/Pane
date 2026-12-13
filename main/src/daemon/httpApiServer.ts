@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto';
 import { isDeviceHubPort } from '../services/devices/deviceHubPorts';
 import http, { type IncomingMessage, type ServerResponse } from 'http';
 import { pipeline as pipelineCallback, Readable, type Duplex, type Writable } from 'stream';
@@ -22,6 +23,7 @@ import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
 import type { ComputerRoutesReport } from '../../../shared/types/remoteComputers';
+import { isTrustedLoopbackPeer, type LoopbackSocketEndpoints } from './loopbackPeerUid';
 import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
@@ -304,6 +306,8 @@ interface WorkspaceIdentityOptions {
   access(): WorkspaceAccessPolicy | null;
   /** Admits the Pane glasses app with a per-device token; without it, every browser is refused. */
   glasses?: GlassesAccess;
+  /** Verifies that a loopback peer belongs to root (`tailscaled`) or this OS user; injectable for tests. */
+  verifyLoopbackPeer?: (endpoints: LoopbackSocketEndpoints) => boolean;
 }
 
 const GLASSES_OWNER_REQUIRED = {
@@ -1241,8 +1245,12 @@ export class PaneRemoteHttpApiServer {
   private admitWorkspace(request: IncomingMessage, pathSecret: string): WorkspaceRefusal | null {
     const prefix = `/${pathSecret}`;
     const rawUrl = request.url ?? '/';
-    if (rawUrl !== prefix && !rawUrl.startsWith(`${prefix}/`) && !rawUrl.startsWith(`${prefix}?`)) {
+    if (!startsWithSecret(rawUrl, prefix)) {
       return { statusCode: 404, error: { message: 'Not found', code: 'ERR_REMOTE_DAEMON_HTTP_NOT_FOUND' } };
+    }
+    const verifyPeer = this.workspace?.verifyLoopbackPeer ?? isTrustedLoopbackPeer;
+    if (!verifyPeer(request.socket)) {
+      return { statusCode: 403, error: { message: 'Forbidden', code: 'ERR_WORKSPACE_PEER_UID_REFUSED' } };
     }
     const glasses = this.glasses;
     const origin = request.headers.origin;
@@ -1700,8 +1708,8 @@ export class PaneRemoteHttpApiServer {
       return Boolean(glasses && remoteClientId && remoteClientTokenHash && !this.funnelRefusesGlasses(glasses)
         && glasses.isCurrent(remoteClientId, remoteClientTokenHash) && glasses.allowsOrigin(client.glassesOrigin));
     }
-    if (client.access === 'read' && this.workspace) {
-      // A read-only device is admitted by its token alone, whichever Tailscale login carried it.
+    if (remoteClientId !== null && this.workspace) {
+      // A paired device on the workspace listener is admitted by its token alone, whichever Tailscale login or workspace password applies.
       return this.hasClient(remoteClientId, remoteClientTokenHash);
     }
     if (this.workspace) {
@@ -2362,4 +2370,12 @@ function isTailscaleAddress(address: string): boolean {
   const ip = address.replace(/^::ffff:/u, '');
   const [first, second] = ip.split('.').map(Number);
   return (first === 100 && second >= 64 && second < 128) || ip.toLowerCase().startsWith('fd7a:115c:a1e0:');
+}
+
+function startsWithSecret(url: string, prefix: string): boolean {
+  const presented = Buffer.from(url.slice(0, prefix.length));
+  const expected = Buffer.from(prefix);
+  if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return false;
+  const next = url.charAt(prefix.length);
+  return next === '/' || next === '?' || next === '';
 }

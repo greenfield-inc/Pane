@@ -1,15 +1,20 @@
 import http from 'http';
+import net, { type AddressInfo } from 'net';
 import zlib from 'zlib';
 import WebSocket, { WebSocketServer } from 'ws';
-import type { AddressInfo } from 'net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, NATIVE_APP_WEBSOCKET_ORIGIN, type RemoteDaemonClientRecord, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry, teammatePaneCaller } from './commandRegistry';
 import { hashRemoteDaemonToken } from './auth';
-import type { WorkspaceSecretVerifier } from './workspacePassword';
+import { createWorkspacePasswordVerifier, hashWorkspacePassword, type WorkspaceSecretVerifier } from './workspacePassword';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
+import {
+  disconnectActiveRemoteHostClients,
+  registerActiveWorkspaceHttpApiServer,
+  unregisterActiveWorkspaceHttpApiServer,
+} from './remoteTransportController';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { RecentWrites } from './recentWrites';
 import { PairingExchange } from './relay/pairingExchange';
@@ -2075,6 +2080,102 @@ describe('workspace identity mode', () => {
     const discovery = await requestJson(server, 'POST', '/invoke', { channel: 'runpane:workspaces:machines', args: [] }, 'secret-token', as(owner));
     expect(discovery.statusCode).toBe(403);
     expect(discovery.body).toMatchObject({ error: { code: 'ERR_WORKSPACE_DISCOVERY_OWNER_REQUIRED' } });
+  });
+
+  it('refuses loopback connections from another non-root OS user on the workspace listener (F-05)', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('runpane:machine:info', () => ({ hostname: 'devbox' }));
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(), {
+      workspace: {
+        listenPort: 0,
+        pathSecret: 'serve-secret',
+        access: () => ownerOnly(),
+        verifyLoopbackPeer: () => false,
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+
+    const response = await requestJson(server, 'POST', invokePath, invoke, undefined, as(owner));
+    expect(response.statusCode).toBe(403);
+    expect(response.body).toMatchObject({ ok: false, error: { code: 'ERR_WORKSPACE_PEER_UID_REFUSED' } });
+  });
+
+  it('keeps full-access paired devices alive on passworded workspaces and disconnects them immediately on revocation (F-17)', async () => {
+    const upstream = net.createServer((socket) => socket.on('data', (chunk) => socket.write(chunk)));
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a listening TCP server reports an AddressInfo.
+    const upstreamPort = (upstream.address() as AddressInfo).port;
+    const remoteConfig = createEnabledRemoteConfig();
+    const passwordVerifier = createWorkspacePasswordVerifier(hashWorkspacePassword('workspace-secret'));
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(remoteConfig), {
+      heartbeatIntervalMs: 40,
+      isForwardedPort: (port) => port === upstreamPort,
+      workspace: {
+        listenPort: 0,
+        pathSecret: 'serve-secret',
+        access: () => ({
+          ownerLogin: owner,
+          visibility: 'owner',
+          tailnetLogins: new Set([owner]),
+          verifySecret: passwordVerifier,
+        }),
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+    registerActiveWorkspaceHttpApiServer(server);
+    const address = server.getAddress();
+    if (!address) throw new Error('Workspace HTTP API server is not listening');
+
+    try {
+      // Open an SSE stream and a /ports/<port> WebSocket using a full-access paired device token (no workspace password).
+      const stream = await openEventStream(server, 'secret-token', undefined, '/serve-secret/events');
+      const ws = new WebSocket(`ws://127.0.0.1:${address.port}/serve-secret/ports/${upstreamPort}`, {
+        headers: { Authorization: 'Bearer secret-token', Origin: NATIVE_APP_WEBSOCKET_ORIGIN },
+      });
+      let wsClosed = false;
+      ws.once('close', () => { wsClosed = true; });
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+
+      // Both must stay open across multiple heartbeats despite the workspace password and owner-only visibility.
+      expect((await stream.nextEvent()).event).toBe('ready');
+      expect((await stream.nextEvent()).event).toBe('heartbeat');
+      expect((await stream.nextEvent()).event).toBe('heartbeat');
+      expect(wsClosed).toBe(false);
+
+      // Revocation via disconnectActiveRemoteHostClients disconnects workspace clients immediately.
+      const wsEnded = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      remoteConfig.host.clients = [];
+      expect(disconnectActiveRemoteHostClients(['client-1'])).toBe(2);
+      await Promise.all([stream.ended, wsEnded]);
+
+      // Also verify heartbeat-driven revocation when a full-access paired client is removed from host.clients without explicit disconnect.
+      remoteConfig.host.clients = [{
+        id: 'client-2',
+        label: 'Phone 2',
+        createdAt: new Date().toISOString(),
+        tokenHash: hashRemoteDaemonToken('secret-token-2'),
+      }];
+      const stream2 = await openEventStream(server, 'secret-token-2', undefined, '/serve-secret/events');
+      const ws2 = new WebSocket(`ws://127.0.0.1:${address.port}/serve-secret/ports/${upstreamPort}`, {
+        headers: { Authorization: 'Bearer secret-token-2', Origin: NATIVE_APP_WEBSOCKET_ORIGIN },
+      });
+      await new Promise<void>((resolve, reject) => {
+        ws2.once('open', () => resolve());
+        ws2.once('error', reject);
+      });
+      expect((await stream2.nextEvent()).event).toBe('ready');
+      const ws2Ended = new Promise<void>((resolve) => ws2.once('close', () => resolve()));
+      remoteConfig.host.clients = [];
+      await Promise.all([stream2.ended, ws2Ended]);
+    } finally {
+      unregisterActiveWorkspaceHttpApiServer(server);
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
   });
 });
 

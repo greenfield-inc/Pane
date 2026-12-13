@@ -76,7 +76,12 @@ export class RelayPreviews {
     const name = id && domain ? parseComputerName(host, id, domain) : null;
     if (!name || name.kind === 'server') return forbidden;
     this.prune();
-    const url = new URL(request.url ?? '/', `https://${host}`);
+    let url: URL;
+    try {
+      url = new URL(request.url ?? '/', `https://${host}`);
+    } catch {
+      return { kind: 'refused', status: 400, body: 'Bad request' };
+    }
     const ticket = url.searchParams.get(TICKET_PARAM);
     if (ticket) {
       const presented = sha256(ticket);
@@ -103,8 +108,24 @@ export class RelayPreviews {
     const path = `${url.pathname}${url.search}`;
     if (name.kind === 'files') return { kind: 'files', path };
     if (!this.options.isForwardedPort(name.port)) return { kind: 'refused', status: 404, body: 'Not found' };
-    return { kind: 'port', port: name.port, path, forwardedHost };
+    const { clientId, hash: sessionHash } = session;
+    return {
+      kind: 'port',
+      port: name.port,
+      path,
+      forwardedHost,
+      clientId,
+      stillAdmitted: () => this.isSessionAdmitted(sessionHash, host, clientId, name.port),
+    };
   };
+
+  private isSessionAdmitted(sessionHash: Buffer, host: string, clientId: string, port: number): boolean {
+    this.prune();
+    if (!this.options.clientActive(clientId) || !this.options.isForwardedPort(port)) return false;
+    return this.sessions.some((candidate) => candidate.host === host
+      && candidate.clientId === clientId
+      && timingSafeEqual(candidate.hash, sessionHash));
+  }
 
   private prune(): void {
     const now = this.now();

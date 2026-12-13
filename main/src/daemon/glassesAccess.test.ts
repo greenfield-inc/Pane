@@ -5,7 +5,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../types/config';
 import { PaneCommandRegistry, type PaneCommandValue } from './commandRegistry';
-import { GlassesAccess } from './glassesAccess';
+import { GlassesAccess, glassesSource, MAX_TRACKED_SOURCES } from './glassesAccess';
 import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
 import { hashRemoteDaemonToken } from './auth';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
@@ -866,5 +866,34 @@ describe('glasses through the relay, on the paired listener', () => {
     const host = await setupPaired({ glasses: false });
     expect((await host.invoke(GLASSES_COMMANDS.createPairingSecret, [{ deviceName: 'x', phoneId: 'p' }], host.fromPhone)).status).toBe(403);
     expect((await host.invoke('runpane:panels:screen', [{}], host.fromGlasses('pgt_glasses'))).status).toBe(403);
+  });
+
+  it('uses the rightmost X-Forwarded-For entry and bounds tracked failure sources with LRU eviction (F-13)', () => {
+    expect(glassesSource('Alice', 'spoofed, 100.64.0.9', '127.0.0.1')).toBe('alice@100.64.0.9');
+    expect(glassesSource('alice', '1.2.3.4, , 100.64.0.9 ', '127.0.0.1')).toBe('alice@100.64.0.9');
+    expect(glassesSource('alice', ' , ', '127.0.0.1')).toBe('alice@127.0.0.1');
+    const longAddr = 'a'.repeat(300);
+    expect(glassesSource('alice', longAddr, '127.0.0.1')).toBe(`alice@${'a'.repeat(128)}`);
+
+    let now = 1_000_000;
+    const config = createDefaultRemoteDaemonConfig();
+    const glasses = new GlassesAccess({
+      getConfig: () => ({ remoteDaemon: config }),
+      updateConfigWith: async () => ({}),
+    }, { now: () => now, log: () => undefined });
+
+    for (let i = 0; i < MAX_TRACKED_SOURCES + 500; i += 1) {
+      glasses.recordFailure(`attacker@100.64.${Math.floor(i / 256)}.${i % 256}`, 'token');
+    }
+    expect(glasses.trackedSourceCount()).toBeLessThanOrEqual(MAX_TRACKED_SOURCES);
+
+    // Lockouts still trigger cleanly after 5 failures from the same real source.
+    const realSource = glassesSource('alice', 'spoof-1, 100.64.0.9', '127.0.0.1');
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      now += 10;
+      glasses.recordFailure(glassesSource('alice', `spoof-${attempt}, 100.64.0.9`, '127.0.0.1'), 'token');
+    }
+    expect(glasses.lockedFor(realSource)).toBeGreaterThan(0);
+    expect(glasses.trackedSourceCount()).toBeLessThanOrEqual(MAX_TRACKED_SOURCES);
   });
 });

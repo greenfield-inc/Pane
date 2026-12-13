@@ -6,6 +6,7 @@ import type { ReadableStream as WebReadableStream } from 'stream/web';
 import { timingSafeEqual } from 'crypto';
 import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { isTrustedLoopbackPeer, type LoopbackSocketEndpoints } from './loopbackPeerUid';
 import { streamMediaFile } from '../services/mediaStream';
 import { readBrowserPanelFile } from '../services/browserPanelFiles';
 import type { BrowserPanelState, ToolPanel } from '../../../shared/types/panels';
@@ -32,18 +33,31 @@ export interface PreviewFiles {
   resolveMediaPath(sessionId: string, filePath: string): Promise<string>;
 }
 
-export interface PreviewProxyOptions {
+export interface PreviewProxyOptions extends ServePreviewsOptions {
   /** `/pane-<instance>/<secret>`: the start of every Serve target path. */
   basePath: string;
   /** Null while phone pages are off: everyone is refused. */
   gate(): PreviewGate | null;
   files: PreviewFiles;
+  /** Verifies that a loopback peer belongs to root (`tailscaled`) or this OS user; injectable for tests. */
+  verifyLoopbackPeer?: (endpoints: LoopbackSocketEndpoints) => boolean;
 }
 
 export interface PreviewProxy {
   port: number;
+  /** Immediately closes active upgraded sockets belonging to `clientId`. */
+  disconnectClient(clientId: string): void;
+  /** Re-checks `stillAdmitted()` on every active upgraded socket and closes any that are no longer admitted. */
+  revalidate(): void;
   close(): Promise<void>;
 }
+
+export interface ServePreviewsOptions {
+  /** How often active upgraded WebSockets are re-checked against `stillAdmitted`; 5 s by default. */
+  revalidateIntervalMs?: number;
+}
+
+const DEFAULT_REVALIDATE_INTERVAL_MS = 5_000;
 
 /**
  * Files for phones: a browser panel's HTML bundle, held to the folder of its host entry page,
@@ -70,7 +84,7 @@ export function createPreviewFiles(deps: {
 export type PreviewRoute =
   | { kind: 'refused'; status: number; body: string; html?: boolean }
   | { kind: 'redirect'; location: string; setCookie: string }
-  | { kind: 'port'; port: number; path: string; forwardedHost: string }
+  | { kind: 'port'; port: number; path: string; forwardedHost: string; stillAdmitted?: () => boolean; clientId?: string }
   | { kind: 'files'; path: string };
 type Route = PreviewRoute;
 
@@ -80,9 +94,11 @@ type Route = PreviewRoute;
  * each request with the visitor's Tailscale login, which must pass "Who can connect".
  */
 export function startPreviewProxy(options: PreviewProxyOptions): Promise<PreviewProxy> {
+  const verifyPeer = options.verifyLoopbackPeer ?? isTrustedLoopbackPeer;
   const route = (request: http.IncomingMessage): Route => {
     const url = request.url ?? '/';
     if (!startsWithSecret(url, options.basePath)) return { kind: 'refused', status: 403, body: 'Forbidden' };
+    if (!verifyPeer(request.socket)) return { kind: 'refused', status: 403, body: 'Forbidden' };
     const gate = options.gate();
     const forwardedHost = singleHeader(request.headers.host);
     if (!gate || hostnameOf(forwardedHost) !== gate.dnsName.toLowerCase()) {
@@ -100,18 +116,73 @@ export function startPreviewProxy(options: PreviewProxyOptions): Promise<Preview
     if (match[1] === 'files') return { kind: 'files', path };
     const port = Number(match[1]);
     if (!gate.ports.has(port)) return { kind: 'refused', status: 404, body: 'Not found' };
-    return { kind: 'port', port, path, forwardedHost };
+    return {
+      kind: 'port',
+      port,
+      path,
+      forwardedHost,
+      stillAdmitted: () => {
+        const current = options.gate();
+        return Boolean(current && current.admits(login) && current.ports.has(port));
+      },
+    };
   };
-  return servePreviews(route, options.files);
+  return servePreviews(route, options.files, { revalidateIntervalMs: options.revalidateIntervalMs });
+}
+
+interface ActiveUpgrade {
+  socket: net.Socket;
+  upstream: net.Socket;
+  stillAdmitted?: () => boolean;
+  clientId?: string;
+  close(): void;
 }
 
 /**
  * The loopback listener that forwards a routed request to a dev server (HTTP and WebSocket) or
  * serves preview files. `route` decides who may reach what.
  */
-export async function servePreviews(route: (request: http.IncomingMessage) => PreviewRoute, files: PreviewFiles): Promise<PreviewProxy> {
+export async function servePreviews(
+  route: (request: http.IncomingMessage) => PreviewRoute,
+  files: PreviewFiles,
+  options: ServePreviewsOptions = {},
+): Promise<PreviewProxy> {
+  const revalidateIntervalMs = options.revalidateIntervalMs ?? DEFAULT_REVALIDATE_INTERVAL_MS;
+  const activeUpgrades = new Set<ActiveUpgrade>();
+  let revalidateTimer: NodeJS.Timeout | null = null;
+
+  const stopRevalidateTimerIfIdle = () => {
+    if (activeUpgrades.size === 0 && revalidateTimer) {
+      clearInterval(revalidateTimer);
+      revalidateTimer = null;
+    }
+  };
+
+  const revalidate = () => {
+    for (const upgrade of [...activeUpgrades]) {
+      if (upgrade.stillAdmitted && !upgrade.stillAdmitted()) {
+        upgrade.close();
+      }
+    }
+  };
+
+  const disconnectClient = (clientId: string) => {
+    for (const upgrade of [...activeUpgrades]) {
+      if (upgrade.clientId === clientId) {
+        upgrade.close();
+      }
+    }
+  };
+
   const server = http.createServer((request, response) => {
-    const target = route(request);
+    let target: PreviewRoute;
+    try {
+      target = route(request);
+    } catch {
+      response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Bad request');
+      request.resume();
+      return;
+    }
     if (target.kind === 'redirect') {
       response.writeHead(302, { location: target.location, 'set-cookie': target.setCookie, 'cache-control': 'no-store' }).end();
       request.resume();
@@ -148,7 +219,13 @@ export async function servePreviews(route: (request: http.IncomingMessage) => Pr
   });
 
   server.on('upgrade', (request: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
-    const target = route(request);
+    let target: PreviewRoute;
+    try {
+      target = route(request);
+    } catch {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n', () => socket.destroy());
+      return;
+    }
     if (target.kind !== 'port') {
       const status = target.kind === 'refused' ? target.status : target.kind === 'redirect' ? 403 : 404;
       socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`);
@@ -165,9 +242,31 @@ export async function servePreviews(route: (request: http.IncomingMessage) => Pr
       upstream.pipe(socket);
       socket.pipe(upstream);
     });
-    upstream.on('error', () => socket.destroy());
-    socket.on('error', () => upstream.destroy());
-    socket.on('close', () => upstream.destroy());
+    let closed = false;
+    const closePair = () => {
+      if (closed) return;
+      closed = true;
+      activeUpgrades.delete(upgrade);
+      stopRevalidateTimerIfIdle();
+      socket.destroy();
+      upstream.destroy();
+    };
+    const upgrade: ActiveUpgrade = {
+      socket,
+      upstream,
+      stillAdmitted: target.stillAdmitted,
+      clientId: target.clientId,
+      close: closePair,
+    };
+    activeUpgrades.add(upgrade);
+    if (target.stillAdmitted && !revalidateTimer) {
+      revalidateTimer = setInterval(revalidate, revalidateIntervalMs);
+      revalidateTimer.unref?.();
+    }
+    upstream.on('error', closePair);
+    upstream.on('close', closePair);
+    socket.on('error', closePair);
+    socket.on('close', closePair);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -187,7 +286,14 @@ export async function servePreviews(route: (request: http.IncomingMessage) => Pr
   const { port } = server.address() as AddressInfo;
   return {
     port,
+    disconnectClient,
+    revalidate,
     close: () => new Promise<void>(resolve => {
+      if (revalidateTimer) {
+        clearInterval(revalidateTimer);
+        revalidateTimer = null;
+      }
+      for (const upgrade of [...activeUpgrades]) upgrade.close();
       for (const socket of sockets) socket.destroy();
       server.close(() => resolve());
     }),

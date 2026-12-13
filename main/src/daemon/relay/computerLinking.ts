@@ -191,19 +191,20 @@ export class ComputerLinking {
     }
     const before = links.linked();
     const minted = await links.mintFor({ id: link.computerId, name: maker });
-    let answer: { status: number; json: unknown };
+    let answer: { status: number; json: unknown; peerFingerprint?: string };
     try {
       const offer: RelayComputerOffer = { computer: self, token: minted.token };
       const routes = await this.deps.routesReport();
       if (routes) offer.routes = routes;
       const request: RelayExchangeRequest = { secret: link.secret, label: self.name, known: before.map((profile) => profile.relay.computerId), computer: offer };
-      answer = await this.deps.post(relayComputerAddress(link), '/pair/exchange', request, maker);
+      answer = await this.deps.post(relayComputerAddress(link), '/pair/exchange', request, maker, link.computerId);
     } catch (error) {
       await links.dropClient(minted.clientId);
       throw new PaneError('ERR_LINK_UNREACHABLE', `Can't reach ${maker}: ${reasonOf(error)}. Nothing was linked.`, `Check that Pane is open on ${maker} with phone access on, then open the link again.`);
     }
     const result = decodeOptionalBoundary(answer.json, exchangeSchema);
-    if (!result || result.computer.id !== link.computerId || !isRelayComputerUnder(result.computer, link.domain)) {
+    if (!result || result.computer.id !== link.computerId || !isRelayComputerUnder(result.computer, link.domain)
+      || (answer.peerFingerprint !== undefined && result.computer.fingerprint !== answer.peerFingerprint)) {
       await links.dropClient(minted.clientId);
       throw result ? new PaneError('ERR_PAIRING_WRONG_COMPUTER', `A different computer answered for ${maker}, so nothing was linked.`, `Copy a new link from Add a device › Computer on ${maker}.`)
         : refusal(decodeOptionalBoundary(answer.json, failureSchema)?.error.code ?? `HTTP_${answer.status}`, maker);
@@ -262,14 +263,15 @@ export class ComputerLinking {
       known: group.slice(1).map((member) => member.id).filter((id) => full.has(id)),
       computer: { computer: offered },
     };
-    let answer: { status: number; json: unknown };
+    let answer: { status: number; json: unknown; peerFingerprint?: string };
     try {
-      answer = await this.deps.post(relayComputerAddress(link), '/pair/exchange', request, maker);
+      answer = await this.deps.post(relayComputerAddress(link), '/pair/exchange', request, maker, link.computerId);
     } catch (error) {
       throw new PaneError('ERR_LINK_UNREACHABLE', `Can't reach ${maker}: ${reasonOf(error)}. Nothing was linked.`, `Check that Pane is open on ${maker} with phone access on, then open the link again.`);
     }
     const result = decodeOptionalBoundary(answer.json, exchangeSchema);
-    if (!result || result.computer.id !== link.computerId || !isRelayComputerUnder(result.computer, link.domain)) {
+    if (!result || result.computer.id !== link.computerId || !isRelayComputerUnder(result.computer, link.domain)
+      || (answer.peerFingerprint !== undefined && result.computer.fingerprint !== answer.peerFingerprint)) {
       throw result ? new PaneError('ERR_PAIRING_WRONG_COMPUTER', `A different computer answered for ${maker}, so nothing was linked.`, `Copy a new link from Add a device › Computer on ${maker}.`)
         : refusal(decodeOptionalBoundary(answer.json, failureSchema)?.error.code ?? `HTTP_${answer.status}`, maker);
     }
@@ -296,9 +298,9 @@ export class ComputerLinking {
   }
 
   private async fetchPreview(link: RelayPairingLink): Promise<FetchedPreview> {
-    let answer: { status: number; json: unknown };
+    let answer: { status: number; json: unknown; peerFingerprint?: string };
     try {
-      answer = await this.deps.post(relayComputerAddress(link), '/pair/preview', { secret: link.secret }, link.name);
+      answer = await this.deps.post(relayComputerAddress(link), '/pair/preview', { secret: link.secret }, link.name, link.computerId);
     } catch (error) {
       throw new PaneError('ERR_LINK_UNREACHABLE', `Can't reach ${link.name}: ${reasonOf(error)}. Nothing was linked.`, `Check that Pane is open on ${link.name} with phone access on, then open the link again.`);
     }

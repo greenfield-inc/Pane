@@ -78,7 +78,10 @@ export async function createRelayHost(deps: {
     call,
     disconnect: (ids) => {
       disconnectActiveRemoteHostClients(ids);
-      for (const id of ids) previews.revokeClient(id);
+      for (const id of ids) {
+        previews.revokeClient(id);
+        proxy?.disconnectClient(id);
+      }
     },
     sharerConfirmed: (id) => confirmedSharers.confirm(id),
     connectedClientIds: () => new Set(remoteHostRuntimeStateStore.getState().connectedClients.map((client) => client.clientId).filter((id): id is string => id !== null)),

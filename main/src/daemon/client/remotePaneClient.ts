@@ -2129,6 +2129,7 @@ export class RemotePaneClientController extends EventEmitter {
             if (updateIntent) this.setConnectionState({ ...this.state, updateIntent });
           }
           if (channel === PORTS_CHANGED_CHANNEL) {
+            if (access === 'read' || this.state.access === 'read') return;
             void this.publishTunnelledPorts(client, args[0]);
             return;
           }
@@ -2184,7 +2185,7 @@ export class RemotePaneClientController extends EventEmitter {
       this.stagedClient = client;
     } else {
       this.activeClient = client;
-      this.portTunnel = createPortTunnel(port => client.openPortStream(port));
+      this.portTunnel = access === 'read' ? null : createPortTunnel(port => client.openPortStream(port));
     }
     try {
       await client.connect({
@@ -2200,7 +2201,7 @@ export class RemotePaneClientController extends EventEmitter {
         this.pendingRestore?.reject(new Error('Connection changed'));
         this.pendingRestore = null;
         this.activeClient = client;
-        this.portTunnel = createPortTunnel(port => client.openPortStream(port));
+        this.portTunnel = access === 'read' ? null : createPortTunnel(port => client.openPortStream(port));
         this.tunnelledSnapshot = null;
         // The window is on the new machine now: a cancel can no longer stop this switch, which
         // would redial the old one while its link still closes (review 1781 R2-SF-2).
@@ -2300,6 +2301,7 @@ export class RemotePaneClientController extends EventEmitter {
    */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Host port lists are decoded with decodeListeningPortsSnapshot before use.
   private async tunnelPorts(client: RemotePaneClient, value: unknown): Promise<ListeningPortsSnapshot | null> {
+    if (this.state.access === 'read') return null;
     const snapshot = decodeListeningPortsSnapshot(value);
     const tunnel = this.portTunnel;
     if (!snapshot || !tunnel || this.activeClient !== client) return null;
@@ -2421,6 +2423,12 @@ export class RemotePaneClientController extends EventEmitter {
 
   private setConnectionState(nextState: RemotePaneConnectionState): void {
     this.state = nextState;
+    if (nextState.access === 'read' && this.portTunnel) {
+      const tunnel = this.portTunnel;
+      this.portTunnel = null;
+      this.tunnelledSnapshot = null;
+      void tunnel.close();
+    }
     if (nextState.activeProfileId && nextState.lastSeenAt) {
       const sighting = this.sightings.get(nextState.activeProfileId);
       this.sightings.set(nextState.activeProfileId, { at: nextState.lastSeenAt, version: sighting?.version ?? null });

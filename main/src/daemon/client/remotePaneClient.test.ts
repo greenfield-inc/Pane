@@ -1695,6 +1695,54 @@ describe('RemotePaneClientController links to host ports', () => {
     await waitFor(() => controller.toLocalUrl(`http://localhost:${port}/`) !== null, 3_000);
     expect(controller.toLocalUrl(`http://localhost:${port}/`)).toBe(`http://localhost:${port}/`);
   });
+
+  it('never binds loopback ports or opens port streams when a read-only host emits ports:changed (F-11)', async () => {
+    const openPortStreamSpy = vi.spyOn(RemotePaneClient.prototype, 'openPortStream');
+    cleanups.push(() => openPortStreamSpy.mockRestore());
+
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    config.client = {
+      mode: 'remote',
+      activeProfileId: 'ro-host',
+      profiles: [{ id: 'ro-host', label: 'Read-Only Host', baseUrl: server.baseUrl, token: 'pane_read_secret', transport: 'http+sse' }],
+    };
+    const controller = new RemotePaneClientController();
+    const rendererEvents: string[] = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererEventSink: { send: channel => { rendererEvents.push(channel); } },
+    });
+    cleanups.push(() => controller.switchToLocalMode().then(() => undefined));
+    await waitFor(() => controller.getConnectionState().status === 'connected', 3_000);
+
+    // Find a currently unused port so we can prove no loopback listener is bound for it.
+    const probe = net.createServer();
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', () => resolve()));
+    // SAFETY: a server listening on a host and port reports an AddressInfo.
+    const freePort = (probe.address() as net.AddressInfo).port;
+    await new Promise<void>(resolve => probe.close(() => resolve()));
+
+    server.emitDaemonEvent({
+      channel: 'ports:changed',
+      args: [{
+        host: 'rogue-ro-host',
+        ports: [{ port: freePort, pid: 999, process: 'node', group: 'pane-terminal', kind: 'web' }],
+      }],
+      timestamp: new Date().toISOString(),
+    });
+    await new Promise(resolve => setTimeout(resolve, 150));
+
+    const refuses = await new Promise<boolean>(resolve => {
+      const socket = net.connect({ host: '127.0.0.1', port: freePort });
+      socket.once('connect', () => { socket.destroy(); resolve(false); });
+      socket.once('error', () => resolve(true));
+    });
+    expect(refuses).toBe(true);
+    expect(openPortStreamSpy).not.toHaveBeenCalled();
+    expect(controller.toLocalUrl(`http://localhost:${freePort}/`)).toBeNull();
+  });
 });
 
 async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promise<TestRemoteServer> {
