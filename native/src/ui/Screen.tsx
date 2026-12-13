@@ -1,8 +1,8 @@
-import { Children, use, useRef, type ReactNode } from 'react';
+import { Children, use, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
-import { BesideColumn, ScrolledBy, StatusColumnWidth } from '@/features/layout/BesideColumn';
+import { BesideColumn, ScrollRest, StatusColumnWidth, useScrolledBy } from '@/features/layout/BesideColumn';
 import { useTheme } from '@/theme';
 
 import { pageStyle } from './wash';
@@ -30,7 +30,7 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
   const page = pageStyle(theme.colors, grouped);
   // On the folded iPhone Duo the page runs the full width; each block that rests beside the status column keeps clear of it.
   const column = use(StatusColumnWidth);
-  const scrolledBy = useRef(0);
+  const rest = useScrolledBy();
 
   if (scroll) {
     return (
@@ -42,12 +42,12 @@ export function Screen({ children, scroll, edges = ['bottom', 'left', 'right'], 
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={[{ padding, gap: theme.spacing.lg }, style]}
-        onScroll={column > 0 ? event => { scrolledBy.current = event.nativeEvent.contentOffset.y; } : undefined}
+        onScroll={column > 0 ? event => rest.onOffset(event.nativeEvent.contentOffset.y) : undefined}
         scrollEventThrottle={16}
       >
-        <ScrolledBy value={scrolledBy}>
+        <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
         {column > 0 ? Children.map(children, child => (child == null || typeof child === 'boolean' ? child : <BesideColumn style={{ gap: theme.spacing.lg }}>{child}</BesideColumn>)) : children}
-        </ScrolledBy>
+        </ScrollRest>
       </ScrollView>
     );
   }

@@ -14,6 +14,7 @@ import { ChatTabScreen } from '@/features/chatTab/ChatTabScreen';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -83,9 +84,10 @@ export function AutopilotScreen() {
     <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <Header snapshot={snapshot} />
       {snapshot?.enabled && snapshot.state !== 'stopped' ? <WalkBar snapshot={snapshot} /> : null}
-      <View style={styles.fill}>
+      {/* A chat can't step aside row by row: on the folded iPhone Duo it keeps clear of the control strip as a whole. */}
+      <BesideColumn whole style={styles.fill}>
         <SkeletonSwap loading={!autopilot.unsupported && !autopilot.isError && !snapshot} skeleton={<StartSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
-      </View>
+      </BesideColumn>
     </KeyboardAvoider>
   );
 }
@@ -98,13 +100,15 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const { notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
   const showsBack = useShowsBack();
+  const strip = useControlStrip();
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
   return (
     <>
       <BesideColumn style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          {showsBack ? (
+          {showsBack && !strip ? (
           <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={6}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            onPress={goBack}
             style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}>
             <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.text} />
           </Pressable>
@@ -116,6 +120,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           {snapshot?.enabled && snapshot.state === 'stopped' ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
       </BesideColumn>
+      <ControlStrip>{showsBack ? <StripBack testID="autopilot-back" onPress={goBack} /> : null}</ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );

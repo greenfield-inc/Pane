@@ -27,6 +27,7 @@ import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
 import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineChips } from '@/features/machines/MachineChips';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
@@ -84,6 +85,8 @@ const SECTION_ROWS: ReadonlyArray<{ section: Exclude<SidebarSection, 'pinned'>; 
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // On the folded iPhone Duo, Settings sits in the control strip under the status column.
+  const strip = useControlStrip();
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -612,7 +615,7 @@ export function HomeScreen() {
             <Icon ios="sidebar.left" android="left_panel_close" size={17} color={theme.colors.text} />
           </Pressable>
         ) : null}
-        <Pressable
+        {strip ? null : <Pressable
           testID="open-settings"
           accessibilityRole="button"
           accessibilityLabel="Settings"
@@ -621,10 +624,14 @@ export function HomeScreen() {
           style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
         >
           <Icon ios="gearshape" android="settings" size={17} color={theme.colors.text} />
-        </Pressable>
+        </Pressable>}
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
       </BesideColumn>
+      {/* On the folded iPhone Duo, Settings sits under the status column, where a pushed screen has Back. */}
+      <ControlStrip>
+        <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" onPress={() => router.push('/settings')} />
+      </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (
         <>

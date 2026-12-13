@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDaemon } from '@/daemon';
 import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
@@ -34,6 +35,8 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
   const [menuOpen, setMenuOpen] = useState(false);
   const [barWidth, setBarWidth] = useState<number | null>(null);
   const showsBack = useShowsBack();
+  // On the folded iPhone Duo, Back and the "…" menu stack under the status column (ControlStrip).
+  const strip = useControlStrip();
   // On a folded phone, a Pane opened from Home shows Home over it (HomeOver) and stays open under it.
   const homeOver = useWideLayout(state => !state.wide && state.depth === 2);
   const setHomeOver = useWideLayout(state => state.setHomeOver);
@@ -49,7 +52,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
       <BesideColumn style={{ paddingTop: insets.top }}>
         <View style={styles.row} onLayout={trailing ? ({ nativeEvent: { layout } }) => setBarWidth(layout.width) : undefined}>
           <View style={styles.leading}>
-            {showsBack ? (
+            {showsBack && !strip ? (
             <Pressable
               testID="terminal-back"
               accessibilityRole="button"
@@ -87,7 +90,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
           </View>
           {current?.readOnly ? <ReadOnlyChip /> : null}
           {trailing?.(barWidth)}
-          <Pressable
+          {strip ? null : <Pressable
             testID="terminal-more"
             accessibilityRole="button"
             accessibilityLabel="More"
@@ -99,7 +102,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
             ]}
           >
             <Icon ios="ellipsis" android="more_horiz" size={20} color={colors.textSecondary} />
-          </Pressable>
+          </Pressable>}
         </View>
         <ComposerSheet
           visible={menuOpen}
@@ -124,6 +127,10 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
           />
         </ComposerSheet>
       </BesideColumn>
+      <ControlStrip>
+        {showsBack ? <StripBack testID="terminal-back" label={homeOver ? 'Home' : paneName ? `Back from ${paneName}` : 'Back'} onPress={() => (homeOver ? setHomeOver(true) : router.back())} /> : null}
+        <StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />
+      </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );

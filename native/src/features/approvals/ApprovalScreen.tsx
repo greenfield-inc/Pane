@@ -10,6 +10,7 @@ import { viewLive } from '@shared/utils/streamChoice';
 
 import { useDaemon } from '@/daemon';
 import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
@@ -262,13 +263,15 @@ function Bare({ topBar, leading }: { topBar: ReactNode; leading: LeadingTabs }) 
   const theme = useTheme();
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
   const tab = leading.tabs.find(candidate => candidate.id === panelId) ?? leading.tabs[0];
+  const strip = useControlStrip();
   return (
     <KeyboardAvoider testID="approval-bare" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
       {/* The card takes sideways flicks, so the iPhone's swipe-back starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
       {topBar}
       <PanelTabs panels={[]} selectedId={tab?.id ?? null} leading={leading.tabs} onSelectLeading={id => router.setParams({ panelId: id })} />
-      <LeadingBodies leading={leading} selectedId={tab?.id ?? null} />
+      {/* As in a Pane: on the folded iPhone Duo the card and its tabs keep clear of the control strip as a whole, on the card's colour. */}
+      <BesideColumn whole style={[styles.fill, strip ? { backgroundColor: theme.colors.background } : null]}><LeadingBodies leading={leading} selectedId={tab?.id ?? null} /></BesideColumn>
       {leading.footer}
       <BottomGap />
     </KeyboardAvoider>
@@ -283,12 +286,13 @@ function ApprovalTopBar({ title }: { title: string }) {
   const { notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
   const showsBack = useShowsBack();
+  const strip = useControlStrip();
   return (
     <>
       {/* On the page's wash, with no line under it. */}
       <BesideColumn style={{ paddingTop: insets.top }}>
         <View style={styles.bar}>
-          {showsBack ? (
+          {showsBack && !strip ? (
           <Pressable
             testID="approval-back"
             accessibilityRole="button"
@@ -306,6 +310,7 @@ function ApprovalTopBar({ title }: { title: string }) {
           {current ? <MachineBadge machine={current} /> : null}
         </View>
       </BesideColumn>
+      <ControlStrip>{showsBack ? <StripBack testID="approval-back" onPress={leaveApprovals} /> : null}</ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );

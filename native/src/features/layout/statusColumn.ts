@@ -33,7 +33,28 @@ export function columnWidth(insets: ColumnInsets, wide: boolean): number {
   return hasStatusColumn(insets) && !wide ? insets.right : 0;
 }
 
-/** Whether something whose top edge rests at `top` in the window sits beside the status column. */
+/**
+ * The control strip: on the folded Duo iOS stacks a screen's toolbar and navigation controls under the
+ * status column, Back first, and the app's own bars do the same (`ControlStrip`). These are the native
+ * Back button's measurements on the Duo simulator's cover display (iOS 27.1): a 48pt circle from
+ * y = 174, its centre 48pt from the window's right edge, on the status column's axis.
+ */
+export const STRIP_BUTTON = 48;
+export const STRIP_TOP = STATUS_COLUMN_HEIGHT + 10;
+export const STRIP_GAP = 8;
+/** From the window's right edge to the strip's buttons. */
+export const STRIP_TRAILING = 24;
+
+/** How far down the window the status column and `controls` strip buttons under it reach, in points. */
+export function stripBottom(controls: number): number {
+  if (controls <= 0) return STATUS_COLUMN_HEIGHT;
+  return STRIP_TOP + controls * STRIP_BUTTON + (controls - 1) * STRIP_GAP + STRIP_GAP;
+}
+
+/**
+ * Whether something whose top edge rests at `top` in the window sits beside the status column or the
+ * strip's first control: every screen has one there (Back, or Home's Settings).
+ */
 export function restsBesideColumn(top: number): boolean {
-  return top < STATUS_COLUMN_HEIGHT;
+  return top < stripBottom(1);
 }

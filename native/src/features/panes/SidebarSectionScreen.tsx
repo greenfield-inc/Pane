@@ -23,7 +23,7 @@ import { useOpenSessions } from './useOpenSessions';
 import { usePaneActions } from './usePaneActions';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { useFocusList } from '@/features/controller/useFocusList';
-import { BesideColumn, ScrolledBy } from '@/features/layout/BesideColumn';
+import { BesideColumn, ScrollRest, useScrolledBy } from '@/features/layout/BesideColumn';
 
 const TITLES: Record<Exclude<SidebarSection, 'pinned'>, string> = { sessions: 'Sessions', repositories: 'Repositories', archived: 'Archived' };
 
@@ -82,7 +82,7 @@ export function SidebarSectionScreen() {
   const [initialScroll] = useState(() => takeScroll(scrollKey));
   const listRef = useRef<LegendListRef>(null);
   // Where a row rests is where it is drawn plus how far the list has scrolled (`BesideColumn`).
-  const scrolledBy = useRef(initialScroll ?? 0);
+  const rest = useScrolledBy(initialScroll ?? 0);
   const focusList = useFocusList(listRef);
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
@@ -94,14 +94,14 @@ export function SidebarSectionScreen() {
           style={styles.fill}
           skeleton={<View style={styles.content}><LoadingRows archived={section === 'archived'} /></View>}
         >
-          <ScrolledBy value={scrolledBy}>
+          <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
           <FocusListContext value={focusList}>
           <LegendList
             ref={listRef}
             testID={`section-list-${section}`}
             // Back at its row when a fold's restart reopened this screen; the top otherwise.
             initialScrollOffset={initialScroll}
-            onScroll={event => { scrolledBy.current = event.nativeEvent.contentOffset.y; noteScroll(scrollKey, scrolledBy.current); }}
+            onScroll={event => { rest.onOffset(event.nativeEvent.contentOffset.y); noteScroll(scrollKey, event.nativeEvent.contentOffset.y); }}
             data={items}
             keyExtractor={item => item.key}
             getItemType={item => item.type}
@@ -134,7 +134,7 @@ export function SidebarSectionScreen() {
             )}
           />
           </FocusListContext>
-          </ScrolledBy>
+          </ScrollRest>
         </SkeletonSwap>
       </Dimmed>
     </View>

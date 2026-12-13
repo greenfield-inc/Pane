@@ -13,6 +13,7 @@ import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { scaleType, useTheme } from '@/theme';
 import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
@@ -72,23 +73,26 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
     );
   }
 
+  // On the folded iPhone Duo, Back sits under the status column (ControlStrip).
+  const strip = useControlStrip();
   return (
     <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
+          {strip ? null : <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
             <Text variant="headline">Chat</Text>
-          </Pressable>
+          </Pressable>}
           <Text testID="autopilot-item-position" variant="subhead" tone="muted" numberOfLines={1} style={styles.position}>
             {[position, model?.session ?? (model?.byAutopilot ? 'Autopilot' : undefined)].filter(Boolean).join(' · ')}
           </Text>
         </View>
       </BesideColumn>
+      <ControlStrip><StripBack testID="autopilot-item-back" label="Back to the chat" onPress={backToChat} /></ControlStrip>
       <PresenceBar />
-      <View style={styles.fill}>
+      <BesideColumn whole style={styles.fill}>
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
-      </View>
+      </BesideColumn>
       {model ? <AnswerBar model={model} state={cardState(item)} answer={answer} bottom={insets.bottom} /> : null}
     </KeyboardAvoider>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
@@ -9,6 +9,7 @@ import { HomeScreen } from '@/features/home/HomeScreen';
 import { useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle } from '@/ui';
 
+import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { OverPane, useWideLayout } from './wideLayout';
 
 /** After a Pane opens, Home is mounted over it this much later, hidden, so opening it starts on the next frame. */
@@ -28,6 +29,7 @@ export function HomeOver({ over, width, reduced }: { over: SharedValue<number>; 
   const paneOpen = useWideLayout(state => state.open !== null);
   const mounted = useMountedSoonAfter(paneOpen);
   const homeWidth = Math.max(0, width - GLASS_MOTION.homeOver.peek);
+  const column = use(StatusColumnWidth);
 
   useOwnsBack(open);
   useEffect(() => {
@@ -56,7 +58,12 @@ export function HomeOver({ over, width, reduced }: { over: SharedValue<number>; 
         <OverPane value>
           <ColumnActive value={open}>
             <ScreenFocus value={open}>
-              <HomeScreen />
+              {/* Home stops short of the window's right edge: only the part of the iPhone Duo's status column over it is kept clear, and Settings stays in its bar. */}
+              <StatusColumnWidth value={Math.max(0, column - GLASS_MOTION.homeOver.peek)}>
+                <ReachesColumn value={false}>
+                  <HomeScreen />
+                </ReachesColumn>
+              </StatusColumnWidth>
             </ScreenFocus>
           </ColumnActive>
         </OverPane>

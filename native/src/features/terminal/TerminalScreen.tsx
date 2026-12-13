@@ -18,6 +18,8 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { BesideColumn } from '@/features/layout/BesideColumn';
+import { useControlStrip } from '@/features/layout/ControlStrip';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -406,6 +408,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const footerUnder = !floats && leading?.footer ? leading.footer : null;
   const footerInColumn = floats ? footerOver : footerUnder;
 
+  // What the open tab draws on, for the strip of the body the iPhone Duo's control strip floats over.
+  const underStrip = useControlStrip();
+  const bodyColor = !underStrip ? undefined : leadingTab ? theme.colors.background : terminalActive ? theme.terminal.background : focusedPanel && tabView(focusedPanel) === 'chat' ? theme.chat.background : undefined;
   return (
     <ColumnActive value={focused}>
     <ShareDestination value={session?.session.id ?? paneId}>
@@ -443,7 +448,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         />
         </SkeletonSwap>
       </View>
-      <View style={styles.fill} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `body=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
+      {/* A terminal, a chat or a page can't step aside row by row: on the folded iPhone Duo the body keeps clear of the control strip as a whole, and its own colour runs on under the strip. */}
+      <BesideColumn whole style={[styles.fill, bodyColor ? { backgroundColor: bodyColor } : null]} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `body=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
       {/* One row whether or not the screen's own tab shares it, so its body keeps its state through a fold. */}
       <View style={styles.row}>
         {/* The left column keeps its place in the tree, so a tab opening beside it keeps its draft and keyboard. */}
@@ -508,7 +514,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         ) : null}
       </View>
       {leadingTab && !ownSplit ? footerOver : null}
-      </View>
+      </BesideColumn>
       {leadingTab && !ownSplit ? footerUnder : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />

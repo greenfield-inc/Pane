@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { columnWidth, hasStatusColumn, restsBesideColumn, STATUS_COLUMN_HEIGHT } from './statusColumn';
+import { columnWidth, hasStatusColumn, restsBesideColumn, STATUS_COLUMN_HEIGHT, stripBottom } from './statusColumn';
 
 const DUO = { top: 0, left: 0, right: 84 };
 
@@ -28,15 +28,31 @@ describe('columnWidth', () => {
   });
 });
 
-describe('restsBesideColumn', () => {
-  it('covers the column as measured on the Duo: its pill ends at 156pt', () => {
+describe('stripBottom', () => {
+  it('is the status column alone with no controls: its pill ends at 156pt', () => {
+    expect(stripBottom(0)).toBe(STATUS_COLUMN_HEIGHT);
     expect(STATUS_COLUMN_HEIGHT).toBeGreaterThan(156);
-    expect(restsBesideColumn(0)).toBe(true);
-    expect(restsBesideColumn(150)).toBe(true);
   });
 
-  it('leaves what rests under the column at full width', () => {
-    expect(restsBesideColumn(STATUS_COLUMN_HEIGHT)).toBe(false);
-    expect(restsBesideColumn(182)).toBe(false);
+  it('clears the native Back button, which ends at 222pt on the Duo', () => {
+    expect(stripBottom(1)).toBeGreaterThan(222);
+    expect(stripBottom(1)).toBe(230);
+  });
+
+  it('adds a button and a gap for each further control', () => {
+    expect(stripBottom(2) - stripBottom(1)).toBe(56);
+  });
+});
+
+describe('restsBesideColumn', () => {
+  it('covers the status column and the first control under it', () => {
+    expect(restsBesideColumn(0)).toBe(true);
+    expect(restsBesideColumn(150)).toBe(true);
+    expect(restsBesideColumn(222)).toBe(true);
+  });
+
+  it('leaves what rests under the strip at full width', () => {
+    expect(restsBesideColumn(stripBottom(1))).toBe(false);
+    expect(restsBesideColumn(260)).toBe(false);
   });
 });
