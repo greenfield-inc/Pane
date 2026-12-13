@@ -838,7 +838,8 @@ export function registerRunpaneHandlers(
       const view = await manager.create(input);
       // Start the agent now, as opening the Session in the app would, so a caller can wait for it and send a first prompt.
       try {
-        await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
+        // Creating the Session already started a chat tab's agent. A terminal would share the tab's id, and its idle would be recorded as the chat's.
+        if (view.panel.type === 'terminal') await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
       } catch (error) {
         throw new PaneError('ERR_SESSION_START_FAILED', `Session “${view.session.name}” was created, but its agent did not start: ${reasonOf(error)}.`, `Start it with \`runpane panels resume --panel ${view.panel.id}\`, or open the Session in Pane.`);
       }
