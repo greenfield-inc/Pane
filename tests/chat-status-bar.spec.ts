@@ -86,7 +86,7 @@ test('tasks list what runs in the background, with Stop where the adapter allows
   await expect.poll(() => calls(page)).toEqual(['stopTask:t1']);
 });
 
-test('the PR opens on GitHub, and the mode menu changes the mode between turns', async ({ page }) => {
+test('the PR opens on GitHub, and the shield jumps to Mode in conversation configuration between turns', async ({ page }) => {
   await open(page, `status=1&working=1&mode=acceptEdits&width=${width()}`);
   await expect(bar(page).getByRole('link', { name: /#1272/ })).toHaveAttribute('href', 'https://github.com/greenfield-inc/Pane/pull/1272');
   // Settings are locked while a turn runs.
@@ -94,8 +94,16 @@ test('the PR opens on GitHub, and the mode menu changes the mode between turns',
   await expect(row(page).getByRole('button', { name: /Conversation configuration/ })).toBeDisabled();
   await open(page, `status=1&mode=acceptEdits&width=${width()}`);
   await row(page).getByRole('button', { name: 'Mode: Accept edits' }).click();
-  await page.getByRole('menuitemradio', { name: 'Plan mode' }).click();
+  const settings = page.getByRole('dialog', { name: 'Conversation configuration' });
+  const mode = settings.getByRole('radiogroup', { name: 'Mode', exact: true });
+  await expect(mode.getByRole('radio', { name: 'Accept edits' })).toBeFocused();
+  await mode.getByRole('radio', { name: 'Plan mode' }).click();
   await expect.poll(() => calls(page)).toEqual(['configure:mode:plan']);
+  await page.keyboard.press('Escape');
+  await row(page).getByRole('button', { name: 'Conversation configuration' }).click();
+  await expect(settings.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true })).toBeFocused();
+  await settings.getByRole('radiogroup', { name: 'Fast mode' }).getByRole('radio', { name: 'On' }).click();
+  await expect.poll(() => calls(page)).toEqual(['configure:mode:plan', 'configure:fast_mode:on']);
 });
 
 for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
@@ -132,13 +140,27 @@ for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
   });
 }
 
-test('a short window opens configuration with the active model in view', async ({ page }) => {
+test('a short window keeps the active model and the upload row with its tooltip in view', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 240 });
   await open(page, 'labels=long&width=320');
   await row(page).getByRole('button', { name: 'Conversation configuration' }).click();
   const current = page.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true });
   await expect(current).toBeFocused();
   await expect(current).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await row(page).getByRole('button', { name: 'Composer actions' }).click();
+  const actions = page.getByRole('menu', { name: 'Composer actions' });
+  const upload = actions.getByRole('menuitem', { name: 'Upload image' });
+  await expect(actions.getByRole('menuitem', { name: 'Refresh conversation' })).toBeVisible();
+  await expect(actions.locator('button')).toHaveCount(2);
+  await upload.hover();
+  const help = page.getByRole('tooltip').filter({ hasText: 'PNG' });
+  await expect(help).toBeInViewport({ ratio: 1 });
+  const item = await boxOf(upload);
+  const tip = await boxOf(help);
+  const overlaps = tip.x < item.x + item.width && item.x < tip.x + tip.width
+    && tip.y < item.y + item.height && item.y < tip.y + tip.height;
+  expect(overlaps, 'help leaves Upload readable').toBe(false);
 });
 
 for (const [name, query, ready] of [['a read-only connection', 'host=read', '.chat-composer-footer'], ['a chat you only watch', 'watch=note', '[data-testid=chat-watch-note]']] as const) {

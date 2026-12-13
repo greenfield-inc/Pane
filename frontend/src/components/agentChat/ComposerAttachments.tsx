@@ -4,7 +4,7 @@ import { FileText, Image as ImageIcon, LoaderCircle, X } from 'lucide-react';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import type { AgentChatSend } from '../../../../shared/types/agentChat';
 import { describeUpload } from '../../utils/hostUpload';
-import { Tooltip } from '../ui/Tooltip';
+import { ComposerTooltip } from './ComposerTooltip';
 
 /** A small preview of an attached image, read from the dropped or pasted file itself. */
 function ImagePreview() {
@@ -31,11 +31,11 @@ function Attachment() {
   const progress = useContext(CopyProgressContext)?.get(id);
   return <AttachmentPrimitive.Root className="chat-attachment" data-kind={kind} aria-busy={copying}>
     {kind === 'image' ? <ImagePreview /> : <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>}
-    <Tooltip content={<span className="chat-tip">{name}</span>}><span className="chat-attachment-name">{name}</span></Tooltip>
+    <ComposerTooltip content={name}><span className="chat-attachment-name">{name}</span></ComposerTooltip>
     {copying && <span className="chat-attachment-status" title={progress ? `Copying ${describeUpload(progress)}` : 'Copying'}>{progress ? describeUpload(progress, { short: true }) : '0%'}</span>}
-    <Tooltip content={<span className="chat-tip">Remove {name}</span>}>
+    <ComposerTooltip content={`Remove ${name}`}>
       <AttachmentPrimitive.Remove aria-label="Remove attachment"><X size={14} aria-hidden /></AttachmentPrimitive.Remove>
-    </Tooltip>
+    </ComposerTooltip>
   </AttachmentPrimitive.Root>;
 }
 

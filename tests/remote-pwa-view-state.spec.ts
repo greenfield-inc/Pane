@@ -295,6 +295,39 @@ test('moves to the next visible Session tab when another client closes the one i
   await expect(selectedTab(page)).toHaveText('Tool B');
 });
 
+test.describe('phone terminal', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+
+  test('shortcuts and Paste edit the draft while a control key explains itself and sends immediately', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => ' --short' } });
+    });
+    await openConnectedRemotePwa(page, { shortcuts: [{ id: 'status', key: 'g', label: 'Check changes', text: 'git status' }] });
+    const writes: string[] = [];
+    await page.route('http://anim-pane.test/**/invoke', route => {
+      // SAFETY: this fixture intercepts the PWA's JSON invoke envelope for terminal:input(panelId, data).
+      const { channel, args } = route.request().postDataJSON() as { channel: string; args: string[] };
+      if (channel === 'terminal:input') writes.push(args[1]);
+      return route.fallback();
+    });
+
+    const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+    await page.getByRole('button', { name: 'Shortcuts' }).tap();
+    await page.getByRole('button', { name: /Check changes/ }).tap();
+    await page.getByRole('button', { name: 'Paste clipboard into input' }).tap();
+    await expect(draft).toHaveValue('git status --short');
+    await page.getByRole('button', { name: 'Up', exact: true }).tap();
+    await expect.poll(() => writes).toEqual(['\x1b[A']);
+    await expect(page.getByRole('tooltip')).toHaveText('Send Up Arrow');
+    await expect(draft).toHaveValue('git status --short');
+
+    await page.getByRole('button', { name: 'Send input' }).tap();
+    await expect(page.getByRole('tooltip')).toBeHidden();
+    await expect(draft).toHaveValue('');
+    expect(writes).toEqual(['\x1b[A', 'git status --short', '\r']);
+  });
+});
+
 test('keeps a phone draft and identifies unknown delivery without replaying it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openConnectedRemotePwa(page);

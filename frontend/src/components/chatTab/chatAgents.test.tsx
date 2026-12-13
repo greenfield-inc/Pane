@@ -64,7 +64,7 @@ describe('a chat Pane approves for', () => {
   const mode: AgentChatConfigOption = { id: 'mode', name: 'Mode', category: 'mode', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] };
 
   const chip = (...controls: AgentChatConfigOption[]) => renderToStaticMarkup(
-    <ChatModeChip controls={arrangeComposerControls(controls)} phone={false} disabled={false} configure={() => undefined} />,
+    <ChatModeChip controls={arrangeComposerControls(controls)} disabled={false} onOpen={() => undefined} />,
   );
 
   it('marks Full access on the mode chip or with its own shield when the agent has no modes', () => {

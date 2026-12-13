@@ -1,10 +1,10 @@
-import { useId, type KeyboardEvent } from 'react';
+import { useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { Check, ChevronDown, Plus, RefreshCw, SlidersHorizontal, Upload } from 'lucide-react';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { modelSummary, onOffValues, triggerLabels, type ComposerControls } from '../../../../shared/chatComposerControls';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Dropdown } from '../ui/Dropdown';
-import { Tooltip } from '../ui/Tooltip';
+import { ComposerTooltip } from './ComposerTooltip';
 
 type Settings = {
   controls: ComposerControls;
@@ -41,92 +41,98 @@ function navigate(event: KeyboardEvent<HTMLElement>, close: () => void) {
   }
 }
 
-function Choices({ control, disabled, configure, segmented = false, close }: Pick<Settings, 'disabled' | 'configure'> & {
+function Choices({ control, disabled, configure, segmented, initial }: Pick<Settings, 'disabled' | 'configure'> & {
   control: AgentChatConfigOption;
-  segmented?: boolean;
-  close?: () => void;
+  segmented: boolean;
+  initial: boolean;
 }) {
-  const menu = !!close;
   const selected = control.options.findIndex(option => option.value === control.currentValue);
-  const focusIndex = menu ? -1 : Math.max(0, selected);
-  return <div className="chat-field" role={menu ? 'group' : 'radiogroup'} aria-label={control.name}
-    aria-orientation={menu ? undefined : segmented ? 'horizontal' : 'vertical'}>
+  const focusIndex = Math.max(0, selected);
+  return <div className="chat-field" role="radiogroup" aria-label={control.name}
+    aria-orientation={segmented ? 'horizontal' : 'vertical'}>
     <div className="chat-field-name">{control.name}</div>
     <div className={segmented ? 'chat-segments' : undefined}>
-      {control.options.map((option, index) => <Tooltip key={option.value} content={<span className="chat-tip">{control.name} · {option.name}</span>}>
-        <button type="button" role={menu ? 'menuitemradio' : 'radio'} aria-checked={index === selected} disabled={disabled}
+      {control.options.map((option, index) => <ComposerTooltip key={option.value} content={`${control.name} · ${option.name}`}>
+        <button type="button" role="radio" aria-checked={index === selected} disabled={disabled}
           tabIndex={index === focusIndex ? 0 : -1}
-          data-autofocus={index === focusIndex ? '' : undefined}
+          data-autofocus={initial && index === focusIndex ? '' : undefined}
           className={segmented ? 'chat-segment' : 'chat-choice'}
-          onClick={() => {
-            if (index !== selected) configure(control.id, option.value);
-            close?.();
-          }}>
+          onClick={() => { if (index !== selected) configure(control.id, option.value); }}>
           <span>{option.name}</span>
           {!segmented && index === selected && <Check size={15} aria-hidden />}
         </button>
-      </Tooltip>)}
+      </ComposerTooltip>)}
     </div>
   </div>;
 }
 
-export function AgentChatConfiguration({ controls, disabled, configure }: Settings) {
+export function AgentChatConfiguration({ controls, disabled, configure, openModeRef }: Settings & { openModeRef?: Ref<() => void> }) {
   const summaryId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [focusMode, setFocusMode] = useState(false);
+  // The permission shield is a shortcut into this same dialog, anchored to the model button.
+  useImperativeHandle(openModeRef, () => () => {
+    setFocusMode(true);
+    trigger.current?.click();
+  }, []);
   const { model, effort } = triggerLabels(controls);
   const fields = [controls.model, controls.effort, ...controls.more, controls.mode].filter((control): control is AgentChatConfigOption => !!control?.options.length);
   if (!fields.length) return null;
   const summary = modelSummary(controls);
-  return <Dropdown className="chat-anchor chat-anchor-model" width="auto" items={[]} formLabel={configuration} menuClassName="chat-popover chat-model-menu"
-    trigger={<Tooltip aria-describedby={summaryId} content={<span className="chat-tip">{configuration} · {summary}</span>}>
-      <button type="button" disabled={disabled} aria-label={configuration} className="chat-chip chat-model">
+  return <Dropdown className="chat-anchor chat-anchor-model" width="auto" items={[]} formLabel={configuration} menuClassName="composer-menu chat-popover chat-model-menu"
+    onOpenChange={open => { if (!open) setFocusMode(false); }}
+    trigger={<ComposerTooltip aria-describedby={summaryId} content={`${configuration} · ${summary}`}>
+      <button ref={trigger} type="button" disabled={disabled} aria-label={configuration} className="chat-chip chat-model">
         <span id={summaryId} hidden>{summary}</span>
         <SlidersHorizontal className="chat-model-icon" size={16} aria-hidden />
         {(model || !effort) && <span className="chat-model-name">{model ?? summary}</span>}
         {effort && <span className="chat-model-effort">{effort}</span>}
-        <ChevronDown className="chat-model-chevron" size={12} aria-hidden />
+        <ChevronDown className="chat-model-chevron composer-chevron" size={12} aria-hidden />
       </button>
-    </Tooltip>}
+    </ComposerTooltip>}
     footer={({ close }) => <div onKeyDownCapture={event => dismiss(event, close)} onKeyDown={event => navigate(event, close)}>
       {fields.map(control => <Choices key={control.id} control={control} disabled={disabled} configure={configure}
+        initial={control === (focusMode ? controls.mode : fields[0])}
         segmented={control === controls.effort ? control.options.length <= 5 : !!onOffValues(control)} />)}
     </div>} />;
 }
 
-export function AgentChatActions({ controls, disabled, configure, upload, files, refresh }: Settings & {
+/** The picker lives outside the menu so it can receive files after the menu closes. */
+export function ComposerActions({ disabled, upload, children }: {
+  disabled: boolean;
+  upload?: { label: string; open: () => void; blocked?: string; tip?: string };
+  children: (close: () => void) => ReactNode;
+}) {
+  const label = 'Composer actions';
+  return <Dropdown className="chat-anchor chat-anchor-plus" width="auto" position="top-left" items={[]} menuLabel={label}
+    menuClassName="composer-menu chat-popover chat-plus-menu"
+    trigger={<ComposerTooltip content={label}>
+      <button type="button" className="chat-icon chat-plus" aria-label={label} disabled={disabled}><Plus size={18} aria-hidden /></button>
+    </ComposerTooltip>}
+    footer={({ close }) => <div onKeyDownCapture={event => dismiss(event, close)}>
+      {upload && <ComposerTooltip side="right" content={upload.blocked ?? upload.tip ?? 'PNG, JPEG, WebP or GIF · 5 MiB max'}>
+        <button type="button" className="chat-choice" role="menuitem" disabled={!!upload.blocked}
+          aria-keyshortcuts="Meta+U Control+U" onClick={() => { upload.open(); close(); }}>
+          <Upload size={15} aria-hidden /><span>{upload.label}</span>
+          <kbd aria-hidden>{formatKeyDisplay('mod+u')}</kbd>
+        </button>
+      </ComposerTooltip>}
+      {children(close)}
+    </div>} />;
+}
+
+export function AgentChatActions({ upload, files, refresh }: {
   upload?: () => void;
   files?: boolean;
   refresh?: () => void;
 }) {
-  const label = 'Composer actions';
-  const extra = [controls.mode, ...controls.more].filter((control): control is AgentChatConfigOption => !!control?.options.length);
-  const unavailable = !refresh && !upload && (disabled || !extra.length);
-  return <Dropdown className="chat-anchor chat-anchor-plus" width="auto" position="bottom-left" items={[]} menuLabel={label}
-    menuClassName="chat-popover chat-plus-menu"
-    trigger={<Tooltip content={label}>
-      <button type="button" className="chat-icon chat-plus" aria-label={label} disabled={unavailable}><Plus size={18} aria-hidden /></button>
-    </Tooltip>}
-    footer={({ close }) => <div onKeyDownCapture={event => dismiss(event, close)}>
-      {upload && <Tooltip content={files ? 'Attach photos or files' : <span className="chat-tip">Attach a PNG, JPEG, WebP or GIF up to 5 MiB</span>}>
-        <button type="button" className="chat-choice" role="menuitem" aria-keyshortcuts="Meta+U Control+U" onClick={() => { upload(); close(); }}>
-          <Upload size={15} aria-hidden /><span>{files ? 'Upload files' : 'Upload image'}</span>
-          <kbd aria-hidden>{formatKeyDisplay('mod+u')}</kbd>
-        </button>
-      </Tooltip>}
-      {refresh && <Tooltip content={<span className="chat-tip">Reload messages and settings from the host</span>}>
-        <button type="button" className="chat-choice" role="menuitem" onClick={() => { refresh(); close(); }}>
-          <RefreshCw size={15} aria-hidden /><span>Refresh conversation</span>
-        </button>
-      </Tooltip>}
-      {extra.map(control => {
-        const values = onOffValues(control);
-        if (!values) return <Choices key={control.id} control={control} disabled={disabled} configure={configure} close={close} />;
-        const checked = control.currentValue === values.on;
-        return <Tooltip key={control.id} content={<span className="chat-tip">Turn {control.name} {checked ? 'off' : 'on'}</span>}>
-          <button type="button" className="chat-choice" role="menuitemcheckbox" aria-checked={checked} disabled={disabled}
-            onClick={() => { configure(control.id, checked ? values.off : values.on); close(); }}>
-            <SlidersHorizontal size={15} aria-hidden /><span>{control.name}</span>{checked && <Check size={15} aria-hidden />}
-          </button>
-        </Tooltip>;
-      })}
-    </div>} />;
+  return <ComposerActions disabled={!upload && !refresh} upload={upload && {
+    open: upload, label: files ? 'Upload files' : 'Upload image', tip: files ? 'Attach photos or files' : undefined,
+  }}>
+    {close => refresh && <ComposerTooltip side="right" content="Reload messages and settings">
+      <button type="button" className="chat-choice" role="menuitem" onClick={() => { refresh(); close(); }}>
+        <RefreshCw size={15} aria-hidden /><span>Refresh conversation</span>
+      </button>
+    </ComposerTooltip>}
+  </ComposerActions>;
 }

@@ -90,7 +90,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-todo li { display:flex; align-items:center; gap:8px; padding:2px 0; }
 .chat-todo li[data-status=completed] { color:var(--chat-muted-foreground); text-decoration:line-through; }
 .chat-todo li[data-status=in_progress] .chat-step-icon svg { animation:chat-spin 1s linear 6; }
-@keyframes chat-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .chat-step-icon svg,.chat-todo li .chat-step-icon svg { animation:none !important; } }
 
 /* Approval docked above the composer. */
@@ -107,14 +106,14 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 
 /* Command menu and composer extras. */
 .chat-composer { position:relative; }
-.chat-commands { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:18rem; overflow:auto; padding:4px; border:1px solid var(--chat-border); border-radius:12px; background:var(--chat-background); box-shadow:0 8px 24px color-mix(in oklab,var(--chat-foreground) 12%,transparent); }
+.chat-commands { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:min(18rem,45vh); overflow:auto; padding:4px; border:1px solid var(--chat-border); border-radius:12px; background:var(--chat-surface); box-shadow:var(--shadow-dropdown-elevated,var(--chat-shadow)); }
 .chat-commands ul { margin:0; padding:0; list-style:none; }
 .chat-command-icon { width:16px; height:16px; flex-shrink:0; color:var(--chat-muted-foreground); }
 .chat-command-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-command-name b { font-weight:650; }
 .chat-commands-status,.chat-commands-hint { margin:0; padding:6px 10px; font-size:13px; color:var(--chat-muted-foreground); }
 /* Stays in view under a list that scrolls. */
-.chat-commands-hint { position:sticky; bottom:-4px; margin:4px 0 -4px; padding-block:8px; border-top:1px solid var(--chat-border); background:var(--chat-background); font-size:12px; }
+.chat-commands-hint { position:sticky; bottom:-4px; margin:4px 0 -4px; padding-block:8px; border-top:1px solid var(--chat-border); background:var(--chat-surface); font-size:12px; }
 /* The name keeps its room; its folder or description gives way first. */
 .chat-command-description { flex:0 9999 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--chat-muted-foreground); }
 /* The composer grows on the third line. Keep a long hint from changing its height. */
@@ -138,12 +137,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 @container chat-composer (max-width:260px) { .chat-composer-actions .chat-context-anchor { display:none; } }
 @container chat-composer (max-width:200px) { .chat-composer-actions :is(.chat-anchor-plus,.chat-anchor-mode:not(:has([data-tone=warning])),[data-dictating] .chat-anchor-mode) { display:none; } }
 @container chat-composer (max-width:140px) { .chat-composer-actions .chat-anchor-mode { display:none; } }
-/* Phone width (D-118): the same box, with 44px targets around buttons drawn at their usual size. */
-.chat-tab .chat-composer:has([data-layout=phone]) { gap:4px; padding:12px 2px 2px; }
-.chat-composer:has([data-layout=phone]) > :not(.chat-composer-actions,.chat-commands) { margin-inline:9px; }
-.chat-composer-actions[data-layout=phone],.chat-composer-actions[data-layout=phone] .chat-composer-end { gap:0; }
-.chat-composer-actions[data-layout=phone] .chat-icon { width:44px; height:44px; border-radius:999px; color:var(--chat-foreground); }
-.chat-composer-actions[data-layout=phone] .chat-send { width:44px; height:44px; padding:7px; border-radius:16px; background-clip:content-box; }
 .chat-risk { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; color:var(--color-status-warning); }
 .chat-risk svg { width:15px; height:15px; }
 .chat-turn-stopped { font-size:13px; font-style:italic; color:var(--chat-muted-foreground); }
@@ -217,8 +210,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-tab .chat-attachment[aria-busy="true"] { width:18rem; max-width:100%; }
 .chat-attachment[aria-busy="true"] .chat-attachment-name { flex:1; }
 .chat-attachment[aria-busy="true"] .chat-attachment-status { width:7rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.chat-spin { animation:chat-spin 1s linear infinite; }
-@media (prefers-reduced-motion:reduce) { .chat-spin { animation:none; } }
 /* The end of the conversation sits a small gap above the composer (D-365). Scroll to latest only shows
    when scrolled up, where covering a message is expected, so no room is kept for it at the bottom. */
 .chat-tab .chat-column { padding-bottom:calc(var(--chat-dock-height, 0px) + 16px); }
@@ -357,7 +348,7 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 /* Phone (D-118 width): 44px targets in the same place. */
 .chat-statusline[data-layout=phone] { height:44px; padding:0 4px; }
 .chat-statusline[data-layout=phone] .chat-status-item { height:44px; }
-.chat-composer-actions[data-layout=phone] :is(.chat-chip,.chat-context-ring) { height:44px; }
+.chat-composer-actions[data-layout=phone] .chat-context-ring { height:44px; }
 .chat-composer-actions[data-layout=phone] :is(.chat-mode,.chat-context-ring) { min-width:44px; justify-content:center; }
 /* The model button always keeps the start of its name and its chevron. */
 .chat-model,.chat-anchor-model { min-width:48px; }

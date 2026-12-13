@@ -70,27 +70,30 @@ it('moves between settings and sends the exact model, effort and extra option va
   press('Tab');
   expect(document.activeElement).toBe(button('Text'));
   act(() => button('JSON').click());
-  expect(configure.mock.calls).toEqual([['engine', 'vendor/opus:2026'], ['depth', 'think-hard'], ['agent:style', 'application/json']]);
+  press('Tab');
+  expect(document.activeElement).toBe(button('Off'));
+  act(() => button('On').click());
+  expect(configure.mock.calls).toEqual([
+    ['engine', 'vendor/opus:2026'], ['depth', 'think-hard'], ['agent:style', 'application/json'], ['fast_mode', '1'],
+  ]);
   press('Escape');
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
 
 it('keeps settings locked during a turn while still allowing uploads', () => {
-  const settings = { controls, disabled: true, configure: vi.fn() };
-  mount(<><AgentChatConfiguration {...settings} /><AgentChatActions {...settings} upload={vi.fn()} /></>);
+  const upload = vi.fn();
+  mount(<><AgentChatConfiguration controls={controls} disabled configure={vi.fn()} /><AgentChatActions upload={upload} /></>);
   expect(button('Conversation configuration').disabled).toBe(true);
   act(() => button('Composer actions').click());
-  expect(button('Upload image').disabled).toBe(false);
-  expect(button('Fast mode').disabled).toBe(true);
-  act(() => button('Fast mode').click());
-  expect(settings.configure).not.toHaveBeenCalled();
+  act(() => button('Upload image').click());
+  expect(upload).toHaveBeenCalledOnce();
 });
 
 it('offers an upload shortcut and tooltips, wraps focus and closes on selection or Escape', () => {
   const upload = vi.fn();
-  const configure = vi.fn();
-  mount(<AgentChatActions controls={controls} disabled={false} configure={configure} upload={upload} refresh={vi.fn()} />);
+  const refresh = vi.fn();
+  mount(<AgentChatActions upload={upload} refresh={refresh} />);
   const trigger = button('Composer actions');
   act(() => {
     trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -102,15 +105,16 @@ it('offers an upload shortcut and tooltips, wraps focus and closes on selection 
   expect(item.getAttribute('aria-keyshortcuts')).toContain('Control+U');
   expect(document.activeElement).toBe(item);
   press('ArrowUp');
-  expect(document.activeElement).toBe(button('Fast mode'));
+  expect(document.activeElement).toBe(button('Refresh conversation'));
   press('ArrowDown');
   expect(document.activeElement).toBe(item);
   act(() => item.click());
   expect(upload).toHaveBeenCalledOnce();
   expect(document.querySelector('[role="menu"]')).toBeNull();
   act(() => trigger.click());
-  act(() => button('Fast mode').click());
-  expect(configure.mock.calls).toEqual([['fast_mode', '1']]);
+  act(() => button('Refresh conversation').click());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
   act(() => trigger.click());
   press('Escape');
   expect(trigger.getAttribute('aria-expanded')).toBe('false');

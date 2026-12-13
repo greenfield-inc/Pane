@@ -40,7 +40,7 @@ import { ChatAttachmentAdapter, MAX_IMAGE_BYTES, type SaveChatFile } from './cha
 import { AgentChatActions, AgentChatConfiguration } from '../agentChat/AgentChatConfiguration';
 import { AttachmentAlert, ComposerAttachments } from '../agentChat/ComposerAttachments';
 import { useAttachmentInput } from '../agentChat/useAttachmentInput';
-import { Tooltip } from '../ui/Tooltip';
+import { ComposerTooltip } from '../agentChat/ComposerTooltip';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
 import { draftAttachments, shownComposers } from './chatDrafts';
@@ -75,17 +75,19 @@ const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 function SendStopQueueButton({ working, steers, dictation, disabled, onSend, onStop }: { working: boolean; steers?: boolean; dictation: PanelDictation; disabled: boolean; onSend: (event: FormEvent | MouseEvent) => void; onStop: () => void }) {
   const empty = useAuiState(state => state.composer.isEmpty);
   const dictating = dictation.phase !== 'idle';
-  if (working && empty && !dictating) return <Tooltip content="Stop agent turn">
+  if (working && empty && !dictating) return <ComposerTooltip content="Stop agent turn">
     <button type="button" aria-label="Stop agent turn" className="chat-send chat-stop" onClick={onStop}><Square className="h-3.5 w-3.5 fill-current" /></button>
-  </Tooltip>;
-  if (dictation.sending) return <button type="submit" aria-label="Sending once your words are ready" title="Sending once your words are ready" aria-busy className="chat-send"><i className="chat-dictation-spinner" aria-hidden /></button>;
+  </ComposerTooltip>;
+  if (dictation.sending) return <ComposerTooltip content="Sending once your words are ready">
+    <button type="submit" aria-label="Sending once your words are ready" aria-busy className="chat-send"><i className="chat-dictation-spinner" aria-hidden /></button>
+  </ComposerTooltip>;
   const label = working ? 'Queue message' : 'Send message';
   const title = working ? `Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(steers)}` : label;
   const icon = working ? <ListPlus className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />;
-  return <Tooltip content={<span className="chat-tip">{title}</span>}>{dictating
+  return <ComposerTooltip content={title}>{dictating
     ? <button type="submit" aria-label={label} disabled={disabled} className="chat-send">{icon}</button>
     : <ComposerPrimitive.Send aria-label={label} className="chat-send" onClick={onSend}>{icon}</ComposerPrimitive.Send>}
-  </Tooltip>;
+  </ComposerTooltip>;
 }
 
 /** A window scrolled back from the newest message reads the newest window again first. */
@@ -462,6 +464,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   /** /clear while a turn runs asks first. */
   const [confirmClear, setConfirmClear] = useState(false);
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
+  const openMode = useRef<() => void>(null);
   const settingsLocked = disabled || view?.status !== 'idle' || !!view.permissions.length;
   const footerRef = useRef<HTMLDivElement>(null);
   const phone = useDockSize(findRootRef, footerRef);
@@ -756,7 +759,6 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   });
   const menuOpen = !!composerMenu.menu;
 
-  const settings = { controls: composerRow, disabled: settingsLocked, configure };
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
       <FindBar panelId={panelId} />
@@ -901,12 +903,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             className="chat-input" />
           </div>
           <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            <AgentChatActions {...settings} upload={upload.open} files={!!saveFile} refresh={disabled ? undefined : () => void viewer.refresh()} />
-            <ChatModeChip {...settings} phone={phone} />
+            <AgentChatActions upload={upload.open} files={!!saveFile} refresh={disabled ? undefined : () => void viewer.refresh()} />
+            <ChatModeChip controls={composerRow} disabled={settingsLocked || dictation.phase !== 'idle'} onOpen={() => openMode.current?.()} />
             <div className="chat-composer-end">
               {dictation.phase !== 'idle' && <DictationRecording dictation={dictation} />}
               <ChatContextRing context={view?.context} onClear={clearable && !disabled ? requestClear : undefined} />
-              <AgentChatConfiguration {...settings} />
+              <AgentChatConfiguration controls={composerRow} disabled={settingsLocked} configure={configure} openModeRef={openMode} />
               {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
               <SendStopQueueButton working={working} steers={view?.sendNowSteers} dictation={dictation} disabled={sendDisabled} onSend={onSend} onStop={() => void act(() => client.cancel(panelId))} />
             </div>

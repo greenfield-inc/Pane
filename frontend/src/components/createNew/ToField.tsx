@@ -183,6 +183,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       className={cn(
         // The hidden attribute alone loses to a display class.
         open ? 'flex' : 'hidden',
+        chip && 'composer-menu origin-top-left',
         'z-20 flex-col overflow-hidden bg-surface-primary',
         chip ? 'rounded-2xl shadow-[0_16px_48px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06)] ring-1 ring-border-secondary' : 'rounded-lg border border-border-primary shadow-lg',
         portal ? 'pointer-events-auto absolute' : 'absolute inset-x-0 top-full mt-1 max-h-96',
@@ -251,7 +252,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
         // The field keeps Pane's field look (as on main) until the theme pass (T-160); the chip is a quiet,
         // borderless chip above the composer that sizes to its choice (build 17).
         'h-9 focus-within:ring-2 focus-within:ring-interactive',
-        chip ? 'max-w-[28rem] cursor-text rounded-lg pl-1.5 pr-2 hover:bg-surface-hover' : 'rounded-md border border-border-primary bg-bg-primary px-2.5 focus-within:border-interactive',
+        chip ? 'composer-picker max-w-[28rem] cursor-text rounded-lg pl-1.5 pr-2 hover:bg-surface-hover' : 'rounded-md border border-border-primary bg-bg-primary px-2.5 focus-within:border-interactive',
         disabled && 'opacity-60',
       )}>
         {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={chip ? 22 : 20} />}
@@ -263,7 +264,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
           </span>
         ) : input}
         {plugin && <span className="flex-none truncate text-[13px] text-text-tertiary">{plugin}</span>}
-        {chip && <ChevronDown className="h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />}
+        {chip && <ChevronDown className="composer-chevron h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />}
       </div>
       {portal ? createPortal(list, portal) : list}
     </div>

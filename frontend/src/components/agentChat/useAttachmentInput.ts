@@ -6,6 +6,13 @@ import { isImeComposing } from '../../utils/ime';
 /** The most text one paste puts in the composer, in UTF-16 units (about 1 MiB). */
 const PASTE_LIMIT = 1024 * 1024;
 
+export function handleUploadShortcut(event: KeyboardEvent<HTMLTextAreaElement>, open?: () => void) {
+  if (!open || isImeComposing(event) || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'u') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) open();
+}
+
 /** Paste, drop and the file picker all pass through the conversation's attachment adapter. */
 export function useAttachmentInput(composer: ThreadComposerRuntime, available: boolean, disabled: boolean, agentName: string) {
   const [problems, setProblems] = useState<string[]>([]);
@@ -70,11 +77,6 @@ export function useAttachmentInput(composer: ThreadComposerRuntime, available: b
   };
 
   const open = available && !disabled ? () => { setProblems([]); picker.current?.click(); } : undefined;
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!open || isImeComposing(event) || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'u') return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) open();
-  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => handleUploadShortcut(event, open);
   return { dragProps, dragging, onPaste, onKeyDown, picker: open && picker, open, problems, dismiss: () => setProblems([]) };
 }

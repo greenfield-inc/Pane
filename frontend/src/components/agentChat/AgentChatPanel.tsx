@@ -15,7 +15,7 @@ import { AttachmentAlert, ComposerAttachments } from './ComposerAttachments';
 import { useAttachmentInput } from './useAttachmentInput';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
-import { Tooltip } from '../ui/Tooltip';
+import { ComposerTooltip } from './ComposerTooltip';
 import { MessageRow } from './AgentChatParts';
 import { Bone, Skeleton, LoadingStatus, useSkeletonHold } from '../ui/Skeleton';
 import { ChatPermissionContext } from './chatPermissionContext';
@@ -226,14 +226,14 @@ export default function AgentChatPanel({ panelId, client, connected = true }: { 
             addAttachmentOnPaste={false} onPaste={upload.onPaste} onKeyDown={upload.onKeyDown}
             onChange={event => viewer.setDraft(event.target.value)} className="chat-input" />
           <div className="chat-composer-actions">
-            <AgentChatActions {...settings} upload={upload.open} refresh={disabled ? undefined : () => void viewer.refresh()} />
+            <AgentChatActions upload={upload.open} refresh={disabled ? undefined : () => void viewer.refresh()} />
             <div className="chat-composer-end">
               <AgentChatConfiguration {...settings} />
-              {view?.running ? <Tooltip content="Stop generating">
+              {view?.running ? <ComposerTooltip content="Stop generating">
                 <ComposerPrimitive.Cancel aria-label="Cancel agent turn" className="chat-send chat-stop"><Square className="h-3.5 w-3.5 fill-current" /></ComposerPrimitive.Cancel>
-              </Tooltip> : <Tooltip content="Send message">
+              </ComposerTooltip> : <ComposerTooltip content="Send message">
                 <ComposerPrimitive.Send aria-label="Send message" className="chat-send"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>
-              </Tooltip>}
+              </ComposerTooltip>}
             </div>
           </div>
         </ComposerPrimitive.Root>

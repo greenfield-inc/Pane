@@ -2,6 +2,15 @@
 :root {
   --chat-message-font-size: 16px;
   --chat-message-line-height: 1.5;
+
+  /* Composer menus and tooltips can be portalled outside the card. */
+  --composer-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --composer-spring: cubic-bezier(0.22, 1.14, 0.36, 1);
+  --composer-press: var(--duration-press, 90ms);
+  --composer-tooltip: 110ms;
+  --composer-menu: 140ms;
+  --composer-focus: var(--duration-200, 200ms);
+  --composer-unfold: 220ms;
 }
 
 /* Dropdown portals live outside the thread. System colors keep standalone

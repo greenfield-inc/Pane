@@ -311,7 +311,8 @@ Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
 
 - **A session mode** (`chat.fullAccess.mode`: Claude `bypassPermissions`,
-  Codex `agent-full-access`): the agent's own permission mode menu sets it.
+  Codex `agent-full-access`): choose the agent's permission mode in
+  **Conversation configuration**.
 - **A launch flag** (`chat.fullAccess.args`: Cursor, whose terminal
   `fullAccessArgs` are `--force`, and Antigravity, whose are
   `--dangerously-skip-permissions`): Pane adds a **Full access** On/Off setting
@@ -430,9 +431,9 @@ composer marks it in amber like a mode that never asks.
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
 - The composer starts with two lines of text and grows upward from the third.
   Attachments sit above the text. The **+** button opens **Composer actions**
-  for uploads, refreshing the conversation, and settings such as Fast mode or
-  permissions when the agent offers them. A non-default permission mode also
-  has a shield beside **+**. A mode that never asks (Bypass, Codex's Full
+  for uploads (⌘U or Ctrl+U) and refreshing the conversation.
+  A non-default permission mode has a shield beside **+** that opens
+  **Conversation configuration** at the current mode. A mode that never asks (Bypass, Codex's Full
   access) shows an amber open shield. Pane's own **Full access** setting
   also shows an amber shield when on, even for an agent without a mode.
 - The context ring, the model and effort, dictation and the send button sit
@@ -442,7 +443,7 @@ composer marks it in amber like a mode that never asks.
 - **Conversation configuration** shows the model and effort on one button.
   The button leaves off a trailing "(recommended)" and a Default effort.
   Open it to see the full names and every setting the agent offers, including
-  permissions. A check marks the current model. Up to five effort options
+  Fast mode and permissions. A check marks the current model. Up to five effort options
   fit in a segmented control. Use the arrow keys to move, Tab to go between
   settings, Enter to choose and Escape to close. The host sets the choices
   and their names. Pane groups them by ACP category (`mode`, `model`,
