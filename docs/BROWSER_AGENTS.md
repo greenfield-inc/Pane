@@ -271,6 +271,10 @@ The toolbar of a browser tab has zoom out, the page's zoom (click it for 100%) a
 Windows and Linux) do the same, and a trackpad pinch over the page zooms about the pointer. Scroll
 to move around a zoomed page.
 
+Pane takes those keys before the page does, so on Windows and Linux a page never receives `Ctrl+=`,
+`Ctrl+-` or `Ctrl+Shift+0`. An editor or design tool that zooms with them has its own buttons, and a
+page that handles a pinch itself keeps it.
+
 The zoom enlarges what the page shows, as a pinch on a phone does, so it also enlarges a picture the
 page fits to the window's height. Each tab has its own; a new page starts at 100% and a reload keeps
 the zoom. `browser_click` lands on its ref at any zoom, and `browser_screenshot` shows the zoomed part

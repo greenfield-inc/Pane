@@ -80,12 +80,16 @@ export class PageZoomer {
   private morePinch = false;
   /** The view last asked for, and the one Chromium rounded it to. */
   private aimed: { asked: PageView; got: PageView } | undefined;
+  /** The zoomed view to put back when Chromium drops it; none once another page loads. */
+  private seen: PageView | undefined;
+  /** Chromium may have dropped the zoom, and the page has not answered whether it did. */
+  private unsure = false;
   private readonly listeners = new Set<(zoom: number) => void>();
 
   constructor(private readonly contents: ZoomableContents) {
     // A page nobody zoomed is never asked.
     const refresh = () => { if (this.used) void this.next(async () => { this.note((await this.read()).scale); }).catch(() => undefined); };
-    contents.on('did-navigate', refresh);
+    contents.on('did-navigate', () => { this.seen = undefined; refresh(); });
     contents.on('did-stop-loading', refresh);
   }
 
@@ -106,6 +110,8 @@ export class PageZoomer {
     this.held = held;
     // Chromium drops the zoom with the size.
     this.current = 1;
+    this.seen = undefined;
+    this.unsure = false;
     for (const listener of this.listeners) listener(1);
   }
 
@@ -139,15 +145,55 @@ export class PageZoomer {
     }
   }
 
-  /** Runs a capture, which can put a zoomed page back to 100%, and gives the page its view back after. */
-  async keeping<Result>(capture: () => Promise<Result>): Promise<Result> {
-    if (this.zoom === 1) return capture();
-    const before = await this.read().catch(() => undefined);
+  /**
+   * Runs work that can put a zoomed page back to 100% (a capture of a box, a new size), and then gives
+   * the page its zoom back. Zoom changes wait for it, so it never undoes one that `zoom` goes on reporting.
+   */
+  keeping<Result>(work: () => Promise<Result>): Promise<Result> {
+    return this.next(async () => {
+      // The person may have scrolled since the last zoom.
+      if (this.zoom !== 1 && !this.unsure) await this.look().catch(() => undefined);
+      try {
+        return await work();
+      } finally {
+        await this.putBack();
+      }
+    });
+  }
+
+  /** Gives the page its zoom back after work that ended later than `keeping` waited for it. */
+  restore(): Promise<void> {
+    return this.next(() => this.putBack());
+  }
+
+  /** Waits until `zoom` is the page's own, for input that is mapped by it. A page at 100% never waits. */
+  async settled(): Promise<void> {
+    if (this.zoom === 1) return;
+    await this.work;
+    if (this.unsure) await this.restore();
+  }
+
+  private async putBack(): Promise<void> {
+    if (this.zoom === 1) return;
+    this.unsure = true;
     try {
-      return await capture();
-    } finally {
-      if (before) await this.next(() => this.show(before)).catch(() => undefined);
+      const view = this.seen;
+      const now = await this.read();
+      const { current: scale } = this;
+      // Another page loaded meanwhile: its zoom is its own.
+      if (!view || view !== this.seen || Math.abs(now.scale - scale) < 0.01) this.note(now.scale);
+      // The work may have changed the page's size, so the view is as large as the page is now.
+      else await this.show({ scale, left: view.left, top: view.top, width: now.width * now.scale / scale, height: now.height * now.scale / scale });
+      this.unsure = false;
+    } catch {
+      // A page blocked by a dialog does not answer; `settled` asks again.
     }
+  }
+
+  private async look(): Promise<void> {
+    const seen = this.seen;
+    const now = await this.read();
+    if (seen && seen === this.seen) this.seen = now;
   }
 
   private change(to: (zoom: number) => number, about?: { x: number; y: number }): Promise<number> {
@@ -181,6 +227,8 @@ export class PageZoomer {
       const got = await this.read();
       if (Math.abs(got.scale - view.scale) < 0.01 || tries === TRIES) {
         this.aimed = { asked: view, got };
+        this.seen = got;
+        this.unsure = false;
         return this.note(got.scale);
       }
       // Electron keeps pages at 100% until they are allowed more.

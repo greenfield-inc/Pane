@@ -104,6 +104,31 @@ describe('page zoom', () => {
     expect(view).toEqual(before);
   });
 
+  it('puts back the place the person scrolled to, at the page\'s new size, but not on another page', async () => {
+    const { page, view } = zoomablePage();
+    const zoomer = new PageZoomer(page);
+    for (let press = 0; press < 3; press += 1) await zoomer.step('in');
+    Object.assign(view, { left: 100, top: 150 });
+    const reset = async () => { Object.assign(view, { scale: 1, left: 0, top: 0 }); };
+    await zoomer.keeping(reset);
+    expect(view).toEqual({ scale: 2, left: 100, top: 150 });
+    await zoomer.keeping(async () => { await reset(); page.emit('did-navigate'); });
+    expect(view.scale).toBe(1);
+    expect(zoomer.zoom).toBe(1);
+  });
+
+  it('asks again before input is mapped when the page could not answer', async () => {
+    const { page, view } = zoomablePage();
+    const zoomer = new PageZoomer(page);
+    await zoomer.step('in');
+    const answers = page.executeJavaScriptInIsolatedWorld;
+    await zoomer.keeping(async () => { view.scale = 1; page.executeJavaScriptInIsolatedWorld = async () => { throw new Error('blocked'); }; });
+    page.executeJavaScriptInIsolatedWorld = answers;
+    expect(view.scale).toBe(1);
+    await zoomer.settled();
+    expect(view.scale).toBe(1.25);
+  });
+
   it('keeps the pinch\'s point through many turns, though Chromium rounds each, and goes on from where the person scrolled', async () => {
     const { page, view, pinchTo } = zoomablePage({ rounds: true });
     const zoomer = new PageZoomer(page);

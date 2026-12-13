@@ -241,6 +241,9 @@ export class PageDriver {
   /** What an action's result must say about something Pane stopped. */
   private notice: string | undefined;
 
+  /** Sizes still waiting their turn: until they ran, `size` is not the one the page ends with. */
+  private sizing = 0;
+
   /** The page's zoom, which it shares with the tab's toolbar. */
   private readonly zoomer: PageZoomer;
 
@@ -278,7 +281,8 @@ export class PageDriver {
    * A point of the picture of the page (a frame, a screenshot, the tab) as the debugger takes it:
    * Chromium multiplies a mouse event's position by the page's zoom.
    */
-  private fromShown({ x, y }: PagePoint): { x: number; y: number } & JsonObject {
+  private async fromShown({ x, y }: PagePoint): Promise<{ x: number; y: number } & JsonObject> {
+    await this.zoomer.settled();
     return { x: x / this.zoomer.zoom, y: y / this.zoomer.zoom };
   }
 
@@ -464,8 +468,19 @@ export class PageDriver {
    * own view again. Agents' calls never change it.
    */
   async setPageSize(size: BrowserPageSize | undefined): Promise<void> {
-    if (JSON.stringify(size ?? null) === JSON.stringify(this.size ?? null)) return;
-    await this.attach();
+    const has = () => JSON.stringify(size ?? null) === JSON.stringify(this.size ?? null);
+    if (!this.sizing && has()) return;
+    this.sizing += 1;
+    try {
+      await this.attach();
+      // Clearing a size puts a zoomed page back to 100%.
+      await this.zoomer.keeping(async () => { if (!has()) await this.sizePage(size); });
+    } finally {
+      this.sizing -= 1;
+    }
+  }
+
+  private async sizePage(size: BrowserPageSize | undefined): Promise<void> {
     this.zoomer.hold(size?.mobile === true);
     if (size) {
       await this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: size.scale ?? 0, mobile: size.mobile });
@@ -515,12 +530,19 @@ export class PageDriver {
       const cast = this.cast;
       if (cast) await this.send('Page.stopScreencast').catch(() => undefined);
       let timer: NodeJS.Timeout | undefined;
-      // A page that never paints never answers a capture: give up, so the queue never jams.
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new PaneError('ERR_BROWSER_SCREENSHOT_TIMEOUT', `The page gave no picture within ${this.captureMs / 1000} seconds. Pane's window on this computer may be minimized or covered, and the page doesn't paint then. Nothing was saved.`, 'Read the page with browser_snapshot instead, or ask the person to bring Pane\'s window forward and try again.')), this.captureMs);
-      });
       try {
-        return await Promise.race([this.zoomer.keeping(work), late]);
+        return await this.zoomer.keeping(() => {
+          let gaveUp = false;
+          // A page that never paints never answers a capture: give up, so the queue never jams.
+          const late = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => { gaveUp = true; reject(new PaneError('ERR_BROWSER_SCREENSHOT_TIMEOUT', `The page gave no picture within ${this.captureMs / 1000} seconds. Pane's window on this computer may be minimized or covered, and the page doesn't paint then. Nothing was saved.`, 'Read the page with browser_snapshot instead, or ask the person to bring Pane\'s window forward and try again.')); }, this.captureMs);
+          });
+          const shooting = work();
+          // One that answers after Pane gave up on it can still put the page back to 100%.
+          const ended = () => { if (gaveUp) void this.zoomer.restore(); };
+          shooting.then(ended, ended);
+          return Promise.race([shooting, late]);
+        });
       } finally {
         clearTimeout(timer);
         if (cast && this.cast === cast && !this.contents.isDestroyed()) await this.send('Page.startScreencast', { format: 'jpeg', ...cast.settings, everyNthFrame: 1 }).catch(() => undefined);
@@ -626,7 +648,7 @@ export class PageDriver {
     await this.attach();
     this.forwarding += 1;
     try {
-      await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...this.fromShown({ x, y }), button: 'none' });
+      await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await this.fromShown({ x, y }), button: 'none' });
     } finally {
       this.forwarding -= 1;
       this.lastForwardEnd = Date.now();
@@ -638,15 +660,15 @@ export class PageDriver {
     switch (input.kind) {
       case 'mouse': {
         const type = input.action === 'move' ? 'mouseMoved' : input.action === 'down' ? 'mousePressed' : 'mouseReleased';
-        await this.send('Input.dispatchMouseEvent', { type, ...this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers });
+        await this.send('Input.dispatchMouseEvent', { type, ...await this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers });
         return undefined;
       }
       case 'wheel':
-        await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...this.fromShown(input), deltaX: input.dx, deltaY: input.dy });
+        await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await this.fromShown(input), deltaX: input.dx, deltaY: input.dy });
         return undefined;
       case 'touch': {
         const type = input.action === 'start' ? 'touchStart' : input.action === 'move' ? 'touchMove' : 'touchEnd';
-        await this.send('Input.dispatchTouchEvent', { type, touchPoints: input.action === 'end' ? [] : [this.fromShown(input)] });
+        await this.send('Input.dispatchTouchEvent', { type, touchPoints: input.action === 'end' ? [] : [await this.fromShown(input)] });
         return undefined;
       }
       case 'zoom':
@@ -727,7 +749,8 @@ export class PageDriver {
 
   private async clickNow(target: ClickTarget, button: 'left' | 'right' | 'middle', double: boolean): Promise<ActionOutcome & { x: number; y: number }> {
     this.refuseWhileDialog();
-    const { x, y } = 'ref' in target ? await this.actionablePoint(target.ref) : this.fromShown(target);
+    await this.zoomer.settled();
+    const { x, y } = 'ref' in target ? await this.actionablePoint(target.ref) : await this.fromShown(target);
     const shown = 'ref' in target ? { x: x * this.zoomer.zoom, y: y * this.zoomer.zoom } : { x: target.x, y: target.y };
     const outcome = await this.input(async () => {
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
