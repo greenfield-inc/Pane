@@ -28,6 +28,12 @@ export function useAnsweringState(): Answering {
   return value;
 }
 
+/** The card opened last in the Session's chat. */
+export function useLastOpened(): string | undefined {
+  const value = use(Context);
+  return value ? [...value.opened].at(-1) : undefined;
+}
+
 /** The approval the composer is answering, while it is one of `items` and still waits. Null outside a Session. */
 export function useAnswering(items: readonly NotifyItem[]): { item: NotifyItem; target: AnswerTarget; done: () => void } | null {
   const value = use(Context);

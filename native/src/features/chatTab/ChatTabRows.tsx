@@ -96,7 +96,7 @@ function UserBubble({ children, at }: { children: ReactNode; at?: string }) {
     return () => clearTimeout(timer);
   }, [shown]);
   return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at} onPress={() => setShown(!shown)}>
-    <View style={[styles.user, { backgroundColor: theme.chat.muted }]}>{children}</View>
+    <View style={[styles.user, { backgroundColor: theme.colors.skeleton }]}>{children}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
   </Pressable>;
 }

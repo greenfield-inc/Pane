@@ -136,6 +136,11 @@ export function targetLabel(item: NotifyItem, target: AnswerTarget): string {
   return `Answering ${target.at + 1} · ${questionsOf(item)[target.at]?.title ?? ''}`;
 }
 
+/** How far down its card the question being answered ends, so the list can keep it above the keyboard: 0 is its top, 1 its end. */
+export function targetPosition(item: NotifyItem, target: AnswerTarget): number {
+  return (target.at + 1) / Math.max(1, item.questions?.length ?? 1);
+}
+
 /** The whole-approval reply a card of several questions also holds (typed on the full approval): it goes with the answers. */
 export function replyBesideAnswers(item: NotifyItem, draft: Draft): string | null {
   return asksSeveral(item) && draft.text.trim() ? draft.text.trim() : null;

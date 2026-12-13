@@ -429,8 +429,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
-      // The page and its wash: the header and the tabs sit on it, the terminal is a solid block.
-      style={[styles.fill, pageStyle(theme.colors, true)]}
+      // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : pageStyle(theme.colors, true)]}
     >
       {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />

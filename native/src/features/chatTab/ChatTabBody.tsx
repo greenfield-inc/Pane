@@ -16,7 +16,8 @@ import { EmptyState, Icon, Text } from '@/ui';
 import { useOwnsBack } from '../app/backOwner';
 import { AnswerCard } from '../approvals/AnswerCard';
 import { AnswerComposer } from '../approvals/AnswerComposer';
-import { useAnswering } from '../approvals/Answering';
+import { targetPosition } from '../approvals/answerInPlace';
+import { useAnswering, useLastOpened } from '../approvals/Answering';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
@@ -59,6 +60,7 @@ export function ChatTabBody({ panel, panels, title }: {
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
   const answering = useAnswering(approvals);
+  const opened = useLastOpened();
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
@@ -96,9 +98,12 @@ export function ChatTabBody({ panel, panels, title }: {
     <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
-        placeholder={sessionId && title ? `Message ${title}` : undefined}
+        placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
         approvals={approvals}
         renderApproval={renderApproval}
+        show={answering
+          ? { key: `approval:${answering.item.id}`, position: targetPosition(answering.item, answering.target), follow: true }
+          : opened ? { key: `approval:${opened}`, position: 0 } : undefined}
         answering={answering ? <AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /> : undefined}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
         empty={sessionId ? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done. Approvals show up here too." /> : undefined}
@@ -113,11 +118,16 @@ export function ChatTabBody({ panel, panels, title }: {
   </View>;
 }
 
+/** One line of the box: a long name is cut, since a placeholder wraps. */
+function messagePlaceholder(name: string): string {
+  return `Message ${name.length > 24 ? `${name.slice(0, 23).trimEnd()}…` : name}`;
+}
+
 /** In the message box's place while the computer can't be reached; what was typed is still there after. */
 function OfflineNotice({ machine }: { machine: string }) {
   const theme = useTheme();
   return <View testID="chat-offline" style={[styles.offline, { borderRadius: theme.radius.card, backgroundColor: theme.colors.skeleton }]}>
-    <Icon ios="wifi.slash" android="wifi_off" size={18} color={theme.colors.textSecondary} />
+    <Icon ios="desktopcomputer" android="desktop_windows" size={18} color={theme.colors.textSecondary} />
     <Text variant="subhead" tone="secondary" style={styles.offlineText}><Text variant="subhead" style={styles.bold}>{`${machine} is offline. `}</Text>You can write to this Session when it’s back online.</Text>
   </View>;
 }

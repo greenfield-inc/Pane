@@ -12,6 +12,7 @@ import { CardSkeleton } from '@/features/home/BoardRows';
 import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
 import { useAnswering } from './Answering';
+import { targetPosition } from './answerInPlace';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { useSessionTodoScope } from './useSessionTodoScope';
@@ -37,7 +38,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const list = useRef<LegendListRef>(null);
   const keyboard = useKeyboardVisible();
   const at = answering ? rows.findIndex(row => row.key === answering.item.id) : -1;
-  const share = answering ? (answering.target.at + 1) / Math.max(1, answering.item.questions?.length ?? 1) : 0;
+  const share = answering ? targetPosition(answering.item, answering.target) : 0;
   useEffect(() => {
     if (at < 0 || !keyboard) return undefined;
     // After the list has its shorter height. `share` is how far down the card the question ends.

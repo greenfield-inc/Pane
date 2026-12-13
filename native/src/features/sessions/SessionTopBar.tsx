@@ -160,7 +160,7 @@ function Segment({ id, title, count = 0, selected, onPress }: { id: SessionSegme
     onPress?.(id);
   };
   return (
-    <Focusable onActivate={press}>
+    <Focusable onActivate={press} style={styles.fill}>
       <Pressable
         testID={`session-segment-${id}`}
         accessibilityRole="tab"
@@ -282,10 +282,11 @@ const styles = StyleSheet.create({
   machine: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
   mark: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 7, height: 7, borderRadius: 4 },
+  fill: { flex: 1 },
   shrink: { flexShrink: 1 },
   bold: { fontWeight: '600' },
   segments: { flexDirection: 'row', marginHorizontal: 16, marginTop: 4, padding: 3, borderRadius: 22 },
-  segment: { flex: 1, minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 17, paddingHorizontal: 8 },
+  segment: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 17, paddingHorizontal: 8 },
   raised: { shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } },
   badge: { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontWeight: '700', fontVariant: ['tabular-nums'] },

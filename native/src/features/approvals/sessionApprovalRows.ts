@@ -15,23 +15,24 @@ export type SessionApprovalRow =
 /**
  * A Session's Approvals tab: what waits on the person, what its agents are reading a reply to,
  * then what was answered today. The counts are the Session's own and its to-dos', as its badge's.
- * An answer still held for Undo keeps its card under Waiting on you, and doesn't count.
+ * An answer still held for Undo leads Answered today as a card, with its Undo.
  */
 export function sessionApprovalRows(state: NotifySharedState | undefined, sessionId: string, now: number, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): SessionApprovalRow[] {
   const open = sessionOpenApprovals(state, sessionId, todos);
-  const onYou = open.filter(item => !isWithAgent(item));
+  const onYou = open.filter(item => item.state === 'waiting' && !isWithAgent(item));
+  const held = open.filter(item => item.state === 'sent');
   const withAgent = open.filter(isWithAgent);
   const done = answeredItems(state, now).filter(item => countsFor(item, sessionId, todos));
   const card = (item: NotifyItem): SessionApprovalRow => ({ key: item.id, kind: 'card', item });
   return [
-    ...group('Waiting on you', onYou.map(card), onYou.filter(item => item.state === 'waiting').length),
+    ...group('Waiting on you', onYou.map(card)),
     ...group('With the agent', withAgent.map(card)),
-    ...group('Answered today', done.map((item): SessionApprovalRow => ({ key: item.id, kind: 'done', item }))),
+    ...group('Answered today', [...held.map(card), ...done.map((item): SessionApprovalRow => ({ key: item.id, kind: 'done', item }))]),
   ];
 }
 
-function group(title: string, rows: SessionApprovalRow[], count = rows.length): SessionApprovalRow[] {
-  return rows.length > 0 ? [{ key: title, kind: 'label', title, count }, ...rows] : [];
+function group(title: string, rows: SessionApprovalRow[]): SessionApprovalRow[] {
+  return rows.length > 0 ? [{ key: title, kind: 'label', title, count: rows.length }, ...rows] : [];
 }
 
 /**

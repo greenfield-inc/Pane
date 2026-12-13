@@ -29,6 +29,7 @@ import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { Dimmed } from '../hosts/ConnectionStatus';
+import { useKeyboardVisible } from '../layout/useKeyboardVisible';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -79,6 +80,11 @@ export interface ChatTabScreenProps {
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
   approvals?: readonly NotifyItem[];
   renderApproval?: (item: NotifyItem) => ReactNode;
+  /**
+   * A row to bring into view: `position` 0 puts its top at the top, 1 its end at the bottom. Once per
+   * row, or with `follow` (an answer being typed) each time it or the keyboard changes.
+   */
+  show?: { key: string; position: number; follow?: boolean };
   /** Stands in for the message box: a Session's composer while it types an answer. */
   answering?: ReactNode;
   /** Stands in for the message box while the computer can't be reached. */
@@ -93,7 +99,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, approvals, renderApproval, answering, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, approvals, renderApproval, show, answering, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
@@ -288,6 +294,22 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
+  const keyboard = useKeyboardVisible();
+  const showAt = show ? rows.findIndex(row => row.key === show.key) : -1;
+  const showKey = show?.key;
+  const showPosition = show?.position ?? 0;
+  const following = show?.follow ?? false;
+  /** Rows already brought into view: an opened card is shown once, and stays where the person leaves it. */
+  const shown = useRef(new Set(show && !show.follow ? [show.key] : []));
+  useEffect(() => {
+    if (showAt < 0 || !showKey || (!following && shown.current.has(showKey))) return undefined;
+    // After the row has its new height and the keyboard has taken its part of the list.
+    const timer = setTimeout(() => {
+      shown.current.add(showKey);
+      void list.current?.scrollToIndex({ index: showAt, animated: true, viewPosition: showPosition });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [showAt, showKey, showPosition, following, keyboard]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     setRefreshing(true);
@@ -357,7 +379,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} />}
-          {away && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
+          {away && !answering && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
         </SkeletonSwap>
       </Dimmed>
       {readOnly ? null : <View style={styles.dock}>

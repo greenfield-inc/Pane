@@ -43,9 +43,12 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const recording = voice.phase === 'listening';
   const copying = uploads.receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
   const ready = !copying && (dictating || Boolean(text.trim()));
-  const keep = () => {
-    // Words of the person's own stand in place of a pick; an option's own words belong to it.
+  // Words of the person's own stand in place of a pick; an option's own words belong to it.
+  const replacePick = () => {
     if (target.box === ownWordsBox(item, target.at) && reply.picks[target.at]) reply.pick(target.at, '');
+  };
+  const keep = () => {
+    replacePick();
     if (dictating) voice.finish();
     onDone();
   };
@@ -67,7 +70,11 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         placeholderTextColor={chat.mutedForeground}
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
-        onChangeText={next => { if (!dictating) setBoxText(reply.card, target.box, next); }}
+        onChangeText={next => {
+          if (dictating) return;
+          if (next.trim()) replacePick();
+          setBoxText(reply.card, target.box, next);
+        }}
         editable={!dictating}
         multiline
         autoFocus

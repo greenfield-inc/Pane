@@ -24,9 +24,9 @@ describe('a Session’s Approvals tab', () => {
       item('elsewhere', now, { source: { name: 'x', agent: 'Claude' } }),
     ), 's1', now);
     expect(rows.map(row => (row.kind === 'label' ? `${row.title} ${row.count}` : `${row.kind}:${row.key}`))).toEqual([
-      'Waiting on you 2', 'card:new', 'card:held', 'card:old',
+      'Waiting on you 2', 'card:new', 'card:old',
       'With the agent 1', 'card:read',
-      'Answered today 1', 'done:done',
+      'Answered today 2', 'card:held', 'done:done',
     ]);
   });
 
