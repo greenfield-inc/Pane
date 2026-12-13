@@ -7,6 +7,7 @@ import { createElement, useRef, type ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadFabric, loadNative, type DrawnView } from '@/testing/fabric';
+import { GLASS_MOTION } from '@/ui/motion';
 
 import { SteppedBack, useSteadyRows, useSteppedBack } from './steadyRows';
 
@@ -114,5 +115,49 @@ describe('a list whose screen steps back behind a sheet', () => {
 
   it('takes a row’s new height once the screen is full size again', () => {
     expect(openAndClose(true, () => heights.set('s2', ROW + 34))).toMatchObject({ under: 6 * ROW, after: 6 * ROW + 34 });
+  });
+
+  it('counts as stepped back from its first draw behind the sheet until it has landed', () => {
+    const drawn: string[] = [];
+    function Probe({ behind }: { behind: boolean }) {
+      drawn.push(`${behind ? 'behind' : 'forward'}: ${useSteppedBack(behind)}`);
+      return null;
+    }
+    // Drawn twice: React runs the first draw's effects before the second.
+    const show = (behind: boolean) => {
+      phone.render(createElement(Probe, { behind }), root, null, false);
+      phone.render(createElement(Probe, { behind }), root, null, false);
+    };
+    show(false);
+    expect(new Set(drawn.splice(0))).toEqual(new Set(['forward: false']));
+    show(true);
+    expect(new Set(drawn)).toEqual(new Set(['behind: true']));
+    show(false);
+    vi.advanceTimersByTime(GLASS_MOTION.sheet.out);
+    show(false);
+    expect(drawn.at(-1)).toBe('forward: true');
+    vi.advanceTimersByTime(1_000);
+    show(false);
+    expect(drawn.at(-1)).toBe('forward: false');
+  });
+});
+
+// Drawing Home here would take most of the app, so this reads the source instead.
+describe('Home’s list', () => {
+  const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+
+  it('is told when its screen is stepped back', () => {
+    const motion = source('./ScreenMotion.tsx');
+    expect(motion).toContain('const steppedBack = useSteppedBack(behind);');
+    expect(motion).toContain('<SteppedBack value={steppedBack}>{children}</SteppedBack>');
+  });
+
+  it('keeps its row heights then, measures again after, and holds its place meanwhile', () => {
+    const home = source('../home/HomeScreen.tsx');
+    expect(home).toContain('const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);');
+    const list = home.slice(home.indexOf('testID="sessions-list"'));
+    expect(list).toContain('getFixedItemSize={getFixedItemSize}');
+    expect(list).toMatch(/extraData=\{\[[^\]]*\bsteppedBack\b[^\]]*\]\}/);
+    expect(home).toMatch(/useHomePlace\(listRef, \{.*?, steppedBack \}\);/);
   });
 });
