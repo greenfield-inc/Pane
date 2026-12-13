@@ -27,7 +27,11 @@ vi.mock('@/daemon', () => ({
 }));
 vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }) }));
 vi.mock('@/ui/toast', () => ({ showToast: ({ message }: { message: string }) => void phone.said.push(message) }));
-vi.mock('../notify/hooks', () => ({ useItemOfCard: () => () => phone.item }));
+vi.mock('../notify/hooks', async () => {
+  const { itemOfCard } = await import('../notify/replyDrafts');
+  // SAFETY: every test puts the approval it shows here.
+  return { useItemOfCard: () => (card: string) => itemOfCard('host-1', card, [phone.item as NotifyItem]) };
+});
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
   const saved = new Map<string, string>();
@@ -35,14 +39,14 @@ vi.mock('@/features/composer/composerDrafts', async () => {
 });
 
 const { ReplyVoiceProvider, useCardVoice, useReplyVoice } = await import('./ReplyVoice');
-const { setBoxText, startLanding, useApprovalReply } = await import('../notify/replyDrafts');
+const { askCard, draftOf, setBoxText, startLanding, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
 let item: NotifyItem;
 const reply = () => useApprovalReply(item);
 
 /** The provider, a card, and the composer open on one of its boxes, each rendered again until nothing changes. */
-function mount(box = ownWordsBox(item, 0), replaces: number | undefined = box === 'reply' ? undefined : 0) {
+function mount(box = ownWordsBox(item, 0), replaces: number | undefined = box === 'reply' ? undefined : 0, key = reply().card) {
   const [above, card, composer] = [react.create(), react.create(), react.create()];
   const sent = vi.fn();
   let open = true;
@@ -58,8 +62,8 @@ function mount(box = ownWordsBox(item, 0), replaces: number | undefined = box ==
       props.value.voice.audio.onReady({ recorder: { uri: 'file:///a.m4a', prepareToRecordAsync: () => Promise.resolve(), record: () => undefined, stop: () => Promise.resolve(), getStatus: () => ({ metering: 0 }) }, stream: { stop: () => undefined } });
     }
     return {
-      card: react.render(card, () => useCardVoice(reply().card, [box], sent)),
-      box: open ? react.render(composer, () => useReplyVoice(reply().card, box, replaces)) : null,
+      card: react.render(card, () => useCardVoice(key, [box], sent)),
+      box: open ? react.render(composer, () => useReplyVoice(key, box, replaces)) : null,
     };
   };
   sync();
@@ -144,8 +148,8 @@ it('puts the pick back when the microphone is refused, nothing is heard, the rec
 });
 
 /** Presses Send while it records; what went, and what the phone said. */
-async function pressSend(meanwhile: () => void = () => undefined, box?: string) {
-  const card = mount(box);
+async function pressSend(meanwhile: () => void = () => undefined, box?: string, key?: string) {
+  const card = mount(box, undefined, key);
   const sent: unknown[] = [];
   card.sent.mockImplementation(() => void sent.push(reply().read().answer));
   card.now.box?.toggle();
@@ -220,6 +224,15 @@ it.each([
     expect(said).toEqual(['This approval changed, so nothing was sent. Check it and press Send again.']);
     expect(JSON.stringify(reply().draft)).toContain('hello');
   }
+});
+
+it('sends no dictated question about an approval that was reworded after Send was pressed', async () => {
+  const ask = askCard(reply().card);
+  expect((await pressSend(undefined, 'reply', ask)).sent).toHaveLength(1);
+  const { sent, said } = await pressSend(() => { phone.item = item = { ...item, title: 'Drop the production database?' }; }, 'reply', ask);
+  expect(sent).toEqual([]);
+  expect(said).toEqual(['This approval changed, so nothing was sent. Check it and press Send again.']);
+  expect(draftOf(ask).text).toContain('hello');
 });
 
 it('sends nothing when a pick goes back as the words land', async () => {

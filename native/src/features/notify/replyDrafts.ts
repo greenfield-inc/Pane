@@ -143,15 +143,20 @@ export const addWords = (words: string) => (held: string) => [held.trimEnd(), wo
 /** A copied file's path on the asker's computer, on its own line. */
 export const addPath = (path: string) => (held: string) => [held.trimEnd(), path].filter(Boolean).join('\n');
 
-export const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
+const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
 const OVERRIDE = '/override';
 
 /** What is being asked about a card: a draft beside its answer's own. */
 export const askCard = (card: string) => `${card}/ask`;
 
+/** The approval a card of this computer is for: its answer's draft, or the question asked about it. */
+export function itemOfCard(profileId: string, card: string, items: readonly NotifyItem[]): NotifyItem | undefined {
+  return items.find(item => [cardOf(profileId, item.id), askCard(cardOf(profileId, item.id))].includes(card));
+}
+
 /** Whether a card of this computer can still be answered. An Override is for one already answered, so its own never closes. */
 export function cardIsOpen(profileId: string, card: string, items: readonly NotifyItem[]): boolean {
-  return card.endsWith(OVERRIDE) || items.some(item => item.state === 'waiting' && [cardOf(profileId, item.id), askCard(cardOf(profileId, item.id))].includes(card));
+  return card.endsWith(OVERRIDE) || itemOfCard(profileId, card, items)?.state === 'waiting';
 }
 
 /** The last answer sent from each card: the computer holds it a few seconds for Undo, which brings it back. */
