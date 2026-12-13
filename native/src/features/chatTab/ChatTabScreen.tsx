@@ -32,7 +32,8 @@ import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
 import { onChatSettingsRequest } from './chatSettingsRequest';
-import { ChatTabSettings } from './ChatTabSettings';
+import { nativeMenus, presentSettings, updateSettings } from '../../../modules/pane-menu';
+import { ChatTabSettings, settingsSheetGroups } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
@@ -316,6 +317,25 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
 
   const error = snapshot.error;
   const arranged = arrangeComposerControls(view?.controls ?? []);
+  // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
+  const settingsDisabled = disabled || busy || view?.status !== 'idle';
+  const sheetConfig = { title: 'Model and options', disabled: settingsDisabled, groups: settingsSheetGroups(arranged), scheme: theme.scheme, tint: theme.colors.accent };
+  const sheetJson = JSON.stringify(sheetConfig);
+  const configureRef = useRef<(id: string, value: string) => void>(() => undefined);
+  useEffect(() => {
+    configureRef.current = (id, value) => void act(() => chat.configure(panelId, id, value));
+  });
+  useEffect(() => {
+    if (!settings || !nativeMenus) return;
+    // SAFETY: sheetJson is this render's own config, serialized above.
+    return presentSettings(JSON.parse(sheetJson) as typeof sheetConfig, { onChange: (id, value) => configureRef.current(id, value), onDismiss: () => setSettings(false) });
+    // The open sheet takes later values through updateSettings, below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings]);
+  useEffect(() => {
+    // SAFETY: as above.
+    if (settings && nativeMenus) updateSettings(JSON.parse(sheetJson) as typeof sheetConfig);
+  }, [settings, sheetJson]);
   const labels = triggerLabels(arranged);
   // The never-asks marker: the agent's own bypass mode, or Pane's Full access answering approvals for it.
   const riskyMode = arranged.mode && isRiskyMode(arranged.mode) ? choiceName(arranged.mode) : paneFullAccessOn(view?.controls ?? [])?.name;
@@ -376,7 +396,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         </ContentReceiver>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
-      <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
+      {/* On iPhone the settings are the system's own sheet (below); this one is Android's. */}
+      <ComposerSheet visible={settings && !nativeMenus} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />
       </ComposerSheet>
     </ThreadPrimitive.Root>
