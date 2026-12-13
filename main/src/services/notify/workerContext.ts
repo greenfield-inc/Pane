@@ -18,12 +18,13 @@ const TRUNCATION_MARKER = '[summary truncated]';
 const MAX_STATUS_FILE = 256 * 1024;
 const RECOMMENDED = /\s*\((recommended)\)\s*$/iu;
 
-/** An option written as an object, which can carry its button word. */
+/** An option written as an object, which can carry its button word and whether it needs the person's words. */
 const optionObjectSchema = boundary.object({
   label: boundary.string,
   short: boundary.optional(boundary.string),
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  needsText: boundary.optional(boundary.boolean),
 });
 /** One needs_you option, as Pane reads it. */
 interface NeedsYouOption {
@@ -31,6 +32,7 @@ interface NeedsYouOption {
   short?: string;
   detail?: string;
   recommended?: boolean;
+  needsText?: boolean;
 }
 /** An option: its label (with "(recommended)" on the one to pick), read as `{ label }`, or the object form. */
 const optionSchema: BoundarySchema<NeedsYouOption> = {
@@ -65,7 +67,7 @@ export interface StatusCard {
   /** The context with those questions written out, for a card that can't show their buttons. */
   questionsContext?: string;
   links?: NotifyLink[];
-  /** The asker's own Summary page (`summary` in needs_you), as written: maybe relative. */
+  /** The asker's own Explainer page (`summary` in needs_you), as written: maybe relative. */
   summaryPage?: string;
   /** needs_you.compact: the card's headline and subhead. */
   compact?: NotifyCompact;
@@ -160,6 +162,7 @@ function choicesOf(options: NeedsYouOption[]): NotifyChoice[] | undefined {
     const choice: NotifyChoice = recommended ? { label, recommended: true } : { label };
     if (option.detail?.trim()) choice.detail = option.detail.trim();
     if (option.short !== undefined) choice.short = option.short;
+    if (option.needsText) choice.needsText = true;
     choices.push(choice);
   }
   return choices.length > 0 && choices.length <= MAX_CHOICES ? choices : undefined;
@@ -342,7 +345,7 @@ export function actInLabel(title: string): string {
  */
 export function workerCard(summary: string | undefined, question: string, options: WorkerCardOptions = {}): StatusCard & { title: string; asSent?: AdmittedCard['asSent']; warnings: string[] } {
   const { summaryPath } = options;
-  // An .html passed as --summary-file is the card's Summary page, never its subtitle.
+  // An .html passed as --summary-file is the card's Explainer page, never its subtitle.
   const html = summaryPath !== undefined && /\.html?$/iu.test(summaryPath);
   const file = !html && summaryPath && options.readStatusFile ? statusFileText(summaryPath) : undefined;
   const card = html ? {} : workerReportCard(file?.text ?? summary, question);

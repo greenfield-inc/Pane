@@ -31,7 +31,7 @@ function pageScript(limit: number) {
   // Ref numbers count up for the life of the document and are never reused, so a ref from an
   // older snapshot (another agent's, or one before a takeover) can only miss, never hit another element.
   let counter = 0;
-  /** Pane filled a saved login in this document: nothing here reads a field's value, or a copy of one, again. */
+  /** Pane filled a secret in this document: nothing here reads a field's value, or a copy of one, again. */
   let filled = false;
 
   /** Whether the page's copy of a filled login shows as dots here (loginScript.ts marks it so). */
@@ -377,7 +377,8 @@ function pageScript(limit: number) {
       const label = el instanceof HTMLInputElement && Array.from(el.labels ?? []).some(candidate => composedContains(candidate, hit));
       if (!label) return { wait: `${ref} is covered by another element (${hit.tagName.toLowerCase()}).` };
     }
-    return { x, y };
+    // From the corner of what shows: on a zoomed page that is a part of its viewport.
+    return { x: x - (visualViewport?.offsetLeft ?? 0), y: y - (visualViewport?.offsetTop ?? 0) };
   }
 
   function focus(ref: string, clear: boolean): true | { stale: string } | { wait: string } {
@@ -456,7 +457,7 @@ function pageScript(limit: number) {
     return true;
   }
 
-  /** Pane is about to fill a saved login in this document. */
+  /** Pane is about to fill a secret in this document. */
   function holdLogin(): true {
     filled = true;
     return true;

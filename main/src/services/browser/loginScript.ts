@@ -1,5 +1,5 @@
 /**
- * The script that puts a saved login into a page (docs/BROWSER_AGENTS.md). It runs in an isolated
+ * The script that puts a secret into a page (docs/BROWSER_AGENTS.md). It runs in an isolated
  * world made for one fill, so the page's scripts can't change what it checks. Pane's main process
  * holds a handle to that world, which Chromium drops with the document: a page that navigates
  * between the check and the fill gets nothing.
@@ -223,7 +223,7 @@ function loginWorld() {
     const characters = Array.from(value);
     const split = characters.length > 1 && (oneCharacter(target) || target.maxLength === characters.length);
     const boxes = split ? boxesAround(target, characters.length) : null;
-    if (!boxes && target.maxLength >= 0 && target.maxLength < value.length) return { problem: 'does not fit this login' };
+    if (!boxes && target.maxLength >= 0 && target.maxLength < value.length) return { problem: 'does not fit this secret' };
     const fields = boxes ?? [target];
     if (fields.some(field => untypeable(field) !== null)) return { problem: 'is one of several boxes, and another of them can\'t be typed in' };
     const look = hide(value, fields);

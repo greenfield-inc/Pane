@@ -1,0 +1,16 @@
+/* An approval's reply boxes (ReplyBox.tsx): the chat composer drawn as one line that grows. */
+.agent-chat.chat-tab.reply-box { display:flex; flex-direction:column; gap:4px; height:auto; background:transparent; }
+.chat-tab.reply-box .chat-composer { gap:6px; padding:6px; border-radius:15px; }
+.reply-box-row { display:flex; align-items:flex-end; gap:4px; min-width:0; }
+.reply-box-row > .chat-input-box { flex:1 1 auto; min-width:0; }
+.reply-box-row .chat-icon,.reply-box-row .chat-send { width:30px; height:30px; }
+.reply-box-row .chat-dictation-recording { height:30px; }
+.chat-tab.reply-box .chat-input { min-height:30px; padding:3px 8px; }
+@media (pointer:coarse) {
+  .chat-tab.reply-box .chat-composer { padding:3px; border-radius:18px; }
+  .reply-box-row { gap:0; }
+  .reply-box-row .chat-icon,.reply-box-row .chat-send { width:44px; height:44px; }
+  .reply-box-row .chat-send { padding:7px; border-radius:16px; background-clip:content-box; }
+  .reply-box-row .chat-dictation-recording { height:44px; }
+  .chat-tab.reply-box .chat-input { min-height:44px; padding:10px 8px; font-size:16px; }
+}

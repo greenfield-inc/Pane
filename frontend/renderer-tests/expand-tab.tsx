@@ -38,8 +38,8 @@ const api = {
   appearanceSnapshot: undefined,
   // The toolbar's Ports count: nothing listening.
   invoke: (channel: string) => (channel === 'ports:list' ? Promise.resolve({ host: 'this machine', ports: [] }) : empty()),
-  // An approval's Summary: a long page Pane writes, in its sandboxed frame.
-  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui"><label>Note <input aria-label="Summary note"></label>${Array.from({ length: 120 }, (_, line) => `<p>Summary line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
+  // An approval's Explainer: a long page Pane writes, in its sandboxed frame.
+  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui"><label>Note <input aria-label="Explainer note"></label>${Array.from({ length: 120 }, (_, line) => `<p>Explainer line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
   // A document on the Autopilot stack (&doc=text): its text, which plain Chromium shows (it has no <webview>).
   autopilot: { readDoc: (file: string) => Promise.resolve({ kind: 'text', path: file, text: Array.from({ length: 60 }, (_, line) => `Round 13 notes, line ${line + 1}: the to-dos and Forms direction.`).join('\n') }) },
 };

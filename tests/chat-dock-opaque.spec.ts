@@ -110,7 +110,7 @@ for (const theme of ['light', 'dark']) {
   test(`the Clear confirmation is opaque (${theme})`, async ({ page }) => {
     await open(page, `status=1&working=1&conversation=1&long=1&theme=${theme}&width=${width()}`);
     // Clear conversation is in the context panel, which opens outside the dock.
-    await page.locator('.chat-statusline .chat-status-item').first().click();
+    await page.getByTestId('chat-context-ring').click();
     await page.getByRole('button', { name: 'Clear conversation' }).click();
     await expect(page.locator('.chat-composer-footer').getByRole('alertdialog', { name: 'Clear the conversation?' })).toBeVisible();
     expect((await seeThrough(page)).problems, 'with the Clear confirmation').toEqual([]);

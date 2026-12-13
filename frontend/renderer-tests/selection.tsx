@@ -72,6 +72,7 @@ const api = {
     return Promise.resolve({ success: true, data });
   }, runtimes: () => Promise.resolve({ success: true, data: { distributions: [] } }), update: (selector: { sessionId: string }) => wait('update', selector.sessionId), list: () => location.search.includes('events') ? wait('list', 'a') : Promise.resolve(list()), select: (selector: { sessionId: string }) => { transportCalls.push({ method: 'orchestrationSessions.select', payload: selector }); return wait('select', selector.sessionId); }, get: (selector: { sessionId: string }) => wait('get', selector.sessionId), overview: (selector: { sessionId: string }) => Promise.resolve({ success: true, data: { session: records.find(record => record.id === selector.sessionId), status: { state: 'idle' }, panes: [], activity: [], refreshedAt: '2026-01-01' } }) },
   terminal: methods,
+  machines: { list: () => Promise.resolve([]), onEvent: () => () => {} },
   remoteDaemon: { getConnectionState: defaultMethod, getHostState: defaultMethod, onConnectionStateChanged: () => () => {}, onHostStateChanged: () => () => {} },
   panels: { ...methods, getSessionPanels: (id: string) => wait('panels', id), setActivePanel: defaultMethod },
   config: { get: () => {

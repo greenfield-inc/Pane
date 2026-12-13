@@ -20,7 +20,7 @@ const DEFAULT_LIMIT = 5;
 const EXCERPT_CHARS = 240;
 
 /**
- * Everything `docs search` covers: docs/*.md (indexed at build time next to this file),
+ * Everything `docs search` covers: the docs folder's Markdown and HTML (indexed at build time next to this file),
  * runpane help topics and per-command context from the contract, and the Pane Chat
  * skills the Pane app installed in its data directory.
  */

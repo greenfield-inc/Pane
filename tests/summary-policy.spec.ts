@@ -8,13 +8,13 @@ import { summaryPage } from '../main/src/services/notify/summaryPage';
 import { SUMMARY_FRAME_SANDBOX } from '../shared/utils/summaryPolicy';
 
 /**
- * An approval's Summary in a real HTML parser: the no-scripts policy must be the first element
+ * An approval's Explainer in a real HTML parser: the no-scripts policy must be the first element
  * of the real head, no script in the page may run, and nothing may load from the network,
  * whatever the page's markup or leading characters do.
  */
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-policy-'));
 const item: NotifyItem = {
-  id: 'q1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Q-1: Summary policy',
+  id: 'q1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Q-1: Explainer policy',
   source: { name: 'worker', agent: 'Claude' },
 };
 
@@ -46,7 +46,7 @@ const HOSTILE = {
 } satisfies Record<string, string>;
 
 for (const [name, source] of Object.entries(HOSTILE)) {
-  test(`Summary policy holds for a page with a ${name}`, async ({ page }) => {
+  test(`Explainer policy holds for a page with a ${name}`, async ({ page }) => {
     const html = await served(name.replace(/\W+/g, '-'), source);
     const requests: string[] = [];
     await page.route('https://beacon.test/**', (route) => {
@@ -82,10 +82,10 @@ for (const [name, source] of Object.entries(HOSTILE)) {
 }
 
 // End to end: a hostile page read from the asker's machine, shown by the real approval column.
-test('the approval column\'s Summary frame keeps a hostile page off the network and its scripts off', async ({ page }) => {
-  const project = { id: 913, name: 'Summary fixture', path: '/tmp/summary-fixture', active: true, created_at: new Date(0).toISOString(), updated_at: new Date(0).toISOString() };
+test('the approval column\'s Explainer frame keeps a hostile page off the network and its scripts off', async ({ page }) => {
+  const project = { id: 913, name: 'Explainer fixture', path: '/tmp/summary-fixture', active: true, created_at: new Date(0).toISOString(), updated_at: new Date(0).toISOString() };
   const session = {
-    id: 'summary-session', name: 'Summary pane', worktreePath: project.path, prompt: '', status: 'stopped', createdAt: new Date(0).toISOString(),
+    id: 'summary-session', name: 'Explainer pane', worktreePath: project.path, prompt: '', status: 'stopped', createdAt: new Date(0).toISOString(),
     lastActivity: new Date(0).toISOString(), output: [], jsonMessages: [], isRunning: false, permissionMode: 'ignore', projectId: project.id,
     displayOrder: 0, isFavorite: false, toolType: 'none', archived: false,
   };
@@ -116,7 +116,7 @@ test('the approval column\'s Summary frame keeps a hostile page off the network 
   await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
   await page.getByRole('button', { name: session.name, exact: true }).click();
   await page.getByTestId('approvals-nav').click();
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Explainer/ }).click();
   const frame = page.getByTestId('approval-summary-frame');
   await expect(page.frameLocator('[data-testid="approval-summary-frame"]').locator('body')).toContainText('x');
   expect(await frame.getAttribute('sandbox')).toBe(SUMMARY_FRAME_SANDBOX);
@@ -131,9 +131,9 @@ test('the approval column\'s Summary frame keeps a hostile page off the network 
   expect(requests).toEqual([]);
 });
 
-// T-181: the images, stylesheet and font beside a Summary page are inlined, so they show under the
+// T-181: the images, stylesheet and font beside an Explainer page are inlined, so they show under the
 // policy, which loads data: only; an SVG's script still never runs, and nothing outside its folder is read.
-test('a Summary page shows the images, stylesheet and font beside it under the policy, and nothing hostile runs', async ({ page }) => {
+test('an Explainer page shows the images, stylesheet and font beside it under the policy, and nothing hostile runs', async ({ page }) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-assets-'));
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-outside-'));
   fs.mkdirSync(path.join(folder, 'shots'));

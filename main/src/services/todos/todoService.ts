@@ -66,7 +66,7 @@ export interface TodoCard {
   options?: NotifyChoice[];
   /** Several questions, each with its own buttons, in place of `choices`. */
   questions?: NotifySubQuestion[];
-  /** Text the title and subtitle sum up, shown in full on the Summary. */
+  /** Text the title and subtitle sum up, shown in full on the Explainer. */
   summarySections?: NotifySummarySection[];
   links?: NotifyLink[];
   /** A review card's attachments left off its References (T-154): its "+N more" opens the to-do. */

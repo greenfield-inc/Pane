@@ -314,6 +314,7 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
         recommended = item.get("recommended", _MISSING) if isinstance(item, dict) else _MISSING
         was = item.get("was", _MISSING) if isinstance(item, dict) else _MISSING
         short = item.get("short", _MISSING) if isinstance(item, dict) else _MISSING
+        needs_text = item.get("needsText", _MISSING) if isinstance(item, dict) else _MISSING
         if (
             not isinstance(item, dict)
             or not is_text(item.get("label"))
@@ -321,8 +322,9 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             or (recommended is not _MISSING and not isinstance(recommended, bool))
             or (was is not _MISSING and not is_text(was))
             or (short is not _MISSING and not isinstance(short, str))
+            or (needs_text is not _MISSING and not isinstance(needs_text, bool))
         ):
-            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false).')
+            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false).')
         if was is not _MISSING and not allow_was:
             raise invalid(field, f'{where}[{index}] has "was", the old label of a reworded choice, which only --update takes.')
         label = item["label"]
@@ -336,6 +338,8 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             choice["recommended"] = recommended
         if short is not _MISSING:
             choice["short"] = short
+        if needs_text is not _MISSING:
+            choice["needsText"] = needs_text
         if was is not _MISSING:
             choice["was"] = was
         choices.append(choice)

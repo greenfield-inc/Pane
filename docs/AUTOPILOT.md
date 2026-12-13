@@ -143,7 +143,8 @@ owner too old for these commands is reported as needing an update.
 - **The question lives in the chat.** Each item Autopilot brings is a
   decision card in its chat: what it is, its Q-n, Session and who asked; the
   question and its one-line why; and the options, the recommended one first
-  and marked, each with its one-line detail. Choosing an option answers it.
+  and marked, each with its one-line detail. Pick an option or type, then press Send
+  ([Picking, typing and sending](PANE_NOTIFY.md#picking-typing-and-sending)).
   The same card shows on the phone. The card that is current shows in full;
   the others in a message are one line until you click them. If the current
   item isn't in any message in view, its card is docked above the composer.
@@ -195,7 +196,7 @@ are no tabs on the phone.
   notices.
 - **Decision cards.** Each item Autopilot names in an `autopilot-items` block
   is a card in the chat (the same `shared/autopilotDecision.ts` model as the
-  desktop card). Tapping an option answers it at once, through Approvals'
+  desktop card). Tapping an option picks it and Send answers, through Approvals'
   path (`notify:remote-command`), so the computer sees it as soon as it lands;
   the card then shows the answer and its Undo window, and later
   "by you · <Session> recorded it". **More context and related docs** opens
@@ -203,13 +204,12 @@ are no tabs on the phone.
 - **The approval full screen**: "‹ Chat" and "n of N · Session" (n of N counts
   the items on the stack), the decision, then **More context** ("Why I'm
   asking", written by Autopilot, on its own items) and **Related docs**, which
-  open and close. The answer buttons are fixed at the bottom: two options are
-  buttons, more are picked above, an open question takes typed text.
-  Answering goes back to the chat where you were.
+  open and close. The decision carries its options and reply box, as in the
+  chat. Answering goes back to the chat where you were.
 - **A document** opens full screen with nothing to answer, and "‹ Back to Q-14
   to answer" returns to the approval. HTML files are read through the phone's
   connection (`autopilot:read-doc` with `{ inline: true }`) and show as their
-  page as the Summary does: JavaScript off, nothing loaded from the network,
+  page as the Explainer does: JavaScript off, nothing loaded from the network,
   anchors followed and web links opened in the phone's browser. Audio and
   video aren't sent to the phone: it says the file plays in Pane on the
   computer. A web address
@@ -229,10 +229,15 @@ is on, and the walk bar says how many Sessions it keeps moving.
   `[Pane · Sentinel check]` line (hidden in the chat).
 - It answers orchestrators' questions that a plan, a decision or a clear
   recommendation settles, citing the source; works approvals by the rules
-  above; nudges a Session that has been quiet 10 minutes with open work (at
+  above; nudges a Session that has been quiet 10 minutes with open work,
+  counted from when Pane told its orchestrator if
+  [Auto-continue](SESSIONS.md#auto-continue) is on (at
   most 2 per Session per hour, then it asks you); and sends everything else to
   you as its own approval, which pushes to your phone. It never answers
   permission prompts, merges, archives or creates Sessions.
+- Known limitation of Auto-continue: if Claude opens a permission menu in the
+  moment between Pane's check and its send, Pane's Enter can select the
+  highlighted answer.
 - Each call shows in the chat as it happens (an `autopilot-log` block) and goes
   in `docs/away-log.html`. Turning Sentinel off posts a **While you were
   away** card (`autopilot-away`) with **Tell a Session otherwise** and the log.

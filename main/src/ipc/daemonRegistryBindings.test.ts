@@ -27,6 +27,7 @@ import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/pan
 
 const USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
 ] as const;
@@ -178,6 +179,7 @@ const PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [

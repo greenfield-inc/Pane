@@ -50,7 +50,7 @@ type MachineHealthState =
 const lastRead = new Map<string, MachineHealthData>();
 
 /** Screens showing live numbers read again this often while open. */
-export const HEALTH_POLL_MS = 60_000;
+const HEALTH_POLL_MS = 60_000;
 
 async function read<T>(machineId: string, channel: MachineReadChannel, args: unknown[] = []): Promise<T> {
   // SAFETY: each machine health channel returns the shared type named for it; main builds these values.
@@ -93,6 +93,22 @@ export async function readHealthSnapshot(machineId: string): Promise<MachineHeal
   }
   // SAFETY: the shape check above confirmed the snapshot fields screens read; main builds the rest of the value.
   return data as MachineHealthSnapshot;
+}
+
+/** This machine's latest health sample, read now, every minute, and when its level changes; null until the first read. */
+export function useLocalHealthSnapshot(): MachineHealthSnapshot | null {
+  const [snapshot, setSnapshot] = useState<MachineHealthSnapshot | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () => readHealthSnapshot('local').then(next => { if (live) setSnapshot(next); }).catch(() => undefined);
+    void load();
+    const poll = setInterval(() => { void load(); }, HEALTH_POLL_MS);
+    const off = window.electronAPI.machines.onEvent(event => {
+      if (event.type === 'event' && event.machineId === 'local' && event.channel === MACHINE_HEALTH_CHANGED_EVENT) void load();
+    });
+    return () => { live = false; clearInterval(poll); off(); };
+  }, []);
+  return snapshot;
 }
 
 export interface UseMachineHealth {

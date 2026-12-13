@@ -69,7 +69,7 @@ A server that offers dozens of tools makes models, especially smaller ones, wors
 | `devices` | the six device tools plus `device_usage` and `device_free`, which report and free what simulators use on this machine ([Devices](DEVICES.md)) |
 | `browser` | the sixteen `browser_*` tools, which drive this Pane's browser tabs ([Browser tools](BROWSER_AGENTS.md)) |
 | `machine` | `machine_health` (disk and memory levels, the Panes using the most memory, leak warnings, and what Pane can free by tier) and `machine_cleanup` (lists one kind of tier 1 or 2 item, and deletes them with `yes: true`; tier 3 is refused with how to free it) |
-| `secrets` | `secrets_list`, `secrets_delete`, `secrets_lease`, `secrets_lease_end`. No tool sets or reads a value: agents use secrets through `runpane secrets exec`, and logins through `browser_fill` ([Pane secrets](PANE_SECRETS.md)) |
+| `secrets` | `secrets_list`, `secrets_delete`, `secrets_lease`, `secrets_lease_end`. No tool sets or reads a value: agents use secrets in commands through `runpane secrets exec`, and on websites through `browser_fill` ([Pane secrets](PANE_SECRETS.md)) |
 | `docs`, `links`, `admin` | documentation, deep-link, and diagnostic tools |
 | `plugin` | `core` without the four `workspace` tools: what the [Claude plugin](#claude-plugin) serves |
 | `all` / `read` | every tool / every read-only tool |
@@ -100,7 +100,7 @@ The server tells Pane which agent is asking (Claude, Codex, Cursor, or the clien
 
 ## Docs and links
 
-`docs_search` searches Pane's docs, `runpane` help, per-command context, and the Pane Chat skills installed in the Pane data directory. It returns short excerpts with paths. `docs_read` returns one path in full. Both work offline, and the same docs are listed as `runpane-docs:` MCP resources.
+`docs_search` searches Pane's docs, `runpane` help, per-command context, and the Pane Chat skills installed in the Pane data directory. It returns short excerpts with paths. `docs_read` returns one path in full. Both work offline, and the same docs are listed as `runpane-docs:` MCP resources. `docs/approval-page.html` is a page rather than a guide: the example an agent copies for an approval's Explainer.
 
 `links_create` builds `pane://open?pane=<id>[&panel=<id>]`, `pane://open?repo=<id>`, or `pane://open?session=<id>`. Pane registers the `pane://` scheme on macOS, Windows, and Linux. Opening an open link (from a browser, a terminal, or `links_open`) raises Pane and selects what it names (a Session opens on its Overview tab). It never changes Pane state, and a link with any unexpected part is rejected. `links_open` also takes a start link, below, which only asks the person.
 

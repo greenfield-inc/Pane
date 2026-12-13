@@ -98,7 +98,7 @@ test.describe('Approvals in the main window', () => {
     await expect(queue.getByRole('heading', { name: 'Approvals' })).toBeVisible();
     await expect(queue.getByRole('tab', { name: 'Waiting 3' })).toHaveAttribute('aria-selected', 'true');
     // By Session until the person picks another sort.
-    await expect(queue.getByTestId('approvals-group')).toHaveText([/Launch\s*1/, /Not in a Session\s*Archive all\s*2/]);
+    await expect(queue.getByTestId('approvals-group')).toHaveText([/Launch\s*1/, /Not in a Session\s*2/]);
     await queue.getByTestId('approvals-sort').click();
     const bySession = page.getByRole('menuitemradio', { name: 'By Session' });
     await expect(bySession).toHaveAttribute('aria-checked', 'true');
@@ -109,8 +109,8 @@ test.describe('Approvals in the main window', () => {
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await expect(column.getByTestId('approval-pager')).toHaveText('1 of 3');
-    // Decide first, then Summary, each reference, and the chat where it was asked (D-224).
-    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Summary', 'plan.html', 'PR #812', "auth-refactor's tab"]);
+    // Decide first, then Explainer, each reference, and the chat where it was asked (D-224).
+    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', 'plan.html', 'PR #812', "auth-refactor's tab"]);
     // Nothing starts picked, recommended or not, and Send waits for a pick (D-385).
     await expect(column.locator('[role="radio"][aria-checked="true"]')).toHaveCount(0);
     await expect(column.getByTestId('approval-send')).toBeDisabled();
@@ -175,7 +175,7 @@ test.describe('Approvals in the main window', () => {
     await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
   });
 
-  test("an Autopilot answer is overridden with a click on a choice, and its notes don't hide Send behind Details", async ({ page }) => {
+  test("an Autopilot answer is overridden with a pick and Send, and its notes don't hide Send behind Details", async ({ page }) => {
     const fixture = notifyFixture();
     const [options] = fixture.items;
     await boot(page, {
@@ -191,7 +191,50 @@ test.describe('Approvals in the main window', () => {
     await expect(selected.getByRole('button', { name: 'Details' })).toHaveCount(0);
     await expect(selected.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await selected.getByRole('button', { name: /Keep Redis/ }).click();
+    expect((await commands(page)).filter(command => command.type === 'override')).toEqual([]);
+    await selected.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => commands(page)).toContainEqual({ type: 'override', id: 'q-overridable', answer: { choice: 'Keep Redis' } });
+  });
+
+  test('an option that needs words opens its own box, and what is unsent survives a reload', async ({ page }) => {
+    const fixture = notifyFixture();
+    const change = { ...fixture, items: fixture.items.map(item => item.id === 'q-options' ? { ...item, choices: [...(item.choices ?? []), { label: 'Change something', needsText: true }, { label: 'Ask someone else', needsText: true }] } : item) };
+    await boot(page, change);
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await expect(column.getByTestId('approval-option-words')).toHaveCount(0);
+    await column.getByRole('radio', { name: /Change something/ }).click();
+    const words = column.getByTestId('approval-option-words-text');
+    await expect(words).toBeFocused();
+    await expect(column.getByTestId('approval-send')).toBeDisabled();
+    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
+    await words.fill('Use SQLite on the laptop build');
+    await expect(column.getByTestId('approval-option-send')).toBeEnabled();
+    expect(await commands(page)).toEqual([]);
+
+    // Another option's box starts empty; the words stay with the option they were written for.
+    await column.getByRole('radio', { name: /Ask someone else/ }).click();
+    await expect(words).toHaveValue('');
+    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
+    await column.getByRole('radio', { name: /Change something/ }).click();
+    await expect(words).toHaveValue('Use SQLite on the laptop build');
+
+    await page.reload();
+    await page.getByTestId('approvals-nav').click();
+    await expect(column.getByRole('radio', { name: /Change something/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(words).toHaveValue('Use SQLite on the laptop build');
+    await column.getByTestId('approval-option-send').click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Change something'], text: 'Use SQLite on the laptop build' }, version: 1 }]);
+  });
+
+  test("a group's header holds its name, count and Archive all on one row", async ({ page }) => {
+    await boot(page);
+    await page.getByTestId('approvals-nav').click();
+    const header = page.getByTestId('approvals-queue').getByTestId('approvals-group').filter({ hasText: 'Not in a Session' });
+    await header.hover();
+    await header.getByTestId('approvals-group-menu').click();
+    await page.getByRole('menuitem', { name: 'Archive all' }).click();
+    await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(1);
   });
 
   test('a worker item shows its Pane in the column\'s origin tab', async ({ page }) => {
@@ -460,14 +503,32 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.screenshot({ path: testInfo.outputPath('t156-03-page-back-with-toast.png') });
   });
 
-  test('⇧↩ sends the recommended option and opens the next approval with focus kept (T-88)', async ({ page }, testInfo) => {
+  test('↩ picks the option with focus, and only ↩ on the picked one sends (D-13)', async ({ page }) => {
+    await bootWaiting(page);
+    const column = page.getByTestId('approval-column');
+    const option = (name: RegExp) => column.getByRole('radio', { name });
+    await option(/Postgres table/).focus();
+    await page.keyboard.press('Enter');
+    await expect(option(/Postgres table/)).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('j');
+    await page.keyboard.press('Enter');
+    await expect(option(/Keep Redis/)).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+  });
+
+  test('⇧↩ picks the recommended option, ↩ sends it and the next approval opens with focus kept (T-88)', async ({ page }, testInfo) => {
     const snapshot = await bootWaiting(page);
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
-    await expect(column.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) sends$/);
+    await expect(column.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
     await page.screenshot({ path: testInfo.outputPath('t88-shift-01-page-chip.png') });
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
     await page.keyboard.press('Shift+Enter');
+    await expect(column.getByRole('radio', { name: /Postgres table/ })).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
     const [options, approve, ask] = snapshot.items;
     await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, approve, ask], queue: [approve.id, ask.id] });
@@ -475,13 +536,13 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await expect(column.getByTestId('approval-sent-before')).toContainText('Sent “Postgres table” to auth-refactor');
     await expect.poll(() => focusInColumn(page)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath('t88-shift-02-page-next.png') });
-    // Approve or Deny recommends neither, so ⇧↩ sends nothing and says so.
+    // Approve or Deny recommends neither, so ⇧↩ picks nothing and says so.
     await page.keyboard.press('Shift+Enter');
     await expect(column.getByTestId('approval-reply-hint')).toContainText('Nothing here is recommended');
     expect(await commands(page)).toHaveLength(1);
   });
 
-  test('a held ⇧↩ answers one card: its repeats never answer the next, a fresh press does (T-88)', async ({ page }) => {
+  test('a held ↩ acts once: its repeats never send the pick or answer the next card (T-88)', async ({ page }) => {
     const snapshot = notifyFixture();
     const [options, approve, ask] = snapshot.items.filter(item => item.state === 'waiting');
     // The second card has a recommendation too, so a repeat could answer it.
@@ -494,10 +555,14 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.down('Shift');
     await page.keyboard.down('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
-    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, second, ask], queue: [second.id, ask.id] });
+    await page.keyboard.down('Enter');
+    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.up('Enter');
+    await page.keyboard.down('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, second, ask], queue: [second.id, ask.id] });
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
     await expect.poll(() => focusInColumn(page)).toBe(true);
     // Still held: the key repeats on the card it moved on to, and nothing is sent.
@@ -505,12 +570,12 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.waitForTimeout(300);
     expect(await commands(page)).toHaveLength(1);
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
-    // Let go, then a fresh press answers it.
+    // Let go, then fresh presses pick and send.
     await page.keyboard.up('Enter');
+    await page.keyboard.press('Shift+Enter');
     await page.keyboard.press('Enter');
-    await page.keyboard.up('Shift');
     await expect.poll(() => commands(page)).toEqual([
-      { type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 },
+      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 },
       { type: 'answer', id: 'q-approve', answer: { picks: ['Apply it'] }, version: 1 },
     ]);
   });
@@ -806,21 +871,72 @@ test.describe('Settings → Secrets', () => {
   // SAFETY: installElectronApiMock installs these test-only IPC controls on the page.
   const secretCalls = (page: Page) => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getPaneSecretCalls(): JsonObject[] } }).__paneTestElectronMock.getPaneSecretCalls());
 
+  /** Picks `item` in a secret's ⋯ menu. */
+  const more = async (page: Page, address: string, item: string) => {
+    await page.getByRole('button', { name: `More for ${address}` }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+
+  test('the key at the bottom of the sidebar opens Settings on Secrets', async ({ page }) => {
+    await boot(page, notifyFixture(), {}, { secrets });
+    await page.getByTestId('sidebar-footer').getByRole('button', { name: 'Secrets', exact: true }).click();
+    await expect(page.getByTestId('settings-page').getByRole('heading', { name: 'Secrets', exact: true })).toBeVisible();
+    await expect(page.locator('[data-secret="qa/UIVERIFY"]')).toBeVisible();
+  });
+
+  test('search filters the list by name and website, and says when nothing matches', async ({ page }) => {
+    const set = { updatedAt: new Date(Date.now() - 3_600_000).toISOString(), machine: 'mac-studio' };
+    await boot(page, notifyFixture(), {}, {
+      secrets: [
+        { project: 'bank', name: 'PIN', sites: ['https://login.bank.example'], ...set },
+        { project: 'stripe', name: 'STRIPE_SECRET_KEY', ...set },
+        { project: 'stripe', name: 'WEBHOOK_TOKEN', ...set },
+      ],
+      references: [{ project: 'shop', name: 'ADMIN', reference: 'op://Dev/Shop/admin', startSites: ['https://admin.shop.example'], ...set }],
+      // A row shows its three latest fills; the fourth is not shown, so it is not searched.
+      loginUses: ['dashboard', 'billing', 'connect', 'archive'].map((sub, index) => (
+        { project: 'stripe', name: 'STRIPE_SECRET_KEY', site: `https://${sub}.stripe.example`, agent: 'Claude', pane: 'payments', at: new Date(Date.now() - (index + 1) * 60_000).toISOString(), machine: 'mac-studio' }
+      )),
+    });
+    await openSecrets(page);
+    const search = page.getByRole('searchbox', { name: 'Search secrets' });
+    const listed = () => page.locator('[data-secret]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-secret')));
+
+    await search.fill('webhook');
+    await expect.poll(listed).toEqual(['stripe/WEBHOOK_TOKEN']);
+    await search.fill('Login.Bank');
+    await expect.poll(listed).toEqual(['bank/PIN']);
+    await search.fill('admin.shop.example');
+    await expect.poll(listed).toEqual(['shop/ADMIN']);
+
+    await search.fill('Connect.Stripe');
+    await expect.poll(listed).toEqual(['stripe/STRIPE_SECRET_KEY']);
+    await search.fill('archive.stripe');
+    await expect(page.getByText('No secrets match “archive.stripe”.')).toBeVisible();
+
+    await search.fill('paypal');
+    await expect(page.getByText('No secrets match “paypal”.')).toBeVisible();
+    expect(await listed()).toEqual([]);
+
+    await search.fill('');
+    await expect.poll(listed).toEqual(['bank/PIN', 'shop/ADMIN', 'stripe/STRIPE_SECRET_KEY', 'stripe/WEBHOOK_TOKEN']);
+  });
+
   test('lists secrets by project, and adds, replaces and deletes them', async ({ page }) => {
     await boot(page, notifyFixture(), {}, { secrets, storage: { kind: 'keychain', encrypted: true } });
     await openSecrets(page);
-    await expect(page.getByText('Any agent on your machines can use these with runpane secrets exec. Values are never shown again.')).toBeVisible();
+    await expect(page.getByText('Any agent on your machines can use these, in a command or to sign in to a website. Values are never shown again.')).toBeVisible();
     await expect(page.getByTestId('pane-secrets-unencrypted')).toHaveCount(0);
     const row = (address: string) => page.locator(`[data-secret="${address}"]`);
-    await expect(row('stripe/STRIPE_SECRET_KEY')).toContainText('Set on mac-studio 2 days ago');
-    await expect(row('qa/UIVERIFY')).toContainText('Set on parsa-devbox 1 hour ago');
+    await expect(row('stripe/STRIPE_SECRET_KEY')).toContainText('Any website · set 2 days ago');
+    await expect(row('qa/UIVERIFY')).toContainText('Any website · set 1 hour ago');
 
-    await row('qa/UIVERIFY').getByRole('button', { name: 'Replace' }).click();
+    await row('qa/UIVERIFY').getByRole('button', { name: 'Edit' }).click();
     await row('qa/UIVERIFY').getByLabel('New value for qa/UIVERIFY').fill('new-value');
     await row('qa/UIVERIFY').getByRole('button', { name: 'Save' }).click();
-    await expect(row('qa/UIVERIFY')).toContainText('Set on this-mac');
+    await expect(row('qa/UIVERIFY')).toContainText('set just now');
 
-    await row('stripe/STRIPE_SECRET_KEY').getByRole('button', { name: 'Delete' }).click();
+    await more(page, 'stripe/STRIPE_SECRET_KEY', 'Delete');
     await expect(row('stripe/STRIPE_SECRET_KEY')).toContainText('Delete stripe/STRIPE_SECRET_KEY from all your machines?');
     await row('stripe/STRIPE_SECRET_KEY').getByRole('group').getByRole('button', { name: 'Delete' }).click();
     await expect(row('stripe/STRIPE_SECRET_KEY')).toHaveCount(0);
@@ -832,57 +948,126 @@ test.describe('Settings → Secrets', () => {
     await page.getByRole('button', { name: 'Save securely' }).click();
     await expect(row('openai/OPENAI_API_KEY')).toBeVisible();
     expect(await secretCalls(page)).toEqual([
-      { action: 'set', project: 'qa', name: 'UIVERIFY' },
+      { action: 'edit', project: 'qa', name: 'UIVERIFY', newValue: true },
       { action: 'delete', project: 'stripe', name: 'STRIPE_SECRET_KEY' },
       { action: 'set', project: 'openai', name: 'OPENAI_API_KEY' },
     ]);
   });
 
-  test('makes a login for exact sites only, edits them, and shows who filled it, where and when', async ({ page }) => {
+  test('saves a website, keeps a secret to it and lets it go again, and shows who filled it, where and when', async ({ page }) => {
     const now = Date.now();
+    const set = { updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio' };
     await boot(page, notifyFixture(), {}, {
       secrets: [
-        { project: 'bank', name: 'PIN', updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio', sites: ['https://bank.example'] },
-        { project: 'bank', name: 'PASSWORD', updatedAt: new Date(now - 3_600_000).toISOString(), machine: 'mac-studio' },
+        { project: 'bank', name: 'PIN', sites: ['https://bank.example'], ...set },
+        { project: 'shop', name: 'PASSWORD', ...set },
       ],
+      references: [{ project: 'shop', name: 'ADMIN', reference: 'op://Dev/Shop/admin', startSites: ['https://admin.shop.example'], ...set }],
       loginUses: [{ project: 'bank', name: 'PIN', site: 'https://bank.example', agent: 'Claude', pane: 'billing', at: new Date(now - 300_000).toISOString(), machine: 'parsa-devbox' }],
     });
     await openSecrets(page);
     const row = (address: string) => page.locator(`[data-secret="${address}"]`);
-    await expect(row('bank/PIN').getByTestId('pane-secret-login')).toHaveText('Login for https://bank.exampleClaude in billing filled it on https://bank.example on parsa-devbox 5 minutes ago');
-    // A login is never written into 1Password from here, and never shown as a plain secret.
-    await expect(row('bank/PIN').getByRole('button', { name: 'Move to 1Password' })).toHaveCount(0);
+    const site = (address: string) => row(address).getByTestId('pane-secret-site');
+    await expect(site('bank/PIN')).toHaveText('Only on https://bank.example · set 1 hour ago');
+    await expect(row('bank/PIN').getByTestId('pane-secret-use')).toHaveText('Claude in billing filled it on https://bank.example on parsa-devbox 5 minutes ago');
+    await expect(site('shop/PASSWORD')).toHaveText('Any website · set 1 hour ago');
+    await expect(site('shop/ADMIN')).toHaveText('Starts at https://admin.shop.example · set 1 hour ago');
+    // A strict secret's value goes to no command, 1Password's included.
+    await page.getByRole('button', { name: 'More for bank/PIN' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Move to 1Password' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
-    await row('bank/PASSWORD').getByRole('button', { name: 'Use as a login' }).click();
-    const sites = page.getByLabel('Sign-in sites for bank/PASSWORD');
-    const save = row('bank/PASSWORD').getByRole('form').getByRole('button', { name: 'Use as a login' });
-    await sites.fill('http://bank.example');
-    await expect(row('bank/PASSWORD')).toContainText('"http://bank.example" can\'t be a login\'s site.');
-    await expect(save).toBeDisabled();
-    await sites.fill('b\u0430nk.example');
+    // The website and the strict switch stay hidden until a website is wanted.
+    const edit = (address: string) => page.getByRole('button', { name: `Edit ${address}` }).click();
+    const save = (address: string) => row(address).getByRole('button', { name: 'Save', exact: true });
+    await edit('shop/PASSWORD');
+    const website = page.getByLabel('Website for shop/PASSWORD', { exact: true });
+    const strict = page.getByRole('switch', { name: 'Only on this website for shop/PASSWORD' });
+    await expect(website).toHaveCount(0);
+    await expect(strict).toHaveCount(0);
+    await page.getByRole('switch', { name: 'Save a website for shop/PASSWORD' }).click();
+    await expect(strict).toHaveAttribute('aria-checked', 'false');
+    await website.fill('http://shop.example');
+    await expect(row('shop/PASSWORD')).toContainText('"http://shop.example" can\'t be saved as a website.');
+    await expect(save('shop/PASSWORD')).toBeDisabled();
+    await website.fill('shоp.example');
     // A lookalike shows as the address it really is.
-    await expect(row('bank/PASSWORD')).toContainText('https://xn--bnk-6cd.example');
-    await sites.fill('bank.example/login https://bank.example:8443');
-    await expect(row('bank/PASSWORD')).toContainText('Agents can fill it on https://bank.example, https://bank.example:8443 and nowhere else');
-    await save.click();
-    await expect(row('bank/PASSWORD').getByTestId('pane-secret-login')).toContainText('No recent fills.');
+    await expect(row('shop/PASSWORD')).toContainText('Saved as https://xn--shp-ted.example');
+    await website.fill('shop.example/login https://shop.example:8443');
+    await expect(row('shop/PASSWORD')).toContainText('Saved as https://shop.example https://shop.example:8443');
+    await save('shop/PASSWORD').click();
+    await expect(site('shop/PASSWORD')).toContainText('Starts at https://shop.example, https://shop.example:8443');
 
-    await row('bank/PIN').getByRole('button', { name: 'Edit sites' }).click();
-    await page.getByLabel('Sign-in sites for bank/PIN').fill('https://login.bank.example');
-    await row('bank/PIN').getByRole('button', { name: 'Save sites' }).click();
+    await edit('shop/PASSWORD');
+    await strict.click();
+    await expect(row('shop/PASSWORD')).toContainText("Commands can't use it, and only you can change it.");
+    await save('shop/PASSWORD').click();
+    await expect(site('shop/PASSWORD')).toContainText('Only on https://shop.example, https://shop.example:8443');
+
+    await edit('bank/PIN');
+    await page.getByRole('switch', { name: 'Only on this website for bank/PIN' }).click();
+    await save('bank/PIN').click();
+    await expect(site('bank/PIN')).toContainText('Starts at https://bank.example');
+
+    // A 1Password secret gets the same form, with no value to type.
+    await edit('shop/ADMIN');
+    await expect(page.getByLabel('New value for shop/ADMIN')).toHaveCount(0);
+    await page.getByRole('switch', { name: 'Save a website for shop/ADMIN' }).click();
+    await save('shop/ADMIN').click();
+    await expect(site('shop/ADMIN')).toContainText('Any website');
 
     await page.getByRole('button', { name: 'Add secret' }).click();
     await page.getByLabel('Secret project').fill('shop');
     await page.getByLabel('Secret name').fill('PIN');
     await page.getByLabel('Secret value').fill('0000');
-    await page.getByLabel('Secret sign-in site').fill('shop.example');
+    await page.getByRole('switch', { name: 'Save a website for the new secret' }).click();
+    await page.getByLabel('Website for the new secret', { exact: true }).fill('shop.example');
     await page.getByRole('button', { name: 'Save securely' }).click();
-    await expect(row('shop/PIN').getByTestId('pane-secret-login')).toContainText('Login for https://shop.example');
+    await expect(site('shop/PIN')).toContainText('Starts at https://shop.example');
+    const both = ['https://shop.example', 'https://shop.example:8443'];
     expect(await secretCalls(page)).toEqual([
-      { action: 'setSites', project: 'bank', name: 'PASSWORD', sites: ['https://bank.example', 'https://bank.example:8443'] },
-      { action: 'setSites', project: 'bank', name: 'PIN', sites: ['https://login.bank.example'] },
-      { action: 'set', project: 'shop', name: 'PIN', sites: ['https://shop.example'] },
+      { action: 'edit', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: false, was: { sites: [], strict: false } } },
+      { action: 'edit', project: 'shop', name: 'PASSWORD', website: { sites: both, strict: true, was: { sites: both, strict: false } } },
+      { action: 'edit', project: 'bank', name: 'PIN', website: { sites: ['https://bank.example'], strict: false, was: { sites: ['https://bank.example'], strict: true } } },
+      { action: 'edit', project: 'shop', name: 'ADMIN', website: { sites: [], strict: false, was: { sites: ['https://admin.shop.example'], strict: false } } },
+      { action: 'set', project: 'shop', name: 'PIN', website: { sites: ['https://shop.example'], strict: false } },
     ]);
+  });
+
+  test('keeps a change made elsewhere while a secret is being edited', async ({ page }) => {
+    const set = { project: 'shop', name: 'PASSWORD', updatedAt: new Date().toISOString(), machine: 'mac-studio' };
+    await boot(page, notifyFixture(), {}, { secrets: [set] });
+    await openSecrets(page);
+    const row = page.locator('[data-secret="shop/PASSWORD"]');
+    const strict = page.getByRole('switch', { name: 'Only on this website for shop/PASSWORD' });
+    const website = page.getByLabel('Website for shop/PASSWORD', { exact: true });
+    const value = page.getByLabel('New value for shop/PASSWORD');
+    const save = row.getByRole('button', { name: 'Save', exact: true });
+    const elsewhere = (secret: PaneSecretSummary, announce: boolean) => page.evaluate(([next, tell]) =>
+      // SAFETY: boot() installed the mock, whose syncPaneSecrets takes exactly these arguments.
+      (window as typeof window & { __paneTestElectronMock: { syncPaneSecrets(secrets: PaneSecretSummary[], announce: boolean): void } }).__paneTestElectronMock.syncPaneSecrets([next], tell), [secret, announce] as const);
+
+    // Made strict elsewhere while only a value is typed: the form follows, and only the value is sent.
+    await page.getByRole('button', { name: 'Edit shop/PASSWORD' }).click();
+    await value.fill('0000');
+    await elsewhere({ ...set, sites: ['https://shop.example'] }, true);
+    await expect(strict).toHaveAttribute('aria-checked', 'true');
+    await save.click();
+    await expect(value).toHaveCount(0);
+    expect(await secretCalls(page)).toEqual([{ action: 'edit', project: 'shop', name: 'PASSWORD', newValue: true }]);
+
+    // Changed elsewhere after the person touched the website: nothing is saved, and the form shows what is saved now.
+    await page.getByRole('button', { name: 'Edit shop/PASSWORD' }).click();
+    await value.fill('1111');
+    await strict.click();
+    await elsewhere({ ...set, sites: ['https://new.shop.example'] }, false);
+    await save.click();
+    await expect(page.getByRole('alert')).toContainText('shop/PASSWORD was changed somewhere else in the meantime. Nothing was saved.');
+    await expect(website).toHaveValue('https://new.shop.example');
+    await expect(strict).toHaveAttribute('aria-checked', 'true');
+    await expect(value).toHaveValue('1111');
+    await expect(row.getByTestId('pane-secret-site')).toContainText('Only on https://new.shop.example');
   });
 
   test('adds a 1Password reference over a typed secret, leases it to the machines picked, and ends the lease', async ({ page }) => {
@@ -900,7 +1085,9 @@ test.describe('Settings → Secrets', () => {
     const reference = (address: string) => page.locator(`[data-testid="pane-secret-reference-row"][data-secret="${address}"]`);
     await expect(reference('stripe/DATABASE_URL')).toContainText('from 1Password');
     await expect(reference('stripe/DATABASE_URL')).toContainText('no lease');
-    await expect(page.locator('[data-secret="stripe/STRIPE_SECRET_KEY"]').getByRole('button', { name: 'Move to 1Password' })).toBeDisabled();
+    await page.getByRole('button', { name: 'More for stripe/STRIPE_SECRET_KEY' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Move to 1Password' })).toBeDisabled();
+    await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Add from 1Password' }).click();
     await page.getByLabel('Reference project').fill('stripe');
@@ -947,6 +1134,7 @@ test.describe('Settings → Secrets', () => {
     await openSecrets(page);
     await expect(page.getByTestId('pane-secrets-unencrypted')).toHaveText('Stored unencrypted on this host (no OS keyring).');
     await expect(page.getByText('No secrets yet.')).toBeVisible();
+    await expect(page.getByRole('searchbox', { name: 'Search secrets' })).toHaveCount(0);
   });
 });
 

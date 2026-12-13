@@ -284,9 +284,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     void viewer.refresh().catch(() => undefined).then(() => setRefreshing(false));
   };
   const voice = useVoiceDictation((text, send) => {
-    const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
-    viewer.setDraft(next);
-    runtime.thread.composer.setText(next);
+    if (text) {
+      const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
+      viewer.setDraft(next);
+      runtime.thread.composer.setText(next);
+    }
     if (send) runtime.thread.composer.send();
   });
   const dictation = useDictationSheets();
@@ -295,7 +297,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     if (current) void current.scrollToOffset({ offset: Math.max(0, current.getState().scroll + by), animated: false });
   };
   useControllerActions('tab', {
-    'send-draft': () => (readOnly ? false : runtime.thread.composer.send()),
+    'send-draft': () => (readOnly ? false : voice.phase === 'idle' ? runtime.thread.composer.send() : voice.finish(true)),
     'dictate-hold': event => {
       if (readOnly || !voice.loaded) return false;
       // With no voice key on the host, R2 opens setup as the mic does.

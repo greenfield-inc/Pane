@@ -8,13 +8,13 @@ const commands = (page: Page) => page.evaluate(() => window.notifyKeysTest.comma
 const highlighted = (page: Page) => page.locator('[data-highlighted="true"]');
 
 test.describe('the strip card (T-113)', () => {
-  test('J/K move the highlight from the recommended choice, stop at the ends, and Enter sends it', async ({ page }) => {
+  test('J/K move the highlight from the recommended choice, stop at the ends, and Enter picks it, then sends it', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=strip');
     const card = page.getByTestId('notify-card');
     // The card's keys work while the pointer is on it.
     await card.hover();
     await expect(highlighted(page)).toContainText('Redis');
-    await expect(page.getByTestId('notify-choice-keys')).toContainText(/J\s*K move · ↩ sends · 2 is recommended/);
+    await expect(page.getByTestId('notify-choice-keys')).toContainText(/J\s*K move · ↩ picks, then sends · 2 is recommended/);
     await page.keyboard.press('j');
     await expect(highlighted(page)).toContainText('In memory');
     await page.keyboard.press('j');
@@ -22,6 +22,8 @@ test.describe('the strip card (T-113)', () => {
     for (let at = 0; at < 3; at += 1) await page.keyboard.press('k');
     await expect(highlighted(page)).toContainText('Postgres table');
     await expect(highlighted(page)).toHaveAttribute('aria-current', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[aria-pressed="true"]')).toContainText('Postgres table');
     expect(await commands(page)).toEqual([]);
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toHaveLength(1);
@@ -36,7 +38,7 @@ test.describe('the strip card (T-113)', () => {
     await expect(highlighted(page)).toContainText('Postgres table');
     // Nothing is picked by J/K (D-385).
     await expect(page.locator('[aria-pressed="true"]')).toHaveCount(0);
-    const note = page.getByPlaceholder(/Add a note/);
+    const note = page.getByPlaceholder('Reply, or ask about it');
     await note.click();
     await page.keyboard.type('jk');
     await expect(note).toHaveValue('jk');
@@ -44,7 +46,7 @@ test.describe('the strip card (T-113)', () => {
   });
 
   // Review follow-up: a note goes with the person's own pick, not where J/K left the highlight.
-  test('with a pick and a note, Enter sends the pick, wherever J/K moved the highlight', async ({ page }) => {
+  test('with a pick and a note, Enter never sends a highlight J/K moved to: it picks it first', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=strip&details');
     const card = page.getByTestId('notify-card');
     await card.hover();
@@ -53,14 +55,31 @@ test.describe('the strip card (T-113)', () => {
     await expect(page.locator('[aria-pressed="true"]')).toContainText('Postgres table');
     await page.keyboard.press('j');
     await expect(highlighted(page)).not.toContainText('Postgres table');
-    await page.getByPlaceholder(/Add a note/).fill('after the migration');
+    await page.getByPlaceholder('Reply, or ask about it').fill('after the migration');
     await page.mouse.click(1, 1);
     await card.hover();
     await page.keyboard.press('Enter');
+    await expect(page.locator('[aria-pressed="true"]')).toContainText('Redis');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toHaveLength(1);
     const sent = JSON.stringify((await commands(page))[0]);
-    expect(sent).toContain('Postgres table');
+    expect(sent).toContain('Redis');
     expect(sent).toContain('after the migration');
+  });
+
+  test('⇧↩ picks the recommended choice, not the highlight, and sends nothing until Enter', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=strip');
+    await page.getByTestId('notify-card').hover();
+    await page.keyboard.press('j');
+    await expect(highlighted(page)).toContainText('In memory');
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.locator('[aria-pressed="true"]')).toContainText('Redis');
+    await page.keyboard.press('Shift+Enter');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    expect(JSON.stringify((await commands(page))[0])).toContain('Redis');
   });
 
   test('⌘ or Ctrl with J/K does nothing of theirs', async ({ page }) => {
@@ -73,7 +92,7 @@ test.describe('the strip card (T-113)', () => {
 });
 
 test.describe('Answer all (T-113)', () => {
-  test('J/K move the highlight, stop at the ends, and Enter sends it; with nothing moved Enter sends the recommended one', async ({ page }) => {
+  test('J/K move the highlight, stop at the ends, and Enter picks it, then sends it', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=round');
     const round = page.getByTestId('notify-round');
     await expect(round.locator('[data-highlighted="true"]')).toContainText('Redis');
@@ -87,13 +106,32 @@ test.describe('Answer all (T-113)', () => {
     await page.keyboard.press('k');
     await expect(round.locator('[data-highlighted="true"]')).toContainText('Postgres table');
     await page.keyboard.press('Enter');
+    await expect(round.getByRole('option', { selected: true })).toContainText('Postgres table');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toHaveLength(1);
     expect(JSON.stringify((await commands(page))[0])).toContain('Postgres table');
   });
 
-  test('Enter with no J/K sends the recommended choice, as ⇧↩ would', async ({ page }) => {
+  test('Enter with no J/K picks the recommended choice, and the next Enter sends it', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=round');
     await expect(page.getByTestId('notify-round')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('option', { selected: true })).toContainText('Redis');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    expect(JSON.stringify((await commands(page))[0])).toContain('Redis');
+  });
+
+  test('⇧↩ picks the recommended choice, not the highlight, and sends nothing until Enter', async ({ page }) => {
+    await page.goto('/renderer-tests/notify-keys.html?surface=round');
+    await expect(page.getByTestId('notify-round')).toBeVisible();
+    await page.keyboard.press('j');
+    await page.keyboard.press('Shift+Enter');
+    await expect(page.getByRole('option', { selected: true })).toContainText('Redis');
+    await page.keyboard.press('Shift+Enter');
+    expect(await commands(page)).toEqual([]);
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toHaveLength(1);
     expect(JSON.stringify((await commands(page))[0])).toContain('Redis');
@@ -110,8 +148,8 @@ test.describe('Answer all (T-113)', () => {
     await expect(page.getByTestId('notify-round').locator('[data-highlighted="true"]')).toContainText('Redis');
   });
 
-  // Review F-1: a held Enter answers once, and Enter in an empty note sends no default.
-  test('a held Enter sends once, and Enter in an empty note sends nothing', async ({ page }) => {
+  // Review F-1: a held Enter acts once, and Enter in an empty note sends no default.
+  test('a held Enter picks and never sends, and Enter in an empty note sends nothing', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=round');
     await expect(page.getByTestId('notify-round')).toBeVisible();
     await page.keyboard.press('Tab');
@@ -124,9 +162,9 @@ test.describe('Answer all (T-113)', () => {
     await page.keyboard.down('Enter');
     await page.keyboard.down('Enter');
     await page.keyboard.up('Enter');
-    await expect.poll(() => commands(page)).toHaveLength(1);
     await page.waitForTimeout(200);
-    expect(await commands(page)).toHaveLength(1);
+    await expect(page.getByRole('option', { selected: true })).toContainText('Redis');
+    expect(await commands(page)).toEqual([]);
   });
 
   // Review F-1 follow-up: Enter on a focused control is that control's, never an answer.
@@ -157,3 +195,20 @@ test.describe('Answer all (T-113)', () => {
     expect(sent).not.toContain('In memory');
   });
 });
+
+for (const surface of ['strip', 'round']) {
+  test(`a card with several questions shows on the ${surface} what ⇧↩ picked, and only Enter sends it`, async ({ page }) => {
+    await page.goto(`/renderer-tests/notify-keys.html?surface=${surface}&several`);
+    const picks = page.getByTestId('notify-question-picks');
+    await expect(picks).toContainText('Redis is recommended');
+    if (surface === 'strip') await page.getByTestId('notify-card').hover();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Enter');
+    await expect(picks.getByText('Redis', { exact: true })).toBeVisible();
+    await expect(picks.getByText('After a day', { exact: true })).toBeVisible();
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    expect(JSON.stringify((await commands(page))[0])).toContain('["Redis","After a day"]');
+  });
+}

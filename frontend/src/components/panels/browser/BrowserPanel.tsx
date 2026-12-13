@@ -10,6 +10,7 @@ import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageRe
 import { useSessionStore } from '../../../stores/sessionStore';
 import { openFileInEditor } from '../../../services/openFileInEditor';
 import { hasFileProtocol, localTargetOf, loopbackPortOf, remapLoopbackPort, type LocalTarget } from '../../../../../shared/utils/browserUrl';
+import type { ZoomStep } from '../../../../../shared/utils/zoomSteps';
 import { useListeningPorts } from '../../../hooks/useListeningPorts';
 import { useConfigStore } from '../../../stores/configStore';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
@@ -18,12 +19,13 @@ import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../ui/Skeleton';
 import { PortsList } from './PortsList';
 import { RefusedFilesNotice, type FileRefusal } from './RefusedFilesNotice';
 import { TabNotices, type ShownTabNotice } from './TabNotices';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
+import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
 import { FindBar } from '../../find/FindBar';
 import { usePanelFind } from '../../find/usePanelFind';
 import { closeFind, getFindBar, reportFindResult, setFindQuery, useFindBar } from '../../find/findController';
 import { createBrowserFindAdapter } from './browserFind';
 import { AgentOverlay } from './AgentDriving';
+import { BrowserZoomControls, useBrowserZoomKeys } from './BrowserZoom';
 import { ExpandButton } from '../../expand/ExpandButton';
 import { registerExpandTarget } from '../../expand/expandTargets';
 import { useGuestEscape } from '../../expand/guestEscape';
@@ -242,6 +244,26 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     focusFindInput: () => document.querySelector<HTMLInputElement>(`[data-find-input="${CSS.escape(panel.id)}"]`)?.focus(),
   }), [panel.id]);
   usePanelFind(panel.id, findRootRef, findAdapter);
+  // The page's zoom as main last said it; a page that mounts anew starts at 100%.
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    setZoom(1);
+    const handler = (event: Event) => {
+      // SAFETY: preload dispatches this event with main's payload.
+      const detail = (event as CustomEvent<{ panelId: string; zoom: number }>).detail;
+      if (detail.panelId === panel.id) setZoom(detail.zoom);
+    };
+    window.addEventListener(BROWSER_PAGE_ZOOM_CHANNEL, handler);
+    return () => window.removeEventListener(BROWSER_PAGE_ZOOM_CHANNEL, handler);
+  }, [panel.id, webview]);
+  const zoomUnavailable = pageWcId === null ? '' : pageSize?.mobile ? 'A phone controls this page. Click the page to zoom it here.' : undefined;
+  const zoomPage = useCallback((step: ZoomStep) => {
+    if (pageWcId === null) return;
+    void window.electronAPI.invoke('browser-panel:zoom', pageWcId, step).then((result: { success: boolean; error?: string }) => {
+      if (!result.success) setUrlError(`Unable to zoom this page: ${result.error ?? 'it did not answer'}`);
+    });
+  }, [pageWcId]);
+  useBrowserZoomKeys(findRootRef, panel.id, zoomPage);
   const findOpen = useFindBar(panel.id).open;
   // Main forwards Escape from the page only while this tab's bar is open.
   const syncFindActive = useCallback((open: boolean) => {
@@ -734,8 +756,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
 
   return (
     <div ref={findRootRef} className="flex flex-col h-full bg-bg-primary">
-      {/* Browser chrome */}
-      <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
+      {/* Browser chrome: in a narrow split the last tools wrap to a second row, so the address keeps its room. */}
+      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
         <button
           onClick={handleBack}
           disabled={!canGoBack}
@@ -792,7 +814,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         <form
           onSubmit={handleSubmit}
           className={cn(
-            'flex flex-1 min-w-0 items-center rounded bg-bg-primary border border-border-primary',
+            'flex flex-1 min-w-36 items-center rounded bg-bg-primary border border-border-primary',
             'focus-within:border-border-focus',
             urlError && 'border-red-500'
           )}
@@ -903,7 +925,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             }
           />
         )}
-        <ExpandButton id={expandId} />
+        <div className="ml-auto flex flex-shrink-0 items-center gap-1.5">
+          <BrowserZoomControls zoom={zoom} onZoom={zoomPage} unavailable={zoomUnavailable} />
+          <ExpandButton id={expandId} />
+        </div>
       </div>
 
       {/* Error feedback */}

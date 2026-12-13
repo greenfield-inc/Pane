@@ -7,7 +7,7 @@ import { isTabLink, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, typ
  * a consequence and one recommended, and linked references. Pane refuses only the two clear
  * mistakes (a title over 160 characters or with a line break, and two recommended options in one
  * question) and warns on the rest, bare ids included: an approval is read by someone who never saw
- * the Session. It warns too when no HTML page explains the decision (no Summary page and no linked
+ * the Session. It warns too when no HTML page explains the decision (no Explainer page and no linked
  * .html, such as the plan it approves) or the links are mostly files written for agents (.md, .json,
  * .log, .txt) rather than what the person reviews. Every way of asking reaches this: runpane notify, runpane
  * report and the MCP notify tool.
@@ -30,7 +30,7 @@ export interface CardFields {
   links?: NotifyLink[];
   /** The agent's small text; checked by compactCheck.ts. */
   compact?: NotifyCompact;
-  /** The asker's own `.html` Summary page: the card's explainer, written for the person. */
+  /** The asker's own `.html` Explainer page: the card's explainer, written for the person. */
   summaryPage?: string;
 }
 
@@ -135,8 +135,8 @@ export function unlinkedPaths(text: string, links: NotifyLink[] | undefined): st
   return [...new Set(found)].filter(found => !linked.has(found) && !linked.has(found.replace(/#.*$/u, '')));
 }
 
-/** The warning for a card with no HTML page explaining it (no Summary page, no linked .html). */
-export const EXPLAINER_WARNING = 'No HTML page explains this decision: link the plan, design or page that does, or give the card a Summary page, a self-contained .html written for the person (a worker\'s --summary-file, or summary in needs_you) saying what is being decided, the current state, what each option does, the risk of waiting and what you recommend, with images inlined and no scripts.';
+/** The warning for a card with no HTML page explaining it (no Explainer page, no linked .html). */
+export const EXPLAINER_WARNING = 'No HTML page explains this decision: link the plan, design or page that does, or give the card an Explainer page, an .html written for the person (a worker\'s --summary-file, or summary in needs_you). `runpane docs read --doc docs/approval-page.html` prints an example to copy.';
 
 /** The refusal, if the card breaks the contract outright, and a warning for each softer miss. */
 export function checkCard(card: CardFields): CardCheck {
@@ -172,7 +172,7 @@ export function checkCard(card: CardFields): CardCheck {
   if (titleLength > CARD_TITLE_WARN) warnings.push(`The title is ${titleLength} characters; aim for 80 to 100 and move detail into --context.`);
   const context = card.context?.trim() ?? '';
   if (!context) warnings.push('No subtitle: add --context with one or two sentences on why it matters.');
-  else if (length(context) > CARD_SUBTITLE_WARN) warnings.push(`The subtitle is ${length(context)} characters; keep --context to one or two sentences (up to ${CARD_SUBTITLE_WARN}) and link a Summary page for the rest.`);
+  else if (length(context) > CARD_SUBTITLE_WARN) warnings.push(`The subtitle is ${length(context)} characters; keep --context to one or two sentences (up to ${CARD_SUBTITLE_WARN}) and link an Explainer page for the rest.`);
   const questions = asked(card);
   if (questions.some(question => !question.choices.some(choice => choice.recommended))) warnings.push('No option is recommended: mark the one you would pick with "recommended": true.');
   if (questions.some(question => question.choices.length > CARD_OPTIONS_WARN)) warnings.push(`A question has more than ${CARD_OPTIONS_WARN} options; offer 2 to ${CARD_OPTIONS_WARN}.`);

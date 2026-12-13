@@ -43,12 +43,17 @@ const newestFirst = (a: NotifyItem, b: NotifyItem) => b.createdAt - a.createdAt 
  * stays, as on Home's list.
  */
 export function sessionApprovalOrder(state: NotifySharedState | undefined, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): string[] {
-  return approvalItems(state).filter(item => countsFor(item, sessionId, todos) && !isWithAgent(item)).sort(newestFirst).map(item => item.id);
+  return sessionOpenApprovals(state, sessionId, todos).filter(item => !isWithAgent(item)).map(item => item.id);
+}
+
+/** Every approval still open in a Session, its to-dos' and the ones its agents are reading a reply to among them: what its board reads. */
+export function sessionOpenApprovals(state: NotifySharedState | undefined, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): NotifyItem[] {
+  return approvalItems(state).filter(item => countsFor(item, sessionId, todos)).sort(newestFirst);
 }
 
 /** A Session's approvals that wait on the person, its to-dos' among them, newest first: what its header pill counts. */
 export function sessionWaitingApprovals(state: NotifySharedState | undefined, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): NotifyItem[] {
-  return approvalItems(state).filter(item => item.state === 'waiting' && countsFor(item, sessionId, todos) && !isWithAgent(item)).sort(newestFirst);
+  return sessionOpenApprovals(state, sessionId, todos).filter(item => item.state === 'waiting' && !isWithAgent(item));
 }
 
 /**
