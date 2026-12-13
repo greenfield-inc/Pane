@@ -204,6 +204,19 @@ export function useOpenFromHome(): (href: ScreenToReopen) => void {
   };
 }
 
+/**
+ * How Home opens a sheet: the machine menu or New. The stack closes Home over a Pane when it opens
+ * anything, which would leave the sheet over the Pane and drop the person there after it, so Home
+ * becomes the screen under the sheet first.
+ */
+export function useOpenSheetFromHome(): (href: Href) => void {
+  const overPane = use(OverPane);
+  return href => {
+    if (overPane && router.canDismiss()) router.dismissTo('/');
+    router.push(href);
+  };
+}
+
 /** The same route with the same id; a Pane's tab doesn't make it another screen. */
 function sameScreen(a: ScreenToReopen | null, b: ScreenToReopen | null): boolean {
   if (!a || !b) return a === b;

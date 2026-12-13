@@ -25,7 +25,7 @@ export interface OtherMachine {
 }
 
 /**
- * Home's lists from every saved machine the phone isn't on, without connecting to them: five reads
+ * Home's lists from every saved machine the phone isn't on, without connecting to them: six reads
  * each, every 15 s while `enabled`, each read with its own deadline, so a slow or offline machine
  * never holds up another. TanStack Query pauses the timer while the app is in the background.
  */

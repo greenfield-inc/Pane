@@ -19,8 +19,7 @@ env:
     commands:
       - takeScreenshot: screenshots/notifications-permission
       - tapOn: "Allow"
-- tapOn:
-    id: open-settings
+- runFlow: subflows/open-settings.yaml
 - extendedWaitUntil:
     visible:
       id: notifications-needs-input

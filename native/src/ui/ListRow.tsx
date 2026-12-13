@@ -24,6 +24,8 @@ export interface ListRowProps {
   destructive?: boolean;
   /** An action row such as "Add a machine": the title in the accent color. */
   accent?: boolean;
+  /** One of a set to pick from: whether it is the picked one, for screen readers. */
+  selected?: boolean;
   /**
    * Extra screen reader actions. A control in `trailing` sits inside the row's focus target, so
    * VoiceOver and TalkBack reach it only through an action here.
@@ -34,7 +36,7 @@ export interface ListRowProps {
 }
 
 /** One row of a grouped card (ListSection). */
-export function ListRow({ title, titleLines = 1, subtitle, subtitleLines, leading, value, trailing, onPress, onLongPress, destructive, accent, accessibilityActions, onAccessibilityAction, testID }: ListRowProps) {
+export function ListRow({ title, titleLines = 1, subtitle, subtitleLines, leading, value, trailing, onPress, onLongPress, destructive, accent, selected, accessibilityActions, onAccessibilityAction, testID }: ListRowProps) {
   const theme = useTheme();
   return (
     <Pressable
@@ -45,6 +47,7 @@ export function ListRow({ title, titleLines = 1, subtitle, subtitleLines, leadin
       accessibilityRole={onPress ? 'button' : undefined}
       // Explicit, so icon symbol names don't leak into the merged label.
       accessibilityLabel={[title, value, subtitle].filter(Boolean).join(', ')}
+      accessibilityState={selected === undefined ? undefined : { selected }}
       accessibilityActions={accessibilityActions}
       onAccessibilityAction={onAccessibilityAction}
       onPress={onPress}

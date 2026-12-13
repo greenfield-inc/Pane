@@ -7,8 +7,7 @@ env:
 ---
 - runFlow: subflows/signed-in.yaml
 # Pair host B too; it becomes the active host.
-- tapOn:
-    id: open-settings
+- runFlow: subflows/open-settings.yaml
 - tapOn:
     id: settings-add-machine
 - tapOn:
@@ -39,18 +38,17 @@ env:
     timeout: 30000
 - assertVisible: "${PANE_NAME}"
 - takeScreenshot: screenshots/pane-link-opened
-# Back lands on host A's pane list, not on a screen left over from host B.
+# Back lands on host A's Home, not on a screen left over from host B.
 - swipe:
     start: 2%, 50%
     end: 90%, 50%
     duration: 400
 - extendedWaitUntil:
     visible:
-      id: panes-list
+      id: sessions-list
     timeout: 15000
-# Home lists Pane rows under a search.
 - runFlow:
-    file: subflows/home-search.yaml
+    file: subflows/panes-search.yaml
     env:
       QUERY: ${PANE_NAME}
 - assertVisible: "${PANE_NAME},.*"

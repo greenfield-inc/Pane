@@ -25,8 +25,7 @@ interface KeyboardAvoiderProps {
  * the UI thread. The app draws edge to edge, which Reanimated detects, so it leaves the window's
  * own padding alone. `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller.
  * That native library is in the build from runtime 1.8 on and nothing uses it yet, so the move can
- * ship over the air: only `useKeyboardHeight` below calls the deprecated hook (Home's search bar
- * reads the height through that hook too).
+ * ship over the air: only `useKeyboardHeight` below calls the deprecated hook.
  */
 export const KeyboardAvoider = Platform.OS === 'android' ? AndroidKeyboardAvoider : IosKeyboardAvoider;
 
@@ -38,12 +37,12 @@ function IosKeyboardAvoider({ enabled = true, children, ...view }: KeyboardAvoid
 }
 
 /**
- * The keyboard's height, frame by frame, and zero whenever the keyboard is really down. Reanimated
+ * Android's keyboard height, frame by frame, and zero whenever the keyboard is really down. Reanimated
  * alone keeps the last height when Android takes the keyboard away without animating it (a fold
  * that restarts the screen with the keyboard up, for one), which left the screen lifted over an
  * empty band. React Native's own report of the keyboard settles it (`liftHeight`).
  */
-export function useKeyboardHeight(): SharedValue<number> {
+function useKeyboardHeight(): SharedValue<number> {
   const keyboard = useAnimatedKeyboard();
   const reportedHidden = useSharedValue(!Keyboard.isVisible());
   useEffect(() => {
@@ -67,13 +66,11 @@ export function useKeyboardHeight(): SharedValue<number> {
   useAnimatedReaction(() => keyboard.state.value, state => {
     if (state === KEYBOARD_OPENING) reportedHidden.value = false;
   });
-  // iPhone announces every keyboard move, so its height needs no settling and is passed through.
-  return useDerivedValue(() => (ANDROID ? liftHeight({ height: keyboard.height.value, state: keyboard.state.value, reportedHidden: reportedHidden.value }) : keyboard.height.value));
+  return useDerivedValue(() => liftHeight({ height: keyboard.height.value, state: keyboard.state.value, reportedHidden: reportedHidden.value }));
 }
 
 /** Reanimated's `KeyboardState.OPENING`. */
 const KEYBOARD_OPENING = 1;
-const ANDROID = Platform.OS === 'android';
 
 function AndroidKeyboardAvoider({ enabled = true, style, children, ...view }: KeyboardAvoiderProps) {
   const height = useKeyboardHeight();

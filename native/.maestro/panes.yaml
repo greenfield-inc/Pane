@@ -6,7 +6,7 @@ name: Pane list journeys
 - runFlow: subflows/signed-in.yaml
 - evalScript: ${output.pane = 'mae-' + Date.now().toString(36)}
 
-# Create from home's "+", then New Pane: repository and base branch default, pick an
+# Create from New Session's sheet, then Pane: repository and base branch default, pick an
 # agent, name the pane.
 - tapOn:
     id: home-new
@@ -36,9 +36,8 @@ name: Pane list journeys
     start: 5%, 50%
     end: 90%, 50%
     duration: 400
-# Search lists matching panes on home.
 - runFlow:
-    file: subflows/home-search.yaml
+    file: subflows/panes-search.yaml
     env:
       QUERY: ${output.pane}
 # Match the row by its status: the search field holds the name too.
@@ -80,7 +79,8 @@ name: Pane list journeys
     id: panes-search-clear
 - waitForAnimationToEnd
 
-# Delete it for good from Archived, under the All panes tile.
+# Delete it for good from Archived.
+- runFlow: subflows/go-back.yaml
 - runFlow:
     file: subflows/home-open.yaml
     env:

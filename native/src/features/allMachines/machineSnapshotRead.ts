@@ -1,5 +1,5 @@
 import type { NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionListResult } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionListResult, SessionActivity } from '@shared/types/orchestrationSession';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 import type { RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 
@@ -21,7 +21,7 @@ export function channelUnavailable(error: Error | null): boolean {
 }
 
 /**
- * One machine's lists from five reads. `previous` is its last answer: a Pane that was working
+ * One machine's lists from six reads. `previous` is its last answer: a Pane that was working
  * then and is idle now reads as Ready, and a read that failed keeps its last list and is named in
  * `missed`. `readOnly` says the phone is paired Read only, so the reads such a machine refuses
  * are answered here. Has no React or network of its own: the app passes reads made through a
@@ -38,7 +38,7 @@ export async function machineSnapshotFrom(read: MachineRead, readOnly: boolean, 
     missed.add(part);
     return last;
   });
-  const [projects, statuses, permissions, notify, sessions] = await Promise.all([
+  const [projects, statuses, permissions, notify, sessions, activity] = await Promise.all([
     read<ProjectWithPanes[]>('sessions:get-all-with-projects'),
     // Against the last read, so a Pane that finished between reads shows as Ready.
     optional('statuses', read<RunpaneWorkspaceStateResult>('runpane:workspace:state', [{}])
@@ -46,7 +46,9 @@ export async function machineSnapshotFrom(read: MachineRead, readOnly: boolean, 
     optional('permissions', answerUnlessRefused(readOnly, 'permission:getPending', () => read<PanePermissionRequest[]>('permission:getPending')), previous?.permissions),
     optional('notify', answerUnlessRefused(readOnly, 'notify:remote-snapshot', () => read<NotifySharedState>('notify:remote-snapshot')), previous?.notify),
     optional('sessions', read<OrchestrationSessionListResult>('orchestration-sessions:list').then(list => list.sessions), previous?.sessions),
+    // Who is working now is never kept from before: without an answer, rows go by their Panes' statuses.
+    read<SessionActivity[]>('orchestration-sessions:activity-list').catch(() => undefined),
   ]);
-  if (missed.size === 0) return { projects, statuses, permissions, notify, sessions };
-  return { projects, statuses, permissions, notify, sessions, missed: PARTS.filter(part => missed.has(part)) };
+  if (missed.size === 0) return { projects, statuses, permissions, notify, sessions, activity };
+  return { projects, statuses, permissions, notify, sessions, activity, missed: PARTS.filter(part => missed.has(part)) };
 }

@@ -106,7 +106,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
   /** What waits on the person in the row's Session or Pane that the phone hasn't shown yet. */
   fresh?: number;
   machine: Machine | undefined;
-  /** Starts the detail with the machine's name: for a list with no machine chips above it to pair a colour with a name. */
+  /** Starts the detail with the machine's name: for a list with nothing above it that pairs a colour with a name. */
   named?: boolean;
   currentKey: string;
   actions: CurrentMachineActions;
