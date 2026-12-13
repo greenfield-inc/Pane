@@ -284,7 +284,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
           />
           {/* A failed save swaps in for the destination line, in the same two-line box. */}
           {item.secretError ? (
-            <Text testID="notify-secret-error" variant="footnote" tone="danger" numberOfLines={2} style={{ height: 2 * theme.typography.footnote.lineHeight }} accessibilityLiveRegion="polite">
+            <Text testID="notify-secret-error" variant="footnote" tone="danger" style={{ minHeight: 2 * theme.typography.footnote.lineHeight }} accessibilityLiveRegion="polite">
               {item.secretError}
             </Text>
           ) : item.secret ? (
