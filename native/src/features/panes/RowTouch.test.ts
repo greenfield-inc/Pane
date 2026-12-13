@@ -6,65 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({ View: 'RCTView' }));
 
+import { fromNative, loadFabric, loadNative } from '@/testing/fabric';
+
 import { RowTouch } from './RowTouch';
 
-type Handle = object;
 type Touch = { x: number; y: number };
-interface Renderer { render(element: ReactElement | null, root: number, onDone: null, concurrent: boolean): void }
-interface PressabilityClass { new (config: object): { getEventHandlers(): object; reset(): void } }
+interface PressabilityClass { new (config: object): { getEventHandlers(): object } }
 
-const fromNative = createRequire(createRequire(import.meta.url).resolve('react-native/package.json'));
-const native = vi.hoisted(() => ({ handles: new Map<string, object>(), send: (_handle: object, _type: string, _event: object): void => undefined }));
+const phone = loadFabric({ measure: () => done => done(0, 0, 390, 80, 0, 0) });
 
-/** React Native's own renderer and press handling, with only the phone's side of them faked. */
-const { renderer, Pressability } = (() => {
-  vi.stubGlobal('__DEV__', true);
-  vi.stubGlobal('nativeFabricUIManager', {
-    unstable_DiscreteEventPriority: 2, unstable_ContinuousEventPriority: 8, unstable_DefaultEventPriority: 32, unstable_IdleEventPriority: 268435456,
-    unstable_getCurrentEventPriority: () => 32,
-    registerEventHandler: (send: typeof native.send) => { native.send = send; },
-    createNode: (_tag: number, _name: string, _root: number, props: { testID?: string } | null, handle: Handle) => {
-      if (props?.testID) native.handles.set(props.testID, handle);
-      return {};
-    },
-    cloneNode: () => ({}), cloneNodeWithNewChildren: () => ({}), cloneNodeWithNewProps: () => ({}), cloneNodeWithNewChildrenAndProps: () => ({}),
-    createChildSet: () => [], appendChild: () => undefined, appendChildToSet: () => undefined, completeRoot: () => undefined, setIsJSResponder: () => undefined,
-  });
-  const direct = (name: string) => ({ registrationName: `on${name}` });
-  const bubbling = (name: string) => ({ phasedRegistrationNames: { bubbled: `on${name}`, captured: `on${name}Capture` } });
-  const load = (file: string, code: string, modules: Record<string, unknown>) => {
-    const module = { exports: {} as Record<string, unknown> };
-    new Function('require', 'module', 'exports', code)((name: string) => {
-      if (name in modules) return modules[name];
-      if (name.startsWith('@babel/runtime')) return fromNative(name);
-      throw new Error(`${file} now needs ${name}: add it here.`);
-    }, module, module.exports);
-    return module.exports;
-  };
-  const payload = (attributes: object) => attributes;
-  const rendererFile = fromNative.resolve('react-native/Libraries/Renderer/implementations/ReactFabric-dev.js');
-  const fabric = load('The renderer', readFileSync(rendererFile, 'utf8'), {
-    'react-native/Libraries/ReactPrivate/ReactNativePrivateInitializeCore': {},
-    'react-native/Libraries/ReactPrivate/ReactNativePrivateInterface': {
-      ReactNativeViewConfigRegistry: {
-        customBubblingEventTypes: { topTouchStart: bubbling('TouchStart'), topTouchMove: bubbling('TouchMove'), topTouchEnd: bubbling('TouchEnd'), topTouchCancel: bubbling('TouchCancel') },
-        customDirectEventTypes: { topLayout: direct('Layout') },
-        get: (name: string) => ({ uiViewClassName: name, validAttributes: { testID: true } }),
-      },
-      RawEventEmitter: { emit: () => undefined },
-      deepFreezeAndThrowOnMutationInDev: payload,
-      createAttributePayload: payload, diffAttributePayloads: payload,
-      createPublicInstance: () => ({ measure: (done: (...box: number[]) => void) => done(0, 0, 390, 80, 0, 0) }),
-      createPublicRootInstance: () => ({}),
-      ReactFiberErrorDialog: { showErrorDialog: () => true },
-    },
-    react: createRequire(import.meta.url)('react'),
-    scheduler: fromNative('scheduler'),
-  });
+/** React Native's own press handling. */
+const Pressability = (() => {
   const fromExpo = createRequire(createRequire(import.meta.url).resolve('expo/package.json'));
   const babel = fromExpo('@babel/core') as { transformSync(code: string, options: object): { code: string } };
   const pressFile = fromNative.resolve('react-native/Libraries/Pressability/Pressability.js');
-  const press = load('Pressability', babel.transformSync(readFileSync(pressFile, 'utf8'), {
+  const press = loadNative('Pressability', babel.transformSync(readFileSync(pressFile, 'utf8'), {
     filename: pressFile, babelrc: false, configFile: false, presets: [fromExpo.resolve('babel-preset-expo')], caller: { name: 'metro', bundler: 'metro', platform: 'ios' },
   }).code, {
     '../../src/private/featureflags/ReactNativeFeatureFlags': { shouldPressibilityUseW3CPointerEventsForHover: () => false },
@@ -74,8 +30,8 @@ const { renderer, Pressability } = (() => {
     './PressabilityPerformanceEventEmitter.js': { emitEvent: () => undefined },
     invariant: (ok: unknown, message: string) => { if (!ok) throw new Error(message); },
   });
-  // SAFETY: React Native's renderer and class, loaded above from its own files.
-  return { renderer: fabric as unknown as Renderer, Pressability: press.default as PressabilityClass };
+  // SAFETY: React Native's class, loaded above from its own file.
+  return press.default as PressabilityClass;
 })();
 
 describe('a touch on a list row', () => {
@@ -92,13 +48,12 @@ describe('a touch on a list row', () => {
 
   const draw = (wrap: (row: ReactElement) => ReactElement) => {
     root += 10;
-    renderer.render(wrap(createElement('RCTView', { testID: 'row', ...new Pressability({ onPress, onLongPress }).getEventHandlers() })), root, null, false);
+    phone.render(wrap(createElement('RCTView', { testID: 'row', ...new Pressability({ onPress, onLongPress }).getEventHandlers() })), root, null, false);
     vi.runAllTimers();
   };
   const send = (type: string, { x, y }: Touch, down: boolean) => {
-    const handle = native.handles.get('row')!;
-    const touch = { identifier: 0, target: handle, pageX: x, pageY: y, locationX: x, locationY: y, timestamp: Date.now() };
-    native.send(handle, type, { ...touch, touches: down ? [touch] : [], changedTouches: [touch] });
+    const touch = { identifier: 0, target: 1, pageX: x, pageY: y, locationX: x, locationY: y, timestamp: Date.now() };
+    phone.send('row', type, { ...touch, touches: down ? [touch] : [], changedTouches: [touch] });
   };
   /** One finger down at the first point, through the others, and up at the last. */
   const finger = (...points: Touch[]) => {
