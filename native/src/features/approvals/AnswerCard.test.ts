@@ -30,6 +30,7 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unkn
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: false, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
+const { setBoxText } = await import('@/features/notify/replyDrafts');
 
 let count = 0;
 let item: NotifyItem;
@@ -98,4 +99,20 @@ it('offers no Send while the computer is away', () => {
   expect(find(`answer-send-${item.id}`)).toBeUndefined();
   expect(words('answer-offline')).toBe('You can answer when Mac mini is back online.');
   expect(find(`answer-recommended-${item.id}`, true)?.props.disabled).toBe(true);
+});
+
+it('holds an open question’s reply once the question is reworded, says so, and sends it when kept', () => {
+  const asked = { id: item.id, source: item.source, createdAt: 1, state: 'waiting', ui: 'ask' } as const;
+  item = { ...asked, title: 'Run it on staging?' };
+  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Yes, go ahead', undefined, item.title);
+  expect(find('answer-changed')).toBeUndefined();
+  item = { ...asked, title: 'Run it on production?' };
+  expect(words('answer-changed')).toContain('The question changed after you wrote this');
+  expect(words('answer-own-0')).toBe('Yes, go ahead');
+  press(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([]);
+  press('answer-changed-keep');
+  expect(find('answer-changed')).toBeUndefined();
+  press(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([{ picks: [], text: 'Yes, go ahead' }]);
 });

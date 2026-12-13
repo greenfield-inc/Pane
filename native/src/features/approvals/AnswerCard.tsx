@@ -17,6 +17,7 @@ import { showToast } from '@/ui/toast';
 
 import { answerBoxes, answersInPlace, approvalCount, leftLine, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
+import { ChangedLine } from './ChangedLine';
 import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
@@ -159,7 +160,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
         <View key={question.at} testID={`answer-question-${question.at}`} style={[styles.section, rule]}>
           {question.title ? <Text variant="callout" style={styles.question}>{question.title}</Text> : null}
           {question.why ? <Text testID={`answer-why-${question.at}`} selectable variant="footnote" tone="muted">{question.why}</Text> : null}
-          {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{leftLine(question)}</Text> : null}
+          {question.changed ? <ChangedLine onKeep={reply.keep} /> : !question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{leftLine(question)}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
               <OptionPill key={option.label} testID={`answer-option-${question.at}-${index}`} label={option.label} detail={option.detail} recommended={option.recommended} on={option.on} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />
@@ -187,9 +188,9 @@ function AnswerForm({ item }: { item: NotifyItem }) {
           <WordsLine testID="answer-reply" text={beside.text} empty="" onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
         </View>
       ) : null}
-      {stranded.map(({ box, text }) => (
+      {stranded.map(({ box, text, why }) => (
         <View key={box} testID="answer-stranded" style={[styles.section, rule]}>
-          <Text variant="footnote" tone="muted">You typed this before the question changed. It won’t be sent.</Text>
+          <Text variant="footnote" tone="muted">{`${why} It won’t be sent.`}</Text>
           <Text selectable variant="subhead">{text}</Text>
           <View style={styles.strandedActions}>
             <TextLink testID="answer-stranded-copy" title="Copy" onPress={() => void Clipboard.setStringAsync(text).then(() => showToast({ message: 'Copied' }))} />

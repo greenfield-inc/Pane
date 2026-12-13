@@ -12,7 +12,7 @@ import { CardSkeleton } from '@/features/home/BoardRows';
 
 import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
-import { useAnswering, useWanted } from './Answering';
+import { useAnswering, useRetitled, useWanted } from './Answering';
 import { boxStands, targetPosition } from './answerInPlace';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
@@ -44,6 +44,8 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     answering?.done();
   });
   useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
+  // An open question types into the shared reply box, which stands through a new title: its words stay there, held.
+  useRetitled(answering?.item, () => stopAnswering());
   // The composer and the keyboard take the lower half: the question being answered stays above them.
   const list = useRef<LegendListRef>(null);
   const keyboard = useKeyboardVisible();

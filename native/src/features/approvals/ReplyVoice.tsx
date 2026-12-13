@@ -7,22 +7,24 @@ import type { ReplyBoxName } from '@shared/approvalReply';
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
 
-import { addBoxWords, clearPick } from '../notify/replyDrafts';
+import { useItemOfCard } from '../notify/hooks';
+import { addWords, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
 
 type Voice = ReturnType<typeof useVoiceDictation>;
-interface Target { card: string; box: ReplyBoxName }
+interface Target { card: string; box: ReplyBoxName; landing: Landing }
 
 interface ReplyVoice {
   voice: Voice;
   /** The box the recording, or the last one, is for. */
   target: Target | null;
-  take: (target: Target) => void;
+  /** A recording for `place` starts now. */
+  take: (place: LandingPlace) => void;
   /** Sends a card, by its draft's key: the last one drawn when two screens show it. A card that has gone sends nothing. */
   senders: Map<string, (() => void)[]>;
 }
 
 const Context = createContext<ReplyVoice | null>(null);
-const nameOf = ({ card, box }: Target) => `${card}/${box}`;
+const nameOf = ({ card, box }: LandingPlace) => `${card}/${box}`;
 
 /**
  * Dictation for every approval's reply boxes, above the screens: leaving a card ends its recording
@@ -30,21 +32,29 @@ const nameOf = ({ card, box }: Target) => `${card}/${box}`;
  */
 export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<Target | null>(null);
+  const itemOf = useItemOfCard();
   const [senders] = useState(() => new Map<string, (() => void)[]>());
   // "Send when I stop" is for chats and terminals: an approval goes only when its own Send is pressed.
   const asked = useRef(false);
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
-    addBoxWords(target.card, target.box, words);
+    // Before a Send: it reads the card with the words on it, or with the pick back when nothing was heard.
+    if (words) target.landing.land(addWords(words));
+    else target.landing.end();
     if (send && asked.current) senders.get(target.card)?.at(-1)?.();
   });
+  // Refused, thrown away, nothing heard, or this computer left: no words are coming.
+  const ended = useEffectEvent(() => target?.landing.end());
+  useEffect(() => { if (voice.phase === 'idle') ended(); }, [voice.phase, target]);
+  useEffect(() => () => ended(), []);
+  const take = (place: LandingPlace) => setTarget({ card: place.card, box: place.box, landing: startLanding(place, () => itemOf(place.card)) });
   const shared: Voice = {
     ...voice,
     start: (mode, confirmMs) => { asked.current = false; return voice.start(mode, confirmMs); },
     finish: (send = false) => { if (send) asked.current = true; voice.finish(send); },
   };
   return (
-    <Context value={{ voice: shared, target, take: setTarget, senders }}>
+    <Context value={{ voice: shared, target, take, senders }}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       {children}
     </Context>
@@ -81,10 +91,10 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
   };
 }
 
-/** One box's dictation: idle unless the recording is its own. Starting one takes the pick off question `replaces`. */
-export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number): Voice {
+/** One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`). */
+export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number, asked?: string): Voice {
   const { voice, target, take } = useVoiceContext();
-  const here: Target = { card, box };
+  const here: LandingPlace = { card, box, replaces, asked };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });
@@ -92,7 +102,6 @@ export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number
   const claim = () => {
     if (voice.phase !== 'idle') return;
     take(here);
-    if (replaces !== undefined) clearPick(card, replaces);
     // The heard words take the text field's place. Closed while that still has focus: Android leaves its keyboard up over them after.
     Keyboard.dismiss();
   };

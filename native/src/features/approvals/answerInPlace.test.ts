@@ -95,7 +95,7 @@ describe('a question that changes', () => {
     expect(boxStands(several, box)).toBe(true);
     expect(boxStands(reworded, box)).toBe(false);
     expect(strandedWords(several, own('Three thumbnails'))).toEqual([]);
-    expect(strandedWords(reworded, own('Three thumbnails'))).toEqual([{ box, text: 'Three thumbnails' }]);
+    expect(strandedWords(reworded, own('Three thumbnails'))).toMatchObject([{ box, text: 'Three thumbnails' }]);
     expect(placedQuestions(reworded, ['Message'], own('Three thumbnails'))[1].answered).toBe(false);
   });
 
@@ -115,7 +115,7 @@ it('treats a reworded title as a new question on a card that asks one thing', ()
     expect(draftAnswer(asked, [], draft)).toEqual({ picks: [''], text: 'Yes, go ahead' });
     const reworded = { ...asked, title: 'Delete the table on production?' };
     expect(boxStands(reworded, box)).toBe(false);
-    expect(strandedWords(reworded, draft)).toEqual([{ box, text: 'Yes, go ahead' }]);
+    expect(strandedWords(reworded, draft)).toMatchObject([{ box, text: 'Yes, go ahead' }]);
     expect(draftAnswer(reworded, [], draft)).toBeNull();
   }
 });
