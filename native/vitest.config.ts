@@ -12,7 +12,5 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
-    // So a test that reads its styles can mock React Native under it.
-    server: { deps: { inline: [/react-native-marked/] } },
   },
 });
