@@ -5,7 +5,7 @@ import type { NotifyItem, NotifyRemoteCommand, NotifySharedState } from '@shared
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
-import { sendToMachine, useMachineCommand, useMachineQuery } from '@/daemon/machines';
+import { sendToMachine, useMachineCommand } from '@/daemon/machines';
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
 import { waitingQuestions } from './notifyQuestions';
@@ -55,14 +55,6 @@ export function useNotifyCommand(onAccepted?: (command: NotifyRemoteCommand) => 
 }
 
 /**
- * Another saved machine's questions, read without switching to it, refreshed every few seconds
- * while a sheet shows one. Off (and empty) for `null`.
- */
-export function useMachineNotifyShared(machine: RemotePaneConnectionProfile | null) {
-  return useMachineQuery<NotifySharedState>(machine, SNAPSHOT, [], { refetchInterval: 5_000 });
-}
-
-/**
  * Answers and Undo for another saved machine's question, sent straight to it the way alert
  * buttons answer, so the phone stays on the machine it's on.
  */
@@ -75,7 +67,7 @@ export function useMachineNotifyCommand(machine: RemotePaneConnectionProfile | n
       await send(machine, 'notify:remote-command', [command], `Your answer may have reached ${machine.label}. Check the question before answering again.`);
     },
     onSuccess: (_result, [command]) => onAccepted?.(command),
-    // The question leaves the sheet and All machines once its machine says so.
+    // The question leaves All machines once its machine says so.
     onSettled: () => (machine ? queryClient.invalidateQueries({ queryKey: [machine.id] }) : undefined),
   });
 }

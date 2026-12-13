@@ -14,7 +14,7 @@ vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) 
 vi.mock('@/ui', () => ({ Button: 'Button', Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
 vi.mock('@/features/home/HomeNotes', () => ({ OfflineNote: 'OfflineNote' }));
-vi.mock('@/features/notify/NotifySheet', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
+vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: 'UploadReceipts' }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
@@ -27,7 +27,7 @@ vi.mock('./ReplyUploads', () => ({}));
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 vi.mock('./StrandedWords', () => ({ StrandedWords: 'StrandedWords' }));
 
-const { QuestionsFooter, QuestionsPart } = await import('./QuestionsPart');
+const { ElsewhereLines, QuestionsFooter, QuestionsPart } = await import('./QuestionsPart');
 const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 /** The full approval's questions and its footer, drawn as they stand. */
@@ -63,4 +63,9 @@ it('holds the reply to an open question that was reworded, says so, and sends it
   expect(find(reworded, 'answer-changed')).toBeUndefined();
   press(reworded, 'notify-reply-send');
   expect(phone.sent).toBe(1);
+});
+
+it('says an agent’s prompt is only in its terminal now, once the agent stopped waiting on Pane', () => {
+  const prompt: NotifyItem = { id: 'q2', ui: 'options', title: 'Run it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No', inTerminal: true } };
+  expect(textOf(draw(createElement(ElsewhereLines, { item: prompt, beside: false })).find(element => element.props.testID === 'approval-read-only'))).toBe('Claude is asking in the terminal now. Open the Pane to answer.');
 });

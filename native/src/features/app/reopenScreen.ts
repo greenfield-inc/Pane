@@ -17,12 +17,12 @@ export interface ScreenToReopen {
 // Routes presented as sheets or modals in `app/_layout.tsx`, and New, which covers the screen: they sit over the open screen and are not one themselves.
 const SHEETS = new Set([
   'connect', 'open', 'scan', 'pair', 'new', 'menu', 'sort-approvals', 'recent', 'machine/connect', 'settings/shortcut', 'hosts/add',
-  'notify/[notifyId]', 'pane/[paneId]/permission', 'pane/[paneId]/notify', 'pane/[paneId]/new-panel',
+  'pane/[paneId]/permission', 'pane/[paneId]/new-panel',
 ]);
 // Of those, the ones presented as a sheet over the screen under it (`presentation: 'formSheet'`): that screen steps back.
 const FORM_SHEETS = new Set([
   'menu', 'sort-approvals', 'recent', 'share', 'machine/connect',
-  'notify/[notifyId]', 'pane/[paneId]/permission', 'pane/[paneId]/notify', 'pane/[paneId]/new-panel',
+  'pane/[paneId]/permission', 'pane/[paneId]/new-panel',
 ]);
 // Never replayed: the signed-out screen, the camera, a pairing prompt (its code works once) and the link router.
 const NOT_REOPENED = new Set(['connect', 'scan', 'pair', 'open']);

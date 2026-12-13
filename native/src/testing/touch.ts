@@ -12,6 +12,16 @@ interface PressabilityClass { new (config: object): { configure(config: object):
 const fromNative = createRequire(createRequire(import.meta.url).resolve('react-native/package.json'));
 const native = { handles: new Map<string, object>(), send: (_handle: object, _type: string, _event: object): void => undefined };
 
+interface Node { handle: Handle }
+interface Named { testID?: string }
+/** Keeps which view has each test ID, also when a redraw gives a view another one. */
+function named(node: Node, props: Named | null): Node {
+  if (!props?.testID) return node;
+  for (const [testID, handle] of native.handles) if (handle === node.handle) native.handles.delete(testID);
+  native.handles.set(props.testID, node.handle);
+  return node;
+}
+
 /** React Native's own renderer and press handling, with only the phone's side of them faked. */
 const { renderer, Pressability } = (() => {
   vi.stubGlobal('__DEV__', true);
@@ -19,11 +29,8 @@ const { renderer, Pressability } = (() => {
     unstable_DiscreteEventPriority: 2, unstable_ContinuousEventPriority: 8, unstable_DefaultEventPriority: 32, unstable_IdleEventPriority: 268435456,
     unstable_getCurrentEventPriority: () => 32,
     registerEventHandler: (send: typeof native.send) => { native.send = send; },
-    createNode: (_tag: number, _name: string, _root: number, props: { testID?: string } | null, handle: Handle) => {
-      if (props?.testID) native.handles.set(props.testID, handle);
-      return {};
-    },
-    cloneNode: () => ({}), cloneNodeWithNewChildren: () => ({}), cloneNodeWithNewProps: () => ({}), cloneNodeWithNewChildrenAndProps: () => ({}),
+    createNode: (_tag: number, _name: string, _root: number, props: Named | null, handle: Handle) => named({ handle }, props),
+    cloneNode: (node: Node) => node, cloneNodeWithNewChildren: (node: Node) => node, cloneNodeWithNewProps: named, cloneNodeWithNewChildrenAndProps: (node: Node, ...rest: unknown[]) => named(node, rest.at(-1) as Named | null),
     createChildSet: () => [], appendChild: () => undefined, appendChildToSet: () => undefined, completeRoot: () => undefined, setIsJSResponder: () => undefined,
   });
   const direct = (name: string) => ({ registrationName: `on${name}` });
@@ -49,7 +56,7 @@ const { renderer, Pressability } = (() => {
       },
       RawEventEmitter: { emit: () => undefined },
       deepFreezeAndThrowOnMutationInDev: payload,
-      createAttributePayload: payload, diffAttributePayloads: payload,
+      createAttributePayload: payload, diffAttributePayloads: (_before: object, after: object) => after,
       createPublicInstance: () => ({ measure: (done: (...box: number[]) => void) => done(0, 0, 390, 80, 0, 0) }),
       createPublicRootInstance: () => ({}),
       ReactFiberErrorDialog: { showErrorDialog: () => true },
@@ -114,3 +121,16 @@ export function finger(testID: string, ...points: Touch[]): void {
   touch(testID, 'topTouchEnd', points.at(-1)!);
   vi.advanceTimersByTime(200);
 }
+
+/** Sideways drags on it, longer than a slip: there, back, and out and back again. */
+export function dragSideways(testID: string): void {
+  finger(testID, { x: 100, y: 40 }, { x: 108, y: 40 }, { x: 140, y: 42 }, { x: 180, y: 44 });
+  finger(testID, { x: 180, y: 40 }, { x: 140, y: 42 }, { x: 100, y: 44 });
+  finger(testID, { x: 100, y: 40 }, { x: 160, y: 40 }, { x: 100, y: 40 });
+  vi.advanceTimersByTime(1_000);
+}
+
+export const tap = (testID: string) => finger(testID, { x: 100, y: 40 });
+
+/** A tap whose finger slips a few points. */
+export const slippedTap = (testID: string) => finger(testID, { x: 100, y: 40 }, { x: 108, y: 42 });

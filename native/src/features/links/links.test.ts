@@ -312,6 +312,17 @@ describe('linkHref', () => {
     expect(href('pane://glasses')).toBe('/settings/glasses');
   });
 
+  it('opens the approval’s page from an old link to a question’s sheet, or Approvals when it names no question', () => {
+    const href = (link: string) => linkHref(parseIncomingLink(link));
+    expect(href('pane://notify/q%201?host=box')).toBe('/open?host=box&notifyId=q%201');
+    expect(href('pane://notify/q%201')).toBe('/approval/q%201');
+    expect(href('pane://pane/p1/notify?notifyId=q1')).toBe('/approval/q1');
+    expect(href('pane://pane/p1/notify?notifyId=q1&host=box')).toBe('/open?host=box&notifyId=q1');
+    expect(href('pane://pane/p1/notify')).toBe('/approvals');
+    expect(href('pane://notify/')).toBe('/approvals');
+    expect(href('pane://notify/%E0')).toBe('/approvals');
+  });
+
   it('leaves a link it does not know to Expo Router', () => {
     expect(linkHref(parseIncomingLink('pane://somewhere-else'))).toBeNull();
   });

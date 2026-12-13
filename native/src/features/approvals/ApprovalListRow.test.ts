@@ -46,6 +46,14 @@ it('cuts a long reason after two lines, and opens the approval from it', () => {
   expect(opened).toHaveBeenCalledOnce();
 });
 
+it('says an agent’s prompt is only in its terminal now, once the agent stopped waiting on Pane', () => {
+  const words = 'Claude is asking in the terminal now. Open the Pane to answer.';
+  const prompt: NotifyItem = { ...item, choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No' } };
+  const said = (shown: NotifyItem) => row(shown).filter(element => element.type === 'Text' as never).map(textOf);
+  expect(said(prompt)).not.toContain(words);
+  expect(said({ ...prompt, agentPrompt: { yes: 'Yes', no: 'No', inTerminal: true } })).toContain(words);
+});
+
 afterEach(() => vi.useRealTimers());
 
 it('takes an Undo while the rest of the list is changing, once its own row has stood still', () => {

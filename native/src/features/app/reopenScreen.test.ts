@@ -82,7 +82,7 @@ describe('reopening the screens a restart closed', () => {
   });
 
   it('stops at a Pane that is gone: the screens under it reopen, it and what was over it do not', () => {
-    rememberScreen('host-a', root(home, { name: 'panes/[section]', params: { section: 'sessions' } }, pane, { name: 'pane/[paneId]/notify', params: { paneId: 'p1', notifyId: 'n1' } }));
+    rememberScreen('host-a', root(home, { name: 'panes/[section]', params: { section: 'sessions' } }, pane, { name: 'pane/[paneId]/permission', params: { paneId: 'p1' } }));
 
     expect(takeScreensToReopen('host-a', paneId => paneId !== 'p1')).toEqual([{ pathname: '/panes/[section]', params: { section: 'sessions' } }]);
   });
@@ -114,7 +114,7 @@ describe('telling whether a screen closed', () => {
 
   it('is true when Back closes the top screen or a sheet over it', () => {
     expect(closedAny(root({ ...home, key: 'h' }, keyed('a')), root({ ...home, key: 'h' }))).toBe(true);
-    expect(closedAny(root({ ...home, key: 'h' }, keyed('a'), { name: 'pane/[paneId]/notify', key: 's' }), root({ ...home, key: 'h' }, keyed('a')))).toBe(true);
+    expect(closedAny(root({ ...home, key: 'h' }, keyed('a'), { name: 'pane/[paneId]/permission', key: 's' }), root({ ...home, key: 'h' }, keyed('a')))).toBe(true);
   });
 
   it('is true when Home replaces the open screen with another', () => {

@@ -7,7 +7,7 @@ import { canClose, canOverride, canReopen } from '@shared/approvalReceipts';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { useNotifyCommand } from '@/features/notify/hooks';
-import { accepted, QuestionForm, type QuestionAction } from '@/features/notify/NotifySheet';
+import { accepted, QuestionForm, type QuestionAction } from '@/features/notify/QuestionForm';
 import { Notice } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
 import { Button, Icon, pressedOpacity, Text, TextField } from '@/ui';

@@ -1,9 +1,10 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 
 import type { NotifyItem } from '@shared/types/notify';
 
 import { OfflineNote } from '@/features/home/HomeNotes';
 import { askCard, clearSentDraft, draftOf, useApprovalReply, useReplyDraft } from '@/features/notify/replyDrafts';
+import { RowTouch } from '@/features/panes/RowTouch';
 
 import { useAnsweringState } from './Answering';
 import { askAnswer } from './approvalRules';
@@ -33,9 +34,9 @@ export function AskBox({ item }: { item: NotifyItem }) {
   if (!live) return <OfflineNote testID="ask-offline" text="You can ask when it’s back online." />;
   const canSend = uploads.copying.length === 0 && (askAnswer(item, draft.text) !== null || (voice.phase !== 'idle' && voice.phase !== 'starting'));
   return (
-    <View style={styles.box}>
+    <RowTouch style={styles.box}>
       <ReplyBox testID="approval-ask" card={card} box="reply" label="Ask about this approval" placeholder="Ask about this approval" canSend={canSend} busy={ask.busy} uploads={item.source.paneId === undefined ? undefined : uploads} onSend={() => { if (!voice.finishAndSend()) ask.send(); }} />
-    </View>
+    </RowTouch>
   );
 }
 

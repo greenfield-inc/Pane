@@ -1,9 +1,9 @@
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
+import { notifyAnswerCommand, type NotifyItem } from '@shared/types/notify';
 
-import { NotifySheet } from './NotifySheet';
+import { accepted, QuestionForm, ReplyStatusLines, RevisionLines } from './QuestionForm';
 import { setBoxText } from './replyDrafts';
 
 // Rendered without a native renderer: hooks hold their first value, and each
@@ -15,13 +15,9 @@ vi.mock('react', async (importOriginal) => ({
   useSyncExternalStore: <T>(_subscribe: unknown, read: () => T) => read(),
 }));
 vi.mock('react-native', () => ({ Pressable: 'Pressable', View: 'View', StyleSheet: { create: <T>(styles: T) => styles } }));
-vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: { Success: 'success' } }));
-vi.mock('expo-router', () => ({ router: { back: () => undefined, push: () => undefined } }));
-vi.mock('@/auth/hostsStore', () => ({ useHostsStore: (select: (state: { profiles: [] }) => unknown) => select({ profiles: [] }) }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1' } }) }));
-vi.mock('@/features/panes/PaneKit', () => ({ DialogSection: 'DialogSection', DialogSheet: 'DialogSheet', Notice: 'Notice', SheetButton: 'SheetButton' }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: { lg: 12 }, colors: {}, typography: { footnote: { lineHeight: 16 } }, uiScale: 1 }) }));
-vi.mock('@/ui', () => ({ Icon: 'Icon', Skeleton: 'Skeleton', SkeletonSwap: 'SkeletonSwap', Text: 'Text', TextField: 'TextField' }));
+vi.mock('@/ui', () => ({ Icon: 'Icon', Text: 'Text', TextField: 'TextField' }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/approvals/ReplyBox', () => ({ ReplyBox: 'ReplyBox' }));
 const phone = vi.hoisted((): { copies: { state: string }[]; phase: string; finishAndSend: () => boolean; deliver: () => void } => ({ copies: [], phase: 'idle', finishAndSend: () => false, deliver: () => undefined }));
@@ -39,7 +35,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 
-const { shared, command } = vi.hoisted(() => {
+const { items, command } = vi.hoisted(() => {
   const secret: NotifyItem = {
     id: 'q-secret', ui: 'secret', title: 'Stripe test secret key', state: 'waiting', createdAt: 1_000,
     source: { paneId: 'pane-1', name: 'auth-refactor', agent: 'Claude' },
@@ -71,15 +67,8 @@ const { shared, command } = vi.hoisted(() => {
     source: { paneId: 'pane-1', name: 'labels', agent: 'Claude' },
     choices: [{ label: 'Send it', recommended: true }, { label: 'Change something', needsText: true }],
   };
-  const shared: NotifySharedState = { machine: 'Work Mac', epoch: 'e1', revision: 1, enabled: true, queue: ['q-secret', 'q-trains', 'q-both', 'q-loop', 'q-lease'], hidden: [], items: [secret, trains, both, refreshed, lease, words] };
-  return { shared, command: { isPending: false, isError: false, mutate: vi.fn(), mutateAsync: vi.fn(() => Promise.resolve()) } };
+  return { items: [secret, trains, both, refreshed, lease, words], command: { mutateAsync: vi.fn<(sent: unknown) => Promise<void>>(() => Promise.resolve()) } };
 });
-vi.mock('./hooks', () => ({
-  useNotifyShared: () => ({ data: shared, isPending: false, isError: false }),
-  useMachineNotifyShared: () => ({ data: undefined, isPending: false, isError: false }),
-  useNotifyCommand: () => command,
-  useMachineNotifyCommand: () => command,
-}));
 
 type Props = Record<string, unknown>;
 
@@ -93,9 +82,25 @@ function elements(node: ReactNode | unknown, found: ReactElement<Props>[] = []):
   return found;
 }
 
-describe('NotifySheet', () => {
+/** A question's controls with its update and reply lines, as the approval's page and Autopilot's card put them together. */
+function drawn(id: string): ReactElement<Props>[] {
+  const item = items.find(candidate => candidate.id === id);
+  if (!item) throw new Error(`No question ${id}`);
+  return elements([
+    createElement(RevisionLines, { item }),
+    createElement(ReplyStatusLines, { item }),
+    createElement(QuestionForm, {
+      item,
+      busy: false,
+      answer: value => accepted(command.mutateAsync([notifyAnswerCommand(item, value)])),
+      children: ({ fields, actions }) => [fields, actions.map(action => createElement('Action', { ...action, key: action.testID }))],
+    }),
+  ]);
+}
+
+describe('a secret', () => {
   it('asks for a secret in a secure field, and sends a multi-line value to the computer', () => {
-    const tree = elements(createElement(NotifySheet, { notifyId: 'q-secret' }));
+    const tree = drawn('q-secret');
     const field = tree.find(element => element.props.testID === 'notify-secret');
     expect(field?.type).toBe('TextField');
     expect(field?.props.secureTextEntry).toBe(true);
@@ -105,8 +110,8 @@ describe('NotifySheet', () => {
   });
 });
 
-describe('NotifySheet lease cards', () => {
-  const tree = () => elements(createElement(NotifySheet, { notifyId: 'q-lease' }));
+describe('a lease', () => {
+  const tree = () => drawn('q-lease');
   const byId = (testID: string) => tree().find(element => element.props.testID === testID);
 
   it('lists each name with its reference, where and how long, and why the last try failed', () => {
@@ -125,12 +130,12 @@ describe('NotifySheet lease cards', () => {
   });
 });
 
-describe('NotifySheet replies (P7)', () => {
+describe('picks and replies (P7)', () => {
   const byId = (tree: ReactElement<Props>[], testID: string) => tree.filter(element => element.props.testID === testID);
   const text = (element: ReactElement<Props> | undefined) => element?.props.children;
 
   it('shows a revised approval’s What changed and "Updated · ready again", and marks a reworded choice', () => {
-    const tree = elements(createElement(NotifySheet, { notifyId: 'q-trains' }));
+    const tree = drawn('q-trains');
     expect(text(byId(tree, 'notify-reply-state')[0])).toBe('Updated · ready again');
     expect(text(byId(tree, 'notify-revision-asked')[0])).toBe('You asked: “Can it be undone?”');
     expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Added an undo step']);
@@ -138,24 +143,24 @@ describe('NotifySheet replies (P7)', () => {
   });
 
   it('shows an update that answers no question without "You asked"', () => {
-    const tree = elements(createElement(NotifySheet, { notifyId: 'q-loop' }));
+    const tree = drawn('q-loop');
     expect(byId(tree, 'notify-revision-asked')).toEqual([]);
     expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Two more deals']);
   });
 
   it('picks a tapped option without sending it, sends it with Send, and forgets it once the computer took it', async () => {
     command.mutateAsync.mockClear();
-    const sheet = () => elements(createElement(NotifySheet, { notifyId: 'q-trains' }));
-    const press = (testID: string) => (byId(sheet(), testID)[0]?.props.onPress as () => void)();
-    const picked = () => byId(sheet(), 'notify-choice-0')[0]?.props.accessibilityState;
-    const replyBox = () => byId(sheet(), 'notify-reply')[0];
+    const form = () => drawn('q-trains');
+    const press = (testID: string) => (byId(form(), testID)[0]?.props.onPress as () => void)();
+    const picked = () => byId(form(), 'notify-choice-0')[0]?.props.accessibilityState;
+    const replyBox = () => byId(form(), 'notify-reply')[0];
     expect(replyBox()?.props.canSend).toBe(false);
     press('notify-choice-0');
     expect(command.mutateAsync).not.toHaveBeenCalled();
     expect(picked()).toEqual({ checked: true, disabled: false });
     expect(replyBox()?.props.canSend).toBe(true);
     (replyBox()?.props.onSend as () => void)();
-    // q-trains is at its second version: the answer says which one the sheet showed.
+    // q-trains is at its second version: the answer says which one was on screen.
     expect(command.mutateAsync).toHaveBeenCalledWith([{ type: 'answer', id: 'q-trains', answer: { picks: ['Yes, turn it on'] }, version: 2 }]);
     await Promise.resolve();
     await Promise.resolve();
@@ -163,20 +168,20 @@ describe('NotifySheet replies (P7)', () => {
   });
 
   it('opens a picked option’s own box when it needs words, and holds Send until there are some', () => {
-    const sheet = () => elements(createElement(NotifySheet, { notifyId: 'q-words' }));
-    expect(byId(sheet(), 'notify-words-0')).toEqual([]);
-    (byId(sheet(), 'notify-choice-1')[0]?.props.onPress as () => void)();
-    const box = byId(sheet(), 'notify-words-0')[0];
+    const form = () => drawn('q-words');
+    expect(byId(form(), 'notify-words-0')).toEqual([]);
+    (byId(form(), 'notify-choice-1')[0]?.props.onPress as () => void)();
+    const box = byId(form(), 'notify-words-0')[0];
     expect(box?.props).toMatchObject({ label: 'Change something', canSend: false });
     setBoxText(box?.props.card as string, box?.props.box as string, 'Say by Friday');
-    expect(byId(sheet(), 'notify-words-0')[0]?.props.canSend).toBe(true);
+    expect(byId(form(), 'notify-words-0')[0]?.props.canSend).toBe(true);
   });
 
   it('holds every Send while a file is copying, and sends once a dictation’s words are in', () => {
     command.mutateAsync.mockClear();
-    const sheet = () => elements(createElement(NotifySheet, { notifyId: 'q-words' }));
-    const box = () => byId(sheet(), 'notify-words-0')[0];
-    const pick = byId(sheet(), 'notify-choice-1')[0]?.props;
+    const form = () => drawn('q-words');
+    const box = () => byId(form(), 'notify-words-0')[0];
+    const pick = byId(form(), 'notify-choice-1')[0]?.props;
     if (!(pick?.accessibilityState as { checked: boolean }).checked) (pick?.onPress as () => void)();
     const { card, box: name } = box()?.props as { card: string; box: string };
     setBoxText(card, name, 'Say by Friday');
@@ -202,7 +207,7 @@ describe('NotifySheet replies (P7)', () => {
   });
 
   it('shows each of several questions with its choices, and how the last reply was taken', () => {
-    const tree = elements(createElement(NotifySheet, { notifyId: 'q-both' }));
+    const tree = drawn('q-both');
     expect(byId(tree, 'notify-question-0')).toHaveLength(1);
     expect(byId(tree, 'notify-question-1')).toHaveLength(1);
     expect(byId(tree, 'notify-choice-0-1')).toHaveLength(1);

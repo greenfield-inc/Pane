@@ -5,7 +5,7 @@ import { mainTabLink, type NotifyChoice, type NotifyItem } from '@shared/types/n
 
 import { Focusable } from '@/features/controller/Focusable';
 import { OfflineNote } from '@/features/home/HomeNotes';
-import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
+import { ReplyStatusLines, RevisionLines } from '@/features/notify/QuestionForm';
 import { inTerminalMessage, replyStatus } from '@/features/notify/notifyQuestions';
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
