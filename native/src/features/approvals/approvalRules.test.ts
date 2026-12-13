@@ -101,3 +101,9 @@ describe('askAnswer', () => {
     expect(askAnswer({ ...several, optionsOnly: true }, 'Why?')).toBeNull();
   });
 });
+
+it('opens a 1Password lease rather than answering it from the list, and takes no question about it', () => {
+  const lease = item({ ui: 'approve', lease: { project: 'acme-web', names: ['MADE_UP_KEY'], durationMs: 60_000 } as unknown as NotifyItem['lease'] });
+  expect(rowAnswers(lease).kind).toBe('open');
+  expect(canAsk(lease)).toBe(false);
+});
