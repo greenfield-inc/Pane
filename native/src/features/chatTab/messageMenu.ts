@@ -30,5 +30,3 @@ export function messageMenu(text: string, onSelect: (text: string) => void) {
     },
   };
 }
-
-export type MessageMenu = ReturnType<typeof messageMenu>;
