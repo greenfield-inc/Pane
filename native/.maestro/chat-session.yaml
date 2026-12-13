@@ -27,8 +27,8 @@ name: Session chat
     visible: "Worked for .* · .*"
     timeout: 30000
 - assertNotVisible: "Step 1"
-- tapOn:
-    id: chat-fold
+# Only the newest turn shows its time, so an older one is never opened instead.
+- tapOn: "Worked for .* · .*"
 - assertVisible:
     id: chat-step-explore
 # The Session's Panes open from its ••• menu.
