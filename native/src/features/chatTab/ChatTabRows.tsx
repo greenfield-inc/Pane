@@ -16,6 +16,7 @@ import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 
+import { CHAT_LINE_HEIGHT } from './chatLine';
 import { fingerMoved } from './fingerMoved';
 import { messageMenu } from './messageMenu';
 
@@ -48,7 +49,7 @@ function Markdown({ text, copy = text, actions }: { text: string; copy?: string;
   const menu = messageMenu(copy, actions.onSelectText);
   const renderer = useLinkRenderer(renderCodeBlock, menu.accessibility);
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: {
-    text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: 24 * theme.uiScale },
+    text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: CHAT_LINE_HEIGHT * theme.uiScale },
     link: { color: theme.chat.foreground, textDecorationLine: 'underline' },
     codespan: { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily, fontSize: 14 * theme.uiScale, fontStyle: 'normal', fontWeight: '400' },
     code: { backgroundColor: theme.chat.muted, borderRadius: 8, padding: 10 },
@@ -132,7 +133,7 @@ const NO_SKILLS: ReadonlySet<string> = new Set();
 function UserText({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
   const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.mark };
-  return <Text style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
+  return <Text style={{ color: theme.chat.foreground, lineHeight: CHAT_LINE_HEIGHT }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
     const { reference } = segment;
     if (!reference) return segment.text;
     if (reference.kind !== 'file' || !actions.onOpenFile) return <Text key={segment.start} style={tint}>{segment.text}</Text>;
