@@ -28,6 +28,7 @@ import { useObservedContentBox } from '../../hooks/useObservedContentBox';
 import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { OuterResizeSeparator } from '../ui/OuterResizeSeparator';
 import { Bone, Skeleton, TextBone, LoadingStatus, useSkeletonHold } from '../ui/Skeleton';
+import { useDraftPlace } from '../chatTab/useKeptDraft';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
 import { AWAY_BLOCK, controlLine, ITEMS_BLOCK, LOG_BLOCK, queuedControlLabel } from '../../../../shared/autopilotTranscript';
 
@@ -309,6 +310,7 @@ export function AutopilotView() {
   const pending = useAutopilotStore((state) => state.pending);
   const { holding, reveal } = useSkeletonHold(!snapshot);
   const machine = useActiveMachineStore((state) => state.machine);
+  const draftPlace = useDraftPlace(snapshot?.panelId, 'autopilot');
   const navigateToSessions = useNavigationStore((state) => state.navigateToSessions);
   const approvalOpen = useApprovalColumnStore((state) => state.open.autopilot !== undefined);
   useStackKeys(approvalOpen);
@@ -362,6 +364,7 @@ export function AutopilotView() {
                   client={window.electronAPI.chatTab}
                   machine={machine}
                   placeholder="Message Autopilot…"
+                  draftPlace={draftPlace}
                   rendering={RENDERING}
                   // Stopped on purpose (before Start): the Start card above stands in for the stopped notice.
                   stoppedNotice={<span hidden />}
