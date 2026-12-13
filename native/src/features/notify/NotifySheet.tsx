@@ -419,7 +419,7 @@ export function RevisionLines({ item }: { item: NotifyItem }) {
 }
 
 /** The desktop's held line: a check and what was sent. */
-export function SentLine({ summary }: { summary?: string }) {
+function SentLine({ summary }: { summary?: string }) {
   const theme = useTheme();
   return (
     <View testID="notify-sent" style={styles.sent}>

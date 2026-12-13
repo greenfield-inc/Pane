@@ -36,7 +36,6 @@ export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing:
             <Text variant="rowValue" style={styles.bold} selectable>{answer}</Text>
           </View>
         ))}
-        {item.closed?.reason ? <View style={[styles.answer, { borderTopColor: colors.border }]}><Text testID="notify-closed" variant="rowValue" selectable>{item.closed.reason}</Text></View> : null}
       </View>
       {receipts.map(line => <Text key={line} testID="approval-receipt" variant="rowDetail" tone="secondary" selectable>{line}</Text>)}
       <ApprovalActions item={item} />

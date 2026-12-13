@@ -7,7 +7,7 @@ import { mainTabLink, type NotifyChoice, type NotifyItem } from '@shared/types/n
 import { Focusable } from '@/features/controller/Focusable';
 import { OfflineNote } from '@/features/home/HomeNotes';
 import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
-import { inTerminalMessage } from '@/features/notify/notifyQuestions';
+import { inTerminalMessage, replyStatus } from '@/features/notify/notifyQuestions';
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Button, Icon, pressedOpacity, Text } from '@/ui';
@@ -47,6 +47,7 @@ export function QuestionsPart({ item, reply, at, busy, beside, onAt }: { item: N
   const together = replyBesideAnswers(item, reply.draft);
   if (!question) return null;
   const title = item.questions?.length ? asked?.title : undefined;
+  const noted = Boolean(item.readyAgain || replyStatus(item) || mainTabLink(item.links));
   const choices: (NotifyChoice & { on: boolean; recommended?: boolean })[] = question.options.map(option => ({ ...asked?.choices.find(choice => choice.label === option.label), ...option }));
   const pick = (label: string, on: boolean) => {
     if (item.ui === 'ask') return reply.type('reply', on ? '' : label);
@@ -67,7 +68,7 @@ export function QuestionsPart({ item, reply, at, busy, beside, onAt }: { item: N
           ))}
         </View>
       ) : <View style={styles.gap} />}
-      <View style={styles.notes}>
+      <View style={[styles.notes, noted && styles.noted]}>
         <ActInButton item={item} beside={beside} />
         <ReplyStatusLines item={item} />
         {item.readyAgain ? <RevisionLines item={item} /> : null}
@@ -138,7 +139,7 @@ export function ElsewhereLines({ item, beside }: { item: NotifyItem; beside: boo
 }
 
 /** The tab the asker says the person must act in (a worker's --act-in), as the card's main action. */
-export function ActInButton({ item, beside }: { item: NotifyItem; beside: boolean }) {
+function ActInButton({ item, beside }: { item: NotifyItem; beside: boolean }) {
   const theme = useTheme();
   const link = mainTabLink(item.links);
   if (!link || item.state !== 'waiting') return null;
@@ -210,6 +211,7 @@ const styles = StyleSheet.create({
   step: { flex: 1 },
   bar: { height: 4, borderRadius: 2 },
   notes: { paddingHorizontal: 16, gap: 10 },
+  noted: { paddingBottom: 14 },
   question: { paddingHorizontal: 16, paddingBottom: 12, gap: 3 },
   title: { fontWeight: '700', letterSpacing: -0.2, lineHeight: 25 },
   detail: { paddingHorizontal: 16, paddingBottom: 12, gap: 6 },

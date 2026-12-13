@@ -13,7 +13,7 @@ name: Answer a Notify question
       id: approvals-section
     timeout: 20000
 - tapOn:
-    id: "notify-row-.*"
+    id: "notify-row-[^-]+(-[^-]+){4}"
 - extendedWaitUntil:
     visible:
       id: approval-card
@@ -28,8 +28,10 @@ name: Answer a Notify question
     id: notify-reply-send
 - assertVisible:
     id: notify-sent
-# Once the agent has it, the screen goes back to Approvals (nothing else waits), which is empty.
+# It stays, showing what was sent, until the person goes on; nothing else waits here.
+- tapOn:
+    id: approval-back
 - extendedWaitUntil:
     notVisible:
-      id: approvals-section
+      id: "notify-row-.*"
     timeout: 15000
