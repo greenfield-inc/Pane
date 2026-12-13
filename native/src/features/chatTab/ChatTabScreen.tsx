@@ -42,7 +42,7 @@ import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
-import { onChatImageAdded, takeChatImages } from './chatAddedImages';
+import { onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
 
@@ -214,12 +214,20 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   });
   // The draft lives with the host's viewer (it survives leaving the tab); the composer starts from it.
   useEffect(() => { runtime.thread.composer.setText(viewer.snapshot().draft); }, [runtime, viewer]);
-  // Images the device tab's Screenshot to chat added go into the composer, unsent.
+  // What the device tab's Screenshot to chat, or a New Session whose first message wasn't sent, added goes into the composer, unsent.
   useEffect(() => {
-    const take = () => { for (const image of takeChatImages(panelId)) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined); };
+    const take = () => {
+      const { text, images } = takeChatDraftAddition(panelId);
+      if (text) {
+        const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
+        viewer.setDraft(next);
+        runtime.thread.composer.setText(next);
+      }
+      for (const image of images) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined);
+    };
     take();
-    return onChatImageAdded(take);
-  }, [runtime, panelId]);
+    return onChatDraftAdded(take);
+  }, [runtime, viewer, panelId]);
 
   const draftChanged = (text: string) => {
     const previous = snapshot.draft;

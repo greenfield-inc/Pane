@@ -45,3 +45,12 @@ describe('Create New first message delivery (T-63)', () => {
     expect(textBlocked({ ...windows, here: false, machineName: 'win-box' })).toMatch(/^On win-box .* on win-box,/);
   });
 });
+
+describe('a phone, which sends images to the machine itself', () => {
+  const there: FirstMessageTarget = { ...here, here: false, imagesAnywhere: true, chatTabsHere: false, machineName: 'Mac mini' };
+  it('takes images where chat tabs are on, and names the machine when it can\'t', () => {
+    expect(imagesBlocked(there)).toBeUndefined();
+    expect(imagesBlocked({ ...there, runtimes: null })).toBe('Checking how Mac mini starts a Session\'s agent…');
+    expect(imagesBlocked({ ...there, runtimes: {} })).toBe('Images go to a chat tab. Turn on Chat tabs in Settings › AI & Agents on Mac mini to attach them.');
+  });
+});
