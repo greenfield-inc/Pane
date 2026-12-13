@@ -240,19 +240,21 @@ export class ChatTabViewer {
         else void this.resync();
       }
     });
-    const reconnect = client.onReconnect?.(() => {
-      // Asked for before the drop, a read still running can lack what was said during it: read once more after it.
-      const running = this.loading;
-      if (running) void running.then(() => { if (this.detach && this.chatClient === client) void this.refresh(); });
-      else void this.refresh();
-    });
+    // On opening and on a reconnect. A read still running was asked for before the close or the drop:
+    // it can lack what was said since, or never answer. Drop it and start over.
+    const readAfresh = () => {
+      this.loading = undefined;
+      this.resyncNeeded = false;
+      void this.refresh();
+    };
+    const reconnect = client.onReconnect?.(readAfresh);
     this.detach = () => { events(); states(); reconnect?.(); };
     const primed = this.primedAt !== 0 && performance.now() - this.primedAt < PRIMED_FRESH_MS;
     this.primedAt = 0;
-    if (!primed) { void this.refresh(); return; }
+    if (!primed) { readAfresh(); return; }
     // The window was read just now: it paints first, and the read that catches anything said
     // since (an event sent before this subscription) runs after that paint, not before it.
-    const later = setTimeout(() => { if (this.detach && this.chatClient === client) void this.refresh(); }, PRIMED_READ_DELAY_MS);
+    const later = setTimeout(() => { if (this.detach && this.chatClient === client) readAfresh(); }, PRIMED_READ_DELAY_MS);
     const detach = this.detach;
     this.detach = () => { clearTimeout(later); detach(); };
   }
@@ -266,7 +268,6 @@ export class ChatTabViewer {
   /** A fresh snapshot of the newest window, then any events that arrived while it loaded. */
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
-    const transport = this.transport;
     this.heard = undefined;
     switchMark('chat:get:start', { panelId: this.panelId });
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
@@ -275,7 +276,8 @@ export class ChatTabViewer {
     const read = fetching ? fetching.catch(() => undefined).then(get) : get();
     const loading: Promise<void> = read.then(view => {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
-      if (transport !== this.transport) return;
+      // Dropped for a newer read (`rebind`, a reopen, a reconnect).
+      if (this.loading !== loading) return;
       let transcript = view.transcript;
       // A copy older than the window shown (a held copy behind the live events, T-116 PR 6) never
       // replaces it: the conversation would jump backwards. The events that arrived meanwhile apply to
@@ -312,7 +314,7 @@ export class ChatTabViewer {
       this.publish({ view: current, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
       if (closed && transcript) keepClosed(this);
     }).catch(error => {
-      if (transport !== this.transport) return;
+      if (this.loading !== loading) return;
       this.resyncNeeded = false;
       this.setError(error instanceof Error ? error.message : String(error));
     }).finally(() => {

@@ -115,6 +115,17 @@ function UserBubble({ children, at, text, actions }: { children: ReactNode; at?:
   </Pressable>;
 }
 
+/** Pane's own line about an approval, as the desktop draws it: one quiet line, its text as typed. */
+function PaneLine({ text, actions }: { text: string; actions: ChatRowActions }) {
+  const theme = useTheme();
+  const menu = messageMenu(text, actions.onSelectText);
+  const color = theme.chat.mutedForeground;
+  return <Pressable testID="chat-pane-line" accessibilityLabel={`Pane: ${text}`} cancelable={menu.cancelable} onLongPress={menu.onLongPress} {...menu.accessibility} style={styles.paneLine}>
+    <View style={styles.stepIcon}><Icon ios="arrowshape.turn.up.left" android="reply" size={15} color={color} /></View>
+    <Text variant="rowDetail" style={{ color, flexShrink: 1 }}><Text variant="rowDetail" style={{ color, fontWeight: '600' }}>Pane </Text>{text}</Text>
+  </Pressable>;
+}
+
 const NO_SKILLS: ReadonlySet<string> = new Set();
 
 /** A sent message's text with its references marked; a tap on a file opens it. */
@@ -204,6 +215,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
           return picture ? <Image key={index} accessibilityLabel="Attached image" source={{ uri: `data:${picture.mimeType};base64,${picture.data}` }} style={styles.image} /> : null;
         })}</UserBubble>;
     }
+    case 'pane': return <PaneLine text={row.text} actions={actions} />;
     case 'text': return <Markdown text={row.text} copy={row.copy} actions={actions} />;
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
     case 'thought': return <Text variant="footnote" style={{ color: theme.chat.mutedForeground }} numberOfLines={3}>Thinking: {row.text}</Text>;
@@ -266,6 +278,7 @@ const styles = StyleSheet.create({
   codeContent: { paddingRight: 44, minHeight: 44 },
   codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
+  paneLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 20 },
   // UIKit's small spinner is 20 pt.
   spinner: { transform: [{ scale: 0.8 }] },
