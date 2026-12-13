@@ -526,3 +526,48 @@ it('reads again when the tab finishes starting while a read is on its way', asyn
   expect(viewer.snapshot().view?.status).toBe('idle');
   expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
 });
+
+describe('a state heard while a read is on its way', () => {
+  const permission: ChatTabView['permissions'][number] = { id: 'ask', generation: 1, title: 'Run the migration?', toolCall: { toolCallId: 't', title: 'Run the migration?' }, options: [] };
+  function open() {
+    const fake = host(3);
+    let say: (view: ChatTabView) => void = () => undefined;
+    let reconnect: () => void = () => undefined;
+    fake.client.onState = callback => { say = callback; return () => undefined; };
+    fake.client.onReconnect = callback => { reconnect = callback; return () => undefined; };
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    return { fake, viewer, say: (patch: Partial<ChatTabView>) => say({ ...fake.view(), transcript: undefined, ...patch }), reconnect: () => reconnect() };
+  }
+
+  it.each([
+    ['a permission the agent asks for', { status: 'blocked', permissions: [permission] }],
+    ['the agent stopping', { status: 'stopped', problem: { code: 'exited', message: 'It stopped.', next: 'Restart it.', action: 'restart' } }],
+  ] as const)('keeps %s when the older answer lands last, and its messages still show', async (_, patch) => {
+    const { fake, viewer, say, reconnect } = open();
+    await settle();
+    fake.append();
+    const release = fake.deferGet();
+    reconnect();
+    say(patch as Partial<ChatTabView>);
+    release();
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject(patch);
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+    // The next read counts again.
+    await viewer.refresh();
+    expect(viewer.snapshot().view).toMatchObject({ status: 'idle', permissions: [] });
+  });
+
+  it('takes the read once the connection dropped and came back, since a later state can have been missed', async () => {
+    const { fake, viewer, say, reconnect } = open();
+    await settle();
+    const release = fake.deferGet();
+    reconnect();
+    say({ status: 'blocked', permissions: [permission] });
+    reconnect();
+    release();
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ status: 'idle', permissions: [] });
+  });
+});
