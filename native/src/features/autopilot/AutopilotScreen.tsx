@@ -84,10 +84,9 @@ export function AutopilotScreen() {
     <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
       <Header snapshot={snapshot} />
       {snapshot?.enabled && snapshot.state !== 'stopped' ? <WalkBar snapshot={snapshot} /> : null}
-      {/* A chat can't step aside row by row: on the folded iPhone Duo it keeps clear of the control strip as a whole. */}
-      <BesideColumn whole style={styles.fill}>
+      <View style={styles.fill}>
         <SkeletonSwap loading={!autopilot.unsupported && !autopilot.isError && !snapshot} skeleton={<StartSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
-      </BesideColumn>
+      </View>
     </KeyboardAvoider>
   );
 }

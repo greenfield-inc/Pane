@@ -61,23 +61,23 @@ function place(view: View | null, scrolledBy: RefObject<number> | null, set: (be
  * anything under it. Wrap what can rest near the top of a screen (a top bar, a strip of tabs, the first
  * cards of a page): it measures where it rests and, beside the column or the strip's first control,
  * leaves the column's width free on its right. Lower down, and on every other window, it is a plain
- * `View`. `whole` is for a body that can't step aside row by row (a terminal, a chat, a page in a
- * tab): it leaves the column's width free for its whole height, and what is inside it is clear already.
+ * `View`. A body that is one block (a terminal, a chat) is not wrapped: it runs the full
+ * width and the strip's buttons float over it.
  */
-export function BesideColumn({ style, onLayout, whole, ...props }: ViewProps & { whole?: boolean }) {
+export function BesideColumn({ style, onLayout, ...props }: ViewProps) {
   const column = use(StatusColumnWidth);
   const scrolledBy = use(ScrolledBy);
   const epoch = use(RestEpoch);
   const ref = useRef<View>(null);
   const [beside, setBeside] = useState(false);
-  const measures = column > 0 && !whole;
+  const measures = column > 0;
   // Before the first paint, so a row never draws under the column and then steps aside; and again when
   // the row moves (`onLayout`) or its list learns where it rests (`epoch`). Never on a plain render: a
   // scrolled row is not where it rests.
   useLayoutEffect(() => {
     if (measures) place(ref.current, scrolledBy, setBeside);
   }, [measures, scrolledBy, epoch]);
-  const view = (
+  return (
     <View
       ref={ref}
       {...props}
@@ -85,8 +85,7 @@ export function BesideColumn({ style, onLayout, whole, ...props }: ViewProps & {
         if (measures) place(ref.current, scrolledBy, setBeside);
         onLayout?.(event);
       }}
-      style={[style, column > 0 && (whole || beside) ? { paddingRight: column } : null]}
+      style={[style, column > 0 && beside ? { paddingRight: column } : null]}
     />
   );
-  return whole && column > 0 ? <StatusColumnWidth value={0}>{view}</StatusColumnWidth> : view;
 }

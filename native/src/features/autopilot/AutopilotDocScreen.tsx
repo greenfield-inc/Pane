@@ -59,7 +59,7 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
       </BesideColumn>
       <ControlStrip><StripBack testID="autopilot-doc-back" label={`Back to ${back}`} onPress={backToItem} /></ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
-      <BesideColumn whole style={styles.fill}>{path ? <FileDoc path={path} /> : url ? <UrlDoc url={url} /> : null}</BesideColumn>
+      <View style={styles.fill}>{path ? <FileDoc path={path} /> : url ? <UrlDoc url={url} /> : null}</View>
       <Pressable testID="autopilot-doc-return" accessibilityRole="button" accessibilityLabel={footer} onPress={backToItem}
         style={({ pressed }) => [styles.footer, { paddingBottom: insets.bottom + 12, borderTopColor: colors.border, backgroundColor: pressed ? colors.surfacePressed : colors.surface }]}>
         <Icon ios="chevron.left" android="chevron_left" size={13} color={colors.textMuted} />

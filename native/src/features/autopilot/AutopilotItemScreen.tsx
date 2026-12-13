@@ -60,7 +60,8 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   else if (notify.data) {
     body = (
       <ScrollView testID="autopilot-item-scroll" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} />
+        {/* The card rests beside the iPhone Duo's Back button, so it steps aside; what follows runs the full width. */}
+        <BesideColumn><DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} /></BesideColumn>
         {item && model ? (
           <>
             <ConnectedRow link={connectedLink(item, profile.label)} />
@@ -91,9 +92,9 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
       </BesideColumn>
       <ControlStrip><StripBack testID="autopilot-item-back" label="Back to the chat" onPress={backToChat} /></ControlStrip>
       <PresenceBar />
-      <BesideColumn whole style={styles.fill}>
+      <View style={styles.fill}>
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
-      </BesideColumn>
+      </View>
       {model && state.kind !== 'open' ? <BackBar state={state} bottom={insets.bottom} /> : null}
     </KeyboardAvoider>
   );

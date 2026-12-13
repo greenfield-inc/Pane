@@ -264,15 +264,13 @@ function Bare({ topBar, leading }: { topBar: ReactNode; leading: LeadingTabs }) 
   const theme = useTheme();
   const { panelId } = useLocalSearchParams<{ panelId?: string }>();
   const tab = leading.tabs.find(candidate => candidate.id === panelId) ?? leading.tabs[0];
-  const strip = useControlStrip();
   return (
     <KeyboardAvoider testID="approval-bare" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
       {/* The card takes sideways flicks, so the iPhone's swipe-back starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
       {topBar}
       <PanelTabs panels={[]} selectedId={tab?.id ?? null} leading={leading.tabs} onSelectLeading={id => router.setParams({ panelId: id })} />
-      {/* As in a Pane: on the folded iPhone Duo the card and its tabs keep clear of the control strip as a whole, on the card's colour. */}
-      <BesideColumn whole style={[styles.fill, strip ? { backgroundColor: theme.colors.background } : null]}><LeadingBodies leading={leading} selectedId={tab?.id ?? null} /></BesideColumn>
+      <LeadingBodies leading={leading} selectedId={tab?.id ?? null} />
       {leading.footer}
       <BottomGap />
     </KeyboardAvoider>
@@ -436,7 +434,8 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
         <Text variant="footnote" tone="muted">{sinceLabel(item.createdAt, Date.now())}</Text>
       </BesideColumn>
       <BesideColumn><Text testID="approval-origin" variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, profile.label)}</Text></BesideColumn>
-      <CardHeading item={item} />
+      {/* The heading rests beside the iPhone Duo's Back button, so it steps aside too. */}
+      <BesideColumn><CardHeading item={item} /></BesideColumn>
       <RevisionLines item={item} />
       <ConnectedRow link={connectedLink(item, profile.label)} />
       <ActInButton item={item} />

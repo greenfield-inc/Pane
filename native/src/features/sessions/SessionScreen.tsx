@@ -1,4 +1,3 @@
-import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
@@ -30,9 +29,9 @@ export function SessionScreen() {
           <TerminalTopBar paneName="" />
           <PanelTabsSkeleton />
           {/* A Session opens on its agent chat. */}
-          <BesideColumn whole testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background }]}>
+          <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background }]}>
             <ChatRowsSkeleton />
-          </BesideColumn>
+          </View>
         </View>
       )}
       style={styles.fill}
@@ -40,9 +39,9 @@ export function SessionScreen() {
       {view.data ? <TerminalScreen paneId={view.data.internalSession.id} session={view.data} /> : (
         <View testID="session-error-screen" style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
           <TerminalTopBar paneName="" />
-          <BesideColumn whole style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
+          <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
             <ErrorState title="Couldn’t open the Session" error={view.error} onRetry={() => void view.refetch()} />
-          </BesideColumn>
+          </View>
         </View>
       )}
     </SkeletonSwap>
