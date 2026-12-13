@@ -10,11 +10,15 @@ import { ConfigManager } from '../services/configManager';
 import { agentTranscripts } from '../services/agentTranscript';
 import { databaseService } from '../services/database';
 import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { LoopManager } from '../services/loops/loopManager';
+import { LoopRepository } from '../services/loops/loopRepository';
 import type { SessionManager } from '../services/sessionManager';
 import type { SkillCacheManager } from '../services/skillCacheManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { Session } from '../types/session';
+import { LOOP_NEW_SESSION } from '../../../shared/types/loop';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { prepareLoopSession, startLoopRun } from './loops';
 import { registerRunpaneHandlers } from './runpane';
 import type { AppServices } from './types';
 
@@ -73,6 +77,7 @@ async function startPane(chatTabsEnabled: boolean) {
     registry,
     create: async () => decodeBoundary(await registry.invoke('runpane:sessions:create', [{ name: `Sales ${++sessionCount}`, agent: 'claude' }]), createdSchema),
     submit: (panelId: string, input: string) => registry.invoke('runpane:panels:submit', [{ panelId, input, expectReport: false }]),
+    sessions: async () => (await orchestrationSessionManager.list()).sessions,
     record: async (id: string) => (await orchestrationSessionManager.list()).sessions.find(session => session.id === id)!,
   };
 }
@@ -100,6 +105,8 @@ describe('runpane sessions create, then a first message straight away', () => {
     const pane = await startPane(true);
     const { panelId, session } = await pane.create();
     const chat = getChatTabManager();
+    // Creating the Session started the chat; sending a message would start it too, so check first.
+    await expect.poll(() => chat.isRunning(panelId), POLL).toBe(true);
     // The agent may still be starting: a message sent now waits for it.
     await expect(pane.submit(panelId, 'hold 2')).resolves.toMatchObject({ ok: true });
     await expect.poll(() => chat.view(panelId).transcript?.messages.flatMap(message => message.parts), POLL).toContainEqual(expect.objectContaining({ type: 'text', text: 'Held.' }));
@@ -133,6 +140,42 @@ describe('runpane sessions create, then a first message straight away', () => {
     await pane.registry.invoke('runpane:panels:resume', [{ panelId }]);
     await expect.poll(() => chat.view(panelId).transcript?.messages.flatMap(message => message.parts), POLL).toContainEqual(expect.objectContaining({ type: 'text', text: 'You said: Plan the launch' }));
     expect(startTerminal).not.toHaveBeenCalled();
+  });
+
+  describe('a loop while its agent is signed out', () => {
+    async function startLoops() {
+      vi.stubEnv('SCRIPTED_AGENT_SIGNED_OUT', '1');
+      const { registry, sessions } = await startPane(true);
+      const repo = new LoopRepository(() => databaseService.getDb());
+      const loops = new LoopManager({
+        repo,
+        startRun: (loop, slotAtMs) => startLoopRun(registry, loop, slotAtMs, { launchedCommand: () => undefined }),
+        archiveRun: async () => true,
+        projectExists: () => false,
+        prepareSession: (target, loop) => prepareLoopSession(registry, target, loop),
+      });
+      const name = `Standup ${++sessionCount}`;
+      return { loops, repo, name, made: async () => (await sessions()).filter(session => session.name.startsWith(name)) };
+    }
+
+    it('is saved with its new Session', { timeout: 60_000 }, async () => {
+      const { loops, name, made } = await startLoops();
+      const saved = await loops.save({ name, orchestrationSessionId: LOOP_NEW_SESSION, cron: '0 9 * * 1', agent: 'claude', initialInput: 'Say hello', enabled: true });
+      expect((await made()).map(session => session.id)).toEqual([saved.orchestrationSessionId]);
+    });
+
+    it('makes one Session in place of a missing one, not one per run', { timeout: 60_000 }, async () => {
+      const { loops, repo, name, made } = await startLoops();
+      repo.upsert({ id: name, name, orchestrationSessionId: 'gone', cron: '0 9 * * 1', agent: 'claude', initialInput: 'Say hello', enabled: true, scheduleFromMs: Date.now(), createdAtMs: Date.now() });
+      for (let run = 1; run <= 3; run += 1) {
+        await loops.runNow(name);
+        // The next run starts only once this one's chat has given up.
+        const tabs = (await made()).map(session => session.panelIds.claude);
+        await expect.poll(() => tabs.map(id => getChatTabManager().view(id, 0, false).status), POLL).toEqual(tabs.map(() => 'stopped'));
+      }
+      expect((await made()).map(session => session.id)).toEqual([repo.get(name)?.orchestrationSessionId]);
+      expect(repo.runs(name)[0].error).toMatch(/not signed in/i);
+    });
   });
 
   it('starts a terminal agent\'s terminal before it returns, so the first message is typed into it', { timeout: 60_000 }, async () => {
