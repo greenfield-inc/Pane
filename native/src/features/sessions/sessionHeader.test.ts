@@ -38,6 +38,10 @@ describe('the ••• menu', () => {
     expect(sessionMenuRows({ tabs: [panel('session-overview:s1', 'dashboard')], panes: undefined, canAdd: false, canClear: false }).map(row => row.key)).toEqual(['session-overview:s1', 'settings']);
   });
 
+  it('offers Copy last reply over the chat, for a keyboard', () => {
+    expect(sessionMenuRows({ tabs: [], panes: [], canAdd: false, canCopyReply: true, canClear: false }).map(row => row.key)).toEqual(['copy-reply', 'settings']);
+  });
+
   it('offers Resume for a paused Session', () => {
     expect(sessionMenuRows({ tabs: [], panes: [], canAdd: false, paused: true, canClear: false })[0].kind).toBe('resume');
   });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { drawsQuickly, profilePicture } from './profilePictures';
+import { unwrap } from '@/daemon/invoke';
+
+import { drawsQuickly, picturesRetryMs, profilePicture } from './profilePictures';
 
 const svg = '<svg viewBox="0 0 1 1"><title>Zoë</title></svg>';
 const pictures = { profiles: { 'acme/writer': `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, 'acme/png': 'data:image/png;base64,AAAA', 'acme/bad': 'data:image/svg+xml;base64,%%%' } };
@@ -50,4 +52,18 @@ describe('a picture that repeats parts of itself', () => {
   it('shows initials when one big part is repeated too often', () => {
     expect(drawsQuickly(picture(`<g id="a">${'<path/>'.repeat(1_000)}</g>${ten('a')}${ten('a')}`))).toBe(false);
   });
+});
+
+it('asks again after a failed read, never after an answer or on a computer too old to have pictures', () => {
+  const failure = (response: unknown) => {
+    try {
+      unwrap(response, 'profiles:photos');
+      return null;
+    } catch (error) {
+      return error as Error;
+    }
+  };
+  expect(picturesRetryMs(failure({ success: false, error: 'Profiles could not be listed' }))).toBeGreaterThan(0);
+  expect(picturesRetryMs(failure({ success: true, data: { profiles: {} } }))).toBe(false);
+  expect(picturesRetryMs(new Error('No Pane daemon command registered for channel "profiles:photos"'))).toBe(false);
 });

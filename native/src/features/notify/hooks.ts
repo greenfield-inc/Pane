@@ -9,7 +9,7 @@ import { sendToMachine, useMachineCommand, useMachineQuery } from '@/daemon/mach
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
 import { waitingQuestions } from './notifyQuestions';
-import { cardOf, restoreSentDraft } from './replyDrafts';
+import { itemOfCard, restoreSentDraft } from './replyDrafts';
 
 const SNAPSHOT = 'notify:remote-snapshot';
 
@@ -28,7 +28,7 @@ export function useItemOfCard(): (card: string) => NotifyItem | undefined {
   const items = useNotifyShared().data?.items;
   const latest = useRef(items);
   useEffect(() => { latest.current = items; });
-  return card => latest.current?.find(item => cardOf(profile.id, item.id) === card);
+  return card => itemOfCard(profile.id, card, latest.current ?? []);
 }
 
 /**

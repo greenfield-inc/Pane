@@ -1,9 +1,18 @@
 import type { ProfilePhotos } from '@shared/types/profileEditor';
 
+import { channelUnavailable } from '../allMachines/machineSnapshotRead';
+
 const SVG_DATA_URL = 'data:image/svg+xml;base64,';
 
 /** What `profiles:photos` gives a phone: pictures by `plugin/profile`, without where each came from. */
 export type ProfilePictures = Pick<ProfilePhotos, 'profiles'>;
+
+/**
+ * How long until New asks for the pictures again, or false. A read that failed, as when the computer
+ * couldn't list its profiles, isn't "no pictures"; an empty answer, or a computer too old to have the
+ * channel, is.
+ */
+export const picturesRetryMs = (error: Error | null): number | false => (error && !channelUnavailable(error) ? 15_000 : false);
 
 /**
  * A profile's picture as SVG text, or undefined, which draws its initials: the pictures haven't come

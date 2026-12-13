@@ -123,10 +123,11 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer, message?: Pick<T
   const theme = useTheme();
   // Opening a tab there would change it.
   const paneId = useReadOnlyHost() ? undefined : pane;
-  const open = useInvokeMutation<[RunpanePanelOpenRequest], RunpanePanelOpenResult>('runpane:panels:open', { invalidates: ['panels:list'] });
+  // Only `mutate`, which keeps its identity: a new renderer draws a whole chat's text again.
+  const { mutate } = useInvokeMutation<[RunpanePanelOpenRequest], RunpanePanelOpenResult>('runpane:panels:open', { invalidates: ['panels:list'] });
   const run = (action: LinkAction, url: string) => {
     if (action === 'pane' && paneId) {
-      open.mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => toastFailure('Couldn’t open the link in Pane', error) });
+      mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => toastFailure('Couldn’t open the link in Pane', error) });
     } else if (action === 'browser') {
       // The link itself stays out of the toast: it can be long, or carry a token.
       Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'));

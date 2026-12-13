@@ -60,6 +60,8 @@ export class ChatTabViewer {
   /** A gap was found (or events were dropped) while a snapshot loaded: fetch again once it settles. */
   private resyncNeeded = false;
   private pending: ChatTabEvent[] = [];
+  /** The newest state heard while a read is on its way: the host may have answered that read before it. */
+  private heard?: ChatTabView;
   /** Bumped by rebind(); replies from an older transport are dropped. */
   private transport = 0;
   private frame?: ReturnType<typeof setTimeout>;
@@ -229,14 +231,21 @@ export class ChatTabViewer {
       // History replays while a tab starts; the window is only complete once it has.
       const finishedStarting = this.state.view?.status === 'starting' && view.status !== 'starting';
       if (finishedStarting) switchMark('chat:ready', { panelId: this.panelId });
-      this.publish({ view: { ...view, transcript: undefined } });
+      const heard = { ...view, transcript: undefined };
+      if (this.loading) this.heard = heard;
+      this.publish({ view: heard });
       if ((newGeneration || finishedStarting) && view.status !== 'starting') {
         // A read already on its way can hold the tab as it was before this: its answer must not be the last.
         if (this.loading) this.resyncNeeded = true;
         else void this.resync();
       }
     });
-    const reconnect = client.onReconnect?.(() => { void this.refresh(); });
+    const reconnect = client.onReconnect?.(() => {
+      // Asked for before the drop, a read still running can lack what was said during it: read once more after it.
+      const running = this.loading;
+      if (running) void running.then(() => { if (this.detach && this.chatClient === client) void this.refresh(); });
+      else void this.refresh();
+    });
     this.detach = () => { events(); states(); reconnect?.(); };
     const primed = this.primedAt !== 0 && performance.now() - this.primedAt < PRIMED_FRESH_MS;
     this.primedAt = 0;
@@ -258,6 +267,7 @@ export class ChatTabViewer {
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
     const transport = this.transport;
+    this.heard = undefined;
     switchMark('chat:get:start', { panelId: this.panelId });
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
     // meanwhile queue and apply onto its answer, so one fetch closes a gap even while the chat streams.
@@ -277,6 +287,14 @@ export class ChatTabViewer {
         if (this.state.hasNewer) this.resyncNeeded = true;
         else transcript = shown;
       }
+      // Older messages the person paged in stay above the fresh window where the two overlap.
+      if (transcript && shown && !this.state.hasNewer && transcript.generation === shown.generation) {
+        const above = transcript.start - shown.start;
+        const first = transcript.messages.at(0);
+        if (above > 0 && first && shown.messages.at(above)?.id === first.id) {
+          transcript = this.bounded({ ...transcript, start: shown.start, messages: [...shown.messages.slice(0, above), ...transcript.messages] });
+        }
+      }
       let gap = false;
       for (const event of this.pending) {
         if (!transcript) break;
@@ -289,7 +307,9 @@ export class ChatTabViewer {
       // Closed before this read landed: it keeps what a close keeps, and counts toward the five.
       const closed = this.listeners.size === 0;
       if (closed && transcript) transcript = this.keepOnClose ? newest(transcript) : undefined;
-      this.publish({ view: { ...view, transcript: undefined }, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
+      // A permission the agent asked for, or its stop, must not vanish behind an answer from before it.
+      const current = this.heard && this.heard.generation >= view.generation ? this.heard : { ...view, transcript: undefined };
+      this.publish({ view: current, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
       if (closed && transcript) keepClosed(this);
     }).catch(error => {
       if (transport !== this.transport) return;
