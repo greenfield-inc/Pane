@@ -42,8 +42,8 @@ class LinkMenuRenderer extends Renderer {
   private codeBlocks = 0;
   private mentionCount = 0;
 
-  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks) {
-    super();
+  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>) {
+    super({ selectable: !message });
   }
 
   /** A string's Q-n mentions as links; anything else (already drawn children, text naming none) as it came. */
@@ -72,8 +72,13 @@ class LinkMenuRenderer extends Renderer {
     });
   }
 
+  /** A message's own accessibility actions, on each text a screen reader stops at. */
+  private withActions(node: ReactNode): ReactNode {
+    return this.message && isValidElement<TextProps>(node) ? cloneElement(node, this.message) : node;
+  }
+
   override text(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.text(this.withMentions(text), styles);
+    return this.withActions(super.text(this.withMentions(text), styles));
   }
 
   override strong(children: string | ReactNode[], styles?: TextStyle): ReactNode {
@@ -89,7 +94,7 @@ class LinkMenuRenderer extends Renderer {
   }
 
   override heading(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.heading(this.withMentions(text), styles);
+    return this.withActions(super.heading(this.withMentions(text), styles));
   }
 
   override code(text: string, language?: string, containerStyle?: ViewStyle, textStyle?: TextStyle): ReactNode {
@@ -109,8 +114,10 @@ class LinkMenuRenderer extends Renderer {
  * link on a long press, as the desktop's link popover does (Share is the phone's own). Open in Pane opens the link as a browser tab
  * beside the person's tab; the phone follows the host to it. `renderCode` draws its fenced code blocks.
  * Inside a Session's tabs (`ApprovalMentions`), a Q-n of an open approval of that Session opens it.
+ * `message`: the accessibility actions of a message that opens its own menu on a long press. Its text is then not
+ * selectable, which would take the press.
  */
-export function useLinkRenderer(renderCode?: CodeBlockRenderer): Renderer {
+export function useLinkRenderer(renderCode?: CodeBlockRenderer, message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>): Renderer {
   const pane = use(LinkPane);
   const mentions = use(ApprovalMentions);
   const theme = useTheme();
@@ -132,5 +139,5 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer): Renderer {
   const showMenu = (url: string) => {
     showActionMenu({ title: url, actions: linkActions(url, paneId).map(action => ({ label: LINK_ACTION_LABELS[action], icon: LINK_ACTION_ICONS[action], onPress: () => run(action, url) })) });
   };
-  return new LinkMenuRenderer(showMenu, renderCode, mentions ? { ...mentions, style: { color: theme.colors.accentText, textDecorationLine: 'underline' } } : undefined);
+  return new LinkMenuRenderer(showMenu, renderCode, mentions ? { ...mentions, style: { color: theme.colors.accentText, textDecorationLine: 'underline' } } : undefined, message);
 }

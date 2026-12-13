@@ -1,3 +1,4 @@
+import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabQueuedPrompt, ChatTabSend } from '@shared/types/chatTab';
 
 /** The same limits desktop's composer puts on an attached image. */
@@ -36,4 +37,9 @@ export function queuedLabel(item: Pick<ChatTabQueuedPrompt, 'text' | 'images' | 
   const count = item.imageCount ?? item.images?.length ?? 0;
   if (count === 1) return '1 image';
   return count > 1 ? `${count} images` : 'Image';
+}
+
+/** The queue without what the conversation already shows: a message is in both for a moment as the host sends it. */
+export function stillQueued(queue: readonly ChatTabQueuedPrompt[], messages: readonly Pick<AgentChatMessage, 'id'>[]): ChatTabQueuedPrompt[] {
+  return queue.filter(item => !messages.some(message => message.id === `user:${item.operationId}`));
 }

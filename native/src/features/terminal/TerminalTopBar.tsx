@@ -7,9 +7,10 @@ import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
+import { goBack } from '../app/goBack';
 import { ComposerSheet, useAfterSheetCloses } from '../composer/ComposerSheet';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
-import { useShowsBack, useWideLayout } from '../layout/wideLayout';
+import { useShowsBack } from '../layout/wideLayout';
 import { ConnectionBar, presenceLabel } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { MachineMark } from '../machines/MachineMark';
@@ -33,9 +34,6 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
   const [menuOpen, setMenuOpen] = useState(false);
   const [barWidth, setBarWidth] = useState<number | null>(null);
   const showsBack = useShowsBack();
-  // On a folded phone, a Pane opened from Home shows Home over it (HomeOver) and stays open under it.
-  const homeOver = useWideLayout(state => !state.wide && state.depth === 2);
-  const setHomeOver = useWideLayout(state => state.setHomeOver);
   const { afterClose, onDismiss } = useAfterSheetCloses();
   const choose = (action: () => void) => {
     afterClose(action);
@@ -52,9 +50,9 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
             <Pressable
               testID="terminal-back"
               accessibilityRole="button"
-              accessibilityLabel={homeOver ? 'Home' : paneName ? `Back from ${paneName}` : 'Back'}
+              accessibilityLabel={paneName ? `Back from ${paneName}` : 'Back'}
               hitSlop={6}
-              onPress={() => (homeOver ? setHomeOver(true) : router.back())}
+              onPress={goBack}
               style={({ pressed }) => [
                 styles.back,
                 { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' },

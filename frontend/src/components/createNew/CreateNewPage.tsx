@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronLeft, FileImage, Folder, Loader2, Monitor, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, ChevronLeft, Folder, Loader2, Monitor, Pin, SlidersHorizontal, X } from 'lucide-react';
 import { CONFIGURED_AGENT_IDS, agentConfig, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
@@ -54,6 +54,10 @@ import { openPaneTarget } from '../terminal/openPaneLink';
 import { Button } from '../ui/Button';
 import { Input, Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
+import { ComposerTooltip } from '../agentChat/ComposerTooltip';
+import { ComposerActions } from '../agentChat/AgentChatConfiguration';
+import { handleUploadShortcut } from '../agentChat/useAttachmentInput';
+import '../agentChat/agentChat.css';
 import {
   ATTACHABLE_IMAGE_TYPES,
   formatSize,
@@ -68,6 +72,7 @@ import {
 } from './createNewMemory';
 import { ToField } from './ToField';
 import { imagesBlocked, type FirstMessageTarget } from '../../../../shared/newSession/firstMessageDelivery';
+import { keepUnshownDraft } from '../chatTab/useKeptDraft';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
@@ -166,22 +171,18 @@ const MODE_LABELS = { session: 'Session', pane: 'Pane' } satisfies Record<Create
 /** The main screen's heading: a greeting rather than a form title (round 6 polish). */
 const MAIN_GREETINGS = { session: 'What should we work on?', pane: 'Start a new Pane' } satisfies Record<CreateNewMode, string>;
 
-/** The composer's ring while you type the message. */
-const COMPOSER_TYPING_RING = 'has-[:is(input[type=text],textarea):focus]:ring-2 has-[:is(input[type=text],textarea):focus]:ring-[color:color-mix(in_srgb,var(--color-interactive-primary)_45%,transparent)]';
 /** A select in Pane's current control style (as on main), until the theme design pass (T-160). */
 const CONTROL_SELECT = 'h-8 min-w-0 max-w-[16rem] rounded-md border border-border-primary bg-bg-primary pl-2 pr-7 text-sm text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive';
-/** The soft surface the composer and its cards sit on: a large radius and a shadow instead of a border. */
+/** The cards for Pane creation and More options. */
 const SOFT_SURFACE = 'rounded-[20px] bg-surface-primary shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.07)] ring-1 ring-border-secondary';
 
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
 const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|autopilot|loops|approvals|mission-control)$)/;
 
 /**
- * The New Session page (T-63 round 6, behind the Profiles switch): a page in the main area, not a
- * dialog. To → message, sent with Enter or the composer's round arrow; Run on sits under it (build 17).
- * With no name, Pane names the Session from its first message; More options holds an optional Name
- * (build 18), whether to create a Session or a Pane (remembered) and every setting the old dialogs had. No hotkey hints and no Session/Pane toggle on the main screen; Esc
- * leaves the page.
+ * The New Session page (T-63, behind the Profiles switch). To → message → send, with Run on below.
+ * More options holds the optional name, the choice between a Session and a Pane, and launch settings.
+ * With no name, Pane names the Session from its first message.
  */
 export function CreateNewPage(props: NewDialogProps) {
   const host = useMainAreaHost(state => state.host);
@@ -517,7 +518,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           // The draft isn't lost: in a chat it waits, unsent, in the Session's composer.
           const kept = view.panel.type === 'chat';
           if (kept) {
-            chatTabViewer(chat, view.panel.id).setDraft(text);
+            const viewer = chatTabViewer(chat, view.panel.id);
+            viewer.setDraft(text);
+            keepUnshownDraft(viewer, view.panel.id, view.panel.sessionId);
             await Promise.all(images.map(image => addDraftAttachment(chat, view.panel.id, image.file))).catch(() => undefined);
           }
           useErrorStore.getState().showError({
@@ -563,7 +566,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   // Run on, as a quiet text chip under the composer (like Claude's "Project or folder"); Enter on it creates the Session.
   const runOn = (
-    <label className="relative inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-interactive">
+    <label className="composer-picker relative inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-interactive">
       <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
       <select
         aria-label="Run on"
@@ -580,24 +583,25 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           return <option key={candidate.id} value={candidate.id} disabled={!candidate.current && candidate.status !== 'online'}>{candidate.name}{note}</option>;
         })}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
+      <ChevronDown className="composer-chevron pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
     </label>
   );
 
-  // Create a Pane: Pane's primary button. A Session sends from the composer's round arrow instead.
+  // A Pane uses the primary button. A Session sends from the composer.
   const createPaneButton = (submit: { type: 'button'; onClick: () => void } | { type: 'submit'; form: string }, disabled: boolean, loading: boolean, blocked?: string) => (
     <Button {...submit} disabled={disabled} loading={loading} loadingText="Creating…" title={blocked} data-testid="create-new-submit" className="h-9 flex-none whitespace-nowrap">
       {CREATE_LABELS.pane}
     </Button>
   );
-  // The composer's send: a small round arrow inside it, as in Claude's input; Enter in the message does the same.
+  // An empty message is valid: the first turn can come after the Session opens.
   const sendDisabled = busy || !machine || !!createBlocked;
   const sendButton = (
-    <button type="button" data-testid="create-new-submit" aria-label={CREATE_LABELS.session} title={createBlocked ?? CREATE_LABELS.session}
-      disabled={sendDisabled} aria-busy={busy || undefined} onClick={() => void createSession()}
-      className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-full bg-interactive text-text-on-interactive transition-[background-color,opacity] enabled:hover:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive focus-visible:ring-offset-2 focus-visible:ring-offset-surface-primary">
-      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" />}
-    </button>
+    <ComposerTooltip content={busy ? 'Creating session…' : createBlocked ?? 'Create session · Enter'}>
+      <button type="button" className="chat-send" data-testid="create-new-submit" aria-label={CREATE_LABELS.session}
+        disabled={sendDisabled} aria-busy={busy || undefined} onClick={() => void createSession()}>
+        {busy ? <Loader2 size={16} className="chat-spin" aria-hidden /> : <ArrowUp size={16} strokeWidth={2.25} aria-hidden />}
+      </button>
+    </ComposerTooltip>
   );
 
   // More options: what to create (a Session or a Pane, remembered) above that kind's settings.
@@ -624,7 +628,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     </Button>
   );
 
+  const openPicker = () => fileRef.current?.click();
   const handleMessageKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    handleUploadShortcut(event, busy || attachBlocked ? undefined : openPicker);
     if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
       event.preventDefault();
       void createSession();
@@ -649,11 +655,13 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   } : {};
 
   const pickTo = (choice: SessionChoice) => { setToKey(choice.key); setError(null); };
-  // The model plain Claude or Codex runs, as quiet text; a profile decides its own, so none shows.
+  // Only plain agents have a known default. Profiles and custom launch commands can choose their own.
   const modelChip = to && shownModel && (
-    <span data-testid="create-new-model" title={`${agentLabel(to.agent)} runs ${modelDisplayName(shownModel)}`} className="inline-flex h-8 items-center px-2 text-[13px] text-text-tertiary">
-      {modelDisplayName(shownModel)}
-    </span>
+    <ComposerTooltip content={`${agentLabel(to.agent)} defaults to ${modelDisplayName(shownModel)}. To override it, edit the launch command in More options.`}>
+      <span data-testid="create-new-model" className="chat-chip chat-model cursor-help">
+        <span className="chat-model-name">{modelDisplayName(shownModel)}</span>
+      </span>
+    </ComposerTooltip>
   );
 
   const sessionMain = (
@@ -662,50 +670,45 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         <ToField ref={toRef} variant="chip" minListWidth={640} choices={choices} value={to} disabled={busy} profilesStatus={profilesStatus}
           onPick={pickTo} onPicked={() => messageRef.current?.focus()} />
       </div>
-      {/* The composer: the message with its images, then attach and send. No name here: the first message names the
-          Session, and More options takes a name for anyone who wants one (build 18). */}
-      {/* Typing the message shows a tinted ring (QA #1809 polish, finding 1); Run on and Create show their own
-          focus. `color:` keeps tailwind-merge from reading the colour as a ring width and dropping ring-2. A dragged image
-          shows the full accent. */}
-      <div data-testid="create-new-composer" className={cn(SOFT_SURFACE, 'transition-shadow', COMPOSER_TYPING_RING, dragging && 'ring-2 ring-interactive')}>
+      <div data-testid="create-new-composer" className="agent-chat chat-composer" data-dragging={dragging || undefined}>
         <label htmlFor={messageId} className="sr-only">Message</label>
-        {/* Grows with its text from about three lines to 60% of the window, then scrolls (build 17). */}
         <textarea id={messageId} ref={messageRef} value={message} disabled={busy} rows={3} data-testid="create-new-message"
           onChange={event => setMessage(event.target.value)} onKeyDown={handleMessageKeyDown} onPaste={onPaste}
-          placeholder="What should this Session do?"
-          className="block max-h-[60vh] min-h-[calc(3lh+1.125rem)] w-full resize-none overflow-y-auto bg-transparent px-5 pt-[1.125rem] text-[15px] leading-relaxed text-text-primary [field-sizing:content] placeholder:text-text-tertiary focus:outline-none" />
+          placeholder="What should this Session do?" className="chat-input chat-opening" />
         {images.length > 0 && (
-          <ul aria-label="Attachments" className="flex flex-wrap gap-1.5 px-5 pt-1">
+          <ul aria-label="Attachments" className="chat-shelf">
             {images.map(image => (
-              <li key={image.id} className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-secondary py-1 pl-2 pr-1 text-xs text-text-secondary">
-                <FileImage className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
-                <span className="truncate text-text-primary">{image.name}</span>
-                <span>{formatSize(image.size)}</span>
-                <button type="button" aria-label={`Remove ${image.name}`} onClick={() => setImages(current => current.filter(item => item.id !== image.id))}
-                  className="inline-flex h-5 w-5 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-                  <X className="h-3 w-3" />
-                </button>
+              <li key={image.id} className="chat-attachment" data-kind="image">
+                <img alt="" src={`data:${image.mimeType};base64,${image.data}`} />
+                <ComposerTooltip content={image.name}><span className="chat-attachment-name">{image.name}</span></ComposerTooltip>
+                <span className="shrink-0 text-text-tertiary">{formatSize(image.size)}</span>
+                <ComposerTooltip content={`Remove ${image.name}`}>
+                  <button type="button" aria-label={`Remove ${image.name}`} onClick={() => setImages(current => current.filter(item => item.id !== image.id))}>
+                    <X size={14} aria-hidden />
+                  </button>
+                </ComposerTooltip>
               </li>
             ))}
           </ul>
         )}
-        <div className="flex items-center gap-1.5 px-3 pb-3 pt-2">
-          {/* After send in the Tab order (message → send → attach), drawn at the bottom left as in Claude's input. */}
-          <span className="flex-1" />
-          {sendButton}
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={busy || !!attachBlocked} title={attachBlocked ?? 'Attach images'} aria-label="Attach"
-            className="order-first inline-flex h-8 w-8 items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-            <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
-          </button>
+        {/* Keep the keyboard path from the message to Send, then the actions at the left. */}
+        <div className="chat-composer-actions flex-row-reverse">
+          <div className="chat-composer-end">{modelChip}{sendButton}</div>
+          <ComposerActions disabled={busy} upload={{ label: 'Upload images', open: openPicker, blocked: attachBlocked }}>
+            {close => <ComposerTooltip side="right" content={settings.startPinned ? 'Start without pinning this Session' : 'Show this Session in the pinned section'}>
+              <button type="button" role="menuitemcheckbox" className="chat-choice" aria-checked={settings.startPinned}
+                onClick={() => { setSettings(current => ({ ...current, startPinned: !current.startPinned })); close(); }}>
+                <Pin size={15} aria-hidden /><span>Pin on start</span>{settings.startPinned && <Check size={15} aria-hidden />}
+              </button>
+            </ComposerTooltip>}
+          </ComposerActions>
           <input ref={fileRef} type="file" multiple hidden accept={ATTACHABLE_IMAGE_TYPES.join(',')}
             onChange={event => { void addImages([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
         </div>
       </div>
-      {/* Under the composer, quiet: Run on at the left; the model (plain agents only) and More options at the right. */}
-      <div className="flex items-center gap-1 px-1" data-testid="create-new-under-row">
+      <div className="composer-controls flex items-center gap-1 px-1" data-testid="create-new-under-row">
         {runOn}
         <span className="flex-1" />
-        {modelChip}
         {moreOptions}
       </div>
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}

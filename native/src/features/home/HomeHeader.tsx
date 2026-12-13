@@ -1,4 +1,5 @@
 import { LegendList } from '@legendapp/list/react-native';
+import { router } from 'expo-router';
 import { use, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -7,7 +8,7 @@ import type { ConnectionPresence } from '@shared/remoteClient';
 import { Focusable } from '@/features/controller/Focusable';
 import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
-import { InColumn, useOpenFromHome, useOpenSheetFromHome } from '@/features/layout/wideLayout';
+import { InColumn, useOpenFromHome } from '@/features/layout/wideLayout';
 import type { Machine } from '@/features/machines/machines';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, Text } from '@/ui';
@@ -36,10 +37,9 @@ export function HomeBar({ machines, all, current, presence, waiting, canCreate, 
   const open = useOpenFromHome();
   // The docked column has no room for the word beside the machine's name.
   const compact = use(InColumn);
-  const openSheet = useOpenSheetFromHome();
-  const openMenu = () => openSheet('/menu');
+  const openMenu = () => router.push('/menu');
   const openApprovals = () => open({ pathname: '/approvals', params: {} });
-  const newSession = () => openSheet({ pathname: '/new', params: { kind: 'session' } });
+  const newSession = () => router.push({ pathname: '/new', params: { kind: 'session' } });
   const ink = waiting > 0 ? colors.warning : colors.textMuted;
   const readOnly = !all && machines[0]?.readOnly;
   return (

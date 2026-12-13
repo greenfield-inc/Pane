@@ -97,6 +97,26 @@ it('forgets a touch that became a scroll, so the next activation without one goe
   expect(answers).toEqual(['later']);
 });
 
+it('keeps watching a finger that slid off and straight back, though its first lift is heard late', () => {
+  const at = (timestamp: number) => ({ nativeEvent: { timestamp } });
+  const button = miniReact.create();
+  const draw = (words: string) => {
+    show([words]);
+    return miniReact.render(button, () => useGuardedPress(() => void answers.push(words)));
+  };
+  draw('b');
+  vi.advanceTimersByTime(1_000);
+  const before = draw('b');
+  before.onPressIn(at(1_000));
+  before.onPressIn(at(1_080));
+  before.onPressOut(at(1_040));
+  vi.advanceTimersByTime(300);
+  const after = draw('reworded');
+  after.onPressOut(at(1_400));
+  after.onPress();
+  expect(answers).toEqual([]);
+});
+
 it('lets through an activation with no finger landing, as a controller’s', () => {
   show(['b']).onPress();
   expect(answers).toEqual(['b']);

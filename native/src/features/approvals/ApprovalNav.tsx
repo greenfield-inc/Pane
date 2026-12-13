@@ -1,7 +1,8 @@
-import { router, useNavigation, useRoute } from 'expo-router';
+import { useNavigation, useRoute } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { goBack } from '@/features/app/goBack';
 import { Focusable } from '@/features/controller/Focusable';
 import { useShowsBack } from '@/features/layout/wideLayout';
 import { useTheme } from '@/theme';
@@ -28,8 +29,8 @@ export function ApprovalNav({ testID, children }: { testID: string; children?: R
   return (
     <View style={styles.bar}>
       {showsBack ? (
-        <Focusable onActivate={() => router.back()}>
-          <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={() => router.back()} style={({ pressed }) => [styles.back, { opacity: pressedOpacity(pressed) }]}>
+        <Focusable onActivate={goBack}>
+          <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack} style={({ pressed }) => [styles.back, { opacity: pressedOpacity(pressed) }]}>
             <Icon ios="chevron.left" android="arrow_back" size={22} color={colors.accentText} />
             <Text variant="body" tone="accent" maxScale={MAX_TEXT_SCALE} numberOfLines={1}>{label}</Text>
           </Pressable>

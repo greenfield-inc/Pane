@@ -141,11 +141,17 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
   </View>;
 }
 
+/** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
 export function QueueList({ queue, onRemove, label }: { queue: ChatTabQueuedPrompt[]; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
   const theme = useTheme();
-  return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { borderColor: theme.chat.border }]}>
-    <Text variant="subhead" numberOfLines={1} style={{ color: theme.chat.foreground, flex: 1 }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
-    <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{index === 0 ? 'Sends next' : 'Queued'}</Text>
+  return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
+    <View style={styles.queuedText}>
+      <View style={styles.queuedWhen}>
+        <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
+        <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{index === 0 ? 'Sends next' : 'Queued'}</Text>
+      </View>
+      <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
+    </View>
     <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" onPress={() => onRemove(item.operationId)} style={styles.icon}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
   </View>)}</View>;
 }
@@ -163,6 +169,8 @@ const styles = StyleSheet.create({
   reviewRow: { flexDirection: 'row', gap: 12, minHeight: 32, alignItems: 'center' },
   input: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, minHeight: 44, paddingHorizontal: 10, fontSize: 16 },
   queue: { gap: 6 },
-  queued: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: StyleSheet.hairlineWidth, borderStyle: 'dashed', borderRadius: 12, paddingLeft: 12 },
+  queued: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 16, paddingLeft: 14 },
+  queuedText: { flex: 1, paddingVertical: 8, gap: 1 },
+  queuedWhen: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

@@ -18,7 +18,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, failureHaptic, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, failureHaptic, Icon, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -34,11 +34,14 @@ import { ChatTabComposer } from './ChatTabComposer';
 import { ChatTabSettings } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
-import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
+import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
+import { chatBody } from './chatBody';
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
+import { MessageTextSheet } from './MessageTextSheet';
+import { stillQueued } from './chatComposer';
 import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
@@ -81,7 +84,7 @@ export interface ChatTabScreenProps {
   renderApproval?: (item: NotifyItem) => ReactNode;
   /** Stands in for the message box while the computer can't be reached. */
   offline?: ReactNode;
-  /** Shown while the conversation has nothing in it. */
+  /** Shown while the conversation has nothing in it, in place of the plain "Start the conversation". */
   empty?: ReactNode;
 }
 
@@ -118,17 +121,20 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const skillKey = [...skillNames(commands)].sort().join('\n');
   const skills = useMemo(() => new Set(skillKey ? skillKey.split('\n') : []), [skillKey]);
   const openFile = useMemo(() => onOpenFile && ((path: string) => { void onOpenFile(path).then(problem => viewer.setError(problem)); }), [onOpenFile, viewer]);
+  const [selecting, setSelecting] = useState<string>();
   // Stable across streamed events, so rows that kept their identity skip rendering.
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
-    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile,
+    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting,
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval,
   }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
+  const body = chatBody(snapshot, rows.length, readOnly);
+  const queued = stillQueued(view?.queue ?? [], messages);
   const first = firstMessageWaiting(panelId, { rows: rows.length, queued: view?.queue.length ?? 0 });
-  // The computer starts no agent for a phone that only watches, so a chat nobody opened there has nothing to show.
-  const notRunning = readOnly && !snapshot.transcript && (view?.status === 'idle' || view?.status === 'stopped');
+  // The message New sent stands in for a conversation that hasn't begun; a chat that stopped or can't be read says so instead.
+  const showFirst = first !== undefined && (body === 'loading' || body === 'empty' || body === 'problem');
   // Full strength and typing while the connection comes back; a send waits for it.
   const disabled = !live || !view || view.status === 'stopped';
   useJourneyMark('chat', 'messages', messages.length > 0);
@@ -343,20 +349,26 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background }]}>
       {view?.problem && <View style={styles.pad}><ProblemBanner problem={view.problem} agent={agent} busy={busy || !live} readOnly={readOnly}
         onRestart={() => void act(() => chat.restart(panelId))} onSignIn={() => void act(() => chat.signIn(panelId))} /></View>}
-      {error && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
+      {error && body !== 'failed' && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
         <Text selectable variant="subhead" style={{ color: theme.chat.danger }}>{error}</Text>
       </View>}
       <View style={styles.fill}>
-        <SkeletonSwap loading={!snapshot.transcript && first === undefined && !view?.problem && !notRunning && !(readOnly && error)} style={styles.fill} skeleton={
+        <SkeletonSwap loading={body === 'loading' && !showFirst} style={styles.fill} skeleton={
           <View testID="chat-skeleton" accessible accessibilityLabel={starting ? `Starting ${agent}` : 'Loading conversation'} style={[styles.fill, styles.rows, styles.bones]}>
             <ChatRowsSkeleton />
             {/* The host is launching the agent and replaying its history: a real state, which can take seconds. */}
             {starting && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Starting {agent}…</Text>}
           </View>}>
-          {first !== undefined && !notRunning ? <View testID="chat-first-message" style={[styles.fill, styles.rows, styles.bones]}>
+          {showFirst ? <View testID="chat-first-message" style={[styles.fill, styles.rows, styles.bones]}>
             <ChatRowView row={{ key: 'first', kind: 'user', message: { id: 'first', role: 'user', parts: [{ type: 'text', text: first }] } }} actions={rowActions} />
-            {view?.problem ? null : <Text variant="footnote" accessibilityLiveRegion="polite" style={{ color: theme.chat.mutedForeground }}>{starting || !view ? `Starting ${agent}…` : `Handing ${agent} your message…`}</Text>}
-          </View> : empty && snapshot.transcript && rows.length === 0 && !starting ? empty : notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+            {body === 'problem' ? null : <Text variant="footnote" accessibilityLiveRegion="polite" style={{ color: theme.chat.mutedForeground }}>{starting || !view ? `Starting ${agent}…` : `Handing ${agent} your message…`}</Text>}
+          </View>
+            : body === 'problem' ? <EmptyState testID="chat-no-messages" title="No messages yet" message={`They show up here once ${agent} is running.`} />
+            : body === 'failed' ? <ErrorState testID="chat-failed" title="Couldn’t load the conversation" error={error} onRetry={() => { viewer.setError(undefined); void viewer.refresh(); }} />
+            : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
+            : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
+            : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
+            : body === 'loading' ? null : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
             contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
@@ -368,7 +380,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} />}
-          {away && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
+          {/* In a strip of its own under the conversation, so it never covers a message. */}
+          {away && body === 'messages' ? <View style={styles.latest}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
       {readOnly ? null : <View style={styles.dock}>
@@ -379,7 +392,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
-        {!!view?.queue.length && <QueueList queue={view.queue} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
+        {queued.length > 0 && <QueueList queue={queued} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
@@ -399,6 +412,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         </>}
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
+      {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
       <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />
       </ComposerSheet>
@@ -412,10 +426,11 @@ const SCROLL_STEP = 40;
 const styles = StyleSheet.create({
   fill: { flex: 1, minHeight: 0 },
   pad: { padding: 12 },
-  rows: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24 },
-  row: { paddingVertical: 4 },
-  // The rows' 4 pt padding above and below each.
-  bones: { gap: 8 },
+  centered: { alignSelf: 'center' },
+  rows: { paddingHorizontal: CHAT_LIST.side, paddingTop: CHAT_LIST.top, paddingBottom: 18 - CHAT_LIST.gap },
+  row: { paddingBottom: CHAT_LIST.gap },
+  bones: { gap: CHAT_LIST.gap },
+  latest: { height: 52 },
   earlier: { alignSelf: 'center', marginBottom: 8 },
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },

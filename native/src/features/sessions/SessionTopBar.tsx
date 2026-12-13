@@ -11,6 +11,7 @@ import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Segments, Text } from '@/ui';
 
+import { goBack } from '../app/goBack';
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { ComposerSheet, useAfterSheetCloses } from '../composer/ComposerSheet';
@@ -19,7 +20,7 @@ import { WorkingRing } from '../home/SessionRows';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
-import { useShowsBack, useWideLayout } from '../layout/wideLayout';
+import { useShowsBack } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { paneDisplayStatus } from '../panes/agentStatus';
@@ -71,9 +72,6 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const waiting = sessionWaitingApprovals(shared.data, sessionId, todos).length;
   const [menuOpen, setMenuOpen] = useState(false);
   const showsBack = useShowsBack();
-  // On a folded phone, a Session opened from Home shows Home over it (HomeOver) and stays open under it.
-  const homeOver = useWideLayout(state => !state.wide && state.depth === 2);
-  const setHomeOver = useWideLayout(state => state.setHomeOver);
   const name = session?.name ?? '';
   const state = sessionHeaderState({
     live,
@@ -92,8 +90,8 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               <Pressable
                 testID="terminal-back"
                 accessibilityRole="button"
-                accessibilityLabel={homeOver ? 'Home' : name ? `Back from ${name}` : 'Back'}
-                onPress={() => (homeOver ? setHomeOver(true) : router.back())}
+                accessibilityLabel={name ? `Back from ${name}` : 'Back'}
+                onPress={goBack}
                 style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}
               >
                 <Icon ios="chevron.left" android="arrow_back" size={22} color={colors.accentText} />
