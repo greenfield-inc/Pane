@@ -170,19 +170,20 @@ decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request r
   The login doesn't say which computer is calling, so with one off it proves nothing; or
 - the token of a linked computer you marked: **This is my computer** is turned on for it
   there. The mark covers the link it had then (`RemoteComputer.mineLink`: the client record
-  and its relay id). A link made again, or by another device, isn't covered until you turn
-  the switch off and on; one another device made never is, so link the two directly.
+  and its relay id). A link made again isn't covered: the switch then shows off, and one
+  click confirms the new link. One another device made never is, so link the two directly.
 
 A linked computer calling with both needs a saved relay route here, and then either one.
 A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
 link's token. So while any computer is off, your other devices need their own mark to
-change profiles. Off lasts as long as the computer's saved entry.
+change profiles. Off lasts while the computer is saved here.
 
 Everyone else is refused: teammates, Read only devices, paired phones and connection
 codes (their token doesn't say whose device holds it), glasses, a browser, and a request
 that names an agent's tab. The Session's computer says yes or no when a computer connects
 (`MachineState.profileChanges`) and decides again on every request; on no, or from an older
-Pane, which says nothing, both items are disabled with the reason and nothing is sent. A
+Pane, which says nothing, both items are disabled with the reason and nothing is sent. The
+answer is from the last connection, so after marking a computer restart Pane on it. A
 Read only computer's Sessions have no menu.
 
 Two limits. The host checks what a request states, not that a person saw the sheet: a

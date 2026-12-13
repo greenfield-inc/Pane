@@ -167,7 +167,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   const machineName = machineId === LOCAL_MACHINE_ID ? 'This computer' : menu?.machine.name ?? 'another computer';
   const profileHost = useMemo(() => machineProfileHost(machineId, machineName), [machineId, machineName]);
   const readMachineProfiles = useCallback(() => readProfiles({ id: machineId, name: machineName }), [machineId, machineName]);
-  const profileChanges = useAllMachinesStore(state => state.machines.find(machine => machine.id === machineId)?.profileChanges);
+  const profileAnswer = useAllMachinesStore(state => state.machines.find(machine => machine.id === machineId));
   // The row as its machine lists it now, so a profile that changes while the menu is open shows.
   const listedSession = useAllMachinesStore(state => session ? state.snapshots[machineId]?.sessions.find(candidate => candidate.id === session.session.id) : undefined);
   const profileSession = profiles && session && session.session.id !== LEGACY_ORCHESTRATION_SESSION_ID ? listedSession ?? session.session : undefined;
@@ -198,7 +198,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         {profileSession && (
           <SessionProfileMenuItems
             session={profileSession}
-            blocked={profileChangeBlockedReason(machineId, machineName, profileChanges)}
+            blocked={profileChangeBlockedReason(machineId, machineName, profileAnswer)}
             computer={profileHost.computer}
             readProfiles={readMachineProfiles}
             onSwitch={(target, choice) => requestSwitch(profileHost, target, choice)}

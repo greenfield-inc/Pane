@@ -3,7 +3,7 @@ import type { IpcMain } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
 import type { RemoteComputer } from '../../../shared/types/remoteComputers';
-import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { registerOrchestrationSessionHandlers } from '../ipc/orchestrationSessions';
 import type { AppServices } from '../ipc/types';
 import { PaneCommandRegistry } from './commandRegistry';
@@ -103,8 +103,8 @@ function post({ server, prefix }: Host, caller: Caller, channel: string, args: J
   });
 }
 
-/** What the host's `ready` event tells this caller about profile changes. */
-function told({ server, prefix }: Host, caller: Caller): Promise<JsonValue | undefined> {
+/** The host's `ready` event for this caller. */
+function readyFor({ server, prefix }: Host, caller: Caller): Promise<JsonObject> {
   const address = server.getAddress();
   if (!address) throw new Error('The server is not listening');
   return new Promise((resolve, reject) => {
@@ -115,13 +115,16 @@ function told({ server, prefix }: Host, caller: Caller): Promise<JsonValue | und
         const ready = /event: ready\ndata: (.*)\n/.exec(text)?.[1];
         if (!ready) return;
         request.destroy();
-        resolve(decodeBoundary(JSON.parse(ready), boundary.jsonObject).profileChanges);
+        resolve(decodeBoundary(JSON.parse(ready), boundary.jsonObject));
       });
     });
     request.on('error', error => reject(error));
     request.end();
   });
 }
+
+/** What it says about profile changes. */
+const told = async (on: Host, caller: Caller) => (await readyFor(on, caller)).profileChanges;
 
 const selector = { sessionId: 's' };
 const switchRequest = { ref: 'greenfield/reviewer', agent: 'codex', expect: { agent: 'claude', ref: 'pane/claude', effect: 'new-conversation' } };
@@ -187,6 +190,28 @@ describe('profile changes from another computer (T-220)', () => {
     expect(on.switchProfile).not.toHaveBeenCalled();
     expect(on.reloadProfile).not.toHaveBeenCalled();
     expect(await told(on, caller)).toBe(false);
+  });
+
+  // The refusal says which rule it was, and never names the computer that is turned off.
+  const loginOff: Array<[string, boolean, 'workspace' | 'paired', RemoteComputer[], Caller]> = [
+    ['the owner\'s login alone', true, 'workspace', [tailnetOnly({ mineOverride: false })], { login: OWNER }],
+    ['an unmarked linked computer on the owner\'s login', true, 'workspace', [saved({}), tailnetOnly({ mineOverride: false })], { token: 'linked-token', login: OWNER }],
+    ['a linked computer with no login', false, 'paired', [saved({}), tailnetOnly({ mineOverride: false })], { token: 'linked-token' }],
+    ['a teammate', false, 'workspace', [tailnetOnly({ mineOverride: false })], { login: TEAMMATE }],
+    ['a paired phone on the owner\'s login', false, 'workspace', [tailnetOnly({ mineOverride: false })], { token: 'phone-token', login: OWNER }],
+  ];
+  it.each(loginOff)('tells %s whether a computer that is turned off is why (%s)', async (_who, isWhy, listener, computers, caller) => {
+    const on = await host(listener, computers);
+    for (const answer of await change(on, caller)) {
+      const text = JSON.stringify(answer);
+      expect(text.includes('a Tailscale login alone can\'t change its profile')).toBe(isWhy);
+      expect(text).toContain('turn on This is my computer');
+      expect(text).not.toContain('Tailnet Mac');
+    }
+    const ready = await readyFor(on, caller);
+    expect(ready.profileChanges).toBe(false);
+    expect(ready.profileChangesLoginOff).toBe(isWhy ? true : undefined);
+    expect(JSON.stringify(ready)).not.toContain('Tailnet Mac');
   });
 
   const refusedAnswer = { ok: true, result: { success: false } };

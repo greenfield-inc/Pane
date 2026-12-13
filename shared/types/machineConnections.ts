@@ -44,6 +44,8 @@ export interface MachineState {
    * answers and from an older Pane, which lets no other computer.
    */
   profileChanges?: boolean;
+  /** With `profileChanges` false: it knows the person's Tailscale login, but a computer saved there is turned off. */
+  profileChangesLoginOff?: boolean;
   /** "read" when this computer only watches the machine (its saved token says so); absent for full access. */
   access?: ReadOnlyMark;
   /**

@@ -88,7 +88,7 @@ export interface MachineConnectionsDeps {
 type RelayKey = { computerId: string; fingerprint: string };
 
 /** What a machine said about itself when it connected. */
-type HostFacts = Pick<NonNullable<Parameters<NonNullable<RemoteClientOptions['onConnectionStateChange']>>[2]>, 'hostMachineId' | 'hostWorkspaceEntries' | 'hostProfileChanges'>;
+type HostFacts = Pick<NonNullable<Parameters<NonNullable<RemoteClientOptions['onConnectionStateChange']>>[2]>, 'hostMachineId' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'>;
 
 interface RemoteMachine {
   key: string;
@@ -578,13 +578,14 @@ export class MachineConnections {
 
   private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, host: HostFacts = {}): void {
     const { state } = machine;
-    const facts = () => `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}|${state.profileChanges}`;
+    const facts = () => `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}|${state.profileChanges}|${state.profileChangesLoginOff}`;
     const before = facts();
     if (host.hostMachineId) state.installId = host.hostMachineId;
     if (host.hostWorkspaceEntries !== undefined) {
       state.workspaceEntries = host.hostWorkspaceEntries;
       // Read from the same `ready` event, so a Pane that went back to an older version loses it.
       state.profileChanges = host.hostProfileChanges;
+      state.profileChangesLoginOff = host.hostProfileChangesLoginOff;
     }
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();

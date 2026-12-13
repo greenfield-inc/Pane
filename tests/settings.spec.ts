@@ -812,13 +812,44 @@ test.describe('Settings', () => {
 
       await mine.click();
       await expect(row.getByTestId('computer-mine')).toContainText('you turned it on, so its chats are kept here');
-      await expect(row.getByTestId('computer-mine')).toContainText('To let it change the profiles of Sessions here, turn this off and on again.');
+      await expect(row.getByTestId('computer-mine')).toContainText('To let it change the profiles of Sessions here, link it with this computer directly, not through another device.');
       await row.getByRole('button', { name: 'Use Tailscale' }).click();
       await expect(row.getByTestId('computer-mine')).toContainText('Not on your Tailscale login');
       // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
       const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
       expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }], [{ computerId: 'build-box', mine: null }]]);
     });
+
+    for (const [who, saved, why] of [
+      ['a computer Tailscale says is yours', { mine: 'tailscale' }, 'Signed in to Tailscale as you'],
+      ['a computer you marked before it was linked again', { mineOverride: true, mineLink: { clientId: 'earlier-link', computerId: 'bb' } }, 'You said this computer is yours'],
+    ] satisfies Array<[string, Partial<RemoteComputer>, string]>) {
+      test(`"This is my computer" is off until its current link is confirmed, and one click confirms it: ${who} (T-220)`, async ({ page }, testInfo) => {
+        const content = await openRemoteAccess(page, {
+          computers: [{ ...buildBox, ...saved }, travelLaptop],
+          hostClients: [{ id: 'current-link', label: 'Build Box', createdAt: '2026-01-01T00:00:00.000Z', tokenHash: 'hash', kind: 'computer', computerId: 'bb' }],
+        });
+        const row = content.getByTestId('machine-Build Box');
+        await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+        const mine = row.getByRole('switch', { name: 'This is my computer' });
+        const sentence = row.getByTestId('computer-mine');
+        await expect(mine).not.toBeChecked();
+        await expect(sentence).toContainText(`${why}, so its chats are kept here. Its current link isn't confirmed: turn on This is my computer to let it change the profiles of Sessions here over that link.`);
+        await page.screenshot({ path: testInfo.outputPath('computer-mine-unconfirmed.png') });
+
+        await mine.click();
+        await expect(mine).toBeChecked();
+        await expect(sentence).toContainText('It can change the profiles of Sessions here.');
+        await page.screenshot({ path: testInfo.outputPath('computer-mine-confirmed.png') });
+        // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+        const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
+        expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }]]);
+
+        await mine.click();
+        await expect(mine).not.toBeChecked();
+        await expect(sentence).toContainText('You turned This is my computer off');
+      });
+    }
 
     test('with Tailscale signed out here, "This is my computer" says Pane can\'t tell, not that the computer is someone else\'s', async ({ page }) => {
       const content = await openRemoteAccess(page, { tailnetMachines: { ok: false, reason: 'Tailscale is signed out', fix: 'Open Tailscale and sign in.' } });

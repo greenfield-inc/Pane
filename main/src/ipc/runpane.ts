@@ -8,7 +8,7 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { isRemotePaneCommand, ownerDevicePaneCaller, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, ownerDevicePaneCaller, ownerLoginOffPaneCaller, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
 import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
@@ -6613,9 +6613,14 @@ function refuseRemoteProfileChange(outcome: string): void {
  */
 export function refuseProfileChangeUnlessOwner(outcome: string): void {
   if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
+  if (ownerLoginOffPaneCaller()) {
+    throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+      `This is my computer is turned off for a computer saved on the one this Session runs on, so a Tailscale login alone can't change its profile. ${outcome}`,
+      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and turn on This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
+  }
   throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
     `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
-    'Right-click the Session in Pane on the computer it runs on. If you own both computers, turn on This is my computer for the other one there, in Settings › Remote Access › Computers (off and on again if it is on), then reconnect.');
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and turn on This is my computer, then restart Pane on the other computer.');
 }
 
 /**

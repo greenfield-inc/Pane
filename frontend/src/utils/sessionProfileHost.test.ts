@@ -39,8 +39,12 @@ describe('where a profile change goes (T-220)', () => {
 
   it('keeps the reason an older Pane always had, and gives its own when the computer says no', () => {
     expect(profileChangeBlockedReason('local', 'This computer', undefined)).toBeNull();
-    expect(profileChangeBlockedReason('studio', 'Studio', true)).toBeNull();
+    expect(profileChangeBlockedReason('studio', 'Studio', { profileChanges: true })).toBeNull();
     expect(profileChangeBlockedReason('studio', 'Studio', undefined)).toBe('This Session runs on Studio, and its profile changes only there. Open Pane on Studio and right-click the Session.');
-    expect(profileChangeBlockedReason('studio', 'Studio', false)).toContain('turn on This is my computer');
+    expect(profileChangeBlockedReason('studio', 'Studio', { profileChanges: false })).toBe('Studio doesn\'t know this computer as yours, so this Session\'s profile changes only there. If both are yours: on Studio, open Settings › Remote Access › Computers, expand the computer you\'re using now and turn on This is my computer. Then restart Pane here.');
+  });
+
+  it('says why the Tailscale login alone is refused, and where to mark this computer, when one there is turned off', () => {
+    expect(profileChangeBlockedReason('studio', 'Studio', { profileChanges: false, profileChangesLoginOff: true })).toBe('Studio has This is my computer turned off for one of its computers, so your Tailscale login alone can\'t change profiles there. If both are yours: on Studio, open Settings › Remote Access › Computers, expand the computer you\'re using now and turn on This is my computer (link the two first if they aren\'t linked). Then restart Pane here.');
   });
 });

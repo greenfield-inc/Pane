@@ -3,7 +3,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
-import { applyRoutesReport, decodeComputers, isOwnComputer, verifiedTailnetName, routesReachableHere, upsertComputer, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { applyRoutesReport, decodeComputers, isOwnComputer, linkMark, verifiedTailnetName, routesReachableHere, upsertComputer, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import type { RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
 
 // Saved by v2.4.225: the same Mac once through Tailscale and once through the relay, plus a code host.
 const tailnetMac = {
@@ -157,6 +158,17 @@ describe('This is my computer, turned off', () => {
     const { computers } = applyRoutesReport([off, marked], 'again', marked.routes[0], report('k-install'));
     expect(computers).toMatchObject([{ id: 'again', mineOverride: false }]);
     expect(computers[0]).not.toHaveProperty('mineLink');
+  });
+
+  it('shows a link as unconfirmed until the mark covers it, and one no mark can cover as none', () => {
+    const client = (id: string, extra: Partial<RemoteDaemonClientRecord> = {}): RemoteDaemonClientRecord => ({ id, label: id, createdAt: '', tokenHash: '', kind: 'computer', computerId: 'k', ...extra });
+    const marked: RemoteComputer = { ...off, mineOverride: true, mineLink: { clientId: 'c', computerId: 'k' } };
+    expect(linkMark(marked, [client('c')])).toBe('marked');
+    expect(linkMark(marked, [client('c2')])).toBe('unconfirmed');
+    expect(linkMark({ ...off, mineOverride: undefined, mine: 'tailscale' }, [client('c')])).toBe('unconfirmed');
+    expect(linkMark(marked, [client('c2', { mintedBy: 'phone' }), client('c3', { access: 'read' }), client('c4', { computerId: 'other' })])).toBe('none');
+    // Only what Settings shows: the computer is still theirs for everything else that reads the mark.
+    expect(isOwnComputer(marked)).toBe(true);
   });
 
   it('reads the link a mark covers only beside a mark that is on', () => {

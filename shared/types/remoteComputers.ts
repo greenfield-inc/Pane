@@ -1,6 +1,6 @@
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../validation/boundaryDecoder';
 import { tokenAccess } from './accessLevel';
-import type { PaneRemoteConnectionImportPayload, RemotePaneConnectionProfile, RemoteRelayProfile } from './remoteDaemon';
+import type { PaneRemoteConnectionImportPayload, RemoteDaemonClientRecord, RemotePaneConnectionProfile, RemoteRelayProfile } from './remoteDaemon';
 
 /**
  * One computer, many routes (D-51). Every computer this one can reach is one record, keyed by the
@@ -302,19 +302,43 @@ export function isMarkedLink(computer: RemoteComputer, link: ComputerLink): bool
 }
 
 /**
- * Whether a caller on another computer is the person's own device. Their Tailscale login (`ownerLogin`)
- * proves it only while no saved computer has "This is my computer" turned off: a login doesn't say which
- * computer is calling, so with one off it could be that one. A link's token proves only the link, so the
- * computer must be saved here under the link's relay id, and then the login or the
- * person's mark on that very link (`isMarkedLink`) decides. A Tailscale mark alone doesn't: it says whose
- * the computer is, not that the computer is what holds the token.
+ * The link turning "This is my computer" on now would cover: the record this computer calls with itself.
+ * One another device made for it (`mintedBy`) says nothing about who holds it, so it is never one.
  */
-export function isOwnCaller(computers: readonly RemoteComputer[], link: ComputerLink | null, ownerLogin: boolean): boolean {
-  const loginProves = ownerLogin && !computers.some((computer) => computer.mineOverride === false);
-  if (!link) return loginProves;
-  const linked = computers.filter((computer) => computer.routes.some((route) => route.relay !== undefined && route.relay.computerId === link.computerId));
-  // Turned off fails both: the login proves nothing while one is off, and off is no mark.
-  return linked.length > 0 && (loginProves || linked.every((computer) => isMarkedLink(computer, link)));
+export function linkToMark(computer: RemoteComputer, clients: readonly RemoteDaemonClientRecord[]): RemoteComputer['mineLink'] {
+  const computerId = computerRelayId(computer);
+  if (computerId === undefined) return undefined;
+  const link = clients.find((client) => client.kind === 'computer' && client.access !== 'read' && client.mintedBy === undefined && client.computerId === computerId);
+  return link && { clientId: link.id, computerId };
+}
+
+/** What Settings shows for a computer's link: marked as the person's, waiting for their one click, or no link a mark can cover. */
+export type LinkMark = 'marked' | 'unconfirmed' | 'none';
+
+export function linkMark(computer: RemoteComputer, clients: readonly RemoteDaemonClientRecord[]): LinkMark {
+  if (clients.some((client) => isMarkedLink(computer, client))) return 'marked';
+  return linkToMark(computer, clients) ? 'unconfirmed' : 'none';
+}
+
+/** Whose device a remote caller is; "login-off" is the person's login, refused because a saved computer is turned off. */
+export type CallerOwner = 'own' | 'login-off' | 'unknown';
+
+/**
+ * Whether a caller on another computer is the person's own device. A link's token proves only the link,
+ * so the computer must be saved here under the link's relay id, and then the person's mark on that very
+ * link (`isMarkedLink`) or their Tailscale login (`ownerLogin`) decides. The login proves it only while no
+ * saved computer has "This is my computer" turned off: it doesn't say which computer is calling, so with
+ * one off it could be that one. A Tailscale mark alone doesn't: it says whose the computer is, not that
+ * the computer is what holds the token.
+ */
+export function callerOwner(computers: readonly RemoteComputer[], link: ComputerLink | null, ownerLogin: boolean): CallerOwner {
+  if (link) {
+    const linked = computers.filter((computer) => computer.routes.some((route) => route.relay !== undefined && route.relay.computerId === link.computerId));
+    if (linked.length === 0) return 'unknown';
+    if (linked.every((computer) => isMarkedLink(computer, link))) return 'own';
+  }
+  if (!ownerLogin) return 'unknown';
+  return computers.some((computer) => computer.mineOverride === false) ? 'login-off' : 'own';
 }
 
 /** One route of a computer in the shape the connection code takes: the profile id is the computer's. */

@@ -185,6 +185,10 @@ describe('MachineConnections', () => {
       connect('build-box');
     };
 
+    client('build-box').options.onConnectionStateChange?.('restoring', null, { hostWorkspaceEntries: true, hostProfileChanges: false, hostProfileChangesLoginOff: true });
+    connect('build-box');
+    expect(machines.machineState('build-box')).toMatchObject({ profileChanges: false, profileChangesLoginOff: true });
+
     // An older Pane says nothing, and one that doesn't know this computer as its owner's says no.
     for (const answer of [undefined, false]) {
       says(answer);

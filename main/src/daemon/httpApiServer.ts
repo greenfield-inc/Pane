@@ -21,7 +21,7 @@ import {
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
-import { isOwnCaller, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
+import { callerOwner, type CallerOwner, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
 import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
@@ -173,9 +173,11 @@ interface RemoteReadyEventPayload {
   workspaceEntries: true;
   /**
    * Whether this caller may switch and reload a Session's profile here: true only for the owner's own
-   * computer (`isOwnerDevice`). Hosts before it omit it, and refuse both.
+   * computer (`ownerOf`). Hosts before it omit it, and refuse both.
    */
   profileChanges: boolean;
+  /** With `profileChanges` false: this is the owner's Tailscale login, refused because a saved computer here is turned off. */
+  profileChangesLoginOff?: true;
 }
 
 interface RemoteHealthPayload {
@@ -1051,7 +1053,7 @@ export class PaneRemoteHttpApiServer {
       const result = await this.commandRegistry.invokeRemote(
         invokeRequest.channel,
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
-        { teammate, readOnly: access === 'read', ownerDevice: this.isOwnerDevice(request, auth), caller: invokeRequest.caller },
+        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), caller: invokeRequest.caller },
       );
       const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
       return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;
@@ -1173,14 +1175,16 @@ export class PaneRemoteHttpApiServer {
     response.flushHeaders();
     const stream = compress ? createSseGzipStream(response) : response;
     stream.write('retry: 1000\n\n');
+    const owner = this.ownerOf(request, auth);
     const ready: RemoteReadyEventPayload = {
       replay: 'none',
       resync: 'refetch-state-after-reconnect',
       timestamp: new Date().toISOString(),
       deduplicatesRequestIds: true,
       workspaceEntries: true,
-      profileChanges: this.isOwnerDevice(request, auth),
+      profileChanges: owner === 'own',
     };
+    if (owner === 'login-off') ready.profileChangesLoginOff = true;
     const access: CallerAccess = glassesClient ? 'glasses' : accessOf(auth);
     if (this.paneVersion) ready.paneVersion = this.paneVersion;
     const hostMachineId = this.configManager.getConfig().machineId;
@@ -1847,15 +1851,15 @@ export class PaneRemoteHttpApiServer {
   }
 
   /**
-   * Whether a request is proved to come from the owner's own full-access device: their Tailscale login,
-   * or the token of a linked computer they marked as theirs (`isOwnCaller`). Every other caller is not:
+   * Whose device a request comes from: 'own' only when it is proved to come from the owner's own full-access device: their Tailscale login,
+   * or the token of a linked computer they marked as theirs (`callerOwner`). Every other caller is not:
    * glasses; a Read only device; a paired phone or connection code, whose token doesn't say whose device
    * holds it (a teammate can scan a code too); a web page let in without pairing.
    */
-  private isOwnerDevice(request: IncomingMessage, auth: RemoteRequestAuthResult): boolean {
-    if (!auth.ok || accessOf(auth) !== 'full') return false;
-    if (auth.client && (auth.client.kind !== 'computer' || auth.client.computerId === undefined)) return false;
-    return isOwnCaller(this.getRemoteConfig().client.computers, auth.client, this.workspaceOwnerLogin(request) !== null);
+  private ownerOf(request: IncomingMessage, auth: RemoteRequestAuthResult): CallerOwner {
+    if (!auth.ok || accessOf(auth) !== 'full') return 'unknown';
+    if (auth.client && (auth.client.kind !== 'computer' || auth.client.computerId === undefined)) return 'unknown';
+    return callerOwner(this.getRemoteConfig().client.computers, auth.client, this.workspaceOwnerLogin(request) !== null);
   }
 
   /**

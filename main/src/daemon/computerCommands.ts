@@ -4,7 +4,7 @@ import { isRemotePaneCommand } from './commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
-import { computerRelayId, isWatchedComputer, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { isWatchedComputer, linkToMark, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { RelayComputer } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
 import { stopSshRoute } from './sshRoute';
@@ -155,12 +155,9 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
       if (candidate.id !== computerId) return candidate;
       const { mineLink: _mineLink, mineOverride: _mineOverride, ...updated }: RemoteComputer = candidate;
       if (mine === null) return updated;
-      // On covers only the link the computer has now. One another device made for it (`mintedBy`) says nothing about who holds it.
-      const relayId = computerRelayId(candidate);
-      const link = mine && relayId !== undefined
-        ? clients.find((client) => client.kind === 'computer' && client.access !== 'read' && client.mintedBy === undefined && client.computerId === relayId)
-        : undefined;
-      return link && relayId !== undefined ? { ...updated, mineOverride: mine, mineLink: { clientId: link.id, computerId: relayId } } : { ...updated, mineOverride: mine };
+      // On covers only the link the computer has now.
+      const mineLink = mine ? linkToMark(candidate, clients) : undefined;
+      return mineLink ? { ...updated, mineOverride: mine, mineLink } : { ...updated, mineOverride: mine };
     }));
     return find(computerId);
   });

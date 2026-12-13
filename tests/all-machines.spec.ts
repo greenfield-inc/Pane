@@ -1096,8 +1096,8 @@ const profileReads = {
 const switchedTo = (ref: string, agent: string, effect: string) => ({
   success: true, data: { session: { ...session('s1', 'Spring sale launch', []), agent, agentProfile: { ref, hash: 'n' } }, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect, applied: 'now' },
 });
-const openWithProfiles = (page: Page, answer: JsonValue, config: JsonObject = PROFILES_ON, scheme: 'light' | 'dark' = 'light', build: { profileChanges?: boolean; answers?: Record<string, JsonValue> } = {}) => openAllMachines(page, scheme, { extra: {
-  machineConnections: { machines: machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges: build.profileChanges } : machine), reads: profileReads }, machineRunAnswers: {
+const openWithProfiles = (page: Page, answer: JsonValue, config: JsonObject = PROFILES_ON, scheme: 'light' | 'dark' = 'light', build: { profileChanges?: boolean; profileChangesLoginOff?: boolean; answers?: Record<string, JsonValue> } = {}) => openAllMachines(page, scheme, { extra: {
+  machineConnections: { machines: machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges: build.profileChanges, profileChangesLoginOff: build.profileChangesLoginOff } : machine), reads: profileReads }, machineRunAnswers: {
     local: { 'switch-profile': answer, 'reload-profile': { success: true, data: {} } },
     build: { 'preview-switch-to-chat': { sessionId: 's1', items: [{ panelId: 's1-c', paneName: 'Session', title: 'Claude' }] }, ...build.answers },
   }, initialConfig: config,
@@ -1237,9 +1237,16 @@ test('a computer that doesn\'t know this one as its owner\'s keeps both items di
     await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
     await page.getByTestId(id).click({ force: true });
   }
-  await expect(page.getByTestId('session-profile-blocked')).toContainText('build-box doesn\'t know this computer as yours, so this Session\'s profile changes only there.');
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('build-box doesn\'t know this computer as yours, so this Session\'s profile changes only there. If both are yours: on build-box, open Settings › Remote Access › Computers, expand the computer you\'re using now and turn on This is my computer. Then restart Pane here.');
   await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
   expect(await profileRuns(page)).toEqual([]);
+});
+
+test('a refused Tailscale login says a computer there is turned off, and to mark this one (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: false, profileChangesLoginOff: true });
+  await menuOfBackupRotation(page);
+  for (const id of ['session-switch-profile', 'session-reload-profile']) await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('session-profile-blocked')).toContainText('build-box has This is my computer turned off for one of its computers, so your Tailscale login alone can\'t change profiles there. If both are yours: on build-box, open Settings');
 });
 
 // Both computers have a Session s1: a call sent to the computer the window shows would change the wrong one.
