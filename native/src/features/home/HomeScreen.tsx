@@ -16,13 +16,14 @@ import { sessionKey } from '@/features/approvals/approvals';
 import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { approvalRowSpoken, ApprovalRowLines } from '@/features/approvals/ApprovalRowLines';
-import { autopilotEntries, autopilotRowState } from '@/features/autopilot/autopilot';
+import { autopilotEntries, autopilotRowState, startBlocked } from '@/features/autopilot/autopilot';
+import type { StripMenuItem } from '@/features/layout/StripMenu';
 import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { Focusable } from '@/features/controller/Focusable';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useFocusList } from '@/features/controller/useFocusList';
-import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
+import { useAutopilot, useAutopilotControl, useAutopilotSentinel, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
@@ -46,7 +47,7 @@ import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { GroupedRow, Icon, pageStyle, SkeletonSwap, Text } from '@/ui';
+import { GroupedRow, Icon, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 import { ActivityRow, ApprovalRow, BoardHeader, BoardSkeleton, Card, CardSkeleton, EmptyCard, GroupRow, HistoryLine } from './BoardRows';
@@ -567,6 +568,32 @@ export function HomeScreen() {
   const autopilotState = firstAutopilot ? autopilotRowState(firstAutopilot.snapshot) : undefined;
   // What Autopilot has put to the person and not had answered.
   const autopilotNeeds = firstAutopilot && firstAutopilot.snapshot.state !== 'stopped' ? firstAutopilot.snapshot.stack.entries.filter(entry => entry.doneAt === undefined).length : 0;
+  // Held, Autopilot's button offers its controls for the connected computer's Autopilot; held, Settings offers its pages.
+  const pauseAutopilot = useAutopilotControl('pause');
+  const resumeAutopilot = useAutopilotControl('go-on');
+  const startAutopilot = useAutopilotControl('start');
+  const sentinel = useAutopilotSentinel();
+  const autopilotHeld: StripMenuItem[] = [];
+  if (openAutopilot && firstAutopilot) {
+    const snapshot = firstAutopilot.snapshot;
+    autopilotHeld.push({ id: 'open', title: 'Open Autopilot', ios: 'airplane', android: 'flight', onPress: openAutopilot });
+    if (firstAutopilot.here) {
+      if (snapshot.state === 'running') autopilotHeld.push({ id: 'pause', title: 'Pause', ios: 'pause', android: 'pause', onPress: () => pauseAutopilot.mutate([], { onError: error => toastFailure('Autopilot didn’t pause', error) }) });
+      if (snapshot.state === 'paused') autopilotHeld.push({ id: 'go-on', title: 'Go on', ios: 'play', android: 'play_arrow', onPress: () => resumeAutopilot.mutate([], { onError: error => toastFailure('Autopilot didn’t go on', error) }) });
+      if (snapshot.state === 'stopped' && !startBlocked(snapshot)) autopilotHeld.push({ id: 'start', title: 'Start Autopilot', ios: 'play', android: 'play_arrow', onPress: () => startAutopilot.mutate([], { onError: error => toastFailure('Autopilot didn’t start', error) }) });
+      if (snapshot.sentinel) autopilotHeld.push({ id: 'sentinel-off', title: 'Turn Sentinel off', ios: 'shield.slash', android: 'remove_moderator', onPress: () => sentinel.mutate([false], { onError: error => toastFailure('Sentinel didn’t turn off', error) }) });
+      else if (!startBlocked(snapshot)) autopilotHeld.push({ id: 'sentinel-on', title: 'Turn Sentinel on', ios: 'shield', android: 'shield', onPress: () => sentinel.mutate([true], { onError: error => toastFailure('Sentinel didn’t turn on', error) }) });
+    }
+    if (autopilotNeeds > 0) autopilotHeld.push({ id: 'needs', title: `Answer ${autopilotNeeds} waiting`, ios: 'bubble.left', android: 'chat_bubble', onPress: openAutopilot });
+  }
+  const settingsHeld: StripMenuItem[] = [
+    { id: 'settings', title: 'Settings', ios: 'gearshape', android: 'settings', onPress: () => router.push('/settings') },
+    { id: 'theme', title: 'Theme', ios: 'paintbrush', android: 'palette', onPress: () => router.push('/settings/theme') },
+    { id: 'notifications', title: 'Notifications', ios: 'bell', android: 'notifications', onPress: () => router.push('/settings/notifications') },
+    { id: 'voice', title: 'Dictation', ios: 'mic', android: 'mic', onPress: () => router.push('/settings/voice') },
+    { id: 'shortcuts', title: 'Shortcuts', ios: 'bolt', android: 'bolt', onPress: () => router.push('/settings/shortcuts') },
+    { id: 'computers', title: 'Computers', ios: 'desktopcomputer', android: 'computer', onPress: () => router.push('/computers') },
+  ];
   if (rail) {
     return (
       <HomeRail
@@ -650,6 +677,7 @@ export function HomeScreen() {
             tint={theme.colors.autopilot}
             badge={autopilotNeeds > 0 ? String(autopilotNeeds) : undefined}
             pulse={autopilotNeeds > 0 ? 'urgent' : autopilotState.kind === 'sentinel' ? 'calm' : undefined}
+            held={autopilotHeld}
             onPress={openAutopilot}
           />
         ) : undefined}
@@ -660,7 +688,7 @@ export function HomeScreen() {
           <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,
         ]}
       >
-        <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" onPress={() => router.push('/settings')} />
+        <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" held={settingsHeld} onPress={() => router.push('/settings')} />
       </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (

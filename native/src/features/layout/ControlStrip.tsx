@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { useIsFocused } from 'expo-router';
 import { createContext, Fragment, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
@@ -7,6 +8,7 @@ import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text, useGlass, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
+import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
 import { STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING } from './statusColumn';
 
 /** What a screen puts in the strip. */
@@ -149,21 +151,25 @@ function HostedStrip({ store }: { store: StripStore }) {
 }
 
 const InGroup = createContext(false);
+/** Opens a held button's menu: the strip draws it, over the screen. */
+const HoldMenu = createContext<(items: readonly StripMenuItem[]) => void>(() => undefined);
 
 /** The strip's two ends: `top` under the status column, the actions at the bottom, above the keyboard. */
 function Zones({ content, top }: { content: StripContent; top: number }) {
   const keyboardUp = useKeyboardUp();
   const keyboard = useKeyboardHeight();
   const bottom = useAnimatedStyle(() => ({ bottom: keyboard.value > 0 ? keyboard.value + STRIP_GAP : STRIP_BOTTOM }));
+  const [held, setHeld] = useState<readonly StripMenuItem[] | null>(null);
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
   return (
-    <>
+    <HoldMenu value={setHeld}>
       <View testID="control-strip" pointerEvents="box-none" style={[styles.zone, { top }]}>{content.top}</View>
       <Animated.View testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]}>
         {content.more}
         {keyboardUp ? null : group.length > 1 ? <Group>{group}</Group> : group[0]}
       </Animated.View>
-    </>
+      {held ? <StripMenuLayer testID="strip-hold-menu" items={held} onClose={() => setHeld(null)} /> : null}
+    </HoldMenu>
   );
 }
 
@@ -195,7 +201,7 @@ function useKeyboardUp(): boolean {
  * One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. In
  * the bottom group it is a plain symbol on the group's capsule.
  */
-export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, pulse }: {
+export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, pulse, held }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
@@ -215,20 +221,27 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   badge?: string;
   /** A ring in the fill's colour that breathes while the feature is at work (`calm`) or beats while it waits for the person (`urgent`). Still with Reduce Motion on. */
   pulse?: 'calm' | 'urgent';
+  /** More about the button, as a menu that opens when it is held. */
+  held?: readonly StripMenuItem[];
 }) {
   const { colors } = useTheme();
   const glass = useGlass();
   const grouped = use(InGroup);
+  const openHeld = use(HoldMenu);
+  const hold = held && held.length > 0 ? () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    openHeld(held);
+  } : onLongPress;
   return (
     <Pressable
       testID={testID}
       accessibilityRole={checked === undefined ? 'button' : 'switch'}
       accessibilityLabel={label}
-      accessibilityHint={hint}
+      accessibilityHint={hint ?? (held && held.length > 0 ? 'Hold for more' : undefined)}
       accessibilityState={checked === undefined ? { disabled } : { checked, disabled }}
       disabled={disabled}
       onPress={onPress}
-      onLongPress={onLongPress}
+      onLongPress={hold}
       style={({ pressed }) => [styles.button, grouped ? null : [styles.round, glass.style, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
     >
       {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
