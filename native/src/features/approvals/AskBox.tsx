@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { OfflineNote } from '@/features/home/HomeNotes';
-import { clearSentDraft, draftOf, useApprovalReply, useReplyDraft } from '@/features/notify/replyDrafts';
+import { askCard, clearSentDraft, draftOf, useApprovalReply, useReplyDraft } from '@/features/notify/replyDrafts';
 
 import { useAnsweringState } from './Answering';
 import { askAnswer } from './approvalRules';
@@ -18,7 +18,7 @@ import { useSendAnswer } from './useSendAnswer';
  */
 export function AskBox({ item }: { item: NotifyItem }) {
   const { live } = useAnsweringState();
-  const card = `${useApprovalReply(item).card}/ask`;
+  const card = askCard(useApprovalReply(item).card);
   const draft = useReplyDraft(card);
   const uploads = useReplyUploads(card, item.source.paneId);
   const ask = useSendAnswer(item, {

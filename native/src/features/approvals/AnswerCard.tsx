@@ -1,4 +1,6 @@
-import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { standingPicks } from '@shared/approvalReply';
 import type { NotifyItem } from '@shared/types/notify';
@@ -13,7 +15,7 @@ import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 
-import { answerBoxes, answersInPlace, approvalCount, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
+import { answerBoxes, answersInPlace, approvalCount, leftLine, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
@@ -99,7 +101,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
-  const { live, target, setTarget, bringIntoView } = useAnsweringState();
+  const { live, target, setTarget, wanted, bringIntoView } = useAnsweringState();
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
@@ -108,7 +110,8 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     const { sent } = reply.read();
     const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, sent), sent));
     if (!left) return answer.send();
-    showToast({ message: left.message });
+    // The question itself says so, above its options; a toast would cover some of them.
+    AccessibilityInfo.announceForAccessibility(left.message);
     bringIntoView(item.id, left.at);
   };
   const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
@@ -129,7 +132,11 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   // The composer shows the files of the box it is typing into.
   const receipts = uploads.receipts.filter(receipt => !typing(receipt.target?.box ?? ''));
   const pick = (question: PlacedQuestion, label: string, on: boolean) => {
-    if (item.ui === 'ask') return reply.suggest(on ? '' : label);
+    if (item.ui === 'ask') {
+      reply.suggest(on ? '' : label);
+      if (target?.itemId === item.id) setTarget(null);
+      return;
+    }
     const asksWords = reply.pick(question.at, on ? '' : label);
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
     // The box being typed into belongs to the answer this pick replaces.
@@ -150,6 +157,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
         <View key={question.at} testID={`answer-question-${question.at}`} style={[styles.section, rule]}>
           {question.title ? <Text variant="callout" style={styles.question}>{question.title}</Text> : null}
           {question.why ? <Text testID={`answer-why-${question.at}`} selectable variant="footnote" tone="muted">{question.why}</Text> : null}
+          {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{leftLine(question)}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
               <OptionPill key={option.label} testID={`answer-option-${question.at}-${index}`} label={option.label} detail={option.detail} recommended={option.recommended} on={option.on} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />

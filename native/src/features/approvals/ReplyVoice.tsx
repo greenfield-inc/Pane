@@ -7,11 +7,10 @@ import type { ReplyBoxName } from '@shared/approvalReply';
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
 
-import { addBoxWords } from '../notify/replyDrafts';
+import { addBoxWords, clearPick } from '../notify/replyDrafts';
 
 type Voice = ReturnType<typeof useVoiceDictation>;
-/** `replaces`: the question whose pick these words stand in for. */
-interface Target { card: string; box: ReplyBoxName; replaces?: number }
+interface Target { card: string; box: ReplyBoxName }
 
 interface ReplyVoice {
   voice: Voice;
@@ -36,7 +35,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const asked = useRef(false);
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
-    addBoxWords(target.card, target.box, words, target.replaces);
+    addBoxWords(target.card, target.box, words);
     if (send && asked.current) senders.get(target.card)?.at(-1)?.();
   });
   const shared: Voice = {
@@ -82,10 +81,10 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
   };
 }
 
-/** One box's dictation: idle unless the recording is its own. */
+/** One box's dictation: idle unless the recording is its own. Starting one takes the pick off question `replaces`. */
 export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number): Voice {
   const { voice, target, take } = useVoiceContext();
-  const here: Target = { card, box, replaces };
+  const here: Target = { card, box };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });
@@ -93,6 +92,7 @@ export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number
   const claim = () => {
     if (voice.phase !== 'idle') return;
     take(here);
+    if (replaces !== undefined) clearPick(card, replaces);
     // The heard words take the text field's place. Closed while that still has focus: Android leaves its keyboard up over them after.
     Keyboard.dismiss();
   };

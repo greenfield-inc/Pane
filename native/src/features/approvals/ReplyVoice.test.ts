@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { miniReact as react } from '@/testing/miniReact';
 
-const saved = vi.hoisted((): { words: unknown[][] } => ({ words: [] }));
+const saved = vi.hoisted((): { words: unknown[][]; cleared: unknown[][] } => ({ words: [], cleared: [] }));
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('react-native', () => ({ Keyboard: { dismiss: () => undefined } }));
@@ -22,7 +22,7 @@ vi.mock('@/daemon', () => ({
   invokeChannel: () => Promise.resolve({ text: 'hello' }),
 }));
 vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }) }));
-vi.mock('../notify/replyDrafts', () => ({ addBoxWords: (...words: unknown[]) => void saved.words.push(words) }));
+vi.mock('../notify/replyDrafts', () => ({ addBoxWords: (...words: unknown[]) => void saved.words.push(words), clearPick: (...pick: unknown[]) => void saved.cleared.push(pick) }));
 
 const { ReplyVoiceProvider, useCardVoice, useReplyVoice } = await import('./ReplyVoice');
 
@@ -59,6 +59,7 @@ function mount() {
 
 beforeEach(() => {
   saved.words = [];
+  saved.cleared = [];
   vi.stubGlobal('fetch', () => Promise.resolve({ blob: () => Promise.resolve({}) }));
   vi.stubGlobal('FileReader', class {
     result = 'data:audio/x-m4a;base64,AAAA';
@@ -73,7 +74,7 @@ it('types a dictated answer once when the check or the X closes the composer, an
   await card.until('listening');
   card.close();
   await card.until('idle');
-  expect(saved.words).toEqual([['card', 'box', 'hello', 1]]);
+  expect(saved.words).toEqual([['card', 'box', 'hello']]);
   expect(card.sent).not.toHaveBeenCalled();
 });
 
@@ -85,6 +86,17 @@ it('sends a dictated answer once its words are in, when Send also closes the com
   card.close();
   expect(card.sent).not.toHaveBeenCalled();
   await card.until('idle');
-  expect(saved.words).toEqual([['card', 'box', 'hello', 1]]);
+  expect(saved.words).toEqual([['card', 'box', 'hello']]);
   expect(card.sent).toHaveBeenCalledTimes(1);
+});
+
+it('takes the pick off as the recording starts, and not again when its words land', async () => {
+  const card = mount();
+  card.now.box?.toggle();
+  expect(saved.cleared).toEqual([['card', 1]]);
+  await card.until('listening');
+  card.close();
+  await card.until('idle');
+  expect(saved.words).toHaveLength(1);
+  expect(saved.cleared).toHaveLength(1);
 });

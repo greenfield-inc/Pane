@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
 
 import { questionsOf, standingPicks } from '@shared/approvalReply';
 import { mainTabLink, type NotifyChoice, type NotifyItem } from '@shared/types/notify';
@@ -11,9 +11,8 @@ import type { ApprovalReply } from '@/features/notify/replyDrafts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { Button, Icon, pressedOpacity, Text } from '@/ui';
-import { showToast } from '@/ui/toast';
 
-import { answerBoxes, placedQuestions, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
+import { answerBoxes, leftLine, placedQuestions, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
@@ -41,7 +40,7 @@ export function pageQuestions(item: NotifyItem, reply: ApprovalReply): { placed:
 export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: { item: NotifyItem; reply: ApprovalReply; uploads: ReturnType<typeof useReplyUploads>; at: number; busy: boolean; beside: boolean; onAt: (at: number) => void }) {
   const theme = useTheme();
   const { colors } = theme;
-  const { target, setTarget } = useAnsweringState();
+  const { target, setTarget, wanted } = useAnsweringState();
   const { placed } = pageQuestions(item, reply);
   const question = placed[at];
   const asked = questionsOf(item)[at];
@@ -90,6 +89,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
           <Text testID="notify-detail" selectable variant="subhead" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
         </View>
       ) : null}
+      {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{leftLine(question)}</Text> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={title ?? item.title} testID={`notify-question-${at}`} style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
         {choices.map((choice, index) => (
           <Option key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
@@ -115,14 +115,16 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
 
 /** Skip, Next, or Send once every question has its answer and every file has arrived. While its computer is away, only that. */
 export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { item: NotifyItem; reply: ApprovalReply; /** Files still on their way. */ copying: readonly string[]; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void }) {
-  const { live, setTarget } = useAnsweringState();
+  const { live, setTarget, bringIntoView } = useAnsweringState();
   const { placed, names } = pageQuestions(item, reply);
   /** Sends the draft as it is now, dictated words included, or goes to the question it still lacks. */
   const deliver = () => {
     const { sent } = reply.read();
     const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, sent), sent));
     if (!left) return answer.send();
-    showToast({ message: left.message });
+    // The question itself says so, above its options; a toast would cover some of them.
+    AccessibilityInfo.announceForAccessibility(left.message);
+    bringIntoView(item.id, left.at);
     onAt(left.at);
   };
   const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
@@ -218,6 +220,7 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
 }
 
 const styles = StyleSheet.create({
+  left: { paddingHorizontal: 16, paddingBottom: 8, fontWeight: '600' },
   fill: { flex: 1, minWidth: 0 },
   gap: { height: 14 },
   steps: { flexDirection: 'row', gap: 5, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 12 },

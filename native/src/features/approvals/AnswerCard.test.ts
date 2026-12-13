@@ -5,15 +5,15 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw, textOf } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], toasts: [] as string[], wanted: [] as unknown[] }));
+const phone = vi.hoisted(() => ({ live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
-vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
+vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (message: string) => void phone.said.push(message) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {} }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
-vi.mock('@/ui/toast', () => ({ showToast: ({ message }: { message: string }) => void phone.toasts.push(message) }));
+vi.mock('@/ui/toast', () => ({ showToast: () => undefined }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
 vi.mock('@/features/notify/AgentPromptActions', () => ({ AgentPromptActions: 'AgentPromptActions' }));
 vi.mock('@/features/notify/NotifySheet', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
@@ -23,7 +23,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   const saved = new Map<string, string>();
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
-vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, bringIntoView: (...wanted: unknown[]) => void phone.wanted.push(wanted) }) }));
+vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unknown[]) => void phone.opened.push(opened) }));
@@ -44,7 +44,7 @@ const press = (testID: string, inChat = false) => {
 const words = (testID: string) => { const found = find(testID); return found && textOf(found); };
 
 beforeEach(() => {
-  Object.assign(phone, { live: true, copying: [], target: null, opened: [], sent: [], toasts: [], wanted: [] });
+  Object.assign(phone, { live: true, copying: [], target: null, opened: [], sent: [], said: [], wanted: null });
   item = {
     id: `q-${++count}`, ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, context: 'QA passed on both Macs.', takesQuestionWords: true,
     questions: [
@@ -78,13 +78,17 @@ it('shows all of the command an approval would run, however long', () => {
   expect(find(`answer-command-${item.id}`)?.props.numberOfLines).toBeUndefined();
 });
 
-it('says which question is left, then sends once all are answered', () => {
+it('says which question is left above its options, then sends once all are answered', () => {
   press('answer-option-0-0');
   press(`answer-send-${item.id}`);
-  expect(phone.toasts).toEqual(['Still to answer: Announce it?']);
-  expect(phone.wanted).toEqual([[item.id, 1]]);
+  expect(phone.said).toEqual(['Still to answer: Announce it?']);
+  const shown = card().map(element => element.props.testID);
+  expect(words('answer-left-1')).toBe('Still to answer');
+  expect(shown.indexOf('answer-left-1')).toBeLessThan(shown.indexOf('answer-option-1-0'));
+  expect(find('answer-left-0')).toBeUndefined();
   expect(phone.sent).toEqual([]);
   press('answer-option-1-1');
+  expect(find('answer-left-1')).toBeUndefined();
   press(`answer-send-${item.id}`);
   expect(phone.sent).toEqual([{ picks: ['Merge', 'No'] }]);
 });
