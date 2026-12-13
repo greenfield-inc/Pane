@@ -4,7 +4,7 @@ import type { WaitingRow } from '@/features/allMachines/allMachinesList';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { approvalTabs } from './approvalWalk';
-import { approvalMark, holdPhases, placeInList } from './heldRows';
+import { approvalMark, holdPhases, isWithin, placeInList } from './heldRows';
 
 const item = (id: string, state: NotifyItem['state'] = 'waiting'): NotifyItem => ({ id, ui: 'approve', title: id, state, createdAt: 1, source: { name: 'lead', agent: 'Claude' } });
 const row = (id: string, state: NotifyItem['state'] = 'waiting'): WaitingRow => ({ key: id, machineKey: 'mac', stale: false, type: 'question', item: item(id, state), at: 1, waiting: state === 'waiting' });
@@ -36,6 +36,16 @@ it('never lists one that was answered before this list opened', () => {
 it('gives the same phases back when nothing changed, so drawing settles', () => {
   const phases = holdPhases(new Map(), [row('a')]);
   expect(holdPhases(phases, [row('a')])).toBe(phases);
+});
+
+it('counts a row’s Undo as in sight only when all of it is between the list’s edges', () => {
+  const list = { top: 200, bottom: 800 };
+  expect(isWithin({ top: 766, bottom: 800 }, list)).toBe(true);
+  expect(isWithin({ top: 180, bottom: 214 }, list)).toBe(false);
+  expect(isWithin({ top: 780, bottom: 814 }, list)).toBe(false);
+  // Gone, or not laid out yet.
+  expect(isWithin(undefined, list)).toBe(false);
+  expect(isWithin({ top: 0, bottom: 0 }, { top: 0, bottom: 600 })).toBe(false);
 });
 
 it('places a row by what is above it, whatever happens to the rows around it', () => {

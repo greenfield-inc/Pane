@@ -43,6 +43,11 @@ export function placeInList(groups: readonly { key: string; entries: readonly { 
   return order.slice(0, order.indexOf(key)).join();
 }
 
+/** Whether a part of a row is wholly in sight between the top and bottom of the list. */
+export function isWithin(part: { top: number; bottom: number } | undefined, list: { top: number; bottom: number } | undefined): boolean {
+  return part !== undefined && list !== undefined && part.bottom > part.top && part.top >= list.top && part.bottom <= list.bottom;
+}
+
 /**
  * What a tap on an approval would answer. Its words are in it too: an orchestrator that relays a
  * worker's question rewords it without a new version.

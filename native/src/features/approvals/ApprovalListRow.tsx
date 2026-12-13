@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, type ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
@@ -17,7 +17,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
 import { useGuardedPress, useTapGuard } from './tapGuard';
-import { UNDO_MS, useSendAnswer } from './useSendAnswer';
+import { offersUndo, UNDO_MS, useSendAnswer } from './useSendAnswer';
 
 interface RowBase {
   onPress: () => void;
@@ -31,11 +31,13 @@ interface RowBase {
  * A question that waits on the person: its title, two lines of why (a longer one ends in …, and the row opens the rest), what it would run, and its answers
  * one tap away. Once answered (`held`) it keeps its place and height for as long as Undo works.
  */
-export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, held, place, onHeldEnd, ...row }: RowBase & {
+export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, held, place, onScreen, onHeldEnd, ...row }: RowBase & {
   item: NotifyItem;
   held: boolean;
   /** What is above it on the list (`placeInList`). */
   place: string;
+  /** Whether a part of the row is in sight on the list. */
+  onScreen: (part: View | null) => boolean;
   onHeldEnd: () => void;
   at: number;
   /** New since the person last looked. */
@@ -51,6 +53,9 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 }) {
   const { colors } = useTheme();
   const answer = useSendAnswer(item, useApprovalReply(item), machine);
+  const strip = useRef<View>(null);
+  const showsUndo = useEffectEvent(() => canAnswer && onScreen(strip.current));
+  useEffect(() => offersUndo(item.id, () => showsUndo()), [item.id]);
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
@@ -68,7 +73,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
       below={canAnswer || held ? (
-        <View>
+        <View ref={strip} collapsable={false}>
           <View style={[styles.chips, held && styles.hidden]} pointerEvents={held ? 'none' : 'auto'} accessibilityElementsHidden={held} importantForAccessibility={held ? 'no-hide-descendants' : 'auto'}>
             {offered.kind === 'open'
               ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
