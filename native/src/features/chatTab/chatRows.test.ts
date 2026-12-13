@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
+import { answerLine, paneApprovalLine } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 
@@ -166,4 +167,29 @@ it('keeps an offline chat readable, without what needs the computer', () => {
   const actions = { onToggleTurn: () => undefined, onOpenFile: () => undefined };
   expect(whileLive(true, actions)).toBe(actions);
   expect(whileLive(false, actions)).toEqual({ onToggleTurn: actions.onToggleTurn, onOpenFile: undefined, offline: true });
+});
+
+describe("Pane's own lines about an approval", () => {
+  // The line a one-question card without a Q-n is answered with, as the computer types it.
+  // SAFETY: only the fields paneApprovalLine reads.
+  const item = { id: 'a1', title: 'Refresh the help pages?', answerSummary: 'Yes', answeredBy: { by: 'person' }, state: 'answered', source: { panelId: 'p' } } as unknown as NotifyItem;
+  const line = answerLine(item);
+  const paneLine = (text: string) => paneApprovalLine(text, 'p', [item]) !== undefined;
+  const say = (text: string) => chatRows(chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }], { running: false }), { open: new Set(), paneLine })[0];
+
+  it('shows an answer as a quiet line, not as the person\'s message', () => {
+    expect(line).toBe('answer: "Refresh the help pages?" → Yes [id a1] (by you)');
+    expect(say(line)).toMatchObject({ kind: 'pane', text: line });
+  });
+
+  it('keeps what the person typed, even shaped like one', () => {
+    expect(say('Refresh the help pages')).toMatchObject({ kind: 'user' });
+    expect(say(line.replace('Yes', 'No'))).toMatchObject({ kind: 'user' });
+  });
+
+  it('turns the line quiet once the approvals are read', () => {
+    const turns = chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: line }] }], { running: false });
+    expect(chatRows(turns, { open: new Set(), paneLine: () => false })[0].kind).toBe('user');
+    expect(chatRows(turns, { open: new Set(), paneLine })[0].kind).toBe('pane');
+  });
 });

@@ -7,6 +7,8 @@ import type { JsonValue } from '@shared/validation/boundaryDecoder';
 /** One row of the phone's chat list. Rows are flat so Legend List can recycle and window them. */
 export type ChatRow =
   | { key: string; kind: 'user'; message: AgentChatMessage; at?: string }
+  /** Pane's own line about an approval (`answer: … (by you)`), typed into the tab: not the person's message. */
+  | { key: string; kind: 'pane'; text: string }
   /** `copy`: what Copy takes, the whole reply once its turn has ended (D-140, D-182). */
   | { key: string; kind: 'text'; text: string; copy: string }
   | { key: string; kind: 'thought'; text: string }
@@ -38,6 +40,8 @@ export interface ChatRowOptions {
   blocks?: ReadonlySet<string>;
   /** A person's text as a notice, '' to hide it, or undefined to keep it a message. */
   notice?: (text: string) => string | undefined;
+  /** Whether an approval's record vouches for a message as Pane's own line. */
+  paneLine?: (text: string) => boolean;
   /** The Session's approvals, oldest first, each shown after the turn it was asked in. */
   approvals?: readonly NotifyItem[];
   /** The transcript starts past the conversation's beginning: approvals from before it wait for it. */
@@ -82,7 +86,7 @@ const builtRows = new WeakMap<ChatTurn, TurnRowsSource>();
 function cachedTurnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): ChatRow[] {
   // `waiting` only changes what a running turn says.
   const waiting = turn.running ? [...options.waiting ?? []].join('\n') : '';
-  const inputs = [latest, options.open.has(turn.id), waiting, [...options.blocks ?? []].join('\n'), options.notice, options.now?.getTime(), options.locale];
+  const inputs = [latest, options.open.has(turn.id), waiting, [...options.blocks ?? []].join('\n'), options.notice, options.paneLine, options.now?.getTime(), options.locale];
   const before = builtRows.get(turn);
   if (before && before.inputs.every((input, index) => input === inputs[index])) return before.rows;
   const rows = turnRows(turn, latest, options);
@@ -98,6 +102,7 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
     const notice = text === undefined ? undefined : options.notice?.(text);
     // An empty notice hides the line: Pane's own wake-ups for the agent show nothing.
     if (notice) rows.push({ key: `${turn.id}:notice`, kind: 'notice', text: notice });
+    else if (text !== undefined && options.paneLine?.(text)) rows.push({ key: `${turn.id}:user`, kind: 'pane', text: text.trim() });
     else if (notice === undefined) rows.push({ key: `${turn.id}:user`, kind: 'user', message: turn.user, at: messageTime(turn.startedAt, options.now, options.locale)?.full });
   }
   const { before, after, activity, fold, ended } = turnDisplay(turn, { latest, waiting: options.waiting, now: options.now, locale: options.locale });
@@ -112,7 +117,10 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
       });
     } else if (item.type === 'text') rows.push({ key: item.id, kind: 'text', text: item.text, copy: response || item.text });
     else if (item.type === 'image') rows.push({ key: item.id, kind: 'image', mimeType: item.mimeType, data: item.data });
-    else if (item.type === 'user') rows.push({ key: item.id, kind: 'user', message: item.message });
+    else if (item.type === 'user') {
+      const text = userText(item.message);
+      rows.push(text !== undefined && options.paneLine?.(text) ? { key: item.id, kind: 'pane', text: text.trim() } : { key: item.id, kind: 'user', message: item.message });
+    }
   };
   before.forEach(pushItem);
   if (fold) {

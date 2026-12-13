@@ -4,6 +4,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
 import { workerLines } from '@shared/chatTabPresentation';
+import { paneApprovalLine } from '@shared/notifyTabLines';
 import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 import type { NotifyItem } from '@shared/types/notify';
@@ -56,6 +57,8 @@ export function ChatTabBody({ panel, panels, title }: {
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
+  const records = shared.data?.items;
+  const paneLine = useCallback((text: string) => paneApprovalLine(text, panel.id, records ?? []) !== undefined, [panel.id, records]);
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
@@ -94,6 +97,7 @@ export function ChatTabBody({ panel, panels, title }: {
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
         placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
+        paneLine={paneLine}
         approvals={approvals}
         renderApproval={renderApproval}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
