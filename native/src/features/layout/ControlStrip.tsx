@@ -53,6 +53,11 @@ export function useControlStrip(): boolean {
   return reaches && (beside || hosted);
 }
 
+/** Whether the strip is the window's own, in its side padding (the unfolded iPhone Duo). */
+export function useStripHosted(): boolean {
+  return use(StripStoreContext) !== null;
+}
+
 /**
  * A screen's controls on the iPhone Duo, stacked under the status column where iOS puts its own
  * toolbar and Back button (HIG, Designing for iPhone Duo: vertical controls). Back or Close comes

@@ -62,6 +62,8 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { ColumnActive } from '../controller/focusContext';
+import { requestChatSettings } from '../chatTab/chatSettingsRequest';
+import type { StripMenuItem } from '../layout/StripMenu';
 import { Focusable } from '../controller/Focusable';
 import { KeyPad } from '../controller/KeyPad';
 import { rumbleOnConfirm } from '../controller/rumble';
@@ -410,6 +412,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const footerUnder = !floats && leading?.footer ? leading.footer : null;
   const footerInColumn = floats ? footerOver : footerUnder;
 
+  // What this screen adds to the top bar's "…" menu.
+  const chatPanel = !leadingTab && focusedPanel && tabView(focusedPanel) === 'chat' ? focusedPanel : undefined;
+  const menu: StripMenuItem[] = [
+    ...(chatPanel && !readOnly ? [{ id: 'model', title: 'Model and options', subtitle: 'The model, effort and permissions of this chat', ios: 'slider.horizontal.3' as const, android: 'tune' as const, onPress: () => requestChatSettings(chatPanel.id) }] : []),
+    ...(readOnly ? [] : [{ id: 'new-tab', title: 'New tab', ios: 'plus' as const, android: 'add' as const, onPress: () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } }) }]),
+    ...(sidePanel.offered ? [{ id: 'side-panel', title: sidePanel.expanded ? 'Hide the side panel' : 'Show the side panel', ios: 'sidebar.right' as const, android: 'side_navigation' as const, onPress: toggleSidePanel }] : []),
+  ];
+
   return (
     <ColumnActive value={focused}>
     <ShareDestination value={session?.session.id ?? paneId}>
@@ -427,6 +437,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         <TerminalTopBar
           paneName={title}
           onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+          menu={menu}
           trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
         />
       )}

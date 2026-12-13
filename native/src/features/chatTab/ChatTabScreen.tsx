@@ -31,6 +31,7 @@ import { Dimmed } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
+import { onChatSettingsRequest } from './chatSettingsRequest';
 import { ChatTabSettings } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
@@ -95,6 +96,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** A message tapped while the connection comes back waits for it; nothing else goes out meanwhile. */
   const [awaitingConnection, setAwaitingConnection] = useState(false);
   const [settings, setSettings] = useState(false);
+  // A Pane's "…" menu can open the sheet too.
+  useEffect(() => onChatSettingsRequest(panelId, () => setSettings(true)), [panelId]);
   const [menu, setMenu] = useState<ComposerMenuState>(CLOSED_MENU);
   /** The picked references tinted in the box, for exactly this text; undefined until the draft is first edited or restored. */
   const [marked, setMarked] = useState<{ text: string; marks: readonly ComposerMark[] }>();

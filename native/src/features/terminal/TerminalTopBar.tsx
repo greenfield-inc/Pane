@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDaemon } from '@/daemon';
 import { BesideColumn } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
+import { StripMenu, type StripMenuItem } from '@/features/layout/StripMenu';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
@@ -25,7 +26,13 @@ import { useMachines } from '../machines/useMachines';
  * Session's Approvals pill), given the bar's width so it can shrink before the
  * title does.
  */
-export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { paneName: string; onClearScrollback?: () => void; trailing?: (barWidth: number | null) => ReactNode }) {
+export function TerminalTopBar({ paneName, onClearScrollback, menu, trailing }: {
+  paneName: string;
+  onClearScrollback?: () => void;
+  /** What the screen adds to the "…" menu, above Clear scrollback and Settings. */
+  menu?: readonly StripMenuItem[];
+  trailing?: (barWidth: number | null) => ReactNode;
+}) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -45,6 +52,11 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
     afterClose(action);
     setMenuOpen(false);
   };
+  const items: StripMenuItem[] = [
+    ...(menu ?? []),
+    ...(onClearScrollback ? [{ id: 'clear', title: 'Clear scrollback', subtitle: "Clears this terminal's history here and on the host", ios: 'clear' as const, android: 'clear_all' as const, onPress: onClearScrollback }] : []),
+    { id: 'settings', title: 'Settings', ios: 'gearshape', android: 'settings', onPress: () => router.push('/settings') },
+  ];
 
   return (
     <>
@@ -104,33 +116,30 @@ export function TerminalTopBar({ paneName, onClearScrollback, trailing }: { pane
             <Icon ios="ellipsis" android="more_horiz" size={20} color={colors.textSecondary} />
           </Pressable>}
         </View>
+        {/* Everywhere but the iPhone Duo the menu is a sheet; there it opens beside its strip button (StripMenu). */}
         <ComposerSheet
-          visible={menuOpen}
+          visible={menuOpen && !strip}
           onClose={() => setMenuOpen(false)}
           onDismiss={onDismiss}
           testID="terminal-menu"
         >
-          {onClearScrollback ? (
+          {items.map(item => (
             <ListRow
-              testID="terminal-menu-clear"
-              title="Clear scrollback"
-              subtitle="Clears this terminal's history here and on the host"
-              leading={<Icon ios="clear" android="clear_all" size={18} color={colors.textSecondary} />}
-              onPress={() => choose(onClearScrollback)}
+              key={item.id}
+              testID={`terminal-menu-${item.id}`}
+              title={item.title}
+              subtitle={item.subtitle}
+              leading={<Icon ios={item.ios} android={item.android} size={18} color={colors.textSecondary} />}
+              onPress={() => choose(item.onPress)}
             />
-          ) : null}
-          <ListRow
-            testID="terminal-menu-settings"
-            title="Settings"
-            leading={<Icon ios="gearshape" android="settings" size={18} color={colors.textSecondary} />}
-            onPress={() => choose(() => router.push('/settings'))}
-          />
+          ))}
         </ComposerSheet>
       </BesideColumn>
       <ControlStrip>
         {showsBack ? <StripBack testID="terminal-back" label={homeOver ? 'Home' : paneName ? `Back from ${paneName}` : 'Back'} onPress={() => (homeOver ? setHomeOver(true) : router.back())} /> : null}
         <StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />
       </ControlStrip>
+      {strip ? <StripMenu testID="terminal-menu" visible={menuOpen} onClose={() => setMenuOpen(false)} items={items} index={showsBack ? 1 : 0} /> : null}
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
