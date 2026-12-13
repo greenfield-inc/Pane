@@ -1,12 +1,12 @@
 import { receiptLine } from '@shared/approvalReceipts';
-import { questionsOf } from '@shared/approvalReply';
-import type { NotifyItem } from '@shared/types/notify';
+import { pickedAnswer, questionsOf, replyBeingRead } from '@shared/approvalReply';
+import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /** What one approval's page says: its questions' buttons, what was sent, and its activity. */
 
 /** The button under a question. */
 export type QuestionStep =
-  | { kind: 'send'; title: string }
+  | { kind: 'send' }
   /** Goes to question `to`. `ready`: the question on screen has its answer. */
   | { kind: 'go'; to: number; title: string; ready: boolean };
 
@@ -16,7 +16,7 @@ export type QuestionStep =
  */
 export function questionStep(questions: readonly { name: string; answered: boolean }[], at: number): QuestionStep {
   const answered = questions.filter(question => question.answered).length;
-  if (questions.length === 1 || answered === questions.length) return { kind: 'send', title: questions.length > 1 ? `Send ${questions.length} answers` : 'Send answer' };
+  if (questions.length === 1 || answered === questions.length) return { kind: 'send' };
   const here = questions[at]?.answered === true;
   const next = questions[at + 1];
   if (next) return { kind: 'go', to: at + 1, title: `${here ? 'Next:' : 'Skip to'} ${next.name}`, ready: here };
@@ -49,6 +49,11 @@ export function doneDetail(item: NotifyItem): string | undefined {
 export function canAsk(item: NotifyItem): boolean {
   if (item.state !== 'waiting' || item.relay || item.agentPrompt || item.optionsOnly) return false;
   return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
+}
+
+/** What is asked about it, as a reply with no picks. Null while there is nothing to send, or its reader has the last one. */
+export function askAnswer(item: NotifyItem, text: string): NotifyAnswer | null {
+  return canAsk(item) && text.trim() && !replyBeingRead(item) ? pickedAnswer(item, [], [], text) : null;
 }
 
 export type ActivityLine =

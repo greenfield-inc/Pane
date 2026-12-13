@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, canAsk, offlineWaiting, questionStep, rowAnswers, sentAnswers } from './approvalRules';
+import { activityLines, askAnswer, canAsk, offlineWaiting, questionStep, rowAnswers, sentAnswers } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -26,8 +26,8 @@ describe('questionStep', () => {
   });
 
   it('sends only when every question has an answer, from any of them', () => {
-    expect(questionStep(asked(true, true, true), 0)).toEqual({ kind: 'send', title: 'Send 3 answers' });
-    expect(questionStep(asked(false), 0)).toEqual({ kind: 'send', title: 'Send answer' });
+    expect(questionStep(asked(true, true, true), 0)).toEqual({ kind: 'send' });
+    expect(questionStep(asked(false), 0)).toEqual({ kind: 'send' });
   });
 });
 
@@ -86,4 +86,18 @@ describe('rowAnswers and canAsk', () => {
 it('says how many wait on a machine that is offline, and when they come back', () => {
   expect(offlineWaiting({ name: 'Mac mini', waiting: 1 })).toEqual({ title: 'Mac mini is offline.', text: '1 waiting. It comes back when it’s online.' });
   expect(offlineWaiting({ name: 'Mac mini', waiting: 2 }).text).toBe('2 waiting. They come back when it’s online.');
+});
+
+describe('askAnswer', () => {
+  const several = item({ questions: [{ title: 'One?', choices: [{ label: 'A' }] }, { title: 'Two?', choices: [{ label: 'B' }] }] });
+
+  it('sends the words as a reply that picks nothing', () => {
+    expect(askAnswer(several, ' Why now? ')).toEqual({ picks: ['', ''], text: 'Why now?' });
+  });
+
+  it('has nothing to send without words, while the last reply is being read, or on a card that takes no reply', () => {
+    expect(askAnswer(several, '  ')).toBeNull();
+    expect(askAnswer({ ...several, reply: { text: 'Why?', at: 1, state: 'reading', deliveredAt: 2 } } as NotifyItem, 'And?')).toBeNull();
+    expect(askAnswer({ ...several, optionsOnly: true }, 'Why?')).toBeNull();
+  });
 });

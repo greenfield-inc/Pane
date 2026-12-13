@@ -1,0 +1,38 @@
+import { StyleSheet, View } from 'react-native';
+
+import type { NotifyItem } from '@shared/types/notify';
+
+import { OfflineNote } from '@/features/home/HomeNotes';
+import { setBoxText, useApprovalReply, useReplyDraft } from '@/features/notify/replyDrafts';
+
+import { useAnsweringState } from './Answering';
+import { askAnswer } from './approvalRules';
+import { ReplyBox } from './ReplyBox';
+import { useCardVoice } from './ReplyVoice';
+import { useSendAnswer } from './useSendAnswer';
+
+/**
+ * Asks whoever reads the approval about it. It keeps a draft of its own, so asking neither sends
+ * nor loses what is picked and typed on the questions.
+ */
+export function AskBox({ item }: { item: NotifyItem }) {
+  const { live } = useAnsweringState();
+  const card = `${useApprovalReply(item).card}/ask`;
+  const draft = useReplyDraft(card);
+  const ask = useSendAnswer(item, {
+    read: () => ({ answer: askAnswer(item, draft.text), sent: draft }),
+    clear: () => setBoxText(card, 'reply', ''),
+  });
+  const voice = useCardVoice(card, ['reply'], ask.send);
+  if (!live) return <OfflineNote testID="ask-offline" text="You can ask when it’s back online." />;
+  const canSend = askAnswer(item, draft.text) !== null || (voice.phase !== 'idle' && voice.phase !== 'starting');
+  return (
+    <View style={styles.box}>
+      <ReplyBox testID="approval-ask" card={card} box="reply" label="Ask about this approval" placeholder="Ask about this approval" canSend={canSend} busy={ask.busy} onSend={() => { if (!voice.finishAndSend()) ask.send(); }} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: { paddingHorizontal: 12, paddingVertical: 8 },
+});

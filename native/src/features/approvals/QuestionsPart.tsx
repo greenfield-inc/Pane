@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { questionsOf } from '@shared/approvalReply';
+import { questionsOf, standingPicks } from '@shared/approvalReply';
 import { mainTabLink, type NotifyChoice, type NotifyItem } from '@shared/types/notify';
 
 import { Focusable } from '@/features/controller/Focusable';
@@ -10,15 +10,19 @@ import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
 import { inTerminalMessage, replyStatus } from '@/features/notify/notifyQuestions';
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
+import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { Button, Icon, pressedOpacity, Text } from '@/ui';
+import { showToast } from '@/ui/toast';
 
-import { answerBoxes, placedQuestions, replyBesideAnswers, type PlacedQuestion } from './answerInPlace';
+import { answerBoxes, placedQuestions, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
 import { questionStep } from './approvalRules';
 import { linkIcon, OLDER_MACHINE_NOTE } from './approvals';
+import type { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
+import { StrandedWords } from './StrandedWords';
 import type { useSendAnswer } from './useSendAnswer';
 
 /** Whether its questions are answered one at a time here, its picks and words kept in the same draft as the Session's. */
@@ -35,7 +39,7 @@ export function pageQuestions(item: NotifyItem, reply: ApprovalReply): { placed:
 }
 
 /** One question at a time: bars for how far along it is, its options, and words of the person's own. */
-export function QuestionsPart({ item, reply, at, busy, beside, onAt }: { item: NotifyItem; reply: ApprovalReply; at: number; busy: boolean; beside: boolean; onAt: (at: number) => void }) {
+export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: { item: NotifyItem; reply: ApprovalReply; uploads: ReturnType<typeof useReplyUploads>; at: number; busy: boolean; beside: boolean; onAt: (at: number) => void }) {
   const theme = useTheme();
   const { colors } = theme;
   const { target, setTarget } = useAnsweringState();
@@ -44,16 +48,19 @@ export function QuestionsPart({ item, reply, at, busy, beside, onAt }: { item: N
   const question = placed[at];
   const asked = questionsOf(item)[at];
   const several = placed.length > 1;
-  const together = replyBesideAnswers(item, reply.draft);
+  const together = replyBesideAnswers(item, reply.picks, reply.draft);
+  // The composer shows the files of the box it is typing into.
+  const receipts = uploads.receipts.filter(receipt => target?.itemId !== item.id || target.box !== receipt.target?.box);
   if (!question) return null;
   const title = item.questions?.length ? asked?.title : undefined;
   const noted = Boolean(item.readyAgain || replyStatus(item) || mainTabLink(item.links));
   const choices: (NotifyChoice & { on: boolean; recommended?: boolean })[] = question.options.map(option => ({ ...asked?.choices.find(choice => choice.label === option.label), ...option }));
   const pick = (label: string, on: boolean) => {
-    if (item.ui === 'ask') return reply.type('reply', on ? '' : label);
+    if (item.ui === 'ask') return reply.suggest(on ? '' : label);
     const asksWords = reply.pick(question.at, on ? '' : label);
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
-    else if (target?.itemId === item.id) setTarget(null);
+    // The box being typed into belongs to the answer this pick replaces.
+    else if (target?.itemId === item.id && target.at === question.at) setTarget(null);
   };
   const own = question.own;
   const typed = own?.text.trim();
@@ -101,27 +108,38 @@ export function QuestionsPart({ item, reply, at, busy, beside, onAt }: { item: N
       </View>
       {together ? (
         <View style={styles.together}>
-          <Text variant="rowDetail" tone="muted">Your reply goes with these answers</Text>
-          <Words testID="notify-reply-beside" text={together} empty="" disabled={busy} onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
+          <Text variant="rowDetail" tone="muted">{together.label}</Text>
+          <Words testID="notify-reply-beside" text={together.text} empty="" disabled={busy} onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
         </View>
       ) : null}
+      {strandedWords(item, reply.draft).map(({ box, text }) => <View key={box} style={styles.together}><StrandedWords card={reply.card} box={box} text={text} /></View>)}
+      {receipts.length > 0 ? <View style={styles.together}><UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} /></View> : null}
     </View>
   );
 }
 
-/** Skip, Next, or Send once every question has its answer. While its computer is away, only that. */
-export function QuestionsFooter({ item, reply, answer, at, onAt }: { item: NotifyItem; reply: ApprovalReply; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void }) {
+/** Skip, Next, or Send once every question has its answer and every file has arrived. While its computer is away, only that. */
+export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { item: NotifyItem; reply: ApprovalReply; /** Files still on their way. */ copying: readonly string[]; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void }) {
   const { live, setTarget } = useAnsweringState();
-  const { names } = pageQuestions(item, reply);
-  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), answer.send);
+  const { placed, names } = pageQuestions(item, reply);
+  /** Sends the draft as it is now, dictated words included, or goes to the question it still lacks. */
+  const deliver = () => {
+    const { sent } = reply.read();
+    const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, sent), sent));
+    if (!left) return answer.send();
+    showToast({ message: left.message });
+    onAt(left.at);
+  };
+  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
   const step = questionStep(names, at);
   if (!live) return <OfflineNote testID="answer-offline" text="You can answer when it’s back online." />;
-  const ready = reply.canSend && voice.phase !== 'starting';
+  const { title, ready } = sendLabel(placed, copying);
+  const blocked = copying.length > 0 || voice.phase === 'starting' || (ready && !reply.canSend && voice.phase === 'idle');
   return (
     <ApprovalFooter>
       {names.length > 1 ? <PreviousQuestion disabled={at === 0} onPress={() => onAt(at - 1)} /> : null}
       {step.kind === 'send'
-        ? <FooterButton testID="notify-reply-send" title={step.title} quiet={!ready} disabled={!ready} busy={answer.busy} onPress={() => { if (!voice.finishAndSend()) answer.send(); setTarget(null); }} />
+        ? <FooterButton testID="notify-reply-send" title={title} quiet={!ready || blocked} disabled={blocked} busy={answer.busy || voice.phase === 'transcribing'} onPress={() => { if (!voice.finishAndSend()) deliver(); setTarget(null); }} />
         : <FooterButton testID="question-next" title={step.title} quiet={!step.ready} onPress={() => onAt(step.to)} />}
     </ApprovalFooter>
   );

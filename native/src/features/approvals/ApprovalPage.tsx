@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -18,18 +18,22 @@ import { Notice } from '@/features/panes/PaneKit';
 import { perfMark } from '@/features/perf/perfMarks';
 import { useTheme } from '@/theme';
 import { Segments, Text } from '@/ui';
+import { showToast } from '@/ui/toast';
 
 import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom } from './approvalRules';
+import { activityLines, approvalFrom, canAsk } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
+import { boxStands } from './answerInPlace';
+import { AskBox } from './AskBox';
 import { useAnswering } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart } from './QuestionsPart';
+import { useReplyUploads } from './ReplyUploads';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
@@ -64,7 +68,16 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const [refreshing, setRefreshing] = useState(false);
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
-  const answering = useAnswering([item]);
+  const uploads = useReplyUploads(reply.card, item.source.paneId);
+  const typing = useAnswering([item]);
+  // An update reworded what was being typed into: its words stay here, for the person to copy.
+  const reworded = typing !== null && !boxStands(item, typing.target.box);
+  const answering = reworded ? null : typing;
+  const stopAnswering = useEffectEvent(() => {
+    showToast({ message: 'This question changed. Anything you typed is kept here.' });
+    typing?.done();
+  });
+  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
   // The A that opened this item (+ or a row) can't also answer it.
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
@@ -127,7 +140,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
   else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} fixing={pending === 'fix-reply'} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />;
   else if (!waiting) body = <SentPart item={item} undoing={pending === 'undo'} onUndo={asksQuestions(item) ? undefined : () => command.mutate([{ type: 'undo', id: item.id }])} />;
-  else if (steps) body = <QuestionsPart item={item} reply={reply} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
+  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
       <View style={styles.form}>
@@ -143,9 +156,9 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   let footer: ReactNode = null;
   if (part === 'questions') {
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
-    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} answer={answer} at={at} onAt={setQuestionAt} />;
+    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
-  }
+  } else if (part === 'activity' && canAsk(item)) footer = <AskBox item={item} />;
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>

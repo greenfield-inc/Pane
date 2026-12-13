@@ -26,7 +26,7 @@ function dismissSent(itemId: string): void {
  * Sends an answer from a card in a Session. A toast says it went, with Undo for as long as the
  * computer holds it. A typed reply has no Undo: the card then says who is reading it.
  */
-export function useSendAnswer(item: NotifyItem, reply: ApprovalReply) {
+export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'read' | 'clear'>) {
   const command = useNotifyCommand();
   const undo = () => {
     dismissSent(item.id);

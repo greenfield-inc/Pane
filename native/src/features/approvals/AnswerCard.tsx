@@ -1,4 +1,3 @@
-import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
@@ -9,7 +8,7 @@ import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
-import { setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
+import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
@@ -21,6 +20,7 @@ import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
+import { StrandedWords } from './StrandedWords';
 import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
@@ -182,14 +182,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
         </View>
       ) : null}
       {stranded.map(({ box, text }) => (
-        <View key={box} testID="answer-stranded" style={[styles.section, rule]}>
-          <Text variant="footnote" tone="muted">You typed this before the question changed. It won’t be sent.</Text>
-          <Text selectable variant="subhead">{text}</Text>
-          <View style={styles.strandedActions}>
-            <TextLink testID="answer-stranded-copy" title="Copy" onPress={() => void Clipboard.setStringAsync(text).then(() => showToast({ message: 'Copied' }))} />
-            <TextLink testID="answer-stranded-remove" title="Remove" onPress={() => setBoxText(reply.card, box, '')} />
-          </View>
-        </View>
+        <View key={box} style={[styles.section, rule]}><StrandedWords card={reply.card} box={box} text={text} /></View>
       ))}
       <View style={styles.send}>
         <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
@@ -209,10 +202,6 @@ function AnswerForm({ item }: { item: NotifyItem }) {
       </View>
     </>
   );
-}
-
-function TextLink({ title, onPress, testID }: { title: string; onPress: () => void; testID: string }) {
-  return <Pressable testID={testID} accessibilityRole="button" hitSlop={10} onPress={onPress} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}><Text variant="callout" tone="accent">{title}</Text></Pressable>;
 }
 
 function OfflineLine({ machine }: { machine: string }) {
@@ -331,6 +320,5 @@ const styles = StyleSheet.create({
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   option: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 44, borderRadius: 22, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
   tag: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
-  strandedActions: { flexDirection: 'row', gap: 20 },
   send: { paddingHorizontal: 14, paddingTop: 2, paddingBottom: 14, gap: 8 },
 });
