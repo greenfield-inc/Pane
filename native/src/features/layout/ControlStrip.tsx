@@ -103,25 +103,32 @@ function StripView({ children }: { children: ReactNode }) {
 }
 
 /** One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. */
-export function StripButton({ ios, android, label, onPress, testID }: {
+export function StripButton({ ios, android, label, onPress, testID, disabled = false, checked, tint }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
   label: string;
   onPress: () => void;
   testID?: string;
+  disabled?: boolean;
+  /** For a button that turns something on and off: its state. VoiceOver reads it as a switch. */
+  checked?: boolean;
+  /** The symbol's colour while it is on, or to mark the button's main action. */
+  tint?: string;
 }) {
   const { colors } = useTheme();
   const glass = useGlass();
   return (
     <Pressable
       testID={testID}
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? 'button' : 'switch'}
       accessibilityLabel={label}
+      accessibilityState={checked === undefined ? { disabled } : { checked, disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.button, glass.style, { shadowColor: colors.text, opacity: pressedOpacity(pressed) }]}
+      style={({ pressed }) => [styles.button, glass.style, { shadowColor: colors.text, opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
     >
-      <Icon ios={ios} android={android} size={20} color={colors.text} />
+      <Icon ios={ios} android={android} size={20} color={tint ?? colors.text} />
     </Pressable>
   );
 }
