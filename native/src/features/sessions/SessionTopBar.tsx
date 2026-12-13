@@ -48,6 +48,8 @@ export interface SessionTopBarProps {
   /** Offers what a long press on a tab offers: Close, and View live. */
   onTabOptions?: (panel: ToolPanel) => void;
   onAdd?: () => void;
+  /** Absent unless the chat shows. */
+  onCopyReply?: () => void;
   onClearScrollback?: () => void;
 }
 
@@ -57,7 +59,7 @@ export interface SessionTopBarProps {
  * Everything else the Session holds (its Overview, its other tabs, its Panes, a new tab, Pause) is
  * in the menu, and a tab opened from there is named under the control.
  */
-export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, onOpenTab, onTabOptions, onAdd, onClearScrollback }: SessionTopBarProps) {
+export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -138,6 +140,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
         onOpenTab={onOpenTab}
         onTabOptions={onTabOptions}
         onAdd={onAdd}
+        onCopyReply={onCopyReply}
         onClearScrollback={onClearScrollback}
       />
       <ConnectionBar notice={notice} onRetry={retry} />
@@ -154,6 +157,7 @@ const ACTIONS = {
   'new-tab': { title: 'New tab', ios: 'plus', android: 'add' },
   pause: { title: 'Pause the Session', ios: 'pause', android: 'pause' },
   resume: { title: 'Resume the Session', ios: 'play', android: 'play_arrow' },
+  'copy-reply': { title: 'Copy last reply', ios: 'doc.on.doc', android: 'content_copy' },
   clear: { title: 'Clear scrollback', ios: 'clear', android: 'clear_all' },
   settings: { title: 'Settings', ios: 'gearshape', android: 'settings' },
 } as const;
@@ -161,7 +165,7 @@ const ACTIONS = {
 const MENU_ROW = 58;
 const MENU_LABEL = 34;
 
-function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpenTab, onTabOptions, onAdd, onClearScrollback }: Pick<SessionTopBarProps, 'sessionId' | 'onOpenTab' | 'onTabOptions' | 'onAdd' | 'onClearScrollback'> & {
+function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: Pick<SessionTopBarProps, 'sessionId' | 'onOpenTab' | 'onTabOptions' | 'onAdd' | 'onCopyReply' | 'onClearScrollback'> & {
   visible: boolean;
   onClose: () => void;
   tabs: readonly ToolPanel[];
@@ -179,7 +183,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
     afterClose(action);
     onClose();
   };
-  const rows = sessionMenuRows({ tabs, panes: overview.data?.panes, canAdd: onAdd !== undefined, paused: readOnly ? undefined : paused, canClear: onClearScrollback !== undefined });
+  const rows = sessionMenuRows({ tabs, panes: overview.data?.panes, canAdd: onAdd !== undefined, paused: readOnly ? undefined : paused, canCopyReply: onCopyReply !== undefined, canClear: onClearScrollback !== undefined });
   const scale = Math.max(1, theme.uiScale * fontScale);
   const full = rows.reduce((sum, row) => sum + (row.kind === 'label' ? MENU_LABEL : MENU_ROW) * scale, 0);
   const icon = (glyph: { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android'] }): ReactNode => <Icon {...glyph} size={18} color={colors.textSecondary} />;
@@ -218,6 +222,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
           'new-tab': () => onAdd?.(),
           pause: () => actions.setSessionPaused(sessionId, true),
           resume: () => actions.setSessionPaused(sessionId, false),
+          'copy-reply': () => onCopyReply?.(),
           clear: () => onClearScrollback?.(),
           settings: () => router.push('/settings'),
         }[row.kind];

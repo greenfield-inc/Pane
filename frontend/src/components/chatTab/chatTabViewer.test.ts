@@ -529,8 +529,8 @@ it('reads again when the tab finishes starting while a read is on its way', asyn
 
 describe('a state heard while a read is on its way', () => {
   const permission: ChatTabView['permissions'][number] = { id: 'ask', generation: 1, title: 'Run the migration?', toolCall: { toolCallId: 't', title: 'Run the migration?' }, options: [] };
-  function open() {
-    const fake = host(3);
+  function open(count = 3) {
+    const fake = host(count);
     let say: (view: ChatTabView) => void = () => undefined;
     let reconnect: () => void = () => undefined;
     fake.client.onState = callback => { say = callback; return () => undefined; };
@@ -559,15 +559,45 @@ describe('a state heard while a read is on its way', () => {
     expect(viewer.snapshot().view).toMatchObject({ status: 'idle', permissions: [] });
   });
 
-  it('takes the read once the connection dropped and came back, since a later state can have been missed', async () => {
+  it.each(['answers', 'fails'])('reads once more when the connection dropped and came back during a read that then %s', async outcome => {
     const { fake, viewer, say, reconnect } = open();
     await settle();
-    const release = fake.deferGet();
-    reconnect();
+    let finish!: () => void;
+    const before = fake.view();
+    fake.get.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = () => (outcome === 'fails' ? reject(new Error('dropped')) : resolve(before)); }));
+    const running = viewer.refresh();
     say({ status: 'blocked', permissions: [permission] });
+    // Said while the connection was down: the phone or desktop hears neither the message nor the new state.
+    fake.append(false);
     reconnect();
-    release();
+    finish();
+    await running;
     await settle();
-    expect(viewer.snapshot().view).toMatchObject({ status: 'idle', permissions: [] });
+    await settle();
+    expect(viewer.snapshot()).toMatchObject({ view: { status: 'idle', permissions: [] }, error: undefined });
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+  });
+
+  it('keeps the earlier messages the person loaded when the connection returns', async () => {
+    const { fake, viewer, reconnect } = open(1000);
+    await settle();
+    await viewer.loadEarlier();
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 700 });
+    fake.append(false);
+    reconnect();
+    await settle();
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 700 });
+    expect(ids(viewer)).toEqual(Array.from({ length: 301 }, (_, index) => `m${700 + index}`));
+  });
+
+  it('shows the newest window when more arrived during the drop than it holds', async () => {
+    const { fake, viewer, reconnect } = open(1000);
+    await settle();
+    await viewer.loadEarlier();
+    for (let count = 0; count < 250; count++) fake.append(false);
+    reconnect();
+    await settle();
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 1050 });
+    expect(ids(viewer)).toHaveLength(200);
   });
 });

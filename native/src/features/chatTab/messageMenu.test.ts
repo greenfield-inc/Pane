@@ -1,13 +1,56 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { showActionMenu, setStringAsync, showToast } = vi.hoisted(() => ({ showActionMenu: vi.fn(), setStringAsync: vi.fn(async () => true), showToast: vi.fn() }));
+import type { ChatTabView } from '@shared/types/chatTab';
+
+const { showActionMenu, setStringAsync, showToast, toastFailure } = vi.hoisted(() => ({ showActionMenu: vi.fn(), toastFailure: vi.fn(), setStringAsync: vi.fn(async () => true), showToast: vi.fn() }));
 vi.mock('expo-clipboard', () => ({ setStringAsync }));
-vi.mock('@/ui', () => ({ showActionMenu, toastFailure: vi.fn() }));
+vi.mock('@/ui', () => ({ showActionMenu, toastFailure }));
 vi.mock('@/ui/toast', () => ({ showToast }));
 
-const { messageMenu } = await import('./messageMenu');
+const { copyLastReply, messageMenu } = await import('./messageMenu');
 
 beforeEach(() => vi.clearAllMocks());
+
+const said = (id: string, role: 'user' | 'assistant', text: string) => ({ id, role, parts: [{ type: 'text' as const, text }] });
+const read = (status: 'idle' | 'working', messages: ReturnType<typeof said>[]): ChatTabView => ({
+  panelId: 'p', agent: 'claude', generation: 1, status, canAttachImages: false, controls: [], commands: [], permissions: [], questions: [], queue: [], messageCount: messages.length,
+  transcript: { panelId: 'p', generation: 1, revision: 0, start: 0, messages },
+});
+/** A chat showing `shown`, on a computer whose newest messages `get` reads. */
+const chat = (shown: ChatTabView, get: () => Promise<ChatTabView> = vi.fn(), hasNewer = false): Parameters<typeof copyLastReply>[0] => ({
+  chat: { get },
+  viewer: { panelId: 'p', snapshot: () => ({ view: shown, transcript: shown.transcript, hasNewer, draft: '', confirmingDelivery: false, loadingEarlier: false, loadingNewer: false }) },
+});
+
+describe('Copy last reply', () => {
+  const talk = [said('u1', 'user', 'One?'), said('a1', 'assistant', 'First.'), said('u2', 'user', 'Two?'), said('a2', 'assistant', 'Second.')];
+
+  it('copies the newest finished reply, not one still being written', async () => {
+    await copyLastReply(chat(read('idle', talk)));
+    expect(setStringAsync).toHaveBeenLastCalledWith('Second.');
+    await copyLastReply(chat(read('working', talk)));
+    expect(setStringAsync).toHaveBeenLastCalledWith('First.');
+  });
+
+  it('reads the newest messages first when the chat is scrolled too far back to hold them', async () => {
+    const get = vi.fn(async () => read('idle', talk));
+    await copyLastReply(chat(read('idle', talk.slice(0, 2)), get, true));
+    expect(get).toHaveBeenCalledWith('p', 200);
+    expect(setStringAsync).toHaveBeenLastCalledWith('Second.');
+  });
+
+  it('copies nothing when that read fails, and says so', async () => {
+    await copyLastReply(chat(read('idle', talk.slice(0, 2)), async () => { throw new Error('offline'); }, true));
+    expect(setStringAsync).not.toHaveBeenCalled();
+    expect(toastFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when there is none', async () => {
+    await copyLastReply(chat(read('idle', [said('u1', 'user', 'One?')])));
+    expect(setStringAsync).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith({ message: 'No reply to copy yet' });
+  });
+});
 
 describe("a message's menu", () => {
   it('keeps its press when the list scrolls under the finger, as it does while an agent writes', () => {
