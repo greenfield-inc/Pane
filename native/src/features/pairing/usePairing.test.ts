@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   token: '',
   previews: 0,
   linked: 0,
+  unreachable: false,
   added: [] as { token: string }[],
 }));
 const FINGERPRINT = '8J58cPYzLPfxq98gpeqRTxP3zkp1kARV_p2rKUkdeTM';
@@ -25,7 +26,7 @@ vi.mock('@/auth/hostsStore', () => {
   const store = { add: async () => undefined, addMany: async (_linked: object[], paired: { token: string }) => { state.added.push(paired); }, get profiles() { return state.profiles; } };
   return { useHostsStore: Object.assign((select: (value: typeof store) => unknown) => select(store), { getState: () => store }) };
 });
-vi.mock('@/auth/pairing', () => ({}));
+vi.mock('@/auth/pairing', () => ({ verifyConnectionCode: async () => { if (state.unreachable) throw new Error('Could not reach the computer.'); return { id: 'mac' }; } }));
 vi.mock('@/daemon/createClient', () => ({
   CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: async () => 'phone',
   createDaemonClient: () => ({ invoke: async () => { state.linked += 1; return { token: 'minted' }; } }),
@@ -44,13 +45,13 @@ vi.mock('@/daemon/createClient', () => ({
 
 const { usePairing } = await import('./usePairing');
 // SAFETY: the mocked useMutation above returns its options, so mutationFn is the hook's own.
-const pair = (input: { code: string; preview?: object | null }) => (usePairing() as unknown as { mutationFn(input: object): Promise<object> }).mutationFn(input);
+const pair = (input: { code: string; preview?: object | null }, onPaired?: () => void) => (usePairing(onPaired) as unknown as { mutationFn(input: object): Promise<object> }).mutationFn(input);
 
 const code = `https://runpane.net/pair#s=secret&c=${ID}&n=Tyler`;
 const saved = (id: string, access?: 'read') => ({ id: `relay:${id}`, label: id, baseUrl: `https://${id}.runpane.net`, token: access ? readOnlyToken(id) : `t-${id}`, relay: { computerId: id } });
 
 beforeEach(() => Object.assign(state, {
-  profiles: [], exchanged: [], alerts: [], added: [], answerAlert: 1, previews: 0, linked: 0, token: readOnlyToken('tyler'),
+  profiles: [], exchanged: [], alerts: [], added: [], answerAlert: 1, previews: 0, linked: 0, unreachable: false, token: readOnlyToken('tyler'),
   preview: { ok: true, access: 'read', group: [{ id: ID, name: 'Tyler' }, { id: 'tyler2', name: 'Tyler 2' }] },
 }));
 
@@ -129,4 +130,18 @@ it('pairs a link pasted without its scheme and broken across lines, as a scanned
 it('names both forms it accepts when the text is neither', async () => {
   await expect(pair({ code: 'https://studio.tailnet.ts.net' })).rejects.toThrow('Paste a pairing link (https://runpane.net/pair#…) or a connection code that starts with pane-remote://');
   expect(state.exchanged).toEqual([]);
+});
+
+it('leaves the screen only once a code has paired, so a failure stays there with its message', async () => {
+  const leave = vi.fn();
+  state.unreachable = true;
+  await expect(pair({ code: 'pane-remote://code' }, leave)).rejects.toThrow('Could not reach the computer.');
+  await expect(pair({ code: 'not a code' }, leave)).rejects.toThrow('Paste a pairing link');
+  state.profiles = [saved(ID)];
+  await expect(pair({ code }, leave)).rejects.toThrow('already has full access');
+  expect(leave).not.toHaveBeenCalled();
+
+  state.unreachable = false;
+  await pair({ code: 'pane-remote://code' }, leave);
+  expect(leave).toHaveBeenCalledOnce();
 });

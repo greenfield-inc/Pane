@@ -24,19 +24,21 @@ env:
     notVisible:
       id: connect-code-input
     timeout: 30000
-# Pairing from a code goes back to Add a computer, so go back past it and Settings to Home.
-- extendedWaitUntil:
-    visible:
-      id: add-computer-scan
-    timeout: 15000
-- waitForAnimationToEnd
-- runFlow: subflows/go-back.yaml
-- waitForAnimationToEnd
-- runFlow: subflows/go-back.yaml
+# Pairing goes straight to Home, and nothing is left under it to go back to.
 - extendedWaitUntil:
     visible:
       id: sessions-list
     timeout: 15000
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow: subflows/go-back.yaml
+      - assertVisible:
+          id: sessions-list
+      - assertNotVisible:
+          id: add-computer-scan
 - extendedWaitUntil:
     visible: "${TOP_SESSION}, .*"
     timeout: 15000
