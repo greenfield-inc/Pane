@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, askAnswer, canAsk, offlineWaiting, questionStep, rowAnswers, sentAnswers } from './approvalRules';
+import { activityLines, askAnswer, canAsk, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -69,10 +69,26 @@ describe('activityLines', () => {
 
 describe('rowAnswers and canAsk', () => {
   it('answers one question from the row, and opens anything longer', () => {
-    expect(rowAnswers(item())).toEqual({ kind: 'answers', answers: [{ label: 'Ship', recommended: true }, { label: 'Wait', recommended: false }] });
+    expect(rowAnswers(item())).toEqual({ kind: 'answers', answers: [{ label: 'Ship', recommended: true, opens: false }, { label: 'Wait', recommended: false, opens: false }] });
     expect(rowAnswers(item({ ui: 'approve', choices: undefined }))).toMatchObject({ kind: 'answers', answers: [{ label: 'Approve' }, { label: 'Deny' }] });
     expect(rowAnswers(item({ choices: undefined, questions: three }))).toEqual({ kind: 'open', title: '3 questions' });
     expect(rowAnswers(item({ ui: 'ask', choices: undefined }))).toEqual({ kind: 'open', title: 'Answer' });
+  });
+
+  it('approves in one tap only a command the row shows whole, with or without a reason', () => {
+    const opens = (detail: string, extra: Partial<NotifyItem> = {}) => {
+      const offered = rowAnswers(item({ ui: 'approve', choices: undefined, detail, ...extra }));
+      return offered.kind === 'answers' && offered.answers.map(answer => answer.opens);
+    };
+    expect(rowCommand(item({ ui: 'approve', context: 'Frees the disk.', detail: ' rm -rf dist\n' }))).toEqual({ text: 'rm -rf dist', whole: true });
+    expect(opens('rm -rf dist', { context: 'Frees the disk.' })).toEqual([false, false]);
+    expect(opens('x'.repeat(161))).toEqual([true, true]);
+    expect(opens('a\nb\nc\nd\ne')).toEqual([true, true]);
+    expect(rowCommand(item({ detail: 'not a command' }))).toBeNull();
+  });
+
+  it('opens the approval for an option that asks for words', () => {
+    expect(rowAnswers(item({ choices: [{ label: 'Ship' }, { label: 'Change it', needsText: true }] }))).toMatchObject({ answers: [{ opens: false }, { opens: true }] });
   });
 
   it('offers no asking where words have nowhere to go', () => {

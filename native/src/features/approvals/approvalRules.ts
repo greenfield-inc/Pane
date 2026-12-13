@@ -1,5 +1,5 @@
 import { receiptLine } from '@shared/approvalReceipts';
-import { pickedAnswer, questionsOf, replyBeingRead } from '@shared/approvalReply';
+import { needsText, pickedAnswer, questionsOf, replyBeingRead } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /** What one approval's page says: its questions' buttons, what was sent, and its activity. */
@@ -87,15 +87,26 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
   return lines.sort((a, b) => a.at - b.at);
 }
 
-/** An answer one tap on the list can send. */
-export interface QuickAnswer { label: string; recommended: boolean }
+/** An answer on a waiting row: one tap sends it, or (`opens`) opens the approval. */
+export interface QuickAnswer { label: string; recommended: boolean; opens: boolean }
+
+/** A longer command is cut on the row. A shorter one is drawn whole, however many lines that takes. */
+const COMMAND_MAX = { characters: 160, lines: 4 };
+
+/** What approving would run, and whether the row shows all of it: nobody approves in one tap what they can't see. */
+export function rowCommand(item: NotifyItem): { text: string; whole: boolean } | null {
+  const text = item.ui === 'approve' && !item.agentPrompt?.inTerminal ? item.detail?.trim() : undefined;
+  if (!text) return null;
+  return { text, whole: text.length <= COMMAND_MAX.characters && text.split(/\r\n|\r|\n/).length <= COMMAND_MAX.lines };
+}
 
 /** More than this many options, and the row opens the approval instead. */
 const QUICK_MAX = 4;
 
 /**
  * What a waiting row offers under its text: each option of its one question, or one chip that opens
- * it: several questions, an option that asks for words, or an answer that has to be typed.
+ * it: several questions, or an answer that has to be typed. An option that asks for words opens it
+ * too, and so does every answer to a command the row can't show whole.
  */
 export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickAnswer[] } | { kind: 'open'; title: string } {
   const questions = questionsOf(item);
@@ -104,7 +115,8 @@ export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickA
   const [question] = questions;
   if (!question) return { kind: 'open', title: item.ui === 'info' ? 'Open' : item.ui === 'secret' ? 'Enter it' : 'Answer' };
   if (question.choices.length > QUICK_MAX) return { kind: 'open', title: `${question.choices.length} options` };
-  return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true })) };
+  const cut = rowCommand(item)?.whole === false;
+  return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true, opens: cut || needsText(item, 0, choice.label) })) };
 }
 
 /** The list's note for a machine that can't be reached, in place of its approvals. */

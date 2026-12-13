@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import { needsText } from '@shared/approvalReply';
 import type { NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
@@ -11,10 +10,10 @@ import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
 import { inTerminalMessage, replyStateLine, type ReplyTone } from '@/features/notify/notifyQuestions';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
-import { useTheme } from '@/theme';
+import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { doneDetail, rowAnswers } from './approvalRules';
+import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
 import { useQuickAnswer } from './useQuickAnswer';
 
@@ -26,7 +25,7 @@ interface RowBase {
   testID: string;
 }
 
-/** A question that waits on the person: its title, two lines of why, and its answers one tap away. */
+/** A question that waits on the person: its title, two lines of why, what it would run, and its answers one tap away. */
 export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, ...row }: RowBase & {
   item: NotifyItem;
   at: number;
@@ -46,8 +45,8 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
-  // One tap can approve it from here, so a card with no reason still shows what it would run.
-  const subtitle = item.agentPrompt?.inTerminal ? inTerminalMessage(item) : questionSubtitle(item) ?? item.detail?.trim();
+  const command = rowCommand(item);
+  const subtitle = item.agentPrompt?.inTerminal ? inTerminalMessage(item) : questionSubtitle(item);
   const from = origin ? [originLine(item, ''), machineName].filter(Boolean).join(' · ') : undefined;
   return (
     <Row
@@ -55,22 +54,21 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       title={item.title}
       at={at}
       leading={<View style={styles.dotSlot}>{fresh ? <View testID={`${row.testID}-new`} style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
-      spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, status?.text, machineName]}
+      spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
       below={canAnswer ? (
         <View style={styles.chips}>
           {offered.kind === 'open'
             ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
-            : offered.answers.map(({ label, recommended }, index) => {
-              // An option that asks for words opens the approval, where they are typed.
-              const opens = needsText(item, 0, label);
-              return <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.send(label))} />;
-            })}
+            : offered.answers.map(({ label, recommended, opens }, index) => (
+              <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.send(label))} />
+            ))}
         </View>
       ) : undefined}
     >
       {from ? <Text variant="rowDetail" tone="secondary" numberOfLines={1}>{from}</Text> : null}
       {subtitle ? <Text testID={`${row.testID}-subtitle`} variant="subhead" tone="muted" numberOfLines={2}>{subtitle}</Text> : null}
+      {command ? <Text testID={`${row.testID}-command`} variant="footnote" tone="secondary" numberOfLines={command.whole ? undefined : 2} style={styles.command}>{command.text}</Text> : null}
       {status ? <Text testID={`${row.testID}-status`} variant="rowDetail" numberOfLines={1} style={{ color: tones[status.tone] }}>{status.text}</Text> : null}
     </Row>
   );
@@ -194,6 +192,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
   bold: { fontWeight: '600' },
+  command: { fontFamily: monoFontFamily, marginTop: 3 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingHorizontal: 14 },
   text: { paddingVertical: 12, gap: 1 },
   titleLine: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
