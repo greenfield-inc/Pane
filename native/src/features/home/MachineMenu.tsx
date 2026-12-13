@@ -110,7 +110,7 @@ export function MachineMenu() {
         <ListSection>
           {PLACES.map(place => (
             <Focusable key={place.testID} onActivate={() => go(place.href)}>
-              <ListRow testID={place.testID} title={place.title} leading={<Icon ios={place.icon.ios} android={place.icon.android} size={18} color={theme.colors.textSecondary} />} trailing="chevron" onPress={() => go(place.href)} />
+              <ListRow testID={place.testID} title={place.title} titleLines={2} leading={<Icon ios={place.icon.ios} android={place.icon.android} size={18} color={theme.colors.textSecondary} />} trailing="chevron" onPress={() => go(place.href)} />
             </Focusable>
           ))}
         </ListSection>
@@ -135,6 +135,7 @@ function PickRow({ title, detail, leading, selected, onPress, onDetails, testID 
       <ListRow
         testID={testID}
         title={title}
+        titleLines={2}
         subtitle={detail}
         selected={selected}
         leading={leading}

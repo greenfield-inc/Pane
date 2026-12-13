@@ -19,14 +19,19 @@ export default function Home() {
   const focused = useIsFocused();
   const { tile, sheet, host } = useLocalSearchParams<{ tile?: string; sheet?: string; host?: string }>();
   const setFilter = useHomeView(state => state.setFilter);
+  const setQuery = useHomeView(state => state.setQuery);
   useEffect(() => {
     if (tile !== 'all' && tile !== 'needs' && tile !== 'working' && tile !== 'pinned') return;
     // Once: coming back to Home doesn't open it again.
     router.setParams({ tile: undefined });
     if (tile === 'needs') router.push('/approvals');
     else if (tile === 'pinned') router.push('/panes');
-    else setFilter(tile);
-  }, [tile, setFilter]);
+    else {
+      // An old search would hide what the link counts.
+      setQuery('');
+      setFilter(tile);
+    }
+  }, [tile, setFilter, setQuery]);
   useEffect(() => {
     if (sheet === 'recent') {
       router.setParams({ sheet: undefined });
