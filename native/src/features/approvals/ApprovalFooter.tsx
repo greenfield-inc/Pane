@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Focusable } from '@/features/controller/Focusable';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
@@ -11,7 +12,7 @@ import { useGuardedPress } from './tapGuard';
 /** The bar under an approval that holds its one main button. */
 export function ApprovalFooter({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
-  return <View style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>{children}</View>;
+  return <RowTouch style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>{children}</RowTouch>;
 }
 
 /** The main button: filled once it can act, quiet while there is still something to do. */

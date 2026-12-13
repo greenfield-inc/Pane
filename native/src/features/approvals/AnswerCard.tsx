@@ -9,6 +9,7 @@ import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
@@ -52,7 +53,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
 
   const inPlace = !inChat && answersInPlace(item);
   return (
-    <View testID={`answer-card-${item.id}`} style={card}>
+    <RowTouch testID={`answer-card-${item.id}`} style={card}>
       <View style={styles.head}>
         {inChat ? (
           <View style={styles.kind}>
@@ -76,7 +77,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
         <ReplyStatusLines item={item} />
       </View>
       {inPlace ? <AnswerForm item={item} /> : <CardActions item={item} onOpen={openInFull} />}
-    </View>
+    </RowTouch>
   );
 }
 
@@ -288,7 +289,7 @@ function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }
   const held = live && item.state === 'sent';
   const undoPart = useUndoInView(item.id, held);
   return (
-    <View testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
+    <RowTouch testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, item.answerSummary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"
         accessibilityActions={held ? [{ name: 'undo', label: 'Undo' }] : undefined} onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'undo') answer.undo(); }}
         onPress={onOpen} style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
@@ -300,7 +301,7 @@ function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }
         <Text variant="headline">{item.title}</Text>
         {item.answerSummary ? <Text variant="subhead" tone="muted" numberOfLines={4}>{item.answerSummary}</Text> : null}
       </Pressable>
-    </View>
+    </RowTouch>
   );
 }
 
