@@ -38,6 +38,21 @@ function endlessPage(): string {
   return `<!doctype html><svg width="300" height="300"><g id="g0"><rect width="9" height="9"/></g>${levels}</svg>`;
 }
 
+/**
+ * A photo taken in portrait, as a phone saves it: stored on its side, red beside blue, with a tag (orientation 6) to turn
+ * it. Upright, the top half is red and the bottom half blue.
+ */
+async function rotatedPhoto(app: ElectronApplication): Promise<Buffer> {
+  const stored = Buffer.from(await app.evaluate(({ nativeImage }) => {
+    const [width, height] = [1600, 1200];
+    const pixels = Buffer.alloc(width * height * 4, 255);
+    for (let at = 0; at < width * height; at++) pixels.writeUInt32LE(at % width < width / 2 ? 0xffff0000 : 0xff0000ff, at * 4);
+    return nativeImage.createFromBitmap(pixels, { width, height }).toJPEG(90).toString('base64');
+  }), 'base64');
+  const tag = Buffer.concat([Buffer.from('ffe10022', 'hex'), Buffer.from('Exif\0\0', 'latin1'), Buffer.from('4d4d002a00000008000101120003000000010006000000000000', 'hex')]);
+  return Buffer.concat([stored.subarray(0, 2), tag, stored.subarray(2)]);
+}
+
 async function launchHeadless(pane: IsolatedPane): Promise<ElectronApplication> {
   // As a remote host starts on Linux (remoteDaemonService.ts).
   const linux = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
@@ -87,37 +102,49 @@ for (const mode of ['desktop', 'headless'] as const) {
     const image = file('image.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="4000"><rect width="400" height="400" fill="green"/><circle cx="200" cy="100" r="20"/></svg>');
     const scripted = file('scripted.html', '<!doctype html><script>document.write("<h1>Drawn by a script</h1>")</script>');
     const broken = file('broken.svg', '<svg xmlns="http://www.w3.org/2000/svg"><rect');
+    const photo = file('photo.jpg', '');
+    const dying = file('dying.html', '');
     const unlisted = file('unlisted.html', '<h1>Nobody linked this</h1>');
 
     const app = mode === 'headless' ? await launchHeadless(pane) : (await launchIsolated(pane, baseURL)).app;
-    let card: ReturnType<typeof spawn> | undefined;
+    const cards: ReturnType<typeof spawn>[] = [];
     try {
       await expect.poll(() => runpane(pane, ['sessions', 'list', '--json']).then(() => true, () => false), { timeout: 60_000 }).toBe(true);
       const { daemon } = JSON.parse(await runpane(pane, ['doctor', '--json']));
       const socketPath: string = daemon.endpoint.path;
       const preview = (target: string, dark = false) => invoke<SessionFilePreview>(socketPath, 'autopilot:doc-preview', [target, { dark }]);
-      const links = [page, hostile, endless, image, scripted, broken].map(target => ({ label: path.basename(target), path: target }));
-      card = spawn(path.join(pane.paneDir, 'bin', 'runpane'), ['notify', '--ui', 'approve', '--title', 'Look at these files', '--links', JSON.stringify(links), '--json'], { env: pane.env, stdio: 'ignore' });
+      // A card takes six links at most.
+      for (const linked of [[page, hostile, endless, image], [scripted, broken, photo, dying]]) {
+        const links = linked.map(target => ({ label: path.basename(target), path: target }));
+        cards.push(spawn(path.join(pane.paneDir, 'bin', 'runpane'), ['notify', '--ui', 'approve', '--title', `Look at ${links[0].label}`, '--links', JSON.stringify(links), '--json'], { env: pane.env, stdio: 'ignore' }));
+      }
       await expect.poll(async () => (await preview(page)).kind, { timeout: 30_000 }).toBe('image');
 
-      /** The picture's bottom right pixel, past any text. */
-      const corner = async (target: string, dark = false): Promise<number[]> => {
+      const pixel = async (target: string, at: { x: number; y: number }, dark = false): Promise<number[]> => {
         const answer = await preview(target, dark);
         if (answer.kind !== 'image') throw new Error(`no preview of ${path.basename(target)}: ${JSON.stringify(answer)}`);
         if (process.env.PANE_PREVIEW_SHOTS) writeFileSync(path.join(process.env.PANE_PREVIEW_SHOTS, `${mode}-${path.basename(target)}${dark ? '-dark' : ''}.jpg`), Buffer.from(answer.dataUrl.split(',')[1], 'base64'));
-        const drawn = await app.evaluate(({ nativeImage }, dataUrl) => {
+        const drawn = await app.evaluate(({ nativeImage }, { dataUrl, x, y }) => {
           const picture = nativeImage.createFromDataURL(dataUrl);
-          return { size: picture.getSize(), pixel: [...picture.toBitmap().subarray(-4)] };
-        }, answer.dataUrl);
+          const offset = (y * picture.getSize().width + x) * 4;
+          return { size: picture.getSize(), pixel: [...picture.toBitmap().subarray(offset, offset + 4)] };
+        }, { dataUrl: answer.dataUrl, ...at });
         expect(drawn.size).toEqual({ width: 513, height: 384 });
         const [blue, green, red] = drawn.pixel;
         return [red, green, blue];
       };
+      /** The picture's bottom right pixel, past any text. */
+      const corner = (target: string, dark = false) => pixel(target, { x: 512, y: 383 }, dark);
       const near = (color: number[]) => color.map(value => expect.closeTo(value, -1));
 
       expect(await corner(page)).toEqual(near(GREEN));
       expect(await corner(page, true)).toEqual(near(RED));
       expect(await corner(image)).toEqual(near(GREEN));
+      writeFileSync(photo, await rotatedPhoto(app));
+      await expect.poll(async () => (await preview(photo)).kind, { timeout: 30_000 }).toBe('image');
+      // Upright it is 513 × 684, so red gives way to blue at 342. Linux draws it as a page and the others shrink it.
+      expect(await pixel(photo, { x: 256, y: 325 })).toEqual(near([255, 0, 0]));
+      expect(await pixel(photo, { x: 256, y: 360 })).toEqual(near([0, 0, 255]));
       // Chromium's own log of its network work: a host a page only hints at is looked up without any request.
       const netLog = path.join(pane.root, 'net.json');
       await app.evaluate(({ netLog: log }, target) => log.startLogging(target, { captureMode: 'everything' }), netLog);
@@ -132,6 +159,22 @@ for (const mode of ['desktop', 'headless'] as const) {
       file('page.css', 'html{background:red}');
       expect(await corner(page)).toEqual(near(RED));
 
+      // A page's process that dies while its picture is taken costs that picture, never Pane.
+      await app.evaluate(({ app: electronApp }) => {
+        let kills = 0;
+        electronApp.on('web-contents-created', (_event, contents) => {
+          contents.on('did-finish-load', () => {
+            if (kills < 40 && contents.getURL().startsWith('pane-preview:')) setTimeout(() => { if (!contents.isDestroyed()) contents.forcefullyCrashRenderer(); }, kills++);
+          });
+        });
+      });
+      for (let round = 0; round < 40; round++) {
+        writeFileSync(dying, `<h1>Round ${round}</h1>`);
+        await preview(dying);
+      }
+      file('page.css', 'html{background:green}');
+      expect(await corner(page)).toEqual(near(GREEN));
+
       // Only a script would fill it, and an image that doesn't decode: an icon says more than an empty tile.
       for (const target of [scripted, broken, unlisted]) expect(await preview(target), target).toEqual({ kind: 'none' });
 
@@ -142,7 +185,7 @@ for (const mode of ['desktop', 'headless'] as const) {
       expect(open.pages).toBe(0);
       if (mode === 'headless') expect(open.windows).toBe(0);
     } finally {
-      card?.kill();
+      for (const card of cards) card.kill();
       await app.close().catch(() => undefined);
       server.close();
       rmSync(pane.root, { recursive: true, force: true });

@@ -6,12 +6,14 @@ import type { SessionFilePreview } from '../../../../shared/types/sessionFiles';
 import { checkUnlessHung, readUnlessHung } from '../../utils/hungPath';
 import { imageSize } from '../pageAssets/imageSize';
 import { withTimeout } from '../pageAssets/resize';
-import { drawPage, shrinkImage } from './drawPage';
+import { drawPage, PAGE_HEIGHT, shrinkImage } from './drawPage';
 
 /** The largest picture sent, so eight stay near 1 MB. */
 const PREVIEW_LIMIT_BYTES = 200 * 1024;
 /** An image with more pixels than this isn't decoded. */
 const PIXEL_LIMIT = 50_000_000;
+/** An inline image in a page or an SVG, up to the part its size is read from. */
+const INLINE_IMAGE = /data:image\/([a-z.+-]+)[^,"'()<>\s]*;base64,([a-z0-9+/=]{0,1000000})/giu;
 /** An image longer than this one way is drawn, not shrunk: its thumbnail would be large before it is cropped. */
 const SHRINK_ASPECT_LIMIT = 3;
 /** A request answers within this, inside the 8 seconds a phone waits. */
@@ -27,6 +29,20 @@ const BUSY: SessionFilePreview = { kind: 'none', busy: true };
 const PREVIEWABLE = /\.(?:png|jpe?g|gif|webp|svg|html?)$/iu;
 
 type Lane = 'image' | 'page';
+
+/** Whether a page or an SVG holds an image of its own with too many pixels to decode. */
+function holdsHugeImage(markup: string, depth = 0): boolean {
+  for (const [, type, data] of markup.matchAll(INLINE_IMAGE)) {
+    const bytes = Buffer.from(data, 'base64');
+    if (type.toLowerCase() === 'svg+xml') {
+      if (depth === 3 || holdsHugeImage(bytes.toString(), depth + 1)) return true;
+      continue;
+    }
+    const size = imageSize(bytes);
+    if (size && size.width * size.height > PIXEL_LIMIT) return true;
+  }
+  return false;
+}
 
 interface Kept { dataUrl?: string; at: number }
 
@@ -79,21 +95,22 @@ export function createFilePreviews({ draw = drawPage, shrink = shrinkImage, kept
       }
     }
     // A background: an image that doesn't decode leaves the page blank, with no broken-image mark.
-    return pagePicture(`<!doctype html><meta name="viewport" content="width=device-width"><style>html{height:100%;background:#fff url("${dataUrl}") top/cover no-repeat}</style>`, dark);
+    return pagePicture(`<!doctype html><meta name="viewport" content="width=device-width"><style>html{height:${PAGE_HEIGHT}px;background:#fff url("${dataUrl}") top/cover no-repeat}</style>`, dark);
   }
 
   async function pagePicture(html: string, dark: boolean): Promise<string | undefined> {
+    if (holdsHugeImage(html)) return undefined;
     const drawing = lastDraw.then(() => draw(html, dark));
     lastDraw = drawing.catch(() => undefined);
     const picture = await drawing;
     return picture && picture.length <= PREVIEW_LIMIT_BYTES ? `data:image/jpeg;base64,${picture.toString('base64')}` : undefined;
   }
 
-  async function preview(lane: Lane, file: string, read: () => Promise<AutopilotDocument>, dark: boolean): Promise<SessionFilePreview> {
+  async function preview(file: string, read: () => Promise<AutopilotDocument>, dark: boolean): Promise<SessionFilePreview> {
     const folder = path.dirname(file);
     const there = await checkUnlessHung(folder, () => fs.stat(file).then(stat => stat.isFile()));
     if (there !== true) return there === false ? NONE : BUSY;
-    const doc = await readUnlessHung(`${lane} preview: ${folder}`, read);
+    const doc = await readUnlessHung(`file preview: ${file}`, read);
     if (!doc) return BUSY;
     const source = doc.kind === 'image' ? doc.dataUrl : doc.kind === 'html' ? doc.html : undefined;
     if (!source) return NONE;
@@ -110,7 +127,7 @@ export function createFilePreviews({ draw = drawPage, shrink = shrinkImage, kept
     if (!PREVIEWABLE.test(file)) return Promise.resolve(NONE);
     const deadline = Date.now() + answerMs;
     const lane: Lane = /\.(?:png|jpe?g)$/iu.test(file) ? 'image' : 'page';
-    const turn = (lastTurn.get(lane) ?? Promise.resolve()).then(() => (Date.now() < deadline ? preview(lane, file, read, dark) : BUSY)).catch(() => NONE);
+    const turn = (lastTurn.get(lane) ?? Promise.resolve()).then(() => (Date.now() < deadline ? preview(file, read, dark) : BUSY)).catch(() => NONE);
     lastTurn.set(lane, turn);
     // One that runs over is still finished and kept, for the next time it is asked for.
     return withTimeout(turn, answerMs, BUSY);

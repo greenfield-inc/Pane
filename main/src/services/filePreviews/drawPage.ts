@@ -1,7 +1,8 @@
-import { nativeImage, session, WebContentsView, type Session, type WebContents } from 'electron';
-import { boundary, decodeBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { nativeImage, session, WebContentsView, type NativeImage, type Session, type WebContents } from 'electron';
+import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_SUMMARY_CSP } from '../../../../shared/types/notify';
 import { attachDebugger } from '../debuggerLifetime';
+import { isTurned } from '../pageAssets/imageSize';
 import { systemThumbnail, withTimeout } from '../pageAssets/resize';
 
 /** A preview's pixels: the phone's Files grid tile (171 × 128 points) at 3x. */
@@ -10,6 +11,8 @@ const PREVIEW_HEIGHT = 384;
 /** The width a page is laid out at: a phone's, as the approved design draws it. */
 const PAGE_WIDTH = 390;
 const SCALE = PREVIEW_WIDTH / PAGE_WIDTH;
+/** How much of a page's height, in its own pixels, a preview shows. */
+export const PAGE_HEIGHT = PREVIEW_HEIGHT / SCALE;
 /** How long one page may take to load and draw. */
 const DRAW_LIMIT_MS = 4_000;
 const JPEG_QUALITY = 80;
@@ -21,6 +24,15 @@ const HEADERS = { 'content-type': 'text/html; charset=utf-8', 'content-security-
 const pages = new Map<string, string>();
 /** No policy or request filter stops a page's `<link rel="dns-prefetch">` from looking up its host; this does. */
 const NO_DNS_PREFETCH = ['--blink-settings=dnsPrefetchingEnabled=false'];
+
+/**
+ * A bar, half black and half white, put under the part of a page that is kept once the page has loaded. A frame that
+ * shows it was drawn after that, so it isn't an early or blank one. `user` styles win over the page's own.
+ */
+const BAR_HEIGHT = 12;
+// On the root, each of the first rule's properties would hold a fixed bar to the page instead of the screen.
+const BAR = `html{transform:none!important;translate:none!important;rotate:none!important;scale:none!important;perspective:none!important;contain:none!important;will-change:auto!important}
+html::after{content:""!important;display:block!important;position:fixed!important;inset:auto 0 0 0!important;width:auto!important;height:${BAR_HEIGHT}px!important;margin:0!important;border:0!important;padding:0!important;opacity:1!important;visibility:visible!important;transform:none!important;filter:none!important;animation:none!important;transition:none!important;clip-path:none!important;mask:none!important;z-index:2147483647!important;background:linear-gradient(90deg,#000 50%,#fff 50%)!important}`;
 
 let sealed: Session | undefined;
 let nextPage = 0;
@@ -45,25 +57,36 @@ function isBlank(pixels: Buffer): boolean {
   return true;
 }
 
+/** Whether a frame's last row is the bar. A page's own filter may have changed its colours, so either half may be the dark one. */
+function showsBar(frame: NativeImage): boolean {
+  const { width, height } = frame.getSize();
+  if (width !== PREVIEW_WIDTH || height <= PREVIEW_HEIGHT) return false;
+  const row = frame.crop({ x: 0, y: height - 1, width, height: 1 }).toBitmap();
+  const half = Math.floor(width / 2);
+  const side = (from: number) => row.subarray((from + 2) * 4, (from + half - 2) * 4);
+  const [left, right] = [side(0), side(half + 1)];
+  return isBlank(left) && isBlank(right) && Math.abs(left[0] - right[0]) > 100;
+}
+
+/**
+ * The page's finished frame, cut to the tile. It comes from the offscreen view's own `paint`: ending a page's process,
+ * or the process dying, while a DevTools screenshot is in flight crashes Electron 43, all of Pane with it.
+ */
 async function capture(contents: WebContents, url: string, dark: boolean): Promise<Buffer | undefined> {
   // Load-bearing: Electron 43 crashes, all of Pane with it, when a page is given a size before it holds a document.
   await contents.loadURL('about:blank');
   attachDebugger(contents);
   const send = (method: string, parameters: Record<string, JsonValue>) => contents.debugger.sendCommand(method, parameters);
   // An offscreen view in no window has no size of its own.
-  await send('Emulation.setDeviceMetricsOverride', { width: PAGE_WIDTH, height: Math.round(PREVIEW_HEIGHT / SCALE), deviceScaleFactor: SCALE, mobile: true });
+  await send('Emulation.setDeviceMetricsOverride', { width: PAGE_WIDTH, height: Math.ceil(PAGE_HEIGHT) + BAR_HEIGHT, deviceScaleFactor: SCALE, mobile: true });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
   await contents.loadURL(url);
-  const shoot = () => send('Page.captureScreenshot', { format: 'jpeg', quality: JPEG_QUALITY });
-  let shot = await shoot().catch(() => undefined);
-  // Chromium refuses until a loaded page has drawn its first frame. A few more asks, then it is given up.
-  for (let again = 0; !shot && again < 10 && !contents.isDestroyed(); again++) {
-    await new Promise(resolve => setTimeout(resolve, 50));
-    shot = await shoot().catch(() => undefined);
-  }
-  const { data } = decodeBoundary(shot, boundary.object({ data: boundary.string }));
-  const picture = Buffer.from(data, 'base64');
-  return isBlank(nativeImage.createFromBuffer(picture).toBitmap()) ? undefined : picture;
+  const finished = new Promise<NativeImage>((resolve) => {
+    contents.on('paint', (_event, _dirty, frame) => { if (showsBar(frame)) resolve(frame); });
+  });
+  await contents.insertCSS(BAR, { cssOrigin: 'user' });
+  const tile = (await finished).crop({ x: 0, y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
+  return isBlank(tile.toBitmap()) ? undefined : tile.toJPEG(JPEG_QUALITY);
 }
 
 /** Ends the page's process and waits for that: the next page may be given the same process until it is gone. */
@@ -83,18 +106,21 @@ export async function drawPage(html: string, dark: boolean): Promise<Buffer | un
   // The view is held until its page is closed: garbage collection of a view ends its page mid-draw.
   let view: WebContentsView | undefined;
   try {
-    view = new WebContentsView({ webPreferences: { session: sealedSession(), sandbox: true, contextIsolation: true, javascript: false, offscreen: true, backgroundThrottling: false, additionalArguments: NO_DNS_PREFETCH } });
+    view = new WebContentsView({ webPreferences: { session: sealedSession(), sandbox: true, contextIsolation: true, javascript: false, offscreen: { deviceScaleFactor: SCALE }, backgroundThrottling: false, additionalArguments: NO_DNS_PREFETCH } });
+    const contents = view.webContents;
     pages.set(url, html);
-    const picture = await withTimeout<Buffer | undefined | 'late'>(capture(view.webContents, url, dark).catch(() => undefined), DRAW_LIMIT_MS, 'late');
+    const died = new Promise<undefined>(resolve => { contents.once('render-process-gone', () => resolve(undefined)); });
+    const picture = await withTimeout<Buffer | undefined | 'late'>(Promise.race([capture(contents, url, dark).catch(() => undefined), died]), DRAW_LIMIT_MS, 'late');
     if (picture !== 'late') return picture;
     // A page stuck in layout answers nothing, not even a close.
-    await endProcess(view.webContents);
+    if (!contents.isDestroyed()) await endProcess(contents);
     return undefined;
   } catch {
     return undefined;
   } finally {
     pages.delete(url);
-    if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    // Undefined, whatever its type says, once the page is destroyed, as when Pane quits.
+    view?.webContents?.close();
   }
 }
 
@@ -104,11 +130,14 @@ export async function drawPage(html: string, dark: boolean): Promise<Buffer | un
  */
 export async function shrinkImage(bytes: Buffer, type: string, size: { width: number; height: number }): Promise<{ bytes: Buffer; type: string } | undefined> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return undefined;
-  const scale = Math.max(PREVIEW_WIDTH / size.width, PREVIEW_HEIGHT / size.height);
-  const cover = { width: Math.ceil(size.width * scale), height: Math.ceil(size.height * scale) };
-  const thumbnail = await systemThumbnail((file, fit) => nativeImage.createThumbnailFromPath(file, fit), bytes, type, cover);
+  // macOS stretches a thumbnail to the box it is asked for, so the box has the shape the image is shown in.
+  const [width, height] = isTurned(bytes) ? [size.height, size.width] : [size.width, size.height];
+  const fit = Math.max(PREVIEW_WIDTH / width, PREVIEW_HEIGHT / height);
+  const thumbnail = await systemThumbnail((file, box) => nativeImage.createThumbnailFromPath(file, box), bytes, type, { width: Math.ceil(width * fit), height: Math.ceil(height * fit) });
   if (!thumbnail || thumbnail.isEmpty()) return undefined;
-  // macOS gives it at the screen's scale, so twice the pixels on a Retina one.
+  const given = thumbnail.getSize();
+  const scale = Math.max(PREVIEW_WIDTH / given.width, PREVIEW_HEIGHT / given.height);
+  const cover = { width: Math.ceil(given.width * scale), height: Math.ceil(given.height * scale) };
   const tile = thumbnail.resize(cover).crop({ x: Math.floor((cover.width - PREVIEW_WIDTH) / 2), y: 0, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT });
   const pixels = tile.toBitmap();
   if (isBlank(pixels)) return undefined;

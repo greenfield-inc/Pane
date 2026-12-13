@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutopilotDocument } from '../../../../shared/types/autopilot';
+import { isTurned } from '../pageAssets/imageSize';
 import { createFilePreviews } from './filePreviews';
 
 /** A PNG's header: all that is read before its pixels are. */
@@ -14,6 +15,20 @@ function png(width: number, height: number): Buffer {
   header.writeUInt32BE(height, 20);
   return header;
 }
+
+it('knows a photo that its EXIF tag turns on its side', () => {
+  const photo = (tiff: string) => {
+    const tag = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), Buffer.from(tiff, 'hex')]);
+    return Buffer.concat([Buffer.from('ffd8ffe000040000ffe1', 'hex'), Buffer.from([0, tag.length + 2]), tag, Buffer.from('ffda000800000000000000000000000000000000', 'hex')]);
+  };
+  expect(isTurned(photo('4d4d002a00000008000101120003000000010006000000000000'))).toBe(true);
+  expect(isTurned(photo('49492a0008000000010012010300010000000800000000000000'))).toBe(true);
+  // Upside down is still as wide; a cut-short tag, another format and no tag at all say nothing.
+  expect(isTurned(photo('4d4d002a00000008000101120003000000010003000000000000'))).toBe(false);
+  expect(isTurned(photo('4d4d002a00000008ffff'))).toBe(false);
+  expect(isTurned(png(10, 10))).toBe(false);
+  expect(isTurned(Buffer.from('ffd8', 'hex'))).toBe(false);
+});
 
 describe('createFilePreviews', () => {
   let root: string;
@@ -76,6 +91,29 @@ describe('createFilePreviews', () => {
     expect(shrink).not.toHaveBeenCalled();
     expect(draw).not.toHaveBeenCalled();
   });
+
+  it('draws no page or SVG that holds an image with too many pixels', async () => {
+    const previews = createFilePreviews({ draw, shrink });
+    const inline = (width: number) => `<svg><image href="data:image/png;base64,${png(width, width).toString('base64')}"/></svg>`;
+    const nested = (width: number) => `<style>html{background:url(data:image/svg+xml;charset=utf-8;base64,${Buffer.from(inline(width)).toString('base64')})}</style>`;
+    for (const [name, data, type] of [['page.html', inline(20_000)], ['logo.svg', inline(20_000), 'image/svg+xml'], ['nested.html', nested(20_000)]] as const) {
+      const file = write(name, data);
+      expect(await previews(file, read(file, type), false), name).toEqual({ kind: 'none' });
+    }
+    expect(draw).not.toHaveBeenCalled();
+    const fine = write('fine.html', inline(2_000) + nested(2_000));
+    expect((await previews(fine, read(fine), false)).kind).toBe('image');
+  });
+
+  it('goes on with the other pages in a folder after one that is slow to read', async () => {
+    const previews = createFilePreviews({ draw, shrink });
+    const [slow, next] = ['slow', 'next'].map(name => write(`${name}.html`, name));
+    let finish: () => void = () => undefined;
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    expect(await previews(slow, async () => { await held; return read(slow)(); }, false)).toEqual({ kind: 'none', busy: true });
+    expect((await previews(next, read(next), false)).kind).toBe('image');
+    finish();
+  }, 15_000);
 
   it('reads no file of a kind without a preview, and gives none for what the read refuses', async () => {
     const previews = createFilePreviews({ draw, shrink });

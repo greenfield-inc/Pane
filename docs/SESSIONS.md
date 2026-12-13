@@ -1487,10 +1487,13 @@ and answers with a small picture of it for the phone's grid:
   refused wherever that is. An `elsewhere` file has none here; ask its own machine.
 - Images and HTML pages have one. A picture covers the design's 171 × 128 point
   tile at 3x (513 × 384 pixels, at most 200 KB): the top of an image, or of a page
-  laid out 390 wide. `dark` draws a page for a dark screen.
+  as a phone 390 wide shows it. A page with no viewport tag is therefore laid out
+  wider and shrunk, so its text is small. `dark` draws a page for a dark screen.
 - A page is untrusted. It is drawn with scripts and network off, in a browser
   session of its own and no window, one at a time, in at most 4 seconds. A page that only
   scripts fill in comes out blank, so it has no preview.
+- An image over 50 megapixels has none, nor does a page or SVG with one inline as
+  a base64 PNG, JPEG, GIF or WebP. Other inline images aren't measured.
 - Pictures are kept in memory, up to 16 MB, by the content they were made from: a
   changed file, or a changed stylesheet or image in a page, gets a new one. A
   file that gave none is tried again after 10 minutes.
