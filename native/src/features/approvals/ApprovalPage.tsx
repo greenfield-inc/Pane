@@ -38,6 +38,7 @@ import { useReplyUploads } from './ReplyUploads';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
+import { UndoFrame } from './undoInView';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
 
@@ -168,6 +169,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>
+      <UndoFrame style={styles.fill}>
       <ScrollView
         {...boxInView}
         key={part}
@@ -182,6 +184,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
         {body}
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
+      </UndoFrame>
       {/* Send becomes Next approval in the same place. */}
       <TapGuard value={settled}>{footer}</TapGuard>
     </View>

@@ -22,6 +22,7 @@ import { useCardVoice } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { StrandedWords } from './StrandedWords';
 import { useGuardedPress } from './tapGuard';
+import { useUndoInView } from './undoInView';
 import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
@@ -285,12 +286,13 @@ function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }
   const { live } = useAnsweringState();
   const answer = useSendAnswer(item, useApprovalReply(item));
   const held = live && item.state === 'sent';
+  const undoPart = useUndoInView(item.id, held);
   return (
     <View testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, item.answerSummary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"
         accessibilityActions={held ? [{ name: 'undo', label: 'Undo' }] : undefined} onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'undo') answer.undo(); }}
         onPress={onOpen} style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
-        <View style={styles.kind}>
+        <View ref={undoPart} collapsable={false} style={styles.kind}>
           <Icon ios="checkmark" android="check" size={15} color={colors.success} />
           <Text variant="subhead" style={[styles.fill, styles.bold, { color: colors.success }]}>Answered</Text>
           {held ? <Pressable testID={`answered-undo-${item.id}`} disabled={answer.busy} hitSlop={12} onPress={answer.undo}><Text variant="callout" tone="accent" style={styles.bold}>Undo</Text></Pressable> : null}

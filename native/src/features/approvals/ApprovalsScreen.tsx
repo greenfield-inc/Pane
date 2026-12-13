@@ -1,6 +1,6 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router, useIsFocused } from 'expo-router';
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -30,9 +30,10 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';
 import { notArchivedLine } from './archiveHold';
 import { ArchiveUndoBar } from './ArchiveUndo';
-import { approvalMark, isWithin, placeInList, useHeldRows } from './heldRows';
+import { approvalMark, placeInList, useHeldRows } from './heldRows';
 import { openFromApprovals } from './openApproval';
 import { TapGuard, useTapGuard } from './tapGuard';
+import { UndoFrame } from './undoInView';
 
 const SCROLL_KEY = 'approvals';
 type Tab = 'waiting' | 'agent' | 'answered';
@@ -46,8 +47,7 @@ type Tab = 'waiting' | 'agent' | 'answered';
 export function ApprovalsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const focused = useIsFocused();
-  const { here, all, feeds, chipMachines, current, notice, retry, refetch } = useHomeFeeds({ active: focused });
+  const { here, all, feeds, chipMachines, current, notice, retry, refetch } = useHomeFeeds({ active: useIsFocused() });
   const { archiving, board, held } = useBoard(feeds);
   const actions = usePaneActions();
   const sort = useApprovalSort(state => state.sort);
@@ -75,9 +75,6 @@ export function ApprovalsScreen() {
   // What can push every row down.
   const above = JSON.stringify([Boolean(notice), board.offline.map(({ key, waiting }) => [key, waiting]), [...archiving.failed.keys()]]);
 
-  const frame = useRef<View>(null);
-  const onScreen = (part: View | null) => focused && isWithin(part?.getBoundingClientRect(), frame.current?.getBoundingClientRect());
-
   const shared = (row: WaitingRow, index: number, rows: readonly WaitingRow[]) => ({
     now,
     last: index === rows.length - 1,
@@ -102,7 +99,6 @@ export function ApprovalsScreen() {
           canAnswer={!machine?.readOnly}
           held={answered.has(row.key)}
           place={`${above}/${placeInList(groups, row.key)}`}
-          onScreen={onScreen}
           onHeldEnd={() => endHeld(row.key)}
           // The card's Close with no reason, for this machine's questions it can close.
           onArchive={here && canClose(row.item) ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title }) : undefined}
@@ -199,7 +195,7 @@ export function ApprovalsScreen() {
       {/* A machine that isn't connected leaves the list: say why. */}
       <ConnectionBar notice={notice} onRetry={retry} />
       {/* The groups are one block, laid out by the sort, so the list holds it whole. */}
-      <View ref={frame} collapsable={false} style={styles.fill}>
+      <UndoFrame style={styles.fill}>
       <LegendList
         key={tab}
         testID="approvals-list"
@@ -215,7 +211,7 @@ export function ApprovalsScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
         renderItem={() => list}
       />
-      </View>
+      </UndoFrame>
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
     </View>
     </TapGuard>
