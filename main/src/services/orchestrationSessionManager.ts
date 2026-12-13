@@ -113,6 +113,7 @@ import {
   type OrchestrationSessionProfileSwitchRequest,
   type OrchestrationSessionProfileSwitchCommand,
   type OrchestrationSessionProfileReload,
+  type OrchestrationSessionProfileReloadRequest,
   type OrchestrationSessionRecord,
   type SessionReadState,
   type OrchestrationSessionSelector,
@@ -919,16 +920,21 @@ export class OrchestrationSessionManager extends EventEmitter {
    * waits for the current reply, and continues the conversation. A Session whose lead runs in a
    * terminal (D-9) takes a new snapshot only: its lead keeps running, and tabs opened afterwards get it.
    */
-  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionRecord> {
-    return (await this.reloadProfileByCommand(selector, source)).session;
+  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user', expect?: OrchestrationSessionProfileReloadRequest['expect']): Promise<OrchestrationSessionRecord> {
+    return (await this.reloadProfileByCommand(selector, source, expect)).session;
   }
 
-  /** Reload profile, saying when it applies (T-171, `runpane sessions reload-profile`). */
-  async reloadProfileByCommand(selector: OrchestrationSessionSelector, source: 'user' | 'agent'): Promise<OrchestrationSessionProfileReload> {
+  /** Reload profile, saying when it applies (T-171, `runpane sessions reload-profile`). `expect` is what the person saw. */
+  async reloadProfileByCommand(selector: OrchestrationSessionSelector, source: 'user' | 'agent', expect?: OrchestrationSessionProfileReloadRequest['expect']): Promise<OrchestrationSessionProfileReload> {
     const outcome = 'Nothing was reloaded.';
     this.refuseProfilesOff(outcome);
+    const refuseChanged = (record: OrchestrationSessionRecord) => {
+      if (!expect || (expect.agent === record.agent && expect.ref === record.agentProfile?.ref)) return;
+      throw new PaneError('SESSION_PROFILE_CHANGED', `${record.name} changed since you chose Reload profile. ${outcome}`, 'Open the Session\'s menu and choose Reload profile again.');
+    };
     // Review F-3: every refusal comes before the snapshot, which writes a folder.
     const before = await this.get(selector);
+    refuseChanged(before);
     const mode = this.reloadMode(before, outcome);
     let checked: { ref: string; hash: string } | undefined;
     if (mode !== 'snapshot' && before.agentProfile) {
@@ -945,6 +951,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const current = this.findSession(data, selector);
+      refuseChanged(current);
       if (this.reloadMode(current, outcome) !== mode) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed while it was reloading. ${outcome}`, 'Reload profile again.');
       if (mode === 'terminal') {
         const panel = panelManager.getPanel(current.panelIds[current.agent]);

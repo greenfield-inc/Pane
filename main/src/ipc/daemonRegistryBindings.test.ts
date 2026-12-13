@@ -180,6 +180,7 @@ const PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [

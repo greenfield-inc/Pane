@@ -72,6 +72,8 @@ export class ChatTabViewer {
   /** When the window prime() last painted was read (performance.now()); a fresh one moves the attach's read after the paint. */
   private primedAt = 0;
   private keepOnClose = true;
+  /** Told when the draft or its pending send changed, for a surface that saves drafts (the desktop). */
+  onDraftChange?: () => void;
 
   constructor(private chatClient: ChatTabClient, readonly panelId: string) {}
 
@@ -129,8 +131,8 @@ export class ChatTabViewer {
   /** Whether this chat keeps its newest messages once closed (counted among the five). Another machine's shown chat doesn't. */
   setKeepOnClose(keep: boolean): void { this.keepOnClose = keep; }
 
-  setDraft(draft: string): void { this.publish({ draft }); }
-  setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); }
+  setDraft(draft: string): void { this.publish({ draft }); this.onDraftChange?.(); }
+  setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); this.onDraftChange?.(); }
   setError(error?: string): void { this.publish({ error }); }
 
   /**
