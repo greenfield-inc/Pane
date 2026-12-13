@@ -236,6 +236,42 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it('the tab\'s close starts inside the idle event: no answer is sent twice, and none is left owed', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      pane.ask('Q-1', 'Q-2');
+      pane.say('hold 1');
+      await panelManager.updatePanel(pane.panelId, { metadata: { ...panelManager.getPanel(pane.panelId)!.metadata, permanent: false } });
+      const send = vi.spyOn(pane.chat, 'send');
+      pane.answer('Q-1', 'Q-2');
+      let closing: Promise<void> | undefined;
+      pane.betweenIdleAndSend(() => { closing = pane.chat.close(pane.panelId).then(() => panelManager.deletePanel(pane.panelId)); });
+      await expect.poll(() => closing !== undefined, POLL).toBe(true);
+      await closing;
+      const owed = () => pane.queue().snapshot().items.filter(item => !item.delivered && !item.undelivered).map(item => item.id);
+      await expect.poll(() => { pane.queue().sweep(); return owed(); }, POLL).toEqual([]);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const sent = send.mock.calls.map(([, message]) => /Q-\d/u.exec(message.text)?.[0]);
+      expect(sent).toEqual([...new Set(sent)]);
+    });
+
+    it('the tab is already gone when Notify hears its idle: nothing is sent, and each answer says so', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      pane.ask('Q-1', 'Q-2');
+      pane.say('hold 1');
+      const send = vi.spyOn(pane.chat, 'send');
+      pane.answer('Q-1', 'Q-2');
+      let gone = false;
+      const getPanel = panelManager.getPanel.bind(panelManager);
+      vi.spyOn(panelManager, 'getPanel').mockImplementation(id => gone && id === pane.panelId ? undefined : getPanel(id));
+      pane.betweenIdleAndSend(() => { gone = true; });
+      // The last listener: the chat manager ends the turn in this same tick, after its listeners, and still reads the tab there.
+      terminalPanelManager.on('agent-status', () => { if (gone) { gone = false; queueMicrotask(() => { gone = true; }); } });
+      await expect.poll(() => pane.queue().snapshot().items.map(item => item.undelivered?.reason), POLL).toEqual(['its tab closed', 'its tab closed']);
+      expect(send).not.toHaveBeenCalled();
+      gone = false;
+      expect((await pane.states()).at(-1)).toBe('idle');
+    });
+
     it('the person starts a turn: the answers follow it', { timeout: 60_000 }, async () => {
       const pane = await startPane();
       const before = (await pane.states()).length;
