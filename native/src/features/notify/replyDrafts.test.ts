@@ -382,3 +382,45 @@ it('gives back an open question’s reply on Undo, with what landed since after 
   restoreSentDraft('host-1', item.id);
   expect(sends()).toEqual(said(`older\n${PATH}`));
 });
+
+describe('the full approval changes the same draft while something is on its way', () => {
+  // Its boxes type with no question to take a pick off: a picked question shows no box for own words there.
+  const typeInFull = (text: string) => setBoxText(reply().card, item.ui === 'ask' ? 'reply' : ownWordsBox(item, 0), text, undefined, item.ui === 'ask' ? item.title : undefined);
+
+  it('keeps words typed there, and adds what lands to them', () => {
+    reply().pick(0, 'Approve');
+    const [file, recording] = [begin(), begin()];
+    typeInFull('No');
+    recording.end();
+    file.land(addPath(PATH));
+    expect(sends()).toEqual(own(`No\n${PATH}`));
+  });
+
+  it('does not put an old pick in front of words typed there', () => {
+    reply().pick(0, 'Approve');
+    const landing = begin();
+    typeInFull('No');
+    landing.end();
+    expect(sends()).toEqual(own('No'));
+  });
+
+  it('sends a note typed there with the pick that goes back', () => {
+    reply().pick(0, 'Approve');
+    const landing = begin();
+    setBoxText(reply().card, 'reply', 'after lunch');
+    landing.end();
+    expect(sends()).toEqual({ picks: ['Approve'], text: 'after lunch' });
+  });
+
+  it('keeps what is typed there on an open question, and holds what lands for its old title', () => {
+    item = { ...item, ui: 'ask', suggestions: ['Monday'] };
+    const landing = begin();
+    retitle(NEW);
+    typeInFull('No');
+    landing.land(addPath(PATH));
+    expect(sends()).toBe('held');
+    expect(reply().text).toBe(`No\n${PATH}`);
+    reply().keep();
+    expect(sends()).toEqual(said(`No\n${PATH}`));
+  });
+});
