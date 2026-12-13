@@ -48,7 +48,9 @@ import { panePausedMark } from '../../../shared/types/panels';
 import { moveMarkLabel } from '../utils/sessionMoveView';
 import { ProfileChangedDot, SessionProfileMenuItems } from './SessionProfileMenu';
 import type { ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
-import { profileChangeBlockedReason, SHOWN_HOST_PROFILES } from '../utils/sessionProfileHost';
+import { profileChangeBlockedReason, shownProfileHost, type SessionProfileHost } from '../utils/sessionProfileHost';
+import { useMachineProfileChanges } from '../hooks/useMachineProfileChanges';
+import { readProfiles } from '../utils/newOnMachine';
 import { useSessionProfileChange } from '../hooks/useSessionProfileChange';
 import { cursorFollowEnabled, sessionCursorAttributes, settleOnSession, useRowShowsInstantly, useWindowMachineId } from '../services/sessionCursor';
 import { switchMark } from '../../../shared/switchMarks';
@@ -457,7 +459,7 @@ export function OrchestrationSessionNav({
     }
   }, [sessionMenu]);
 
-  const { requestSwitch, reloadProfile, elements: profileSwitchElements } = useSessionProfileChange(SHOWN_HOST_PROFILES, setActionError);
+  const { requestSwitch, reloadProfile, elements: profileSwitchElements } = useSessionProfileChange(setActionError);
 
   const sessionsVisible = availabilityIsVisible(availability);
   const hasPinnedContent = pinnedSessions.length > 0 || Boolean(pinnedPaneRows);
@@ -820,8 +822,8 @@ interface SessionContextMenuProps {
   onArchive: () => void;
   onPin: () => void;
   onMoveToHost: () => void;
-  onSwitchProfile: (session: OrchestrationSessionSummary, choice: ProfileSwitchChoice) => void;
-  onReloadProfile: (session: OrchestrationSessionSummary) => void;
+  onSwitchProfile: (host: SessionProfileHost, session: OrchestrationSessionSummary, choice: ProfileSwitchChoice) => void;
+  onReloadProfile: (host: SessionProfileHost, session: OrchestrationSessionSummary) => void;
 }
 
 function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onSwitchProfile, onReloadProfile }: SessionContextMenuProps) {
@@ -838,11 +840,12 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
   const menuSession = useOrchestrationSessionStore(state => menu ? state.sessions.find(session => session.id === menu.sessionId) : undefined);
   // Switch and Reload profile exist only with Profiles on (T-63); off, the menu is main's.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
-  // Switched to another computer, this sidebar lists that computer's Sessions, whose profiles change only there.
-  const profileBlocked = useConfigStore(state => {
-    const hostId = shownHostId(state.config);
-    return profileChangeBlockedReason(hostId, state.config?.remoteDaemon?.client.computers.find(computer => computer.id === hostId)?.label ?? 'another computer');
-  });
+  // Switched to another computer, this sidebar lists that computer's Sessions: their profiles change there, if it lets this one.
+  const hostId = useConfigStore(state => shownHostId(state.config));
+  const hostName = useConfigStore(state => state.config?.remoteDaemon?.client.computers.find(computer => computer.id === hostId)?.label ?? 'another computer');
+  const profileHost = useMemo(() => shownProfileHost(hostId, hostName), [hostId, hostName]);
+  const readHostProfiles = useCallback(() => readProfiles({ id: hostId, name: hostName }), [hostId, hostName]);
+  const profileBlocked = profileChangeBlockedReason(hostId, hostName, useMachineProfileChanges(hostId));
 
   useEffect(() => {
     if (menu?.trigger) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
@@ -908,7 +911,8 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
         </PopoverButton>
         {/* The legacy Pane Chat has no profile of its own to switch. */}
         {profiles && menuSession && menuSession.id !== LEGACY_ORCHESTRATION_SESSION_ID && (
-          <SessionProfileMenuItems session={menuSession} blocked={profileBlocked} onSwitch={onSwitchProfile} onReload={onReloadProfile} onClose={onClose} />
+          <SessionProfileMenuItems session={menuSession} blocked={profileBlocked} computer={profileHost.computer} readProfiles={profileHost.computer ? readHostProfiles : undefined}
+            onSwitch={(session, choice) => onSwitchProfile(profileHost, session, choice)} onReload={session => onReloadProfile(profileHost, session)} onClose={onClose} />
         )}
         <SessionSwitchMenuItem menu={switchMenu} onOpen={preview => {
           if (!menu) return;

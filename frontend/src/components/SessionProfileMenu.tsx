@@ -11,7 +11,7 @@ import { filterProfileSwitchChoices, profileSwitchChoices, profileSwitchText, ty
 
 const readShownHostProfiles = (): Promise<AgentFarmProfileList> => window.electronAPI?.chatTab?.profiles?.() ?? Promise.resolve({ profiles: [] });
 
-/** This computer's Agent Farm profiles, read while a Session's menu is open. */
+/** The Session's computer's Agent Farm profiles, read while a Session's menu is open. */
 function useLocalProfiles(open: boolean, readProfiles = readShownHostProfiles): { list?: AgentFarmProfileList; error?: string } | null {
   const [read, setRead] = useState<{ list?: AgentFarmProfileList; error?: string } | null>(null);
   useEffect(() => {
@@ -31,7 +31,9 @@ interface SessionProfileMenuItemsProps {
   session: OrchestrationSessionSummary | undefined;
   /** Why neither item can run here, with what to do instead: both show disabled above it. */
   blocked?: string | null;
-  /** Reads this computer's profiles where the window may show another machine; a stable function. */
+  /** The Session's computer, when it is not this one: the submenu says whose profiles it lists. */
+  computer?: string;
+  /** Reads that computer's profiles where the window may show another one; a stable function. */
   readProfiles?: () => Promise<AgentFarmProfileList>;
   onSwitch: (session: OrchestrationSessionSummary, choice: ProfileSwitchChoice) => void;
   onReload: (session: OrchestrationSessionSummary) => void;
@@ -43,13 +45,21 @@ interface SessionProfileMenuItemsProps {
  * Switch profile › and Reload profile in a Session's menu (T-63). The submenu opens on hover, click,
  * Return or →, filters as you type, and goes back with ← or Esc.
  */
-export function SessionProfileMenuItems({ session, blocked = null, readProfiles, onSwitch, onReload, onClose }: SessionProfileMenuItemsProps) {
+export function SessionProfileMenuItems({ session, blocked = null, computer, readProfiles, onSwitch, onReload, onClose }: SessionProfileMenuItemsProps) {
   const [submenu, setSubmenu] = useState<{ x: number; y: number; focus: boolean } | null>(null);
   const itemRef = useRef<HTMLButtonElement>(null);
   const blockedId = useId();
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { if (!session) setSubmenu(null); }, [session]);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  // The computer can stop taking changes while the list is open (a reconnect): the list goes, and its reason shows.
+  useEffect(() => {
+    if (!blocked) return;
+    clearTimeout(hoverTimer.current);
+    if (!submenu) return;
+    itemRef.current?.focus();
+    setSubmenu(null);
+  }, [blocked, submenu]);
   const open = (focus: boolean) => {
     if (blocked) return;
     const bounds = itemRef.current?.getBoundingClientRect();
@@ -109,7 +119,7 @@ export function SessionProfileMenuItems({ session, blocked = null, readProfiles,
     </PopoverButton>
     {blocked && <p id={blockedId} data-testid="session-profile-blocked" className="whitespace-normal px-3 pb-1 pl-9 text-[11px] leading-tight text-text-tertiary">{blocked}</p>}
     <div role="separator" className="my-1 border-t border-border-primary" />
-    {session && submenu && (
+    {session && submenu && !blocked && (
       <SwitchProfileSubmenu
         session={session}
         x={submenu.x}
@@ -117,6 +127,7 @@ export function SessionProfileMenuItems({ session, blocked = null, readProfiles,
         flipY={(itemRef.current?.getBoundingClientRect().bottom ?? submenu.y) + 6}
         autoFocus={submenu.focus}
         readProfiles={readProfiles}
+        computer={computer}
         onBack={back}
         onPick={choice => { setSubmenu(null); onClose(); onSwitch(session, choice); }}
       />
@@ -124,8 +135,8 @@ export function SessionProfileMenuItems({ session, blocked = null, readProfiles,
   </>);
 }
 
-function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, readProfiles, onBack, onPick }: {
-  session: OrchestrationSessionSummary; x: number; y: number; flipY: number; autoFocus: boolean;
+function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, computer, readProfiles, onBack, onPick }: {
+  session: OrchestrationSessionSummary; x: number; y: number; flipY: number; autoFocus: boolean; computer?: string;
   readProfiles?: () => Promise<AgentFarmProfileList>;
   onBack: () => void; onPick: (choice: ProfileSwitchChoice) => void;
 }) {
@@ -183,7 +194,7 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, readProfiles, o
               <div key={choice.key}>
                 {heading && <>
                   <div role="separator" className="my-1 border-t border-border-primary" />
-                  <div role="presentation" className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-tertiary">Profiles on this computer</div>
+                  <div role="presentation" className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-tertiary">Profiles on {computer ?? 'this computer'}</div>
                 </>}
                 <PopoverButton
                   role="menuitemradio"
@@ -208,7 +219,7 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, readProfiles, o
               </div>
             );
           })}
-          {read === null && <p className="px-3 py-1.5 text-[12px] text-text-tertiary">Reading this computer's profiles…</p>}
+          {read === null && <p className="px-3 py-1.5 text-[12px] text-text-tertiary">Reading {computer ?? 'this computer'}'s profiles…</p>}
           {read?.error && <p className="px-3 py-1.5 text-[12px] text-text-tertiary">Profiles unavailable: {read.error}</p>}
           {read !== null && !shown.length && <p className="px-3 py-1.5 text-[12px] text-text-tertiary">No profile matches</p>}
         </div>
@@ -219,17 +230,18 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, readProfiles, o
 
 /** Asks first when a switch can't keep the conversation (A-2): between Claude and Codex, or Codex profiles. */
 export function ProfileSwitchConfirm({ pending, onCancel, onConfirm }: {
-  pending: { session: OrchestrationSessionSummary; choice: ProfileSwitchChoice } | null;
+  pending: { host: { computer?: string }; session: OrchestrationSessionSummary; choice: ProfileSwitchChoice } | null;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const text = pending ? profileSwitchText(pending.session, pending.choice) : null;
+  const text = pending ? profileSwitchText(pending.session, pending.choice, pending.host.computer) : null;
   return (
     <Modal isOpen={pending !== null} onClose={onCancel} size="sm" ariaLabel={text?.confirmTitle ?? 'Switch profile'}>
       <ModalHeader title={text?.confirmTitle ?? ''} />
       <ModalBody>
         <div className="space-y-2 text-sm text-text-secondary" data-testid="profile-switch-confirm">
           <p>{text?.confirmReason}</p>
+          {text?.confirmWhere && <p>{text.confirmWhere}</p>}
           <p>Same Session, folder, Panes and to-dos.</p>
         </div>
       </ModalBody>

@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, GripVertical, Link2, Trash2 } from 'lucide-react';
 import { Button, IconButton } from '../../ui/Button';
 import { Input } from '../../ui/Input';
@@ -8,7 +8,7 @@ import { ReadOnlyPill } from '../../machines/ReadOnlyPill';
 import { RoutePillView, RoutePills } from './RoutePills';
 import { THIS_COMPUTER, type MachineEntry, type RoutePill } from '../../../utils/machineList';
 import { cn } from '../../../utils/cn';
-import { isOwnComputer, type ComputerRoute, type RemoteComputer } from '../../../../../shared/types/remoteComputers';
+import { isOwnComputer, type ComputerRoute, type LinkMark, type RemoteComputer } from '../../../../../shared/types/remoteComputers';
 
 const ROW = 'px-4 py-3';
 
@@ -34,6 +34,10 @@ export interface ComputerRowProps {
   onSetMine: (mine: boolean | null) => Promise<string | null>;
   /** Tailscale is signed out or missing here, so its owner check can't run. */
   tailscaleSignedOut?: boolean;
+  /** Whether "This is my computer" covers the link it has now, which lets it change Session profiles here. */
+  linkMark?: LinkMark;
+  /** No saved computer is turned off, so your Tailscale login alone lets a computer change Session profiles here. */
+  loginAllowed?: boolean;
   onUnlink: () => void;
   onDetails: () => void;
   /** Under the row: the active computer's last error and its fixes. */
@@ -43,7 +47,7 @@ export interface ComputerRowProps {
 }
 
 /** One computer in Settings › Remote Access › Computers: its routes as pills, and its detail when expanded. */
-export function ComputerRow({ machine, expanded, onToggle, disabled, busy, password, onPasswordChange, onPasswordCancel, onPick, onLink, onAddRoute, onReorder, onSetMine, tailscaleSignedOut = false, onUnlink, onDetails, footer, localDetail }: ComputerRowProps) {
+export function ComputerRow({ machine, expanded, onToggle, disabled, busy, password, onPasswordChange, onPasswordCancel, onPick, onLink, onAddRoute, onReorder, onSetMine, tailscaleSignedOut = false, linkMark = 'none', loginAllowed = false, onUnlink, onDetails, footer, localDetail }: ComputerRowProps) {
   const dimmed = machine.presence === 'dimmed';
   const computer = machine.computer;
   const detailId = `computer-detail-${machine.id}`;
@@ -93,7 +97,7 @@ export function ComputerRow({ machine, expanded, onToggle, disabled, busy, passw
       {footer}
       {localDetail && expanded && <div id={detailId}>{localDetail}</div>}
       {computer && expanded && (
-        <ComputerDetail id={detailId} computer={computer} readOnly={machine.readOnly === true} routes={machine.routes ?? []} onAddRoute={onAddRoute} onReorder={onReorder} onSetMine={onSetMine} tailscaleSignedOut={tailscaleSignedOut} onUnlink={onUnlink} onDetails={onDetails} />
+        <ComputerDetail id={detailId} computer={computer} readOnly={machine.readOnly === true} routes={machine.routes ?? []} onAddRoute={onAddRoute} onReorder={onReorder} onSetMine={onSetMine} tailscaleSignedOut={tailscaleSignedOut} linkMark={linkMark} loginAllowed={loginAllowed} onUnlink={onUnlink} onDetails={onDetails} />
       )}
     </div>
   );
@@ -131,14 +135,36 @@ function linkedSentence(computer: RemoteComputer): string {
   return 'Found on Tailscale; not linked';
 }
 
-/** Whether this computer keeps the saved one's chats, and why, in one sentence (D-500). */
-function mineSentence(computer: RemoteComputer, tailscaleSignedOut: boolean): string {
-  if (computer.mineOverride === true) return 'This is my computer: you turned it on, so its chats are kept here to switch to at once.';
-  if (computer.mineOverride === false) return 'You turned This is my computer off, so its chats are never kept here.';
+/** Whether this computer keeps the saved one's chats and lets it change Session profiles here (T-220), and why (D-500). */
+function mineSentence(computer: RemoteComputer, tailscaleSignedOut: boolean, link: LinkMark): string {
+  if (computer.mineOverride === true) return `This is my computer: you turned it on, so its chats are kept here to switch to at once.${link === 'marked' ? ' It can change the profiles of Sessions here.' : ' To let it change the profiles of Sessions here, link it with this computer directly, not through another device.'}`;
+  if (computer.mineOverride === false) return 'You turned This is my computer off, so its chats are never kept here and it can\'t change the profiles of Sessions here. While it is off, your Tailscale login alone lets no computer change them.';
   if (computer.mine === 'tailscale') return 'Signed in to Tailscale as you, so its chats are kept here to switch to at once.';
   // No Tailscale identity here: the check can't run, which says nothing about whose computer it is.
   if (tailscaleSignedOut) return "Tailscale is signed out here, so Pane can't tell if this computer is yours, and its chats aren't kept here. Turn on This is my computer if it is yours.";
   return 'Not on your Tailscale login, so its chats are never kept here. Turn on This is my computer if it is yours.';
+}
+
+/**
+ * Whether a computer's link waits for the person's answer: nothing is saved as off, and nothing marks
+ * this link as theirs, so neither "on" nor "off" would be true.
+ */
+function awaitsAnswer(computer: RemoteComputer, link: LinkMark): boolean {
+  return link === 'unconfirmed' && computer.mineOverride !== false;
+}
+
+/** What a computer whose link isn't confirmed may do now, and what confirming adds. */
+function unconfirmedSentence(computer: RemoteComputer, tailscaleSignedOut: boolean, loginAllowed: boolean): string {
+  const kept = isOwnComputer(computer);
+  const chats = !kept ? "Its chats aren't kept here."
+    : computer.mineOverride ? 'You said this computer is yours, so its chats are kept here.'
+      : 'Signed in to Tailscale as you, so its chats are kept here.';
+  const adds = kept ? 'Confirm its current link to let it change the profiles of Sessions here over that link.'
+    : 'If it is yours, confirm it: its chats are then kept here, and it can change the profiles of Sessions here.';
+  if (!loginAllowed) return `${chats} ${adds}`;
+  if (computer.mine === 'tailscale') return `${chats} Your Tailscale login already lets it change the profiles of Sessions here, until you turn it off. ${adds}`;
+  if (tailscaleSignedOut) return `${chats} ${adds}`;
+  return `${chats} ${adds} Signed in to Tailscale as you, it can change them even unconfirmed, until you turn it off.`;
 }
 
 function moved<T>(items: readonly T[], from: number, to: number): T[] {
@@ -158,12 +184,14 @@ interface ComputerDetailProps {
   onReorder: (routeIds: string[]) => Promise<string | null>;
   onSetMine: (mine: boolean | null) => Promise<string | null>;
   tailscaleSignedOut: boolean;
+  linkMark: LinkMark;
+  loginAllowed: boolean;
   onUnlink: () => void;
   onDetails: () => void;
 }
 
 /** Routes in order with drag to reorder, Add route, who linked it, and unlink. */
-function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder, onSetMine, tailscaleSignedOut, onUnlink, onDetails }: ComputerDetailProps) {
+function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder, onSetMine, tailscaleSignedOut, linkMark, loginAllowed, onUnlink, onDetails }: ComputerDetailProps) {
   // The order shown while a reorder saves; the saved order replaces it once the config reloads.
   const [order, setOrder] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -176,10 +204,26 @@ function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder,
   // A watched computer isn't linked with this one, so there is nothing to unlink there.
   const unlinkable = !readOnly && computer.routes.some((route) => route.relay);
 
+  const unanswered = awaitsAnswer(computer, linkMark);
+  const yours = useRef<HTMLDListElement>(null);
+  // The answer's buttons go once it saves; the keyboard then carries on from the switch that replaces them.
+  const answered = useRef(false);
+  useEffect(() => {
+    if (unanswered || !answered.current) return;
+    answered.current = false;
+    yours.current?.querySelector<HTMLElement>('[role="switch"]')?.focus();
+  }, [unanswered]);
+  const answer = (mine: boolean) => {
+    answered.current = true;
+    void setMine(mine);
+  };
+
   const setMine = async (mine: boolean | null) => {
     setError(null);
     const failure = await onSetMine(mine);
-    if (failure) setError(failure);
+    if (!failure) return;
+    answered.current = false;
+    setError(failure);
   };
 
   const save = async (next: string[]) => {
@@ -242,7 +286,7 @@ function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder,
           );
         })}
       </ol>
-      <dl className="grid grid-cols-[8rem_1fr_auto] items-center gap-x-3 gap-y-2 text-xs">
+      <dl ref={yours} className="grid grid-cols-[8rem_1fr_auto] items-center gap-x-3 gap-y-2 text-xs">
         <dt className="text-text-tertiary">Order</dt>
         <dd className="text-text-secondary">Pane tries routes top to bottom; drag to reorder</dd>
         <dd><button type="button" className="text-xs font-medium text-interactive-text hover:underline" onClick={onAddRoute}>Add route</button></dd>
@@ -251,18 +295,27 @@ function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder,
         {!readOnly && (
           <>
             <dt className="text-text-tertiary">Yours</dt>
-            <dd className="text-text-secondary" data-testid="computer-mine">
-              {mineSentence(computer, tailscaleSignedOut)}
+            <dd className={cn('text-text-secondary', unanswered && 'col-span-2')} data-testid="computer-mine">
+              {unanswered && <span className="mr-1.5 rounded bg-surface-secondary px-1.5 py-px text-[11px] font-medium text-text-primary">Not confirmed</span>}
+              {unanswered ? unconfirmedSentence(computer, tailscaleSignedOut, loginAllowed) : mineSentence(computer, tailscaleSignedOut, linkMark)}
               {computer.mineOverride !== undefined && (
                 <>
                   {' '}
                   <button type="button" className="text-xs font-medium text-interactive-text hover:underline" onClick={() => void setMine(null)}>Use Tailscale</button>
                 </>
               )}
+              {unanswered && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button type="button" variant="secondary" size="sm" onClick={() => answer(true)}>This is my computer</Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => answer(false)}>Turn off</Button>
+                </div>
+              )}
             </dd>
-            <dd>
-              <Toggle size="sm" checked={isOwnComputer(computer)} aria-label="This is my computer" onChange={(mine) => void setMine(mine)} />
-            </dd>
+            {!unanswered && (
+              <dd>
+                <Toggle size="sm" checked={isOwnComputer(computer)} aria-label="This is my computer" onChange={(mine) => void setMine(mine)} />
+              </dd>
+            )}
           </>
         )}
       </dl>

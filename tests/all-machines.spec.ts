@@ -1088,15 +1088,18 @@ const profileReads = {
     ...lists([], [{ ...session('s1', 'Spring sale launch', []), ...onOrchestrator }]),
     'chat-tab:profiles': { profiles: [farmProfile('pane/claude', 'claude', true), farmProfile('greenfield/orchestrator', 'claude'), farmProfile('greenfield/planner', 'claude'), farmProfile('greenfield/reviewer', 'codex')] },
   },
-  build: { ...reads.build, ...lists([project(1, 'acme-web', []), project(2, 'infra', [])], [{ ...session('s1', 'Backup rotation', []), ...onOrchestrator }]) },
+  build: {
+    ...reads.build, ...lists([project(1, 'acme-web', []), project(2, 'infra', [])], [{ ...session('s1', 'Backup rotation', []), ...onOrchestrator }]),
+    'chat-tab:profiles': { profiles: [farmProfile('pane/claude', 'claude', true), farmProfile('greenfield/orchestrator', 'claude'), farmProfile('infra/operator', 'claude'), farmProfile('infra/auditor', 'codex')] },
+  },
 };
 const switchedTo = (ref: string, agent: string, effect: string) => ({
   success: true, data: { session: { ...session('s1', 'Spring sale launch', []), agent, agentProfile: { ref, hash: 'n' } }, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect, applied: 'now' },
 });
-const openWithProfiles = (page: Page, answer: JsonValue, config: JsonObject = PROFILES_ON, scheme: 'light' | 'dark' = 'light') => openAllMachines(page, scheme, { extra: {
-  machineConnections: { machines, reads: profileReads }, machineRunAnswers: {
+const openWithProfiles = (page: Page, answer: JsonValue, config: JsonObject = PROFILES_ON, scheme: 'light' | 'dark' = 'light', build: { profileChanges?: boolean; profileChangesLoginOff?: boolean; answers?: Record<string, JsonValue> } = {}) => openAllMachines(page, scheme, { extra: {
+  machineConnections: { machines: machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges: build.profileChanges, profileChangesLoginOff: build.profileChangesLoginOff } : machine), reads: profileReads }, machineRunAnswers: {
     local: { 'switch-profile': answer, 'reload-profile': { success: true, data: {} } },
-    build: { 'preview-switch-to-chat': { sessionId: 's1', items: [{ panelId: 's1-c', paneName: 'Session', title: 'Claude' }] } },
+    build: { 'preview-switch-to-chat': { sessionId: 's1', items: [{ panelId: 's1-c', paneName: 'Session', title: 'Claude' }] }, ...build.answers },
   }, initialConfig: config,
 } });
 const profileRuns = async (page: Page) => (await (await mock(page)).evaluate(api => api.getMachineRuns())).filter(run => /profile/.test(run.command.type));
@@ -1128,10 +1131,10 @@ for (const scheme of ['light', 'dark'] as const) {
     const reload = page.getByTestId('session-reload-profile');
     await expect(reload).toHaveAttribute('aria-disabled', 'false');
     await reload.click();
-    await expect.poll(async () => (await profileRuns(page)).at(-1)).toEqual({ machineId: 'local', command: { type: 'reload-profile', sessionId: 's1' } });
+    await expect.poll(async () => (await profileRuns(page)).at(-1)).toEqual({ machineId: 'local', command: { type: 'reload-profile', sessionId: 's1', request: { expect: { agent: 'claude', ref: 'greenfield/orchestrator' } } } });
   });
 
-  test(`a Session on another computer shows both profile items disabled, with why and what to do (T-218, ${scheme})`, async ({ page }, testInfo) => {
+  test(`a Session on another computer with an older Pane shows both profile items disabled, with why and what to do (T-218, ${scheme})`, async ({ page }, testInfo) => {
     await openWithProfiles(page, { success: true }, PROFILES_ON, scheme);
     const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
     await row.hover();
@@ -1149,6 +1152,102 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(await profileRuns(page)).toEqual([]);
   });
 }
+
+const menuOfBackupRotation = (page: Page) => sessionRows(page).filter({ hasText: 'Backup rotation' }).click({ button: 'right' });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a Session on the owner's other computer lists that computer's profiles, and switches, undoes and reloads there (T-220, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, { success: true }, PROFILES_ON, scheme, { profileChanges: true, answers: {
+      'switch-profile': switchedTo('infra/operator', 'claude', 'kept'), 'reload-profile': { success: true, data: {} },
+    } });
+    await menuOfBackupRotation(page);
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await page.getByTestId('session-switch-profile').click();
+    const submenu = page.getByTestId('session-switch-profile-menu');
+    await expect(submenu.getByText('Profiles on build-box')).toBeVisible();
+    // build-box's own list: this computer's planner is not on it.
+    await expect(submenu.getByTestId('session-switch-choice-profile:infra/operator')).toBeVisible();
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/planner')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-other-${scheme}.png`) });
+    await submenu.getByTestId('session-switch-choice-profile:infra/operator').click();
+    await page.getByRole('status').filter({ hasText: 'Backup rotation now runs' }).getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await profileRuns(page)).length).toBe(2);
+    await menuOfBackupRotation(page);
+    await page.getByTestId('session-reload-profile').click();
+    await expect.poll(() => profileRuns(page)).toEqual([
+      { machineId: 'build', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'infra/operator', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'kept' } } } },
+      { machineId: 'build', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'greenfield/orchestrator', agent: 'claude', expect: { agent: 'claude', ref: 'infra/operator', effect: 'kept' } } } },
+      { machineId: 'build', command: { type: 'reload-profile', sessionId: 's1', request: { expect: { agent: 'claude', ref: 'greenfield/orchestrator' } } } },
+    ]);
+  });
+
+  test(`a new conversation on the owner's other computer always asks first, naming the computer and the provider (T-220, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, { success: true }, PROFILES_ON, scheme, { profileChanges: true, answers: {
+      'switch-profile': { success: false, error: 'Backup rotation changed since you chose Infra auditor. The Session was not switched.' },
+    } });
+    const sheet = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+    for (const choice of ['profile:infra/auditor', 'agent:codex']) {
+      await menuOfBackupRotation(page);
+      await page.getByTestId('session-switch-profile').click();
+      await page.getByTestId(`session-switch-choice-${choice}`).click();
+      await expect(sheet).toContainText('so a new one starts on build-box and is given this transcript to read first.This Session runs on build-box. Codex (OpenAI) on build-box gets the transcript.');
+      await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-confirm-${scheme}.png`) });
+      await sheet.getByRole('button', { name: 'Cancel' }).click();
+      await expect(sheet).toHaveCount(0);
+    }
+    expect(await profileRuns(page)).toEqual([]);
+
+    await menuOfBackupRotation(page);
+    await page.getByTestId('session-switch-profile').click();
+    await page.getByTestId('session-switch-choice-profile:infra/auditor').click();
+    await sheet.getByRole('button', { name: 'Switch', exact: true }).click();
+    await expect(page.getByText(/Backup rotation did not switch to .*changed since you chose Infra auditor/)).toBeVisible();
+    expect(await profileRuns(page)).toEqual([
+      { machineId: 'build', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'infra/auditor', agent: 'codex', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'new-conversation' } } } },
+    ]);
+  });
+}
+
+test('an open Switch profile list closes, and the reason shows, when the computer stops taking changes (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: true });
+  const allow = async (profileChanges: boolean | undefined) => (await mock(page)).evaluate((api, states) => api.emitMachineEvent({ type: 'machines', machines: states }),
+    machines.map(machine => machine.id === 'build' ? { ...machine, profileChanges } : machine));
+  const item = page.getByTestId('session-switch-profile');
+  const submenu = page.getByTestId('session-switch-profile-menu');
+  await menuOfBackupRotation(page);
+  for (const answer of [false, undefined]) {
+    await item.click();
+    await expect(submenu).toBeVisible();
+    await allow(answer);
+    await expect(submenu).toHaveCount(0);
+    await expect(page.getByTestId('session-profile-blocked')).toBeVisible();
+    await expect(item).toBeFocused();
+    await allow(true);
+    // It doesn't open again by itself.
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await expect(submenu).toHaveCount(0);
+  }
+  expect(await profileRuns(page)).toEqual([]);
+});
+
+test('a computer that doesn\'t know this one as its owner\'s keeps both items disabled, and says how to change that (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: false });
+  await menuOfBackupRotation(page);
+  for (const id of ['session-switch-profile', 'session-reload-profile']) {
+    await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId(id).click({ force: true });
+  }
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('build-box doesn\'t know this computer as yours, so this Session\'s profile changes only there. If both are yours: on build-box, open Settings › Remote Access › Computers, expand the computer you\'re using now and choose This is my computer. Then restart Pane here.');
+  await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+  expect(await profileRuns(page)).toEqual([]);
+});
+
+test('a refused Tailscale login says a computer there is turned off, and to mark this one (T-220)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, PROFILES_ON, 'light', { profileChanges: false, profileChangesLoginOff: true });
+  await menuOfBackupRotation(page);
+  for (const id of ['session-switch-profile', 'session-reload-profile']) await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('session-profile-blocked')).toContainText('build-box has This is my computer turned off for one of its computers, so your Tailscale login alone can\'t change profiles there. If both are yours: on build-box, open Settings');
+});
 
 // Both computers have a Session s1: a call sent to the computer the window shows would change the wrong one.
 test('with the window on another computer, this computer\'s Session still lists, switches, undoes and reloads here (T-218)', async ({ page }) => {
