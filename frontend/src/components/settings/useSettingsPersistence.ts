@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API } from '../../utils/api';
-import type { UpdateConfigRequest } from '../../types/config';
+import type { UpdateConfigRequest } from '../../../../shared/types/config';
 import {
   DEFAULT_SETTINGS_PREFERENCES,
   SETTINGS_PREFERENCE_KEYS,

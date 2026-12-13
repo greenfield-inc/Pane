@@ -15,7 +15,7 @@ import { terminalPanelManager } from '../services/terminalPanelManager';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
 import { databaseService } from '../services/database';
 import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
-import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, pausedMarkOf } from '../../../shared/types/panels';
+import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import type { AppServices } from './types';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
@@ -28,6 +28,7 @@ import { readBrowserPanelFile } from '../services/browserPanelFiles';
 import { prepareRemoteBrowserFiles } from '../daemon/client/remoteBrowserFiles';
 import { clearPaneBrowserData } from '../services/browserData';
 import { BROWSER_MOUNTS_CHANNEL, reportWindowMounts } from '../services/browser/browserHost';
+import { registerWebview } from '../services/browser/browserPanelHost';
 import { ChunkedUploadStore, type UploadStart } from '../services/chunkedUploadStore';
 import { MACHINE_HEALTH_DEFAULTS } from '../../../shared/types/machineHealth';
 import { agentConfig } from '../../../shared/agents';
@@ -544,6 +545,7 @@ const DAEMON_PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boolean), chatAgents: boundary.optional(boundary.boolean) });
@@ -819,7 +821,10 @@ export function registerPanelHandlers(
     if (!panel) return false;
 
     if (panel.type === 'terminal') {
-      return terminalPanelManager.isTerminalInitialized(panelId);
+      if (!commandOf(panel)) return terminalPanelManager.isTerminalInitialized(panelId);
+      // A finished command has nothing to start: its saved output is all a client shows.
+      await terminalPanelManager.settleLostCommand(panelId);
+      return terminalPanelManager.isTerminalInitialized(panelId) || Boolean(commandOf(panel)?.finishedAt);
     }
 
     if (panel.type === 'diff') {
@@ -1056,6 +1061,13 @@ export function registerPanelHandlers(
   commandRegistry.register('terminal:upload-cancel', (uploadId: PaneCommandValue) =>
     uploadStore(services.configManager).cancel(decodeBoundary(uploadId, boundary.nonEmptyString)));
 
+  // Whether a file sent here is still here, for a chat's restored draft. Null for a path outside
+  // the folder uploads land in (a WSL Pane's, say): nothing is told about any other file.
+  commandRegistry.register('terminal:upload-exists', (filePath: PaneCommandValue) => {
+    const landed = path.resolve(decodeBoundary(filePath, boundary.nonEmptyString));
+    return landed.startsWith(getAppSubdirectory('files') + path.sep) ? existsSync(landed) : null;
+  });
+
   // Check if a panel type should be auto-created (not previously closed by user)
   commandRegistry.register('panels:shouldAutoCreate', async (sessionId: string, panelType: string) => {
     return panelManager.shouldAutoCreatePanel(sessionId, panelType);
@@ -1064,8 +1076,7 @@ export function registerPanelHandlers(
   // Register a webview's panel/session context so the did-attach-webview popup handler
   // (in index.ts) can route popups to the correct browser panel.
   ipcMain.handle('browser-panel:register-webview', async (_, wcId: number, panelId: string, sessionId: string) => {
-    const viewLive = getPaneWebviewContextMap().get(wcId)?.viewLive;
-    getPaneWebviewContextMap().set(wcId, { panelId, sessionId, viewLive });
+    registerWebview(wcId, panelId, sessionId);
     return { success: true };
   });
 

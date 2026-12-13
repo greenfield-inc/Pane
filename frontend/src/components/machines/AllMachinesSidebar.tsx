@@ -211,8 +211,12 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   </>);
 }
 
-/** A pinned row keeps its pin visible at rest, as today's sidebar does. */
-function PinnedMark() {
+/**
+ * A pinned row keeps its pin visible at rest, as today's sidebar does. Profiles on, every row keeps the pin's
+ * column, empty when unpinned, just left of the machine mark, so pins line up whatever else the row shows.
+ */
+function PinnedMark({ pinned = true }: { pinned?: boolean }) {
+  if (!pinned) return <span aria-hidden="true" className="pointer-events-none h-[18px] w-3.5 flex-none" />;
   return (
     <span role="img" aria-label="Pinned" className="pane-row-trailing pointer-events-none flex h-[18px] w-3.5 flex-none items-center justify-center text-text-muted">
       <Pin className="h-3.5 w-3.5 rotate-45" />
@@ -264,6 +268,7 @@ function MachineLabel({ machine, outage }: { machine: MachineRef; outage: Outage
       <MachineRowMark
         machine={machine}
         outage={markOutage(outage)}
+        compact
         className={machine.readOnly ? undefined : 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible'}
       />
     </span>
@@ -341,8 +346,9 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
           notifyWaiting={row.waiting}
         />
       </div>
-      {pane.isFavorite && <PinnedMark />}
+      {/* A read-only machine's pill sits left of the pin; a writable row's actions button overlays the row's end. */}
       <RowActions machine={machine} outage={row.outage} label={label} onMenu={openMenu} />
+      {profiles ? <PinnedMark pinned={Boolean(pane.isFavorite)} /> : pane.isFavorite && <PinnedMark />}
       {profiles && <MachineLabel machine={machine} outage={row.outage} />}
     </div>
   );
@@ -458,9 +464,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
         {dimmed
           ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px] text-text-muted">{session.name}</span>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
-        {profiles && session.isPinned && <PinnedMark />}
-        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark,
-            which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
+        {/* Profiles on: the right side reads the changed-profile dot, spinner, the approvals badge (or Pane count), the pin's column, then
+            the machine mark, which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
         {moveLabel ? (
@@ -476,8 +481,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             />
           </span>
         )}
-        {!profiles && session.isPinned && <PinnedMark />}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
+        {profiles ? <PinnedMark pinned={Boolean(session.isPinned)} /> : session.isPinned && <PinnedMark />}
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
       {expanded && row.panes.map(renderPane)}

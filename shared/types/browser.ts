@@ -11,7 +11,7 @@ export interface BrowserSettings {
 
 export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = { agentTools: true, openLinksIn: 'pane' };
 
-/** A saved login an agent filled: `<project>/<NAME>`, the site and the agent. */
+/** A secret an agent filled: `<project>/<NAME>`, the site and the agent. */
 export interface BrowserLoginUse { login: string; site: string; agent: string }
 
 /** "Claude filled bank/PIN on https://bank.example": the line every screen showing the tab gets. */
@@ -27,7 +27,7 @@ export type BrowserTabNotice =
   | { kind: 'sign-in'; site: string; url: string }
   /** "Downloaded <name> · Show in folder", or "<agent> downloaded <name>" for a file in the Pane's scratch folder. */
   | { kind: 'downloaded'; name: string; file: string; agent?: string }
-  /** "<agent> filled <login> on <site>": a saved login went into this tab's page. */
+  /** "<agent> filled <login> on <site>": a secret went into this tab's page. */
   | ({ kind: 'login' } & BrowserLoginUse);
 
 export const BROWSER_TAB_NOTICE_CHANNEL = 'browser-panel:notice';

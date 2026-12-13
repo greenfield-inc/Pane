@@ -84,13 +84,13 @@ for (const fullscreen of [false, true]) {
         for (const [key, expected] of [
           ['Control+a', '\x01'], ['Control+d', '\x04'], ['Control+q', '\x11'],
         ]) {
-          await page.evaluate(() => window.__terminalInputMessages.length = 0);
+          await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
           await page.keyboard.press(key);
           expect.soft(await inputMessages(page), key).toEqual([expected]);
         }
       }
       for (const { key, vt, win32: records } of cases) {
-        await page.evaluate(() => window.__terminalInputMessages.length = 0);
+        await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
         await page.keyboard.press(key);
         // Pane owns Shift+Up for scrollback outside a fullscreen TUI. Modifier
         // transitions still pass through; the arrow itself must stay consumed.
@@ -101,7 +101,7 @@ for (const fullscreen of [false, true]) {
         expect(await inputMessages(page), key).toEqual(expected);
       }
       // Pane's navigation keys leave the shell and full-screen programs alike.
-      await page.evaluate(() => window.__terminalInputMessages.length = 0);
+      await page.evaluate(() => { window.__terminalInputMessages.length = 0; });
       await page.keyboard.press('F6');
       expect(await inputMessages(page), 'F6').toEqual([]);
     });
@@ -392,4 +392,22 @@ test('remote-mode normal-buffer CLI panel tracks ?2004h toggles without ?1049h',
 
   await dispatchTerminalPaste(page, 'line 1\n\tline 2');
   await expect.poll(() => inputMessages(page)).toEqual(['line 1\x1b\r    line 2']);
+});
+
+test('a terminal in a Pane that has no folder yet still starts its shell', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [{ ...session, worktreePath: '' }], initialPanels: panels,
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Expand project Terminal input fixture', exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+
+  // SAFETY: installElectronApiMock defines this test-only object before the app loads.
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getInvokeCalls(channel: string): Array<{ args: unknown[] }> } })
+    .__paneTestElectronMock.getInvokeCalls('panels:initialize').map(call => call.args[0]))).toContain(panels[1].id);
+  await expect(page.getByRole('tabpanel').getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });

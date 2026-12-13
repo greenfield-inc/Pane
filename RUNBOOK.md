@@ -352,6 +352,28 @@ test file runs in no lane and is not in its `NOT_IN_CI` list, or when a lane
 in its `LANES` list no longer matches the workflow. `node
 scripts/ci-test-inventory.mjs list` prints every test file with its lanes.
 
+Two budgets keep earlier wins from drifting back. `node
+scripts/check-repo-budgets.mjs` (`pnpm check:budgets`, run by Type Check and
+Lint and by `pnpm lint`) fails when the authored part of `AGENTS.md` grows
+past 55 lines or 3,000 bytes (about 750 tokens at four bytes each; the block
+Pane generates is not counted), when `CLAUDE.md` holds more than `@AGENTS.md`,
+or when `quality.yml` loses a setting that keeps CI fast: a job's shard count,
+`cancel-in-progress`, cache saves on pushes to main only, or the check steps
+themselves. `main/src/daemon/nbrWireBench.test.ts` (in Main Process Tests)
+fails when the bytes remote access sends for a session load, five pane
+switches or a streaming agent grow more than 20% past their baseline. Each
+failure names the number to change when the growth is intended.
+
+The browser smoke suite, the chat tab journeys and the Session switch benchmark
+each run in shards of about equal time. `scripts/playwright-shard.mjs` lists a
+config's tests, gives each the seconds per test its file has in
+`scripts/ci-test-durations.json` (a spec the file does not name gets its
+`default`), and puts every test in exactly one shard. A shard fails if
+Playwright ran fewer tests than its share. To change the number of shards,
+edit the job's matrix in `quality.yml`. When the shards drift apart, record the
+times again from a green `Code Quality` run on `main` and commit the file:
+`node scripts/playwright-shard.mjs record --run=<run id>`.
+
 `node scripts/ci-timings.mjs --since <date> --until <time>` writes
 `ci-timings.json`: the wall time (first job start to last job end, attempt 1)
 of every successful run of the CI, release and deploy workflows in that window,
@@ -387,7 +409,7 @@ requests only read: Playwright's Chromium (`playwright-*`, keyed on the
 image's OS family, arch and `playwright-core` version; saved by browser shard
 1) and SQLite built for Electron (`electron-sqlite-*`, keyed on the runner
 image, arch, Electron version, module folder and `@electron/rebuild` version;
-saved by Functional Smoke (Electron) after its tests pass). On a hit, pull
+saved by Functional Smoke (Electron journeys 1/4) after its tests pass). On a hit, pull
 requests skip `electron:rebuild`, so a change to that script runs on the next
 miss. A pull request that changes one
 of those inputs misses once and downloads or builds as before; the next push

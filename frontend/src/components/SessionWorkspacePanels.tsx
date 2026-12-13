@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal } from 'lucide-react';
-import type { PanelLayoutNode, SessionPanelLayout, TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
 import { panelApi } from '../services/panelApi';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
@@ -109,7 +109,7 @@ const STAGE_PANEL_TYPES = new Set<ToolPanel['type']>(['editor', 'browser', 'note
 function launchesCommand(panel: ToolPanel): boolean {
   // SAFETY: The terminal discriminator determines the custom-state shape.
   const state = panel.state.customState as TerminalPanelState | undefined;
-  return !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
+  return !!commandOf(panel) || !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
 }
 
 /** Every group in a layout subtree, in order. */

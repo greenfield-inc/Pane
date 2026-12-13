@@ -1,10 +1,11 @@
+import { getUpdateServerUrl } from './utils/env';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AppUpdater } from 'electron-updater';
 
 export function setupTestUpdater(autoUpdater: AppUpdater) {
-  const url = process.env.UPDATE_SERVER_URL || 'http://localhost:8080';
+  const url = getUpdateServerUrl();
   // Point to local server for testing
   autoUpdater.setFeedURL({ provider: 'generic', url });
   

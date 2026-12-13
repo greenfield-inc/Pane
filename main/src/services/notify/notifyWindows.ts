@@ -1,3 +1,4 @@
+import { getViteDevPort } from '../../utils/env';
 import { app, BrowserWindow, screen, type BrowserWindowConstructorOptions, type Rectangle } from 'electron';
 import path from 'path';
 import type { NotifyPosition, NotifyWindowSize } from '../../../../shared/types/notify';
@@ -174,7 +175,7 @@ export class NotifyWindows {
     if (itemId) query.set('id', itemId);
     const loaded = app.isPackaged || process.env.NODE_ENV === 'production'
       ? window.loadFile(path.join(app.getAppPath(), 'frontend/dist/notify.html'), { search: query.toString() })
-      : window.loadURL(`http://localhost:${process.env.VITE_PORT || process.env.PORT || '4521'}/notify.html?${query}`);
+      : window.loadURL(`http://localhost:${getViteDevPort()}/notify.html?${query}`);
     loaded.catch(error => console.error(`[Notify] Could not load the ${view} window:`, error));
   }
 

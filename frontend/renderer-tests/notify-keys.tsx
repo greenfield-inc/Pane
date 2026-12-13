@@ -27,6 +27,13 @@ const item: NotifyItem = {
   ],
   source: { name: 'cache-refactor', agent: 'Claude' }, state: 'waiting', createdAt: Date.now() - 120_000,
 };
+if (params.has('several')) {
+  delete item.choices;
+  item.questions = [
+    { title: 'Which store?', choices: [{ label: 'Postgres table' }, { label: 'Redis', recommended: true }] },
+    { title: 'When does a key expire?', choices: [{ label: 'After a day', recommended: true }, { label: 'Never' }] },
+  ];
+}
 const snapshot: NotifySnapshot = {
   settings: DEFAULT_NOTIFY_SETTINGS, items: [item], queue: [item.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
   shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,

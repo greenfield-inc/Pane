@@ -8,7 +8,8 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { relativeAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { useNow } from '../notify/useNow';
-import { dockApprovals, dockKey, latestReplied, questionsOf, referenceCount, statusKey } from './approvalCard';
+import { questionsOf } from '../../../../shared/approvalReply';
+import { dockApprovals, dockKey, latestReplied, referenceCount, statusKey } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { ApprovalKeyTip } from './ApprovalColumn';
 import { whenShown } from './approvalKeys';
@@ -123,7 +124,7 @@ function CompactCard({ item, todoRef, index, total, open, onStep, onOpen, onDism
         )}
         <span className="ml-auto flex min-w-0 items-center gap-1 text-text-tertiary">
           {references && <span className="truncate">{references} ·</span>}
-          <button type="button" className="shrink-0 hover:text-text-primary hover:underline" onClick={() => onOpen('summary')} data-testid="session-approval-card-summary">Summary</button>
+          <button type="button" className="shrink-0 hover:text-text-primary hover:underline" onClick={() => onOpen('summary')} data-testid="session-approval-card-summary">Explainer</button>
         </span>
         {!open && (
           // The tooltip names the key that opens it from the chat (⌥⌘A); no badge (D-381).

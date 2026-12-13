@@ -27,7 +27,7 @@ import {
 import { bindingSteps, parseChord, type KeyPlatform } from '../../../shared/utils/keyboardChords';
 import { boundary, decodeOptionalBoundary, BoundaryDecodeError, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
-import type { CustomCommand, TerminalShortcut } from '../types/config';
+import type { CustomCommand, TerminalShortcut } from '../../../shared/types/config';
 
 type ShortcutRowOrigin = 'catalog' | 'snippet';
 type ShortcutRowState = 'default' | 'customized' | 'unassigned' | 'invalid';
@@ -99,13 +99,13 @@ export const REFERENCE_ROWS: readonly ReferenceRow[] = [
   { id: 'reference-chat-stop', label: 'Stop the agent\u2019s turn', chord: 'Escape', group: 'chat' },
   { id: 'reference-chat-enter', label: 'Into the message box (from no field)', chord: 'Enter', group: 'chat' },
   { id: 'reference-approval-page', label: 'Next / previous approval (in the approval)', chord: 'ArrowRight ArrowLeft', group: 'approvals' },
-  { id: 'reference-approval-tabs', label: 'Decide, Summary and reference tabs', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },
+  { id: 'reference-approval-tabs', label: 'Decide, Explainer and reference tabs', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },
   { id: 'reference-approval-move', label: 'Move between options', chord: 'ArrowDown ArrowUp', group: 'approvals' },
   { id: 'reference-approval-pick', label: 'Pick the focused option', chord: 'Space', group: 'approvals' },
   { id: 'reference-approval-highlight', label: 'Highlight the next / previous option (stops at the ends)', chord: 'J K', group: 'approvals' },
-  { id: 'reference-approval-send-highlighted', label: 'Send the highlighted options', chord: 'Enter', group: 'approvals' },
+  { id: 'reference-approval-send-highlighted', label: 'Pick the highlighted option, then send', chord: 'Enter', group: 'approvals' },
   { id: 'reference-approval-question', label: 'Next / previous question', chord: 'Tab shift+Tab', group: 'approvals' },
-  { id: 'reference-approval-recommended', label: 'Send the recommended options (nothing picked)', chord: 'shift+Enter', group: 'approvals' },
+  { id: 'reference-approval-recommended', label: 'Pick the recommended options (nothing picked)', chord: 'shift+Enter', group: 'approvals' },
   { id: 'reference-approvals-list', label: 'Approvals list: move, open, back', chord: 'ArrowDown ArrowUp Enter Escape', group: 'approvals' },
   { id: 'reference-approvals-archive', label: 'Approvals list: archive the focused row (Undo on its toast)', chord: 'Backspace', group: 'approvals' },
   { id: 'reference-approvals-filter', label: 'Approvals list: Waiting / Done today (your tab keys)', chord: 'mod+shift+] mod+shift+[', group: 'approvals', follows: ['cycle-tab-next-d', 'cycle-tab-prev-a'] },

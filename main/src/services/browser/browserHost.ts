@@ -9,10 +9,12 @@ import type { BrowserPanelState } from '../../../../shared/types/panels';
 import { getPaneWebviewContextMap } from '../../core/runtime';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { BrowserHost } from '../../ipc/browser';
+import { registerPage } from './browserPanelHost';
 import os from 'os';
 import { mkdtemp, rm } from 'fs/promises';
 import { paneScratchDirectory } from '../paneScratch';
 import { panelManager } from '../panelManager';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { routeWebviewPopups, type PopupTabRequest } from '../webviewPopups';
 
 /** The renderer hears where an agent clicked, to draw its cursor on the tab. */
@@ -120,7 +122,7 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     },
     close: async (tab) => {
       const deleted = decodeBoundary(await commandRegistry.invoke('panels:delete', [tab.id]), boundary.object({ success: boundary.boolean, error: boundary.optional(boundary.string) }));
-      if (!deleted.success) throw new Error(deleted.error ?? 'Pane could not close the tab.');
+      if (!deleted.success) throw new PaneError('ERR_BROWSER_TAB_CLOSE_FAILED', `Pane could not close the browser tab${deleted.error ? `: ${reasonOf(deleted.error)}` : ''}. The tab was kept.`, 'Close the tab in Pane, then try again.');
     },
     update: async (tab, state) => {
       const current = panelManager.getPanel(tab.id) ?? tab;
@@ -334,7 +336,7 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
     }
     popupPages.set(panel.id, window);
     popupOpeners.set(panel.id, opener.panelId);
-    getPaneWebviewContextMap().set(page.id, { panelId: panel.id, sessionId: opener.sessionId });
+    registerPage(page, { panelId: panel.id, sessionId: opener.sessionId });
     rememberUrl(page, panel.id);
   }).catch(error => {
     console.warn('[browser] A sign-in popup could not open as a tab:', error);
@@ -425,10 +427,8 @@ function hostPage(panelId: string): WebContents | undefined {
   const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: true, webPreferences });
   guardHeadlessPage(window.webContents);
   hostedPages.set(panelId, window);
-  const pageId = window.webContents.id;
-  getPaneWebviewContextMap().set(pageId, { panelId, sessionId: panel.sessionId });
+  registerPage(window.webContents, { panelId, sessionId: panel.sessionId });
   window.webContents.once('destroyed', () => {
-    getPaneWebviewContextMap().delete(pageId);
     if (hostedPages.get(panelId) !== window) return;
     hostedPages.delete(panelId);
     // The window may mount the tab's own view again.

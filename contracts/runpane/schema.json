@@ -1099,6 +1099,7 @@
         "messages wait",
         "panels submit-composer",
         "panels wait",
+        "run",
         "panels resume",
         "panels pause",
         "panels last-message",
@@ -1461,6 +1462,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "panels wait": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "run": {
           "$ref": "#/$defs/helpLines"
         },
         "panels resume": {

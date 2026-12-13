@@ -22,6 +22,17 @@ export function getPlaywrightBaseURL(port = getPlaywrightPort()): string {
   return `http://localhost:${port}`;
 }
 
+/** Serves frontend/dist (`pnpm build:frontend`), the renderer people run, for the timing suites. */
+export function getPlaywrightPreviewServer(port = getPlaywrightPort()) {
+  return {
+    command: `pnpm --filter frontend exec vite preview --port ${port} --strictPort`,
+    port,
+    reuseExistingServer: false,
+    timeout: 45 * 1000,
+    env: getPlaywrightServerEnv(port),
+  };
+}
+
 export function getPlaywrightServerEnv(
   port = getPlaywrightPort(),
   extraEnv: PlaywrightServerEnvironment = {},

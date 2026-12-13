@@ -1,4 +1,4 @@
-import { rollupAgentState, toAgentDisplayStatus } from './agentStatus';
+import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import type { AgentDisplayStatus, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { NotifySharedState } from '../../../shared/types/notify';

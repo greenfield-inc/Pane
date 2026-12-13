@@ -1,10 +1,9 @@
 import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { cachedOverview, rememberOverview, sessionViewGeneration } from '../stores/sessionViewCache';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { List, PanelRight, Pencil, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileText, PanelRight, Pencil, RefreshCw, X } from 'lucide-react';
 import { API } from '../utils/api';
 import type {
-  OrchestrationActivityKind,
   OrchestrationSessionOverview,
   OrchestrationSessionRecord,
   OrchestrationSessionSummary,
@@ -22,7 +21,12 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { getPanelIcon } from './panels/panelIcon';
 import { OPEN_INSPECTOR_EVENT, type InspectorRequest, type InspectorTab } from './InspectorTabs';
-import { openPaneTarget } from './terminal/openPaneLink';
+import { openPaneLink, openPaneTarget } from './terminal/openPaneLink';
+import { BoardFold, SessionBoardView, type SessionBoardActions } from './sessionBoard/SessionBoardView';
+import { useSessionApprovals } from './approvals/useSessionApprovals';
+import { openApprovals } from './approvals/approvalsNavigation';
+import { openSessionApproval } from '../stores/approvalColumnStore';
+import { boardActivity, boardProgress, sessionBoard } from '../../../shared/sessionBoard';
 
 // A Session's Overview and Changes tabs and the loader they share, moved out of PaneChatView so a
 // to-do's split shows the same Overview (round 8, T-4).
@@ -180,19 +184,15 @@ export function SessionOverviewOf({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="session-overview-of">
       <SessionOverviewPanel record={record} folderSessionId={record.internalSessionId} overview={overview} error={error}
-        onRefresh={refresh} onUpdate={update} onRetry={() => void refresh()} />
+        onRefresh={refresh} onUpdate={update} onRetry={() => void refresh()} onOpenApproval={openApprovals} />
     </div>
   );
 }
 
-// Agent state flips are shown by the status dot; the Activity list keeps Session events.
-const AGENT_STATE_ACTIVITY_KINDS = new Set<OrchestrationActivityKind>(['working', 'blocked', 'idle', 'unknown']);
-
 const OVERVIEW_HEADING = 'mb-1 text-[11px] font-semibold uppercase tracking-wide text-text-tertiary';
 
 export interface SessionOverviewPanelProps {
-  /** A list summary has no activity log (T-127); the overview's is shown once it loads. */
-  record: OrchestrationSessionSummary & Partial<Pick<OrchestrationSessionRecord, 'activity'>>;
+  record: OrchestrationSessionSummary;
   /** The Pane session whose worktree is the Session folder, where the status page lives. */
   folderSessionId: string;
   overview: OrchestrationSessionOverview | null;
@@ -200,17 +200,39 @@ export interface SessionOverviewPanelProps {
   onRefresh: () => Promise<void>;
   onUpdate: (input: OrchestrationSessionUpdateInput) => Promise<OrchestrationSessionRecord>;
   onRetry: () => void;
+  /** Opens one of its approvals; by default in the Session's own column. */
+  onOpenApproval?: (approvalId: string) => void;
 }
+
+/** How often a shown board reads again on its own: no event says the agent rewrote its status file. */
+const BOARD_REFRESH_MS = 60_000;
 
 const OVERVIEW_ACTION = 'rounded p-1 text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive';
 
 /**
- * The Overview tab, first in the Session's right split. With a status page in the Session folder it shows the page under this
- * header, and Show Session details brings back the record below; without one it is the record alone.
+ * The Overview tab, first in the Session's right split: the live board, with the Session's own record folded
+ * at its end. With a status page in the Session folder, the header opens that page here or as a browser tab.
  */
-export function SessionOverviewPanel({ record, folderSessionId, overview, error, onRefresh, onUpdate, onRetry }: SessionOverviewPanelProps) {
+export function SessionOverviewPanel({ record, folderSessionId, overview, error, onRefresh, onUpdate, onRetry, onOpenApproval }: SessionOverviewPanelProps) {
   const statusPage = useSessionStatusPage(folderSessionId, overview);
-  const [showDetails, setShowDetails] = useState(false);
+  const [pageShown, setPageShown] = useState(false);
+  const showPage = pageShown && statusPage !== null;
+  const approvals = useSessionApprovals(record.id, undefined, true);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      // A tab behind another one has no box.
+      if (document.visibilityState === 'visible' && bodyRef.current?.offsetParent) void onRefresh();
+    }, BOARD_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [onRefresh]);
+  const actions: SessionBoardActions = {
+    openApproval: onOpenApproval ?? (id => openSessionApproval(record.id, id)),
+    openLink: url => {
+      const opened = url.startsWith('pane:') ? openPaneLink(url) : openBesideChat(folderSessionId, url);
+      opened.catch((cause: unknown) => console.error('[SessionOverview] Did not open the link:', cause));
+    },
+  };
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(record.name);
   const [isSaving, setIsSaving] = useState(false);
@@ -236,6 +258,8 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
     }
   };
 
+  const progress = useMemo(() => (overview ? boardProgress(sessionBoard(overview, approvals)) : null), [overview, approvals]);
+
   const renameForm = <>
     <Input label="Name" value={name} onChange={event => setName(event.target.value)} fullWidth />
     {saveError && <p role="alert" className="text-status-error">{saveError}</p>}
@@ -246,12 +270,13 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
   </>;
 
   return (
-    <div className={cn('flex h-full min-w-0 flex-col bg-surface-primary', !statusPage && 'overflow-y-auto')}>
+    <div className="flex h-full min-w-0 flex-col bg-surface-primary">
       <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-border-primary px-3 py-2">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold text-text-primary">{record.name}</h2>
         </div>
         <div className="flex flex-shrink-0 items-center gap-1">
+          {progress && <span className="mr-1 whitespace-nowrap text-xs tabular-nums text-text-tertiary">{progress}</span>}
           <button type="button" aria-label="Refresh Session overview" title="Refresh" onClick={() => void onRefresh()} className={OVERVIEW_ACTION}><RefreshCw className="h-3.5 w-3.5" /></button>
           <button type="button" aria-label={editing ? 'Cancel renaming Session' : 'Rename Session'} title={editing ? 'Cancel renaming' : 'Rename Session'} onClick={() => setEditing(value => !value)} className={cn('needs-full-access', OVERVIEW_ACTION)}>{editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}</button>
           {statusPage && <>
@@ -259,15 +284,15 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
               onClick={() => void openBesideChat(folderSessionId, statusPage).catch((cause: unknown) => console.error('[SessionOverview] Did not open the status page beside chat:', cause))}>
               <PanelRight className="h-3.5 w-3.5" />
             </button>
-            <button type="button" aria-label={showDetails ? 'Show status page' : 'Show Session details'} title={showDetails ? 'Show status page' : 'Show Session details'} aria-pressed={showDetails}
-              onClick={() => setShowDetails(value => !value)} className={cn(OVERVIEW_ACTION, showDetails && 'bg-surface-hover text-text-primary')}>
-              <List className="h-3.5 w-3.5" />
+            <button type="button" aria-label={showPage ? 'Show live board' : 'Show status page'} title={showPage ? 'Show live board' : 'Show status page'} aria-pressed={showPage}
+              onClick={() => setPageShown(value => !value)} className={cn(OVERVIEW_ACTION, showPage && 'bg-surface-hover text-text-primary')}>
+              <FileText className="h-3.5 w-3.5" />
             </button>
           </>}
         </div>
       </div>
-      {statusPage && !showDetails && editing && <div className="flex-shrink-0 space-y-3 border-b border-border-primary p-3 text-xs">{renameForm}</div>}
-      {statusPage && !showDetails ? <SessionStatusPage url={statusPage} folderSessionId={folderSessionId} /> : <div className={cn('space-y-3 p-3 text-xs', statusPage && 'min-h-0 flex-1 overflow-y-auto')}>
+      {showPage && editing && <div className="flex-shrink-0 space-y-3 border-b border-border-primary p-3 text-xs">{renameForm}</div>}
+      {showPage ? <SessionStatusPage url={statusPage} folderSessionId={folderSessionId} /> : <div ref={bodyRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
         {editing ? renameForm : null}
 
         {overview?.terminalReason && (
@@ -284,49 +309,43 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
             </ul>
           </div>
         )}
-        {record.goal && (
-          <div>
-            <h3 className={OVERVIEW_HEADING}>Goal</h3>
-            <p className="select-text whitespace-pre-wrap text-text-secondary">{record.goal}</p>
-          </div>
-        )}
-        {record.nextAction && (
-          <div>
-            <h3 className={OVERVIEW_HEADING}>Next step</h3>
-            <p className="select-text whitespace-pre-wrap text-text-secondary">{record.nextAction}</p>
-          </div>
-        )}
-        {record.decisions.length > 0 && (
-          <div>
-            <h3 className={OVERVIEW_HEADING}>Decisions</h3>
-            <ul className="select-text list-disc space-y-1 pl-4 text-text-secondary">
-              {record.decisions.map((decision, index) => <li key={index}>{decision}</li>)}
-            </ul>
-          </div>
-        )}
-
-        <div>
-          <h3 className={OVERVIEW_HEADING}>Associated Panes</h3>
-          {error && <div className="space-y-1"><p role="alert" className="text-status-error">{error}</p><button type="button" className="underline text-text-secondary" onClick={onRetry}>Retry</button></div>}
-          {!error && <SkeletonSwap loading={!overview} skeleton={<><LoadingStatus label="Loading the Session's Panes" /><PaneCardsSkeleton /></>}>
-            {overview?.panes.length === 0 && <p className="text-text-muted">No Panes in this Session yet.</p>}
-            {overview?.panes.map(pane => <PaneOverviewCard key={pane.paneId} pane={pane} />)}
-          </SkeletonSwap>}
-        </div>
-
-        <div className="border-t border-border-primary pt-3">
-          <h3 className={OVERVIEW_HEADING}>Activity</h3>
-          <div className="select-text space-y-2">
-            {/* A list summary has no activity log (T-127): say where it comes from instead of showing nothing. */}
-            {!overview && !record.activity && <p className="text-text-muted" data-testid="overview-activity-pending">Activity shows once the overview loads.</p>}
-            {(overview?.activity ?? record.activity ?? []).filter(activity => !AGENT_STATE_ACTIVITY_KINDS.has(activity.kind)).slice(0, 12).map(activity => (
-              <div key={activity.id} className="border-l-2 border-border-primary pl-2">
-                <p className="text-text-secondary">{activity.message}</p>
-                <p className="mt-0.5 text-[10px] text-text-muted">{formatActivityTime(activity.at)} · {activity.source}</p>
+        {error && <div className="space-y-1"><p role="alert" className="text-status-error">{error}</p><button type="button" className="underline text-text-secondary" onClick={onRetry}>Retry</button></div>}
+        {(overview || !error) && <div><SkeletonSwap loading={!overview} skeleton={<><LoadingStatus label="Loading the Session's work" /><BoardSkeleton /></>}>
+          {overview && <SessionBoardView overview={overview} approvals={approvals} recordedDecisions={record.decisions} actions={actions}>
+            {overview.panes.length > 0 && (
+              <BoardFold title="Panes" hint={String(overview.panes.length)}>
+                {overview.panes.map(pane => <PaneOverviewCard key={pane.paneId} pane={pane} />)}
+              </BoardFold>
+            )}
+            <BoardFold title="Goal and activity">
+              <div className="space-y-3 text-xs">
+                {record.goal && (
+                  <div>
+                    <h3 className={OVERVIEW_HEADING}>Goal</h3>
+                    <p className="select-text whitespace-pre-wrap text-text-secondary">{record.goal}</p>
+                  </div>
+                )}
+                {record.nextAction && (
+                  <div>
+                    <h3 className={OVERVIEW_HEADING}>Next step</h3>
+                    <p className="select-text whitespace-pre-wrap text-text-secondary">{record.nextAction}</p>
+                  </div>
+                )}
+                <div>
+                  <h3 className={OVERVIEW_HEADING}>Activity</h3>
+                  <div className="select-text space-y-2">
+                    {boardActivity(overview).map(activity => (
+                      <div key={activity.id} className="border-l-2 border-border-primary pl-2">
+                        <p className="text-text-secondary">{activity.message}</p>
+                        <p className="mt-0.5 text-[10px] text-text-muted">{formatActivityTime(activity.at)} · {activity.source}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
+            </BoardFold>
+          </SessionBoardView>}
+        </SkeletonSwap></div>}
       </div>}
     </div>
   );
@@ -371,14 +390,18 @@ export function SessionChangesPanel({ overview, error, onRetry }: {
   );
 }
 
-/** Two of PaneOverviewCard's cards: the Pane's name and its branch line. */
-function PaneCardsSkeleton() {
+/** The board's work: its heading, the colors, then three pieces with their dots. */
+function BoardSkeleton() {
   return (
     <Skeleton>
-      {[40, 55].map(width => (
-        <div key={width} className="mt-2 rounded border border-border-primary bg-surface-secondary p-2">
-          <div className="flex h-5 items-center"><Bone className="h-3" style={{ width: `${width}%` }} /></div>
-          <div className="flex h-[15px] items-center"><Bone className="h-2" style={{ width: `${width - 15}%` }} /></div>
+      <Bone className="h-3 w-12" />
+      <Bone className="mt-3 h-2.5 w-3/4" />
+      <Bone className="mb-2 mt-4 h-2.5 w-1/4" />
+      {[60, 45, 70].map(width => (
+        <div key={width} className="flex h-[52px] items-center gap-3 border-t border-border-primary">
+          <div className="w-[32%] space-y-1.5"><Bone className="h-3" style={{ width: `${width}%` }} /><Bone className="h-2.5 w-1/3" /></div>
+          <div className="flex flex-1 justify-around">{[0, 1, 2, 3, 4].map(dot => <Bone key={dot} className="h-2.5 w-2.5 rounded-full" />)}</div>
+          <Bone className="h-3 w-12" />
         </div>
       ))}
     </Skeleton>

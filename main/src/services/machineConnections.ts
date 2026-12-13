@@ -745,6 +745,11 @@ const paneOverviewResultSchema = boundary.object({
       prState: boundary.optional(boundary.string),
     })),
     report: boundary.optional(boundary.object({ ...agentReportFields, panelId: boundary.string })),
+    pr: boundary.optional(boundary.object({
+      number: boundary.number, url: boundary.string, state: boundary.enumeration('open', 'merged', 'closed'),
+      checks: boundary.optional(boundary.enumeration('passed', 'failed', 'pending')),
+      openedAt: boundary.optional(boundary.string), endedAt: boundary.optional(boundary.string),
+    })),
   }),
 });
 

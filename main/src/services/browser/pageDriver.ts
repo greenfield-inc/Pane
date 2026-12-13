@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { isPrivateOrigin } from '../../../../shared/types/paneSecrets';
 import { attachDebugger, type DebuggableContents } from '../debuggerLifetime';
 import { LOGIN_MARK, loginWorldScript } from './loginScript';
 import { PANE_WORLD_ID, pageCall } from './pageScript';
@@ -21,7 +22,7 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'Input.dispatchKeyEvent',
   'Runtime.evaluate',
   'Runtime.terminateExecution',
-  // A saved login's fill: a world made in the page's current document, and calls on its handle.
+  // A secret's fill: a world made in the page's current document, and calls on its handle.
   'Page.getFrameTree',
   'Page.createIsolatedWorld',
   'Runtime.callFunctionOn',
@@ -85,13 +86,17 @@ export type ClickTarget = { ref: string } | PagePoint;
 export interface PageReading { url: string; title: string; snapshot: string; truncated: boolean; controlsCut?: boolean }
 export interface PageScreenshot { png: Buffer; width: number; height: number }
 export interface Evaluated { value: JsonValue; truncated: boolean }
-/** A saved login, as the driver needs it: where it may go, its value once that is known to be fine, and the record of its use. */
-export interface LoginToFill {
+/** Where a secret may go: only on `sites`, or with `anySite` on any site, `sites` being the ones saved for it. */
+interface SecretPlaces { sites: readonly string[]; anySite?: true }
+/** A secret, as the driver needs it: where it may go, its value once that is known to be fine, and the record of its use. */
+export interface LoginToFill extends SecretPlaces {
   /** `<project>/<NAME>`, for messages. */
   key: string;
-  /** The sites the person chose, known without reading the value. */
-  sites: readonly string[];
-  read(): Promise<{ value: string; sites: readonly string[] }>;
+  /** The tab of the agent that fills it. */
+  agent: string;
+  /** The agent says the site it was last asked about is the right one. */
+  confirmed?: boolean;
+  read(): Promise<{ value: string } & SecretPlaces>;
   record(site: string): Promise<void>;
 }
 interface Chord { key: string; modifiers: number }
@@ -102,7 +107,7 @@ const refusalSchema = boundary.object({ stale: boundary.optional(boundary.string
 const pointSchema = boundary.object({ x: boundary.number, y: boundary.number });
 const loginCheckSchema = boundary.object({ origin: boundary.string, problem: boundary.optional(boundary.string) });
 const loginFillSchema = boundary.object({ problem: boundary.optional(boundary.string), partly: boundary.optional(boundary.boolean) });
-const frameTreeSchema = boundary.object({ frameTree: boundary.object({ frame: boundary.object({ id: boundary.string }) }) });
+const frameTreeSchema = boundary.object({ frameTree: boundary.object({ frame: boundary.object({ id: boundary.string, loaderId: boundary.string }) }) });
 const worldSchema = boundary.object({ executionContextId: boundary.number });
 const handleSchema = boundary.object({ result: boundary.object({ objectId: boundary.string }) });
 const returnedSchema = boundary.object({ result: boundary.object({ value: boundary.json }) });
@@ -226,6 +231,8 @@ export class PageDriver {
   private scripted = false;
   /** A login was filled in this page's life; its documents say whether they hold it (pageScript's holdsLogin). */
   private filled = false;
+  /** What an agent was last asked to confirm: the agent, secret, page load and address. Confirming it counts once. */
+  private askedSite: string | undefined;
   /** Stops the page putting a filled login in an address, until the document that holds it goes. */
   private addressGuard: ((url: string) => boolean) | undefined;
   private guardListening = false;
@@ -381,7 +388,7 @@ export class PageDriver {
     return this.exclusive(() => this.evaluateNow(expression, ref));
   }
 
-  /** Puts a saved login into the field behind `ref`; returns the site it went to. */
+  /** Puts a secret into the field behind `ref`; returns the site it went to. */
   fill(ref: string, login: LoginToFill): Promise<ActionOutcome & { site: string; sure: boolean }> {
     return this.exclusive(() => this.fillNow(ref, login));
   }
@@ -396,7 +403,7 @@ export class PageDriver {
     this.scripted = true;
     if (!this.filled || await this.page('holdsLogin') === false) return;
     this.scripted = before;
-    throw new PaneError('ERR_BROWSER_LOGIN_ON_PAGE', 'This page, or the one that opened it, holds a saved login Pane filled, so scripts don\'t run on it. Nothing ran.', 'Use browser_snapshot and browser_screenshot. Scripts run again once that tab loads a new page (browser_navigate).');
+    throw new PaneError('ERR_BROWSER_LOGIN_ON_PAGE', 'This page, or the one that opened it, holds a secret Pane filled, so scripts don\'t run on it. Nothing ran.', 'Use browser_snapshot and browser_screenshot. Scripts run again once that tab loads a new page (browser_navigate).');
   }
 
   /** Something Pane stopped since the last action, told once. */
@@ -711,7 +718,7 @@ export class PageDriver {
   }
 
   /**
-   * Fills a saved login. The value is read only after the page's own origin and field are known to be
+   * Fills a secret. The value is read only after the page's own origin and field are known to be
    * fine, and goes only to a handle in that document: if the page navigates first, Chromium drops the
    * handle and the value goes nowhere. The document checks its origin and the field again as it fills.
    */
@@ -721,18 +728,22 @@ export class PageDriver {
     await this.attach();
     const token = `pane-${randomUUID()}`;
     await this.withRef(ref, () => this.page('mark', ref, LOGIN_MARK, token));
-    let world: string;
+    let world: { handle: string; pageLoad: string };
     let found: { origin: string; problem?: string };
     try {
       world = await this.loginWorld();
-      found = decodeBoundary(await this.callLogin(world, 'check', [LOGIN_MARK, token]), loginCheckSchema);
+      found = decodeBoundary(await this.callLogin(world.handle, 'check', [LOGIN_MARK, token]), loginCheckSchema);
     } catch {
       throw new PaneError('ERR_BROWSER_LOGIN_FIELD', 'The page changed while Pane checked the field. Nothing was filled.', 'Call browser_snapshot, then try again.');
     }
-    refuseLoginSite(login.key, found.origin, login.sites);
+    const asking = [login.agent, login.key, world.pageLoad, found.origin].join(' ');
+    const confirmed = login.confirmed === true && this.askedSite === asking;
+    if (confirmed) this.askedSite = undefined;
+    const check = (places: SecretPlaces) => this.checkSite(login.key, places, found.origin, confirmed, asking);
+    check(login);
     if (found.problem) throw refusedField(ref, found.problem, 'Nothing was filled.');
-    const { value, sites } = await login.read();
-    refuseLoginSite(login.key, found.origin, sites);
+    const { value, ...places } = await login.read();
+    check(places);
     await login.record(found.origin);
     // From here the document counts as holding the login, whatever becomes of the fill.
     this.filled = true;
@@ -745,7 +756,7 @@ export class PageDriver {
     let cutOff = false;
     const outcome = await this.input(async () => {
       try {
-        ({ problem, partly } = decodeBoundary(await this.callLogin(world, 'fill', [value, [...sites]]), loginFillSchema));
+        ({ problem, partly } = decodeBoundary(await this.callLogin(world.handle, 'fill', [value, [found.origin]]), loginFillSchema));
       } catch {
         // The page left partway (a PIN that submits itself), or it stopped answering. The cause is never shown: it can quote the call.
         cutOff = true;
@@ -756,16 +767,33 @@ export class PageDriver {
     return { ...outcome, site: found.origin, sure: !cutOff || outcome.dialog !== undefined };
   }
 
-  private refuseScripted(): void {
-    if (!this.scripted) return;
-    throw new PaneError('ERR_BROWSER_LOGIN_SCRIPTED', 'An agent ran a script in this tab, and that script could read a login filled here. Nothing was filled.', 'Open the page in a new tab (browser_close this one if you opened it, then browser_open), and fill the login there before any browser_evaluate.');
+  /**
+   * Throws unless the secret may go to a page at `origin`. A normal secret goes on its saved sites, or on any
+   * https page when it has none; anywhere else the agent is shown both addresses and has to confirm this one.
+   */
+  private checkSite(key: string, { sites, anySite }: SecretPlaces, origin: string, confirmed: boolean, asking: string): void {
+    if (sites.includes(origin)) return;
+    if (!anySite || !/^https?:/.test(origin)) throw refusedSite(key, origin, sites, anySite === true);
+    const encrypted = isPrivateOrigin(origin);
+    if (confirmed || (encrypted && sites.length === 0)) return;
+    this.askedSite = asking;
+    throw new PaneError(
+      'ERR_BROWSER_CONFIRM_SITE',
+      `${sites.length > 0 ? `${key} is saved for ${sites.join(', ')}.` : `${key} has no saved website.`} This page is ${origin}${encrypted ? '' : ', which is not encrypted'}. Nothing was filled yet.`,
+      'If this is the right site, run it again with --confirm-site (browser_fill: confirmSite true). If not, open the right one.',
+    );
   }
 
-  /** A handle to a fresh isolated world in the page's current document, gone once that document is. */
-  private async loginWorld(): Promise<string> {
-    const frameId = decodeBoundary(await this.send('Page.getFrameTree'), frameTreeSchema).frameTree.frame.id;
+  private refuseScripted(): void {
+    if (!this.scripted) return;
+    throw new PaneError('ERR_BROWSER_LOGIN_SCRIPTED', 'An agent ran a script in this tab, and that script could read a secret filled here. Nothing was filled.', 'Open the page in a new tab (browser_close this one if you opened it, then browser_open), and fill the secret there before any browser_evaluate.');
+  }
+
+  /** A handle to a fresh isolated world in the page's current document, gone once that document is, and that document's load. */
+  private async loginWorld(): Promise<{ handle: string; pageLoad: string }> {
+    const { id: frameId, loaderId } = decodeBoundary(await this.send('Page.getFrameTree'), frameTreeSchema).frameTree.frame;
     const contextId = decodeBoundary(await this.send('Page.createIsolatedWorld', { frameId, worldName: 'pane-login' }), worldSchema).executionContextId;
-    return decodeBoundary(await this.send('Runtime.evaluate', { contextId, expression: loginWorldScript() }), handleSchema).result.objectId;
+    return { handle: decodeBoundary(await this.send('Runtime.evaluate', { contextId, expression: loginWorldScript() }), handleSchema).result.objectId, pageLoad: loaderId };
   }
 
   private async callLogin(world: string, method: 'check' | 'fill', args: readonly (string | string[])[]): Promise<JsonValue> {
@@ -794,7 +822,7 @@ export class PageDriver {
     this.contents.on('will-navigate', event => {
       if (!this.addressGuard?.(event.url)) return;
       event.preventDefault();
-      this.notice = 'Pane stopped the page from opening an address that holds the saved login (its form submits in the address). This site\'s sign-in stays with the person.';
+      this.notice = 'Pane stopped the page from opening an address that holds the secret (its form submits in the address). This site\'s sign-in stays with the person.';
     });
     this.contents.on('did-navigate', () => { this.addressGuard = undefined; });
   }
@@ -1121,12 +1149,11 @@ export class PageDriver {
   }
 }
 
-function refuseLoginSite(key: string, origin: string, sites: readonly string[]): void {
-  if (sites.includes(origin)) return;
-  throw new PaneError(
+function refusedSite(key: string, origin: string, sites: readonly string[], anySite: boolean): PaneError {
+  return new PaneError(
     'ERR_BROWSER_LOGIN_SITE',
-    `${key} may be filled on ${sites.join(', ') || 'no site'}, and this page is ${origin === 'null' ? 'a document with no site of its own' : origin}. Nothing was filled.`,
-    'Open the login\'s own site and check its address. Only the person changes a login\'s sites, in Settings → Secrets.',
+    `${key} may be filled ${anySite ? 'on a website' : `only on ${sites.join(', ') || 'no site'}`}, and this page is ${origin === 'null' ? 'a document with no site of its own' : origin}. Nothing was filled.`,
+    anySite ? 'Open the site\'s own sign-in page.' : 'Open its own site and check the address. Only the person changes its sites, in Settings → Secrets.',
   );
 }
 

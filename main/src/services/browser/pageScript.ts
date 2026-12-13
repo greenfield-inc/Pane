@@ -31,7 +31,7 @@ function pageScript(limit: number) {
   // Ref numbers count up for the life of the document and are never reused, so a ref from an
   // older snapshot (another agent's, or one before a takeover) can only miss, never hit another element.
   let counter = 0;
-  /** Pane filled a saved login in this document: nothing here reads a field's value, or a copy of one, again. */
+  /** Pane filled a secret in this document: nothing here reads a field's value, or a copy of one, again. */
   let filled = false;
 
   /** Whether the page's copy of a filled login shows as dots here (loginScript.ts marks it so). */
@@ -456,7 +456,7 @@ function pageScript(limit: number) {
     return true;
   }
 
-  /** Pane is about to fill a saved login in this document. */
+  /** Pane is about to fill a secret in this document. */
   function holdLogin(): true {
     filled = true;
     return true;

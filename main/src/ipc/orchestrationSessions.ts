@@ -17,9 +17,8 @@ import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
-import { previewOrchestrationSessionArchive, updateOrchestrationSession } from './runpane';
+import { previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
-import { refuseRemoteProfileChange } from './sessionProfileCaller';
 import {
   decodeOrchestrationSessionPayload,
   orchestrationExpectedRevisionSchema,
@@ -316,7 +315,7 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry.register('orchestration-sessions:activity-list', () => invokeSafely(async () => requireManager().liveActivity.snapshot()));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:activity-list');
   commandRegistry.register('orchestration-sessions:overview', async (value: PaneCommandValue) => {
-    return invokeSafely(() => requireManager().overview(decodeSelector(value)));
+    return invokeSafely(() => requireManager().boardOverview(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:overview');
 

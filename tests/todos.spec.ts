@@ -84,7 +84,7 @@ test('an orchestrator creates a to-do: own hidden Session, requester asked first
   }
 });
 
-test('asking an agent requester is plain text; its escalation is a readable card: short title, subtitle, option buttons, the whole text in the Summary (T-147)', async ({ baseURL }) => {
+test('asking an agent requester is plain text; its escalation is a readable card: short title, subtitle, option buttons, the whole text in the Explainer (T-147)', async ({ baseURL }) => {
   test.setTimeout(240_000);
   const { pane, page, close } = await setup('pane-todos-escalate', { VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port });
   try {
@@ -112,7 +112,7 @@ test('asking an agent requester is plain text; its escalation is a readable card
     const why = "I can't settle it: it bends D-474, so it is the person's call.";
     expect(await failure(pane, ['todos', 'comment', 'T-1', why, '--escalate', '--title', question], sessionA)).toContain('past the 160 a card takes');
     await json(pane, ['todos', 'comment', 'T-1', why, '--escalate', '--title', title, '--context', context, '--choices', JSON.stringify(choices)], sessionA);
-    // A bare question, escalated bare: Pane writes a short title and keeps the whole text for the Summary.
+    // A bare question, escalated bare: Pane writes a short title and keeps the whole text for the Explainer.
     await json(pane, ['todos', 'ask', 'T-2', question], t2Ref);
     await json(pane, ['todos', 'comment', 'T-2', "Not mine to say. The release notes depend on the D-474 call, which only the person can make.", '--escalate'], sessionA);
 
@@ -135,8 +135,8 @@ test('asking an agent requester is plain text; its escalation is a readable card
     await shot(page, 't147-escalated-card');
     await page.getByText('Scope/approach finding from the Codex review of #1740 (T-83 P1, F-2, Must-Fix)').first().click();
     await shot(page, 't147-escalated-bare-card');
-    // The Summary has the whole question and the requester's reason.
-    await page.getByRole('tab', { name: 'Summary' }).click();
+    // The Explainer has the whole question and the requester's reason.
+    await page.getByRole('tab', { name: 'Explainer' }).click();
     const summary = page.frameLocator('iframe').first();
     await expect(summary.getByText("Why Pane Development orchestrator couldn't settle it")).toBeVisible({ timeout: 15_000 });
     await expect(summary.getByText('Please settle with the person.', { exact: false })).toBeVisible();

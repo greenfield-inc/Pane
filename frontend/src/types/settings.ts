@@ -136,7 +136,6 @@ export type SettingsSettingId =
   | 'browser-data'
   | 'setup-transfer'
   | 'verbose-logging'
-  | 'developer-mode'
   | 'journey-timings'
   | 'pty-host'
   | 'additional-paths'
@@ -146,6 +145,7 @@ export type SettingsSettingId =
   | 'autopilot-instructions'
   | 'notes'
   | 'todos'
+  | 'auto-continue'
   | 'profiles'
   | 'usage-leaderboard';
 

@@ -156,7 +156,7 @@ function linkMentionedFiles(card: CardFields, files: CardFiles, known: CardField
     throw new PaneError(
       'ERR_NOTIFY_LINKS_FULL',
       `The card names ${names}, but it already has ${card.links?.length ?? 0} of its ${NOTIFY_LINKS_MAX} links, so ${attached.length === 1 ? 'that file' : 'those files'} can't be attached and it was not posted.`,
-      `Make room in --links (up to ${NOTIFY_LINKS_MAX}) for each file the card names, as ${PATH_LINK_FORM}, or link a Summary page that lists the rest.`,
+      `Make room in --links (up to ${NOTIFY_LINKS_MAX}) for each file the card names, as ${PATH_LINK_FORM}, or link an Explainer page that lists the rest.`,
     );
   }
   const warnings: string[] = [];

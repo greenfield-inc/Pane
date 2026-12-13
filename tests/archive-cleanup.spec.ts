@@ -51,8 +51,8 @@ test('the bottom row is icons only, with the archive icon always there and no ar
   await expect(page.getByTestId('archive-badge-count')).toHaveCount(0);
   await expect(page.getByTestId('archive-badge-failed')).toHaveCount(0);
   const labels = await footer.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
-  expect(labels.map(label => label?.replace(/:.*/, ''))).toEqual(['Home', 'Archive', 'Discord', 'Feedback', 'Settings', 'More']);
-  // Feedback and Discord carry no text labels; nothing else about archiving sits above the row.
+  expect(labels.map(label => label?.replace(/:.*/, ''))).toEqual(['Home', 'Secrets', 'Archive', 'Feedback', 'Settings', 'More']);
+  // Feedback carries no text label; nothing else about archiving sits above the row.
   await expect(footer).not.toContainText('Feedback');
   await expect(page.getByRole('button', { name: 'Archived', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Archive Tasks/ })).toHaveCount(0);

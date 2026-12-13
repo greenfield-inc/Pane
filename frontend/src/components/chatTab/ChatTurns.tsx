@@ -182,11 +182,11 @@ function pinnedMarkers(items: readonly TurnItem[], openedHere: readonly NonNulla
   return [...own, ...openedHere.filter(marker => !own.some(step => step.panelId === marker.panelId))];
 }
 
-function StepGroupRow({ group, waiting, actions }: { group: StepGroup; waiting: ReadonlySet<string>; actions: ChatTurnActions }) {
+const StepGroupRow = memo(function StepGroupRow({ group, waiting, actions }: { group: StepGroup; waiting: ReadonlySet<string>; actions: ChatTurnActions }) {
   const marker = actions.device && group.steps.length === 1 && group.steps[0].status === 'completed' ? deviceMarkerOf(group.steps[0].output) : undefined;
   if (marker && actions.device) return <DeviceStepRow anchorId={group.id} marker={marker} device={actions.device} />;
   return <StepGroupLine group={group} waiting={waiting} actions={actions} />;
-}
+});
 
 function StepGroupLine({ group, waiting, actions }: { group: StepGroup; waiting: ReadonlySet<string>; actions: ChatTurnActions }) {
   const state = groupState(group, waiting);
@@ -233,7 +233,7 @@ function TodoList({ entries }: { entries: PlanEntry[] }) {
   </section>;
 }
 
-function Item({ item, waiting, actions, live }: { item: TurnItem; waiting: ReadonlySet<string>; actions: ChatTurnActions; live: boolean }) {
+const Item = memo(function Item({ item, waiting, actions, live }: { item: TurnItem; waiting: ReadonlySet<string>; actions: ChatTurnActions; live: boolean }) {
   switch (item.type) {
     case 'text': return <div data-pane-part="chat-message" data-anchor-id={item.id}><Markdown text={item.text} live={live} /></div>;
     case 'user': return <SteeredMessage id={item.id} message={item.message} />;
@@ -246,7 +246,7 @@ function Item({ item, waiting, actions, live }: { item: TurnItem; waiting: Reado
       return <details className="chat-thought"><summary>{content.label}</summary>{content.uri && <p className="break-all">{content.uri}</p>}{content.text && <pre>{content.text}</pre>}<pre>{content.details}</pre></details>;
     }
   }
-}
+});
 
 function UserImage({ content }: { content: JsonValue }) {
   const picture = imageOf(content);

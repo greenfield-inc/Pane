@@ -417,9 +417,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     if (!mainRepoSessionId) return;
 
     const selectMainSession = (state: ReturnType<typeof useSessionStore.getState>) => (
-      state.activeMainRepoSession?.id === mainRepoSessionId
-        ? state.activeMainRepoSession
-        : state.sessions.find(s => s.id === mainRepoSessionId)
+      state.sessions.find(s => s.id === mainRepoSessionId)
     );
     let previousSession = selectMainSession(useSessionStore.getState());
     const unsubscribe = useSessionStore.subscribe((state) => {

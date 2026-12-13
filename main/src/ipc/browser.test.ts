@@ -72,7 +72,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
         if (method === 'Page.captureScreenshot') return { data: pngOf(780, 1688).toString('base64') };
         if (method === 'Runtime.evaluate' && JSON.stringify(given).includes('innerWidth')) return { result: { value: { width: 800, height: 600, x: 0, y: 120, ratio: 2 } } };
         if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width: 800, height: 600 }, cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } };
-        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'load-1' } } };
         if (method === 'Page.createIsolatedWorld') return { executionContextId: 9 };
         if (method === 'Runtime.evaluate') return { result: { objectId: 'login-world' } };
         if (method === 'Runtime.callFunctionOn') return { result: { value: JSON.stringify(given).includes('this.check') ? { origin: new URL(url).origin } : {} } };
@@ -1069,14 +1069,14 @@ describe('browser tools: Take over pressed during a call', () => {
   });
 });
 
-describe('browser tools: filling a saved login', () => {
+describe('browser tools: filling a secret', () => {
   const VALUE = 'canary-9f31-login';
   const SITE = 'https://bank.example';
 
   function savedLogins(overrides: Partial<BrowserLogins> = {}) {
     const used: PaneLoginUse[] = [];
     const logins: BrowserLogins = {
-      sites: (project, name) => (project === 'bank' && name === 'PIN' ? [SITE] : null),
+      sites: (project, name) => (project === 'bank' && name === 'PIN' ? { sites: [SITE] } : null),
       read: async () => ({ value: VALUE, sites: [SITE] }),
       record: async use => { used.push(use); },
       ...overrides,
@@ -1100,21 +1100,41 @@ describe('browser tools: filling a saved login', () => {
     expect(JSON.stringify([result, used, fixture.shownLogins, view, fixture.tabs])).not.toContain(VALUE);
   });
 
-  it('reads no value for another site, a malformed request or a call that names no agent tab, and refuses a plain secret', async () => {
+  it('reads no value for another site, a malformed request or a call that names no agent tab, and passes on a name with no secret', async () => {
     let reads = 0;
     const { logins, used } = savedLogins({ read: async (_project, name) => {
-      if (name === 'PLAIN') throw new PaneError('SECRET_NOT_LOGIN', 'x', 'y');
+      if (name === 'MISSING') throw new PaneError('SECRET_NOT_FOUND', 'x', 'y');
       reads += 1;
       return { value: VALUE, sites: [SITE] };
     } });
     const fixture = setup([browserTab('mine', 'pane-a', 'claude-a', 'https://evil.test/')], { logins });
     expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_LOGIN_SITE');
-    expect(await code(call(fixture, 'fill', { ...request, name: 'PLAIN' }))).toBe('SECRET_NOT_LOGIN');
+    expect(await code(call(fixture, 'fill', { ...request, name: 'MISSING' }))).toBe('SECRET_NOT_FOUND');
     expect(await code(call(fixture, 'fill', { ref: 'e1', project: 'bank' }))).toBe('ERR_BROWSER_INVALID_REQUEST');
-    // Sites, origins and values in the request are ignored: they come only from the saved login.
+    // Sites, origins and values in the request are ignored: they come only from the saved secret.
     expect(await code(call(fixture, 'fill', { ...request, sites: ['https://evil.test'], site: 'https://evil.test', value: 'x' }))).toBe('ERR_BROWSER_LOGIN_SITE');
     expect(await code(call(fixture, 'fill', request, { paneId: 'pane-a' }))).toBe('ERR_BROWSER_NO_PANE');
     expect([reads, used]).toEqual([0, []]);
+  });
+
+  it('asks the agent to confirm a site a normal secret isn\'t saved for, then fills and records it there', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a', 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true })).toMatchObject({ ok: true });
+    expect(used).toMatchObject([{ site: 'https://login.bank.example' }]);
+    // A confirmation counts once.
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }))).toBe('ERR_BROWSER_CONFIRM_SITE');
+  });
+
+  it('takes no agent\'s confirmation for a question another agent was asked in the person\'s tab', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('persons', 'pane-a', undefined, 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }, codexInA))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true }, codexInA)).toMatchObject({ ok: true });
   });
 
   it('is only for agents that may act on the tab, in its own Pane, while the tools are on, and never for a teammate', async () => {

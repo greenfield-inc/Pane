@@ -236,7 +236,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
         uri: docUri(doc.path),
         name: doc.path,
         title: doc.title,
-        mimeType: 'text/markdown',
+        mimeType: docMimeType(doc.path),
       })),
     }));
     server.setRequestHandler('resources/read', (request) => {
@@ -244,7 +244,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       if (!doc) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No Pane doc at ${request.params.uri}. List them with resources/list, or search with docs_search.`);
       }
-      return { contents: [{ uri: request.params.uri, mimeType: 'text/markdown', text: doc.text }] };
+      return { contents: [{ uri: request.params.uri, mimeType: docMimeType(doc.path), text: doc.text }] };
     });
     return server;
   };
@@ -275,6 +275,11 @@ function notifyEnv(client: { name: string; waitsLong: boolean }): NodeJS.Process
   if (agent) env.RUNPANE_NOTIFY_AGENT = agent;
   if (!client.waitsLong) env.RUNPANE_NOTIFY_RETURN_AFTER_MS = String(NOTIFY_RETURN_AFTER_MS);
   return env;
+}
+
+/** Docs are Markdown, except the few that are a page to copy. */
+function docMimeType(docPath: string): string {
+  return docPath.endsWith('.html') ? 'text/html' : 'text/markdown';
 }
 
 function docUri(docPath: string): string {
@@ -323,11 +328,13 @@ async function callTool(
     return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const { code, stdout, stderr } = await runCli(argv, signal, env);
-  // Docs come back as written; everything else speaks in tool names. Workspace results carry file
-  // contents and command output, which come back verbatim; only their errors are translated.
+  // Docs come back as written; everything else speaks in tool names. Workspace and
+  // panels_run results carry file contents and command output, which come back verbatim; only
+  // their errors are translated.
   const asWritten = (text: string) => text;
   const translate = tool.toolsets.includes('docs') ? asWritten : rewrite;
-  const translateOutput = tool.toolsets.includes('workspace') ? asWritten : (text: string) => translateJsonStrings(text, translate);
+  const isCommandResult = tool.toolsets.includes('workspace') || tool.name === 'panels_run';
+  const translateOutput = isCommandResult ? asWritten : (text: string) => translateJsonStrings(text, translate);
   const failure = code !== 0 ? decodeFailure(stdout) : undefined;
   const text = failure
     ? translate([failure.message, ...(failure.next ? [`Next: ${failure.next}`] : []), `Code: ${failure.code}`].join('\n'))

@@ -52,7 +52,6 @@ describe('exportSetup', () => {
       additionalPaths: ['/Users/ana/bin'],
       preferredShell: 'pwsh',
       autoStartOnBoot: true,
-      devMode: true,
       analytics: { enabled: true, distinctId: 'fake-distinct-id' },
       agentContext: { managedAgentsMd: true, registerMcp: true, homeSkill: false, mcpToolsets: ['core', 'git'], defaultsVersion: 3 },
       defaultOrchestratorAgent: 'codex',
@@ -328,6 +327,12 @@ describe('previewSetupImport', () => {
       { id: 'env', path: '.env*', enabled: false, recursive: true },
       { id: 'env-2', path: '.tool-versions', enabled: true, recursive: false },
     ]);
+  });
+
+  it('reads a file whose Pane Chat agent is one other than Claude, Codex or Cursor', () => {
+    const file = readSetupFile(JSON.stringify(setupFile({ agentPresets: { defaultOrchestratorAgent: 'opencode' } })), 'f.json');
+
+    expect(file.sections.agentPresets).toEqual({ defaultOrchestratorAgent: 'opencode' });
   });
 
   it('replaces single values that differ and dims a section with no changes', async () => {

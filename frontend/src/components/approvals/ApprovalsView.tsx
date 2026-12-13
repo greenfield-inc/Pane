@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Archive, ArrowUp, ChevronDown, ChevronRight, CircleCheck, CircleHelp, ExternalLink, Folder, GitBranch, Inbox, MessageSquare, MessagesSquare, Navigation, Send, ShieldAlert, WifiOff } from 'lucide-react';
+import { Archive, ArrowUp, ChevronDown, ChevronRight, CircleCheck, CircleHelp, ExternalLink, Folder, GitBranch, Inbox, MessageSquare, MessagesSquare, MoreHorizontal, Navigation, Send, ShieldAlert, WifiOff } from 'lucide-react';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
-import { archiveApprovals, runNotify, sendArchived, sendNotify, undoArchive, useNotifyStore } from '../../stores/notifyStore';
+import { archiveApprovals, runNotify, sendArchived, sendNotify, countsAsWaiting, undoArchive, useNotifyStore } from '../../stores/notifyStore';
 import { canClose } from '../../../../shared/approvalReceipts';
 import { Tooltip } from '../ui/Tooltip';
 import { UndoToast } from '../ui/UndoToast';
@@ -82,37 +82,53 @@ const archivable = (item: NotifyItem) => canClose(item) && !item.unreachable;
 /** ⌫ on the focused row; Delete does the same where the keyboard has it. */
 const ARCHIVE_KEYS = new Set(['Backspace', 'Delete']);
 
-function GroupHeader({ group, mark, count, archiveLabel, onArchiveAll }: { group: ApprovalGroup; mark: ReactNode; count: string; archiveLabel?: string; onArchiveAll?: () => void }) {
+/** One row: the computer's mark (its name on hover), the group's name, how many, and a menu in the count's place on hover. */
+function GroupHeader({ group, mark, count, countLabel, archiveLabel, onArchiveAll }: { group: ApprovalGroup; mark: ReactNode; count: number; countLabel: string; archiveLabel: string; onArchiveAll?: () => void }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const Icon = group.holder === 'you' ? Inbox : group.holder === 'agent' ? Send : group.autopilot ? Navigation : group.project ? Folder : group.session ? MessageSquare : GitBranch;
   return (
-    <div className={cn('flex items-center gap-2 rounded-lg bg-surface-secondary px-3 py-2 text-[12.5px] font-semibold', group.autopilot ? 'text-autopilot-on-tint' : 'text-text-primary')} data-testid="approvals-group">
-      <Icon className={cn('h-3.5 w-3.5 shrink-0', group.autopilot ? 'text-autopilot' : 'text-text-tertiary')} aria-hidden="true" />
-      <span className="min-w-0 truncate">{group.label}</span>
-      {group.machine && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface-tertiary px-1.5 py-px font-mono text-[11px] text-text-secondary">
-          {mark}{group.machine}
-        </span>
-      )}
-      {onArchiveAll && (
-        <button
-          type="button"
-          onClick={onArchiveAll}
-          // Shown while the pointer is on the group, or the key focus is on this button.
-          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-px text-[11.5px] font-medium text-text-tertiary opacity-0 hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-focus-ring-subtle group-hover/box:opacity-100"
-          data-testid="approvals-group-archive"
+    <div className={cn('group/header flex items-center gap-2 rounded-lg bg-surface-secondary px-3 py-2 text-[13px] font-semibold', group.autopilot ? 'text-autopilot-on-tint' : 'text-text-primary')} data-testid="approvals-group">
+      {mark && group.machine
+        ? <Tooltip content={group.machine} side="bottom" className="shrink-0"><span role="img" aria-label={`On ${group.machine}`} className="flex">{mark}</span></Tooltip>
+        : <Icon className={cn('h-3.5 w-3.5 shrink-0', group.autopilot ? 'text-autopilot' : 'text-text-tertiary')} aria-hidden="true" />}
+      <span className="min-w-0 flex-1 truncate" title={group.label} data-testid="approvals-group-name">{group.label}</span>
+      {/* One box for the count and the menu that takes its place, so the name never moves. */}
+      <span className="relative flex h-5 min-w-6 shrink-0 items-center justify-end">
+        <span
+          aria-label={countLabel}
+          className={cn('rounded-full bg-interactive/15 px-2 py-px text-[11.5px] font-medium tabular-nums text-interactive-on-tint', onArchiveAll && (menuOpen ? 'opacity-0' : 'group-focus-within/header:opacity-0 group-hover/header:opacity-0'))}
+          data-testid="approvals-group-count"
         >
-          <Archive className="h-3 w-3" aria-hidden="true" />
-          {archiveLabel}
-        </button>
-      )}
-      <span className={cn('shrink-0 rounded-full bg-surface-tertiary px-2 py-px text-[11.5px] font-medium tabular-nums text-text-secondary', !onArchiveAll && 'ml-auto')} data-testid="approvals-group-count">{count}</span>
+          {count}
+        </span>
+        {onArchiveAll && (
+          <Dropdown
+            className={cn('absolute right-0 top-0', menuOpen ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover/header:opacity-100')}
+            trigger={
+              <button
+                type="button"
+                aria-label={`More for ${group.label}`}
+                className="flex h-5 w-6 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
+                data-testid="approvals-group-menu"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            }
+            items={[{ id: 'archive', label: archiveLabel, icon: Archive, onClick: onArchiveAll }]}
+            onOpenChange={setMenuOpen}
+            position="bottom-right"
+            width="sm"
+          />
+        )}
+      </span>
     </div>
   );
 }
 
-function ItemRow({ item, now, selected = false, tabbable, onSelect, onArchive }: { item: NotifyItem; now: number; selected?: boolean; tabbable: boolean; onSelect: (fromKeyboard: boolean) => void; onArchive?: () => void }) {
+function ItemRow({ item, now, underSession = false, selected = false, tabbable, onSelect, onArchive }: { item: NotifyItem; now: number; /** Listed under its Session's header, so the row doesn't name the Session again. */ underSession?: boolean; selected?: boolean; tabbable: boolean; onSelect: (fromKeyboard: boolean) => void; onArchive?: () => void }) {
   const done = item.state === 'answered' || item.state === 'expired' || item.state === 'info';
   const { acted, origin } = approvalRowLines(item);
+  const where = [!underSession && origin, item.unreachable && `${item.machine ?? 'its machine'} can't be reached`].filter(Boolean).join(' · ');
   const chip = cardChip(item);
   // Done today: how a typed reply was taken, on its own row (Q-343.3).
   const taken = item.state === 'answered' ? approvalStatus(item) : null;
@@ -135,12 +151,9 @@ function ItemRow({ item, now, selected = false, tabbable, onSelect, onArchive }:
     >
       {done ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-text-tertiary" aria-hidden="true" /> : <ItemIcon item={item} />}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium text-text-primary">{item.relay?.question ?? item.title}</span>
+        <span className="line-clamp-2 text-[13.5px] font-medium text-text-primary">{item.relay?.question ?? item.title}</span>
         {acted && <span className="block truncate text-[12px] text-text-tertiary" data-testid="approvals-row-receipt">{acted}</span>}
-        <span className="block truncate text-[12px] text-text-tertiary">
-          {origin}
-          {item.unreachable ? ` · ${item.machine ?? 'its machine'} can't be reached` : ''}
-        </span>
+        {where && <span className="block truncate text-[12px] text-text-tertiary" data-testid="approvals-row-origin">{where}</span>}
       </span>
       {/* The chip may name a long reader: it gives way to the title, never the other way round. */}
       <span className="flex min-w-0 max-w-[45%] shrink-0 flex-col items-end gap-1">
@@ -488,8 +501,8 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
 
   // The list stays compact rows; the selected approval opens in the column beside it (P4).
   const stopId = selected?.id ?? shown[0]?.id;
-  const renderItem = (item: NotifyItem) => (
-    <ItemRow key={item.id} item={item} now={now} selected={item.id === selected?.id} tabbable={item.id === stopId}
+  const renderItem = (item: NotifyItem, underSession = false) => (
+    <ItemRow key={item.id} item={item} now={now} underSession={underSession} selected={item.id === selected?.id} tabbable={item.id === stopId}
       onSelect={(fromKeyboard) => { focusCard.current = fromKeyboard; setDismissed(false); noteAdvanced('approvals', null); selectApproval(item.id); }}
       onArchive={archivable(item) ? () => archive([item]) : undefined} />
   );
@@ -648,17 +661,17 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
                   const toArchive = tab === 'waiting' ? group.items.filter(archivable) : [];
                   return (
                   // The list column has no platform of its own (glass D2): a group is its header and its rows, on the base.
-                  <div key={group.key} className="group/box" data-testid="approvals-group-box">
-                    <GroupHeader group={group} mark={machineMark(group.machineId)} count={groupCountText(group, tab)}
+                  <div key={group.key} data-testid="approvals-group-box">
+                    <GroupHeader group={group} mark={machineMark(group.machineId)} count={tab === 'waiting' && group.holder !== 'agent' ? group.items.filter(countsAsWaiting).length : group.items.length} countLabel={groupCountText(group, tab)}
                       archiveLabel={toArchive.length === group.items.length ? 'Archive all' : `Archive ${toArchive.length}`}
                       onArchiveAll={toArchive.length > 1 ? () => archive(toArchive) : undefined} />
-                    <div className="p-1">{group.items.map(renderItem)}</div>
+                    <div className="p-1">{group.items.map((item) => renderItem(item, group.session !== undefined && !group.project))}</div>
                   </div>
                   );
                 })}
               </div>
             )
-            : list.map(renderItem)}
+            : list.map((item) => renderItem(item))}
           {offline.map((row) => <OfflineMachineRow key={row.machineId} row={row} />)}
           {stale.length > 0 && (
             <div data-testid="approvals-stale">
@@ -674,7 +687,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
                 </span>
                 Stale · {stale.length}
               </button>
-              {staleOpen && stale.map(renderItem)}
+              {staleOpen && stale.map((item) => renderItem(item))}
             </div>
           )}
           <div ref={listSpacerRef} aria-hidden="true" />

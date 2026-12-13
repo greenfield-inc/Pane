@@ -48,7 +48,7 @@ interface ResizerOptions {
 function nativeImageModule(): NativeImageModule | undefined {
   try {
     // In plain Node, require('electron') is the binary's path, a string: no nativeImage there.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports -- a static import of electron fails in plain Node, where it is the binary's path
     const electron: unknown = require('electron');
     if (decodeOptionalBoundary(electron, boundary.string) !== undefined) return undefined;
     // SAFETY: Electron's runtime module exposes nativeImage with this shape; plain Node's string was excluded above.

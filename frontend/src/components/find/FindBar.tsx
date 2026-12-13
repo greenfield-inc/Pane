@@ -4,6 +4,7 @@ import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { closeFind, setFindQuery, stepFind, useFindBar, type FindBarState } from './findController';
 import { NO_TEXT_MESSAGE, findBarControlKeyAction, findBarKeyAction, findCountLabel } from './findBarLogic';
+import { isImeComposing } from '../../utils/ime';
 
 interface FindBarProps {
   panelId: string;
@@ -35,7 +36,7 @@ export function FindBarView({ panelId, className, bar }: FindBarProps & { bar: F
   const canStep = !bar.noText && bar.result.total > 0;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    const action = findBarKeyAction({ key: event.key, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, isComposing: event.nativeEvent.isComposing });
+    const action = findBarKeyAction({ key: event.key, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, isComposing: isImeComposing(event) });
     if (!action) return;
     event.preventDefault();
     // The tab underneath (terminal, Logs) must not see these keys.
@@ -47,7 +48,7 @@ export function FindBarView({ panelId, className, bar }: FindBarProps & { bar: F
   // Esc from a button (after clicking Next, or tabbing out of the input).
   // The input's own handler stops its keys before they get here.
   const handleControlKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!findBarControlKeyAction({ key: event.key, isComposing: event.nativeEvent.isComposing })) return;
+    if (!findBarControlKeyAction({ key: event.key, isComposing: isImeComposing(event) })) return;
     event.preventDefault();
     event.stopPropagation();
     closeFind(panelId);

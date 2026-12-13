@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { PanelStore } from '../types/panelStore';
 import { ToolPanel } from '../../../shared/types/panels';
-import { rollupSessionAgentState } from '../utils/agentStatus';
+import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { cancelPanelUploads } from '../hooks/useHostUploads';
 import { cancelChatCopies } from '../components/chatTab/chatAttachments';
 

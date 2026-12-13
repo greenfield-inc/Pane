@@ -5,6 +5,7 @@ import type { AppConfig } from '../types/config';
 import type { DetectedProjectConfig } from '../../../shared/types/projectConfig';
 import { PaneError } from '../../../shared/paneError';
 import { TERMINAL_OPTION_AS_META_VALUES } from '../../../shared/terminal/terminalKeyPolicy';
+import { configuredAgentSchema } from '../../../shared/agents';
 import { AGENT_LAUNCH_PRESETS } from '../../../shared/constants/agentLaunchPresets';
 import { normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_APPEARANCE, isTheme, normalizeAppearance, type Theme, type ThemeChoice } from '../../../shared/types/appearance';
@@ -80,7 +81,7 @@ const PREFERENCE_CONFIG_KEYS = [
   'htmlFileOpenMode', 'enableCommitFooter', 'gitAttributionEnabled', 'autoCheckUpdates',
   'keepAwakeWhileSessionsActive', 'keepAwakeWhilePluggedIn', 'keepAwakeOnBattery', 'backgroundActivity', 'terminalPowerMode',
   'resumePausedOnOpen', 'autoPauseEnabled', 'autoPauseAfterHours', 'chatIdleReleaseMinutes',
-  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'sessionProfilesEnabled',
+  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'autoContinueSessions', 'sessionProfilesEnabled',
   'sessionCreationPreferences',
 ] as const satisfies readonly (keyof SetupPreferences)[];
 
@@ -148,6 +149,7 @@ const FIELD_LABELS = {
   missionControlEnabled: 'Mission Control',
   notesEnabled: 'Notes',
   todosEnabled: 'To-dos',
+  autoContinueSessions: 'Auto-continue Sessions',
   sessionProfilesEnabled: 'Profiles',
   sessionCreationPreferences: 'New Pane defaults',
   auto_rename_sessions_to_pr: 'Rename Panes to their PR',
@@ -446,7 +448,7 @@ const resumeField = boundary.optional(boundary.nullable(customCommandResumeSchem
 
 const sectionSchemas = {
   agentPresets: boundary.object({
-    defaultOrchestratorAgent: boundary.optional(boundary.enumeration('claude', 'codex', 'cursor')),
+    defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
     defaultSessionCommand: stringField,
     defaultSessionResume: resumeField,
     defaultSessionProfile: stringField,
@@ -527,6 +529,7 @@ const sectionSchemas = {
     missionControlEnabled: booleanField,
     notesEnabled: booleanField,
     todosEnabled: booleanField,
+    autoContinueSessions: booleanField,
     sessionProfilesEnabled: booleanField,
     sessionCreationPreferences: boundary.optional(boundary.object({
       sessionCount: boundary.optional(boundary.number),

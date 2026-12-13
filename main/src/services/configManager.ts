@@ -1,6 +1,7 @@
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
-import type { AnalyticsIdentity, AppConfig } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
@@ -17,6 +18,7 @@ import { randomUUID } from 'crypto';
 import { isDeepStrictEqual } from 'util';
 import { HOME_GIT_SCAN_WARNING, isHomeDirectory } from '../utils/gitScanSafety';
 import { getAppDirectory } from '../utils/appDirectory';
+import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
@@ -173,7 +175,6 @@ export class ConfigManager extends EventEmitter {
       deepgramApiKey: undefined,
       voiceTranscriptionMode: 'streaming',
       systemPromptAppend: undefined,
-      runScript: undefined,
       ...DEFAULT_APPEARANCE,
       highContrast: false,
       reduceTransparency: false,
@@ -191,7 +192,7 @@ export class ConfigManager extends EventEmitter {
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
-      keepAwakeWhilePluggedIn: false,
+      keepAwakeWhilePluggedIn: true,
       keepAwakeOnBattery: false,
       backgroundActivity: DEFAULT_BACKGROUND_ACTIVITY,
       portProbesEnabled: DEFAULT_PORT_PROBES_ENABLED,
@@ -381,8 +382,6 @@ export class ConfigManager extends EventEmitter {
       // A config saved without the key had chat tabs off; only a fresh install starts with them on (D-329).
       chatTabsEnabled: loadedConfig.chatTabsEnabled ?? false,
       keymapNotice: loadedConfig.keymapNotice ?? keymapNoticeForUnmarkedConfig(loadedConfig),
-      // Configs saved before this setting existed kept the machine awake while plugged in.
-      keepAwakeWhilePluggedIn: loadedConfig.keepAwakeWhilePluggedIn ?? true,
       remoteDaemon: normalizeRemoteDaemonConfig(loadedConfig.remoteDaemon),
       ...(loadedConfig.customLinks !== undefined && { customLinks: decodeCustomLinks(loadedConfig.customLinks) }),
       // Use !== undefined to distinguish "user cleared all entries" (empty array → preserve)
@@ -599,9 +598,10 @@ export class ConfigManager extends EventEmitter {
    * copy: the file is re-read first, only the keys `update` changes are
    * applied, and the write is retried if the file changes before it lands.
    * Edits made outside Pane to other keys survive. If the file does not parse,
-   * it is left alone: the change is kept in memory and saved once it does.
+   * it is left alone: the change is kept in memory and saved once it does, or,
+   * with `durable`, refused, for a caller that acts on the change being on disk.
    */
-  async updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<AppConfig> {
+  async updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>, { durable = false }: { durable?: boolean } = {}): Promise<AppConfig> {
     return this.enqueueConfigWrite(async () => {
       const known = this.config;
       let reloaded = false;
@@ -609,11 +609,15 @@ export class ConfigManager extends EventEmitter {
         for (let attempt = 0; ; attempt++) {
           const disk = await this.readConfigFile();
           if (disk.kind === 'ok' && (!this.hasReadConfigFile || disk.text !== this.lastConfigJson)) {
-            if (!this.tryLoadConfigText(disk.text)) return this.holdUpdate(known, update(this.config));
+            if (!this.tryLoadConfigText(disk.text)) {
+              if (durable) throw this.configUnsaved();
+              return this.holdUpdate(known, update(this.config));
+            }
             reloaded = true;
           }
           if (disk.kind === 'invalid') {
             this.logInvalidConfig(disk.reason);
+            if (durable) throw this.configUnsaved();
             return this.holdUpdate(known, update(this.config));
           }
           // Held changes apply against the copy they changed, so a fixed file still holding the old value doesn't undo them.
@@ -641,6 +645,10 @@ export class ConfigManager extends EventEmitter {
         throw error;
       }
     });
+  }
+
+  private configUnsaved(): PaneError {
+    return new PaneError('CONFIG_INVALID', `Pane can't read its settings file, ${this.configPath}, so it can't save to it. Nothing was changed.`, 'Fix the file so it is valid JSON, then try again.');
   }
 
   /** The file does not parse: apply the change in memory only, and save it once the file is fixed. */
@@ -818,10 +826,6 @@ export class ConfigManager extends EventEmitter {
     return this.config.systemPromptAppend;
   }
 
-  getRunScript(): string[] | undefined {
-    return this.config.runScript;
-  }
-
   getDefaultModel(): string {
     return this.config.defaultModel || 'sonnet';
   }
@@ -871,6 +875,10 @@ export class ConfigManager extends EventEmitter {
     await this.updateConfigWith(current => ({ analytics: { ...current.analytics!, distinctId } }));
   }
 
+  /**
+   * A lookup that found nothing keeps the stored GitHub name and email hash: `gh`
+   * fails while offline, and losing them would move the leaderboard entry to another name.
+   */
   async setAnalyticsIdentity(identity: AnalyticsIdentity): Promise<void> {
     await this.updateConfigWith(current => ({
       analytics: {
@@ -878,10 +886,10 @@ export class ConfigManager extends EventEmitter {
         distinctId: identity.distinctId,
         identitySource: identity.identitySource,
         installId: identity.installId ?? current.analytics?.installId,
-        githubUsername: identity.githubUsername,
+        githubUsername: identity.githubUsername || current.analytics?.githubUsername,
         githubEmail: identity.githubEmail,
         gitEmail: identity.gitEmail,
-        gitEmailHash: identity.gitEmailHash,
+        gitEmailHash: identity.gitEmailHash || current.analytics?.gitEmailHash,
         gitUserName: identity.gitUserName,
       },
     }));

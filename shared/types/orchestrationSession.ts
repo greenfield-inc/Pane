@@ -377,6 +377,39 @@ export interface OrchestrationPaneOverview {
    * members, so its reports don't reach this computer until it is updated.
    */
   machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane' };
+  /** The Pane's pull request as the host's PR watch last read it. Absent with none watched, or from an older Pane. */
+  pr?: OrchestrationPanePr;
+}
+
+/** Where a pull request's checks stand. */
+export type OrchestrationPrChecks = 'passed' | 'failed' | 'pending';
+
+/** What the live board needs of a Pane's pull request, from the reads the PR watch already makes. */
+export interface OrchestrationPanePr {
+  number: number;
+  url: string;
+  state: 'open' | 'merged' | 'closed';
+  /** Absent until the watch has read them. */
+  checks?: OrchestrationPrChecks;
+  openedAt?: string;
+  /** When it merged or closed. */
+  endedAt?: string;
+}
+
+/** The steps of a piece of work on the live board, in order. */
+export const SESSION_BOARD_STEPS = ['plan', 'build', 'test', 'review', 'merge'] as const;
+export type SessionBoardStep = typeof SESSION_BOARD_STEPS[number];
+
+/**
+ * What an orchestrator wrote in its Session folder's `.agent/status.json`, as the host decoded it
+ * for the live board: plain text, and links whose scheme is http, https, file or pane only.
+ */
+export interface SessionStatusFile {
+  items: Array<{ name: string; paneId?: string; pr?: number; step?: SessionBoardStep; state?: 'now' | 'need' | 'blocked' | 'failed' | 'done'; next?: string }>;
+  done: Array<{ label: string; link?: string; detail?: string }>;
+  decisions: Array<{ id?: string; item?: string; answer: string; by?: string; when?: string }>;
+  /** Its sources, then its links. */
+  pages: Array<{ label: string; link: string; note?: string; group?: string }>;
 }
 
 export interface OrchestrationSessionOverview {
@@ -388,6 +421,10 @@ export interface OrchestrationSessionOverview {
   refreshedAt: string;
   /** With chat tabs on, why this Session's orchestrator runs in a terminal instead of a chat. */
   terminalReason?: string;
+  /** When the person last opened the Session before this visit, on any device. Absent on a first visit, or from an older Pane. */
+  previousOpenedAt?: string;
+  /** Absent when the Session folder holds no readable status file, or from an older Pane. */
+  statusFile?: SessionStatusFile;
 }
 
 /** `orchestration-sessions:runtimes`: where a new Session can run on a machine, and how its first message gets there. */

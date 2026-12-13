@@ -679,6 +679,8 @@ export class NotifyService {
     if (!target.online) {
       // The person typed an answer: say it went nowhere, rather than let the card fold away (F-2).
       if (command.type === 'answer') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} is offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`);
+      // An Undo that went nowhere must say so too: the answer is still on its way to the agent.
+      if (command.type === 'undo') throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} is offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`);
       return;
     }
     if (command.type === 'answer') {
@@ -695,17 +697,32 @@ export class NotifyService {
         void this.deps.refreshMachine(target.machineId);
       }
     } catch (error) {
-      if (command.type === 'answer') this.queue.endSendingHere(command.id, false);
       const code = error instanceof Error && 'code' in error ? String(error.code) : '';
       console.warn(`[Notify] ${command.type} was not sent to ${target.machine}:`, error);
+      if (command.type === 'answer' && code === DELIVERY_UNKNOWN_CODE) {
+        // The machine may have taken the answer: the card keeps reading "Sent to" until its state says.
+        await this.deps.refreshMachine(target.machineId);
+        // Its state moved the card on, so the answer landed, and Undo works from here.
+        if (!this.queue.isSendingHere(command.id)) return;
+      }
+      if (command.type === 'answer') this.queue.endSendingHere(command.id, false);
       // The cards say so until a read of the machine succeeds: now, if the link is back, or on reconnect.
       if (UNREACHABLE_CODES.has(code)) this.queue.setRemote(target.machineId, { machine: target.machine, online: false });
       // Refused (another screen got there first, or the hold ended): the machine's state says how.
-      void this.deps.refreshMachine(target.machineId);
+      const refreshed = this.deps.refreshMachine(target.machineId);
       if (command.type === 'answer') {
         throw UNREACHABLE_CODES.has(code)
           ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not sent: ${target.machine} went offline, so your answer didn't reach it.`, `Answer again when ${target.machine} is back.`)
           : error;
+      }
+      if (command.type === 'undo') {
+        // Its reply may be all that was lost: the machine's state says whether the answer came back.
+        await refreshed;
+        if (this.queue.snapshot().items.find(item => item.id === command.id)?.state === 'sent') {
+          throw UNREACHABLE_CODES.has(code)
+            ? new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `Not undone: ${target.machine} went offline, so your answer stands.`, `Reopen the approval when ${target.machine} is back.`)
+            : error;
+        }
       }
     }
   }
@@ -1067,6 +1084,9 @@ export class NotifyService {
   }
 }
 
+/** The command left, and its reply was lost: the machine may or may not have run it. */
+const DELIVERY_UNKNOWN_CODE = 'ERR_REMOTE_DELIVERY_UNKNOWN';
+
 /** Failures that mean the machine wasn't reached, as opposed to the machine refusing the command. */
 const UNREACHABLE_CODES = new Set(['ERR_REMOTE_OFFLINE', 'ERR_REMOTE_TRANSPORT', 'ERR_MACHINE_OFFLINE', 'ERR_MACHINE_UNKNOWN']);
 
@@ -1084,8 +1104,8 @@ function appearanceKey(config: AppConfig): string {
 }
 
 /**
- * A worker card's Summary page and status file (P4): an .html passed as --summary-file is its
- * Summary; any other file is its status file, whose needs_you may name a Summary page beside it.
+ * A worker card's Explainer page and status file (P4): an .html passed as --summary-file is its
+ * Explainer; any other file is its status file, whose needs_you may name an Explainer page beside it.
  */
 export interface WorkerSummaryFiles {
   summaryPage?: string;
