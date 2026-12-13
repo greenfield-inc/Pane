@@ -8,6 +8,7 @@ import { setBoxText, useApprovalReply, useReplyDraft } from '@/features/notify/r
 import { useAnsweringState } from './Answering';
 import { askAnswer } from './approvalRules';
 import { ReplyBox } from './ReplyBox';
+import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
 import { useSendAnswer } from './useSendAnswer';
 
@@ -19,16 +20,17 @@ export function AskBox({ item }: { item: NotifyItem }) {
   const { live } = useAnsweringState();
   const card = `${useApprovalReply(item).card}/ask`;
   const draft = useReplyDraft(card);
+  const uploads = useReplyUploads(card, item.source.paneId);
   const ask = useSendAnswer(item, {
     read: () => ({ answer: askAnswer(item, draft.text), sent: draft }),
     clear: () => setBoxText(card, 'reply', ''),
   });
   const voice = useCardVoice(card, ['reply'], ask.send);
   if (!live) return <OfflineNote testID="ask-offline" text="You can ask when it’s back online." />;
-  const canSend = askAnswer(item, draft.text) !== null || (voice.phase !== 'idle' && voice.phase !== 'starting');
+  const canSend = uploads.copying.length === 0 && (askAnswer(item, draft.text) !== null || (voice.phase !== 'idle' && voice.phase !== 'starting'));
   return (
     <View style={styles.box}>
-      <ReplyBox testID="approval-ask" card={card} box="reply" label="Ask about this approval" placeholder="Ask about this approval" canSend={canSend} busy={ask.busy} onSend={() => { if (!voice.finishAndSend()) ask.send(); }} />
+      <ReplyBox testID="approval-ask" card={card} box="reply" label="Ask about this approval" placeholder="Ask about this approval" canSend={canSend} busy={ask.busy} uploads={item.source.paneId === undefined ? undefined : uploads} onSend={() => { if (!voice.finishAndSend()) ask.send(); }} />
     </View>
   );
 }
