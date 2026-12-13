@@ -66,7 +66,7 @@ export const useSeenWaiting = create<SeenState>((set, get) => {
       const state = get();
       if (state.homes[0] !== home) return;
       // Home draws often; the same things change nothing.
-      if (state.seen !== undefined && JSON.stringify([things, [...complete]]) === JSON.stringify([state.things, [...state.complete]])) return;
+      if (JSON.stringify([things, [...complete]]) === JSON.stringify([state.things, [...state.complete]])) return;
       reconcile({ things, complete });
     },
     show: target => {
