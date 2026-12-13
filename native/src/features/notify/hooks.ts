@@ -6,6 +6,7 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { sendToMachine, useMachineCommand } from '@/daemon/machines';
+import { OTHER_MACHINE_SNAPSHOT } from '@/features/allMachines/useOtherMachines';
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
 import { waitingQuestions } from './notifyQuestions';
@@ -89,7 +90,8 @@ export function useUndoAnswer(machine: RemotePaneConnectionProfile | null) {
       else await sendToMachine(holder, 'notify:remote-command', [command], `Your Undo may have reached ${holder.label}. Check the approval.`);
       restoreSentDraft(holder.id, id);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [holder.id, SNAPSHOT] }),
+    // All machines keeps another machine's approvals in a list of its own: unread, the answered row would leave as if Undo did nothing.
+    onSettled: () => Promise.all([SNAPSHOT, OTHER_MACHINE_SNAPSHOT].map(list => queryClient.invalidateQueries({ queryKey: [holder.id, list] }))),
   });
 }
 
