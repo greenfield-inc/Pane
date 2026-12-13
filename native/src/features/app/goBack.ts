@@ -5,3 +5,8 @@ export function goBack(): void {
   if (router.canGoBack()) router.back();
   else router.replace('/');
 }
+
+/** Back to the Home already in the stack, closing what is over it. `replace('/')` would put a second Home on top of it. */
+export function goHome(): void {
+  router.dismissTo('/');
+}
