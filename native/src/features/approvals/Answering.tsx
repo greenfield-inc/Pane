@@ -6,25 +6,32 @@ import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 
 import type { AnswerTarget } from './answerInPlace';
 
-/** What is being typed into on a Session's approvals, and which cards are open in its chat. */
+/** A question to bring into view: a tap on an unfinished Send asks for it, each tap anew. */
+interface Wanted {
+  itemId: string;
+  at: number;
+  tap: number;
+}
+
+/** What is being typed into on a Session's Approvals tab, and whether its approvals can be answered now. */
 interface Answering {
   target: AnswerTarget | null;
   setTarget: (target: AnswerTarget | null) => void;
-  opened: ReadonlySet<string>;
-  open: (itemId: string) => void;
+  wanted: Wanted | null;
+  bringIntoView: (itemId: string, at: number) => void;
   /** Whether answers can go now. Read once here: a card that mounts while the computer is away must not start its own grace period. */
   live: boolean;
 }
 
 const Context = createContext<Answering | null>(null);
 
-/** Around a Session's tabs, so an answer being typed in its chat is still being typed on its Approvals tab. */
+/** Around a Session's tabs, so an answer being typed is still being typed after a look at the chat. */
 export function AnsweringProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<AnswerTarget | null>(null);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const { live } = useConnectionPresence();
-  const open = (itemId: string) => setOpened(current => new Set([...current, itemId]));
-  return <Context value={{ target, setTarget, opened, open, live }}>{children}</Context>;
+  const [wanted, setWanted] = useState<Wanted | null>(null);
+  const bringIntoView = (itemId: string, at: number) => setWanted(current => ({ itemId, at, tap: (current?.tap ?? 0) + 1 }));
+  return <Context value={{ target, setTarget, wanted, bringIntoView, live }}>{children}</Context>;
 }
 
 export function useAnsweringState(): Answering {
@@ -33,10 +40,11 @@ export function useAnsweringState(): Answering {
   return value;
 }
 
-/** The card opened last in the Session's chat. */
-export function useLastOpened(): string | undefined {
-  const value = use(Context);
-  return value ? [...value.opened].at(-1) : undefined;
+/** The question to bring into view, while its approval is one of `items` and still waits. */
+export function useWanted(items: readonly NotifyItem[]): { item: NotifyItem; at: number; tap: number } | null {
+  const wanted = use(Context)?.wanted;
+  const item = wanted && items.find(candidate => candidate.id === wanted.itemId && candidate.state === 'waiting');
+  return item ? { item, at: wanted.at, tap: wanted.tap } : null;
 }
 
 /** The approval the composer is answering, while it is one of `items` and still waits. Null outside a Session. */

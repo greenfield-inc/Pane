@@ -1,0 +1,97 @@
+import { createElement } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import type { NotifyItem } from '@shared/types/notify';
+
+import { draw, textOf } from '@/testing/miniReact';
+
+const phone = vi.hoisted(() => ({ live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], toasts: [] as string[], wanted: [] as unknown[] }));
+
+vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
+vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
+vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
+vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
+vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {} }) }));
+vi.mock('@/ui', () => ({ Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
+vi.mock('@/ui/toast', () => ({ showToast: ({ message }: { message: string }) => void phone.toasts.push(message) }));
+vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
+vi.mock('@/features/notify/AgentPromptActions', () => ({ AgentPromptActions: 'AgentPromptActions' }));
+vi.mock('@/features/notify/NotifySheet', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
+vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: 'UploadReceipts' }));
+vi.mock('@/features/composer/composerDrafts', async () => {
+  const { DraftStore } = await import('@/features/composer/draftStore');
+  const saved = new Map<string, string>();
+  return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
+});
+vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, bringIntoView: (...wanted: unknown[]) => void phone.wanted.push(wanted) }) }));
+vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
+vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
+vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unknown[]) => void phone.opened.push(opened) }));
+vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: false, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
+
+const { AnswerCard } = await import('./AnswerCard');
+
+let count = 0;
+let item: NotifyItem;
+const card = (inChat = false) => draw(createElement(AnswerCard, { item, sessionId: 's1', inChat }));
+const find = (testID: string, inChat = false) => card(inChat).find(element => element.props.testID === testID);
+const press = (testID: string, inChat = false) => {
+  const button = find(testID, inChat);
+  if (!button || button.props.disabled) throw new Error(`${testID} can't be pressed`);
+  // SAFETY: a button's onPress takes nothing here.
+  (button.props.onPress as () => void)();
+};
+const words = (testID: string) => { const found = find(testID); return found && textOf(found); };
+
+beforeEach(() => {
+  Object.assign(phone, { live: true, copying: [], target: null, opened: [], sent: [], toasts: [], wanted: [] });
+  item = {
+    id: `q-${++count}`, ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, context: 'QA passed on both Macs.', takesQuestionWords: true,
+    questions: [
+      { title: 'Merge?', why: 'CI is green.', choices: [{ label: 'Merge', detail: 'Also deletes the old table', recommended: true }, { label: 'Wait' }] },
+      { title: 'Announce it?', choices: [{ label: 'Yes', recommended: true }, { label: 'No' }] },
+    ],
+  };
+});
+
+it('opens the full approval from the chat, where nothing is picked or typed', () => {
+  expect(card(true).some(element => String(element.props.testID).startsWith('answer-option-'))).toBe(false);
+  press(`answer-open-${item.id}`, true);
+  expect(phone.opened).toEqual([['s1', { id: item.id, list: 'waiting' }]]);
+  press(`answer-recommended-${item.id}`, true);
+  expect(phone.sent).toEqual([{ picks: ['Merge', 'Yes'] }]);
+});
+
+it('shows on the Approvals tab what the asker explained, and nothing where they did not', () => {
+  expect(words(`answer-context-${item.id}`)).toBe('QA passed on both Macs.');
+  expect(words('answer-why-0')).toBe('CI is green.');
+  expect(find('answer-why-1')).toBeUndefined();
+  expect(find('answer-detail-0')).toBeUndefined();
+  press('answer-option-0-0');
+  expect(words('answer-detail-0')).toBe('Also deletes the old table');
+});
+
+it('says which question is left, then sends once all are answered', () => {
+  press('answer-option-0-0');
+  press(`answer-send-${item.id}`);
+  expect(phone.toasts).toEqual(['Still to answer: Announce it?']);
+  expect(phone.wanted).toEqual([[item.id, 1]]);
+  expect(phone.sent).toEqual([]);
+  press('answer-option-1-1');
+  press(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([{ picks: ['Merge', 'No'] }]);
+});
+
+it('cannot send while a file is on its way', () => {
+  press('answer-option-0-0');
+  press('answer-option-1-1');
+  phone.copying = ['layout.png'];
+  expect(find(`answer-send-${item.id}`)?.props).toMatchObject({ disabled: true, accessibilityLabel: 'Waiting for layout.png' });
+});
+
+it('offers no Send while the computer is away', () => {
+  phone.live = false;
+  expect(find(`answer-send-${item.id}`)).toBeUndefined();
+  expect(words('answer-offline')).toBe('You can answer when Mac mini is back online.');
+  expect(find(`answer-recommended-${item.id}`, true)?.props.disabled).toBe(true);
+});

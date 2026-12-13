@@ -28,8 +28,6 @@ import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
-import { Dimmed } from '../hosts/ConnectionStatus';
-import { useKeyboardVisible } from '../layout/useKeyboardVisible';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -37,7 +35,7 @@ import { ChatTabSettings } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
-import { chatRows } from './chatRows';
+import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
 import { pickChatImages } from './pickChatImages';
@@ -80,13 +78,6 @@ export interface ChatTabScreenProps {
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
   approvals?: readonly NotifyItem[];
   renderApproval?: (item: NotifyItem) => ReactNode;
-  /**
-   * A row to bring into view: `position` 0 puts its top at the top, 1 its end at the bottom. Once per
-   * row, or with `follow` (an answer being typed) each time it or the keyboard changes.
-   */
-  show?: { key: string; position: number; follow?: boolean };
-  /** Stands in for the message box: a Session's composer while it types an answer. */
-  answering?: ReactNode;
   /** Stands in for the message box while the computer can't be reached. */
   offline?: ReactNode;
   /** Shown while the conversation has nothing in it. */
@@ -99,7 +90,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, approvals, renderApproval, show, answering, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, approvals, renderApproval, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
@@ -127,11 +118,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const skills = useMemo(() => new Set(skillKey ? skillKey.split('\n') : []), [skillKey]);
   const openFile = useMemo(() => onOpenFile && ((path: string) => { void onOpenFile(path).then(problem => viewer.setError(problem)); }), [onOpenFile, viewer]);
   // Stable across streamed events, so rows that kept their identity skip rendering.
-  const rowActions = useMemo<ChatRowActions>(() => ({
+  const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
     onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile,
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval,
-  }), [onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval]);
+  }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
   // The computer starts no agent for a phone that only watches, so a chat nobody opened there has nothing to show.
@@ -294,24 +285,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
-  const keyboard = useKeyboardVisible();
-  const showAt = show ? rows.findIndex(row => row.key === show.key) : -1;
-  const showKey = show?.key;
-  const showPosition = show?.position ?? 0;
-  const following = show?.follow ?? false;
-  /** Rows already brought into view: an opened card is shown once, and stays where the person leaves it. */
-  const shown = useRef(new Set(show && !show.follow ? [show.key] : []));
-  useEffect(() => {
-    if (showAt < 0 || !showKey || (!following && shown.current.has(showKey))) return undefined;
-    // After the row has its new height and the keyboard has taken its part of the list.
-    const timer = setTimeout(() => {
-      shown.current.add(showKey);
-      void list.current?.scrollToIndex({ index: showAt, animated: true, viewPosition: showPosition });
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [showAt, showKey, showPosition, following, keyboard]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
+    if (!live) return;
     setRefreshing(true);
     void viewer.refresh().catch(() => undefined).then(() => setRefreshing(false));
   };
@@ -351,7 +327,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   // The never-asks marker: the agent's own bypass mode, or Pane's Full access answering approvals for it.
   const riskyMode = arranged.mode && isRiskyMode(arranged.mode) ? choiceName(arranged.mode) : paneFullAccessOn(view?.controls ?? [])?.name;
   const footer = snapshot.hasNewer
-    ? <DockButton testID="chat-newer" title="Newer messages" busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
+    ? <DockButton testID="chat-newer" title="Newer messages" disabled={!live} busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
     : view?.notice ? <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{view.notice}</Text> : null;
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background }]}>
@@ -360,7 +336,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
       {error && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
         <Text selectable variant="subhead" style={{ color: theme.chat.danger }}>{error}</Text>
       </View>}
-      <Dimmed dimmed={!live} style={styles.fill}>
+      <View style={styles.fill}>
         <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !notRunning && !(readOnly && error)} style={styles.fill} skeleton={
           <View testID="chat-skeleton" accessible accessibilityLabel={starting ? `Starting ${agent}` : 'Loading conversation'} style={[styles.fill, styles.rows, styles.bones]}>
             <ChatRowsSkeleton />
@@ -376,12 +352,12 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             refreshing={refreshing} onRefresh={refresh}
             // A window that stops short of the newest message must not chase the end.
             maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
-            ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
+            ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} />}
-          {away && !answering && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
+          {away && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
         </SkeletonSwap>
-      </Dimmed>
+      </View>
       {readOnly ? null : <View style={styles.dock}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
@@ -395,7 +371,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         {/* A recording keeps the box it was started in, and its keys. */}
-        {voice.phase === 'idle' && (answering || (!live && offline)) ? answering || offline : <>
+        {voice.phase === 'idle' && !live && offline ? offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !pending && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}

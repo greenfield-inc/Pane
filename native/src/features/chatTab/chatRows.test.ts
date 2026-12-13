@@ -4,7 +4,7 @@ import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 
-import { chatRows, splitFencedBlocks } from './chatRows';
+import { chatRows, splitFencedBlocks, whileLive } from './chatRows';
 
 const messages: AgentChatMessage[] = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Rebase them' }] },
@@ -132,6 +132,15 @@ describe('approvals in a Session’s chat', () => {
   const keys = (approvals: NotifyItem[], options: { hasEarlier?: boolean } = {}) =>
     chatRows(turns, { open: new Set(), approvals, ...options }).map(row => (row.kind === 'approval' ? row.key : row.kind));
 
+  it('keeps answered approvals above a reply too long for its start to be loaded, and waiting ones below it', () => {
+    const reply = chatTurns([{ id: 'a9', role: 'assistant', parts: [{ type: 'text', text: 'Still going' }] }], { running: true });
+    const rows = chatRows(reply, { open: new Set(), hasEarlier: true, approvals: [{ ...asked('done', started), state: 'answered' }, asked('open', started)] });
+    const order = rows.map(row => row.key);
+    expect(order[0]).toBe('approval:done');
+    expect(order.at(-1)).toBe('approval:open');
+    expect(order.length).toBeGreaterThan(2);
+  });
+
   it('puts one after the turn it was asked in, and an older one first', () => {
     expect(keys([asked('old', started - 1), asked('new', started + 1)])).toEqual(['approval:old', 'user', 'fold', 'text', 'copy', 'approval:new']);
   });
@@ -151,4 +160,10 @@ describe('approvals in a Session’s chat', () => {
     const row = () => chatRows(turns, { open: new Set(), approvals: [item] }).at(-1);
     expect(row()).toBe(row());
   });
+});
+
+it('keeps an offline chat readable, without what needs the computer', () => {
+  const actions = { onToggleTurn: () => undefined, onOpenFile: () => undefined };
+  expect(whileLive(true, actions)).toBe(actions);
+  expect(whileLive(false, actions)).toEqual({ onToggleTurn: actions.onToggleTurn, onOpenFile: undefined, offline: true });
 });

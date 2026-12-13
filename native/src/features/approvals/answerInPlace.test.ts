@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { answerBoxes, answersInPlace, draftAnswer, ownWordsBox, placedQuestions, questionWords, recommendedPicks, replyBesideAnswers, sendLabel, targetLabel } from './answerInPlace';
+import { answerBoxes, answersInPlace, boxStands, draftAnswer, ownWordsBox, placedQuestions, questionWords, recommendedPicks, replacedPick, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, targetLabel, withSuggestion } from './answerInPlace';
 
 const base: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
 const several: NotifyItem = {
@@ -53,8 +53,8 @@ describe('several questions', () => {
   });
 
   it('says when a reply typed on the full approval goes too', () => {
-    expect(replyBesideAnswers(several, { text: ' Also this ' })).toBe('Also this');
-    expect(replyBesideAnswers(one, { text: 'Also this' })).toBeNull();
+    expect(replyBesideAnswers(several, [], { text: ' Also this ' })).toEqual({ label: 'Your reply goes with these answers', text: 'Also this' });
+    expect(replyBesideAnswers(several, [], { text: '' })).toBeNull();
     expect(draftAnswer(several, ['Message', 'Row'], { text: 'Also this' })).toEqual({ picks: ['Message', 'Row'], text: 'Also this' });
   });
 
@@ -67,10 +67,84 @@ describe('several questions', () => {
   });
 });
 
+describe('an unfinished Send', () => {
+  const left = (item: NotifyItem, picks: string[], draft: { text: string; words?: Record<string, string> } = { text: '' }) => stillToAnswer(item, placedQuestions(item, picks, draft));
+
+  it('names the first question still open', () => {
+    expect(left(several, [])).toEqual({ at: 0, message: 'Still to answer: Where?' });
+    expect(left(several, ['Message'])).toEqual({ at: 1, message: 'Still to answer: Previews' });
+    expect(left(one, [])).toEqual({ at: 0, message: 'Still to answer: Ship it?' });
+  });
+
+  it('asks for the words a pick needs', () => {
+    expect(left(several, ['Message', 'Other'])).toEqual({ at: 1, message: 'Still needs your words: Previews' });
+    expect(left(one, ['No'])).toEqual({ at: 0, message: 'Still needs your words: Ship it?' });
+  });
+
+  it('has nothing to say once every question is answered', () => {
+    expect(left(several, ['Message'], own('At most 3'))).toBeNull();
+    expect(left(one, ['Yes'])).toBeNull();
+  });
+});
+
+describe('a question that changes', () => {
+  const reworded: NotifyItem = { ...several, questions: [several.questions![0], { title: 'Delete old previews?', choices: [{ label: 'Delete' }] }] };
+
+  it('ends the typing, and keeps the words to copy instead of sending them', () => {
+    const box = ownWordsBox(several, 1);
+    expect(boxStands(several, box)).toBe(true);
+    expect(boxStands(reworded, box)).toBe(false);
+    expect(strandedWords(several, own('Three thumbnails'))).toEqual([]);
+    expect(strandedWords(reworded, own('Three thumbnails'))).toEqual([{ box, text: 'Three thumbnails' }]);
+    expect(placedQuestions(reworded, ['Message'], own('Three thumbnails'))[1].answered).toBe(false);
+  });
+
+  it('holds for an option that asks for words, and not for one merely taken off', () => {
+    const box = answerBoxes(several, ['', 'Other']).find(name => name.includes('Other'))!;
+    expect(boxStands(several, box)).toBe(true);
+    expect(boxStands({ ...several, questions: [several.questions![0], { title: 'Previews', choices: [{ label: 'Other', detail: 'Deletes them', needsText: true }] }] }, box)).toBe(false);
+  });
+});
+
+it('carries what the asker said about a question and the picked option', () => {
+  const told: NotifyItem = { ...base, questions: [{ title: 'Merge?', why: ' CI is green. ', choices: [{ label: 'Merge', detail: 'Also deletes the old table' }, { label: 'Wait' }] }] };
+  expect(placedQuestions(told, ['Merge'], { text: '' })[0]).toMatchObject({ why: 'CI is green.', pickedDetail: 'Also deletes the old table' });
+  expect(placedQuestions(told, ['Wait'], { text: '' })[0]).not.toHaveProperty('pickedDetail');
+});
+
+it('holds Send for a file on its way, by name', () => {
+  const questions = placedQuestions(several, ['Message', 'Row'], { text: '' });
+  expect(sendLabel(questions, ['layout.png'])).toEqual({ title: 'Waiting for layout.png', ready: false });
+  expect(sendLabel(questions, ['a.png', 'b.png'])).toEqual({ title: 'Waiting for 2 files', ready: false });
+});
+
 describe('one question', () => {
+  const words = (text: string, note = '') => ({ text: note, words: { [ownWordsBox(one, 0)]: text } });
+
   it('sends own words as the reply', () => {
-    expect(placedQuestions(one, [], { text: 'Later' })[0]).toMatchObject({ title: null, answered: true, own: { box: 'reply', text: 'Later' } });
-    expect(draftAnswer(one, [], { text: 'Later' })).toEqual({ picks: [''], text: 'Later' });
+    expect(placedQuestions(one, [], words('Later'))[0]).toMatchObject({ title: null, answered: true, own: { text: 'Later' } });
+    expect(draftAnswer(one, [], words('Later'))).toEqual({ picks: [''], text: 'Later' });
+  });
+
+  it('sets own words aside for a pick, and sends the pick alone', () => {
+    expect(placedQuestions(one, ['Yes'], words('Later'))[0]).toMatchObject({ answered: true, own: { text: '' } });
+    expect(draftAnswer(one, ['Yes'], words('Later'))).toEqual({ picks: ['Yes'] });
+    // Taken off again, the words are back.
+    expect(placedQuestions(one, [], words('Later'))[0].own?.text).toBe('Later');
+  });
+
+  it('keeps a note made on the full approval with its pick', () => {
+    expect(replyBesideAnswers(one, ['Yes'], words('', 'After lunch'))).toEqual({ label: 'Your note goes with this answer', text: 'After lunch' });
+    expect(draftAnswer(one, ['Yes'], words('', 'After lunch'))).toEqual({ picks: ['Yes'], text: 'After lunch' });
+    // Editing the note takes no pick's place; words of the person's own do, and an option's own words don't.
+    expect(replacedPick(one, { at: 0, box: 'reply' })).toBeUndefined();
+    expect(replacedPick(one, { at: 0, box: ownWordsBox(one, 0) })).toBe(0);
+    expect(replacedPick(one, { at: 0, box: answerBoxes(one, ['No'])[1] })).toBeUndefined();
+  });
+
+  it('is answered by a reply typed on the full approval', () => {
+    expect(placedQuestions(one, [], { text: 'Why now?' })[0].answered).toBe(true);
+    expect(draftAnswer(one, [], { text: 'Why now?' })).toEqual({ picks: [''], text: 'Why now?' });
   });
 
   it('answers an approve card with a pick', () => {
@@ -83,6 +157,14 @@ describe('one question', () => {
     const ask: NotifyItem = { ...base, ui: 'ask', suggestions: ['Monday'] };
     expect(placedQuestions(ask, [], { text: 'Monday' })[0]).toMatchObject({ answered: true, options: [{ label: 'Monday', on: true }], own: { text: '' } });
     expect(placedQuestions(ask, [], { text: 'Friday' })[0]).toMatchObject({ answered: true, options: [{ on: false }], own: { text: 'Friday' } });
+  });
+
+  it('brings back what was typed when a suggestion is taken off', () => {
+    const ask: NotifyItem = { ...base, ui: 'ask', suggestions: ['Monday', 'Tuesday'] };
+    const typed = withSuggestion(ask, { picks: [], text: 'After the freeze' }, 'Monday');
+    expect(typed.text).toBe('Monday');
+    expect(withSuggestion(ask, withSuggestion(ask, typed, 'Tuesday'), '').text).toBe('After the freeze');
+    expect(strandedWords(ask, typed)).toEqual([]);
   });
 
   it('offers no own words where only the options count', () => {

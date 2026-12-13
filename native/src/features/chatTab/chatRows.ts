@@ -139,16 +139,19 @@ function approvalRow(item: NotifyItem): ChatRow {
 /**
  * Where each approval goes: `[0]` before the first turn, `[n + 1]` after turn n, the last one begun
  * when it was asked. Turns an agent replayed without a time say nothing, so with none timed they
- * all go at the end. One asked before the loaded turns is left out until they are loaded.
+ * all go at the end; what is answered stays above a reply still coming in (one so long that its
+ * start isn't loaded). One asked before the loaded turns is left out until they are loaded.
  */
 function placeApprovals(turns: readonly ChatTurn[], approvals: readonly NotifyItem[], hasEarlier: boolean): ChatRow[][] {
   const placed: ChatRow[][] = Array.from({ length: turns.length + 1 }, () => []);
   if (approvals.length === 0) return placed;
   const starts = turns.map(turn => Date.parse(turn.startedAt ?? turn.divider?.at ?? ''));
   const timed = starts.some(start => !Number.isNaN(start));
+  const replying = turns.at(-1)?.running ?? false;
   for (const item of approvals) {
-    const at = timed ? starts.findLastIndex(start => start <= item.createdAt) + 1 : turns.length;
-    if (at > 0 || !hasEarlier) placed[at].push(approvalRow(item));
+    const untimedAt = replying && item.state !== 'waiting' ? turns.length - 1 : turns.length;
+    const at = timed ? starts.findLastIndex(start => start <= item.createdAt) + 1 : untimedAt;
+    if (at > 0 || !hasEarlier || !timed) placed[at].push(approvalRow(item));
   }
   return placed;
 }
@@ -166,4 +169,9 @@ export function chatRows(turns: readonly ChatTurn[], options: ChatRowOptions): C
   const rows = [...placed[0], ...turns.flatMap((turn, index) => [...cachedTurnRows(turn, index === turns.length - 1, options), ...placed[index + 1]])];
   for (const note of workerNotes(turns, options.workers ?? [])) rows.push({ key: `worker:${note.worker.paneId}`, kind: 'worker', note });
   return rows;
+}
+
+/** What a row can do: offline the chat stays readable and folds open, but a file can't be fetched and no spinner claims work goes on. */
+export function whileLive<T extends { offline?: boolean; onOpenFile?: unknown }>(live: boolean, actions: T): T {
+  return live ? actions : { ...actions, offline: true, onOpenFile: undefined };
 }

@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
@@ -7,12 +7,13 @@ import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
+import { showToast } from '@/ui/toast';
 import { CardSkeleton } from '@/features/home/BoardRows';
 
 import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
-import { useAnswering } from './Answering';
-import { targetPosition } from './answerInPlace';
+import { useAnswering, useWanted } from './Answering';
+import { boxStands, targetPosition } from './answerInPlace';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { useSessionTodoScope } from './useSessionTodoScope';
@@ -28,12 +29,21 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
   const rows = sessionApprovalRows(shared.data, sessionId, Date.now(), todos);
-  const answering = useAnswering(rows.flatMap(row => (row.kind === 'card' ? [row.item] : [])));
+  const cards = rows.flatMap(row => (row.kind === 'card' ? [row.item] : []));
+  const answering = useAnswering(cards);
+  const wanted = useWanted(cards);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     setRefreshing(true);
     void shared.refetch().catch(() => undefined).then(() => setRefreshing(false));
   };
+  // An update reworded what was being typed into: its words stay on the card, for the person to copy.
+  const reworded = answering !== null && !boxStands(answering.item, answering.target.box);
+  const stopAnswering = useEffectEvent(() => {
+    showToast({ message: 'This question changed. Anything you typed is kept on its card.' });
+    answering?.done();
+  });
+  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
   // The composer and the keyboard take the lower half: the question being answered stays above them.
   const list = useRef<LegendListRef>(null);
   const keyboard = useKeyboardVisible();
@@ -45,6 +55,19 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     const timer = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: share }), 80);
     return () => clearTimeout(timer);
   }, [at, share, keyboard]);
+  // A tap on an unfinished Send, once per tap; one made before this tab opened is done with.
+  const tap = wanted?.tap ?? 0;
+  const wantedAt = wanted ? rows.findIndex(row => row.key === wanted.item.id) : -1;
+  const wantedShare = wanted ? targetPosition(wanted.item, wanted) : 0;
+  const seenTap = useRef(tap);
+  useEffect(() => {
+    if (wantedAt < 0 || seenTap.current === tap) return undefined;
+    const timer = setTimeout(() => {
+      seenTap.current = tap;
+      void list.current?.scrollToIndex({ index: wantedAt, animated: true, viewPosition: wantedShare });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [tap, wantedAt, wantedShare, keyboard]);
   const empty = rows.length === 0;
   return (
     <View testID="session-approvals" style={styles.fill}>
@@ -65,6 +88,8 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             getItemType={row => row.kind}
             estimatedItemSize={220}
             recycleItems={false}
+            // A sent card shrinks to two lines: holding the rows below it in place left a gap above them.
+            maintainVisibleContentPosition={false}
             extraData={sessionId}
             refreshing={refreshing}
             onRefresh={refresh}
@@ -76,7 +101,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
           />
         )}
       </SkeletonSwap>
-      {answering ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+      {answering && !reworded ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
   );
 }

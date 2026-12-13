@@ -9,10 +9,9 @@ import { useDaemon } from '@/daemon';
 import { useAutocorrectInputProps } from '@/features/composer/autocorrectPreference';
 import { isDemoProfile } from '@/features/demo/demoHost';
 import { explainDemoLimit } from '@/features/demo/explainDemoLimit';
-import { addBoxPath, setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
+import { setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
 import { AttachSheet } from '@/features/upload/AttachSheet';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
-import { useUploads } from '@/features/upload/useUploads';
 import { DictationKeys } from '@/features/voice/DictationKeys';
 import { DictationMic, RecordingTime } from '@/features/voice/DictationMic';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '@/features/voice/DictationSheets';
@@ -20,11 +19,12 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { ownWordsBox, targetLabel, type AnswerTarget } from './answerInPlace';
+import { replacedPick, targetLabel, type AnswerTarget } from './answerInPlace';
+import { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
 /**
- * The Session's composer while it types an answer: the chat's box, with a chip that names the
+ * The composer of a Session's Approvals tab while it types an answer: the chat's box, with a chip that names the
  * question and a check in place of Send. The words are kept on the approval as they are typed, and
  * go when its card's Send is pressed. Mount it with a `key` of its target, so each box gets the keyboard.
  */
@@ -34,22 +34,20 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const { profile } = useDaemon();
   const reply = useApprovalReply(item);
   const text = boxText(reply.draft, target.box);
-  const voice = useReplyVoice(reply.card, target.box);
+  // Words of the person's own stand in place of a pick; an option's own words belong to it.
+  const replaces = replacedPick(item, target);
+  const voice = useReplyVoice(reply.card, target.box, replaces);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
-  const uploads = useUploads(item.source.paneId ?? '', path => addBoxPath(reply.card, path, target.box));
+  const uploads = useReplyUploads(reply.card, item.source.paneId);
+  const receipts = uploads.receipts.filter(receipt => receipt.target?.box === target.box);
   const [attaching, setAttaching] = useState(false);
   const dictating = voice.phase !== 'idle';
   const recording = voice.phase === 'listening';
-  const copying = uploads.receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
-  const ready = !copying && (dictating || Boolean(text.trim()));
-  // Words of the person's own stand in place of a pick; an option's own words belong to it.
-  const replacePick = () => {
-    if (target.box === ownWordsBox(item, target.at) && reply.picks[target.at]) reply.pick(target.at, '');
-  };
+  const ready = dictating || receipts.length > 0 || Boolean(text.trim());
+  // Closing ends a recording and keeps its words (useReplyVoice), and a file on its way still lands on the card.
   const keep = () => {
-    replacePick();
-    if (dictating) voice.finish();
+    if (!dictating) setBoxText(reply.card, target.box, text, replaces);
     onDone();
   };
   const ripple = { color: chat.border, borderless: true, radius: 22 };
@@ -57,11 +55,11 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     <View testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
       <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
         <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target)}</Text>
-        <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={() => { if (dictating) voice.finish(); onDone(); }} style={styles.chipClose}>
+        <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={onDone} style={styles.chipClose}>
           <Icon ios="xmark" android="close" size={13} color={colors.accentText} />
         </Pressable>
       </View>
-      <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
+      <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
       <TextInput
         {...autocorrect}
         testID="answer-input"
@@ -71,9 +69,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
         onChangeText={next => {
-          if (dictating) return;
-          if (next.trim()) replacePick();
-          setBoxText(reply.card, target.box, next);
+          if (!dictating) setBoxText(reply.card, target.box, next, replaces);
         }}
         editable={!dictating}
         multiline
@@ -99,7 +95,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
       {sheets.saved ? <VoiceSavedNotice /> : null}
       {voice.error ? <VoiceMessage testID="answer-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source)} />
+      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, replaces)} />
       {uploads.pickError ? <Text testID="answer-attach-error" variant="footnote" tone="danger" onPress={uploads.clearPickError}>{uploads.pickError}</Text> : null}
     </View>
   );
