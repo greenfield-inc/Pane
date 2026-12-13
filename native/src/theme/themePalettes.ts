@@ -122,6 +122,8 @@ const CHAT_TOKENS = {
   danger: '--color-status-error',
   // The theme's error colour as a faint tint (set below).
   dangerSoft: '--color-status-error',
+  // Behind a file or skill named in a sent message: the text colour as a tint (set below).
+  mark: '--color-text-primary',
 } as const satisfies Record<string, Source>;
 
 type ChatColors = { -readonly [Key in keyof typeof CHAT_TOKENS]: string };
@@ -151,6 +153,9 @@ export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surface
 
 /** How strongly a danger tint (an error banner) shows the theme's error colour. */
 const DANGER_SOFT_ALPHA = 0.12;
+
+/** How strongly a file or skill name's mark shows the text colour, as the desktop's `.chat-mark` does. */
+const MARK_ALPHA = 0.13;
 
 /** How much of the theme's amber tints a card of what waits on you. */
 const WAITING_TINT = 0.09;
@@ -236,6 +241,7 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   chat.mutedForeground = readableOn(chat.mutedForeground, chat.foreground, chatSurfaces);
   chat.danger = readableOn(chat.danger, chat.foreground, chatSurfaces);
   chat.dangerSoft = withOpacity(chat.danger, DANGER_SOFT_ALPHA);
+  chat.mark = withOpacity(chat.foreground, MARK_ALPHA);
   chat.primary = fillUnder(chat.primary, chat.onPrimary);
 
   return { theme, scheme, colors, terminal, chat, machine, syntax };
