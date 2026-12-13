@@ -1,7 +1,7 @@
-import { agentConfig, agentLabel } from '../../../shared/agents';
-import { plainProfileAgent } from '../../../shared/agentProfiles';
+import { agentConfig, agentLabel } from './agents';
+import { plainProfileAgent } from './agentProfiles';
 
-export { profileDisplayName } from '../../../shared/agentProfiles';
+export { profileDisplayName } from './agentProfiles';
 
 /**
  * What a Session's or profile's avatar shows (T-63): a picture when it has one, else a profile's

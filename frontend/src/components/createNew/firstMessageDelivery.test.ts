@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentTerminalCommand } from '../../../../shared/agents';
 import { AGENT_FARM_RESUME } from '../../../../shared/types/customCommandResume';
-import { imagesBlocked, opensInChat, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { imagesBlocked, opensInChat, textBlocked, type FirstMessageTarget } from '../../../../shared/newSession/firstMessageDelivery';
 
 const here: FirstMessageTarget = {
   here: true, machineName: 'This computer', runtimes: { distributions: [], promptAtLaunch: true, chatTabs: true },

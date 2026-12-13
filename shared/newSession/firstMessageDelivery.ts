@@ -1,6 +1,6 @@
-import { agentConfig, agentLabel, agentTerminalCommand, isConfiguredAgent } from '../../../../shared/agents';
-import { isStandardCustomResume, type CustomCommandResume } from '../../../../shared/types/customCommandResume';
-import type { SessionRuntimes } from '../../../../shared/types/orchestrationSession';
+import { agentConfig, agentLabel, agentTerminalCommand, isConfiguredAgent } from '../agents';
+import { isStandardCustomResume, type CustomCommandResume } from '../types/customCommandResume';
+import type { SessionRuntimes } from '../types/orchestrationSession';
 
 /**
  * Whether Create New (T-63) can deliver a Session's first message before it creates the Session:

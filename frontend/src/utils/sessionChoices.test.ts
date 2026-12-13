@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentFarmProfileEntry } from '../../../shared/types/agentFarmProfiles';
-import { filterSessionChoices, modelDisplayName, sessionChoiceInput, sessionChoices } from './sessionChoices';
+import { filterSessionChoices, modelDisplayName, sessionChoiceInput, sessionChoices } from '../../../shared/newSession/sessionChoices';
 
 const profile = (ref: string, harness = 'claude', extra: Partial<AgentFarmProfileEntry> = {}): AgentFarmProfileEntry => ({
   ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden: ref.startsWith('pane/'), ...extra,

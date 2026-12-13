@@ -5,7 +5,7 @@ import { CONFIGURED_AGENT_IDS, agentConfig, agentLabel, isConfiguredAgent } from
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { nextOrchestrationSessionName, type OrchestrationSessionCreateInput, type SessionRuntimes } from '../../../../shared/types/orchestrationSession';
+import { nextOrchestrationSessionName, type SessionRuntimes } from '../../../../shared/types/orchestrationSession';
 import type { ProjectEnvironment } from '../../../../shared/types/panels';
 import { DEFAULT_SESSION_PROFILE } from '../../../../shared/types/sessionProfile';
 import { DEFAULT_PANE_CHAT_AGENT, newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
@@ -38,14 +38,15 @@ import {
   type RepositoryOption,
 } from '../../utils/newOnMachine';
 import { openAfterSwitch, openCreatedSession } from '../../utils/openAfterSwitch';
-import { modelDisplayName, sessionChoiceInput, sessionChoices, type SessionChoice } from '../../utils/sessionChoices';
+import { modelDisplayName, sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { useMainAreaHost } from './mainAreaHostStore';
-import { profileDisplayName } from '../../utils/profileAvatar';
+import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
-import { rememberedLaunchDefaults, settingsResume } from './sessionResume';
+import { chosenTo, createBlockedReason, launchAgent, recentSessions, sessionCreateInput, sessionLaunch } from '../../../../shared/newSession/newSession';
+import { rememberedLaunchDefaults, settingsResume } from '../../../../shared/newSession/sessionResume';
 import { CreatePaneForm, type CreatePaneFooterState } from '../CreateSessionDialog';
 import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
@@ -66,7 +67,7 @@ import {
   type ImageAttachment,
 } from './createNewMemory';
 import { ToField } from './ToField';
-import { imagesBlocked, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { imagesBlocked, type FirstMessageTarget } from '../../../../shared/newSession/firstMessageDelivery';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
@@ -171,9 +172,6 @@ const COMPOSER_TYPING_RING = 'has-[:is(input[type=text],textarea):focus]:ring-2 
 const CONTROL_SELECT = 'h-8 min-w-0 max-w-[16rem] rounded-md border border-border-primary bg-bg-primary pl-2 pr-7 text-sm text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive';
 /** The soft surface the composer and its cards sit on: a large radius and a shadow instead of a border. */
 const SOFT_SURFACE = 'rounded-[20px] bg-surface-primary shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.07)] ring-1 ring-border-secondary';
-
-/** How many recent Sessions the page shows under the composer. */
-const RECENT_SESSIONS = 3;
 
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
 const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|autopilot|loops|approvals|mission-control)$)/;
@@ -367,30 +365,17 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     pins,
   }), [environment, wsl, profilesRead, profilesUnavailable, pins]);
   const [toKey, setToKey] = useState<string | null>(() => rememberedTo());
-  const startKey = `agent:${config?.defaultOrchestratorAgent ?? ''}`;
-  const usable = (choice: SessionChoice | undefined) => choice && !choice.disabledReason ? choice : undefined;
-  // While the profiles are still being read, a remembered profile shows as itself rather than
-  // Claude; its agent comes from the profile when the Session is created.
   const profilesLoading = profilesRead === null || (!profilesRead.list && !profilesRead.error);
-  const rememberedProfile = profilesLoading && toKey?.startsWith('profile:') && !profilesUnavailable
-    ? { key: toKey, group: 'profiles' as const, label: profileDisplayName(toKey.slice('profile:'.length)), detail: toKey.slice('profile:'.length), agent: '', profileRef: toKey.slice('profile:'.length) }
-    : undefined;
-  const to = usable(choices.find(choice => choice.key === toKey))
-    ?? rememberedProfile
-    ?? usable(choices.find(choice => choice.key === startKey || (!choice.profileRef && choice.agent === config?.defaultOrchestratorAgent)))
-    ?? choices.find(choice => !choice.disabledReason);
-  const profilesStatus = profilesRead === null || (!profilesRead.list && !profilesRead.error) ? `Reading ${machine?.current ? 'this computer' : machine?.name ?? 'the machine'}'s profiles…`
-    : profilesRead.error ? `Profiles unavailable: ${profilesRead.error}`
-      : profilesRead.list?.error && !choices.some(choice => choice.group === 'profiles') ? profilesRead.list.error
+  const to = chosenTo({ choices, toKey, defaultAgent: config?.defaultOrchestratorAgent, profilesLoading: profilesLoading && !profilesUnavailable });
+  const profilesStatus = profilesLoading ? `Reading ${machine?.current ? 'this computer' : machine?.name ?? 'the machine'}'s profiles…`
+    : profilesRead?.error ? `Profiles unavailable: ${profilesRead.error}`
+      : profilesRead?.list?.error && !choices.some(choice => choice.group === 'profiles') ? profilesRead.list.error
         : null;
   // Model: a profile decides its own, so only plain Claude or Codex shows one (T-63 build 17, item 2).
   const shownModel = to && !to.profileRef ? agentConfig(to.agent)?.chat?.profileModel : undefined;
   // The last few Sessions, under the composer; one that belongs to a to-do is shown with it, not here.
   const sessionList = useOrchestrationSessionStore(state => state.sessions);
-  const recentSessions = useMemo(() => sessionList
-    .filter(session => !session.archived && session.todoNumber === undefined)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, RECENT_SESSIONS), [sessionList]);
+  const recents = useMemo(() => recentSessions(sessionList), [sessionList]);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -401,23 +386,22 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // agent's defaults, which main fills in; with a first message, a default custom resume is left
   // out, since a resumed conversation can't take one. An edited launch command takes its resume
   // template from Settings, as Create New has no resume options (build 8).
-  const agent = to?.agent || (config?.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT);
+  const agent = launchAgent(to, config?.defaultOrchestratorAgent);
   const shownLaunch = { launchCommand: launchEdited.current ? settings.launchCommand : defaultLaunch(config, isConfiguredAgent(agent) ? agent : DEFAULT_PANE_CHAT_AGENT).launchCommand };
   const text = message.trim();
-  const launch: Pick<OrchestrationSessionCreateInput, 'launchCommand' | 'customResume'> = to?.profileRef ? { launchCommand: '', customResume: null }
-    : launchEdited.current ? { launchCommand: settings.launchCommand, customResume: settingsResume(config, settings.launchCommand) }
-      : text || images.length > 0 ? { customResume: null } : {};
+  const launch = sessionLaunch({
+    to, hasMessage: !!text || images.length > 0,
+    edited: launchEdited.current ? { launchCommand: settings.launchCommand, customResume: settingsResume(config, settings.launchCommand) } : undefined,
+  });
   const deliveryTarget: FirstMessageTarget = {
     here: !onOtherMachine, machineName: machine?.name ?? 'the machine', runtimes, chatTabsHere: config?.chatTabsEnabled === true, wsl, agent,
     profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? shownLaunch.launchCommand, customResume: launch.customResume ?? null,
   };
   // Images go with the first message through the new Session's chat; text rides on the create.
   const attachBlocked = imagesBlocked(deliveryTarget);
-  const createBlocked = machineUnavailable
-    ?? (readingImages > 0 ? 'Reading the attached images…' : undefined)
-    ?? (images.length > 0 ? attachBlocked : undefined)
-    ?? (text && launch.customResume && !to?.profileRef ? 'A Session that resumes with a custom command can\'t take a first message. Its resume template comes from Settings › AI Agents: change the launch command in More options, or remove the message.' : undefined)
-    ?? (text && images.length === 0 ? textBlocked(deliveryTarget) : undefined);
+  const createBlocked = createBlockedReason({
+    machineUnavailable, readingImages: readingImages > 0, hasImages: images.length > 0, hasText: !!text, to, launch, target: deliveryTarget,
+  });
 
   // Pane: a project on the Run on machine, then CreatePaneForm's own fields.
   const [chosenRepository, setChosenRepository] = useState<{ machineId: string; id: number; name: string } | null>(null);
@@ -491,17 +475,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     setError(null);
     const typedName = name.trim();
     const sendImages = images.length > 0;
-    const input: Omit<OrchestrationSessionCreateInput, 'name'> = {
-      ...sessionChoiceInput(to),
-      isPinned: settings.startPinned,
-      goal: settings.goal.trim() || undefined,
-      ...launch,
-      profile: settings.profile,
-    };
-    if (wsl) {
-      input.runtime = 'wsl';
-      input.wslDistribution = wslDistribution;
-    }
+    const input = sessionCreateInput({
+      to, startPinned: settings.startPinned, goal: settings.goal, launch, profile: settings.profile, wslDistribution: wslDistribution || undefined,
+    });
     // A message with images goes through the chat once it's open; text alone rides with the create.
     const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
     if (opening) input.openingPrompt = opening;
@@ -735,11 +711,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}
       {error ? <p role="alert" className="px-1 text-sm text-status-error">{error}</p>
         : createBlocked && <p role="status" data-testid="create-new-blocked" className="px-1 text-sm text-text-secondary">{createBlocked}</p>}
-      {recentSessions.length > 0 && (
+      {recents.length > 0 && (
         <section aria-labelledby={`${formId}-recent`} className="pt-10">
           <h2 id={`${formId}-recent`} className="mb-1.5 px-3 text-[13px] font-medium text-text-tertiary">Recent Sessions</h2>
           <ul className="space-y-0.5">
-            {recentSessions.map(session => (
+            {recents.map(session => (
               <li key={session.id} className="min-w-0">
                 <button type="button" disabled={busy} data-testid={`create-new-recent-${session.id}`}
                   onClick={() => { onClose(); void openCreatedSession(session.id); }}

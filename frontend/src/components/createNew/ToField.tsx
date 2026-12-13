@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
-import { filterSessionChoices, type SessionChoice } from '../../utils/sessionChoices';
+import { filterSessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isImeComposing } from '../../utils/ime';
 

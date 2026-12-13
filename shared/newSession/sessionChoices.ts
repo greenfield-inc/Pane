@@ -1,8 +1,8 @@
-import { agentConfig, agentLabel, isConfiguredAgent } from '../../../shared/agents';
-import type { AgentFarmProfileEntry } from '../../../shared/types/agentFarmProfiles';
-import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
-import { profileEntryName } from '../../../shared/agentProfiles';
-import { pinnedFirst } from '../components/profiles/profilePins';
+import { agentConfig, agentLabel, isConfiguredAgent } from '../agents';
+import type { AgentFarmProfileEntry } from '../types/agentFarmProfiles';
+import type { OrchestrationSessionCreateInput } from '../types/orchestrationSession';
+import { profileEntryName } from '../agentProfiles';
+import { pinnedFirst } from '../profilePins';
 
 /**
  * What Create New's To offers (T-63), in this order: Claude and Codex on their own, the machine's
