@@ -31,6 +31,13 @@ export function useItemOfCard(): (card: string) => NotifyItem | undefined {
   return card => itemOfCard(profile.id, card, latest.current ?? []);
 }
 
+/** Reads an approval's state as it is when called, on the computer the phone was on at this render. */
+export function useApprovalState(): (itemId: string) => NotifyItem['state'] | undefined {
+  const queryClient = useQueryClient();
+  const { profile } = useDaemon();
+  return itemId => queryClient.getQueryData<NotifySharedState>([profile.id, SNAPSHOT])?.items.find(item => item.id === itemId)?.state;
+}
+
 /**
  * Answers, Undo and the rest; the host fills in this phone's name as the sender. Each stays
  * pending until the snapshot refetches, so an Undo shows as pending until the host confirms it,

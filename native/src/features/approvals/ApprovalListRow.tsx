@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, type ReactNode, type RefObject } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
@@ -52,7 +52,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 }) {
   const { colors } = useTheme();
   const answer = useSendAnswer(item, useApprovalReply(item), machine);
-  const undoPart = useUndoInView(item.id, canAnswer);
+  const undoPart = useUndoInView(item.id, canAnswer && held);
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
@@ -70,7 +70,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
       below={canAnswer || held ? (
-        <View ref={undoPart} collapsable={false}>
+        <View>
           <View style={[styles.chips, held && styles.hidden]} pointerEvents={held ? 'none' : 'auto'} accessibilityElementsHidden={held} importantForAccessibility={held ? 'no-hide-descendants' : 'auto'}>
             {offered.kind === 'open'
               ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
@@ -78,7 +78,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
                 <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.sendPicks([label]))} />
               ))}
           </View>
-          {held ? <HeldAnswer testID={row.testID} place={place} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
+          {held ? <HeldAnswer undoPart={undoPart} testID={row.testID} place={place} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
         </View>
       ) : undefined}
     >
@@ -91,7 +91,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 }
 
 /** Over an answered row's buttons: what was sent, where they were, and Undo at the far end, away from a second tap. */
-function HeldAnswer({ place, title, summary, undoing, onUndo, onEnd, testID }: { place: string; title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
+function HeldAnswer({ undoPart, place, title, summary, undoing, onUndo, onEnd, testID }: { undoPart: RefObject<View | null>; place: string; title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
   const { colors } = useTheme();
   const end = useEffectEvent(onEnd);
   useEffect(() => {
@@ -104,7 +104,7 @@ function HeldAnswer({ place, title, summary, undoing, onUndo, onEnd, testID }: {
       <Icon ios="checkmark" android="check" size={16} color={colors.success} />
       <Text testID={`${testID}-held`} variant="callout" numberOfLines={1} style={[styles.fill, styles.bold, { color: colors.success }]}>{summary?.trim() || 'Sent'}</Text>
       {onUndo ? (
-        <Pressable testID={`${testID}-undo`} accessibilityRole="button" accessibilityLabel={`Undo, ${title}`} accessibilityState={{ disabled: undoing, busy: undoing }} disabled={undoing} hitSlop={12} {...undo}>
+        <Pressable ref={undoPart} testID={`${testID}-undo`} accessibilityRole="button" accessibilityLabel={`Undo, ${title}`} accessibilityState={{ disabled: undoing, busy: undoing }} disabled={undoing} hitSlop={12} {...undo}>
           <Text variant="callout" tone={undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text>
         </Pressable>
       ) : null}

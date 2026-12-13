@@ -10,11 +10,12 @@ interface Shown { message: string; duration?: number; action?: { onPress: () => 
 const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; shown: Shown[]; undone: unknown[]; by: string[]; send: () => Promise<unknown> } => ({ failures: [], dismissed: [], shown: [], undone: [], by: [], send: () => Promise.resolve() }));
 
 const spoken = vi.hoisted((): string[] => []);
-const seen = vi.hoisted((): { undo: boolean } => ({ undo: false }));
+const seen = vi.hoisted((): { undo: boolean; state: NotifyItem['state'] | undefined } => ({ undo: false, state: undefined }));
 vi.mock('./undoInView', () => ({ undoInView: (id: string) => id === 'q1' && seen.undo }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (line: string) => void spoken.push(line) } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
 vi.mock('@/features/notify/hooks', () => ({
+  useApprovalState: () => (id: string) => (id === 'q1' ? seen.state : undefined),
   useNotifyCommand: () => ({ isPending: false, mutateAsync: () => { phone.by.push('connection'); return phone.send(); } }),
   useMachineNotifyCommand: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: () => { phone.by.push(String(machine?.id)); return phone.send(); } }),
   useUndoAnswer: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: (id: string) => { phone.undone.push([machine?.id, id]); return Promise.resolve(); } }),
@@ -29,7 +30,7 @@ const clear = vi.fn();
 // SAFETY: sending reads the draft and clears it, nothing else.
 const reply = { read: () => ({ answer: { picks: ['Approve'] }, sent: { picks: ['Approve'], text: '' } }), clear } as unknown as ApprovalReply;
 
-beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [] }); clear.mockClear(); spoken.length = 0; seen.undo = false; });
+beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [] }); clear.mockClear(); spoken.length = 0; seen.undo = false; seen.state = undefined; });
 afterEach(() => { useSendAnswer(item, reply).undo(); useSendAnswer({ ...item, id: 'q2' }, reply).undo(); vi.useRealTimers(); });
 
 it('does not say an answer failed when the connection dropped before the computer confirmed it', async () => {
@@ -127,4 +128,45 @@ it('reads out the answer, and that it can be undone, where no toast does', async
   useSendAnswer({ ...item, id: 'q2' }, reply).sendPicks(['Approve']);
   await vi.advanceTimersByTimeAsync(2_000);
   expect(spoken).toHaveLength(1);
+});
+
+it('brings up no toast when the approval’s own Undo goes with under half a second left', async () => {
+  vi.useFakeTimers();
+  phone.send = () => Promise.resolve();
+  seen.undo = true;
+  useSendAnswer(item, reply).sendPicks(['Approve']);
+  await vi.advanceTimersByTimeAsync(2_600);
+  seen.undo = false;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(phone.shown).toEqual([]);
+  expect(spoken).toHaveLength(1);
+});
+
+it('brings up no toast, and takes one away, once the approval is no longer sent', async () => {
+  vi.useFakeTimers();
+  phone.send = () => Promise.resolve();
+  Object.assign(seen, { undo: true, state: 'sent' });
+  useSendAnswer(item, reply).sendPicks(['Approve']);
+  await vi.advanceTimersByTimeAsync(1_000);
+  Object.assign(seen, { undo: false, state: 'answered' });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(phone.shown).toEqual([]);
+  expect(spoken).toHaveLength(1);
+  seen.state = 'sent';
+  useSendAnswer(item, reply).sendPicks(['Approve']);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(phone.shown).toHaveLength(1);
+  seen.state = 'answered';
+  await vi.advanceTimersByTimeAsync(100);
+  expect(phone.dismissed).toEqual([1]);
+});
+
+it('still offers Undo when the list could not be read again and says the approval waits', async () => {
+  vi.useFakeTimers();
+  phone.send = () => Promise.resolve();
+  seen.state = 'waiting';
+  useSendAnswer(item, reply).sendPicks(['Approve']);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(phone.shown).toHaveLength(1);
+  expect(phone.dismissed).toEqual([]);
 });
