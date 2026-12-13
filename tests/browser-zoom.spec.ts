@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
+import { evaluateInMain, isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
 
 // A browser tab's zoom, end to end in a real, isolated Pane: a page whose own viewer fits a very tall
 // mock-up to the window's height is zoomed until its text is readable, by the toolbar, the keys and a pinch.
@@ -42,7 +42,7 @@ function serve(): Promise<{ server: Server; origin: string }> {
 /** Runs code in the browser tab's page whose address starts with `url`. */
 function inPage<Value>(app: ElectronApplication, url: string, code: string): Promise<Value> {
   // SAFETY: each caller names the JSON value its code returns.
-  return app.evaluate(({ webContents }, [address, source]) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.executeJavaScript(source), [url, code] as const) as Promise<Value>;
+  return evaluateInMain(app, ({ webContents }, [address, source]) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.executeJavaScript(source), [url, code] as const) as Promise<Value>;
 }
 
 interface Shown { scale: number; left: number; top: number; right: number; bottom: number; width: number; height: number }
@@ -51,19 +51,16 @@ const shown = (app: ElectronApplication, url: string) => inPage<Shown>(app, url,
 
 /** Presses a key with Electron's own input, which main hears as it hears the person's. */
 function press(app: ElectronApplication, where: 'window' | string, keyCode: string, modifiers: Array<'meta' | 'control' | 'shift'>): Promise<void> {
-  return app.evaluate(({ webContents }, [target, key, held]) => {
+  return evaluateInMain(app, ({ webContents }, [target, key, held]) => {
     const contents = webContents.getAllWebContents().find(candidate => (target === 'window' ? candidate.getType() === 'window' && !candidate.getURL().includes('notify.html') : candidate.getType() === 'webview' && candidate.getURL().startsWith(target)));
     contents?.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: [...held] });
     contents?.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers: [...held] });
   }, [where, keyCode, modifiers] as const);
 }
 
-/**
- * Turns the wheel over the middle of the page, turn by turn as a wheel does: one huge turn can be cut short.
- * One call for the whole run: of many small ones Playwright now and then loses an answer ("garbage collected").
- */
+/** Turns the wheel over the middle of the page, turn by turn as a wheel does: one huge turn can be cut short. */
 function turnWheel(app: ElectronApplication, url: string, turn: { deltaX: number; deltaY: number; modifiers: Array<'control'> }, turns: number): Promise<void> {
-  return app.evaluate(async ({ webContents }, [address, input, count]) => {
+  return evaluateInMain(app, async ({ webContents }, [address, input, count]) => {
     const contents = webContents.getAllWebContents().find(candidate => candidate.getType() === 'webview' && candidate.getURL().startsWith(address));
     if (!contents) throw new Error(`no page at ${address}`);
     const [width, height] = await contents.executeJavaScript('[innerWidth, innerHeight]');
@@ -74,12 +71,12 @@ function turnWheel(app: ElectronApplication, url: string, turn: { deltaX: number
   }, [url, turn, turns] as const);
 }
 
-const windowZoom = (app: ElectronApplication) => app.evaluate(({ webContents }) => webContents.getAllWebContents().find(contents => contents.getType() === 'window' && !contents.getURL().includes('notify.html'))?.getZoomLevel());
+const windowZoom = (app: ElectronApplication) => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents().find(contents => contents.getType() === 'window' && !contents.getURL().includes('notify.html'))?.getZoomLevel());
 
 /** Not Playwright's screenshot: its clipped capture of the window puts a zoomed page in it back to 100%. */
 async function shot(app: ElectronApplication, name: string): Promise<void> {
   if (!SHOTS) return;
-  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('notify.html'))?.webContents.capturePage())?.toPNG().toString('base64') ?? '');
+  const png = await evaluateInMain(app, async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('notify.html'))?.webContents.capturePage())?.toPNG().toString('base64') ?? '');
   writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(png, 'base64'));
 }
 
@@ -189,7 +186,7 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
 
     // The keys, with focus in the page: its zoom changes and the window's doesn't.
     const before = await windowZoom(app);
-    await app.evaluate(({ webContents }, address) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.focus(), url);
+    await evaluateInMain(app, ({ webContents }, address) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.focus(), url);
     await press(app, url, '=', [mod]);
     await expect(percent).toHaveText('125%');
     await press(app, url, '=', [mod]);
@@ -262,7 +259,7 @@ test('a browser tab streamed from another computer zooms there, and clicks land 
   const A = await launchIsolated(host, baseURL);
   try {
     await finishFirstRun(A.page);
-    await A.app.evaluate(({ session }, proxy) => session.fromPartition('persist:pane-browser').setProxy({ proxyRules: proxy }), `http=${new URL(origin).host}`);
+    await evaluateInMain(A.app, ({ session }, proxy) => session.fromPartition('persist:pane-browser').setProxy({ proxyRules: proxy }), `http=${new URL(origin).host}`);
     await expect.poll(() => runpane(host, ['sessions', 'list', '--json']).then(() => true, () => false), { timeout: 30_000 }).toBe(true);
     await runpane(host, ['repos', 'add', '--path', repo, '--yes', '--json']);
     // SAFETY: `panes create --json` prints its items with these fields.
@@ -342,7 +339,7 @@ test('a browser tab streamed from another computer zooms there, and clicks land 
       const pageWidth = () => inPage<number>(A.app, url, 'innerWidth');
       // A narrower window on B, so the page's size says whose it is.
       const own = await pageWidth();
-      await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('notify.html'))?.setContentSize(1_000, 700));
+      await evaluateInMain(B.app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('notify.html'))?.setContentSize(1_000, 700));
       await expect.poll(pageWidth, { timeout: 15_000 }).toBeLessThan(own - 50);
       const narrow = await pageWidth();
       await B.page.getByRole('button', { name: 'Home', exact: true }).first().click();
