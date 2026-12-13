@@ -9,7 +9,7 @@ import { symbolOn, useTheme } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
-import { InColumn } from './wideLayout';
+import { InColumn, useWideLayout } from './wideLayout';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
 import { nativeMenuItems } from './stripNativeMenu';
 import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
@@ -87,7 +87,9 @@ export function ControlStrip({ children, more, group }: { children?: ReactNode; 
   const window = useWindowDimensions();
   const wide = window.width > window.height;
   const store = use(StripStoreContext);
-  if (!useControlStrip()) return null;
+  // Home drawn over this screen covers all but its edge: its buttons would show through beside Home.
+  const covered = useWideLayout(state => state.homeOver);
+  if (!useControlStrip() || covered) return null;
   const content: StripContent = { top: children, more, group: group ?? [] };
   if (store) return <Hosted store={store} content={content} />;
   return <Zones content={content} top={wide ? STRIP_TOP_INNER : STRIP_TOP} />;
