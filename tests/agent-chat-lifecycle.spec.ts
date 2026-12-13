@@ -60,74 +60,137 @@ test('keeps resource and future content visible after transcript replay', async 
   expect(errors).toEqual([]);
 });
 
-/**
- * Commits a focused native select's option by type-ahead. On macOS the arrow
- * key before it opened the platform picker, and Enter commits and closes it.
- * On Linux and Windows the select stays closed, type-ahead commits at once, and
- * Enter would open the picker, which then takes the Tab that follows.
- */
-async function pickWithTypeAhead(page: Page, key: string) {
-  await page.keyboard.press(key);
-  if (process.platform === 'darwin') await page.keyboard.press('Enter');
-}
-
-test('combines configuration on narrow screens and preserves host option values', async ({ page }, testInfo) => {
+async function openComposer(page: Page) {
   const fixture = path.resolve('tests/fixtures/agent-chat-lifecycle.tsx');
   await page.route('**/agent-chat-configuration.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.goto('/agent-chat-configuration.html?configuration');
-  if (testInfo.project.name === 'desktop') {
-    await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Conversation configuration', exact: true })).toBeHidden();
-  }
-  await page.setViewportSize({ width: 320, height: 844 });
-  await page.getByRole('textbox', { name: 'Message agent' }).fill('Retained configuration draft');
-  const trigger = page.getByRole('button', { name: 'Conversation configuration', exact: true });
-  await expect(trigger).toBeVisible();
-  await expect(trigger).toContainText('Sonnet 5.5 · High');
-  await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Conversation configuration' })).toBeEnabled();
+}
+
+test('configures model and effort by keyboard without changing a draft or host values', async ({ page }, testInfo) => {
+  if (testInfo.project.name === 'phone') await page.setViewportSize({ width: 320, height: 844 });
+  await openComposer(page);
+  const editor = page.getByRole('textbox', { name: 'Message agent' });
+  await editor.fill('Retained configuration draft');
+  const trigger = page.getByRole('button', { name: 'Conversation configuration' });
+  await expect(trigger).toHaveAccessibleDescription('Sonnet 5.5 · High');
+  await expect(trigger).toContainText('Sonnet 5.5', { useInnerText: true });
   await trigger.click();
-  await expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
   const menu = page.getByRole('dialog', { name: 'Conversation configuration' });
-  const model = menu.getByRole('combobox', { name: 'Model', exact: true });
-  const effort = menu.getByRole('combobox', { name: 'Effort', exact: true });
-  await expect(model).toBeFocused();
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  const model = menu.getByRole('radiogroup', { name: 'Model' });
+  const effort = menu.getByRole('radiogroup', { name: 'Effort' });
+  await expect(model.getByRole('radio', { name: 'Sonnet 5.5', checked: true })).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(model).toBeFocused();
-  await pickWithTypeAhead(page, 'o');
-  await expect(model).toHaveValue('opus');
-  await expect(trigger).toContainText('Opus 5.5 · High');
-  await expect.poll(() => page.evaluate(() => window.qaConfigurationCalls)).toEqual([{ id: 'model', value: 'opus' }]);
+  const opus = model.getByRole('radio', { name: 'Opus 5.5' });
+  await expect(opus).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(opus).toBeChecked();
+  await expect(trigger).toHaveAccessibleDescription('Opus 5.5 · High');
   await page.keyboard.press('Tab');
-  await expect(effort).toBeFocused();
+  await expect(effort.getByRole('radio', { name: 'High', checked: true })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(model).toBeFocused();
+  await expect(opus).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(effort).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(effort).toBeFocused();
-  await pickWithTypeAhead(page, 'l');
-  await expect(effort).toHaveValue('low');
-  await expect(trigger).toContainText('Opus 5.5 · Low');
-  await expect.poll(() => page.evaluate(() => window.qaConfigurationCalls)).toEqual([{ id: 'model', value: 'opus' }, { id: 'effort', value: 'low' }]);
+  await page.keyboard.press('ArrowRight');
+  const low = effort.getByRole('radio', { name: 'Low' });
+  await expect(low).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(low).toBeChecked();
+  await expect(trigger).toHaveAccessibleDescription('Opus 5.5 · Low');
+  expect(await page.evaluate(() => window.qaConfigurationCalls)).toEqual([
+    { panel: 'qa-dom', generation: 1, id: 'model', value: 'opus' },
+    { panel: 'qa-dom', generation: 1, id: 'effort', value: 'low' },
+  ]);
   await page.screenshot({ path: testInfo.outputPath('combined-configuration-open.png') });
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
   await trigger.click();
-  await expect(model).toBeFocused();
+  await expect(opus).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('textbox', { name: 'Message agent' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Composer actions' })).toBeFocused();
   await trigger.click();
   await page.keyboard.press('Tab');
-  await expect(effort).toBeFocused();
+  await expect(low).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeFocused();
+  await expect(editor).toHaveValue('Retained configuration draft');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('combined-configuration-closed.png') });
+});
+
+test('uploads an image from the menu or editor shortcut and retries an unconfirmed delivery unchanged', async ({ page }) => {
+  await openComposer(page);
+  const editor = page.getByRole('textbox', { name: 'Message agent' });
+  const send = page.getByRole('button', { name: 'Send message' });
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  const image = { name: 'drawing.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64') };
+  await expect(send).toBeDisabled();
+  await page.getByRole('button', { name: 'Composer actions' }).click();
+  const upload = page.getByRole('menuitem', { name: 'Upload image' });
+  await expect(upload).toBeFocused();
+  const picker = page.waitForEvent('filechooser');
+  await upload.press('Enter');
+  await (await picker).setFiles(image);
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(page.getByText('drawing.png', { exact: true })).toBeVisible();
+  await expect(send).toBeEnabled();
+  await page.getByRole('button', { name: 'Remove attachment' }).click();
+  await expect(send).toBeDisabled();
+
+  const shortcut = page.waitForEvent('filechooser');
+  await editor.press(test.info().project.name === 'phone' ? 'Control+u' : 'Meta+u');
+  await (await shortcut).setFiles(image);
+  await editor.fill('Review this');
+  await page.getByRole('button', { name: 'Composer actions' }).click();
+  await page.getByRole('menuitem', { name: 'Refresh conversation' }).click();
+  await expect.poll(() => page.evaluate(() => window.qaReadCount())).toBe(2);
+  await expect(editor).toHaveValue('Review this');
+  await expect(page.getByRole('button', { name: 'Remove attachment' })).toBeVisible();
+  await send.click();
+  await expect(editor).toHaveValue('Review this');
+  await expect(editor).not.toBeEditable();
+  await expect(send).toBeDisabled();
+  await expect(page.getByRole('img', { name: 'Attachment awaiting delivery confirmation' })).toBeVisible();
+  await page.getByRole('button', { name: 'Check delivery' }).click();
+  await expect(page.getByRole('alert')).toContainText('no receipt yet');
+  await page.getByRole('button', { name: 'Retry same delivery' }).click();
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue('');
+  const deliveries = await page.evaluate(() => window.qaDeliveries);
+  expect(deliveries).toHaveLength(2);
+  expect(deliveries[0]).toEqual({ generation: 1, operationId: expect.any(String), text: 'Review this', images: [{ mimeType: 'image/png', data }] });
+  expect(deliveries[1]).toEqual(deliveries[0]);
+});
+
+test('reports rejected image drops and pastes without losing the draft', async ({ page }) => {
+  await openComposer(page);
+  const editor = page.getByRole('textbox', { name: 'Message agent' });
+  await editor.fill('Keep this');
+  const drop = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'too-big.png', { type: 'image/png' }));
+    return data;
+  });
+  await editor.dispatchEvent('dragenter', { dataTransfer: drop });
+  await editor.dispatchEvent('drop', { dataTransfer: drop });
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('too-big.png was not attached. Choose an image up to 5 MiB');
+  await editor.evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(['unsupported'], 'photo.heic', { type: 'image/heic' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(alert).toContainText('photo.heic was not attached. Choose a PNG, JPEG, WebP or GIF');
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Remove attachment' })).toHaveCount(0);
+  await expect(editor).toHaveValue('Keep this');
 });

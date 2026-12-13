@@ -271,16 +271,15 @@ export function Dropdown({
       const el = contextMenu ? triggerRef.current : dropdownRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height}`;
+      const viewportHeight = window.innerHeight;
+      const viewportWidth = window.innerWidth;
+      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight}`;
       if (rectKey === lastRectKey) return;
       lastRectKey = rectKey;
 
-      const viewportHeight = window.innerHeight;
-      const viewportWidth = window.innerWidth;
-
-      // If there's less than 200px below the element, show it above
+      // In a short window both sides can be tight. Use the roomier one.
       const spaceBelow = viewportHeight - rect.bottom;
-      const shouldShowAbove = spaceBelow < 200;
+      const shouldShowAbove = spaceBelow < 200 && rect.top > spaceBelow;
 
       if (position === 'auto') {
         setActualPosition(shouldShowAbove ? 'top-right' : 'bottom-right');
@@ -331,6 +330,15 @@ export function Dropdown({
     });
     return () => cancelAnimationFrame(raf);
   }, [isOpen, position, width, contextMenu]);
+
+  // The first focus runs before the portal gets its height limit. A choice
+  // deep in the list can otherwise start outside the scrollable area.
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (isOpen && fixedStyle.maxHeight && focused instanceof HTMLElement && contentRef.current?.contains(focused)) {
+      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [isOpen, fixedStyle.maxHeight]);
 
   // Handle click outside
   useEffect(() => {
