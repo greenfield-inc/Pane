@@ -1,4 +1,5 @@
 import { useFocusEffect } from 'expo-router';
+import { useEffect, useId } from 'react';
 import { create } from 'zustand';
 
 import { secureStore } from '@/auth/secureStore';
@@ -16,8 +17,16 @@ interface SeenState {
   open: ReadonlyArray<{ id: number; target: SeenTarget }>;
   /** Things that were new when Needs you showed them, while it still shows: their rows wear a dot. */
   justSeen: ReadonlySet<string>;
-  /** Home's waiting things, and the machines whose lists are all in. */
-  publish(things: readonly WaitingThing[], complete: ReadonlySet<string>): void;
+  /** The Homes mounted, oldest first: the stack's, and over an open screen a second one (`HomeOver`). */
+  homes: readonly string[];
+  /** A Home mounted; the returned function says it unmounted. */
+  joinHome(home: string): () => void;
+  /**
+   * Home's waiting things, and the machines whose lists are all in. Only the oldest Home's count:
+   * each Home times a lost connection itself, so two can disagree for a moment on which machines
+   * are complete, and if both wrote here, each would redraw the other without end.
+   */
+  publish(home: string, things: readonly WaitingThing[], complete: ReadonlySet<string>): void;
   /** A screen showing `target` came into view; the returned function says it left. */
   show(target: SeenTarget): () => void;
 }
@@ -48,8 +57,14 @@ export const useSeenWaiting = create<SeenState>((set, get) => {
     complete: new Set(),
     open: [],
     justSeen: new Set(),
-    publish: (things, complete) => {
+    homes: [],
+    joinHome: home => {
+      set({ homes: [...get().homes, home] });
+      return () => set({ homes: get().homes.filter(mounted => mounted !== home) });
+    },
+    publish: (home, things, complete) => {
       const state = get();
+      if (state.homes[0] !== home) return;
       // Home draws often; the same things change nothing.
       if (state.seen !== undefined && JSON.stringify([things, [...complete]]) === JSON.stringify([state.things, [...state.complete]])) return;
       reconcile({ things, complete });
@@ -61,6 +76,16 @@ export const useSeenWaiting = create<SeenState>((set, get) => {
     },
   };
 });
+
+/** Home's part: says what waits while it is the Home that publishes, and again when that becomes its turn. */
+export function usePublishWaiting(things: readonly WaitingThing[], complete: ReadonlySet<string>) {
+  const home = useId();
+  const publishes = useSeenWaiting(state => state.homes[0] === home);
+  useEffect(() => useSeenWaiting.getState().joinHome(home), [home]);
+  useEffect(() => {
+    if (publishes) useSeenWaiting.getState().publish(home, things, complete);
+  }, [publishes, home, things, complete]);
+}
 
 /** While this screen is in view, what it shows (a Pane, Session or approval on the current machine) stops being new. */
 export function useShowsWaiting(target: SeenTarget) {

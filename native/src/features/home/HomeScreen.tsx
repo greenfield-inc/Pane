@@ -31,7 +31,7 @@ import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
 import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
 import { homeScroll, useHomeView } from './homeView';
 import { SearchField } from './SearchField';
-import { useSeenWaiting } from './seenStore';
+import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
 import { boardCounts, terminalWaiting } from './statusBoard';
@@ -90,7 +90,7 @@ export function HomeScreen() {
   // The machines whose lists are all in decide what is gone.
   const things = waitingThings(board, held);
   const complete = new Set(feeds.filter(feed => feed.snapshot && feed.offlineSince === undefined && !feed.waiting?.lists && !feed.waiting?.approvals).map(feed => feed.key));
-  useEffect(() => useSeenWaiting.getState().publish(things, complete), [things, complete]);
+  usePublishWaiting(things, complete);
 
   const sayOffline = offlineAlert(feeds, chipMachines);
   const openSession = (row: SessionRow) => {

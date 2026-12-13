@@ -79,16 +79,16 @@ view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
 sidebar's and the app's keep working. A create keeps the page until it is done,
 and one you leave meanwhile finishes without moving you. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
-anywhere else does, and covers the whole main area. The page has a large composer (the
-message and its images, the message growing with its text from about three lines
-to 60% of the window before it scrolls) with the attach **+** at its bottom left
-and a round send arrow at its bottom right; one quiet agent or profile chip
-above it, showing the current choice (plain Claude by default), whose list
-always starts with plain Claude and Codex, in view; Run on as a quiet chip
-below it, with the model and More options at the right; and the three most
-recent Sessions under it, each of which opens on a click. The model shows only
-for plain Claude or Codex: a profile decides its own model (its default
-variant). The page asks, in order:
+anywhere else does, and covers the whole main area.
+
+The agent or profile appears above the message. The list starts with plain
+Claude and Codex. The message grows from about three lines to 60% of the
+window before it scrolls. Use **+** for **Upload images** or **Pin on start**.
+The latter changes the same **Start pinned** setting as **More options**.
+For plain Claude and Codex, the default model appears beside the send arrow.
+Hover over it for guidance on the launch command. A profile chooses its own
+model. **Run on** and **More options** sit below the message, followed by the
+three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then
@@ -98,7 +98,8 @@ variant). The page asks, in order:
    starts on the last choice made here.
 2. **Message** (optional): the agent's first message, sent once as a one-time
    opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
-   can be attached (the button, paste or drop) when the Session will open in a
+   can be attached by **+ → Upload images**, **⌘U** (**Ctrl+U** on Windows
+   and Linux) in the message, paste or drop when the Session will open in a
    chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
    not WSL. They go to its chat with the message; if that send fails, the message
    and images wait unsent in the chat's composer. **Return** or the send
@@ -128,7 +129,6 @@ dialogs' settings: for a Session, an optional **Name** (left empty, the
 Session is named from its first message), what it's for, Start pinned, Run agent in (the Run on machine's WSL distributions), and the
 launch command and behavior; for a Pane, Start pinned, Use worktree and the
 number of Panes. Sending is only on the main screen: **Back** returns there.
-The page shows no hotkey hints.
 With Profiles on, a Session is renamed by double-clicking its name in the
 window title bar (macOS, and Windows or Linux with the title bar overlay) or
 with **Rename Session…** in its sidebar row's right-click menu.
