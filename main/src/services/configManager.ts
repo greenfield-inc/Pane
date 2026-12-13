@@ -875,6 +875,10 @@ export class ConfigManager extends EventEmitter {
     await this.updateConfigWith(current => ({ analytics: { ...current.analytics!, distinctId } }));
   }
 
+  /**
+   * A lookup that found nothing keeps the stored GitHub name and email hash: `gh`
+   * fails while offline, and losing them would move the leaderboard entry to another name.
+   */
   async setAnalyticsIdentity(identity: AnalyticsIdentity): Promise<void> {
     await this.updateConfigWith(current => ({
       analytics: {
@@ -882,10 +886,10 @@ export class ConfigManager extends EventEmitter {
         distinctId: identity.distinctId,
         identitySource: identity.identitySource,
         installId: identity.installId ?? current.analytics?.installId,
-        githubUsername: identity.githubUsername,
+        githubUsername: identity.githubUsername || current.analytics?.githubUsername,
         githubEmail: identity.githubEmail,
         gitEmail: identity.gitEmail,
-        gitEmailHash: identity.gitEmailHash,
+        gitEmailHash: identity.gitEmailHash || current.analytics?.gitEmailHash,
         gitUserName: identity.gitUserName,
       },
     }));

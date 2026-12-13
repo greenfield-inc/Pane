@@ -65,6 +65,12 @@ export interface NotifyChoice {
    */
   short?: string;
   /**
+   * Picking it asks for the person's words ("Change something"): the card opens a text box in the
+   * choice, and nothing goes until there are words. They come back as the reply's text beside the
+   * pick. Alerts and the Watch leave its button out. Older machines and phones ignore it.
+   */
+  needsText?: boolean;
+  /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
    * choice whose label is unchanged but whose detail changed is reworded too; Pane marks both.
    */

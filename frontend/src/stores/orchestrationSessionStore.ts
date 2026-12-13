@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { Session } from '../types/session';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
+import { profileReloadRequest } from '../utils/sessionProfileSwitch';
 import { clearSessionViewCache, openSessionView } from './sessionViewCache';
 
 export function isArchivedOrchestrationSession(session: Pick<OrchestrationSessionSummary, 'archived'>): boolean {
@@ -435,7 +436,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     return result;
   },
   reloadProfile: async (sessionId) => {
-    const record = ensureSuccess(await API.orchestrationSessions.reloadProfile({ sessionId }), 'Pane could not reload the Session\'s profile.');
+    const shown = get().sessions.find(session => session.id === sessionId);
+    const record = ensureSuccess(await API.orchestrationSessions.reloadProfile({ sessionId }, shown && profileReloadRequest(shown)), 'Pane could not reload the Session\'s profile.');
     set(state => ({ sessions: state.sessions.map(session => session.id === record.id ? record : session) }));
     return record;
   },

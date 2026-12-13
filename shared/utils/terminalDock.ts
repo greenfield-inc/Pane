@@ -1,4 +1,4 @@
-import type { TerminalPanelState, ToolPanel } from '../types/panels';
+import { commandOf, type TerminalPanelState, type ToolPanel } from '../types/panels';
 
 /**
  * The Pane's terminal dock: the first plain shell. Only a plain shell belongs in the
@@ -11,6 +11,6 @@ export function getDockTerminalPanel(panels: readonly ToolPanel[]): ToolPanel | 
     // SAFETY: The terminal discriminator determines the custom-state shape.
     const state = panel.state.customState as TerminalPanelState | undefined;
     // initialCommand is available before the process reports its agent metadata.
-    return !state?.initialCommand?.trim() && !state?.isCliPanel && !state?.agentType;
+    return !commandOf(panel) && !state?.initialCommand?.trim() && !state?.isCliPanel && !state?.agentType;
   });
 }

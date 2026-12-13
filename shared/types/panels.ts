@@ -162,17 +162,50 @@ export function chatPausedMarkOf(panel: Pick<ToolPanel, 'type' | 'state'>): Term
 
 /**
  * A Pane is paused when it has terminal tabs and every one of them is paused. Returns the
- * latest of their marks, so a Pane reads as paused since its last tab paused.
+ * latest of their marks, so a Pane reads as paused since its last tab paused. A tab whose
+ * `runpane run` command has ended has nothing to pause, so it doesn't count.
  */
 export function panePausedMark(panels: readonly Pick<ToolPanel, 'type' | 'state'>[]): TerminalPausedMark | undefined {
   let latest: TerminalPausedMark | undefined;
   for (const panel of panels) {
-    if (panel.type !== 'terminal') continue;
+    if (panel.type !== 'terminal' || commandOf(panel)?.finishedAt) continue;
     const mark = pausedMarkOf(panel);
     if (!mark) return undefined;
     if (!latest || mark.at > latest.at) latest = mark;
   }
   return latest;
+}
+
+/**
+ * The one command a `runpane run` tab runs as its own program. Only the host writes it.
+ * `startedAt` is saved before the program starts, so nothing can start it a second time by
+ * reopening the tab: only Run again (a new start) does.
+ */
+export interface TerminalCommand {
+  /** The shell line, as typed after `--`. */
+  line: string;
+  startedAt?: string;
+  finishedAt?: string;
+  /**
+   * `exited`: it ended by itself. `stopped`: Pane ended it (`stoppedBy`). `failed-to-start`: no
+   * program ran. `unknown`: Pane lost it, for example by crashing while it ran.
+   */
+  outcome?: 'exited' | 'stopped' | 'failed-to-start' | 'unknown';
+  /** With `exited`: the program's status; a signal counts as 128 plus its number. */
+  exitCode?: number;
+  signal?: number;
+  stoppedBy?: 'pause' | 'quit' | 'close';
+  /** Why it could not start, in words. */
+  error?: string;
+  /** Earlier lines of its output are gone: it printed more than Pane keeps. */
+  outputTruncated?: boolean;
+}
+
+/** The command of a `runpane run` tab; undefined for every other tab. */
+export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCommand | undefined {
+  if (panel.type !== 'terminal') return undefined;
+  // SAFETY: a terminal panel's custom state is the TerminalPanelState contract.
+  return (panel.state.customState as TerminalPanelState | undefined)?.command;
 }
 
 export interface TerminalPanelState {
@@ -217,6 +250,8 @@ export interface TerminalPanelState {
 
   // Auto-resume state (for graceful shutdown/restart)
   wasInterrupted?: boolean;          // Whether this terminal was active when app shutdown occurred
+  /** The tab runs this one command instead of an interactive shell (`runpane run`). Host-owned. */
+  command?: TerminalCommand;
   /** Set by Pause and cleared only by an explicit resume; while set, nothing starts this tab. Host-owned. */
   paused?: TerminalPausedMark;
   updateResumeHold?: string;         // Update operation that stopped the panel; released by explicit resume, or when the panel starts after that update ended.

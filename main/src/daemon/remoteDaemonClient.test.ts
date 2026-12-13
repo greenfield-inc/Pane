@@ -977,6 +977,17 @@ describe('RemoteDaemonClient against a host that runs each request id once', () 
     client.disconnect();
   });
 
+  it('sends a command once when its answer is lost, so a restarted host cannot run it again', async () => {
+    const { host, client } = await connectToDeduplicatingHost();
+    let sent = 0;
+    host.onInvoke(() => { sent += 1; throw new TypeError('connection lost'); });
+    const outcome = expect(client.invoke('runpane:panels:run-again', [{ panelId: 'panel-1', startedAt: null }])).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await outcome;
+    expect(sent).toBe(1);
+    client.disconnect();
+  });
+
   it('says a held write was not sent when reconnecting gives up', async () => {
     const { client, drop } = await connectToDeduplicatingHost();
     drop();

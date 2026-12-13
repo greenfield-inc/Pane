@@ -377,7 +377,8 @@ function pageScript(limit: number) {
       const label = el instanceof HTMLInputElement && Array.from(el.labels ?? []).some(candidate => composedContains(candidate, hit));
       if (!label) return { wait: `${ref} is covered by another element (${hit.tagName.toLowerCase()}).` };
     }
-    return { x, y };
+    // From the corner of what shows: on a zoomed page that is a part of its viewport.
+    return { x: x - (visualViewport?.offsetLeft ?? 0), y: y - (visualViewport?.offsetTop ?? 0) };
   }
 
   function focus(ref: string, clear: boolean): true | { stale: string } | { wait: string } {

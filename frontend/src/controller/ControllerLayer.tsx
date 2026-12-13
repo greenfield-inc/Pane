@@ -30,6 +30,7 @@ import { focusedSurfaceScroll } from '../services/focusedSurfaceScroll';
 import { ControllerCheatSheet } from './ControllerCheatSheet';
 import { ControllerKeyPad } from './ControllerKeyPad';
 import { useControllerDictation, ListeningBar } from './ControllerDictation';
+import { useDictationStore } from '../stores/dictationStore';
 
 const TERMINAL_ARROWS = {
   'terminal-arrow-up': 'up',
@@ -63,6 +64,8 @@ function sendDraft(): void {
   const target = focusedControllerTarget();
   if (!target) return;
   expectSendConfirmation(target.panelId);
+  // A chat still taking dictation sends once the words are in; its Send button does the same.
+  if (target.kind === 'chat' && useDictationStore.getState().finishAndSend(target.panelId)) return;
   target.send();
 }
 

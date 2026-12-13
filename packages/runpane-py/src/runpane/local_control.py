@@ -3154,6 +3154,13 @@ def print_initial_input_delivery(initial_input: Optional[Dict[str, Any]], prefix
         print(f"{prefix}Initial input error: {initial_input['error']['message']}")
 
 
+def describe_panel_command(command: Dict[str, Any]) -> str:
+    """`running`, `exited with status 2`, or why a command has no exit status."""
+    if command.get("state") == "exited":
+        return f"exited with status {command.get('exitCode')}"
+    return f"{command.get('state')} ({command['reason']})" if command.get("reason") else str(command.get("state"))
+
+
 def print_panel_wait_result(result: Dict[str, Any]) -> None:
     condition = result.get("condition")
     panel_id = result.get("panelId")
@@ -3170,6 +3177,8 @@ def print_panel_wait_result(result: Dict[str, Any]) -> None:
         print(f"Did not match {condition} for panel {panel_id}.")
     if result.get("reason"):
         print(f"Why: {result['reason'].get('message')}")
+    if result.get("command"):
+        print(f"Command: {describe_panel_command(result['command'])}")
 
     state = result.get("state") or {}
     status_parts = [
@@ -3216,6 +3225,8 @@ def print_panel_list_result(result: Dict[str, Any]) -> None:
             initialized += " paused"
         elif panel.get("running") is False:
             initialized += " stopped"
+        if panel.get("command"):
+            initialized = f" command {describe_panel_command(panel['command'])}"
         agent = f" {panel.get('agentType')}" if panel.get("agentType") else ""
         detection = panel.get("agentDetection")
         detection_label = f" ({detection})" if detection and detection != "command" else ""

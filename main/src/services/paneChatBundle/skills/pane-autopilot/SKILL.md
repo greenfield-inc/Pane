@@ -356,7 +356,8 @@ up and ask:
    lives on this machine. Pane files it under "Autopilot" in Approvals and shows
    it violet, "written by Autopilot". Pane builds its Explainer from the
    fields: a title of about 80 characters, context as why it matters, each
-   choice with what it does (`detail`) and one `recommended`, and links to
+   choice with what it does (`detail`) and one `recommended` (`"needsText":
+   true` on one that needs the person's words), and links to
    every reference, other approvals included
    (`{"label":"Q-12","approval":"<id|Q-n>"}`). Write it to decide on its own,
    as the pane skill's "Asking the person in Pane" says: each item named by
@@ -426,7 +427,9 @@ last message (`runpane panels last-message`).
   log the source.
 - **Nudge** a Session that is stuck: its orchestrator idle 10 minutes or more
   with open work, or a worker's blocked or missing report unread for 10
-  minutes or more. Send `[From Autopilot] (Sentinel) Continue with the next
+  minutes or more.<!-- pane:auto-continue --> With Auto-continue on, an
+  inbox item's `toldAt` is when Pane told the orchestrator about it: count
+  the 10 minutes from then.<!-- /pane:auto-continue --> Send `[From Autopilot] (Sentinel) Continue with the next
   step in your plan, or tell me what blocks you.` At most 2 nudges per Session
   per hour; after that, ask the person.
 - **Ask the person** anything not settled, as your own approval (it reaches

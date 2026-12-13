@@ -346,6 +346,11 @@ the user asks.
 - Inspect a Pane: \`runpane panes list --json\`, \`runpane panels list --pane <pane-id> --json\`
 - Read or wait on a panel: \`runpane panels screen --panel <panel-id> --limit 80 --json\`,
   \`runpane panels wait --panel <panel-id> --for idle --json\`
+- When \`runpane agent-context --command run --json\` lists the command, run a test
+  suite, build or server where the person can watch it, in its own tab, and get
+  its output and exit status: \`runpane run --wait --timeout 10m --source agent --json -- <command>\`
+  (exit 124: still running; 125: Pane could not start it or lost it). Quote a
+  command with pipes or \`&&\` as one string.
 - Send a message: \`runpane panels submit --panel <panel-id> --text "<message>" --yes --json\`
 - Wait for workers with the one wait primitive, run as a background task that
   wakes you when it exits; act on its event, then run it again (the named
@@ -382,7 +387,9 @@ call through the CLI:
 \`info\`. On \`waiting\`, run \`runpane notify --resume <id> --json\`; on
 \`unavailable\`, ask in the terminal. Related questions go in one options card:
 \`--questions '[{"title":"<question>","choices":[...]},...]'\` (2 to 4, one
-pick each) instead of \`--choices\`.
+pick each) instead of \`--choices\`. An option that needs the person's
+words, such as "Change something", takes \`"needsText":true\`: picking it
+opens a text box, and the words come back as a reply with the pick.
 
 ### Reading a reply
 

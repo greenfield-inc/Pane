@@ -42,6 +42,7 @@ import { LogsTab } from '../runScript/LogsTab';
 import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
 import { othersOwnBack, useOwnsBack } from '../app/backOwner';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
+import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
@@ -69,7 +70,7 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, overviewSessionId, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
@@ -339,6 +340,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const picked = selectTab(split, next.id, columnOf(next));
     pickedSide.current = picked.focus;
     applySplit(picked);
+    // The Overview is drawn here: the host has no tab to bring forward.
+    if (tabView(next) === 'overview') return;
     // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
       onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
@@ -669,6 +672,8 @@ function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; pa
       return <DiffEditorTab key={panel.id} panel={panel} />;
     case 'logs':
       return <LogsTab key={panel.id} panel={panel} />;
+    case 'overview':
+      return <SessionOverviewTab key={panel.id} sessionId={overviewSessionId(panel) ?? ''} />;
     case 'device':
       return <DeviceTab key={panel.id} panel={panel} panels={panels} />;
     default:

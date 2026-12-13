@@ -480,6 +480,17 @@ describe('ConfigManager analytics gate', () => {
     expect(await fs.readFile(configPath, 'utf8')).toBe(text);
   });
 
+  it('keeps the known GitHub name and email hash when a launch cannot look them up', async () => {
+    const manager = await load();
+    const identify = (found: { githubUsername?: string; gitEmailHash?: string }) =>
+      manager.setAnalyticsIdentity({ distinctId: 'person', identitySource: 'github', ...found });
+    await identify({ githubUsername: 'octocat', gitEmailHash: 'hash-1' });
+    await identify({});
+    expect(manager.getAnalyticsSettings()).toMatchObject({ githubUsername: 'octocat', gitEmailHash: 'hash-1' });
+    await identify({ githubUsername: 'renamed' });
+    expect(manager.getAnalyticsSettings()).toMatchObject({ githubUsername: 'renamed', gitEmailHash: 'hash-1' });
+  });
+
   it.each([true, false])('keeps the saved analytics settings (enabled: %s) once a broken config.json is fixed', async (enabled) => {
     const saved = { enabled, installId: 'install_1111', distinctId: 'person_1', posthogApiKey: 'phc_saved', posthogHost: 'http://127.0.0.1:9' };
     await fs.writeFile(configPath, `${JSON.stringify({ analytics: saved, theme: 'folio' })},`);

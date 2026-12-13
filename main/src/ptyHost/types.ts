@@ -17,7 +17,8 @@
 
 export interface PtyHostSpawnOpts {
   shell: string;
-  args: string[];
+  /** A string is a raw Windows command line, for cmd.exe, whose quoting an argument list would break. */
+  args: string[] | string;
   /**
    * Working directory. May be `undefined` for WSL spawns; `wsl.exe` ignores cwd
    * and the `cd` is baked into the bash command. Do not default to a truthy value.

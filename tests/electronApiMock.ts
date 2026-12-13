@@ -167,7 +167,12 @@ export type ElectronApiMockOptions = {
   initialAgentUsage?: JsonObject;
   initialUsageReport?: JsonObject;
   initialLeaderboardStatus?: JsonObject;
+  /** The 30-day board. */
   initialLeaderboard?: JsonObject;
+  /** The 7-day board; the 30-day one answers without it. */
+  initialLeaderboard7d?: JsonObject;
+  /** The boards once the person has left. */
+  leaderboardAfterLeave?: JsonObject;
   forcedAgentUsageError?: string;
   detectedBranch?: string | null;
   detectedBranchByPath?: Record<string, string | null>;
@@ -987,6 +992,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }
@@ -1095,6 +1104,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const machineLatencyCalls: string[] = [];
     const machineReads: Array<{ machineId: string; channel: string }> = [];
     const machineListeners = new Set<(event: MachineConnectionsEvent) => void>();
+    let leftLeaderboard = false;
     /** The usage report this computer answers, on `usage.getReport` and as a `machines:read`. */
     const usageReport = () => clone(mockOptions.initialUsageReport ?? {
       totals: {
@@ -1882,10 +1892,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           lastSubmittedAtMs: null,
           doNotTrack: false,
         })),
-        join: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        leave: () => success(undefined),
-        sendNow: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        fetch: () => success(clone(mockOptions.initialLeaderboard ?? {
+        join: () => success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 }),
+        leave: () => { leftLeaderboard = true; return success(undefined); },
+        sendNow: () => {
+          trackCall('leaderboard:send-now', []);
+          return success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 });
+        },
+        fetch: (window?: string) => success(clone((leftLeaderboard ? mockOptions.leaderboardAfterLeave : undefined)
+          ?? (window === '7d' ? mockOptions.initialLeaderboard7d : undefined) ?? mockOptions.initialLeaderboard ?? {
           windowDays: 30,
           total: 0,
           entries: [],

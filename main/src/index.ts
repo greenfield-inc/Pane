@@ -7,6 +7,8 @@ import './scriptLaunch';
 import './asarGuard';
 import { getChatTabManager } from './services/chatTabs';
 import { syntheticInputInFlight } from './services/browser/pageDriver';
+import { pageZoomer } from './services/browser/pageZoom';
+import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
 import { acknowledgeUpdateQuiescence } from './services/updateShutdown';
 
@@ -89,6 +91,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
   isWindowCloseInput,
@@ -172,7 +175,7 @@ import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignI
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
@@ -194,6 +197,8 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
+/** The browser tab with focus in Pane's window but not in its page (its toolbar, find bar or streamed page): the zoom keys are its. */
+let focusedBrowserTab: string | undefined;
 
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
@@ -735,6 +740,16 @@ async function createWindow() {
       if (context) mainWindow?.webContents.send('browser-panel:page-focused', { panelId: context.panelId });
     });
     const keySequence = createWebviewSequenceState();
+    const zoomer = pageZoomer(wvContents);
+    zoomer.onChange(zoom => {
+      const context = webviewContextMap.get(wvContents.id);
+      if (context) mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_CHANNEL, { panelId: context.panelId, zoom });
+    });
+    wvContents.on('input-event', (_event, input) => {
+      if (input.type !== 'mouseWheel' || !input.modifiers?.includes('control')) return;
+      if (!webviewContextMap.has(wvContents.id) || syntheticInputInFlight(wvContents.id)) return;
+      void zoomer.personPinched().catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+    });
     wvContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
       // An agent's keys belong to the page: Meta+W from browser_press never closes a Pane tab.
@@ -746,7 +761,13 @@ async function createWindow() {
         findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
-        // ⌘= / ⌘- / ⌘⇧0 in a page zoom Pane's window, not the page (T-125).
+        // ⌘= / ⌘- / ⌘⇧0 zoom a browser tab's page, and from any other page (the docs dialog's) Pane's window.
+        const pageZoom = isBrowserTab ? pageZoomForInput(input, configManager.getConfig()) : null;
+        if (pageZoom) {
+          event.preventDefault();
+          void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+          return;
+        }
         const zoom = appZoomForInput(input, configManager.getConfig());
         if (zoom && mainWindow && !mainWindow.isDestroyed()) {
           event.preventDefault();
@@ -833,6 +854,22 @@ async function createWindow() {
     else findActiveWebviews.delete(wcId);
     return { success: true };
   });
+  ipcMain.handle('browser-panel:zoom', async (_, wcId: number, step: ZoomStep) => {
+    const guest = webviewContextMap.has(wcId) ? webContents.fromId(wcId) : undefined;
+    if (!guest || guest.isDestroyed()) return { success: false, error: 'The page is not open yet' };
+    try {
+      await pageZoomer(guest).step(step);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
+    }
+  });
+  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom keys.
+  ipcMain.handle('browser-panel:set-focused', (_, panelId: string, focused: boolean) => {
+    if (focused) focusedBrowserTab = panelId;
+    else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
+    return { success: true };
+  });
   ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
     try {
       if (!mainWindow) return { success: false, error: 'WebContents or window not found' };
@@ -867,6 +904,8 @@ async function createWindow() {
   // re-emit the key as a DOM keydown via IPC so the renderer's hotkey system sees it.
   // View › Zoom's keys are answered here too, on this window (appZoomForInput).
   const menuKeys = createMenuKeyState();
+  // A reloaded window has no focus until its tabs report it again.
+  mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const config = configManager.getConfig();
     const shortcutsOn = areKeyboardShortcutsEnabled(config);
@@ -881,6 +920,12 @@ async function createWindow() {
         shiftKey: input.shift,
         altKey: input.alt,
       });
+      return;
+    }
+    const pageZoom = focusedBrowserTab ? pageZoomForInput(input, config) : null;
+    if (pageZoom) {
+      event.preventDefault();
+      mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_KEY_CHANNEL, { panelId: focusedBrowserTab, step: pageZoom });
       return;
     }
     // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
@@ -1300,6 +1345,7 @@ async function initializeServices() {
 
   leaderboardService = new LeaderboardService(configManager);
   registerLeaderboardHandlers(ipcMain, leaderboardService);
+  usageManager.onScanComplete(() => { void leaderboardService.submitAfterScan(); });
 
   // One connection per saved machine, shared by key sharing and All machines; started with key sharing.
   const { commandRegistry } = paneDaemonHost;
@@ -1739,11 +1785,9 @@ if (launchRemoteSetup) {
   // Index agent CLI transcripts for the usage page. Read-only, and deferred so
   // a first pass over a large ~/.claude never delays window creation.
   setTimeout(() => {
-    void usageManager.start()
-      .then(() => leaderboardService.submitOnAppOpen())
-      .catch(error => {
-        console.warn('[Usage] Failed to start transcript indexing:', error);
-      });
+    void usageManager.start().catch(error => {
+      console.warn('[Usage] Failed to start transcript indexing:', error);
+    });
   }, 8000);
 
     app.on('activate', () => {
@@ -1865,18 +1909,8 @@ if (launchRemoteSetup) {
     const shutdownStartTime = Date.now();
     logToFile('Phase 1: sending Ctrl+C to all terminals');
     console.log('[Main] Graceful shutdown: sending Ctrl+C to all terminals...');
-    const signaledPanels = terminalPanelManager.sendCtrlCToAll();
+    const signaledPanels = await terminalPanelManager.interruptAllTerminals();
     logToFile(`Signaled ${signaledPanels.length} terminals: ${signaledPanels.join(', ')}`);
-    if (signaledPanels.length > 0) {
-      // Send a second Ctrl+C after a short delay to ensure Claude exits
-      await new Promise(resolve => setTimeout(resolve, 200));
-      terminalPanelManager.sendCtrlCToAll();
-      logToFile('Sent second Ctrl+C, waiting 2s...');
-      // Wait for Claude to fully exit and release session locks
-      console.log(`[Main] Waiting for ${signaledPanels.length} terminal(s) to exit (2s)...`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      logToFile('2s wait complete');
-    }
 
     // Phase 2: Save terminal states and mark CLI agent terminals as interrupted
     logToFile('Phase 2: saving terminal states');
