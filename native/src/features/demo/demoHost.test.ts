@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteDaemonClient, type RemoteDaemonClientEvent } from '@shared/remoteClient';
+import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
+import { newSessionFirstMessagePrompt } from '@shared/types/paneChat';
 import type { AutopilotDocument, AutopilotSnapshot } from '@shared/types/autopilot';
 import type { ChatTabView } from '@shared/types/chatTab';
 import type { NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionListResult } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionListResult, SessionRuntimes } from '@shared/types/orchestrationSession';
+import type { RemotePwaAffordances } from '@shared/types/remoteDaemon';
+import { profileAvatar } from '@shared/profileAvatar';
 import { pausedMarkOf, type ToolPanel } from '@shared/types/panels';
 import type { RunpanePaneCreateResult } from '@shared/types/runpaneOrchestration';
 
@@ -12,6 +16,9 @@ import { decodeMachineList } from '@/auth/computers';
 import { invokeChannel } from '@/daemon/invoke';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
 
+import type { CreatedSession } from '../newSession/createSession';
+import { profilePicture, type ProfilePictures } from '../newSession/profilePictures';
+import { ALL_AGENTS, sessionOptions, startsPinned } from '../newSession/sessionOptions';
 import { DEMO_SESSION } from './demoData';
 import { DEMO_PROFILE, demoConnection, isDemoProfile, resetDemoHost } from './demoHost';
 
@@ -121,6 +128,36 @@ describe('demo host', () => {
     client.disconnect();
   });
 
+  it('is a computer without pictures, pins or a pinned default, where New shows initials, its own order and no error', async () => {
+    const { client } = connectDemo();
+    await connected(client);
+    const list = await invokeChannel<AgentFarmProfileList>(client, 'chat-tab:profiles');
+    const affordances = await invokeChannel<RemotePwaAffordances>(client, 'remote:pwa-affordances');
+    const pictures = await invokeChannel<ProfilePictures>(client, 'profiles:photos').catch(() => undefined);
+    expect(pictures).toBeUndefined();
+    const offered = sessionOptions({
+      machine: { name: 'studio-mac', agents: affordances.sessionAgents ?? ALL_AGENTS, profiles: { data: list }, runtimes: { data: await invokeChannel<SessionRuntimes>(client, 'orchestration-sessions:runtimes') }, pins: affordances.pinnedProfiles },
+      toKey: null, wslDistribution: '', launchCommand: null, hasMessage: false,
+    });
+    const shown = offered.choices.filter(choice => choice.profileRef);
+    expect(shown.map(choice => choice.profileRef)).toEqual(list.profiles.map(profile => profile.ref));
+    expect(shown.map(choice => profileAvatar({ profileRef: choice.profileRef, title: choice.label, picture: profilePicture(pictures, choice.profileRef) }).kind)).toEqual(['initials', 'initials']);
+    expect(offered.profilesNote).toBeNull();
+    expect(startsPinned(undefined, affordances)).toBe(false);
+    client.disconnect();
+  });
+
+  it('starts a Session that shows its first message', async () => {
+    const { client } = connectDemo();
+    await connected(client);
+    const { profiles } = await invokeChannel<AgentFarmProfileList>(client, 'chat-tab:profiles');
+    const view = await invokeChannel<CreatedSession>(client, 'orchestration-sessions:create', [{ name: 'New chat', agent: 'claude', agentProfile: profiles[0].ref, openingPrompt: newSessionFirstMessagePrompt('Check the cart page') }]);
+    expect(view.session.agentProfile?.ref).toBe(profiles[0].ref);
+    const state = await client.invoke<{ scrollbackBuffer: string }>('terminal:getState', [view.panel.id]);
+    expect(state.scrollbackBuffer).toContain('Check the cart page');
+    client.disconnect();
+  });
+
   it('echoes what you type into a terminal and the agent answers', async () => {
     const { client, events } = connectDemo();
     await connected(client);
@@ -140,7 +177,7 @@ describe('demo host', () => {
     const reads: Array<[string, unknown[]]> = [
       ['sessions:get-all-with-projects', []], ['sessions:get-archived-with-projects', []], ['sessions:get', ['demo-dark-mode']],
       ['runpane:workspace:state', [{}]], ['permission:getPending', []], ['projects:list-branches', ['1']],
-      ['orchestration-sessions:list', []], ['notify:remote-snapshot', []], ['remote:pwa-affordances', []],
+      ['orchestration-sessions:list', []], ['orchestration-sessions:runtimes', []], ['chat-tab:profiles', []], ['notify:remote-snapshot', []], ['remote:pwa-affordances', []],
       ['mobile:push-status', [{ platform: 'ios', installationId: 'demo' }]], ['runpane:glasses:list', []],
       ['panels:list', ['demo-dark-mode']], ['panels:getActive', ['demo-dark-mode']], ['panels:get-layout', ['demo-dark-mode']], ['panels:checkInitialized', ['demo-dark-mode-agent']],
       ['terminal:getState', ['demo-dark-mode-agent']], ['terminal:getScrollbackClean', ['demo-dark-mode-agent', 300]],

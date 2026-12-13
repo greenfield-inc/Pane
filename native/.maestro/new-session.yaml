@@ -1,0 +1,73 @@
+# New, on the demo's sample computers (no host needed): pick a profile, change computer with the
+# message kept, set options, and create a Session that shows the first message.
+appId: com.dcouple.pane.mobile
+name: New Session
+---
+- runFlow: subflows/demo.yaml
+- tapOn:
+    id: home-new
+- extendedWaitUntil:
+    visible:
+      id: new-session-message
+    timeout: 15000
+# The screen slides up; tapping mid-slide hits the wrong row.
+- waitForAnimationToEnd
+- assertVisible: "Recent Sessions"
+- tapOn:
+    id: new-session-message
+- inputText: Check the cart page
+# The main action stays above the keyboard.
+- assertVisible:
+    id: new-session-create
+
+# Who it is to: search finds a profile.
+- tapOn:
+    id: new-session-to
+- tapOn:
+    id: new-session-to-sheet-search
+- inputText: plan
+- tapOn:
+    id: new-session-to-sheet-profile:studio/planner
+- waitForAnimationToEnd
+- assertVisible: "Start with, Planner"
+
+# Where it runs: an offline computer can't be picked, and the message stays.
+- tapOn:
+    id: new-machine
+- waitForAnimationToEnd
+- tapOn:
+    text: "build-box.*"
+- waitForAnimationToEnd
+- assertVisible: "Run on, build-box"
+- assertVisible: "Check the cart page"
+- tapOn:
+    id: new-machine
+- waitForAnimationToEnd
+- tapOn:
+    text: "studio-mac.*"
+- waitForAnimationToEnd
+
+# Options keep what is set, and the message.
+- tapOn:
+    id: new-options
+- tapOn:
+    id: new-session-pinned
+- tapOn:
+    id: new-options-back
+- assertVisible:
+    id: new-pinned
+- assertVisible: "Check the cart page"
+- tapOn:
+    id: new-kind-pane
+- assertVisible: "Start a new Pane"
+- tapOn:
+    id: new-kind-session
+- assertVisible: "Check the cart page"
+- tapOn:
+    id: new-session-create
+# It opens on the message, never on an empty screen.
+- extendedWaitUntil:
+    visible:
+      id: terminal-screen
+      text: "(?s).*Check the cart page.*"
+    timeout: 20000

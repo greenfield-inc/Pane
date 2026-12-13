@@ -32,7 +32,7 @@ export type SessionMenuRow =
   | { key: string; kind: 'label'; title: string }
   | { key: string; kind: 'tab'; panel: ToolPanel }
   | { key: string; kind: 'pane'; paneId: string; name: string }
-  | { key: string; kind: 'new-tab' | 'pause' | 'resume' | 'clear' | 'settings' };
+  | { key: string; kind: 'new-tab' | 'new-pane' | 'pause' | 'resume' | 'clear' | 'settings' };
 
 /**
  * Everything a Session holds past its chat and approvals: its Overview and what can be done to it,
@@ -51,10 +51,11 @@ export function sessionMenuRows({ tabs, panes, canAdd, paused, canClear }: {
   const others = tabs.filter(panel => tabView(panel) !== 'overview');
   // A Pane on another machine opens there, from the Overview.
   const here = (panes ?? []).filter(pane => !pane.machine && !pane.archived && !pane.missing);
-  const action = (kind: 'new-tab' | 'pause' | 'resume' | 'clear' | 'settings', shown: boolean): SessionMenuRow[] => (shown ? [{ key: kind, kind }] : []);
+  const action = (kind: 'new-tab' | 'new-pane' | 'pause' | 'resume' | 'clear' | 'settings', shown: boolean): SessionMenuRow[] => (shown ? [{ key: kind, kind }] : []);
   return [
     ...overview.map(tabRow),
     ...action('new-tab', canAdd),
+    ...action('new-pane', canAdd),
     ...action(paused ? 'resume' : 'pause', paused !== undefined),
     ...action('clear', canClear),
     ...(others.length > 0 ? [{ key: 'label:tabs', kind: 'label', title: 'Other tabs' } as const, ...others.map(tabRow)] : []),

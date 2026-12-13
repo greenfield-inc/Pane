@@ -6,20 +6,30 @@ name: Session journeys
 - runFlow: subflows/signed-in.yaml
 - evalScript: ${output.session = 'mae-' + Date.now().toString(36)}
 
-# New Session: name it and keep the host's default agent.
+# New Session: name it in its options and keep the host's default agent.
 - tapOn:
     id: home-new
 - extendedWaitUntil:
     visible:
-      id: new-session-name
+      id: new-session-message
     timeout: 15000
-# The sheet slides up to its detent; tapping mid-slide hits the wrong row.
+# The screen slides up; tapping mid-slide hits the wrong row.
 - waitForAnimationToEnd
+- tapOn:
+    id: new-options
+- extendedWaitUntil:
+    visible:
+      id: new-session-name
+    timeout: 10000
 - tapOn:
     id: new-session-name
 - inputText: ${output.session}
-# Return submits the sheet (the keyboard covers the Create button).
 - pressKey: Enter
+- tapOn:
+    id: new-options-back
+# An empty message is fine: the arrow creates the Session, which waits for its first one.
+- tapOn:
+    id: new-session-create
 # The Session opens on its agent chat.
 - extendedWaitUntil:
     visible:

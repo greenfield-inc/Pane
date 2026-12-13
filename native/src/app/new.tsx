@@ -1,216 +1,132 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { useIsMutating } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CREATE_ON_MACHINE } from '@/daemon/machines';
-import { useMachinePrefs } from '@/features/machines/machinePrefs';
-import type { Machine } from '@/features/machines/machines';
+import { FocusScope } from '@/features/controller/FocusScope';
+import { useMachinePrefs, type NewKind } from '@/features/machines/machinePrefs';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { useMachines } from '@/features/machines/useMachines';
-import { CreatePaneForm } from '@/features/panes/CreatePaneSheet';
-import { CreateSessionForm } from '@/features/sessions/CreateSessionSheet';
+import { creatable, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
+import { newPaneDraft, NewPane } from '@/features/newSession/NewPane';
+import { BarButton } from '@/features/newSession/NewParts';
+import { newSessionDraft, NewSession, type NewPage } from '@/features/newSession/NewSession';
+import { PickerSheet } from '@/features/newSession/PickerSheet';
+import { Notice } from '@/features/panes/PaneKit';
+import { useSessions } from '@/features/sessions/hooks';
 import { useTheme } from '@/theme';
-import { Icon, Text } from '@/ui';
-import { FocusScope, ScopeRing } from '@/features/controller/FocusScope';
+import { BottomGap, KeyboardAvoider, pageStyle, Segments } from '@/ui';
+import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
-type Kind = 'session' | 'pane';
+type NewParams = {
+  kind?: NewKind;
+  /** A repository's own +, on the machine the phone is on. */
+  projectId?: string;
+  /** The machine a link names. */
+  host?: string;
+  /** The Session New was opened from, on the machine the phone is on. */
+  sessionId?: string;
+};
 
 /**
- * Home's + (and a repository's own +): one sheet for a Session or a Pane. The toggle picks which,
- * the machine row picks where (starting on the machine a link names as `host`, else the last
- * machine New created on), and the form below is that machine's. Create goes straight to the picked machine; then the phone switches there and
+ * New, full screen: a Session or a Pane, on any machine this phone can create on. It mirrors the
+ * desktop's New Session page (CreateNewPage.tsx), whose rules it shares (shared/newSession). What is
+ * written and picked lives here, so it outlives a change of machine, of Session or Pane, and a
+ * create that fails. Create goes straight to the picked machine; then the phone switches there and
  * opens what it made.
  */
-function NewSheet() {
+function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ kind?: Kind; projectId?: string; host?: string }>();
+  const params = useLocalSearchParams<NewParams>();
   const machines = useMachines();
-  const lastNew = useMachinePrefs(state => state.lastNew);
-  const setLastNew = useMachinePrefs(state => state.setLastNew);
-  // A machine this phone only watches takes no new Session or Pane.
-  const saved = machines.filter(machine => machine.profile && !machine.readOnly);
-  const current = saved.find(machine => machine.current);
-  // A repository's own + names a repository on the machine the phone is on.
-  const projectId = params.projectId ? Number(params.projectId) : undefined;
-  const last = saved.find(machine => machine.key === lastNew);
-  // The hold menu's New Pane names a computer; one this phone can't create on (unknown, read only, offline) leaves the usual pick.
-  const named = saved.find(machine => machine.key === params.host);
-  const [pickedKey, setPickedKey] = useState(() => {
-    if (named && reachable(named)) return named.key;
-    return projectId === undefined && last && reachable(last) ? last.key : (current ?? saved[0])?.key;
+  const { lastNew, newKind, newTo, setLastNew, setNewKind } = useMachinePrefs();
+  const here = params.projectId !== undefined || params.sessionId !== undefined;
+  const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, last: lastNew, here }));
+  const usable = creatable(machines);
+  const machine = usable.find(candidate => candidate.key === pickedKey) ?? usable.find(candidate => candidate.current) ?? usable[0];
+  const [kind, setKind] = useState<NewKind>(params.kind ?? newKind);
+  const [pickingMachine, setPickingMachine] = useState(false);
+  const [session, setSession] = useState(() => newSessionDraft(newTo));
+  const [pane, setPane] = useState(() => {
+    const current = machines.find(candidate => candidate.current);
+    return newPaneDraft(params.projectId && current ? { machineKey: current.key, id: Number(params.projectId) } : undefined);
   });
-  const [kind, setKind] = useState<Kind>(params.kind ?? 'session');
-  const machine = saved.find(candidate => candidate.key === pickedKey) ?? current ?? saved[0];
-  // While a create is in flight the sheet stays open (no Cancel, no swipe down) and the form stays
-  // mounted, so its answer still opens what it made.
+  const openedFrom = useSessions().data?.sessions.find(candidate => candidate.id === params.sessionId);
+  // While a create is in flight the screen stays (no Close, no swipe back), so its answer still opens what it made.
   const creating = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0;
 
+  const open = (target: { paneId: string } | { sessionId: string }, leave: boolean) => {
+    if (!machine) return;
+    const go = leave ? router.replace : router.push;
+    // `/open` switches to another machine first, then opens it there.
+    if (!machine.current) go({ pathname: '/open', params: { host: machine.key, ...target } });
+    else if ('paneId' in target) go({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
+    else go({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
+  };
   const created = (target: { paneId: string } | { sessionId: string }) => {
-    if (!machine?.profile) return;
+    if (!machine) return;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setLastNew(machine.key);
-    if (!machine.current) {
-      // Switch to the machine it was made on, then open it there.
-      router.replace({ pathname: '/open', params: { host: machine.key, ...target } });
-      return;
-    }
-    router.back();
-    if ('paneId' in target) router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
-    else router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
+    setNewKind(kind);
+    open(target, true);
   };
+  const started = session.text.trim().length > 0 || session.images.length > 0;
+  const shared = machine?.profile ? { machine: { ...machine, profile: machine.profile }, onPickMachine: () => setPickingMachine(true) } : null;
 
   return (
-    <ScrollView
-      testID="new-sheet"
-      contentContainerStyle={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) }]}
-      keyboardShouldPersistTaps="handled"
-      automaticallyAdjustKeyboardInsets
-    >
-      <Stack.Screen options={{ gestureEnabled: !creating }} />
-      <View style={styles.header}>
-        <Pressable
-          testID="new-cancel"
-          accessibilityRole="button"
-          accessibilityState={{ disabled: creating }}
-          disabled={creating}
-          hitSlop={10}
-          onPress={() => router.back()}
-          style={styles.headerSide}
-        >
-          <Text variant="body" tone={creating ? 'muted' : 'accent'}>Cancel</Text>
-        </Pressable>
-        <Text variant="headline" accessibilityRole="header">New</Text>
-        <View style={styles.headerSide} />
-      </View>
-
-      <View accessibilityRole="tablist" style={[styles.toggle, { borderRadius: theme.radius.lg, backgroundColor: theme.colors.surfaceRaised }]}>
-        <Segment testID="sessions-new" title="Session" ios="bubble.left" android="chat_bubble" selected={kind === 'session'} disabled={creating} onPress={() => setKind('session')} />
-        <Segment testID="panes-new" title="Pane" ios="arrow.triangle.branch" android="call_split" selected={kind === 'pane'} disabled={creating} onPress={() => setKind('pane')} />
-      </View>
-
-      <View style={styles.section}>
-        <Text variant="callout" tone="secondary" style={styles.bold}>Machine</Text>
-        <LegendList
-          testID="new-machines"
-          accessibilityRole="radiogroup"
-          accessibilityLabel="Machine"
-          horizontal
-          data={saved}
-          keyExtractor={candidate => candidate.key}
-          extraData={[machine?.key, creating]}
-          estimatedItemSize={120}
-          showsHorizontalScrollIndicator={false}
-          style={styles.machineList}
-          contentContainerStyle={styles.machines}
-          renderItem={({ item: candidate }) => (
-            <MachineOption
-              machine={candidate}
-              selected={candidate.key === machine?.key}
-              locked={creating}
-              onPress={() => setPickedKey(candidate.key)}
-            />
-          )}
-        />
-        {last ? <Text variant="footnote" tone="muted">{`${last.name} was your last pick.`}</Text> : null}
-      </View>
-
-      {/* Keyed by machine: another machine's form starts over with its own repositories and agents. */}
-      {machine?.profile ? (
-        kind === 'session'
-          ? <CreateSessionForm key={machine.key} machine={machine.profile} onCreated={sessionId => created({ sessionId })} />
-          : (
-            <CreatePaneForm
-              key={machine.key}
-              machine={machine.profile}
-              projectId={machine.current ? projectId : undefined}
-              onCreated={paneId => created({ paneId })}
-            />
-          )
+    <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
+      {/* A swipe back closes New: not while it creates, nor from a page of options, where it would drop the draft. */}
+      <Stack.Screen options={{ gestureEnabled: !creating && page === 'main' }} />
+      {page === 'main' ? (
+        <View style={styles.bar}>
+          <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={creating} onPress={() => router.back()} />
+          <View style={styles.fill}>
+            <Segments<NewKind> testIDPrefix="new-kind" selected={kind} onSelect={creating ? undefined : setKind} items={[{ id: 'session', title: 'Session' }, { id: 'pane', title: 'Pane' }]} />
+          </View>
+          <BarButton testID="new-options" label={kind === 'session' ? 'Session options' : 'Pane options'} ios="slider.horizontal.3" android="tune" disabled={creating || !shared} onPress={() => setPage('options')} />
+        </View>
       ) : null}
-      <ScopeRing />
-    </ScrollView>
-  );
-}
-
-/** A machine New can create on: saved, and not known to be offline. */
-function reachable(machine: Machine): boolean {
-  return machine.current || machine.state !== 'dimmed';
-}
-
-function Segment({ title, ios, android, selected, disabled, onPress, testID }: {
-  title: string;
-  ios: 'bubble.left' | 'arrow.triangle.branch';
-  android: 'chat_bubble' | 'call_split';
-  selected: boolean;
-  disabled: boolean;
-  onPress: () => void;
-  testID: string;
-}) {
-  const theme = useTheme();
-  const color = selected ? theme.colors.text : theme.colors.textSecondary;
-  return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="tab"
-      accessibilityLabel={title}
-      accessibilityState={{ selected, disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.segment, {
-        borderRadius: theme.radius.md,
-        backgroundColor: selected ? theme.colors.surface : 'transparent',
-        borderColor: selected ? theme.colors.border : 'transparent',
-      }]}
-    >
-      <Icon ios={ios} android={android} size={16} color={color} />
-      <Text variant="callout" style={[styles.bold, { color }]}>{title}</Text>
-    </Pressable>
-  );
-}
-
-function MachineOption({ machine, selected, locked, onPress }: { machine: Machine; selected: boolean; locked: boolean; onPress: () => void }) {
-  const theme = useTheme();
-  const offline = !reachable(machine);
-  const ink = selected ? theme.colors.background : theme.colors.text;
-  return (
-    <Pressable
-      testID={`new-machine-${machine.name}`}
-      accessibilityRole="radio"
-      accessibilityLabel={offline ? `${machine.name}, offline` : machine.name}
-      accessibilityState={{ selected, disabled: offline || locked }}
-      disabled={offline || locked}
-      onPress={onPress}
-      style={({ pressed }) => [styles.machine, {
-        backgroundColor: selected ? theme.colors.text : pressed ? theme.colors.surfacePressed : theme.colors.surfaceRaised,
-        opacity: offline ? 0.4 : 1,
-      }]}
-    >
-      <MachineMark os={machine.os} slot={machine.slot} state={machine.state} color={selected ? ink : undefined} />
-      <Text variant="callout" numberOfLines={1} style={[styles.bold, { color: ink }]}>{offline ? `${machine.name} · offline` : machine.name}</Text>
-    </Pressable>
+      {!shared ? <View style={[styles.fill, styles.none]}><Notice testID="new-no-machine" message="This phone can only watch your computers, so it can’t create anything on them." /></View> : kind === 'session' ? (
+        <NewSession {...shared} draft={session} setDraft={setSession} page={page} setPage={setPage}
+          onCreated={sessionId => created({ sessionId })}
+          // With something written, New stays under the Session it opens, so going back finds it.
+          onOpenRecent={sessionId => open({ sessionId }, !started)} />
+      ) : (
+        <NewPane {...shared} draft={pane} setDraft={setPane} options={page !== 'main'} onCloseOptions={() => setPage('main')}
+          session={openedFrom && shared.machine.current ? { id: openedFrom.id, name: openedFrom.name } : undefined}
+          onCreated={paneId => created({ paneId })} />
+      )}
+      <PickerSheet testID="new-machine-sheet" title="Run on" visible={pickingMachine} onClose={() => setPickingMachine(false)} selected={machine?.key} onPick={setPickedKey}
+        options={machines.filter(candidate => candidate.profile).map(candidate => ({
+          key: candidate.key, title: candidate.name, detail: machineDetail(candidate, lastNew), disabled: candidate.readOnly || !reachable(candidate),
+          leading: <View style={styles.mark}><MachineMark os={candidate.os} slot={candidate.slot} state={candidate.state} /></View>,
+        }))} />
+      <BottomGap />
+    </KeyboardAvoider>
   );
 }
 
 const styles = StyleSheet.create({
-  sheet: { flexGrow: 1, paddingHorizontal: 16, paddingTop: 16, gap: 20 },
-  bold: { fontWeight: '600' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headerSide: { minWidth: 64 },
-  toggle: { flexDirection: 'row', padding: 3 },
-  segment: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 40, borderWidth: 1 },
-  section: { gap: 8 },
-  // Full width, so chips scroll to the sheet's edges.
-  machineList: { flexGrow: 0, marginHorizontal: -16 },
-  machines: { gap: 8, paddingHorizontal: 16 },
-  machine: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, borderRadius: 17, paddingHorizontal: 13, paddingVertical: 6 },
+  fill: { flex: 1, minHeight: 0 },
+  bar: { width: '100%', maxWidth: SHEET_MAX_WIDTH, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, paddingHorizontal: 8 },
+  none: { padding: 16 },
+  mark: { width: 28, alignItems: 'center' },
 });
 
-/** A controller stays inside this sheet while it is open; B closes it. */
-export default function NewSheetRoute() {
-  return <FocusScope bare onBack={() => router.back()}><NewSheet /></FocusScope>;
+const PAGE_UNDER = { main: null, options: 'main', behavior: 'options' } as const satisfies Record<NewPage, NewPage | null>;
+
+/** A controller stays inside New while it is open; B goes back a page, then closes it. */
+export default function NewRoute() {
+  const [page, setPage] = useState<NewPage>('main');
+  const creating = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0;
+  const back = () => {
+    const under = PAGE_UNDER[page];
+    if (under) setPage(under);
+    else if (!creating) router.back();
+  };
+  return <FocusScope onBack={back}><NewScreen page={page} setPage={setPage} /></FocusScope>;
 }

@@ -154,6 +154,7 @@ const tabIcon = (panel: ToolPanel) => {
 
 const ACTIONS = {
   'new-tab': { title: 'New tab', ios: 'plus', android: 'add' },
+  'new-pane': { title: 'New Pane in this Session', ios: 'arrow.triangle.branch', android: 'call_split' },
   pause: { title: 'Pause the Session', ios: 'pause', android: 'pause' },
   resume: { title: 'Resume the Session', ios: 'play', android: 'play_arrow' },
   clear: { title: 'Clear scrollback', ios: 'clear', android: 'clear_all' },
@@ -218,6 +219,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
       default: {
         const run = {
           'new-tab': () => onAdd?.(),
+          'new-pane': () => router.push({ pathname: '/new', params: { kind: 'pane', sessionId } }),
           pause: () => actions.setSessionPaused(sessionId, true),
           resume: () => actions.setSessionPaused(sessionId, false),
           clear: () => onClearScrollback?.(),

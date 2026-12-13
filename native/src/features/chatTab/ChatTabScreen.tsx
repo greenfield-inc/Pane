@@ -38,6 +38,7 @@ import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRow
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
+import { firstMessageWaiting } from './firstMessage';
 import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
@@ -125,6 +126,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
+  const first = firstMessageWaiting(panelId, { rows: rows.length, queued: view?.queue.length ?? 0 });
   // The computer starts no agent for a phone that only watches, so a chat nobody opened there has nothing to show.
   const notRunning = readOnly && !snapshot.transcript && (view?.status === 'idle' || view?.status === 'stopped');
   // Full strength and typing while the connection comes back; a send waits for it.
@@ -345,13 +347,16 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         <Text selectable variant="subhead" style={{ color: theme.chat.danger }}>{error}</Text>
       </View>}
       <View style={styles.fill}>
-        <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !notRunning && !(readOnly && error)} style={styles.fill} skeleton={
+        <SkeletonSwap loading={!snapshot.transcript && first === undefined && !view?.problem && !notRunning && !(readOnly && error)} style={styles.fill} skeleton={
           <View testID="chat-skeleton" accessible accessibilityLabel={starting ? `Starting ${agent}` : 'Loading conversation'} style={[styles.fill, styles.rows, styles.bones]}>
             <ChatRowsSkeleton />
             {/* The host is launching the agent and replaying its history: a real state, which can take seconds. */}
             {starting && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Starting {agent}…</Text>}
           </View>}>
-          {empty && snapshot.transcript && rows.length === 0 && !starting ? empty : notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+          {first !== undefined && !notRunning ? <View testID="chat-first-message" style={[styles.fill, styles.rows, styles.bones]}>
+            <ChatRowView row={{ key: 'first', kind: 'user', message: { id: 'first', role: 'user', parts: [{ type: 'text', text: first }] } }} actions={rowActions} />
+            {view?.problem ? null : <Text variant="footnote" accessibilityLiveRegion="polite" style={{ color: theme.chat.mutedForeground }}>{starting || !view ? `Starting ${agent}…` : `Handing ${agent} your message…`}</Text>}
+          </View> : empty && snapshot.transcript && rows.length === 0 && !starting ? empty : notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
             contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"

@@ -143,14 +143,10 @@ name: Try the demo
 - tapOn:
     id: home-new
 - tapOn:
-    id: panes-new
+    id: new-kind-pane
 - extendedWaitUntil:
     visible:
       id: new-pane-sheet
-    timeout: 10000
-- scrollUntilVisible:
-    element:
-      id: new-pane-create
     timeout: 10000
 - tapOn:
     id: new-pane-create

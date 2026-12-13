@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createBlockedReason } from '@shared/newSession/newSession';
 
-import { ALL_AGENTS, sessionOptions, type SessionMachine } from './sessionOptions';
+import { ALL_AGENTS, sessionOptions, startsPinned, type SessionMachine } from './sessionOptions';
 
 const entry = (ref: string, harness = 'claude') => ({ ref, plugin: ref.split('/')[0] ?? '', version: '1.0.0', harness, hidden: ref.startsWith('pane/') });
 const machine: SessionMachine = {
@@ -22,6 +22,20 @@ describe('New Session on the phone', () => {
     expect(options().choices.map(choice => choice.key)).toEqual(['agent:claude', 'agent:codex', 'profile:acme/writer', 'other:cursor']);
     expect(options().to?.key).toBe('agent:codex');
     expect(options().profilesNote).toBeNull();
+  });
+
+  it('leads with the profiles pinned there, and keeps their order on a computer that doesn\'t say', () => {
+    const profiles = { data: { profiles: [entry('acme/writer'), entry('acme/editor'), entry('acme/seo')] } };
+    const refs = (pins?: string[]) => options({ profiles, pins }).choices.flatMap(choice => choice.profileRef ?? []);
+    expect(refs(['acme/seo', 'acme/gone'])).toEqual(['acme/seo', 'acme/writer', 'acme/editor']);
+    expect(refs(undefined)).toEqual(['acme/writer', 'acme/editor', 'acme/seo']);
+  });
+
+  it('starts pinned as that computer does, unless the person said otherwise', () => {
+    expect(startsPinned(undefined, { defaultSessionPinned: true })).toBe(true);
+    expect(startsPinned(false, { defaultSessionPinned: true })).toBe(false);
+    expect(startsPinned(undefined, {})).toBe(false);
+    expect(startsPinned(undefined, undefined)).toBe(false);
   });
 
   it('offers agents only on a computer too old to list profiles', () => {

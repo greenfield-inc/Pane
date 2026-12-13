@@ -1,0 +1,203 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import { Alert, StyleSheet, TextInput, View } from 'react-native';
+
+import { DEFAULT_AGENT_ID } from '@shared/agents';
+import { AGENT_LAUNCH_PRESETS, type AgentLaunchPresetId } from '@shared/constants/agentLaunchPresets';
+import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
+import type { RunpanePaneCreateResult } from '@shared/types/runpaneOrchestration';
+
+import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery } from '@/daemon/machines';
+import { useTheme } from '@/theme';
+import { Button, failureHaptic, Icon, ListSection, Skeleton, Text } from '@/ui';
+
+import type { Machine } from '../machines/machines';
+import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
+import { Notice } from '../panes/PaneKit';
+import type { ProjectWithPanes } from '../panes/paneList';
+import { machineBlocked } from './newMachine';
+import { Dock, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickRow, SwitchRow } from './NewParts';
+import { PickerSheet } from './PickerSheet';
+import { ProfileAvatar } from './ProfileAvatar';
+
+const PROJECTS = 'sessions:get-all-with-projects';
+const MAX_PANES = 5;
+
+/** What the person has picked for a Pane. A repository and its branch belong to one machine; the rest goes along to another. */
+export interface PaneDraft {
+  project?: { machineKey: string; id: number };
+  branch?: { machineKey: string; projectId: number; name: string };
+  /** Undefined follows the branch. */
+  name?: string;
+  agent: AgentLaunchPresetId;
+  pinned: boolean;
+  worktree: boolean;
+  count: number;
+  /** Adds the Pane to the Session that New was opened from. */
+  join: boolean;
+}
+
+export const newPaneDraft = (project: PaneDraft['project']): PaneDraft => ({ project, agent: DEFAULT_AGENT_ID, pinned: false, worktree: true, count: 1, join: true });
+
+export interface NewPaneProps {
+  machine: Machine & { profile: RemotePaneConnectionProfile };
+  draft: PaneDraft;
+  setDraft: Dispatch<SetStateAction<PaneDraft>>;
+  /** The Session New was opened from, on this machine. */
+  session?: { id: string; name: string };
+  options: boolean;
+  onCloseOptions: () => void;
+  onPickMachine: () => void;
+  onCreated: (paneId: string) => void;
+}
+
+/** New's Pane side: a repository, a branch, an agent and a name, with the rest behind Options. */
+export function NewPane({ machine, draft, setDraft, session, options, onCloseOptions, onPickMachine, onCreated }: NewPaneProps) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const queryClient = useQueryClient();
+  const send = useMachineCommand();
+  const [sheet, setSheet] = useState<'repo' | 'branch' | 'agent' | null>(null);
+  const { profile } = machine;
+  const patch = (change: Partial<PaneDraft>) => setDraft(current => ({ ...current, ...change }));
+
+  const projects = useMachineQuery<ProjectWithPanes[]>(profile, PROJECTS);
+  const projectList = projects.data ?? [];
+  const project = projectList.find(candidate => draft.project?.machineKey === machine.key && candidate.id === draft.project.id) ?? defaultProject(projectList);
+  const branches = useMachineQuery<BranchInfo[]>(profile, 'projects:list-branches', [String(project?.id)], { enabled: project !== undefined });
+  const branchList = branches.data ?? [];
+  const picked = draft.branch?.machineKey === machine.key && draft.branch.projectId === project?.id ? draft.branch.name : undefined;
+  const baseBranch = picked ?? defaultBaseBranch(branchList);
+  const existingNames = (project?.sessions ?? []).map(pane => pane.name);
+  const name = draft.name ?? (baseBranch ? suggestPaneName(baseBranch, existingNames, branchList) : '');
+  const joining = session !== undefined && draft.join;
+  const agent = AGENT_LAUNCH_PRESETS.find(preset => preset.id === draft.agent);
+  const unconfirmed = `The connection dropped before ${machine.name} answered. Check its list before trying again: the pane may already exist.`;
+
+  const create = useMutation({
+    mutationKey: CREATE_ON_MACHINE,
+    mutationFn: async ({ made }: { made: CreatePaneRequest; machineKey: string }): Promise<{ paneId: string; problem?: { title: string; message: string } }> => {
+      if (made.kind === 'panes') {
+        const { paneId, missed } = paneFromCreateResult(await send<RunpanePaneCreateResult>(profile, 'runpane:panes:create', [made.request], unconfirmed, CREATE_TIMEOUT_MS));
+        return { paneId, problem: missed ? { title: 'Some Panes weren’t created', message: missed } : undefined };
+      }
+      const { paneId, agentError } = await createFolderPane({
+        request: made.request,
+        agent: made.agent,
+        listPanes: async () => {
+          const list = await send<ProjectWithPanes[]>(profile, PROJECTS, [], unconfirmed);
+          return list.find(candidate => candidate.id === made.request.projectId)?.sessions ?? [];
+        },
+        create: request => send(profile, 'sessions:create', [request], unconfirmed, CREATE_TIMEOUT_MS),
+        startAgent: request => send(profile, 'runpane:panels:create', [request], unconfirmed, CREATE_TIMEOUT_MS),
+      });
+      return { paneId, problem: agentError ? { title: 'Agent not started', message: `The Pane was created, but its agent didn’t start: ${agentError} Start it from the Pane’s +.` } : undefined };
+    },
+    onSuccess: ({ paneId, problem }) => {
+      if (problem) Alert.alert(problem.title, problem.message);
+      onCreated(paneId);
+    },
+    onError: failureHaptic,
+    // Created, refused or unconfirmed: read that machine again, so its lists show whether the Pane exists.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: [profile.id] }),
+  });
+  const busy = create.isPending;
+  const request = buildCreatePaneRequest({
+    projectId: project?.id, name, baseBranch, agent: draft.agent, pinned: draft.pinned, count: draft.count, worktree: draft.worktree, sessionId: joining ? session.id : undefined, existingNames,
+  });
+  const waiting = machineBlocked(machine);
+  const ready = !waiting && !busy && !branches.isPending && baseBranch !== undefined;
+  const submit = () => {
+    if (ready && !('error' in request)) create.mutate({ made: request, machineKey: machine.key });
+  };
+
+  if (options) {
+    return (
+      <OptionsPage testID="new-pane-options" title="Pane options" onBack={onCloseOptions}>
+        <View style={styles.gap}>
+          <ListSection footer={joining ? `A Pane added to ${session.name} is listed under it, so it can’t start pinned.` : undefined}>
+            {joining ? null : <SwitchRow testID="new-pane-pinned" title="Start pinned" detail="Show this Pane in the pinned section immediately." value={draft.pinned} onChange={pinned => patch({ pinned })} />}
+            <SwitchRow testID="new-pane-worktree" title="Use worktree" detail="Run in an isolated git worktree. Turn off to run directly in the project folder." value={draft.worktree} onChange={worktree => patch({ worktree, count: worktree ? draft.count : 1 })} />
+            {draft.worktree ? (
+              <View style={styles.count} accessible accessibilityRole="adjustable" accessibilityLabel="Panes" accessibilityValue={{ text: String(draft.count) }}
+                accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                onAccessibilityAction={event => patch({ count: stepped(draft.count, event.nativeEvent.actionName === 'increment' ? 1 : -1) })}>
+                <Text variant="rowTitle" style={styles.fill}>Panes</Text>
+                <Button testID="new-pane-fewer" variant="secondary" title="−" accessibilityLabel="One fewer" disabled={draft.count <= 1} onPress={() => patch({ count: stepped(draft.count, -1) })} />
+                <Text testID="new-pane-count" variant="headline" style={styles.number}>{draft.count}</Text>
+                <Button testID="new-pane-more" variant="secondary" title="+" accessibilityLabel="One more" disabled={draft.count >= MAX_PANES} onPress={() => patch({ count: stepped(draft.count, 1) })} />
+              </View>
+            ) : null}
+          </ListSection>
+        </View>
+      </OptionsPage>
+    );
+  }
+
+  const form = projects.isError ? (
+    <Notice testID="new-pane-error" danger message={projects.error.message} action={{ title: 'Try again', onPress: () => void projects.refetch() }} />
+  ) : projects.isPending ? (
+    <View testID="new-pane-loading" accessible accessibilityLabel={`Reading ${machine.name}'s repositories`} style={styles.bones}><Skeleton height={58} /><Skeleton height={58} /><Skeleton height={58} /><Skeleton height={58} /></View>
+  ) : projectList.length === 0 ? (
+    <Notice testID="new-pane-no-repos" message={`${machine.name} has no repositories yet. Add one in Pane on ${machine.name}, then come back.`} />
+  ) : (
+    <>
+      <ListSection footer={branches.isError ? undefined : 'Remote branches will track their remote for git pull and push.'}>
+        <PickRow testID="new-pane-repo" title="Repository" value={project?.name ?? ''} disabled={busy} onPress={() => setSheet('repo')} leading={<Icon ios="folder" android="folder" size={18} />} />
+        <PickRow testID="new-pane-branch" title="Base branch" value={baseBranch ?? (branches.isPending ? 'Reading…' : 'None')} disabled={busy || branchList.length === 0} onPress={() => setSheet('branch')} leading={<Icon ios="arrow.triangle.branch" android="call_split" size={18} />} />
+        <PickRow testID="new-pane-agent" title="Agent" value={agent?.title ?? ''} disabled={busy} onPress={() => setSheet('agent')} leading={<Icon ios="sparkles" android="auto_awesome" size={18} />} />
+        <View style={styles.nameRow}>
+          <Text variant="rowTitle">Name</Text>
+          <TextInput testID="new-pane-name" accessibilityLabel="Pane name" value={name} editable={!busy} placeholder="pane-name" placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
+            autoCapitalize="none" autoCorrect={false} returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
+            style={[theme.typography.rowTitle, styles.nameInput, { color: draft.name === undefined ? colors.textMuted : colors.text }]} />
+        </View>
+      </ListSection>
+      {branches.isError ? <Text testID="new-pane-branch-error" variant="footnote" tone="danger" style={styles.error}>{branches.error.message}</Text> : null}
+      {session ? (
+        <View style={styles.gap}>
+          <ListSection><SwitchRow testID="new-pane-join" title={`Add to ${session.name}`} detail="List this Pane under the Session." value={draft.join} onChange={join => patch({ join })} /></ListSection>
+        </View>
+      ) : null}
+    </>
+  );
+
+  return (
+    <>
+      <NewScroll testID="new-pane-sheet">
+        <Greeting>Start a new Pane</Greeting>
+        <View style={styles.gap}>{form}</View>
+      </NewScroll>
+      <Dock picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />}>
+        {/* A failure belongs to the computer it happened on. */}
+        {create.error && create.variables?.machineKey === machine.key ? <NewNote danger message={create.error.message} /> : null}
+        {waiting ? <NewNote message={waiting} /> : 'error' in request && project && baseBranch ? <NewNote message={request.error} /> : null}
+        <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />
+      </Dock>
+      <PickerSheet testID="new-pane-repo-sheet" title="Repository" visible={sheet === 'repo'} onClose={() => setSheet(null)} selected={String(project?.id)}
+        options={projectList.map(candidate => ({ key: String(candidate.id), title: candidate.name }))}
+        search={{ placeholder: 'Search repositories', match: (option, query) => option.title.toLowerCase().includes(query) }}
+        onPick={id => patch({ project: { machineKey: machine.key, id: Number(id) } })} />
+      <PickerSheet testID="new-pane-branch-sheet" title="Base branch" visible={sheet === 'branch'} onClose={() => setSheet(null)} selected={baseBranch}
+        options={filterBranches(branchList, '').map(branch => ({ key: branch.name, title: branch.name, group: branch.isRemote ? 'Remote branches' : 'Local branches', detail: branch.isCurrent ? 'Current' : branch.hasWorktree ? 'Has a worktree' : undefined }))}
+        search={{ placeholder: 'Search branches', match: (option, query) => option.title.toLowerCase().includes(query) }}
+        onPick={branch => { if (project) patch({ branch: { machineKey: machine.key, projectId: project.id, name: branch } }); }} />
+      <PickerSheet testID="new-pane-agent-sheet" title="Agent" visible={sheet === 'agent'} onClose={() => setSheet(null)} selected={draft.agent}
+        options={AGENT_LAUNCH_PRESETS.map(preset => ({ key: preset.id, title: preset.title, detail: preset.command, leading: <ProfileAvatar agent={preset.id} size={36} /> }))}
+        onPick={id => patch({ agent: AGENT_LAUNCH_PRESETS.find(preset => preset.id === id)?.id ?? draft.agent })} />
+    </>
+  );
+}
+
+const stepped = (count: number, by: number) => Math.min(MAX_PANES, Math.max(1, count + by));
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  gap: { paddingTop: 16 },
+  bones: { gap: 8 },
+  error: { paddingHorizontal: 4, paddingTop: 6 },
+  nameRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16 },
+  nameInput: { flex: 1, minHeight: 44, paddingVertical: 8, textAlign: 'right' },
+  count: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
+  number: { minWidth: 24, textAlign: 'center', fontVariant: ['tabular-nums'] },
+});

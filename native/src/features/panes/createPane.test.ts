@@ -66,6 +66,14 @@ describe('paneFromCreateResult', () => {
       items: [{ ok: false, index: 0, error: { message: "Branch 'x' already has a worktree" } }],
     })).toThrow("Branch 'x' already has a worktree");
   });
+
+  it('opens the Pane that was made when others failed, and says so', () => {
+    expect(paneFromCreateResult({
+      ok: false,
+      repo: { id: 3, name: 'doozy', path: '/r', active: false, sessionCount: 1 },
+      items: [{ ok: false, index: 0, error: { message: 'No space left' } }, { ok: true, index: 1, name: 'x-2', pinned: false, paneId: 'pane-2' }],
+    })).toEqual({ paneId: 'pane-2', panelId: undefined, missed: '1 of 2 Panes were created. The rest failed: No space left' });
+  });
 });
 
 describe('defaultProject', () => {

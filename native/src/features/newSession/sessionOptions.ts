@@ -5,7 +5,7 @@ import { sessionChoices, type SessionChoice } from '@shared/newSession/sessionCh
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import type { SessionRuntimes } from '@shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT } from '@shared/types/paneChat';
-import type { RemotePwaSessionAgents } from '@shared/types/remoteDaemon';
+import type { RemotePwaAffordances, RemotePwaSessionAgents } from '@shared/types/remoteDaemon';
 
 /** Older hosts do not report their agents; the host still rejects one it cannot run. */
 export const ALL_AGENTS: RemotePwaSessionAgents = { agents: [...CONFIGURED_AGENT_IDS], defaultAgent: DEFAULT_PANE_CHAT_AGENT };
@@ -19,6 +19,13 @@ export interface SessionMachine {
   /** `unavailable` on a computer from before profiles, or when the read failed. */
   profiles: MachineRead<AgentFarmProfileList>;
   runtimes: MachineRead<SessionRuntimes>;
+  /** Profiles pinned there, which lead the profiles. Absent from a computer that doesn't say: they keep their own order. */
+  pins?: readonly string[];
+}
+
+/** Whether the Session starts pinned: as the person set it here, else that computer's default, else not. */
+export function startsPinned(chosen: boolean | undefined, affordances: Pick<RemotePwaAffordances, 'defaultSessionPinned'> | undefined): boolean {
+  return chosen ?? affordances?.defaultSessionPinned ?? false;
 }
 
 export interface SessionOptions {
@@ -44,14 +51,14 @@ export function sessionOptions({ machine, toKey, wslDistribution, launchCommand,
   launchCommand: string | null;
   hasMessage: boolean;
 }): SessionOptions {
-  const { agents, profiles, runtimes } = machine;
+  const { agents, profiles, runtimes, pins } = machine;
   const wsl = wslDistribution !== '';
   const runtimesRead: FirstMessageTarget['runtimes'] = runtimes === 'loading' ? null : runtimes === 'unavailable' ? {} : runtimes.data;
   const list = typeof profiles === 'object' ? profiles.data : undefined;
   const profilesUnavailable = wsl ? 'Profiles run in chat tabs, which don\'t run in WSL. Set Run agent in to Windows in Session options to start one.'
     : runtimesRead?.chatTabs === false ? `Profiles run in chat tabs, which are off. Turn on Chat tabs in Settings › AI & Agents on ${machine.name} to start one.`
       : undefined;
-  const choices = sessionChoices({ agents: agents.agents, profiles: list?.profiles ?? [], profilesUnavailable });
+  const choices = sessionChoices({ agents: agents.agents, profiles: list?.profiles ?? [], profilesUnavailable, pins });
   const to = chosenTo({ choices, toKey, defaultAgent: agents.defaultAgent, profilesLoading: profiles === 'loading' && !profilesUnavailable });
   // The phone can't read the host's Settings, so a command of its own has no resume template.
   const edited = launchCommand === null ? undefined : { launchCommand, customResume: null };

@@ -125,11 +125,18 @@ export async function createFolderPane({ request, agent, listPanes, create, star
   throw new Error('The computer took the Pane but it hasn\'t shown up yet. Check its list before trying again: the Pane may still appear.');
 }
 
-export function paneFromCreateResult(result: RunpanePaneCreateResult): { paneId: string; panelId?: string } {
-  const [item] = result.items;
-  if (!item) throw new Error('The host did not create a pane.');
-  if (!item.ok) throw new Error('error' in item ? item.error.message : 'The host could not create the pane.');
-  const paneId = item.paneId ?? item.sessionId;
+/** The first Pane made, and how many weren't when only some were. Throws the host's reason when none was. */
+export function paneFromCreateResult(result: RunpanePaneCreateResult): { paneId: string; panelId?: string; missed?: string } {
+  const reason = (item: RunpanePaneCreateResult['items'][number]) => ('error' in item && item.error ? item.error.message : 'The host could not create the pane.');
+  const [first] = result.items;
+  if (!first) throw new Error('The host did not create a pane.');
+  const made = result.items.find(item => item.ok);
+  if (!made?.ok) throw new Error(reason(first));
+  const paneId = made.paneId ?? made.sessionId;
   if (!paneId) throw new Error('The host did not return the new pane.');
-  return { paneId, panelId: item.panelId };
+  const failed = result.items.filter(item => !item.ok);
+  return {
+    paneId, panelId: made.panelId,
+    ...(failed[0] ? { missed: `${result.items.length - failed.length} of ${result.items.length} Panes were created. The rest failed: ${reason(failed[0])}` } : null),
+  };
 }

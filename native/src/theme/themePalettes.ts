@@ -130,6 +130,12 @@ const MACHINE_TOKENS = [
   '--color-machine-4', '--color-machine-5', '--color-machine-6',
 ] as const satisfies readonly ThemeColorToken[];
 
+/** A profile's initials by tone (shared/profileAvatar.ts), the theme's --color-avatar-1 to 8. */
+const AVATAR_TOKENS = [
+  '--color-avatar-1', '--color-avatar-2', '--color-avatar-3', '--color-avatar-4',
+  '--color-avatar-5', '--color-avatar-6', '--color-avatar-7', '--color-avatar-8',
+] as const satisfies readonly ThemeColorToken[];
+
 /** Everything a screen draws a theme with. */
 export interface PhoneTheme {
   theme: Theme;
@@ -138,6 +144,8 @@ export interface PhoneTheme {
   terminal: TerminalColors;
   chat: ChatColors;
   machine: readonly string[];
+  /** The letters and circle of a profile without a picture, by tone. */
+  avatar: readonly { ink: string; fill: string }[];
   /** Code colours by highlight.js scope, readable on the page and on a code block. */
   syntax: Readonly<Record<string, string>>;
 }
@@ -236,7 +244,14 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   chat.dangerSoft = withOpacity(chat.danger, DANGER_SOFT_ALPHA);
   chat.primary = fillUnder(chat.primary, chat.onPrimary);
 
-  return { theme, scheme, colors, terminal, chat, machine, syntax };
+  // The desktop's mix (ProfileAvatar.tsx): letters lean toward the text colour, on a light tint.
+  const avatar = AVATAR_TOKENS.map(name => {
+    const tone = token(palette, theme, name);
+    const fill = flatten(withOpacity(tone, 0.18), flatten(colors.surface, colors.background));
+    return { ink: readableOn(flatten(withOpacity(tone, 0.55), colors.text), colors.text, [fill]), fill };
+  });
+
+  return { theme, scheme, colors, terminal, chat, machine, avatar, syntax };
 }
 
 /**

@@ -31,7 +31,7 @@ describe('the ••• menu', () => {
       panes: [pane('fix'), pane('gone', { archived: true }), pane('there', { machine: { state: 'online' } as OrchestrationPaneOverview['machine'] })],
       canAdd: true, paused: false, canClear: true,
     });
-    expect(rows.map(row => row.key)).toEqual(['session-overview:s1', 'new-tab', 'pause', 'clear', 'label:tabs', 'shell', 'page', 'label:panes', 'pane:fix', 'settings']);
+    expect(rows.map(row => row.key)).toEqual(['session-overview:s1', 'new-tab', 'new-pane', 'pause', 'clear', 'label:tabs', 'shell', 'page', 'label:panes', 'pane:fix', 'settings']);
   });
 
   it('offers a watching phone nothing that changes the Session', () => {

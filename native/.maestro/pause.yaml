@@ -12,14 +12,17 @@ name: Pause journeys
 - tapOn:
     id: home-new
 - tapOn:
-    id: panes-new
+    id: new-kind-pane
 - extendedWaitUntil:
     visible:
       id: new-pane-branch
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn:
-    id: new-pane-agent-claude
+    id: new-pane-agent
+- tapOn:
+    id: new-pane-agent-sheet-claude
+- waitForAnimationToEnd
 - tapOn:
     id: new-pane-name
 - eraseText: 60
@@ -96,16 +99,27 @@ name: Pause journeys
 - tapOn:
     id: home-new
 - tapOn:
-    id: sessions-new
+    id: new-kind-session
+- extendedWaitUntil:
+    visible:
+      id: new-session-message
+    timeout: 15000
+- waitForAnimationToEnd
+- tapOn:
+    id: new-options
 - extendedWaitUntil:
     visible:
       id: new-session-name
-    timeout: 15000
-- waitForAnimationToEnd
+    timeout: 10000
 - tapOn:
     id: new-session-name
 - inputText: ${output.session}
 - pressKey: Enter
+- tapOn:
+    id: new-options-back
+# An empty message is fine: the arrow creates the Session, which waits for its first one.
+- tapOn:
+    id: new-session-create
 - extendedWaitUntil:
     visible:
       id: pane-detail-screen

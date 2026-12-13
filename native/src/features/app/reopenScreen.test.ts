@@ -128,7 +128,9 @@ describe('telling whether a screen closed', () => {
 
 describe('the screen a sheet is open over', () => {
   it('is the top screen under a sheet, which steps back behind it', () => {
-    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'new', key: 'n' }))).toBe('h');
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'menu', key: 'n' }))).toBe('h');
+    // New covers the screen: nothing shows behind it to step back.
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'new', key: 'n' }))).toBeNull();
     expect(screenUnderSheet(root({ ...home, key: 'h' }, { ...pane, key: 'p' }, { name: 'pane/[paneId]/new-panel', key: 's' }))).toBe('p');
   });
 
