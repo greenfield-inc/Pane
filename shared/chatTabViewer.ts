@@ -1,4 +1,5 @@
 import { STREAM_FRAME_MS } from './constants/streamCadence';
+import { replayedId } from './chatTabPresentation';
 import { switchMark } from './switchMarks';
 import type { AgentChatMessage } from './types/agentChat';
 import { applyChatTabEvent, type ChatTabClient, type ChatTabEvent, type ChatTabSend, type ChatTabTranscript, type ChatTabView } from './types/chatTab';
@@ -265,6 +266,27 @@ export class ChatTabViewer {
     return this.refresh(this.chatClient.resync?.(this.panelId));
   }
 
+  /**
+   * The agent started again (a pause, a restart of the chat or the computer), so this is a new run of the
+   * conversation: the earlier messages the person had loaded are read again from it. Never joined from the
+   * old run, whose ids and places can differ. Without one of the agent's own messages in both, it counts as
+   * another conversation, and only its newest window shows.
+   */
+  private async withEarlier(view: ChatTabView): Promise<ChatTabView> {
+    const shown = this.state.transcript;
+    const fresh = view.transcript;
+    if (!shown || !fresh || fresh.generation === shown.generation || this.state.hasNewer || !this.detach) return view;
+    const earlier = fresh.start - shown.start;
+    const known = new Set(shown.messages.map(message => message.id).filter(replayedId));
+    if (earlier <= 0 || !fresh.messages.some(message => known.has(message.id))) return view;
+    // Until the agent is back there is only a saved copy of the newest window: what is shown stays, unless that has more.
+    if (view.status === 'starting') return fresh.start + fresh.messages.length > shown.start + shown.messages.length ? view : { ...view, transcript: shown };
+    const older = await this.chatClient.history(this.panelId, fresh.start, earlier).catch(() => []);
+    // Started yet again meanwhile: these can be another run's.
+    if (this.heard && this.heard.generation > view.generation) return view;
+    return { ...view, transcript: { ...fresh, start: fresh.start - older.length, messages: [...older, ...fresh.messages] } };
+  }
+
   /** A fresh snapshot of the newest window, then any events that arrived while it loaded. */
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
@@ -273,7 +295,7 @@ export class ChatTabViewer {
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
     // meanwhile queue and apply onto its answer, so one fetch closes a gap even while the chat streams.
     const get = () => (this.startOnRead ? this.chatClient.get(this.panelId, PAGE * 2) : this.chatClient.get(this.panelId, PAGE * 2, { start: false }));
-    const read = fetching ? fetching.catch(() => undefined).then(get) : get();
+    const read = (fetching ? fetching.catch(() => undefined).then(get) : get()).then(view => this.withEarlier(view));
     const loading: Promise<void> = read.then(view => {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
       // Dropped for a newer read (`rebind`, a reopen, a reconnect).

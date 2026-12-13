@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
-import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
+import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabClient, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
 import { sessionMentionPrompt } from '../../../../shared/sessionMentions';
 import { PaneError } from '../../../../shared/paneError';
 import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
@@ -13,6 +13,7 @@ import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
 import { ChatTabNotifyBridge } from './notifyBridge';
 import { ChatTabRuntime } from './runtime';
+import { ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { runpaneWaits } from '../agentStatus/midTurn';
 import { SessionSnapshotService } from '../sessionSnapshots';
 import { hostSnapshotSources } from '../sessionSnapshotSources';
@@ -1128,6 +1129,60 @@ describe('chat tab manager', () => {
   });
 
   const MARK = { at: '2026-11-13T00:00:00.000Z', by: 'auto' as const };
+
+  it('a chat paused for being idle keeps the earlier messages the person loaded when they send one', { timeout: 30_000 }, async () => {
+    const onEvents = new Set<(event: ChatTabEvent) => void>();
+    const onStates = new Set<(view: ChatTabView) => void>();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, {
+      send: (channel, payload) => {
+        if (channel === 'chat-tab:event') {
+          // SAFETY: the manager sends a ChatTabEvent on chat-tab:event.
+          const event = payload as ChatTabEvent;
+          onEvents.forEach(callback => callback(event));
+        } else if (channel === 'chat-tab:view') {
+          // SAFETY: the manager sends a ChatTabView on chat-tab:view.
+          const view = payload as ChatTabView;
+          onStates.forEach(callback => callback(view));
+        }
+      },
+    });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    for (const text of ['one', 'same', 'same', 'four']) {
+      manager.send('p1', { operationId: `${text}-${manager.view('p1').messageCount}`, text });
+      await expect.poll(() => manager.view('p1').status === 'idle' && turnEnds(manager.view('p1')).length > 0 && userTexts(manager.view('p1')).at(-1) === text, { timeout: 10_000 }).toBe(true);
+    }
+    // Clients ask over IPC or the network, so the host never answers inside the event that made them ask.
+    const asked = () => new Promise(resolve => setImmediate(resolve));
+    const unused = async (): Promise<never> => { throw new Error('Not used by the viewer'); };
+    const client: ChatTabClient = {
+      // A window of 4 messages stands in for the newest 200.
+      get: async panelId => { await asked(); return manager.view(panelId, 4); },
+      history: async (panelId, before, limit) => { await asked(); return manager.history(panelId, before, limit); },
+      onEvent: callback => { onEvents.add(callback); return () => onEvents.delete(callback); },
+      onState: callback => { onStates.add(callback); return () => onStates.delete(callback); },
+      send: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused, configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
+      conversations: unused, resume: unused, dismissBanner: unused, agents: unused, files: unused,
+    };
+    const viewer = new ChatTabViewer(client, 'p1');
+    cleanup.push(viewer.subscribe(() => undefined));
+    await expect.poll(() => viewer.snapshot().transcript?.messages.length).toBe(4);
+    await viewer.loadEarlier();
+    const shown = () => ({ ...manager.view('p1'), transcript: viewer.snapshot().transcript });
+    expect(viewer.snapshot().transcript?.start).toBe(0);
+    expect(userTexts(shown())).toEqual(['one', 'same', 'same', 'four']);
+    const generation = viewer.snapshot().transcript!.generation;
+
+    expect((await manager.pause(['p1'], MARK)).paused).toEqual(['p1']);
+    manager.send('p1', { operationId: 'after', text: 'five' });
+    await expect.poll(() => manager.receipt('p1', 'after')?.state, { timeout: 10_000 }).toBe('completed');
+    await expect.poll(() => replyText(shown())).toContain('You said: five');
+
+    expect(viewer.snapshot().transcript!.generation).toBeGreaterThan(generation);
+    expect(viewer.snapshot().transcript?.start).toBe(0);
+    expect(userTexts(shown())).toEqual(['one', 'same', 'same', 'four', 'five']);
+    expect(viewer.snapshot().transcript?.messages).toEqual(manager.view('p1').transcript?.messages);
+  });
 
   it('says when a tab pauses and when it resumes, so its Session can read as paused (T-134 QA F-1)', async () => {
     const changes: Array<[string, boolean]> = [];

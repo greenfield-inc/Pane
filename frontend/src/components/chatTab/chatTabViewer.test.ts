@@ -644,3 +644,105 @@ describe('a state heard while a read is on its way', () => {
     expect(ids(viewer)).toHaveLength(200);
   });
 });
+
+describe('earlier messages when the agent starts again', () => {
+  const texts = (viewer: ChatTabViewer) => viewer.snapshot().transcript?.messages.map(entry => entry.parts.map(part => part.type === 'text' ? part.text : '').join('')) ?? [];
+  /** A chat of `count` messages with one page of earlier ones loaded: 700 onward of 1,000. */
+  async function scrolled(count = 1000) {
+    const fake = host(count);
+    let say: (view: ChatTabView) => void = () => undefined;
+    fake.client.onState = callback => { say = callback; return () => undefined; };
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    await viewer.loadEarlier();
+    /** The agent is back as a new run: its own messages keep their ids, the person's get new ones. */
+    const startAgain = async (messages = fake.state.messages) => {
+      fake.state.generation++;
+      fake.state.revision = messages.length;
+      fake.state.messages = messages.map((entry, index) => entry.role === 'user' ? { ...entry, id: `user:${fake.state.generation}:${index}` } : entry);
+      say({ ...fake.view(), transcript: undefined });
+      await settle(); await settle();
+    };
+    return { fake, viewer, say: (view: ChatTabView) => say(view), startAgain };
+  }
+
+  it('keeps them, read from the new run, and goes on following it', async () => {
+    const { fake, viewer, startAgain } = await scrolled();
+    const before = texts(viewer);
+    expect(before).toHaveLength(300);
+    await startAgain();
+    expect(texts(viewer)).toEqual(before);
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 2, start: 700 });
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+    fake.append();
+    await new Promise(resolve => setTimeout(resolve, STREAM_FRAME_MS * 2));
+    expect(ids(viewer).at(-1)).toBe('m1000');
+    await viewer.loadEarlier();
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(600).map(entry => entry.id));
+  });
+
+  it('keeps showing them while the computer has only its saved copy of the newest window', async () => {
+    const { fake, viewer, startAgain } = await scrolled();
+    const before = ids(viewer);
+    const saved = fake.view();
+    fake.get.mockImplementationOnce(async () => ({ ...saved, generation: 2, status: 'starting', transcript: { ...saved.transcript!, generation: 0 } }));
+    await viewer.refresh();
+    expect(ids(viewer)).toEqual(before);
+    expect(viewer.snapshot().view?.status).toBe('starting');
+    await startAgain();
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+  });
+
+  it.each(['/clear', 'a switch to another conversation'])('%s still replaces everything', async () => {
+    const { fake, viewer, startAgain } = await scrolled();
+    await startAgain(Array.from({ length: 900 }, (_, index) => ({ ...message(index), id: `other${index}` })));
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 700 });
+    expect(ids(viewer)).toHaveLength(200);
+  });
+
+  it.each([
+    ['fewer', (messages: AgentChatMessage[]) => messages.filter((_, index) => index % 50 !== 0)],
+    ['more', (messages: AgentChatMessage[]) => messages.flatMap((entry, index) => index % 50 ? [entry] : [entry, { ...entry, id: `extra${index}` }])],
+  ])('shows the new run as it is when it replays %s messages', async (_name, replay) => {
+    const { fake, viewer, startAgain } = await scrolled();
+    await startAgain(replay(fake.state.messages));
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 700 });
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+  });
+
+  it('neither doubles nor drops messages with the same text', async () => {
+    const { fake, viewer, startAgain } = await scrolled();
+    const same = fake.state.messages.map(entry => ({ ...entry, parts: [{ type: 'text' as const, text: 'yes' }] }));
+    await startAgain(same);
+    expect(texts(viewer)).toEqual(Array.from({ length: 300 }, () => 'yes'));
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+  });
+
+  it('shows the newest window when the agent gives no ids of its own, or the earlier ones cannot be read', async () => {
+    const own = await scrolled();
+    await own.startAgain(own.fake.state.messages.map((entry, index) => ({ ...entry, id: `${entry.role}:2:${index}` })));
+    expect(ids(own.viewer)).toEqual(own.fake.state.messages.slice(800).map(entry => entry.id));
+    const failing = await scrolled();
+    failing.fake.client.history = async () => { throw new Error('offline'); };
+    await failing.startAgain();
+    expect(ids(failing.viewer)).toEqual(failing.fake.state.messages.slice(800).map(entry => entry.id));
+    expect(failing.viewer.snapshot().error).toBeUndefined();
+  });
+
+  it('takes nothing from a run that ended while its earlier messages were read', async () => {
+    const { fake, viewer, startAgain } = await scrolled();
+    const history = fake.client.history;
+    let release: () => void = () => undefined;
+    fake.client.history = async (...args) => { const page = await history(...args); await new Promise<void>(resolve => { release = resolve; }); return page; };
+    await startAgain();
+    fake.client.history = history;
+    await startAgain();
+    release();
+    await settle(); await settle(); await settle();
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 3 });
+    const shown = ids(viewer);
+    expect(shown).toEqual(fake.state.messages.slice(-shown.length).map(entry => entry.id));
+  });
+});
