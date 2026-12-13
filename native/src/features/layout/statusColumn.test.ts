@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { columnWidth, hasStatusColumn, restsBesideColumn, STATUS_COLUMN_HEIGHT, stripBottom } from './statusColumn';
+import { columnWidth, hasStatusColumn, restsBesideColumn, STATUS_COLUMN_HEIGHT, STATUS_COLUMN_TALL, STRIP_BUTTON, STRIP_TOP, stripBottom } from './statusColumn';
 
 const DUO = { top: 0, left: 0, right: 84 };
 
@@ -29,14 +29,16 @@ describe('columnWidth', () => {
 });
 
 describe('stripBottom', () => {
-  it('is the status column alone with no controls: its pill ends at 156pt', () => {
-    expect(stripBottom(0)).toBe(STATUS_COLUMN_HEIGHT);
+  it('is the status column alone with no controls, as tall as a Live Activity makes it', () => {
+    expect(stripBottom(0)).toBe(STATUS_COLUMN_TALL);
     expect(STATUS_COLUMN_HEIGHT).toBeGreaterThan(156);
+    expect(STATUS_COLUMN_TALL).toBeGreaterThan(235);
   });
 
-  it('clears the native Back button, which ends at 222pt on the Duo', () => {
-    expect(stripBottom(1)).toBeGreaterThan(222);
-    expect(stripBottom(1)).toBe(230);
+  it('starts under the tall column and clears its first button', () => {
+    expect(STRIP_TOP).toBeGreaterThan(235);
+    expect(stripBottom(1)).toBeGreaterThan(STRIP_TOP + STRIP_BUTTON);
+    expect(stripBottom(1)).toBe(302);
   });
 
   it('adds a button and a gap for each further control', () => {
@@ -48,11 +50,11 @@ describe('restsBesideColumn', () => {
   it('covers the status column and the first control under it', () => {
     expect(restsBesideColumn(0)).toBe(true);
     expect(restsBesideColumn(150)).toBe(true);
-    expect(restsBesideColumn(222)).toBe(true);
+    expect(restsBesideColumn(294)).toBe(true);
   });
 
   it('leaves what rests under the strip at full width', () => {
     expect(restsBesideColumn(stripBottom(1))).toBe(false);
-    expect(restsBesideColumn(260)).toBe(false);
+    expect(restsBesideColumn(330)).toBe(false);
   });
 });

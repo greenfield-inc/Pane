@@ -34,20 +34,29 @@ export function columnWidth(insets: ColumnInsets, wide: boolean): number {
 }
 
 /**
- * The control strip: on the folded Duo iOS stacks a screen's toolbar and navigation controls under the
- * status column, Back first, and the app's own bars do the same (`ControlStrip`). These are the native
- * Back button's measurements on the Duo simulator's cover display (iOS 27.1): a 48pt circle from
- * y = 174, its centre 48pt from the window's right edge, on the status column's axis.
+ * How far down the column reaches while the pill at its top shows a Live Activity: the clock and the
+ * Wi-Fi ring move down under the pill. Measured on an iPhone Duo's cover display (iOS 27.3): the pill
+ * ends at y = 147 and the ring's dots at y = 235. Nothing tells the app which state the column is in,
+ * so what must never be covered is placed for this one.
+ */
+export const STATUS_COLUMN_TALL = 240;
+
+/**
+ * The control strip: on the Duo iOS stacks a screen's toolbar and navigation controls under the
+ * status column, Back first, and the app's own bars do the same (`ControlStrip`). A button is the
+ * size of the native Back button (a 48pt circle, its centre 48pt from the window's right edge, on the
+ * column's axis) and the strip starts under the tall column, so a Live Activity never covers it;
+ * without one there is a gap between the Wi-Fi ring and the first button.
  */
 export const STRIP_BUTTON = 48;
-export const STRIP_TOP = STATUS_COLUMN_HEIGHT + 10;
+export const STRIP_TOP = STATUS_COLUMN_TALL + 6;
 export const STRIP_GAP = 8;
 /** From the window's right edge to the strip's buttons. */
 export const STRIP_TRAILING = 24;
 
 /** How far down the window the status column and `controls` strip buttons under it reach, in points. */
 export function stripBottom(controls: number): number {
-  if (controls <= 0) return STATUS_COLUMN_HEIGHT;
+  if (controls <= 0) return STATUS_COLUMN_TALL;
   return STRIP_TOP + controls * STRIP_BUTTON + (controls - 1) * STRIP_GAP + STRIP_GAP;
 }
 

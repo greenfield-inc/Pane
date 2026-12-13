@@ -12,10 +12,11 @@ import { HomeScreen } from '@/features/home/HomeScreen';
 import { useReducedTransparency, useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle, SPRING } from '@/ui';
 
-import { StatusColumnWidth } from './BesideColumn';
+import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
+import { StripHost } from './ControlStrip';
 import { ColumnHandle } from './ColumnHandle';
 import { HomeOver } from './HomeOver';
-import { columnWidth } from './statusColumn';
+import { columnWidth, hasStatusColumn } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
 import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
@@ -136,16 +137,21 @@ export function WideFrame({ children }: { children: ReactNode }) {
   const beside = columnWidth(insets, wide);
   const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
   const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
+  // Unfolded, the Duo keeps its status column and the window's sides are padded: the open screen's
+  // Back and symbol buttons go in that padding, under the column, instead of leaving it empty.
+  const stripInPadding = wide && hasStatusColumn(insets);
   return (
     <StatusColumnWidth value={beside}>
     <ArchiveHoldProvider>
       <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+        <StripHost enabled={stripInPadding}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>
-                  <HomeScreen />
+                  {/* Docked Home stops at the open screen: its buttons stay in its bar. */}
+                  <ReachesColumn value={false}><HomeScreen /></ReachesColumn>
                 </ScreenFocus>
               </InColumn>
             </Animated.View>
@@ -176,6 +182,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
             onReset={() => setColumnWidth(orientation, null)}
           />
         ) : null}
+        </StripHost>
       </View>
     </ArchiveHoldProvider>
     </StatusColumnWidth>

@@ -1,4 +1,5 @@
-import { use, type ComponentProps, type ReactNode } from 'react';
+import { useIsFocused } from 'expo-router';
+import { createContext, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/theme';
@@ -8,23 +9,96 @@ import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TRAILING } from './statusColumn';
 
 /**
- * Whether this window stacks a screen's controls under the status column (the folded iPhone Duo).
- * A bar asks before it draws Back or a symbol button in its row: where this is true, the button goes
- * in the screen's `ControlStrip`.
+ * Where the strip is drawn in a window whose sides are padded as a whole (the unfolded iPhone Duo):
+ * a screen there stops short of the status column, and a view outside its parent takes no taps. So
+ * `WideFrame` holds the strip over the padding (`StripHost`) and the open screen hands it its buttons.
+ */
+interface StripStore {
+  show(id: string, buttons: ReactNode | null): void;
+  subscribe(listener: () => void): () => void;
+  current(): ReactNode | null;
+}
+
+function createStripStore(): StripStore {
+  const shown = new Map<string, ReactNode>();
+  const listeners = new Set<() => void>();
+  let current: ReactNode | null = null;
+  return {
+    show(id, buttons) {
+      // The screen that showed its buttons last is the one on top.
+      shown.delete(id);
+      if (buttons !== null) shown.set(id, buttons);
+      current = [...shown.values()].at(-1) ?? null;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    current: () => current,
+  };
+}
+
+const StripStoreContext = createContext<StripStore | null>(null);
+
+/**
+ * Whether this window stacks a screen's controls under the status column (the iPhone Duo, folded or
+ * unfolded). A bar asks before it draws Back or a symbol button in its row: where this is true, the
+ * button goes in the screen's `ControlStrip`.
  */
 export function useControlStrip(): boolean {
-  return use(StatusColumnWidth) > 0 && use(ReachesColumn);
+  const reaches = use(ReachesColumn);
+  const beside = use(StatusColumnWidth) > 0;
+  const hosted = use(StripStoreContext) !== null;
+  return reaches && (beside || hosted);
 }
 
 /**
- * A screen's controls on the folded iPhone Duo, stacked under the status column where iOS puts its own
+ * A screen's controls on the iPhone Duo, stacked under the status column where iOS puts its own
  * toolbar and Back button (HIG, Designing for iPhone Duo: vertical controls). Back or Close comes
  * first, then the screen's main symbol buttons; a button with words, and one that belongs to a row
  * (the + of a strip of tabs), stays in its row. Render it as a direct child of the screen's root view,
  * which starts at the top of the window. On every other window it draws nothing.
  */
 export function ControlStrip({ children }: { children: ReactNode }) {
+  const store = use(StripStoreContext);
   if (!useControlStrip()) return null;
+  if (store) return <Hosted store={store}>{children}</Hosted>;
+  return <StripView>{children}</StripView>;
+}
+
+/** Hands the focused screen's buttons to the window's strip. */
+function Hosted({ store, children }: { store: StripStore; children: ReactNode }) {
+  const id = useId();
+  const focused = useIsFocused();
+  useEffect(() => {
+    store.show(id, focused ? children : null);
+  });
+  useEffect(() => () => store.show(id, null), [store, id]);
+  return null;
+}
+
+/**
+ * The window's own strip, for `WideFrame`: drawn over the padding beside the screens in `children`,
+ * with the buttons of the one that has focus. With `enabled` off it only renders `children`; the tree
+ * keeps its shape either way, so folding remounts nothing.
+ */
+export function StripHost({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+  const [store] = useState(createStripStore);
+  return (
+    <StripStoreContext value={enabled ? store : null}>
+      {children}
+      {enabled ? <HostedStrip store={store} /> : null}
+    </StripStoreContext>
+  );
+}
+
+function HostedStrip({ store }: { store: StripStore }) {
+  const buttons = useSyncExternalStore(store.subscribe, store.current);
+  return buttons === null ? null : <StripView>{buttons}</StripView>;
+}
+
+function StripView({ children }: { children: ReactNode }) {
   return <View testID="control-strip" pointerEvents="box-none" style={styles.strip}>{children}</View>;
 }
 
