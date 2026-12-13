@@ -330,6 +330,40 @@ test('a browser tab streamed from another computer zooms there, and clicks land 
       await B.page.keyboard.up('Control');
       await expect.poll(async () => (await shown(A.app, url)).scale).toBeGreaterThan(1.5);
       await expect(percent).not.toHaveText('100%');
+
+      // B leaves the tab, so the page gets its own size back, and keeps its zoom: when B returns, the
+      // toolbar is right and a click still lands where it shows.
+      await percent.click();
+      await expect(percent).toHaveText('100%');
+      for (const step of ['125%', '150%', '200%']) {
+        await streamed.getByTestId('browser-zoom-in').click();
+        await expect(percent).toHaveText(step, { timeout: 10_000 });
+      }
+      const pageWidth = () => inPage<number>(A.app, url, 'innerWidth');
+      // A narrower window on B, so the page's size says whose it is.
+      const own = await pageWidth();
+      await B.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().includes('notify.html'))?.setContentSize(1_000, 700));
+      await expect.poll(pageWidth, { timeout: 15_000 }).toBeLessThan(own - 50);
+      const narrow = await pageWidth();
+      await B.page.getByRole('button', { name: 'Home', exact: true }).first().click();
+      await expect(streamed).toBeHidden();
+      await expect.poll(pageWidth, { timeout: 30_000 }).toBeGreaterThan(narrow + 50);
+      await expect.poll(async () => (await shown(A.app, url)).scale).toBeCloseTo(2);
+      await B.page.getByRole('button', { name: 'mockups', exact: true }).first().click();
+      await expect(streamed).toBeVisible({ timeout: 30_000 });
+      await expect(percent).toHaveText('200%');
+      await expect.poll(() => canvas.evaluate(element => (element instanceof HTMLCanvasElement ? element.width : 0)), { timeout: 30_000 }).toBeGreaterThan(0);
+      await B.page.waitForTimeout(1_500);
+      await shot(B.app, 's3-streamed-returned');
+      await inPage(A.app, url, 'clicks.length = 0');
+      const back = await canvas.boundingBox();
+      if (!back) throw new Error('the stream has no picture');
+      const aimed = await inPage<[number, number]>(A.app, url, '(() => { const v = visualViewport; return [v.offsetLeft + innerWidth / v.scale * 0.6, v.offsetTop + innerHeight / v.scale * 0.5]; })()');
+      await B.page.mouse.click(back.x + back.width * 0.6, back.y + back.height * 0.5);
+      await expect.poll(() => inPage<number>(A.app, url, 'clicks.length'), { timeout: 10_000 }).toBe(1);
+      const [hit] = await inPage<Array<[number, number]>>(A.app, url, 'clicks');
+      expect(Math.abs(hit[0] - aimed[0])).toBeLessThan(2);
+      expect(Math.abs(hit[1] - aimed[1])).toBeLessThan(2);
     } finally {
       await B.app.close();
     }
