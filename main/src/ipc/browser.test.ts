@@ -33,6 +33,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
   const files: string[] = [];
   const params = new Map<string, unknown>();
   let attached = false;
+  let scale = 1;
   const page = Object.assign(events, {
     id,
     sent,
@@ -47,6 +48,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
     getTitle: () => 'Sign up',
     isLoading: () => false,
     isDevToolsOpened: () => false,
+    setVisualZoomLevelLimits: async () => undefined,
     devToolsWebContents: null,
     insertText: async () => undefined,
     sendInputEvent: () => undefined,
@@ -59,13 +61,15 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
       if (method === 'snapshot') return { snapshot: '- textbox "Email" [ref=e1]\n- button "Sign up" [ref=e2]', truncated: false, url, title: 'Sign up' };
       if (method === 'point') return { x: 40, y: 80 };
       if (method === 'check') return { met: true };
+      if (code.includes('visualViewport; return')) return { scale, left: 0, top: 0, width: 800 / scale, height: 600 / scale };
       return true;
     },
     debugger: Object.assign(new EventEmitter(), {
       attach: () => { attached = true; },
       isAttached: () => attached,
       detach: () => { attached = false; },
-      sendCommand: async (method: string, given?: { files?: string[]; expression?: string }) => {
+      sendCommand: async (method: string, given?: { files?: string[]; expression?: string; pageScaleFactor?: number }) => {
+        if (method === 'Emulation.setPageScaleFactor') scale = given?.pageScaleFactor ?? 1;
         sent.push(method);
         params.set(method, given);
         if (method === 'DOM.setFileInputFiles') files.push(...(given?.files ?? []));
@@ -860,6 +864,21 @@ describe('browser tabs: streaming a page to another screen', () => {
     const started = Date.now();
     expect(await code(call(fixture, 'click', { ref: 'e2' }))).toBe('ERR_BROWSER_STALE_REF');
     expect(Date.now() - started).toBeGreaterThanOrEqual(TOUCH_HOLD_MS - 300);
+  });
+
+  it('zooms the page from another screen, sized to it first, and every screen reads the zoom', async () => {
+    const fixture = setup([browserTab('persons', 'pane-a')], { holds });
+    await fixture.registry.invokeRemote('browser:watch', ['persons', 'phone-1', { ...phone, kind: 'desktop' }], { caller: undefined });
+    const view = async () => decodeBoundary(await fixture.registry.invokeRemote('browser:view', ['persons', 0], { caller: undefined }), browserTabViewSchema);
+    expect((await view()).zoom).toBe(1);
+    await input(fixture, 'persons', [{ kind: 'zoom', step: 'in' }]);
+    expect((await view()).zoom).toBe(1.25);
+    const sent = fixture.pages.get('persons')?.sent ?? [];
+    expect(sent.indexOf('Emulation.setPageScaleFactor')).toBeGreaterThan(sent.indexOf('Emulation.setDeviceMetricsOverride'));
+    await input(fixture, 'persons', [{ kind: 'pinch', x: 10, y: 20, factor: 2 }]);
+    expect((await view()).zoom).toBe(2.5);
+    await input(fixture, 'persons', [{ kind: 'zoom', step: 'reset' }]);
+    expect((await view()).zoom).toBe(1);
   });
 
   it('answers a page\'s dialog from a screen with the browser-side command alone, as the page stays blocked until then', async () => {

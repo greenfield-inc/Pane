@@ -8,7 +8,7 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, ownerDevicePaneCaller, ownerLoginOffPaneCaller, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
 import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
@@ -6618,12 +6618,29 @@ function resolvePane(sessionManager: AppServices['sessionManager'], paneId: stri
 }
 
 /**
- * A Session's profile changes only from the computer it runs on (T-63 review F-1): the desktop menu
- * and, since T-171, `runpane sessions switch-profile` and `reload-profile` there. A remote caller is refused.
+ * `runpane sessions switch-profile` and `reload-profile` (T-171) change a profile only on the computer
+ * the command runs on (T-63 review F-1). Every remote caller is refused, the owner's own devices too.
  */
-export function refuseRemoteProfileChange(outcome: string): void {
+function refuseRemoteProfileChange(outcome: string): void {
   if (!isRemotePaneCommand()) return;
   throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer, or run runpane sessions switch-profile there.');
+}
+
+/**
+ * The Session menu's Switch and Reload profile: from this computer, or from another computer proved to
+ * be its owner's (T-220). Any other remote caller is refused, and so is a request that names the agent
+ * tab it came from. A request from the owner's computer that names none can't be told from a click.
+ */
+export function refuseProfileChangeUnlessOwner(outcome: string): void {
+  if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
+  if (ownerLoginOffPaneCaller()) {
+    throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+      `This is my computer is turned off for a computer saved on the one this Session runs on, so a Tailscale login alone can't change its profile. ${outcome}`,
+      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and choose This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
+  }
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+    `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
 }
 
 /**

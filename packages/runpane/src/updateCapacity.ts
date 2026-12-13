@@ -33,6 +33,8 @@ export const PANE_UNSNAPSHOTTED_FOLDERS = [
   'sockets', 'updates',
   // Repositories Pane clones for the person; no update migrates them.
   'projects',
+  // Files people attached to chats and terminals, of any size; no update changes them.
+  'files',
   // Agents' temporary files ($PANE_SCRATCH_DIR), which can hold whole clones; archive retention deletes them.
   'scratch',
   // A Session move's staging on each machine; a move under way when Pane quits can't be finished.

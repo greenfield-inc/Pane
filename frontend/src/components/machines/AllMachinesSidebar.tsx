@@ -1,11 +1,17 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
-import { ProfileChangedDot } from '../SessionProfileMenu';
+import { ProfileChangedDot, SessionProfileMenuItems } from '../SessionProfileMenu';
+import { useSessionProfileChange } from '../../hooks/useSessionProfileChange';
+import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sessionProfileHost';
+import { readProfiles } from '../../utils/newOnMachine';
+import { useErrorStore } from '../../stores/errorStore';
+import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
+import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../../shared/types/orchestrationSession';
 import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
@@ -126,7 +132,9 @@ interface RowMenu {
   target: { kind: 'pane'; row: AllMachinesPane } | { kind: 'session'; row: AllMachinesSession };
 }
 
-/** Pin, rename, permission, move and archive for a row, run on the row's own machine without switching. */
+const showProfileError = (error: string | null) => { if (error) useErrorStore.getState().showError({ title: 'Profile not changed', error }); };
+
+/** Pin, rename, permission, profile, move and archive for a row, run on the row's own machine without switching. */
 function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }: {
   menu: RowMenu | null;
   onClose: () => void;
@@ -153,9 +161,19 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   // Where focus was when the menu opened, so Turn on chat tabs, which only closes it, can hand focus back.
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => { if (menu) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }, [menu]);
+  // Switch and Reload profile, as the Sessions sidebar offers them with Profiles on (T-63). The legacy Pane Chat has no profile.
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const { requestSwitch, reloadProfile, elements: profileElements } = useSessionProfileChange(showProfileError);
+  const machineName = machineId === LOCAL_MACHINE_ID ? 'This computer' : menu?.machine.name ?? 'another computer';
+  const profileHost = useMemo(() => machineProfileHost(machineId, machineName), [machineId, machineName]);
+  const readMachineProfiles = useCallback(() => readProfiles({ id: machineId, name: machineName }), [machineId, machineName]);
+  const profileAnswer = useAllMachinesStore(state => state.machines.find(machine => machine.id === machineId));
+  // The row as its machine lists it now, so a profile that changes while the menu is open shows.
+  const listedSession = useAllMachinesStore(state => session ? state.snapshots[machineId]?.sessions.find(candidate => candidate.id === session.session.id) : undefined);
+  const profileSession = profiles && session && session.session.id !== LEGACY_ORCHESTRATION_SESSION_ID ? listedSession ?? session.session : undefined;
   const moveBlockedReason = useMoveToHostBlockedReason(menu ? { id: machineId, name: menu.machine.name } : undefined);
   return (<>
-    <TerminalPopover visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={onClose}>
+    <TerminalPopover visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={onClose} className={cn(profileSession && 'w-60')}>
       <div role="menu" aria-label={`${noun} actions`}>
         {permission && (
           <>
@@ -177,6 +195,17 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>
+        {profileSession && (
+          <SessionProfileMenuItems
+            session={profileSession}
+            blocked={profileChangeBlockedReason(machineId, machineName, profileAnswer)}
+            computer={profileHost.computer}
+            readProfiles={readMachineProfiles}
+            onSwitch={(target, choice) => requestSwitch(profileHost, target, choice)}
+            onReload={target => reloadProfile(profileHost, target)}
+            onClose={onClose}
+          />
+        )}
         {session && (
           <SessionSwitchMenuItem menu={switchMenu} onOpen={preview => { setSwitching({ machineId, sessionName: session.session.name || 'Session', preview }); onClose(); }} onClose={() => { opener.current?.focus(); onClose(); }} />
         )}
@@ -207,6 +236,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         </PopoverButton>
       </div>
     </TerminalPopover>
+    {profileElements}
     {switching && <SessionSwitchToChatDialog where={{ kind: 'machine', machineId: switching.machineId }} sessionName={switching.sessionName} preview={switching.preview} onClose={() => setSwitching(null)} />}
   </>);
 }
