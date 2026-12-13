@@ -381,6 +381,10 @@ export interface RemotePwaAffordances {
   os?: 'macOS' | 'Windows' | 'Linux';
   /** Opening a paused Pane or tab resumes it (Settings). Older hosts omit this: opening starts nothing. */
   resumePausedOnOpen?: boolean;
+  /** Profiles pinned in the Profiles tab (`plugin/profile`), first in New Session. Older hosts omit this, as does a host answering glasses or a read-only device. */
+  pinnedProfiles?: string[];
+  /** New Sessions start pinned unless the person says otherwise (Settings). Omitted as `pinnedProfiles` is. */
+  defaultSessionPinned?: boolean;
 }
 
 export interface RemotePaneConnectionState {

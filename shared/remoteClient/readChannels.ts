@@ -11,6 +11,9 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:agents',
   // The host's Agent Farm profiles (T-63); nothing on the host changes.
   'chat-tab:profiles',
+  // Those profiles' pictures, for a phone's New Session: nothing on the host changes, and about 1 MB
+  // is too large to keep as a write's answer.
+  'profiles:photos',
   // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
   'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
