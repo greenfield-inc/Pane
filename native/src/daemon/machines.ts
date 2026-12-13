@@ -63,18 +63,22 @@ export const CREATE_TIMEOUT_MS = 130_000;
  * Sends a command to any saved machine: through the live connection on the machine the phone is
  * on, otherwise straight to that machine's `/invoke`, the way alert buttons answer. Never retried.
  * A lost reply throws `RemoteUnconfirmedResultError` with `unconfirmed` as its message. On another
- * machine the reply is awaited for `timeoutMs`, 15 seconds by default.
+ * machine the reply is awaited for `timeoutMs`, 15 seconds by default, and a `requestId` makes the
+ * command safe to send again (`sendDirect`); the live connection gives each command its own.
  */
 export function useMachineCommand() {
   const { profile: current, client } = useDaemon();
-  return async <T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number): Promise<T> => {
+  return async <T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number, requestId?: string): Promise<T> => {
     if (machine.id === current.id) return invokeChannel<T>(client, channel, args);
-    return sendToMachine<T>(machine, channel, args, unconfirmed, timeoutMs);
+    return sendToMachine<T>(machine, channel, args, unconfirmed, timeoutMs, requestId);
   };
 }
 
+/** How `useMachineCommand` and `sendToMachine` are called. */
+export type MachineCommand = typeof sendToMachine;
+
 /** Sends a command straight to a saved machine's `/invoke`, whichever one the phone is on: see `useMachineCommand`. */
-export async function sendToMachine<T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number): Promise<T> {
+export async function sendToMachine<T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number, requestId?: string): Promise<T> {
   const sender = {
     // The demo's sample machines answer in the app.
     fetch: isDemoProfile(machine) ? demoConnection().fetch : streamingFetch,
@@ -85,6 +89,7 @@ export async function sendToMachine<T>(machine: RemotePaneConnectionProfile, cha
   const sent = await sendDirect(sender, machine, channel, args, {
     unconfirmed,
     timeoutMs,
+    requestId,
     refused: `${machine.label} refused it without saying why. Nothing changed. Open Pane on ${machine.label} to do it there.`,
   });
   if (sent.status === 'sent') return unwrap<T>(sent.result, channel);

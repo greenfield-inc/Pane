@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
+
 import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName } from './createPane';
 import type { ProjectWithPanes } from './paneList';
 
@@ -113,19 +115,36 @@ describe('createFolderPane', () => {
     const old = { id: 'old', name: 'fix' };
     const listPanes = vi.fn().mockResolvedValueOnce([old]).mockResolvedValueOnce([old]).mockResolvedValue([old, { id: 'other', name: 'docs' }, { id: 'new', name: 'fix-1' }]);
     const startAgent = vi.fn(async () => undefined);
-    await expect(createFolderPane({ request, agent: 'codex', listPanes, create: async () => undefined, startAgent, wait })).resolves.toEqual({ paneId: 'new' });
+    await expect(createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes, create: async () => undefined, startAgent, wait })).resolves.toEqual({ paneId: 'new' });
     expect(startAgent).toHaveBeenCalledExactlyOnceWith({ paneId: 'new', tool: { agent: 'codex' } });
   });
 
   it('still opens the Pane when only its agent failed to start', async () => {
     const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
-    const made = createFolderPane({ request, agent: 'codex', listPanes, create: async () => undefined, startAgent: async () => { throw new Error('Codex is missing'); }, wait });
-    await expect(made).resolves.toEqual({ paneId: 'new', agentError: 'Codex is missing' });
+    const made = createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes, create: async () => undefined, startAgent: async () => { throw new Error('Codex is missing'); }, wait });
+    await expect(made).resolves.toMatchObject({ paneId: 'new', agentProblem: expect.stringContaining('didn’t start: Codex is missing') });
+  });
+
+  it('finds the Pane an unconfirmed first try made, though New suggests another name by then', async () => {
+    const attempt = { id: 'a' };
+    const create = vi.fn().mockRejectedValueOnce(new RemoteUnconfirmedResultError('may exist')).mockResolvedValue(undefined);
+    const listPanes = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('dropped')).mockResolvedValue([{ id: 'new', name: 'fix' }]);
+    const run = (asked: typeof request) => createFolderPane({ request: asked, agent: 'codex', attempt, listPanes, create, startAgent: async () => undefined, wait });
+    await expect(run(request)).rejects.toThrow('may exist');
+    await expect(run({ ...request, worktreeTemplate: 'other' })).resolves.toEqual({ paneId: 'new' });
+    expect(create).toHaveBeenLastCalledWith(request);
+  });
+
+  it('says to look before starting another agent when its start wasn\'t confirmed', async () => {
+    const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
+    const startAgent = () => Promise.reject(new RemoteUnconfirmedResultError('lost'));
+    const made = await createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes, create: async () => undefined, startAgent, wait });
+    expect(made.agentProblem).toContain('Look in the Pane before starting one');
   });
 
   it('gives up with what to check, and never creates twice', async () => {
     const create = vi.fn(async () => undefined);
-    await expect(createFolderPane({ request, agent: 'codex', listPanes: async () => [], create, startAgent: async () => undefined, wait })).rejects.toThrow('may still appear');
+    await expect(createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes: async () => [], create, startAgent: async () => undefined, wait })).rejects.toThrow('may still appear');
     expect(create).toHaveBeenCalledOnce();
   });
 });

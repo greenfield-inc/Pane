@@ -5,16 +5,16 @@ import { Alert, StyleSheet, TextInput, View } from 'react-native';
 import { DEFAULT_AGENT_ID } from '@shared/agents';
 import { AGENT_LAUNCH_PRESETS, type AgentLaunchPresetId } from '@shared/constants/agentLaunchPresets';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
-import type { RunpanePaneCreateResult } from '@shared/types/runpaneOrchestration';
 
 import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery } from '@/daemon/machines';
 import { useTheme } from '@/theme';
 import { Button, failureHaptic, Icon, ListSection, Skeleton, Text } from '@/ui';
 
 import type { Machine } from '../machines/machines';
-import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
+import { buildCreatePaneRequest, createPane, defaultBaseBranch, defaultProject, filterBranches, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
 import { Notice } from '../panes/PaneKit';
 import type { ProjectWithPanes } from '../panes/paneList';
+import { withAttempt } from './attempt';
 import { machineBlocked } from './newMachine';
 import { Dock, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
@@ -72,27 +72,12 @@ export function NewPane({ machine, draft, setDraft, session, options, onCloseOpt
   const name = draft.name ?? (baseBranch ? suggestPaneName(baseBranch, existingNames, branchList) : '');
   const joining = session !== undefined && draft.join;
   const agent = AGENT_LAUNCH_PRESETS.find(preset => preset.id === draft.agent);
-  const unconfirmed = `The connection dropped before ${machine.name} answered. Check its list before trying again: the pane may already exist.`;
 
   const create = useMutation({
     mutationKey: CREATE_ON_MACHINE,
-    mutationFn: async ({ made }: { made: CreatePaneRequest; machineKey: string }): Promise<{ paneId: string; problem?: { title: string; message: string } }> => {
-      if (made.kind === 'panes') {
-        const { paneId, missed } = paneFromCreateResult(await send<RunpanePaneCreateResult>(profile, 'runpane:panes:create', [made.request], unconfirmed, CREATE_TIMEOUT_MS));
-        return { paneId, problem: missed ? { title: 'Some Panes weren’t created', message: missed } : undefined };
-      }
-      const { paneId, agentError } = await createFolderPane({
-        request: made.request,
-        agent: made.agent,
-        listPanes: async () => {
-          const list = await send<ProjectWithPanes[]>(profile, PROJECTS, [], unconfirmed);
-          return list.find(candidate => candidate.id === made.request.projectId)?.sessions ?? [];
-        },
-        create: request => send(profile, 'sessions:create', [request], unconfirmed, CREATE_TIMEOUT_MS),
-        startAgent: request => send(profile, 'runpane:panels:create', [request], unconfirmed, CREATE_TIMEOUT_MS),
-      });
-      return { paneId, problem: agentError ? { title: 'Agent not started', message: `The Pane was created, but its agent didn’t start: ${agentError} Start it from the Pane’s +.` } : undefined };
-    },
+    mutationFn: ({ made }: { made: CreatePaneRequest; machineKey: string }) => withAttempt(draft, machine.key, attempt => (
+      createPane({ made, command: send, profile, name: machine.name, attempt, timeoutMs: CREATE_TIMEOUT_MS })
+    )),
     onSuccess: ({ paneId, problem }) => {
       if (problem) Alert.alert(problem.title, problem.message);
       onCreated(paneId);

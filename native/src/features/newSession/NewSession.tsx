@@ -5,9 +5,7 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { agentConfig, agentLabel } from '@shared/agents';
 import { plainProfileAgent, profileDisplayName } from '@shared/agentProfiles';
-import type { AgentChatReceipt } from '@shared/types/agentChat';
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
-import type { ChatTabSend } from '@shared/types/chatTab';
 import { createBlockedReason, recentSessions, sessionCreateInput } from '@shared/newSession/newSession';
 import { filterSessionChoices, modelDisplayName } from '@shared/newSession/sessionChoices';
 import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type OrchestrationSessionRecord, type SessionRuntimes } from '@shared/types/orchestrationSession';
@@ -30,7 +28,8 @@ import type { Machine } from '../machines/machines';
 import { Notice } from '../panes/PaneKit';
 import { chatImagesFrom } from '../receive/received';
 import { sessionsUnavailable, sessionViewArgs } from '../sessions/hooks';
-import { createSession, type CreatedSession } from './createSession';
+import { withAttempt } from './attempt';
+import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
 import { machineBlocked } from './newMachine';
 import { Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
@@ -78,8 +77,6 @@ function machineRead<T>(query: UseQueryResult<T>): MachineRead<T> {
   return query.isError ? 'unavailable' : 'loading';
 }
 
-const operationId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
 export function NewSession({ machine, draft, setDraft, page, setPage, onPickMachine, onCreated, onOpenRecent }: NewSessionProps) {
   const queryClient = useQueryClient();
@@ -117,20 +114,11 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
     mutationKey: CREATE_ON_MACHINE,
     mutationFn: async ({ text }: { text: string; machineKey: string }) => {
       if (!to) throw new Error(`${machine.name} has no agent that can run a Session. Install one there, then try again.`);
-      const made = await createSession({
+      const made = await withAttempt(draft, `${machine.key} ${text}`, attempt => createSession({
         input: sessionCreateInput({ to, startPinned: pinned, goal: draft.goal, launch, profile: draft.behavior, wslDistribution: wslDistribution || undefined }),
-        name: draft.name, defaultName, text, images: draft.images, operationId: operationId(),
-        create: input => send<CreatedSession>(
-          profile, 'orchestration-sessions:create', [input, { chatTabs: true, chatAgents: true }],
-          `The connection dropped before ${machine.name} answered. Check its Sessions before trying again: the Session may already exist.`,
-          CREATE_TIMEOUT_MS,
-        ),
-        send: async (panelId: string, request: ChatTabSend) => {
-          const receipt = await send<AgentChatReceipt>(profile, 'chat-tab:send', [panelId, request], `${machine.name} didn’t confirm the message.`, CREATE_TIMEOUT_MS);
-          if (receipt?.state === 'failed') throw new Error(receipt.error ?? `${machine.name} refused the message`);
-        },
-        keepDraft: addToChatDraft,
-      });
+        name: draft.name, defaultName, text, images: draft.images, keepDraft: addToChatDraft,
+        ...sessionRequests(send, profile, machine.name, attempt, CREATE_TIMEOUT_MS),
+      }));
       // Until the chat has it, the new Session shows the message instead of an empty conversation.
       if (text.trim() && !made.notSent && made.view.panel.type === 'chat') noteFirstMessage(made.view.panel.id, text.trim());
       return { ...made, toKey: to.key };
