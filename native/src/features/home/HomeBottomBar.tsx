@@ -9,7 +9,7 @@ import { useControlStrip } from '@/features/layout/ControlStrip';
 import { InColumn, screenJustClosed, useWideLayout } from '@/features/layout/wideLayout';
 import { IconButton } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
-import { Icon, useGlass, useKeyboardHeight } from '@/ui';
+import { Glass, Icon, useKeyboardHeight } from '@/ui';
 import { Focusable } from '@/features/controller/Focusable';
 import { ListeningBar } from '@/features/controller/ListeningBar';
 import { useControllerActions } from '@/features/controller/useControllerActions';
@@ -37,7 +37,6 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
-  const glass = useGlass();
   const returns = useReturnsToForeground();
   const inColumn = use(InColumn);
   // On the iPhone Duo, New is a sidebar button.
@@ -94,7 +93,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <DictationSheets sheets={dictation} voice={voice} />
       {voice.phase === 'idle' ? null : <View style={styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
-      <View style={[styles.search, glass.style]}>
+      <Glass style={styles.search}>
         <Icon ios="magnifyingglass" android="search" size={16} />
         <TextInput
           ref={input}
@@ -118,7 +117,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
             <Icon ios="xmark.circle.fill" android="cancel" size={17} />
           </IconButton>
         ) : null}
-      </View>
+      </Glass>
       {canCreate && !strip ? <Focusable onActivate={() => router.push('/new')}><Pressable
         testID="home-new"
         accessibilityRole="button"

@@ -63,6 +63,13 @@ public class PaneMenuModule: Module {
       Prop("label") { (view: PaneMenuView, value: String?) in
         view.label = value
       }
+      Prop("hint") { (view: PaneMenuView, value: String?) in
+        view.hint = value
+      }
+      /// Set for a switch: its state is read after the label.
+      Prop("checked") { (view: PaneMenuView, value: Bool?) in
+        view.checked = value
+      }
       Prop("enabled") { (view: PaneMenuView, value: Bool?) in
         view.enabled = value ?? true
       }

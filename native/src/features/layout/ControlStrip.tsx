@@ -1,14 +1,16 @@
 import * as Haptics from 'expo-haptics';
 import { useIsFocused } from 'expo-router';
 import { createContext, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AppState, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
+import { NativeMenu } from '../../../modules/pane-menu';
 import { symbolOn, useTheme } from '@/theme';
-import { Icon, pressedOpacity, Text, useGlass, useKeyboardHeight } from '@/ui';
+import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
+import { nativeMenuItems } from './stripNativeMenu';
 import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
 
 /** What a screen puts in the strip. */
@@ -80,11 +82,14 @@ export function useControlStrip(): boolean {
  * which fills the window. On every other window it draws nothing.
  */
 export function ControlStrip({ children, more, group }: { children?: ReactNode; more?: ReactNode; group?: readonly ReactNode[] }) {
+  // The system's own Back button sits higher on the inner display, whichever way the strip is drawn there.
+  const window = useWindowDimensions();
+  const wide = window.width > window.height;
   const store = use(StripStoreContext);
   if (!useControlStrip()) return null;
   const content: StripContent = { top: children, more, group: group ?? [] };
   if (store) return <Hosted store={store} content={content} />;
-  return <Zones content={content} top={STRIP_TOP} />;
+  return <Zones content={content} top={wide ? STRIP_TOP_INNER : STRIP_TOP} />;
 }
 
 /** Hands the focused screen's buttons to the window's strip. */
@@ -141,7 +146,7 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
   // A tall keyboard on a short display leaves no room between it and the top control: no button then, instead of one over Back.
   const more = fitsAboveKeyboard(window.height, keyboardEnd, top) ? content.more : null;
-  // Where each button rests with the keyboard down: a menu takes the keyboard down as it opens.
+  // Where each button rests with the keyboard down: the drawn menu (not the system's) takes the keyboard down as it opens.
   const slots = bottomSlots(group.length);
   return (
     <OpensMenu value={setMenu}>
@@ -160,11 +165,10 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
 /** Related actions as one glass capsule, the way the system groups a toolbar's buttons. */
 function Group({ children, slots }: { children: readonly ReactNode[]; slots: readonly StripSlot[] }) {
   const { colors } = useTheme();
-  const glass = useGlass();
   return (
-    <View style={[styles.group, glass.style, { shadowColor: colors.text }]}>
+    <Glass style={[styles.group, { shadowColor: colors.text }]}>
       <InGroup value>{children.map((node, index) => <Slot key={index} value={slots[index] ?? slots[0]}>{node}</Slot>)}</InGroup>
-    </View>
+    </Glass>
   );
 }
 
@@ -173,11 +177,23 @@ function useKeyboardEnd(): number {
   const [end, setEnd] = useState(() => (Keyboard.isVisible() ? Keyboard.metrics()?.height ?? 1 : 0));
   useEffect(() => {
     // iOS says where the keyboard is going before it moves, and again when its height changes (the bar of suggestions).
+    // iOS says where the keyboard is going before it moves, and again when its height changes (the bar of suggestions).
     const show = Keyboard.addListener('keyboardWillShow', event => setEnd(Math.max(1, event.endCoordinates.height)));
     const hide = Keyboard.addListener('keyboardWillHide', () => setEnd(0));
+    // Another app's keyboard can announce itself here and never say it left: what is true once it has
+    // settled, and when the app comes back to the front, wins.
+    const settled = () => setEnd(Keyboard.isVisible() ? Math.max(1, Keyboard.metrics()?.height ?? 1) : 0);
+    const shown = Keyboard.addListener('keyboardDidShow', settled);
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setEnd(0));
+    const active = AppState.addEventListener('change', state => {
+      if (state === 'active') settled();
+    });
     return () => {
       show.remove();
       hide.remove();
+      shown.remove();
+      hidden.remove();
+      active.remove();
     };
   }, []);
   return end;
@@ -219,11 +235,52 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   menuTestID?: string;
 }) {
   const { colors } = useTheme();
-  const glass = useGlass();
   const grouped = use(InGroup);
   const openMenu = use(OpensMenu);
   const slot = use(Slot);
   const more = held && held.length > 0 ? held : undefined;
+  const rows = menu && menu.length > 0 ? menu : more;
+  // A button of its own is the system's glass (a flat fill where there is none); a filled one is its colour.
+  const looks = [styles.button, grouped ? null : [styles.round, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null]];
+  const face = (
+    <>
+      {grouped || fill ? null : <Glass interactive pointerEvents="none" style={styles.backdrop} />}
+      {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
+      <Icon ios={ios} android={android} size={20} color={fill ? symbolOn(fill) : tint ?? colors.text} />
+      {badge ? (
+        <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
+          <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
+        </View>
+      ) : null}
+    </>
+  );
+  if (NativeMenu && rows) {
+    // The system presents the menu: the native view lays over the drawn button and takes its touches
+    // (a tap, or a hold when the button has its own action), so nothing here is wired to them. The
+    // native button is the one element VoiceOver sees (it carries the label, hint, state and the menu,
+    // and the system opens the menu as it does for any menu button); the drawn button is hidden from
+    // it, so the button is read once. The menu is a snapshot of the rows as drawn, and the system lets
+    // the keyboard stay up under it.
+    const byId = new Map(rows.map(item => [item.id, item]));
+    return (
+      <NativeMenu
+        testID={testID}
+        items={nativeMenuItems(rows)}
+        hold={!menu}
+        label={label}
+        hint={hint}
+        checked={checked}
+        enabled={!disabled}
+        onPress={onPress}
+        onSelect={event => byId.get(event.nativeEvent.id)?.onPress()}
+        style={styles.native}
+      >
+        <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={[looks, { opacity: disabled ? 0.5 : 1 }]}>
+          {face}
+        </View>
+      </NativeMenu>
+    );
+  }
   const hold = more ? () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     openMenu({ items: more, slot, testID: menuTestID ?? 'strip-hold-menu' });
@@ -243,15 +300,9 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
       disabled={disabled}
       onPress={press}
       onLongPress={hold}
-      style={({ pressed }) => [styles.button, grouped ? null : [styles.round, glass.style, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
+      style={({ pressed }) => [looks, { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
     >
-      {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
-      <Icon ios={ios} android={android} size={20} color={fill ? symbolOn(fill) : tint ?? colors.text} />
-      {badge ? (
-        <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
-          <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
-        </View>
-      ) : null}
+      {face}
     </Pressable>
   );
 }
@@ -283,6 +334,9 @@ const styles = StyleSheet.create({
   // In the sidebar, on the status column's axis. Over the screen's rows, which keep clear of it.
   zone: { position: 'absolute', right: STRIP_TRAILING, width: STRIP_BUTTON, gap: STRIP_GAP, zIndex: 10 },
   group: { width: STRIP_BUTTON, borderRadius: STRIP_BUTTON / 2, ...SHADOW },
+  // The native wrapper lays out as the button it covers, in a column with `gap` and in the capsule.
+  backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2 },
+  native: { width: STRIP_BUTTON, height: STRIP_BUTTON },
   button: { width: STRIP_BUTTON, height: STRIP_BUTTON, alignItems: 'center', justifyContent: 'center' },
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },

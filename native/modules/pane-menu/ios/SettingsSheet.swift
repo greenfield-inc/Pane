@@ -54,6 +54,8 @@ struct SettingsSheet {
 
 final class SettingsSheetModel: ObservableObject {
   @Published var settings: SettingsSheet
+  /// The sheet stands below the iPhone Duo's status column (its half height), so it can run the window's full width.
+  @Published var belowColumn = true
   var onChange: (String, String) -> Void = { _, _ in }
   var onDone: () -> Void = {}
 
@@ -122,12 +124,14 @@ struct SettingsSheetView: View {
         }
       }
     }
+    // The window's side insets are for what stands beside the status column. A half-height sheet is under it.
+    .ignoresSafeArea(.container, edges: model.belowColumn ? .horizontal : [])
   }
 }
 
 /// The sheet itself: half height first, full height on a pull or when its list is scrolled,
 /// and a drag down anywhere on it closes it, as on every system sheet.
-final class SettingsSheetController: UIHostingController<SettingsSheetView> {
+final class SettingsSheetController: UIHostingController<SettingsSheetView>, UISheetPresentationControllerDelegate {
   let model: SettingsSheetModel
   var onDismiss: () -> Void = {}
 
@@ -141,7 +145,10 @@ final class SettingsSheetController: UIHostingController<SettingsSheetView> {
       sheet.prefersScrollingExpandsWhenScrolledToEdge = true
       sheet.prefersEdgeAttachedInCompactHeight = true
       sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+      sheet.delegate = self
     }
+    // On a wide display (the unfolded Duo, landscape) the sheet is a form's width in the middle, not the window's.
+    preferredContentSize = CGSize(width: 540, height: 620)
     model.onDone = { [weak self] in self?.dismiss(animated: true) }
   }
 
@@ -159,6 +166,13 @@ final class SettingsSheetController: UIHostingController<SettingsSheetView> {
     }
     if let hex = config["tint"] as? String, let tint = UIColor(paneHex: hex) {
       view.tintColor = tint
+    }
+  }
+
+  func sheetPresentationControllerDidChangeSelectedDetentIdentifier(_ sheetPresentationController: UISheetPresentationController) {
+    let half = sheetPresentationController.selectedDetentIdentifier != .large
+    if model.belowColumn != half {
+      withAnimation(.easeInOut(duration: 0.2)) { model.belowColumn = half }
     }
   }
 

@@ -11,10 +11,14 @@ final class PaneMenuView: ExpoView {
 
   private let button = UIButton(type: .custom)
 
-  var items: [[String: Any]] = [] { didSet { rebuild() } }
-  var menuTitle = "" { didSet { rebuild() } }
-  var hold = false { didSet { button.showsMenuAsPrimaryAction = !hold } }
+  /// A new array with the same rows changes nothing: a menu that is open stays as it is.
+  var items: [[String: Any]] = [] { didSet { if !NSArray(array: items).isEqual(to: oldValue) { rebuild() } } }
+  var menuTitle = "" { didSet { if menuTitle != oldValue { rebuild() } } }
+  var hold = false { didSet { button.showsMenuAsPrimaryAction = !hold; rebuild() } }
   var label: String? { didSet { button.accessibilityLabel = label } }
+  var hint: String? { didSet { button.accessibilityHint = hint } }
+  /// For a button that turns something on and off: VoiceOver reads "On" or "Off" after its label.
+  var checked: Bool? { didSet { button.accessibilityValue = checked.map { $0 ? "On" : "Off" } } }
   var enabled = true { didSet { button.isEnabled = enabled } }
 
   required init(appContext: AppContext? = nil) {
@@ -53,6 +57,21 @@ final class PaneMenuView: ExpoView {
 
   private func rebuild() {
     button.menu = items.isEmpty ? nil : UIMenu(title: menuTitle, children: elements(items))
+    // A tap runs the button's own action, so VoiceOver reaches the menu's rows as actions on the button.
+    button.accessibilityCustomActions = hold ? actions(items) : nil
+  }
+
+  private func actions(_ items: [[String: Any]]) -> [UIAccessibilityCustomAction] {
+    items.flatMap { item -> [UIAccessibilityCustomAction] in
+      if let children = item["children"] as? [[String: Any]] { return actions(children) }
+      if item["disabled"] as? Bool == true { return [] }
+      let id = item["id"] as? String ?? ""
+      let title = item["title"] as? String ?? ""
+      return [UIAccessibilityCustomAction(name: title) { [weak self] _ in
+        self?.onSelect(["id": id])
+        return true
+      }]
+    }
   }
 
   private func elements(_ items: [[String: Any]]) -> [UIMenuElement] {

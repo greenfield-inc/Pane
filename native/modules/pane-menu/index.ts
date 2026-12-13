@@ -88,6 +88,10 @@ export interface NativeMenuProps extends ViewProps {
   hold?: boolean;
   /** What VoiceOver reads for the button. */
   label?: string;
+  /** What VoiceOver reads after the label. */
+  hint?: string;
+  /** For a switch: its state, read as "On" or "Off". */
+  checked?: boolean;
   enabled?: boolean;
   onSelect?: (event: { nativeEvent: { id: string } }) => void;
   onPress?: () => void;
