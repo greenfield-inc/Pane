@@ -43,6 +43,8 @@ const FIRST_PAINT_MESSAGES = 30;
 const PRIMED_FRESH_MS = 1000;
 /** How long after a primed window paints its catch-up read runs. */
 const PRIMED_READ_DELAY_MS = 150;
+/** How long the newest messages wait for the earlier ones after the agent starts again. Later than that, "Earlier messages" loads them. */
+const EARLIER_WAIT_MS = 2000;
 /** Viewers with no screen open that still hold messages, the most recently closed last. */
 const closedWithMessages: ChatTabViewer[] = [];
 
@@ -281,7 +283,12 @@ export class ChatTabViewer {
     if (earlier <= 0 || !fresh.messages.some(message => known.has(message.id))) return view;
     // Until the agent is back there is only a saved copy of the newest window: what is shown stays, unless that has more.
     if (view.status === 'starting') return fresh.start + fresh.messages.length > shown.start + shown.messages.length ? view : { ...view, transcript: shown };
-    const older = await this.chatClient.history(this.panelId, fresh.start, earlier).catch(() => []);
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    const older = await Promise.race([
+      this.chatClient.history(this.panelId, fresh.start, earlier).catch(() => []),
+      new Promise<AgentChatMessage[]>(resolve => { waited = setTimeout(() => resolve([]), EARLIER_WAIT_MS); }),
+    ]);
+    clearTimeout(waited);
     // Started yet again meanwhile: these can be another run's.
     if (this.heard && this.heard.generation > view.generation) return view;
     return { ...view, transcript: { ...fresh, start: fresh.start - older.length, messages: [...older, ...fresh.messages] } };

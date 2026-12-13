@@ -731,6 +731,38 @@ describe('earlier messages when the agent starts again', () => {
     expect(failing.viewer.snapshot().error).toBeUndefined();
   });
 
+  it.each(['answers late', 'fails late'])('shows the newest messages, and one that arrives meanwhile, after two seconds when the earlier read %s', async outcome => {
+    const { fake, viewer, startAgain } = await scrolled();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const history = fake.client.history;
+      let finish: () => void = () => undefined;
+      fake.client.history = (...args) => new Promise((resolve, reject) => {
+        finish = () => { if (outcome === 'answers late') void history(...args).then(resolve); else reject(new Error('offline')); };
+      });
+      const before = ids(viewer);
+      const started = startAgain();
+      await vi.advanceTimersByTimeAsync(1900);
+      await started;
+      fake.append();
+      expect(ids(viewer)).toEqual(before);
+      await vi.advanceTimersByTimeAsync(200);
+      const newest = fake.state.messages.slice(800).map(entry => entry.id);
+      expect(newest.at(-1)).toBe('m1000');
+      expect(ids(viewer)).toEqual(newest);
+      // The late answer changes nothing, not even by drawing the same again.
+      const shown = viewer.snapshot();
+      finish();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(viewer.snapshot()).toBe(shown);
+      expect(shown.error).toBeUndefined();
+      // Still one tap away.
+      fake.client.history = history;
+      await viewer.loadEarlier();
+      expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+    } finally { vi.useRealTimers(); }
+  });
+
   it('takes nothing from a run that ended while its earlier messages were read', async () => {
     const { fake, viewer, startAgain } = await scrolled();
     const history = fake.client.history;
