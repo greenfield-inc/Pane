@@ -1,4 +1,4 @@
-import type { NotifyAnswer, NotifyItem, NotifySubQuestion } from './types/notify';
+import type { NotifyAnswer, NotifyItem, NotifyQuestionAnswer, NotifySubQuestion } from './types/notify';
 import { boundary, decodeOptionalBoundary } from './validation/boundaryDecoder';
 
 /**
@@ -183,6 +183,31 @@ export function pickedAnswer(item: NotifyItem, picks: readonly string[], words: 
   if (typed) return { picks: all, text: typed };
   if (questions.length === 0 || !all.every(Boolean)) return null;
   return { picks: all };
+}
+
+/**
+ * What a card that takes a pick or typed words on each question sends: `words[at]` is what was typed
+ * on question `at`, and `text` the whole approval's reply box. Words on every question left unpicked
+ * make an answer of its own for each, on a machine that takes them. On an older one, with a question
+ * still open, or with the reply box used too, all the words go as one reply that names each question.
+ * Null when nothing can be sent. A card that takes only its options (`optionsOnly`) must show no reply
+ * box, since its text has nowhere to go; a card without choices passes what was typed as `text`.
+ */
+export function questionsAnswer(item: NotifyItem, picks: readonly string[], words: readonly string[], text = ''): NotifyAnswer | null {
+  if (missesWords(item, picks, words)) return null;
+  const questions = questionsOf(item);
+  const given = questions.map((_, at): NotifyQuestionAnswer => {
+    const typed = words[at]?.trim();
+    return { ...(picks[at] && { pick: picks[at] }), ...(typed && { words: typed }) };
+  });
+  if (!given.some(one => one.words)) return pickedAnswer(item, picks, [], text);
+  if (item.agentPrompt || item.optionsOnly) return null;
+  if (item.takesQuestionWords && !text.trim() && given.every(one => one.pick || one.words)) return { answers: given };
+  const named = given.flatMap(({ pick, words: typed }, at) => {
+    if (!typed) return [];
+    return [questions.length > 1 ? `${questions[at].title} → ${pick ? `${pick}: ` : ''}${typed}` : typed];
+  });
+  return { picks: given.map(one => one.pick ?? ''), text: [...named, text.trim()].filter(Boolean).join('\n') };
 }
 
 /** The last reply reached its reader, which hasn't said how it took it yet. */

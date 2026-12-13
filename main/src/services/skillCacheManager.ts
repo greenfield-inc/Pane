@@ -196,7 +196,8 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
 - A typed reply comes back as your open call's result \`{reply, picks?, id,
   next}\`, or in your tab as
   \`reply: Q-n → "<their words>" (picked: <picks>) (by you)\`; picks alone
-  stay \`answer:\`. A reply to a worker's question you relayed goes to the
+  stay \`answer:\`, and so do words typed for single questions of a card that
+  asks several (in quotes there, and as their own entries in \`answers\`). A reply to a worker's question you relayed goes to the
   worker's tab, and comes to you when the worker can't read it. If the worker
   takes it as a question, you get \`reopened: Q-n → … (by <worker>)\`: the
   answer your relay returned doesn't stand, and the answer to the new version
