@@ -29,7 +29,7 @@ import { Button, Icon, SkeletonSwap, Text } from '@/ui';
 
 import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
 import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
-import { homeScroll, useHomeView } from './homeView';
+import { useHomeView } from './homeView';
 import { SearchField } from './SearchField';
 import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
@@ -37,6 +37,7 @@ import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
 import { boardCounts, terminalWaiting } from './statusBoard';
 import { useBoard } from './useBoard';
 import { useHomeFeeds } from './useHomeData';
+import { useHomePlace } from './useHomePlace';
 import { useOpenedOnPhone } from './useOpenedOnPhone';
 
 /**
@@ -139,6 +140,8 @@ export function HomeScreen() {
 
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
+  const place = `${all ? 'all' : currentKey}:${filter}`;
+  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused });
 
   // The rail's counts, Autopilot and recent rows are read only while it shows.
   const autopilot = useAutopilot();
@@ -180,8 +183,6 @@ export function HomeScreen() {
   const problems = feeds.filter(feed => feed.error || sessionsMissed(feed));
   // The bar speaks for a connection that is coming back or needs pairing again; the note for one that is gone.
   const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
-  const place = `${all ? 'all' : currentKey}:${filter}`;
-  const scroll = searching ? undefined : homeScroll(`${place}:${rows.length}`);
 
   return (
     <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
@@ -219,8 +220,10 @@ export function HomeScreen() {
             keyExtractor={row => row.key}
             estimatedItemSize={83}
             extraData={[now, openNow, chipMachines]}
-            initialScrollOffset={scroll?.offset ?? 0}
-            onScroll={event => { if (scroll) scroll.offset = Math.max(0, event.nativeEvent.contentOffset.y); }}
+            {...scroll.start}
+            onScrollBeginDrag={scroll.onScrollBeginDrag}
+            onScrollToTop={scroll.onScrollToTop}
+            onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
