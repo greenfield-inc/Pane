@@ -32,12 +32,20 @@ export function useTapGuard(arrangement: string): () => number | null {
  * A button that answers. The finger must land on something that has stood still, and lift before it
  * changes: the handler that runs is the newest one, and would answer what the person hasn't read.
  * VoiceOver taps like a finger. A controller, or a reader that presses without a touch, always goes through.
+ * `guard`: what watches this button, when it isn't the list around it.
  */
-export function useGuardedPress(onPress: () => void): { onPressIn: () => void; onPress: () => void } {
-  const stoodSince = use(TapGuard);
+export function useGuardedPress(onPress: () => void, guard?: () => number | null): { onPressIn: () => void; onPressOut: () => void; onPress: () => void } {
+  const around = use(TapGuard);
+  const stoodSince = guard ?? around;
   const landed = useRef<{ on: number | null } | null>(null);
   return {
     onPressIn: () => { landed.current = { on: stoodSince() }; },
+    // A touch that became a scroll never presses: forgotten, so it can't speak for a later activation that
+    // has no touch. One step later, since an ordinary lift also comes here, just before its press.
+    onPressOut: () => {
+      const touch = landed.current;
+      setTimeout(() => { if (landed.current === touch) landed.current = null; }, 0);
+    },
     onPress: () => {
       const touch = landed.current;
       landed.current = null;

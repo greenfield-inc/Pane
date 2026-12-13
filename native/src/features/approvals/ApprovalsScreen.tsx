@@ -30,7 +30,7 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';
 import { notArchivedLine } from './archiveHold';
 import { ArchiveUndoBar } from './ArchiveUndo';
-import { approvalMark, useHeldRows } from './heldRows';
+import { approvalMark, placeInList, useHeldRows } from './heldRows';
 import { openFromApprovals } from './openApproval';
 import { TapGuard, useTapGuard } from './tapGuard';
 
@@ -71,6 +71,9 @@ export function ApprovalsScreen() {
   const inTerminal = terminalWaiting(board, held);
   const loading = !feedsAnswered(feeds).approvals;
 
+  // What can push every row down.
+  const above = JSON.stringify([Boolean(notice), board.offline.map(({ key, waiting }) => [key, waiting]), [...archiving.failed.keys()]]);
+
   const shared = (row: WaitingRow, index: number, rows: readonly WaitingRow[]) => ({
     now,
     last: index === rows.length - 1,
@@ -94,6 +97,7 @@ export function ApprovalsScreen() {
           machine={here ? null : machine?.profile ?? null}
           canAnswer={!machine?.readOnly}
           held={answered.has(row.key)}
+          place={`${above}/${placeInList(groups, row.key)}`}
           onHeldEnd={() => endHeld(row.key)}
           // The card's Close with no reason, for this machine's questions it can close.
           onArchive={here && canClose(row.item) ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title }) : undefined}
@@ -107,7 +111,7 @@ export function ApprovalsScreen() {
 
   // Everything that says where a row's buttons are and what they answer.
   const settled = useTapGuard(JSON.stringify([
-    tab, Boolean(notice), board.offline.map(({ key, waiting }) => [key, waiting]), [...archiving.failed.keys()],
+    tab, above,
     groups.map(group => [group.key, group.entries.map(row => (row.type === 'question' ? `${row.machineKey}/${approvalMark(row.item)}` : row.key))]),
   ]));
 
