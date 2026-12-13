@@ -241,9 +241,10 @@ export class ChatTabViewer {
       }
     });
     const reconnect = client.onReconnect?.(() => {
-      // States may have been missed while the connection was down, so a read's answer counts again.
-      this.heard = undefined;
-      void this.refresh();
+      // Asked for before the drop, a read still running can lack what was said during it: read once more after it.
+      const running = this.loading;
+      if (running) void running.then(() => { if (this.detach && this.chatClient === client) void this.refresh(); });
+      else void this.refresh();
     });
     this.detach = () => { events(); states(); reconnect?.(); };
     const primed = this.primedAt !== 0 && performance.now() - this.primedAt < PRIMED_FRESH_MS;
@@ -285,6 +286,14 @@ export class ChatTabViewer {
       if (transcript && shown && transcript.generation === shown.generation && transcript.revision < shown.revision) {
         if (this.state.hasNewer) this.resyncNeeded = true;
         else transcript = shown;
+      }
+      // Older messages the person paged in stay above the fresh window where the two overlap.
+      if (transcript && shown && !this.state.hasNewer && transcript.generation === shown.generation) {
+        const above = transcript.start - shown.start;
+        const first = transcript.messages.at(0);
+        if (above > 0 && first && shown.messages.at(above)?.id === first.id) {
+          transcript = this.bounded({ ...transcript, start: shown.start, messages: [...shown.messages.slice(0, above), ...transcript.messages] });
+        }
       }
       let gap = false;
       for (const event of this.pending) {
