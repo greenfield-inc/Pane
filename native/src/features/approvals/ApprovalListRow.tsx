@@ -17,6 +17,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
 import { useGuardedPress, useTapGuard } from './tapGuard';
+import { useUndoInView } from './undoInView';
 import { UNDO_MS, useSendAnswer } from './useSendAnswer';
 
 interface RowBase {
@@ -51,6 +52,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 }) {
   const { colors } = useTheme();
   const answer = useSendAnswer(item, useApprovalReply(item), machine);
+  const undoPart = useUndoInView(item.id, canAnswer);
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
@@ -68,7 +70,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
       below={canAnswer || held ? (
-        <View>
+        <View ref={undoPart} collapsable={false}>
           <View style={[styles.chips, held && styles.hidden]} pointerEvents={held ? 'none' : 'auto'} accessibilityElementsHidden={held} importantForAccessibility={held ? 'no-hide-descendants' : 'auto'}>
             {offered.kind === 'open'
               ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
@@ -100,7 +102,7 @@ function HeldAnswer({ place, title, summary, undoing, onUndo, onEnd, testID }: {
   return (
     <View style={styles.held}>
       <Icon ios="checkmark" android="check" size={16} color={colors.success} />
-      <Text testID={`${testID}-held`} variant="callout" numberOfLines={1} accessibilityLiveRegion="polite" style={[styles.fill, styles.bold, { color: colors.success }]}>{summary?.trim() || 'Sent'}</Text>
+      <Text testID={`${testID}-held`} variant="callout" numberOfLines={1} style={[styles.fill, styles.bold, { color: colors.success }]}>{summary?.trim() || 'Sent'}</Text>
       {onUndo ? (
         <Pressable testID={`${testID}-undo`} accessibilityRole="button" accessibilityLabel={`Undo, ${title}`} accessibilityState={{ disabled: undoing, busy: undoing }} disabled={undoing} hitSlop={12} {...undo}>
           <Text variant="callout" tone={undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text>

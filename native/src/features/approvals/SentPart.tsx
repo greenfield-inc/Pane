@@ -8,11 +8,13 @@ import { Icon, Text } from '@/ui';
 import { ApprovalActions } from './ApprovalActions';
 import { approvalFrom, sentAnswers } from './approvalRules';
 import { receiptLines } from './approvals';
+import { useUndoInView } from './undoInView';
 
 /** An approval that is dealt with: where the answer went, each question with its answer, and Undo while the computer holds it, wherever it was sent from. */
 export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing: boolean; onUndo: () => void }) {
   const { colors } = useTheme();
   const held = item.state === 'sent';
+  const undoPart = useUndoInView(item.id, held);
   const answers = item.state === 'expired' ? [] : sentAnswers(item);
   const receipts = receiptLines(item);
   const answered = item.state !== 'expired';
@@ -21,7 +23,7 @@ export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing:
   return (
     <View style={styles.part}>
       <View testID="notify-sent" accessibilityLiveRegion="polite" style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
-        <View style={styles.head}>
+        <View ref={undoPart} collapsable={false} style={styles.head}>
           <Icon ios={answered ? 'checkmark' : 'xmark'} android={answered ? 'check' : 'close'} size={17} color={answered ? colors.success : colors.textMuted} />
           <Text variant="sectionLabel" accessibilityRole="header" style={[styles.fill, { color: answered ? colors.success : colors.textSecondary }]}>{title}</Text>
           {held ? (

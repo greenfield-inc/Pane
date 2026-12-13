@@ -6,6 +6,7 @@ import type { NotifyItem } from '@shared/types/notify';
 import { draw, textOf } from '@/testing/miniReact';
 
 const undone = vi.hoisted(() => vi.fn());
+const offers = vi.hoisted((): boolean[] => []);
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ colors: {} }) }));
@@ -15,6 +16,7 @@ vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
 vi.mock('@/features/notify/replyDrafts', () => ({ useApprovalReply: () => ({}) }));
 vi.mock('@/features/panes/SwipeRow', () => ({ SwipeRow: 'SwipeRow', useRowMenu: () => ({}), useSwipeRowAccessibility: () => ({}) }));
+vi.mock('./undoInView', () => ({ useUndoInView: (_id: string, offer: boolean) => { offers.push(offer); return { current: null }; } }));
 vi.mock('./useSendAnswer', () => ({ UNDO_MS: 3_000, useSendAnswer: () => ({ busy: false, undoing: false, sendPicks: () => undefined, undo: undone }) }));
 
 const { WaitingApprovalRow } = await import('./ApprovalListRow');
@@ -24,7 +26,7 @@ const TITLE = 'Merge #2031 and delete the old sessions table once the nightly ba
 const REASON = 'CI is green. '.repeat(30).trim();
 const item: NotifyItem = { id: 'q1', ui: 'options', title: TITLE, context: REASON, state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge' }, { label: 'Wait' }] };
 const opened = vi.fn();
-const row = (shown: NotifyItem, held = false) => draw(createElement(WaitingApprovalRow, { item: shown, held, place: 'recent', onHeldEnd: () => undefined, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: opened, testID: 'row' }));
+const row = (shown: NotifyItem, held = false, canAnswer = true) => draw(createElement(WaitingApprovalRow, { item: shown, held, place: 'recent', onHeldEnd: () => undefined, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer, onPress: opened, testID: 'row' }));
 const lines = (shown: NotifyItem, words: string) => row(shown).find(element => element.type === 'Text' as never && textOf(element) === words)?.props.numberOfLines;
 
 it('shows the whole title beside answers that go in one tap', () => {
@@ -66,4 +68,11 @@ it('takes an Undo while the rest of the list is changing, once its own row has s
   } finally {
     guard.value = always;
   }
+});
+
+it('leaves Undo to the toast on a computer this phone only watches, whose row has none', () => {
+  row(item);
+  expect(offers.at(-1)).toBe(true);
+  row(item, false, false);
+  expect(offers.at(-1)).toBe(false);
 });

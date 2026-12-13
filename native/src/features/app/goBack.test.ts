@@ -4,9 +4,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const router = vi.hoisted(() => ({ canGoBack: vi.fn(() => true), back: vi.fn(), replace: vi.fn((_href: string) => {}), dismissTo: vi.fn((_href: string) => {}) }));
 const hosts = vi.hoisted(() => ({ demo: false, profiles: [{ id: 'mac' }], activeId: 'mac' as string | null }));
 vi.mock('expo-router', () => ({ router }));
+vi.mock('@/ui', () => ({ Screen: 'Screen' }));
+vi.mock('@/features/controller/FocusScope', () => ({ FocusScope: 'FocusScope' }));
+vi.mock('@/features/pairing/ConnectForm', () => ({ ConnectForm: 'ConnectForm' }));
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => hosts } }));
 
+import AddWithCode from '@/app/hosts/add';
+
 import { goBack, goHome } from './goBack';
+
+type Drawn = { type: string | (() => Drawn); props: { children?: Drawn; onPaired?: () => void } };
+/** What Add with a code does once it has paired, read from the screen itself. */
+function addWithCodePaired(): void {
+  // SAFETY: the mocked parts above are plain names, so the screen is its own elements, each with one child.
+  let drawn = AddWithCode() as unknown as Drawn;
+  while (!drawn.props.onPaired) drawn = typeof drawn.type === 'function' ? drawn.type() : drawn.props.children!;
+  drawn.props.onPaired();
+}
 
 describe('a screen’s back arrow', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -26,12 +40,12 @@ describe('a screen’s back arrow', () => {
   });
 });
 
-describe('leaving a pairing link, on the app’s own stack router', () => {
+describe('leaving a pairing screen, on the app’s own stack router', () => {
   const stack = StackRouter({});
 
   /** The stack's screens after `leave`, from the ones open before it. Signed out, only connect and pair are routes. */
   const after = (leave: () => void, signedIn: boolean, ...names: string[]) => {
-    const options = { routeNames: signedIn ? ['index', 'session', 'pair'] : ['connect', 'pair'], routeParamList: {}, routeGetIdList: {} };
+    const options = { routeNames: signedIn ? ['index', 'session', 'pair', 'settings', 'hosts/new', 'hosts/add'] : ['connect', 'pair'], routeParamList: {}, routeGetIdList: {} };
     const nameOf = (href: string) => (href === '/' ? 'index' : href.slice(1));
     let state = stack.getRehydratedState({ routes: names.map(name => ({ name })), index: names.length - 1 }, options);
     const go = (action: Parameters<typeof stack.getStateForAction>[1]) => {
@@ -54,6 +68,11 @@ describe('leaving a pairing link, on the app’s own stack router', () => {
 
   it('opens Home when the pairing link started the app', () => {
     expect(after(goHome, true, 'pair')).toEqual(['index']);
+  });
+
+  it('leaves only Home after a code pasted in Add a computer pairs, so Back doesn’t return there', () => {
+    expect(after(addWithCodePaired, true, 'index', 'settings', 'hosts/new', 'hosts/add')).toEqual(['index']);
+    expect(after(addWithCodePaired, true, 'index', 'hosts/new', 'hosts/add')).toEqual(['index']);
   });
 
   it('cancels back to what was open', () => {

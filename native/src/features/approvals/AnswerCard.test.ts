@@ -5,7 +5,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw, textOf } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown }));
+const phone = vi.hoisted(() => ({ live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[] }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (message: string) => void phone.said.push(message) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
@@ -27,6 +27,7 @@ vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, ta
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unknown[]) => void phone.opened.push(opened) }));
+vi.mock('./undoInView', () => ({ UndoFrame: 'UndoFrame', useUndoInView: (id: string, offers: boolean) => { phone.offers.push([id, offers]); return { current: null }; } }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: false, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
@@ -54,6 +55,15 @@ beforeEach(() => {
       { title: 'Announce it?', choices: [{ label: 'Yes', recommended: true }, { label: 'No' }] },
     ],
   };
+});
+
+it('tells the toast its card offers Undo while the computer holds the answer and can be reached', () => {
+  item = { ...item, state: 'sent', answerSummary: 'Merge' };
+  expect(find(`answered-undo-${item.id}`)).toBeDefined();
+  expect(phone.offers.at(-1)).toEqual([item.id, true]);
+  phone.live = false;
+  expect(find(`answered-undo-${item.id}`)).toBeUndefined();
+  expect(phone.offers.at(-1)).toEqual([item.id, false]);
 });
 
 it('opens the full approval from the chat, where nothing is picked or typed', () => {

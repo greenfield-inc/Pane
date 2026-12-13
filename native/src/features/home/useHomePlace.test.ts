@@ -15,6 +15,9 @@ type Args = { list: string | undefined; keys: readonly string[]; inView: boolean
 type HomePlaceHook = (ref: { current: unknown }, args: Args) => {
   start: { initialScrollIndex?: { index: number; viewOffset: number }; initialScrollOffset?: number };
   onScroll(offset: number): void;
+  onScrollBeginDrag(): void;
+  onScrollToTop(): void;
+  onContentSizeChange(height: number): void;
 };
 
 /** The hook as the app ships it: through Expo's Babel preset, React Compiler included. The plain source hides what the compiler remembers. */
@@ -41,10 +44,10 @@ class Mounted {
     if (!(index in this.slots)) this.slots[index] = make();
     return this.slots[index] as T;
   }
-  effect(run: () => (() => void) | undefined, deps: readonly unknown[]) {
+  effect(run: () => (() => void) | void, deps?: readonly unknown[]) {
     const index = this.next;
     const kept = this.slot<{ deps?: readonly unknown[] }>(() => ({}));
-    if (kept.deps?.every((dep, at) => Object.is(dep, deps[at]))) return;
+    if (deps && kept.deps?.every((dep, at) => Object.is(dep, deps[at]))) return;
     kept.deps = deps;
     this.effects.push(() => {
       this.cleanups.get(index)?.();
@@ -69,7 +72,7 @@ let drawing: Mounted;
 const modules: Record<string, unknown> = {
   react: {
     useRef: (initial: unknown) => drawing.slot(() => ({ current: initial })),
-    useEffect: (run: () => (() => void) | undefined, deps: readonly unknown[]) => drawing.effect(run, deps),
+    useEffect: (run: () => (() => void) | void, deps?: readonly unknown[]) => drawing.effect(run, deps),
   },
   'react/compiler-runtime': { c: (size: number) => drawing.slot(() => new Array<unknown>(size).fill(Symbol.for('react.memo_cache_sentinel'))) },
   './homePlace': homePlace,
@@ -94,35 +97,56 @@ describe('Home’s list, compiled as the app ships it', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  /** Home with its list: 400 high, rows of 80, scrolled natively no further than its end. */
+  /**
+   * Home with its list: 400 high, rows of 80. As on a phone, the list counts new rows at once but
+   * grows on screen later (`grow`), a scroll stops at the end it has on screen, and where it went is
+   * reported later too (`report`). `settle` does both and lets the moment after them pass.
+   */
   function home(first: readonly string[], options: Partial<Args> = {}) {
     const mounted = new Mounted();
     let keys = first;
     let api: ReturnType<HomePlaceHook>;
-    const jumps: number[] = [];
-    const end = () => Math.max(0, keys.length * ROW - HEIGHT);
+    let height = first.length * ROW;
+    let reports: number[] = [];
+    const go = (offset: number) => {
+      list.offset = Math.min(Math.max(0, height - HEIGHT), Math.max(0, offset));
+      reports.push(list.offset);
+    };
     const list = {
       offset: 0,
-      scroll: (offset: number) => { list.offset = Math.min(end(), offset); api.onScroll(list.offset); },
-      jumps,
+      report: () => { reports.splice(0).forEach(offset => api.onScroll(offset)); },
+      grow: () => {
+        height = keys.length * ROW;
+        api.onContentSizeChange(height);
+      },
+      settle: () => {
+        list.report();
+        list.grow();
+        list.report();
+        vi.advanceTimersByTime(600);
+      },
+      /** A scroll by the person, with no drag: a controller, a mouse or a screen reader. */
+      scroll: (offset: number) => { go(offset); list.report(); },
+      tapStatusBar: () => { list.scroll(0); api.onScrollToTop(); },
+      drag: (offset: number) => { api.onScrollBeginDrag(); list.scroll(offset); },
       draw: (nextKeys: readonly string[], more: Partial<Args> = {}) => {
         keys = nextKeys;
         api = mounted.draw(() => hook(ref, { list: 'all:all', keys, inView: true, ...options, ...more }));
       },
+      /** Rows arrive, and the list settles. */
+      arrive: (nextKeys: readonly string[], more: Partial<Args> = {}) => { list.draw(nextKeys, more); list.settle(); },
       /** The list itself mounts: it starts where Home says. */
       mount: () => {
+        height = keys.length * ROW;
         const at = api.start.initialScrollIndex;
-        list.scroll(at ? at.index * ROW - at.viewOffset : api.start.initialScrollOffset ?? 0);
+        go(at ? at.index * ROW - at.viewOffset : api.start.initialScrollOffset ?? 0);
       },
       unmount: () => mounted.unmount(),
     };
     const ref = {
       current: {
         getState: () => ({ scrollLength: HEIGHT, contentLength: keys.length * ROW, positionAtIndex: (index: number) => (index < keys.length ? index * ROW : undefined) }),
-        scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => {
-          list.scroll(index * ROW - viewOffset);
-          jumps.push(list.offset);
-        },
+        scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => go(index * ROW - viewOffset),
       },
     };
     list.draw(first);
@@ -130,59 +154,134 @@ describe('Home’s list, compiled as the app ships it', () => {
     return list;
   }
   /** Home left at `offset` for a Session on another machine, and mounted again with `keys`. */
-  const homeAgain = (offset: number, keys: readonly string[] = all) => {
+  const homeAgain = (offset: number, keys: readonly string[] = all, options: Partial<Args> = {}) => {
     const before = home(all);
-    before.scroll(offset);
+    before.settle();
+    before.drag(offset);
     before.unmount();
-    return home(keys);
+    return home(keys, options);
   };
 
   it('starts where it was left, and holds it as rows arrive', () => {
     const again = homeAgain(640);
+    again.settle();
     expect(again.offset).toBe(640);
-    again.draw(['new', ...all]);
+    again.arrive(['new', ...all]);
     expect(again.offset).toBe(720);
   });
 
-  it('gets back to its place from a list too short to reach it', () => {
-    const again = homeAgain(1000, all.slice(5, 14));
-    expect(again.offset).toBeLessThan(1000);
+  it('jumps again once the list has grown, when the first jump stopped at its old end', () => {
+    const again = homeAgain(1000, all.filter((_, index) => index % 2 === 1));
+    again.settle();
     again.draw(all);
+    again.report();
+    expect(again.offset).toBe(400);
+    again.settle();
+    expect(again.offset).toBe(1000);
+    again.unmount();
+    const next = home(all);
+    expect(next.offset).toBe(1000);
+  });
+
+  it('jumps again when rows arrive before the list first reports its height', () => {
+    const again = homeAgain(1000, all.filter((_, index) => index % 2 === 1));
+    again.draw(all);
+    again.report();
+    expect(again.offset).toBe(400);
+    again.settle();
     expect(again.offset).toBe(1000);
   });
 
-  it('stops holding on a scroll it didn’t start, with no drag', () => {
-    const again = homeAgain(640);
-    again.scroll(0);
-    again.draw(['new', ...all]);
-    expect(again.jumps).toEqual([]);
-    expect(again.offset).toBe(0);
+  it('doesn’t go by the last filter’s height, which is another list’s', () => {
+    const waiting = home(all, { list: 'all:waiting' });
+    waiting.settle();
+    waiting.drag(1000);
+    waiting.unmount();
+
+    const long = rows('long', 60);
+    const again = home(long);
+    again.settle();
+    const half = all.filter((_, index) => index % 2 === 1);
+    again.draw(half, { list: 'all:waiting' });
+    again.mount();
+    again.draw(all, { list: 'all:waiting' });
+    again.report();
+    expect(again.offset).toBe(400);
+    again.settle();
+    expect(again.offset).toBe(1000);
   });
 
-  it('saves those scrolls too', () => {
+  it('doesn’t take its own late report for the person’s scroll when rows change again before it', () => {
     const again = homeAgain(640);
+    again.draw(['a', ...all]);
+    again.draw(['b', 'a', ...all]);
+    again.settle();
+    expect(again.offset).toBe(800);
+    again.arrive(['c', 'b', 'a', ...all]);
+    expect(again.offset).toBe(880);
+  });
+
+  it('gets back to its place from a list too short to show any of it', () => {
+    const again = homeAgain(1000, all.slice(0, 3));
+    again.settle();
+    expect(again.offset).toBe(0);
+    again.arrive(all);
+    expect(again.offset).toBe(1000);
+  });
+
+  it('stops holding on a scroll it didn’t start, with no drag, and saves it', () => {
+    const again = homeAgain(640);
+    again.settle();
     again.scroll(240);
+    again.arrive(['new', ...all]);
+    expect(again.offset).toBe(240);
     again.unmount();
     expect(home(all).offset).toBe(240);
   });
 
+  it('keeps such a scroll made while the list still settles', () => {
+    const again = homeAgain(640);
+    again.scroll(240);
+    again.settle();
+    expect(again.offset).toBe(240);
+    again.arrive(['new', ...all]);
+    expect(again.offset).toBe(240);
+  });
+
+  it('stops holding on a drag at once, even while the list settles', () => {
+    const again = homeAgain(640);
+    again.draw(['new', ...all]);
+    again.drag(80);
+    again.arrive(['newer', 'new', ...all]);
+    expect(again.offset).toBe(80);
+  });
+
+  it('stays at the top after a tap on the status bar, even while the list settles', () => {
+    const again = homeAgain(640);
+    again.arrive(['new', ...all]);
+    again.draw(['newer', 'new', ...all]);
+    again.tapStatusBar();
+    again.arrive(['newest', 'newer', 'new', ...all]);
+    expect(again.offset).toBe(0);
+    again.unmount();
+    expect(home(all).offset).toBe(0);
+  });
+
   it('stops holding once it has been in view for a moment, not while a Session covers it', () => {
-    const before = home(all);
-    before.scroll(640);
-    before.unmount();
-    const again = home(all, { inView: false });
+    const again = homeAgain(640, all, { inView: false });
     vi.advanceTimersByTime(60_000);
-    again.draw(['a', ...all]);
+    again.arrive(['a', ...all]);
     expect(again.offset).toBe(720);
     again.draw(['a', ...all], { inView: true });
     vi.advanceTimersByTime(10_001);
-    again.draw(['b', 'a', ...all], { inView: true });
-    expect(again.jumps).toEqual([720]);
+    again.arrive(['b', 'a', ...all], { inView: true });
+    expect(again.offset).toBe(720);
   });
 
   it('starts where it was left when the same Home draws its list again, back from the rail', () => {
     const only = home(all);
-    only.scroll(640);
+    only.settle();
+    only.drag(640);
     only.draw(all);
     only.mount();
     expect(only.offset).toBe(640);
@@ -190,7 +289,8 @@ describe('Home’s list, compiled as the app ships it', () => {
 
   it('starts a filter at its top when none of its old rows is listed', () => {
     const working = home(all, { list: 'all:working' });
-    working.scroll(640);
+    working.settle();
+    working.drag(640);
     working.unmount();
     expect(home(rows('other', 20), { list: 'all:working' }).offset).toBe(0);
   });

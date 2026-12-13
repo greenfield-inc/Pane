@@ -4,6 +4,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
 import { workerLines } from '@shared/chatTabPresentation';
+import { paneApprovalLine } from '@shared/notifyTabLines';
 import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 import type { NotifyItem } from '@shared/types/notify';
@@ -18,6 +19,7 @@ import { AnswerCard } from '../approvals/AnswerCard';
 import { approvalMark } from '../approvals/heldRows';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
 import { TapGuard, useTapGuard } from '../approvals/tapGuard';
+import { UndoFrame } from '../approvals/undoInView';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
@@ -59,6 +61,8 @@ export function ChatTabBody({ panel, panels, title }: {
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
   const settled = useTapGuard(approvals.map(approvalMark).join());
+  const records = shared.data?.items;
+  const paneLine = useCallback((text: string) => paneApprovalLine(text, panel.id, records ?? []) !== undefined, [panel.id, records]);
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
@@ -93,10 +97,11 @@ export function ChatTabBody({ panel, panels, title }: {
   }, [client, paneId, cwd]);
   // The chat stays mounted under the file, so its draft, images and reading place are kept.
   return <TapGuard value={settled}><View style={styles.fill}>
-    <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
+    <UndoFrame covered={!!file} style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
         placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
+        paneLine={paneLine}
         approvals={approvals}
         renderApproval={renderApproval}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
@@ -105,7 +110,7 @@ export function ChatTabBody({ panel, panels, title }: {
         onOpenWorker={openWorker}
         onOpenDevice={readOnly ? undefined : openDevice}
         onViewDiff={diffId ? viewDiff : undefined} />
-    </View>
+    </UndoFrame>
     {file && <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}>
       <FileViewer key={file.path} sessionId={paneId} path={file.path} size={file.size} back={{ label: 'Chat', onPress: close }} />
     </View>}

@@ -33,6 +33,7 @@ import { ArchiveUndoBar } from './ArchiveUndo';
 import { approvalMark, placeInList, useHeldRows } from './heldRows';
 import { openFromApprovals } from './openApproval';
 import { TapGuard, useTapGuard } from './tapGuard';
+import { UndoFrame } from './undoInView';
 
 const SCROLL_KEY = 'approvals';
 type Tab = 'waiting' | 'agent' | 'answered';
@@ -194,6 +195,7 @@ export function ApprovalsScreen() {
       {/* A machine that isn't connected leaves the list: say why. */}
       <ConnectionBar notice={notice} onRetry={retry} />
       {/* The groups are one block, laid out by the sort, so the list holds it whole. */}
+      <UndoFrame style={styles.fill}>
       <LegendList
         key={tab}
         testID="approvals-list"
@@ -209,6 +211,7 @@ export function ApprovalsScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
         renderItem={() => list}
       />
+      </UndoFrame>
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
     </View>
     </TapGuard>
