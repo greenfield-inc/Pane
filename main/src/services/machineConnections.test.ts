@@ -163,6 +163,31 @@ describe('MachineConnections', () => {
     ]);
   });
 
+  it('switches and reloads a Session\'s profile on this computer, whichever machine the window shows (T-218)', async () => {
+    const { machines, invokeLocal } = setup(['build-box']);
+    const request = { ref: 'greenfield/planner', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'kept' } };
+
+    await machines.run('local', { type: 'switch-profile', sessionId: 's-1', request });
+    await machines.run('local', { type: 'reload-profile', sessionId: 's-1' });
+
+    expect(invokeLocal.mock.calls).toEqual([
+      ['orchestration-sessions:switch-profile', [{ sessionId: 's-1' }, request]],
+      ['orchestration-sessions:reload-profile', [{ sessionId: 's-1' }]],
+    ]);
+  });
+
+  it('sends another machine no profile change, which its host refuses (T-63 review F-1)', async () => {
+    const { machines, client, connect, invokeLocal } = setup(['build-box']);
+    connect('build-box');
+    const request = { ref: 'greenfield/planner', expect: { agent: 'claude', effect: 'kept' } };
+
+    for (const command of [{ type: 'switch-profile', sessionId: 's-1', request }, { type: 'reload-profile', sessionId: 's-1' }]) {
+      await expect(machines.run('build-box', command)).rejects.toMatchObject({ code: 'SESSION_PROFILE_LOCAL_ONLY' });
+    }
+    expect(client('build-box').invoke).not.toHaveBeenCalled();
+    expect(invokeLocal).not.toHaveBeenCalled();
+  });
+
   it('sends a Session\'s agent a message on that machine as the person, for Move to machine…', async () => {
     const { machines, client, connect } = setup(['build-box']);
     connect('build-box');

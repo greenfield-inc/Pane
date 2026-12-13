@@ -160,6 +160,13 @@ the agent to finish its current reply, then restart its chat tab on the new laun
 with the new profile's photo; replies on either side keep the photo of the profile
 that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 
+**All machines** has both items too, by right-click or the row's **⋯** button, for
+this computer's Sessions, whichever machine the window shows. A Session's profile
+changes only on the computer it runs on (`SESSION_PROFILE_LOCAL_ONLY`): for a Session
+on another computer you have full access to, there or in a window switched to that
+computer, both items are disabled and say to right-click it in Pane on that computer.
+A Read only computer's Sessions have no menu.
+
 - Between Claude profiles the switch happens at once and the conversation goes on
   (ACP `session/load` re-reads the Session folder's instructions, the profile's
   skills and its subagents); an Undo toast switches back. Reload always keeps the

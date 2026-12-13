@@ -1079,6 +1079,131 @@ test('a Session on the machine the app is on reads like the Sessions sidebar: th
   await expect(actions).toBeFocused();
 });
 
+const farmProfile = (ref: string, harness: string, hidden = false) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden });
+const onOrchestrator = { agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true };
+/** This computer's and build-box's Session both run a profile that changed; each machine has its own list. */
+const profileReads = {
+  ...reads,
+  local: {
+    ...lists([], [{ ...session('s1', 'Spring sale launch', []), ...onOrchestrator }]),
+    'chat-tab:profiles': { profiles: [farmProfile('pane/claude', 'claude', true), farmProfile('greenfield/orchestrator', 'claude'), farmProfile('greenfield/planner', 'claude'), farmProfile('greenfield/reviewer', 'codex')] },
+  },
+  build: { ...reads.build, ...lists([project(1, 'acme-web', []), project(2, 'infra', [])], [{ ...session('s1', 'Backup rotation', []), ...onOrchestrator }]) },
+};
+const switchedTo = (ref: string, agent: string, effect: string) => ({
+  success: true, data: { session: { ...session('s1', 'Spring sale launch', []), agent, agentProfile: { ref, hash: 'n' } }, previous: { agent: 'claude', ref: 'greenfield/orchestrator' }, effect, applied: 'now' },
+});
+const openWithProfiles = (page: Page, answer: JsonValue, config: JsonObject = PROFILES_ON, scheme: 'light' | 'dark' = 'light') => openAllMachines(page, scheme, { extra: {
+  machineConnections: { machines, reads: profileReads }, machineRunAnswers: {
+    local: { 'switch-profile': answer, 'reload-profile': { success: true, data: {} } },
+    build: { 'preview-switch-to-chat': { sessionId: 's1', items: [{ panelId: 's1-c', paneName: 'Session', title: 'Claude' }] } },
+  }, initialConfig: config,
+} });
+const profileRuns = async (page: Page) => (await (await mock(page)).evaluate(api => api.getMachineRuns())).filter(run => /profile/.test(run.command.type));
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a Session on this computer switches its profile from a right-click, with Undo, and reloads it from the ⋯ button (T-218, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, switchedTo('greenfield/planner', 'claude', 'kept'), PROFILES_ON, scheme);
+    const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+    await row.click({ button: 'right' });
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await page.getByTestId('session-switch-profile').click();
+    const submenu = page.getByTestId('session-switch-profile-menu');
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/orchestrator')).toHaveAttribute('aria-checked', 'true');
+    await expect(submenu.getByTestId('session-switch-choice-profile:greenfield/reviewer')).toContainText('new conversation');
+    await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-local-${scheme}.png`) });
+    await submenu.getByTestId('session-switch-choice-profile:greenfield/planner').click();
+
+    const toast = page.getByRole('status').filter({ hasText: 'Spring sale launch now runs Greenfield planner · conversation kept' });
+    await expect(toast).toBeVisible();
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await expect(toast).toHaveCount(0);
+    await expect.poll(() => profileRuns(page)).toEqual([
+      { machineId: 'local', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'greenfield/planner', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/orchestrator', effect: 'kept' } } } },
+      { machineId: 'local', command: { type: 'switch-profile', sessionId: 's1', request: { ref: 'greenfield/orchestrator', agent: 'claude', expect: { agent: 'claude', ref: 'greenfield/planner', effect: 'kept' } } } },
+    ]);
+
+    await row.hover();
+    await page.getByRole('button', { name: 'Actions for Spring sale launch' }).click();
+    const reload = page.getByTestId('session-reload-profile');
+    await expect(reload).toHaveAttribute('aria-disabled', 'false');
+    await reload.click();
+    await expect.poll(async () => (await profileRuns(page)).at(-1)).toEqual({ machineId: 'local', command: { type: 'reload-profile', sessionId: 's1' } });
+  });
+
+  test(`a Session on another computer shows both profile items disabled, with why and what to do (T-218, ${scheme})`, async ({ page }, testInfo) => {
+    await openWithProfiles(page, { success: true }, PROFILES_ON, scheme);
+    const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
+    await row.hover();
+    await page.getByRole('button', { name: 'Actions for Backup rotation' }).click();
+    const reason = 'This Session runs on build-box, and its profile changes only there. Open Pane on build-box and right-click the Session.';
+    for (const id of ['session-switch-profile', 'session-reload-profile']) {
+      const item = page.getByTestId(id);
+      await expect(item).toHaveAttribute('aria-disabled', 'true');
+      await expect(item).toHaveAccessibleDescription(reason);
+      await item.click({ force: true });
+    }
+    await expect(page.getByTestId('session-profile-blocked')).toHaveText(reason);
+    await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`all-machines-profile-remote-${scheme}.png`) });
+    expect(await profileRuns(page)).toEqual([]);
+  });
+}
+
+// Both computers have a Session s1: a call sent to the computer the window shows would change the wrong one.
+test('with the window on another computer, this computer\'s Session still lists, switches, undoes and reloads here (T-218)', async ({ page }) => {
+  await openWithProfiles(page, switchedTo('greenfield/planner', 'claude', 'kept'));
+  await page.getByRole('button', { name: 'Session Backup rotation on build-box' }).click();
+  await expect.poll(() => page.evaluate(async () => (await window.electronAPI.config.get()).data?.remoteDaemon?.client)).toMatchObject({ mode: 'remote', activeProfileId: 'build' });
+
+  const row = sessionRows(page).filter({ hasText: 'Spring sale launch' });
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-switch-profile').click();
+  await page.getByTestId('session-switch-choice-profile:greenfield/planner').click();
+  const profileReadsFrom = (await (await mock(page)).evaluate(api => api.getMachineReads())).filter(read => read.channel === 'chat-tab:profiles').map(read => read.machineId);
+  expect([...new Set(profileReadsFrom)]).toEqual(['local']);
+
+  await page.getByRole('status').filter({ hasText: 'Spring sale launch now runs Greenfield planner' }).getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await profileRuns(page)).length).toBe(2);
+  await row.hover();
+  await page.getByRole('button', { name: 'Actions for Spring sale launch' }).click();
+  await page.getByTestId('session-reload-profile').click();
+  await expect.poll(async () => (await profileRuns(page)).map(run => [run.machineId, run.command.type])).toEqual([
+    ['local', 'switch-profile'], ['local', 'switch-profile'], ['local', 'reload-profile'],
+  ]);
+});
+
+test('a switch that starts a new conversation asks first in All machines, and a refusal says why (T-218)', async ({ page }) => {
+  await openWithProfiles(page, { success: false, error: 'Claude is still replying. The Session was not switched.' });
+  const choose = async () => {
+    await sessionRows(page).filter({ hasText: 'Spring sale launch' }).click({ button: 'right' });
+    await page.getByTestId('session-switch-profile').click();
+    await page.getByTestId('session-switch-choice-profile:greenfield/reviewer').click();
+  };
+  const dialog = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+  await choose();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await profileRuns(page)).toEqual([]);
+
+  await choose();
+  await dialog.getByRole('button', { name: 'Switch', exact: true }).click();
+  await expect(page.getByText('Spring sale launch did not switch to Greenfield reviewer. Claude is still replying. The Session was not switched.')).toBeVisible();
+  expect((await profileRuns(page)).map(run => run.machineId)).toEqual(['local']);
+});
+
+test('with Profiles off, a Session\'s menu in All machines has no profile items (T-218)', async ({ page }) => {
+  await openWithProfiles(page, { success: true }, { appearanceMode: 'system' });
+  for (const name of ['Spring sale launch', 'Backup rotation']) {
+    await sessionRows(page).filter({ hasText: name }).click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Rename Session…' })).toBeVisible();
+    await expect(page.getByTestId('session-switch-profile')).toHaveCount(0);
+    await expect(page.getByTestId('session-reload-profile')).toHaveCount(0);
+    await expect(page.getByTestId('session-profile-blocked')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('allowing a permission from the row menu shows what the agent will run on that machine first', async ({ page }, testInfo) => {
   await openAllMachines(page);
   const request = { id: 'req-1', sessionId: 'a1', toolName: 'Bash', input: { command: 'rm -rf /srv/releases' }, timestamp: 1 };

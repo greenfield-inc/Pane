@@ -122,7 +122,7 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session'),
 });
 const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
@@ -136,12 +136,17 @@ const commandSchemas = {
   'create-session': boundary.object({ input: boundary.jsonObject }),
   'preview-switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString }),
   'switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString, panelIds: boundary.array(boundary.nonEmptyString) }),
+  'switch-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
+  'reload-profile': boundary.object({ sessionId: boundary.nonEmptyString }),
   'machine-health': boundary.object({ action: boundary.enumeration(...MACHINE_HEALTH_ACTIONS), request: boundary.jsonObject }),
   'submit-to-agent': boundary.object({ panelId: boundary.nonEmptyString, input: boundary.nonEmptyString }),
   'todo-act': boundary.object({ action: boundary.jsonObject }),
   'todo-create': boundary.object({ input: boundary.jsonObject }),
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
 };
+
+/** Commands for this computer's own Sessions: a host refuses a profile change from another machine (T-63 review F-1), so none is sent. */
+const THIS_COMPUTER_ONLY_CHANNELS: ReadonlySet<string> = new Set(['orchestration-sessions:switch-profile', 'orchestration-sessions:reload-profile']);
 
 /**
  * The desktop's one connection to each saved machine, shared by key sharing and All machines.
@@ -338,7 +343,13 @@ export class MachineConnections {
 
   /** Runs one allowed command on the named machine. Anything outside the list is refused before it is sent. */
   async run(machineId: string, command: PaneCommandValue): Promise<MachineResult> {
-    return { machineId, data: await this.invoke(machineId, toInvocation(command), { write: true }) };
+    const invocation = toInvocation(command);
+    if (machineId !== LOCAL_MACHINE_ID && THIS_COMPUTER_ONLY_CHANNELS.has(invocation.channel)) {
+      throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+        'A Session\'s profile changes only from Pane on the computer it runs on. Nothing was sent.',
+        'Right-click the Session in Pane on that computer.');
+    }
+    return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
   }
 
   private retryOffline(): void {
@@ -658,6 +669,13 @@ function toInvocation(command: PaneCommandValue): Invocation {
         const { sessionId, panelIds } = decodeBoundary(command, commandSchemas['switch-to-chat']);
         return { channel: 'chat-tab:switch-session', args: [sessionId, panelIds] };
       }
+      case 'switch-profile': {
+        // The host decodes the request and checks it against what the person saw.
+        const { sessionId, request } = decodeBoundary(command, commandSchemas['switch-profile']);
+        return { channel: 'orchestration-sessions:switch-profile', args: [{ sessionId }, request] };
+      }
+      case 'reload-profile':
+        return { channel: 'orchestration-sessions:reload-profile', args: [{ sessionId: decodeBoundary(command, commandSchemas['reload-profile']).sessionId }] };
       case 'move-session': {
         // The Move dialog in All machines drives a move that machine runs; only the dialog's own calls pass.
         const { channel, request } = decodeBoundary(command, commandSchemas['move-session']);
