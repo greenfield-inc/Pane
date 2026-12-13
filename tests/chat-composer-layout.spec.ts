@@ -32,7 +32,7 @@ for (const width of [300, 360, 440, 520, 640]) {
     await open(page, `width=${width}`);
     const composer = await page.locator('.chat-composer').boundingBox();
     if (!composer) throw new Error('No composer');
-    for (const name of ['Send message', 'Attach image']) {
+    for (const name of ['Send message', 'Composer actions']) {
       const control = await box(page, name);
       expect(control.x, `${name} starts inside`).toBeGreaterThanOrEqual(composer.x);
       expect(control.x + control.width, `${name} ends inside`).toBeLessThanOrEqual(composer.x + composer.width);
@@ -40,7 +40,7 @@ for (const width of [300, 360, 440, 520, 640]) {
     }
     const send = await box(page, 'Send message');
     expect(send.width, 'send never shrinks').toBeGreaterThanOrEqual(28);
-    const attach = await box(page, 'Attach image');
+    const attach = await box(page, 'Composer actions');
     const input = await page.locator('textarea[data-chat-composer]').boundingBox();
     if (!input) throw new Error('No input');
     expect(input.width).toBeGreaterThan(composer.width - 32);
@@ -50,13 +50,13 @@ for (const width of [300, 360, 440, 520, 640]) {
   });
 }
 
-// What the person is doing never moves the box: its height, the paperclip and mode at its start and the button at its end are the same in every state.
+// What the person is doing never moves the box: its height, the actions button and mode at its start and the button at its end are the same in every state.
 for (const width of [390, 720]) {
   test(`the box keeps its height and its buttons keep their places in every state (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
     const last = () => page.locator('.chat-composer-end button').last();
     const measure = async () => {
-      const [composer, end, attach, mode] = await Promise.all([page.locator('.chat-composer'), last(), page.getByRole('button', { name: 'Attach image' }), page.getByRole('button', { name: /^Mode: / })].map(item => item.boundingBox()));
+      const [composer, end, attach, mode] = await Promise.all([page.locator('.chat-composer'), last(), page.getByRole('button', { name: 'Composer actions' }), page.getByRole('button', { name: /^Mode: / })].map(item => item.boundingBox()));
       if (!composer || !end || !attach || !mode) throw new Error('A control of the box is missing');
       return { composer, end, attach, mode };
     };
@@ -101,10 +101,10 @@ for (const working of [false, true]) for (const width of [120, 150, 170, 200, 24
       expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5, `${a.name} and ${b.name} do not overlap`).toBe(true);
     }
     // The model menu stays reachable: its names give way to an icon first.
-    if (width >= 150) await expect(page.getByRole('button', { name: /Model and options/ })).toBeVisible();
+    if (width >= 150) await expect(page.getByRole('button', { name: /Conversation configuration/ })).toBeVisible();
     // A model button showing its name keeps its chevron whole.
     if (width > 320) {
-      const model = await box(page, /Model and options/);
+      const model = await box(page, /Conversation configuration/);
       const chevron = await page.locator('.chat-model-chevron').boundingBox();
       if (!chevron) throw new Error('No chevron');
       expect(chevron.width).toBe(12);
@@ -126,8 +126,8 @@ for (const working of [false, true]) for (const width of [300, 360, 440, 520, 64
     const controls = await rowControls(page);
     const names = controls.map(control => control.name);
     expect(names).toContain('Dictate');
-    // The paperclip first; the mic and the one button last. Nothing is typed, so a working agent's row has Stop and no Queue.
-    expect(names[0]).toBe('Attach image');
+    // The actions button first; the mic and the one button last. Nothing is typed, so a working agent's row has Stop and no Queue.
+    expect(names[0]).toBe('Composer actions');
     expect(names.slice(-2)).toEqual(['Dictate', working ? 'Stop agent turn' : 'Send message']);
     for (const control of controls) {
       expect(control.x, `${control.name} starts inside`).toBeGreaterThanOrEqual(composer.x);
@@ -149,11 +149,10 @@ test('Codex Full access keeps its amber mark on the phone row (F-17)', async ({ 
 test('the model button drops "(recommended)" and a Default effort, keeping the full name in its menu', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await open(page, 'width=640&labels=default');
-  const trigger = page.getByRole('button', { name: /Model and options/ });
-  await expect(trigger).toHaveAccessibleName('Model and options: Default');
+  const trigger = page.getByRole('button', { name: /Conversation configuration/ });
+  await expect(trigger).toHaveAccessibleDescription('Default');
   await trigger.click();
-  await expect(page.getByRole('combobox', { name: 'Model' })).toHaveValue('default');
-  await expect(page.getByRole('combobox', { name: 'Model' }).locator('option:checked')).toHaveText('Default (recommended)');
+  await expect(page.getByRole('radio', { name: 'Default (recommended)', checked: true })).toBeVisible();
 });
 
 test('a long model name truncates with an ellipsis instead of growing the row', async ({ page }) => {
@@ -166,7 +165,7 @@ test('a long model name truncates with an ellipsis instead of growing the row', 
 test('a wide column keeps "Opus 5.5 · Medium"', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await open(page, 'width=640&labels=opus');
-  await expect(page.getByRole('button', { name: /Model and options/ })).toHaveAccessibleName('Model and options: Opus 5.5 · Medium');
+  await expect(page.getByRole('button', { name: /Conversation configuration/ })).toHaveAccessibleDescription('Opus 5.5 · Medium');
 });
 
 test('a mode that never asks is amber on the desktop row (D-267)', async ({ page }) => {
@@ -188,7 +187,8 @@ test('the one button is Stop while the agent works, then Queue in the same place
   await input.fill('Then open the PR');
   await expect(stop).toHaveCount(0);
   expect(await queue.boundingBox()).toEqual(before);
-  await expect(queue).toHaveAttribute('title', /Send now \((⌘|Ctrl)/);
+  await queue.hover();
+  await expect(page.getByRole('tooltip')).toContainText(/Send now \((⌘|Ctrl)/);
   await input.fill('');
   await expect(queue).toHaveCount(0);
   await expect(stop).toBeVisible();

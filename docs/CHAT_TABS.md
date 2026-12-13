@@ -311,7 +311,8 @@ Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
 
 - **A session mode** (`chat.fullAccess.mode`: Claude `bypassPermissions`,
-  Codex `agent-full-access`): the agent's own permission mode menu sets it.
+  Codex `agent-full-access`): choose the agent's permission mode in
+  **Conversation configuration**.
 - **A launch flag** (`chat.fullAccess.args`: Cursor, whose terminal
   `fullAccessArgs` are `--force`, and Antigravity, whose are
   `--dangerously-skip-permissions`): Pane adds a **Full access** On/Off setting
@@ -428,33 +429,29 @@ composer marks it in amber like a mode that never asks.
   AskUserQuestion off. Agents use it only for a quick question in this chat;
   anything else goes to an approval card
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
-- The composer is the text, two lines tall, over one row of buttons inside the
-  box: the **paperclip** (attach) and the permission mode on the left; the
-  context ring, the model menu, the mic and the one button on the right. It
-  stays that size until a third line of text, then grows upward, with
-  attachments on top. The row never moves. The last button is the one thing to do next, always in the same
-  place: **Send**; **Stop** while a turn runs and the box is empty; **Queue**
-  (a list with a plus, what Enter does then) once there is a draft or an
-  attachment, its tooltip naming the send-now keys.
-- The model menu shows model and effort together
-  ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
-  are left off the button, never from the menu) with a chevron. The mode is a
-  shield and its name. A mode that never asks (Bypass, Codex's Full access) shows in
-  amber with an open shield, as does any mode while Pane's own Full access
-  setting is on; an agent with no mode shows a small amber shield only then. The row
-  never wraps: the model's name is cut short first; at phone width the effort
-  goes and the mode keeps only its shield; in a window dragged very narrow the
-  model menu shows an icon instead of its names and a recording's time goes, then
-  the ring, then the paperclip and a mode that asks, then an amber mode. The model
-  menu, the mic and the one button stay. That menu also holds every other setting the agent
-  offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
-  name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
-  `thought_level`), or by its id when the agent sends none. At phone width
-  (the PWA, and any chat whose composer is under 480px) it is the same menu with
-  44px fields, and the mode button and its choices are 44px too. The phone app has the same
-  shape: the paperclip, an amber shield while a mode never asks, the model with its effort muted, the mic, then the same one
-  button, with the mode in the model button's sheet. **Stop** (or Esc in the composer) cancels the turn.
-  On desktop the **mic** sits left of the one button: it dictates into the message box with this computer's
+- The composer starts with two lines of text and grows upward from the third.
+  Attachments sit above the text. The **+** button opens **Composer actions**
+  for uploads (⌘U or Ctrl+U) and refreshing the conversation.
+  A non-default permission mode has a shield beside **+** that opens
+  **Conversation configuration** at the current mode. A mode that never asks (Bypass, Codex's Full
+  access) shows an amber open shield. Pane's own **Full access** setting
+  also shows an amber shield when on, even for an agent without a mode.
+- The context ring, the model and effort, dictation and the send button sit
+  on the right. **Send** becomes **Stop** during a turn, then **Queue** as
+  soon as you type or attach something. The Queue tooltip shows the keys to
+  send immediately. Esc in the composer also stops the turn.
+- **Conversation configuration** shows the model and effort on one button.
+  The button leaves off a trailing "(recommended)" and a Default effort.
+  Open it to see the full names and every setting the agent offers, including
+  Fast mode and permissions. A check marks the current model. Up to five effort options
+  fit in a segmented control. Use the arrow keys to move, Tab to go between
+  settings, Enter to choose and Escape to close. The host sets the choices
+  and their names. Pane groups them by ACP category (`mode`, `model`,
+  `thought_level`) or by id when the agent sends no category.
+  Narrow panels shorten the labels, then show just the icons. The model
+  button still opens all settings. The phone app keeps its photo picker,
+  permission warning, model and effort sheet, mic and send button.
+- On desktop the **mic** beside Send dictates into the box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
   so far show dimmed after the draft, a red dot with the elapsed time stands where the ring and the model were, and **✕** and
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
@@ -550,7 +547,8 @@ composer marks it in amber like a mode that never asks.
   phone app, each message has a copy action, and a long press on a message
   selects its text.
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
-  paste them into the composer, or pick them with the paperclip. An image the agent
+  paste them into the composer, or open **+** and choose Upload. Cmd+U or
+  Ctrl+U opens the picker from the message box. An image the agent
   takes (PNG, JPEG, WebP or GIF up to 5 MB, the most Anthropic's API takes as
   one image) is sent as an image. Any other file, of any size, is copied to the
   Pane's folder on the chat's machine under its own name (in a folder of its own,

@@ -7,7 +7,7 @@ import { registerControllerTarget } from '../../controller/controllerTargets';
 import { describeUpload } from '../../utils/hostUpload';
 import { bulletKey, typeBulletEdit } from '../chatTab/composerBullets';
 import { ChatDictationNote, ChatDictationPreview, DictationControls, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
-import { Tooltip } from '../ui/Tooltip';
+import { ComposerTooltip } from '../agentChat/ComposerTooltip';
 import { APPROVAL_COLUMN } from './approvalDom';
 import type { ReplyAttachments } from './replyAttachments';
 import { replyBoxId } from './useApprovalReply';
@@ -105,19 +105,23 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
       <ChatDictationNote dictation={dictation} />
       <div className="chat-composer" data-pane-part="approval-composer">
         {(attach?.attachments.length ?? 0) > 0 && (
-          <div className="flex flex-wrap gap-2" data-testid="approval-attachments">
+          <div className="chat-shelf" data-testid="approval-attachments">
             {attach?.attachments.map((attachment) => {
               const copying = !attachment.path;
               return (
                 <span key={attachment.id} className="chat-attachment" data-kind="file" aria-busy={copying} data-testid="approval-attachment">
                   <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>
-                  <span className="chat-attachment-name" title={attachment.path ?? attachment.name}>{attachment.name}</span>
+                  <ComposerTooltip content={attachment.path ?? attachment.name}>
+                    <span className="chat-attachment-name">{attachment.name}</span>
+                  </ComposerTooltip>
                   {copying && (
                     <span className="chat-attachment-status" title={attachment.progress ? `Copying ${describeUpload(attachment.progress)}` : 'Copying'}>
                       {attachment.progress ? describeUpload(attachment.progress, { short: true }) : '0%'}
                     </span>
                   )}
-                  <button type="button" aria-label={`Remove ${attachment.name}`} title="Remove attachment" onClick={() => attach.remove(attachment.id)}><X className="h-3 w-3" /></button>
+                  <ComposerTooltip content={`Remove ${attachment.name}`}>
+                    <button type="button" aria-label={`Remove ${attachment.name}`} onClick={() => attach.remove(attachment.id)}><X size={14} aria-hidden /></button>
+                  </ComposerTooltip>
                 </span>
               );
             })}
@@ -126,9 +130,11 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
         <div className="reply-box-row">
           {recording ? <DictationRecording dictation={dictation} /> : canAttach && attach && (
             <>
-              <button type="button" className="chat-icon" aria-label="Attach files" title="Attach photos or files" onClick={() => picker.current?.click()} data-testid="approval-attach">
-                <Plus className="h-4 w-4" />
-              </button>
+              <ComposerTooltip content="Attach photos or files">
+                <button type="button" className="chat-icon chat-plus" aria-label="Attach files" onClick={() => picker.current?.click()} data-testid="approval-attach">
+                  <Plus size={18} aria-hidden />
+                </button>
+              </ComposerTooltip>
               <input ref={picker} type="file" multiple hidden tabIndex={-1} aria-hidden onChange={(event) => {
                 attach.add([...event.currentTarget.files ?? []]);
                 event.currentTarget.value = '';
@@ -179,11 +185,11 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
             {heard && <ChatDictationPreview draft={text} dictation={dictation} />}
           </div>
           <DictationControls dictation={dictation} sendsOnStop={false} />
-          <Tooltip content={sendTip ?? 'Send'} side="top">
+          <ComposerTooltip content={sendTip ?? 'Send'} side="top">
             <button type="button" aria-label="Send" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="chat-send" data-testid={sendTestId}>
-              <ArrowUp className="h-4 w-4" />
+              <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
             </button>
-          </Tooltip>
+          </ComposerTooltip>
         </div>
       </div>
     </div>
