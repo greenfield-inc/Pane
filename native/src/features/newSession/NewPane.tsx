@@ -1,20 +1,22 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { Alert, StyleSheet, TextInput, View } from 'react-native';
 
 import { DEFAULT_AGENT_ID } from '@shared/agents';
 import { AGENT_LAUNCH_PRESETS, type AgentLaunchPresetId } from '@shared/constants/agentLaunchPresets';
+import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery } from '@/daemon/machines';
 import { useTheme } from '@/theme';
-import { Button, failureHaptic, Icon, ListSection, Skeleton, Text } from '@/ui';
+import { Button, Icon, ListSection, Skeleton, Text } from '@/ui';
 
 import type { Machine } from '../machines/machines';
-import { buildCreatePaneRequest, createPane, defaultBaseBranch, defaultProject, filterBranches, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
+import { buildCreatePaneRequest, createPane, defaultBaseBranch, filterBranches, folderNote, paneTarget, shownProject, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
 import { Notice } from '../panes/PaneKit';
 import type { ProjectWithPanes } from '../panes/paneList';
 import { withAttempt } from './attempt';
+import { createOnce } from './newDrafts';
 import { machineBlocked } from './newMachine';
 import { Dock, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
@@ -43,16 +45,19 @@ export interface NewPaneProps {
   machine: Machine & { profile: RemotePaneConnectionProfile };
   draft: PaneDraft;
   setDraft: Dispatch<SetStateAction<PaneDraft>>;
+  /** A create runs, from here or from the New before this one. */
+  busy: boolean;
   /** The Session New was opened from, on this machine. */
   session?: { id: string; name: string };
   options: boolean;
   onCloseOptions: () => void;
   onPickMachine: () => void;
   onCreated: (paneId: string) => void;
+  onFailed: (message: string) => void;
 }
 
 /** New's Pane side: a repository, a branch, an agent and a name, with the rest behind Options. */
-export function NewPane({ machine, draft, setDraft, session, options, onCloseOptions, onPickMachine, onCreated }: NewPaneProps) {
+export function NewPane({ machine, draft, setDraft, busy, session, options, onCloseOptions, onPickMachine, onCreated, onFailed }: NewPaneProps) {
   const theme = useTheme();
   const { colors } = theme;
   const queryClient = useQueryClient();
@@ -63,7 +68,12 @@ export function NewPane({ machine, draft, setDraft, session, options, onCloseOpt
 
   const projects = useMachineQuery<ProjectWithPanes[]>(profile, PROJECTS);
   const projectList = projects.data ?? [];
-  const project = projectList.find(candidate => draft.project?.machineKey === machine.key && candidate.id === draft.project.id) ?? defaultProject(projectList);
+  const project = shownProject(projectList, machine.key, draft.project);
+  const shownId = project?.id;
+  // Once shown, the repository stays: another one opened on the computer must not move the Pane there.
+  useEffect(() => {
+    if (shownId !== undefined) setDraft(current => (current.project?.machineKey === machine.key && current.project.id === shownId ? current : { ...current, project: { machineKey: machine.key, id: shownId } }));
+  }, [machine.key, shownId, setDraft]);
   const branches = useMachineQuery<BranchInfo[]>(profile, 'projects:list-branches', [String(project?.id)], { enabled: project !== undefined });
   const branchList = branches.data ?? [];
   const picked = draft.branch?.machineKey === machine.key && draft.branch.projectId === project?.id ? draft.branch.name : undefined;
@@ -75,25 +85,24 @@ export function NewPane({ machine, draft, setDraft, session, options, onCloseOpt
 
   const create = useMutation({
     mutationKey: CREATE_ON_MACHINE,
-    mutationFn: ({ made }: { made: CreatePaneRequest; machineKey: string }) => withAttempt(draft, machine.key, attempt => (
+    mutationFn: ({ made }: { made: CreatePaneRequest; draft: PaneDraft; machineKey: string }) => withAttempt(draft, paneTarget(machine.key, project?.id, baseBranch), attempt => (
       createPane({ made, command: send, profile, name: machine.name, attempt, timeoutMs: CREATE_TIMEOUT_MS })
     )),
     onSuccess: ({ paneId, problem }) => {
       if (problem) Alert.alert(problem.title, problem.message);
       onCreated(paneId);
     },
-    onError: failureHaptic,
+    onError: error => onFailed(error.message),
     // Created, refused or unconfirmed: read that machine again, so its lists show whether the Pane exists.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [profile.id] }),
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: [profile.id] }); },
   });
-  const busy = create.isPending;
   const request = buildCreatePaneRequest({
     projectId: project?.id, name, baseBranch, agent: draft.agent, pinned: draft.pinned, count: draft.count, worktree: draft.worktree, sessionId: joining ? session.id : undefined, existingNames,
   });
   const waiting = machineBlocked(machine);
   const ready = !waiting && !busy && !branches.isPending && baseBranch !== undefined;
   const submit = () => {
-    if (ready && !('error' in request)) create.mutate({ made: request, machineKey: machine.key });
+    if (ready && !('error' in request)) createOnce(() => create.mutateAsync({ made: request, draft, machineKey: machine.key }));
   };
 
   if (options) {
@@ -102,7 +111,7 @@ export function NewPane({ machine, draft, setDraft, session, options, onCloseOpt
         <View style={styles.gap}>
           <ListSection footer={joining ? `A Pane added to ${session.name} is listed under it, so it can’t start pinned.` : undefined}>
             {joining ? null : <SwitchRow testID="new-pane-pinned" title="Start pinned" detail="Show this Pane in the pinned section immediately." value={draft.pinned} onChange={pinned => patch({ pinned })} />}
-            <SwitchRow testID="new-pane-worktree" title="Use worktree" detail="Run in an isolated git worktree. Turn off to run directly in the project folder." value={draft.worktree} onChange={worktree => patch({ worktree, count: worktree ? draft.count : 1 })} />
+            <SwitchRow testID="new-pane-worktree" title="Use worktree" detail="Run in an isolated git worktree. Turn off to run directly in the project folder, which switches to the base branch." value={draft.worktree} onChange={worktree => patch({ worktree, count: worktree ? draft.count : 1 })} />
             {draft.worktree ? (
               <View style={styles.count} accessible accessibilityRole="adjustable" accessibilityLabel="Panes" accessibilityValue={{ text: String(draft.count) }}
                 accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
@@ -154,8 +163,9 @@ export function NewPane({ machine, draft, setDraft, session, options, onCloseOpt
         <View style={styles.gap}>{form}</View>
       </NewScroll>
       <Dock picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />}>
-        {/* A failure belongs to the computer it happened on. */}
-        {create.error && create.variables?.machineKey === machine.key ? <NewNote danger message={create.error.message} /> : null}
+        {project && baseBranch && !draft.worktree ? <NewNote info testID="new-pane-folder-note" message={folderNote(project.name, baseBranch, branchList)} /> : null}
+        {/* A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view. */}
+        {create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? <NewNote danger message={create.error.message} /> : null}
         {waiting ? <NewNote message={waiting} /> : 'error' in request && project && baseBranch ? <NewNote message={request.error} /> : null}
         <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />
       </Dock>

@@ -6,6 +6,7 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import { demoConnection, isDemoProfile } from '@/features/demo/demoHost';
 import { sendDirect } from '@/features/notify/notifyActions';
 
+import { commandChannel } from './command';
 import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId, streamingFetch } from './createClient';
 import { useDaemon } from './DaemonProvider';
 import { invokeChannel, readChannel, unwrap } from './invoke';
@@ -69,7 +70,7 @@ export const CREATE_TIMEOUT_MS = 130_000;
 export function useMachineCommand() {
   const { profile: current, client } = useDaemon();
   return async <T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number, requestId?: string): Promise<T> => {
-    if (machine.id === current.id) return invokeChannel<T>(client, channel, args);
+    if (machine.id === current.id) return commandChannel<T>(client, channel, args, unconfirmed);
     return sendToMachine<T>(machine, channel, args, unconfirmed, timeoutMs, requestId);
   };
 }

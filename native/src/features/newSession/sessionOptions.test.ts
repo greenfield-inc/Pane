@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createBlockedReason } from '@shared/newSession/newSession';
 
-import { ALL_AGENTS, sessionOptions, startsPinned, type SessionMachine } from './sessionOptions';
+import { ALL_AGENTS, machineRead, sessionOptions, startsPinned, type SessionMachine } from './sessionOptions';
 
 const entry = (ref: string, harness = 'claude') => ({ ref, plugin: ref.split('/')[0] ?? '', version: '1.0.0', harness, hidden: ref.startsWith('pane/') });
 const machine: SessionMachine = {
@@ -48,6 +48,16 @@ describe('New Session on the phone', () => {
     expect(blocked(old, { hasImages: true })).toContain('on Mac mini');
   });
 
+  it('says so when the profiles couldn\'t be read, rather than quietly starting with another agent', () => {
+    const failed = machineRead<never>({ data: undefined, error: new Error('did not answer within 8 s') });
+    const without = options({ profiles: failed }, { toKey: 'profile:acme/writer' });
+    expect(without.to?.key).toBe('agent:codex');
+    expect(without.profilesFailed).toBe('Mac mini\'s profiles couldn\'t be read, so this Session starts with Codex.');
+    const old = machineRead<never>({ data: undefined, error: new Error('No Pane daemon command registered for channel "chat-tab:profiles"') });
+    expect(options({ profiles: old }, { toKey: 'profile:acme/writer' }).profilesFailed).toBeNull();
+    expect(machineRead({ data: 'kept', error: new Error('the next read failed') })).toEqual({ data: 'kept' });
+  });
+
   it('offers agents only where Profiles is off, and says so', () => {
     const off = options({ profiles: { data: { profiles: [], error: 'Profiles is off on this computer.' } } });
     expect(off.choices.some(choice => choice.group === 'profiles')).toBe(false);
@@ -70,6 +80,12 @@ describe('New Session on the phone', () => {
     expect(blocked(options(), { hasImages: true })).toBeUndefined();
     expect(blocked(options({}, { toKey: 'other:cursor', launchCommand: 'cursor-agent --x' }), { hasImages: true })).toContain('can\'t take images');
     expect(blocked(options({ runtimes: 'loading' }), { hasImages: true })).toContain('Checking how Mac mini');
+  });
+
+  it('names the phone\'s own page when a setting there is in the way', () => {
+    expect(blocked(options({}, { wslDistribution: 'Ubuntu' }), { hasImages: true })).toContain('in Session options');
+    const resumes = { ...options(), launch: { launchCommand: 'claude --resume x', customResume: { command: 'x' } as never } };
+    expect(blocked(resumes, { hasText: true })).toContain('in Session options');
   });
 
   it('sends a typed launch command for an agent, never for a profile', () => {

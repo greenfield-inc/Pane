@@ -13,6 +13,25 @@ import type { ProjectWithPanes } from './paneList';
 /** One entry of `projects:list-branches`. */
 export type BranchInfo = PaneNameBranchInfo;
 
+/**
+ * The repository New shows: the one picked or first shown there, else the default. The default follows
+ * what is open on the computer, so New keeps the first one it shows as if it were picked.
+ */
+export function shownProject(projects: readonly ProjectWithPanes[], machineKey: string, picked: { machineKey: string; id: number } | undefined): ProjectWithPanes | undefined {
+  return projects.find(project => picked?.machineKey === machineKey && project.id === picked.id) ?? defaultProject(projects);
+}
+
+/** What a create is aimed at: an unconfirmed one is repeated only for the same repository and branch there. */
+export const paneTarget = (machineKey: string, projectId: number | undefined, baseBranch: string | undefined): string => JSON.stringify([machineKey, projectId, baseBranch]);
+
+/** What a Pane without a worktree does to the repository's folder: the host checks its base branch out there. */
+export function folderNote(project: string, baseBranch: string, branches: readonly BranchInfo[]): string {
+  const branch = branches.find(candidate => candidate.name === baseBranch)?.isRemote ? baseBranch.slice(baseBranch.indexOf('/') + 1) : baseBranch;
+  const current = branches.find(candidate => candidate.isCurrent && !candidate.isRemote)?.name;
+  if (current === branch) return `No worktree: runs in ${project}’s own folder, on ${branch}.`;
+  return `No worktree: runs in ${project}’s own folder and switches it${current ? ` from ${current}` : ''} to ${branch}.`;
+}
+
 /** Same default as the PWA: the remote main branch, else the checked-out one. */
 export function defaultBaseBranch(branches: BranchInfo[]): string | undefined {
   const remoteMain = branches.find(branch => branch.isRemote && (branch.name === 'origin/main' || branch.name === 'origin/master'));
@@ -116,9 +135,12 @@ export async function createFolderPane({ request: asked, agent, attempt, listPan
   const { request, panesBefore: before } = attempt.folder ??= { request: asked, panesBefore: new Set((await listPanes()).map(pane => pane.id)) };
   await create(request);
   const name = request.worktreeTemplate ?? '';
+  let listed = false;
   for (let poll = 0; poll < FOLDER_PANE_POLLS; poll++) {
     // The host numbers a name already taken. A read that fails is read again: the Pane is on its way.
-    const made = (await listPanes().catch(() => [])).find(pane => !before.has(pane.id) && (pane.name === name || pane.name.startsWith(`${name}-`)));
+    const panes = await listPanes().catch(() => undefined);
+    listed = panes !== undefined;
+    const made = panes?.find(pane => !before.has(pane.id) && (pane.name === name || pane.name.startsWith(`${name}-`)));
     if (made) {
       try {
         await startAgent({ paneId: made.id, tool: { agent } });
@@ -134,7 +156,9 @@ export async function createFolderPane({ request: asked, agent, attempt, listPan
     }
     await wait(FOLDER_PANE_POLL_MS);
   }
-  throw new RemoteUnconfirmedResultError('The computer took the Pane but it hasn\'t shown up yet. Check its list before trying again: the Pane may still appear.');
+  if (!listed) throw new RemoteUnconfirmedResultError('The computer took the Pane, but its list can’t be read to see whether it was made. Check there before trying again: the Pane may already exist.');
+  // The host tells only its own window why a queued create failed. The list was read without it, so trying again is a new create.
+  throw new Error(`The Pane wasn’t there after 30 seconds, so it has probably failed: the project folder may have changes that stop it switching to ${request.baseBranch ?? 'that branch'}. Check the folder on the computer and commit or stash them, then try again.`);
 }
 
 /** Sends a built request to a computer, and says what to tell the person when only part of it worked. */
@@ -146,7 +170,7 @@ export async function createPane({ made, command, profile, name, attempt, timeou
   attempt: Attempt;
   timeoutMs: number;
 }): Promise<{ paneId: string; problem?: { title: string; message: string } }> {
-  const unconfirmed = `The connection dropped before ${name} answered. Check its list before trying again: the pane may already exist.`;
+  const unconfirmed = `The connection dropped before ${name} answered. Check its list before trying again: the Pane may already exist, and trying again can make a second one.`;
   if (made.kind === 'panes') {
     const { paneId, missed } = paneFromCreateResult(await command<RunpanePaneCreateResult>(profile, 'runpane:panes:create', [made.request], unconfirmed, timeoutMs, `${attempt.id}-create`));
     return { paneId, problem: missed ? { title: 'Some Panes weren’t created', message: missed } : undefined };
@@ -166,7 +190,7 @@ export async function createPane({ made, command, profile, name, attempt, timeou
 }
 
 /** The first Pane made, and how many weren't when only some were. Throws the host's reason when none was. */
-export function paneFromCreateResult(result: RunpanePaneCreateResult): { paneId: string; panelId?: string; missed?: string } {
+export function paneFromCreateResult(result: RunpanePaneCreateResult): { paneId: string; missed?: string } {
   const reason = (item: RunpanePaneCreateResult['items'][number]) => ('error' in item && item.error ? item.error.message : 'The host could not create the pane.');
   const [first] = result.items;
   if (!first) throw new Error('The host did not create a pane.');
@@ -176,7 +200,7 @@ export function paneFromCreateResult(result: RunpanePaneCreateResult): { paneId:
   if (!paneId) throw new Error('The host did not return the new pane.');
   const failed = result.items.filter(item => !item.ok);
   return {
-    paneId, panelId: made.panelId,
+    paneId,
     ...(failed[0] ? { missed: `${result.items.length - failed.length} of ${result.items.length} Panes were created. The rest failed: ${reason(failed[0])}` } : null),
   };
 }

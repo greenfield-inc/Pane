@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -24,6 +24,10 @@ import { VoiceMessage } from '../voice/VoiceMessage';
 export interface NewComposerProps {
   text: string;
   onText: (text: string) => void;
+  /** Dictated words to put into the text as it is by then, and whether to send it once they are in. */
+  onDictated: (insert: (text: string) => string, send: boolean) => void;
+  /** A dictation started or ended. */
+  onDictating: (dictating: boolean) => void;
   images: readonly ChatDraftImage[];
   onRemoveImage: (key: string) => void;
   /** Images are still being read from the library. */
@@ -39,28 +43,28 @@ export interface NewComposerProps {
   busy: boolean;
   /** It can't be created yet; the line above the box says why. */
   blocked: boolean;
-  /** Creates the Session; a dictation that sends itself passes the words it ends with. */
-  onSubmit: (text?: string) => void;
+  onSubmit: () => void;
 }
 
 /**
  * New Session's message box, in the chat composer's shape (ChatTabComposer.tsx draws that one, which
  * belongs to a running chat). An empty message is fine: the Session then waits for its first one.
  */
-export function NewComposer({ text, onText, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, onModel, busy, blocked, onSubmit }: NewComposerProps) {
+export function NewComposer({ text, onText, onDictated, onDictating, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, onModel, busy, blocked, onSubmit }: NewComposerProps) {
   const theme = useTheme();
   const { chat, colors } = theme;
   const autocorrect = useAutocorrectInputProps();
   const keyboard = useHardwareKeyboard();
   // Null until the person moves the cursor: dictated words then go at the end.
   const selection = useRef<{ start: number; end: number } | null>(null);
-  const voice = useVoiceDictation((words, send) => {
-    const next = words ? insertAtSelection(text, selection.current, words).text : text;
-    if (words) onText(next);
-    if (send) onSubmit(next);
-  });
-  const dictation = useDictationSheets();
+  const voice = useVoiceDictation((words, send) => onDictated(current => (words ? insertAtSelection(current, selection.current, words).text : current), send));
   const voiceBusy = voice.phase !== 'idle';
+  useEffect(() => {
+    if (!voiceBusy) return;
+    onDictating(true);
+    return () => onDictating(false);
+  }, [voiceBusy, onDictating]);
+  const dictation = useDictationSheets();
   const recording = voice.phase === 'listening';
   const previewing = voiceBusy && voice.preview.length > 0;
   const sendDisabled = busy || blocked || voiceBusy;

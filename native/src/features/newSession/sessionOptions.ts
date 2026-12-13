@@ -7,16 +7,23 @@ import type { SessionRuntimes } from '@shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT } from '@shared/types/paneChat';
 import type { RemotePwaAffordances, RemotePwaSessionAgents } from '@shared/types/remoteDaemon';
 
+import { channelUnavailable } from '../allMachines/machineSnapshotRead';
+
 /** Older hosts do not report their agents; the host still rejects one it cannot run. */
 export const ALL_AGENTS: RemotePwaSessionAgents = { agents: [...CONFIGURED_AGENT_IDS], defaultAgent: DEFAULT_PANE_CHAT_AGENT };
 
-/** One read of the picked computer: still going, its answer, or that it has none to give. */
-export type MachineRead<T> = { data: T } | 'loading' | 'unavailable';
+/** One read of the picked computer: still going, its answer, that it is too old to have one, or that the read failed. */
+export type MachineRead<T> = { data: T } | 'loading' | 'unavailable' | 'failed';
+
+export function machineRead<T>({ data, error }: { data: T | undefined; error: Error | null }): MachineRead<T> {
+  if (data !== undefined) return { data };
+  if (!error) return 'loading';
+  return channelUnavailable(error) ? 'unavailable' : 'failed';
+}
 
 export interface SessionMachine {
   name: string;
   agents: RemotePwaSessionAgents;
-  /** `unavailable` on a computer from before profiles, or when the read failed. */
   profiles: MachineRead<AgentFarmProfileList>;
   runtimes: MachineRead<SessionRuntimes>;
   /** Profiles pinned there, which lead the profiles. Absent from a computer that doesn't say: they keep their own order. */
@@ -33,6 +40,8 @@ export interface SessionOptions {
   to: SessionChoice | undefined;
   /** Why there are no profiles to pick, or that they are still being read; null when that needs no words. */
   profilesNote: string | null;
+  /** The profiles may be there, but the read failed: this says who the Session starts with instead. */
+  profilesFailed: string | null;
   launch: SessionLaunch;
   target: FirstMessageTarget;
 }
@@ -53,7 +62,7 @@ export function sessionOptions({ machine, toKey, wslDistribution, launchCommand,
 }): SessionOptions {
   const { agents, profiles, runtimes, pins } = machine;
   const wsl = wslDistribution !== '';
-  const runtimesRead: FirstMessageTarget['runtimes'] = runtimes === 'loading' ? null : runtimes === 'unavailable' ? {} : runtimes.data;
+  const runtimesRead: FirstMessageTarget['runtimes'] = runtimes === 'loading' ? null : typeof runtimes === 'object' ? runtimes.data : {};
   const list = typeof profiles === 'object' ? profiles.data : undefined;
   const profilesUnavailable = wsl ? 'Profiles run in chat tabs, which don\'t run in WSL. Set Run agent in to Windows in Session options to start one.'
     : runtimesRead?.chatTabs === false ? `Profiles run in chat tabs, which are off. Turn on Chat tabs in Settings › AI & Agents on ${machine.name} to start one.`
@@ -68,6 +77,7 @@ export function sessionOptions({ machine, toKey, wslDistribution, launchCommand,
     profilesNote: profiles === 'loading' ? `Reading ${machine.name}'s profiles…`
       : list?.error && !choices.some(choice => choice.group === 'profiles') ? `${machine.name}: ${list.error}`
         : null,
+    profilesFailed: profiles === 'failed' ? `${machine.name}'s profiles couldn't be read${to ? `, so this Session starts with ${to.label}` : ''}.` : null,
     target: {
       here: false, imagesAnywhere: true, machineName: machine.name, runtimes: runtimesRead, chatTabsHere: false, wsl,
       agent: launchAgent(to, agents.defaultAgent), profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? '', customResume: null,

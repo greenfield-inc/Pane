@@ -1,10 +1,11 @@
-import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { File } from 'expo-file-system';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { agentConfig, agentLabel } from '@shared/agents';
 import { plainProfileAgent, profileDisplayName } from '@shared/agentProfiles';
+import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import { createBlockedReason, recentSessions, sessionCreateInput } from '@shared/newSession/newSession';
 import { filterSessionChoices, modelDisplayName } from '@shared/newSession/sessionChoices';
@@ -14,11 +15,10 @@ import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
 import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery } from '@/daemon/machines';
 import { useTheme } from '@/theme';
-import { failureHaptic, ListSection, Skeleton, Text } from '@/ui';
+import { ListSection, Skeleton, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
-import type { ChatDraftImage } from '../chatTab/chatComposer';
 import { noteFirstMessage } from '../chatTab/firstMessage';
 import { pickChatImages, type PickedChatImages } from '../chatTab/pickChatImages';
 import { Focusable } from '../controller/Focusable';
@@ -31,57 +31,35 @@ import { sessionsUnavailable, sessionViewArgs } from '../sessions/hooks';
 import { withAttempt } from './attempt';
 import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
+import { createOnce, savedBehavior, useNewDrafts, type NewPage, type SessionDraft } from './newDrafts';
 import { machineBlocked } from './newMachine';
 import { Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 import { profilePicture, type ProfilePictures } from './profilePictures';
-import { ALL_AGENTS, sessionOptions, startsPinned, type MachineRead } from './sessionOptions';
-
-/** What the person has written and picked for a Session. It outlives a change of machine, and a look at Pane. */
-export interface SessionDraft {
-  text: string;
-  images: ChatDraftImage[];
-  readingImages: boolean;
-  toKey: string | null;
-  name: string;
-  goal: string;
-  /** Undefined follows the computer's own default. */
-  pinned?: boolean;
-  /** The launch command picked or typed; null leaves the agent's default. A `saved` one belongs to the machines that have it. */
-  launch: { command: string; saved: boolean } | null;
-  /** The edited Session behavior; undefined leaves the computer's own. */
-  behavior?: string;
-  wsl: { machineKey: string; distribution: string } | null;
-}
-
-export const newSessionDraft = (toKey: string | null): SessionDraft => ({
-  text: '', images: [], readingImages: false, toKey, name: '', goal: '', launch: null, wsl: null,
-});
-
-export type NewPage = 'main' | 'options' | 'behavior';
+import { ALL_AGENTS, machineRead, sessionOptions, startsPinned } from './sessionOptions';
 
 export interface NewSessionProps {
   machine: Machine & { profile: RemotePaneConnectionProfile };
-  draft: SessionDraft;
-  setDraft: Dispatch<SetStateAction<SessionDraft>>;
+  /** A create runs, from here or from the New before this one. */
+  busy: boolean;
+  /** A dictation runs: who, where and the pages hold until its words are in. */
+  dictating: boolean;
+  onDictating: (dictating: boolean) => void;
   page: NewPage;
   setPage: (page: NewPage) => void;
   onPickMachine: () => void;
   onCreated: (sessionId: string) => void;
+  onFailed: (message: string) => void;
   onOpenRecent: (sessionId: string) => void;
 }
 
-function machineRead<T>(query: UseQueryResult<T>): MachineRead<T> {
-  if (query.data !== undefined) return { data: query.data };
-  return query.isError ? 'unavailable' : 'loading';
-}
-
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ machine, draft, setDraft, page, setPage, onPickMachine, onCreated, onOpenRecent }: NewSessionProps) {
+export function NewSession({ machine, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
-  const setNewTo = useMachinePrefs(state => state.setNewTo);
+  const { newTo, setNewTo } = useMachinePrefs();
+  const { session: draft, setSession: setDraft, sendAsked, sendTaken, dictated, sent } = useNewDrafts();
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | null>(null);
   const [imageProblem, setImageProblem] = useState<string>();
   const { profile } = machine;
@@ -91,7 +69,7 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
   const profiles = useMachineQuery<AgentFarmProfileList>(profile, 'chat-tab:profiles', [], { retry: false, staleTime: 60_000 });
   // Pictures and pins only add to what shows: a computer too old to have them leaves initials, its own order and Start pinned off.
-  const pictures = useMachineQuery<ProfilePictures>(profile, 'profiles:photos', [], { retry: false, staleTime: 5 * 60_000, enabled: !!profiles.data?.profiles.length }).data;
+  const pictures = useMachineQuery<ProfilePictures>(profile, 'profiles:photos', [], { retry: false, staleTime: picturesStaleTime, enabled: !!profiles.data?.profiles.length }).data;
   const pinned = startsPinned(draft.pinned, affordances.data);
   const runtimes = useMachineQuery<SessionRuntimes>(profile, 'orchestration-sessions:runtimes', [], { retry: false, staleTime: 60_000 });
 
@@ -102,9 +80,9 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
   const launchCommand = draft.launch && (!draft.launch.saved || !savedCommands || savedCommands.some(saved => saved.command === draft.launch?.command)) ? draft.launch.command : null;
   const hasText = draft.text.trim().length > 0;
   const hasImages = draft.images.length > 0;
-  const { choices, to, profilesNote, launch, target } = sessionOptions({
+  const { choices, to, profilesNote, profilesFailed, launch, target } = sessionOptions({
     machine: { name: machine.name, agents: affordances.data?.sessionAgents ?? ALL_AGENTS, profiles: machineRead(profiles), runtimes: machineRead(runtimes), pins: affordances.data?.pinnedProfiles },
-    toKey: draft.toKey, wslDistribution, launchCommand, hasMessage: hasText || hasImages,
+    toKey: draft.toKey ?? newTo, wslDistribution, launchCommand, hasMessage: hasText || hasImages,
   });
   const blocked = createBlockedReason({ machineUnavailable: machineBlocked(machine), readingImages: draft.readingImages, hasImages, hasText, to, launch, target });
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
@@ -112,34 +90,44 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
 
   const create = useMutation({
     mutationKey: CREATE_ON_MACHINE,
-    mutationFn: async ({ text }: { text: string; machineKey: string }) => {
+    mutationFn: async ({ draft: made }: { draft: SessionDraft; machineKey: string }) => {
+      const { text } = made;
       if (!to) throw new Error(`${machine.name} has no agent that can run a Session. Install one there, then try again.`);
-      const made = await withAttempt(draft, `${machine.key} ${text}`, attempt => createSession({
-        input: sessionCreateInput({ to, startPinned: pinned, goal: draft.goal, launch, profile: draft.behavior, wslDistribution: wslDistribution || undefined }),
-        name: draft.name, defaultName, text, images: draft.images, keepDraft: addToChatDraft,
+      const result = await withAttempt(made, machine.key, attempt => createSession({
+        input: sessionCreateInput({ to, startPinned: pinned, goal: made.goal, launch, profile: made.behavior, wslDistribution: wslDistribution || undefined }),
+        name: made.name, defaultName, text, images: made.images, keepDraft: addToChatDraft,
         ...sessionRequests(send, profile, machine.name, attempt, CREATE_TIMEOUT_MS),
       }));
       // Until the chat has it, the new Session shows the message instead of an empty conversation.
-      if (text.trim() && !made.notSent && made.view.panel.type === 'chat') noteFirstMessage(made.view.panel.id, text.trim());
-      return { ...made, toKey: to.key };
+      if (text.trim() && !result.notSent && result.view.panel.type === 'chat') noteFirstMessage(result.view.panel.id, text.trim());
+      return { ...result, toKey: to.key };
     },
-    onSuccess: ({ view, notSent, toKey }) => {
+    onSuccess: ({ view, notSent, toKey }, { draft: made }) => {
       // The Session opens without another fetch on the machine the phone is on.
       if (machine.current) queryClient.setQueryData([profile.id, 'orchestration-sessions:get', ...sessionViewArgs(view.session.id)], view);
       setNewTo(toKey);
+      sent(made);
       if (notSent) Alert.alert('First message not sent', notSent);
       onCreated(view.session.id);
     },
-    onError: failureHaptic,
+    onError: error => onFailed(error.message),
     // Created, refused or unconfirmed: read that machine again, so its lists show whether the Session exists.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: [profile.id] }),
+    // Not waited for: on a dropped connection the read can take minutes, and the failure shows first.
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: [profile.id] }); },
   });
-  const busy = create.isPending;
-  const submit = (text = draft.text) => {
+  const submit = () => {
     if (busy || blocked || !to) return;
     setImageProblem(undefined);
-    create.mutate({ text, machineKey: machine.key });
+    createOnce(() => create.mutateAsync({ draft, machineKey: machine.key }));
   };
+  // A dictation that sends itself: its words are in the draft drawn here, with the launch they call for.
+  const sendDictated = useEffectEvent(() => {
+    sendTaken();
+    submit();
+  });
+  useEffect(() => {
+    if (sendAsked) sendDictated();
+  }, [sendAsked]);
 
   const addImages = async (read: () => Promise<PickedChatImages>) => {
     patch({ readingImages: true });
@@ -168,7 +156,7 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
   }
 
   if (page === 'behavior') {
-    return <BehaviorPage initial={draft.behavior ?? DEFAULT_SESSION_PROFILE} onBack={() => setPage('options')} onSave={behavior => { patch({ behavior }); setPage('options'); }} />;
+    return <BehaviorPage initial={draft.behavior ?? DEFAULT_SESSION_PROFILE} onBack={() => setPage('options')} onSave={behavior => { patch({ behavior: savedBehavior(behavior) }); setPage('options'); }} />;
   }
   if (page === 'options') {
     const savedName = savedCommands?.find(saved => saved.command === launchCommand)?.name;
@@ -206,8 +194,10 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
   }
 
   const recents = recentSessions(sessions.data?.sessions ?? []);
-  // A failure belongs to the computer it happened on.
-  const problem = (create.variables?.machineKey === machine.key ? create.error?.message : undefined) ?? imageProblem;
+  // A failure belongs to the computer and the draft it happened with; one that may have gone through stays in view.
+  const failed = create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError);
+  const problem = (failed ? create.error?.message : undefined) ?? imageProblem;
+  const holding = busy || dictating;
   return (
     <>
       <NewScroll testID="new-session-sheet">
@@ -215,7 +205,7 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
         {recents.length > 0 ? (
           <>
             <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.recentLabel}>Recent Sessions</Text>
-            {recents.map(session => <RecentRow key={session.id} session={session} picture={profilePicture(pictures, session.agentProfile?.ref)} disabled={busy} onPress={() => onOpenRecent(session.id)} />)}
+            {recents.map(session => <RecentRow key={session.id} session={session} picture={profilePicture(pictures, session.agentProfile?.ref)} disabled={holding} onPress={() => onOpenRecent(session.id)} />)}
           </>
         ) : sessions.isPending ? (
           <View accessible accessibilityLabel="Reading recent Sessions" style={styles.bones}><Skeleton height={44} /><Skeleton height={44} /><Skeleton height={44} /></View>
@@ -223,15 +213,16 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
       </NewScroll>
       <Dock picks={(
         <>
-          <PickChip testID="new-session-to" label="Start with" name={to?.label ?? 'Pick an agent'} disabled={busy} onPress={() => setSheet('to')}
+          <PickChip testID="new-session-to" label="Start with" name={to?.label ?? 'Pick an agent'} disabled={holding} onPress={() => setSheet('to')}
             leading={<ProfileAvatar profileRef={to?.profileRef} agent={to?.agent} title={to?.profileRef ? to.label : undefined} picture={profilePicture(pictures, to?.profileRef)} size={24} />} />
-          <MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />
+          <MachineChip machine={machine} disabled={holding} onPress={onPickMachine} />
         </>
       )}>
         {problem ? <NewNote danger message={problem} /> : null}
+        {profilesFailed && !machineBlocked(machine) ? <NewNote info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null}
         {blocked ? <NewNote message={blocked} /> : null}
         <NewComposer
-          text={draft.text} onText={text => patch({ text })}
+          text={draft.text} onText={text => patch({ text })} onDictated={dictated} onDictating={onDictating}
           images={draft.images} onRemoveImage={key => setDraft(current => ({ ...current, images: current.images.filter(image => image.key !== key) }))}
           readingImages={draft.readingImages}
           onAttach={() => void addImages(pickChatImages)}
@@ -251,10 +242,13 @@ export function NewSession({ machine, draft, setDraft, page, setPage, onPickMach
         onPick={toKey => patch(toKey === to?.key ? { toKey } : { toKey, launch: null })}
         search={{ placeholder: choices.some(choice => choice.profileRef) ? 'Search agents and profiles' : 'Search agents', match: (option, query) => filterSessionChoices(choices, query).some(choice => choice.key === option.key) }}
         empty={`${machine.name} has no agent that can run a Session.`}
-        footer={profilesNote ?? undefined} />
+        footer={profilesNote ?? profilesFailed ?? undefined} />
     </>
   );
 }
+
+/** An empty answer isn't kept: a computer that couldn't list its profiles gives one too. */
+const picturesStaleTime = ({ state }: { state: { data?: ProfilePictures } }) => (Object.keys(state.data?.profiles ?? {}).length > 0 ? 5 * 60_000 : 0);
 
 const GROUPS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' } as const;
 

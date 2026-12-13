@@ -1,7 +1,7 @@
 import { DEFAULT_PANE_CHAT_AGENT } from '../types/paneChat';
 import type { OrchestrationSessionCreateInput } from '../types/orchestrationSession';
 import { profileDisplayName } from '../profileAvatar';
-import { imagesBlocked, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { imagesBlocked, optionsPage, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
 import { sessionChoiceInput, type SessionChoice } from './sessionChoices';
 
 /** The rules of New Session, shared by the desktop page and the phone screen. */
@@ -60,7 +60,7 @@ export function createBlockedReason({ machineUnavailable, readingImages, hasImag
   const images = hasImages ? imagesBlocked(target) : undefined;
   if (images) return images;
   if (hasText && launch.customResume && !to?.profileRef) {
-    return 'A Session that resumes with a custom command can\'t take a first message. Its resume template comes from Settings › AI Agents: change the launch command in More options, or remove the message.';
+    return `A Session that resumes with a custom command can't take a first message. Its resume template comes from Settings › AI Agents: change the launch command in ${optionsPage(target)}, or remove the message.`;
   }
   return hasText && !hasImages ? textBlocked(target) : undefined;
 }

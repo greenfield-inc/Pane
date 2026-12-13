@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { profilePicture } from './profilePictures';
+import { drawsQuickly, profilePicture } from './profilePictures';
 
 const svg = '<svg viewBox="0 0 1 1"><title>Zoë</title></svg>';
 const pictures = { profiles: { 'acme/writer': `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, 'acme/png': 'data:image/png;base64,AAAA', 'acme/bad': 'data:image/svg+xml;base64,%%%' } };
@@ -13,4 +13,41 @@ it('reads a profile\'s picture, whichever variant it runs', () => {
 it('leaves the initials when there is no picture it can draw', () => {
   expect(profilePicture(undefined, 'acme/writer')).toBeUndefined();
   for (const ref of [undefined, 'acme/other', 'acme/png', 'acme/bad']) expect(profilePicture(pictures, ref)).toBeUndefined();
+});
+
+describe('a picture that repeats parts of itself', () => {
+  const picture = (body: string) => `<svg viewBox="0 0 9 9" id="root">${body}</svg>`;
+  const ten = (href: string) => `<use href="#${href}"/>`.repeat(10);
+
+  it('is drawn when its parts use nothing themselves', () => {
+    expect(drawsQuickly(picture('<defs><linearGradient id="b" href="#a"/><g id="eye"><circle r="1" fill="url(#b)"/></g></defs><g id="face"><use href="#eye"/><use xlink:href="#eye" x="4"/></g>'))).toBe(true);
+  });
+
+  it('shows initials when a used part uses another, directly or through a chain', () => {
+    const levels = Array.from({ length: 12 }, (_, at) => `<g id="l${at + 1}">${ten(`l${at}`)}</g>`).join('');
+    const bomb = picture(`<defs><rect id="l0" width="1" height="1"/>${levels}</defs><use href="#l12"/>`);
+    expect(bomb.length).toBeLessThan(3_000);
+    expect(profilePicture({ profiles: { 'acme/bomb': `data:image/svg+xml;base64,${Buffer.from(bomb).toString('base64')}` } }, 'acme/bomb')).toBeUndefined();
+    for (const nested of [
+      '<g id="a"><g><use href="#b"/></g></g><g id="b"/><use href="#a"/>',
+      `<g id='a'><use xlink:href='#b'></use></g><use href='#a'/>`,
+      '<use id="a" href="#b"/><use href="#a"/>',
+      '<g id="a"><use href="#a"/></g>',
+      '<use href="#root"/>',
+      '<g data-x="a>b" id="a"><use href="#b"/></g><use href="#a"/>',
+      '<use href="#&#97;"/>',
+      '<g id="&#97;"><use href="#b"/></g><use href="#a"/>',
+    ]) expect(drawsQuickly(picture(nested)), nested).toBe(false);
+  });
+
+  it('is itself quick on a picture written to slow it down', () => {
+    const started = performance.now();
+    drawsQuickly(picture(`<g ${'a'.repeat(60_000)}/>`));
+    drawsQuickly(picture('<a'.repeat(30_000)));
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('shows initials when one big part is repeated too often', () => {
+    expect(drawsQuickly(picture(`<g id="a">${'<path/>'.repeat(1_000)}</g>${ten('a')}${ten('a')}`))).toBe(false);
+  });
 });

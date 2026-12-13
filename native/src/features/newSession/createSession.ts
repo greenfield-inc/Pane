@@ -60,7 +60,7 @@ export function sessionRequests(command: MachineCommand, profile: RemotePaneConn
     operationId: attempt.id,
     create: (input: OrchestrationSessionCreateInput) => command<CreatedSession>(
       profile, 'orchestration-sessions:create', [input, { chatTabs: true, chatAgents: true }],
-      `The connection dropped before ${name} answered. Check its Sessions before trying again: the Session may already exist.`,
+      `The connection dropped before ${name} answered. Check its Sessions before trying again: the Session may already exist, and trying again can make a second one.`,
       timeoutMs, `${attempt.id}-create`,
     ),
     send: async (panelId: string, request: ChatTabSend) => {

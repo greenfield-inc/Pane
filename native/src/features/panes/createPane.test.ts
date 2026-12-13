@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 
-import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, paneFromCreateResult, suggestPaneName } from './createPane';
+import { withAttempt } from '../newSession/attempt';
+import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, folderNote, paneFromCreateResult, paneTarget, shownProject, suggestPaneName } from './createPane';
 import type { ProjectWithPanes } from './paneList';
 
 const branches = [
@@ -60,7 +61,7 @@ describe('paneFromCreateResult', () => {
       ok: true,
       repo: { id: 3, name: 'doozy', path: '/r', active: false, sessionCount: 1 },
       items: [{ ok: true, index: 0, name: 'x', pinned: false, paneId: 'pane-1', panelId: 'panel-1' }],
-    })).toEqual({ paneId: 'pane-1', panelId: 'panel-1' });
+    })).toEqual({ paneId: 'pane-1' });
 
     expect(() => paneFromCreateResult({
       ok: false,
@@ -74,7 +75,7 @@ describe('paneFromCreateResult', () => {
       ok: false,
       repo: { id: 3, name: 'doozy', path: '/r', active: false, sessionCount: 1 },
       items: [{ ok: false, index: 0, error: { message: 'No space left' } }, { ok: true, index: 1, name: 'x-2', pinned: false, paneId: 'pane-2' }],
-    })).toEqual({ paneId: 'pane-2', panelId: undefined, missed: '1 of 2 Panes were created. The rest failed: No space left' });
+    })).toEqual({ paneId: 'pane-2', missed: '1 of 2 Panes were created. The rest failed: No space left' });
   });
 });
 
@@ -142,9 +143,58 @@ describe('createFolderPane', () => {
     expect(made.agentProblem).toContain('Look in the Pane before starting one');
   });
 
-  it('gives up with what to check, and never creates twice', async () => {
+  it('says a Pane that never shows has probably failed and why, and lets the next try create it', async () => {
+    const draft = {};
+    const ids: string[] = [];
     const create = vi.fn(async () => undefined);
-    await expect(createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes: async () => [], create, startAgent: async () => undefined, wait })).rejects.toThrow('may still appear');
+    const run = (listPanes: () => Promise<{ id: string; name: string }[]>) => withAttempt(draft, 'mac', attempt => {
+      ids.push(attempt.id);
+      return createFolderPane({ request: { ...request, baseBranch: 'main' }, agent: 'codex', attempt, listPanes, create, startAgent: async () => undefined, wait });
+    });
+    await expect(run(async () => [])).rejects.toThrow(/probably failed.*stop it switching to main/);
     expect(create).toHaveBeenCalledOnce();
+    // Its list couldn't be read: the Pane may be there, so the next try repeats this one.
+    let reads = 0;
+    const unread = () => (reads++ === 0 ? Promise.resolve([]) : Promise.reject(new Error('offline')));
+    await expect(run(unread)).rejects.toBeInstanceOf(RemoteUnconfirmedResultError);
+    await expect(run(async () => [])).rejects.toThrow('probably failed');
+    expect(ids[1]).not.toBe(ids[0]);
+    expect(ids[2]).toBe(ids[1]);
+  });
+});
+
+describe('the repository New shows', () => {
+  const project = (id: number, active: boolean) => ({ id, name: `repo-${id}`, active, sessions: [] }) as unknown as ProjectWithPanes;
+
+  it('stays the one first shown when another is opened on the computer', () => {
+    const shown = shownProject([project(1, true), project(2, false)], 'mac', undefined);
+    expect(shown?.id).toBe(1);
+    const kept = { machineKey: 'mac', id: shown?.id ?? 0 };
+    const opened = [project(1, false), project(2, true)];
+    expect(shownProject(opened, 'mac', kept)?.id).toBe(1);
+    expect(shownProject(opened, 'mini', kept)?.id).toBe(2);
+    expect(shownProject([project(2, true)], 'mac', kept)?.id).toBe(2);
+  });
+
+  it('never repeats an unconfirmed create for another repository or branch', async () => {
+    const draft = {};
+    const idFor = async (target: string) => {
+      let id = '';
+      await withAttempt(draft, target, attempt => { id = attempt.id; return Promise.reject(new RemoteUnconfirmedResultError('may exist')); }).catch(() => undefined);
+      return id;
+    };
+    const first = await idFor(paneTarget('mac', 1, 'origin/main'));
+    expect(await idFor(paneTarget('mac', 2, 'origin/main'))).not.toBe(first);
+    expect(await idFor(paneTarget('mac', 1, 'origin/next'))).not.toBe(first);
+    expect(await idFor(paneTarget('mac', 1, 'origin/main'))).toBe(first);
+  });
+});
+
+describe('folderNote', () => {
+  it('says which branch a Pane without a worktree switches the project folder to', () => {
+    const onLogin = branches.map(branch => ({ ...branch, isCurrent: branch.name === 'feature/login' }));
+    expect(folderNote('shop', 'origin/main', onLogin)).toBe('No worktree: runs in shop’s own folder and switches it from feature/login to main.');
+    expect(folderNote('shop', 'origin/main', branches)).toBe('No worktree: runs in shop’s own folder, on main.');
+    expect(folderNote('shop', 'feature/login', branches)).toContain('from main to feature/login');
   });
 });

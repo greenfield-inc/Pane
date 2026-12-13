@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps } from 'react-native';
 
 import { useTheme } from '@/theme';
-import { Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
+import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
 import { Focusable } from '../controller/Focusable';
@@ -104,13 +104,16 @@ export function FieldCard({ label, hint, style, ...input }: TextInputProps & { l
 }
 
 /** What New is waiting for, or what went wrong, just above the main action. */
-export function NewNote({ message, danger }: { message: string; danger?: boolean }) {
+export function NewNote({ message, danger, info, testID, action }: { message: string; danger?: boolean; /** Good to know, not something to wait for. */ info?: boolean; testID?: string; action?: { title: string; onPress: () => void } }) {
   const { colors } = useTheme();
   const color = danger ? colors.danger : colors.textSecondary;
   return (
-    <View testID={danger ? 'new-error' : 'new-blocked'} accessible accessibilityLiveRegion="polite" accessibilityLabel={message} style={styles.note}>
-      <View style={styles.noteIcon}><Icon ios={danger ? 'exclamationmark.triangle' : 'clock'} android={danger ? 'warning' : 'schedule'} size={16} color={color} /></View>
-      <Text variant="subhead" style={[styles.fill, { color }]}>{message}</Text>
+    <View style={styles.note}>
+      <View testID={testID ?? (danger ? 'new-error' : 'new-blocked')} accessible accessibilityLiveRegion="polite" accessibilityLabel={message} style={styles.noteText}>
+        <View style={styles.noteIcon}><Icon ios={danger ? 'exclamationmark.triangle' : info ? 'info.circle' : 'clock'} android={danger ? 'warning' : info ? 'info' : 'schedule'} size={16} color={color} /></View>
+        <Text variant="subhead" style={[styles.fill, { color }]}>{message}</Text>
+      </View>
+      {action ? <Button testID={testID ? `${testID}-action` : undefined} variant="secondary" title={action.title} onPress={action.onPress} /> : null}
     </View>
   );
 }
@@ -161,7 +164,8 @@ const styles = StyleSheet.create({
   barAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   barButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   field: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, textAlignVertical: 'top' },
-  note: { flexDirection: 'row', gap: 8, paddingHorizontal: 4 },
+  note: { gap: 8, paddingHorizontal: 4 },
+  noteText: { flexDirection: 'row', gap: 8 },
   noteIcon: { paddingTop: 2 },
   dock: { width: '100%', maxWidth: SHEET_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6, gap: 8 },
   // Picks that no longer fit side by side stack.

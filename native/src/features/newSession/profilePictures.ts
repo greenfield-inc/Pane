@@ -7,15 +7,55 @@ export type ProfilePictures = Pick<ProfilePhotos, 'profiles'>;
 
 /**
  * A profile's picture as SVG text, or undefined, which draws its initials: the pictures haven't come
- * yet, the computer is too old to send them, it has none for this profile, or this one can't be read.
+ * yet, the computer is too old to send them, it has none for this profile, or this one can't be read
+ * or would take too long to draw.
  */
 export function profilePicture(pictures: ProfilePictures | undefined, profileRef: string | undefined): string | undefined {
   const url = profileRef ? pictures?.profiles[profileRef.split(':')[0]] : undefined;
   if (!url?.startsWith(SVG_DATA_URL)) return undefined;
   try {
     // Base64 of UTF-8.
-    return decodeURIComponent(atob(url.slice(SVG_DATA_URL.length)).replace(/[\s\S]/g, byte => `%${byte.charCodeAt(0).toString(16).padStart(2, '0')}`));
+    const svg = decodeURIComponent(atob(url.slice(SVG_DATA_URL.length)).replace(/[\s\S]/g, byte => `%${byte.charCodeAt(0).toString(16).padStart(2, '0')}`));
+    return drawsQuickly(svg) ? svg : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Far more than a face needs, and quick to draw. */
+const MAX_REPEATED_ELEMENTS = 10_000;
+
+/**
+ * Whether a picture is safe to draw. `<use>` draws another part of the picture again, so a part that
+ * is used and itself uses others multiplies: about 1 KB of them froze a desktop browser for over 15
+ * seconds. Any such nesting is refused, and so is one level of it that repeats too much. Agent Farm's
+ * check, which every picture has passed, allows nothing else that draws a part again (no patterns,
+ * masks or clip paths).
+ */
+export function drawsQuickly(svg: string): boolean {
+  /** Elements inside each id, itself included, and the ids that have a `<use>` inside. */
+  const sizes = new Map<string, number>();
+  const using = new Set<string>();
+  const targets: string[] = [];
+  const open: (string | undefined)[] = [];
+  for (const [, closing, name, attributes = '', selfClosing] of svg.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<(\/?)([\w:.-]+)((?:"[^"<]*"|'[^'<]*'|[^<>"'])*?)(\/?)>/g)) {
+    if (closing) {
+      open.pop();
+      continue;
+    }
+    const values = [...attributes.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)].map(([, key = '', double, single]) => ({ key, value: double ?? single ?? '' }));
+    // A name spelled with character references can't be followed here.
+    if (values.some(({ key, value }) => (key === 'id' || key === 'href' || key.endsWith(':href')) && value.includes('&'))) return false;
+    open.push(values.find(({ key }) => key === 'id')?.value);
+    const inside = open.filter(id => id !== undefined);
+    for (const id of inside) sizes.set(id, (sizes.get(id) ?? 0) + 1);
+    if (name === 'use') {
+      for (const id of inside) using.add(id);
+      for (const { key, value } of values) {
+        if (key === 'href' || key.endsWith(':href')) targets.push(value.trim().replace(/^#/, ''));
+      }
+    }
+    if (selfClosing) open.pop();
+  }
+  return !targets.some(id => using.has(id)) && targets.reduce((total, id) => total + (sizes.get(id) ?? 0), 0) <= MAX_REPEATED_ELEMENTS;
 }
