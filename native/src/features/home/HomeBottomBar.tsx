@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useReadOnlyHost } from '@/daemon';
+import { useControlStrip } from '@/features/layout/ControlStrip';
 import { InColumn, screenJustClosed, useWideLayout } from '@/features/layout/wideLayout';
 import { IconButton } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
@@ -39,6 +40,8 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   const glass = useGlass();
   const returns = useReturnsToForeground();
   const inColumn = use(InColumn);
+  // On the iPhone Duo, New is a sidebar button.
+  const strip = useControlStrip();
   const [typing, setTyping] = useState(false);
   const setSearching = useWideLayout(state => state.setSearching);
   const follows = !inColumn || typing;
@@ -116,7 +119,7 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
           </IconButton>
         ) : null}
       </View>
-      {canCreate ? <Focusable onActivate={() => router.push('/new')}><Pressable
+      {canCreate && !strip ? <Focusable onActivate={() => router.push('/new')}><Pressable
         testID="home-new"
         accessibilityRole="button"
         accessibilityLabel="New"

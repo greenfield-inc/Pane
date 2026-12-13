@@ -26,7 +26,7 @@ import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
-import { BesideColumn } from '@/features/layout/BesideColumn';
+import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineChips } from '@/features/machines/MachineChips';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
@@ -85,8 +85,9 @@ const SECTION_ROWS: ReadonlyArray<{ section: Exclude<SidebarSection, 'pinned'>; 
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  // On the folded iPhone Duo, Settings sits in the control strip under the status column.
+  // On the iPhone Duo, Home's buttons are in the sidebar (ControlStrip), and folded its rows stop at the sidebar.
   const strip = useControlStrip();
+  const keptSidebar = useSidebarInset();
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -558,6 +559,10 @@ export function HomeScreen() {
     </SkeletonSwap>
   );
 
+  const requestSearch = useWideLayout(state => state.requestSearch);
+  const openAutopilot = firstAutopilot ? () => (firstAutopilot.here
+    ? open({ pathname: '/autopilot', params: {} })
+    : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined;
   if (rail) {
     return (
       <HomeRail
@@ -577,16 +582,15 @@ export function HomeScreen() {
           setCollapsed(false);
         }}
         onSearch={() => setCollapsed(false, { search: true })}
-        onAutopilot={firstAutopilot ? () => (firstAutopilot.here
-          ? open({ pathname: '/autopilot', params: {} })
-          : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined}
+        onAutopilot={openAutopilot}
         canCreate={canCreate}
       />
     );
   }
 
   return (
-    <View style={[styles.fill, pageStyle(theme.colors, true)]}>
+    <KeepsSidebar>
+    <View style={[styles.fill, pageStyle(theme.colors, true), keptSidebar]}>
       <BesideColumn>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <View
@@ -628,8 +632,16 @@ export function HomeScreen() {
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
       </BesideColumn>
-      {/* On the folded iPhone Duo, Settings sits under the status column, where a pushed screen has Back. */}
-      <ControlStrip>
+      {/* The iPhone Duo's sidebar: Settings under the status column; at the bottom New, search, Recent, History and Autopilot as one group. */}
+      <ControlStrip
+        group={[
+          canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} onPress={() => router.push('/new')} /> : null,
+          <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
+          <StripButton key="recent" testID="home-strip-recent" ios="clock" android="schedule" label="Recent" onPress={() => router.push('/recent')} />,
+          <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,
+          openAutopilot ? <StripButton key="autopilot" testID="home-strip-autopilot" ios="airplane" android="flight" label="Autopilot" tint={theme.colors.autopilot} onPress={openAutopilot} /> : null,
+        ]}
+      >
         <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" onPress={() => router.push('/settings')} />
       </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
@@ -655,6 +667,7 @@ export function HomeScreen() {
       {all ? <HomeBottomBar query={query} onQuery={setQuery} canCreate={canCreate} /> : null}
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={bottomBarHeight(insets.bottom) + 8} />
     </View>
+    </KeepsSidebar>
   );
 }
 

@@ -7,7 +7,6 @@ import { useDaemon } from '@/daemon';
 import { BesideColumn } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { StripMenu, type StripMenuItem } from '@/features/layout/StripMenu';
-import { StripMic } from '@/features/voice/sidebarMic';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
@@ -141,11 +140,10 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onN
           ))}
         </ComposerSheet>
       </BesideColumn>
-      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the menu, then the mic, the chat's model, a new tab and Home as one group. */}
+      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the menu, then the chat's model, a new tab and Home as one group. */}
       <ControlStrip
         more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
         group={[
-          <StripMic key="mic" />,
           onModel ? <StripButton key="model" testID="terminal-model" ios="slider.horizontal.3" android="tune" label="Model and options" onPress={onModel} /> : null,
           onNewTab ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onNewTab} /> : null,
           wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={() => (homeOver ? setHomeOver(true) : router.dismissTo('/'))} />,

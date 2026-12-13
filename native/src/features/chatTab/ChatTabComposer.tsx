@@ -13,7 +13,6 @@ import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { DictationKeys } from '../voice/DictationKeys';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
 import { showsChatMic } from '../voice/dictationRules';
-import { useSidebarMic } from '../voice/sidebarMic';
 import { useControlStrip } from '../layout/ControlStrip';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
@@ -108,8 +107,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
   const [sendingWords, setSendingWords] = useState(false);
   if (sendingWords && !voiceBusy) setSendingWords(false);
   const stops = working && empty && !voiceBusy;
-  // On the iPhone Duo the mic and the model's settings are in the sidebar (ControlStrip).
-  const inSidebar = useSidebarMic({ voice, blocked: disabled || pending, shown: showsChatMic(stopped, voice.phase), onSetup: onSetupVoice, onOptions: onVoiceOptions });
+  // On the iPhone Duo the model's settings are a sidebar button (ControlStrip).
   const strip = useControlStrip();
   // Settings › Autocorrect (D-155). A message is prose, so it keeps sentence capitals and
   // smart punctuation, unlike the terminal's box.
@@ -156,7 +154,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       </Pressable>}
       {/* A recording already running keeps its keys. */}
       {recording ? <DictationKeys testID="chat-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
-        : showsChatMic(stopped, voice.phase) && !inSidebar && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
+        : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
       {voiceBusy ? <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={sendingWords ? 'Sending once your words are ready' : working ? 'Queue message' : 'Send message'} accessibilityState={{ busy: sendingWords }} disabled={disabled || pending || sendingWords}
         onPress={() => { setSendingWords(true); voice.finish(true); }} android_ripple={rippleOnTop}
         style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>

@@ -18,7 +18,6 @@ import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/feature
 import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
-import { StripMic } from '@/features/voice/sidebarMic';
 import { requestChatSettings } from '@/features/chatTab/chatSettingsRequest';
 import { useTheme, withAlpha } from '@/theme';
 import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
@@ -106,7 +105,7 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const showsBack = useShowsBack();
   const strip = useControlStrip();
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
-  // The chat is open once Autopilot has started: its mic and model are in the sidebar with Sentinel and Pause.
+  // The chat is open once Autopilot has started: its model is in the sidebar with Sentinel and Pause.
   const chatPanelId = snapshot?.enabled && snapshot.state !== 'stopped' ? snapshot.panelId : undefined;
   return (
     <>
@@ -126,10 +125,9 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           {snapshot?.enabled && snapshot.state === 'stopped' && !strip ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
       </BesideColumn>
-      {/* On the iPhone Duo, Back is at the top of the sidebar; the chat's mic and model, Sentinel and Pause or Go on are its group at the bottom. */}
+      {/* On the iPhone Duo, Back is at the top of the sidebar; the chat's model, Sentinel and Pause or Go on are its group at the bottom. */}
       <ControlStrip
         group={[
-          <StripMic key="mic" />,
           chatPanelId ? <StripButton key="model" testID="autopilot-model" ios="slider.horizontal.3" android="tune" label="Model and options" onPress={() => requestChatSettings(chatPanelId)} /> : null,
           snapshot?.enabled ? <StripSentinel key="sentinel" snapshot={snapshot} /> : null,
           snapshot?.enabled && snapshot.state !== 'stopped' ? <StripWalkControl key="walk" snapshot={snapshot} /> : null,

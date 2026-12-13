@@ -15,7 +15,7 @@ interface StripContent {
   top: ReactNode;
   /** At the bottom, above the group: the "…" button. */
   more: ReactNode;
-  /** At the bottom: the screen's actions, drawn as one capsule. The first stays while the keyboard is up. */
+  /** At the bottom: the screen's actions, drawn as one capsule. */
   group: readonly ReactNode[];
 }
 
@@ -84,7 +84,7 @@ export function useControlStrip(): boolean {
  * iPhone Duo: vertical controls), laid out as apps built for the Duo lay theirs: Back or Close at the
  * top, under the status column (`children`); at the bottom, within a thumb's reach, the "…" button
  * (`more`) and under it the screen's actions as one capsule (`group`). While the keyboard is up there
- * is room for one action: the group's first. A button with words, and one that belongs to a row (the
+ * is room for one button, the "…", just above the keyboard. A button with words, and one that belongs to a row (the
  * + of a strip of tabs), stays in its row. Render it as a direct child of the screen's root view,
  * which fills the window. On every other window it draws nothing.
  */
@@ -160,12 +160,8 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
     <>
       <View testID="control-strip" pointerEvents="box-none" style={[styles.zone, { top }]}>{content.top}</View>
       <Animated.View testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]}>
-        {keyboardUp ? group[0] : (
-          <>
-            {content.more}
-            {group.length > 1 ? <Group>{group}</Group> : group[0]}
-          </>
-        )}
+        {content.more}
+        {keyboardUp ? null : group.length > 1 ? <Group>{group}</Group> : group[0]}
       </Animated.View>
     </>
   );
