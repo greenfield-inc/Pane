@@ -188,6 +188,9 @@ name: Try the demo
       id: settings-add-machine
     direction: UP
     timeout: 10000
+# The row can count as visible while the header still covers it, so go on to the top.
+- swipe:
+    direction: DOWN
 # A tap while the list still glides only stops it.
 - waitForAnimationToEnd
 - tapOn:

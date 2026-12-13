@@ -7,7 +7,6 @@ appId: com.dcouple.pane.mobile
 - scrollUntilVisible:
     element:
       id: home-open-${SECTION}
-    centerElement: true
     timeout: 10000
 - tapOn:
     id: home-open-${SECTION}
