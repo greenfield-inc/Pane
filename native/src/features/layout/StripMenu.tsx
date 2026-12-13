@@ -2,78 +2,71 @@ import type { ComponentProps } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/theme';
-import { Icon, ListRow } from '@/ui';
+import { Icon, Text } from '@/ui';
 
-import { useStripHosted } from './ControlStrip';
-import { STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TRAILING } from './statusColumn';
+import { useWindowOverlay } from './ControlStrip';
+import { STRIP_BOTTOM, STRIP_TRAILING } from './statusColumn';
 
-/** One row of a screen's "…" menu. */
+/** One row of a screen's "…" menu: a symbol and a short title, one line. */
 export interface StripMenuItem {
   id: string;
   title: string;
-  subtitle?: string;
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   onPress: () => void;
 }
 
 /**
- * The menu of a strip button on the iPhone Duo: a small card beside the button that opened it, as a
- * system pull-down menu opens beside its button, instead of a sheet from the far edge of the screen.
- * `index` is the button's place in the strip (Back is 0). A row runs at once and closes the menu; a
- * tap anywhere else closes it. Render it as a direct child of the screen's root view, like the strip.
+ * The menu of the strip's "…" button on the iPhone Duo, drawn like the system's pull-down menu: a
+ * rounded card that rises from the button over the sidebar, one compact row per action with its
+ * symbol first. A row runs at once and closes the menu; a tap anywhere else closes it. Render it as
+ * a direct child of the screen's root view, like the strip.
  */
-export function StripMenu({ visible, onClose, items, index, testID }: {
+export function StripMenu({ visible, onClose, items, testID }: {
   visible: boolean;
   onClose: () => void;
   items: readonly StripMenuItem[];
-  index: number;
   testID?: string;
 }) {
-  const theme = useTheme();
-  const { colors } = theme;
-  // Unfolded, the strip is in the window's padding and the screen ends beside it.
-  const hosted = useStripHosted();
-  if (!visible) return null;
-  return (
+  const { colors } = useTheme();
+  const layer = !visible ? null : (
     <View style={styles.layer}>
       <Pressable testID={testID ? `${testID}-scrim` : undefined} accessibilityRole="button" accessibilityLabel="Close menu" style={StyleSheet.absoluteFill} onPress={onClose} />
-      <View
-        testID={testID}
-        accessibilityViewIsModal
-        accessibilityRole="menu"
-        style={[styles.card, {
-          top: STRIP_TOP + index * (STRIP_BUTTON + STRIP_GAP),
-          right: hosted ? STRIP_GAP : STRIP_TRAILING + STRIP_BUTTON + STRIP_GAP,
-          borderRadius: theme.radius.lg,
-          backgroundColor: colors.surfaceRaised,
-          borderColor: colors.border,
-          shadowColor: colors.shadow,
-        }]}
-      >
+      <View testID={testID} accessibilityViewIsModal accessibilityRole="menu" style={[styles.card, { backgroundColor: colors.surfaceRaised, borderColor: colors.glassEdge, shadowColor: colors.shadow }]}>
         {items.map(item => (
-          <ListRow
+          <Pressable
             key={item.id}
             testID={testID ? `${testID}-${item.id}` : undefined}
-            title={item.title}
-            subtitle={item.subtitle}
-            leading={<Icon ios={item.ios} android={item.android} size={18} color={colors.textSecondary} />}
+            accessibilityRole="menuitem"
+            accessibilityLabel={item.title}
             onPress={() => {
               onClose();
               item.onPress();
             }}
-          />
+            style={({ pressed }) => [styles.row, { backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
+          >
+            <View style={styles.symbol}><Icon ios={item.ios} android={item.android} size={19} color={colors.text} /></View>
+            <Text variant="rowTitle" numberOfLines={1} style={styles.title}>{item.title}</Text>
+          </Pressable>
         ))}
       </View>
     </View>
   );
+  // Unfolded, the screen ends at the sidebar: the window draws the menu, over the sidebar too.
+  const drawnByWindow = useWindowOverlay(layer);
+  return drawnByWindow ? null : layer;
 }
 
 const styles = StyleSheet.create({
   // Over the whole screen and its strip, so a tap outside the card closes the menu.
   layer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 20 },
+  // The system menu's measures on the Duo: 250pt wide, its edge on the strip's, 28pt corners.
   card: {
-    position: 'absolute', width: 264, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth,
-    elevation: 12, shadowOpacity: 0.22, shadowRadius: 18, shadowOffset: { width: 0, height: 6 },
+    position: 'absolute', right: STRIP_TRAILING, bottom: STRIP_BOTTOM, width: 250, paddingVertical: 8, borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    elevation: 12, shadowOpacity: 0.28, shadowRadius: 24, shadowOffset: { width: 0, height: 8 },
   },
+  row: { height: 44, flexDirection: 'row', alignItems: 'center', paddingLeft: 22, paddingRight: 18 },
+  symbol: { width: 30, alignItems: 'flex-start' },
+  title: { flex: 1 },
 });

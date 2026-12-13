@@ -7,6 +7,7 @@ import { useDaemon } from '@/daemon';
 import { BesideColumn } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { StripMenu, type StripMenuItem } from '@/features/layout/StripMenu';
+import { StripMic } from '@/features/voice/sidebarMic';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
@@ -26,9 +27,13 @@ import { useMachines } from '../machines/useMachines';
  * Session's Approvals pill), given the bar's width so it can shrink before the
  * title does.
  */
-export function TerminalTopBar({ paneName, onClearScrollback, menu, trailing }: {
+export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onNewTab, trailing }: {
   paneName: string;
   onClearScrollback?: () => void;
+  /** Opens the open chat's model and options: a sidebar button on the iPhone Duo. */
+  onModel?: () => void;
+  /** Opens the new-tab sheet: a sidebar button on the iPhone Duo. */
+  onNewTab?: () => void;
   /** What the screen adds to the "…" menu, above Clear scrollback and Settings. */
   menu?: readonly StripMenuItem[];
   trailing?: (barWidth: number | null) => ReactNode;
@@ -47,6 +52,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, trailing }: 
   // On a folded phone, a Pane opened from Home shows Home over it (HomeOver) and stays open under it.
   const homeOver = useWideLayout(state => !state.wide && state.depth === 2);
   const setHomeOver = useWideLayout(state => state.setHomeOver);
+  const wide = useWideLayout(state => state.wide);
   const { afterClose, onDismiss } = useAfterSheetCloses();
   const choose = (action: () => void) => {
     afterClose(action);
@@ -54,7 +60,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, trailing }: 
   };
   const items: StripMenuItem[] = [
     ...(menu ?? []),
-    ...(onClearScrollback ? [{ id: 'clear', title: 'Clear scrollback', subtitle: "Clears this terminal's history here and on the host", ios: 'clear' as const, android: 'clear_all' as const, onPress: onClearScrollback }] : []),
+    ...(onClearScrollback ? [{ id: 'clear', title: 'Clear scrollback', ios: 'clear' as const, android: 'clear_all' as const, onPress: onClearScrollback }] : []),
     { id: 'settings', title: 'Settings', ios: 'gearshape', android: 'settings', onPress: () => router.push('/settings') },
   ];
 
@@ -128,18 +134,26 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, trailing }: 
               key={item.id}
               testID={`terminal-menu-${item.id}`}
               title={item.title}
-              subtitle={item.subtitle}
+              subtitle={item.id === 'clear' ? "Clears this terminal's history here and on the host" : undefined}
               leading={<Icon ios={item.ios} android={item.android} size={18} color={colors.textSecondary} />}
               onPress={() => choose(item.onPress)}
             />
           ))}
         </ComposerSheet>
       </BesideColumn>
-      <ControlStrip>
+      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the menu, then the mic, the chat's model, a new tab and Home as one group. */}
+      <ControlStrip
+        more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
+        group={[
+          <StripMic key="mic" />,
+          onModel ? <StripButton key="model" testID="terminal-model" ios="slider.horizontal.3" android="tune" label="Model and options" onPress={onModel} /> : null,
+          onNewTab ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onNewTab} /> : null,
+          wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={() => (homeOver ? setHomeOver(true) : router.dismissTo('/'))} />,
+        ]}
+      >
         {showsBack ? <StripBack testID="terminal-back" label={homeOver ? 'Home' : paneName ? `Back from ${paneName}` : 'Back'} onPress={() => (homeOver ? setHomeOver(true) : router.back())} /> : null}
-        <StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />
       </ControlStrip>
-      {strip ? <StripMenu testID="terminal-menu" visible={menuOpen} onClose={() => setMenuOpen(false)} items={items} index={showsBack ? 1 : 0} /> : null}
+      {strip ? <StripMenu testID="terminal-menu" visible={menuOpen} onClose={() => setMenuOpen(false)} items={items} /> : null}
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );

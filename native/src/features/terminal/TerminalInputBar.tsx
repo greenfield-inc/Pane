@@ -12,6 +12,7 @@ import { useAutocorrect } from '../composer/autocorrectPreference';
 import { straightenKeyboardEdit } from '../composer/smartPunctuation';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
 import { isNarrowRow } from '../voice/dictationRules';
+import { useSidebarMic } from '../voice/sidebarMic';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { Focusable } from '../controller/Focusable';
 
@@ -67,6 +68,8 @@ export function TerminalInputBar({
   const shown = previewing ? dictationPreview(draft, voice.preview) : draft;
   const [boxWidth, setBoxWidth] = useState(0);
   const timerInCorner = voice.phase === 'listening' && isNarrowRow(boxWidth);
+  // On the iPhone Duo the mic is in the sidebar (ControlStrip); a recording still shows its stop key and time here.
+  const inSidebar = useSidebarMic({ voice, blocked: disabled || sending, onSetup: onSetupVoice, onOptions: onVoiceOptions });
 
   return (
     <View
@@ -115,6 +118,7 @@ export function TerminalInputBar({
           disabled={false}
           onPress={onToggleController}
         />
+        {inSidebar && voice.phase !== 'listening' ? null : (
         <DictationMic
           testID="terminal-mic"
           variant="terminal"
@@ -124,6 +128,7 @@ export function TerminalInputBar({
           onOptions={onVoiceOptions}
           timer={timerInCorner ? 'none' : 'before'}
         />
+        )}
         <SendButton hasText={draft.trim().length > 0} sending={sending} dimmed={disabled || voiceBusy} onPress={onSubmit} />
       </View>
     </View>

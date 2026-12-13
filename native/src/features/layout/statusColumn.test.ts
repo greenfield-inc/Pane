@@ -38,7 +38,7 @@ describe('stripBottom', () => {
   it('starts under the tall column and clears its first button', () => {
     expect(STRIP_TOP).toBeGreaterThan(235);
     expect(stripBottom(1)).toBeGreaterThan(STRIP_TOP + STRIP_BUTTON);
-    expect(stripBottom(1)).toBe(302);
+    expect(stripBottom(1)).toBe(316);
   });
 
   it('adds a button and a gap for each further control', () => {
@@ -50,7 +50,7 @@ describe('restsBesideColumn', () => {
   it('covers the status column and the first control under it', () => {
     expect(restsBesideColumn(0)).toBe(true);
     expect(restsBesideColumn(150)).toBe(true);
-    expect(restsBesideColumn(294)).toBe(true);
+    expect(restsBesideColumn(300)).toBe(true);
   });
 
   it('leaves what rests under the strip at full width', () => {

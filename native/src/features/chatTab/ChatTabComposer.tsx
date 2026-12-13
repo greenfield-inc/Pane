@@ -13,6 +13,8 @@ import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { DictationKeys } from '../voice/DictationKeys';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
 import { showsChatMic } from '../voice/dictationRules';
+import { useSidebarMic } from '../voice/sidebarMic';
+import { useControlStrip } from '../layout/ControlStrip';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
 
@@ -106,6 +108,9 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
   const [sendingWords, setSendingWords] = useState(false);
   if (sendingWords && !voiceBusy) setSendingWords(false);
   const stops = working && empty && !voiceBusy;
+  // On the iPhone Duo the mic and the model's settings are in the sidebar (ControlStrip).
+  const inSidebar = useSidebarMic({ voice, blocked: disabled || pending, shown: showsChatMic(stopped, voice.phase), onSetup: onSetupVoice, onOptions: onVoiceOptions });
+  const strip = useControlStrip();
   // Settings › Autocorrect (D-155). A message is prose, so it keeps sentence capitals and
   // smart punctuation, unlike the terminal's box.
   const autocorrect = useAutocorrectInputProps();
@@ -142,7 +147,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       </View>}
       <View style={styles.spacer} />
       {/* The settings give way to a recording's keys. */}
-      {settings && !recording && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
+      {settings && !recording && !strip && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
         disabled={!canConfigure || disabled} onPress={onSettings} style={({ pressed }) => [styles.model, { backgroundColor: pressed ? theme.chat.muted : 'transparent', opacity: !canConfigure || disabled ? 0.5 : 1 }]}>
         {model || effort
           ? <>{model && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>{model}</Text>}
@@ -151,7 +156,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       </Pressable>}
       {/* A recording already running keeps its keys. */}
       {recording ? <DictationKeys testID="chat-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
-        : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
+        : showsChatMic(stopped, voice.phase) && !inSidebar && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
       {voiceBusy ? <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={sendingWords ? 'Sending once your words are ready' : working ? 'Queue message' : 'Send message'} accessibilityState={{ busy: sendingWords }} disabled={disabled || pending || sendingWords}
         onPress={() => { setSendingWords(true); voice.finish(true); }} android_ripple={rippleOnTop}
         style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>

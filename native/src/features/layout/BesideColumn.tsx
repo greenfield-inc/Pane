@@ -16,6 +16,28 @@ export const StatusColumnWidth = createContext(0);
 export const ReachesColumn = createContext(true);
 
 /**
+ * Whether the screen already keeps the whole sidebar clear (`useSidebar`): what is inside it has
+ * nothing to step aside from.
+ */
+const SidebarKept = createContext(false);
+
+/**
+ * For a screen that keeps the iPhone Duo's sidebar for its controls on the folded display (a Pane, a
+ * Session, Autopilot), as apps built for the Duo do. The inset goes on the screen's root view, so its
+ * content and text bar stop at the sidebar while its background runs on under it; `KeepsSidebar`
+ * wraps the root, so nothing inside steps aside a second time. Null everywhere else.
+ */
+export function useSidebarInset(): { paddingRight: number } | null {
+  const column = use(StatusColumnWidth);
+  const reaches = use(ReachesColumn);
+  return column > 0 && reaches ? { paddingRight: column } : null;
+}
+
+export function KeepsSidebar({ children }: { children: ReactNode }) {
+  return <SidebarKept value={useSidebarInset() !== null}>{children}</SidebarKept>;
+}
+
+/**
  * How far a list has scrolled from where it rests, for the rows in it: a row drawn while the list is
  * scrolled rests lower than where it is measured. Lists whose rows mount as they scroll provide it
  * (`useScrolledBy`, `ScrollRest`); others leave it out.
@@ -65,7 +87,8 @@ function place(view: View | null, scrolledBy: RefObject<number> | null, set: (be
  * width and the strip's buttons float over it.
  */
 export function BesideColumn({ style, onLayout, ...props }: ViewProps) {
-  const column = use(StatusColumnWidth);
+  const kept = use(SidebarKept);
+  const column = use(StatusColumnWidth) * (kept ? 0 : 1);
   const scrolledBy = use(ScrolledBy);
   const epoch = use(RestEpoch);
   const ref = useRef<View>(null);

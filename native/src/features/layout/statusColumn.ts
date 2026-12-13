@@ -39,18 +39,24 @@ export function columnWidth(insets: ColumnInsets, wide: boolean): number {
  * ends at y = 147 and the ring's dots at y = 235. Nothing tells the app which state the column is in,
  * so what must never be covered is placed for this one.
  */
-export const STATUS_COLUMN_TALL = 240;
+export const STATUS_COLUMN_TALL = 236;
 
 /**
- * The control strip: on the Duo iOS stacks a screen's toolbar and navigation controls under the
- * status column, Back first, and the app's own bars do the same (`ControlStrip`). A button is the
- * size of the native Back button (a 48pt circle, its centre 48pt from the window's right edge, on the
- * column's axis) and the strip starts under the tall column, so a Live Activity never covers it;
- * without one there is a gap between the Wi-Fi ring and the first button.
+ * The control strip: on the Duo iOS stacks a screen's toolbar and navigation controls in the sidebar
+ * under the status column, and the app's own screens do the same (`ControlStrip`): Back at the top,
+ * the screen's actions at the bottom, within reach of a thumb. A button is the size of the native
+ * Back button (a 48pt circle, its centre 48pt from the window's right edge, on the column's axis).
+ *
+ * Where the top starts is taken from a real Duo (iOS 27.3) with a Live Activity in the pill, where
+ * iOS puts its own Back button about 25pt under the Wi-Fi ring: 260pt down the cover display, 224pt
+ * down the inner one. Without a Live Activity the column is shorter and there is a gap above Back.
  */
 export const STRIP_BUTTON = 48;
-export const STRIP_TOP = STATUS_COLUMN_TALL + 6;
+export const STRIP_TOP = 260;
+export const STRIP_TOP_INNER = 224;
 export const STRIP_GAP = 8;
+/** From the window's bottom edge to the strip's last action. */
+export const STRIP_BOTTOM = 25;
 /** From the window's right edge to the strip's buttons. */
 export const STRIP_TRAILING = 24;
 

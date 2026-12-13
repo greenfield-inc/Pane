@@ -13,11 +13,13 @@ import { useDaemon } from '@/daemon';
 import { ChatTabScreen } from '@/features/chatTab/ChatTabScreen';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
-import { BesideColumn } from '@/features/layout/BesideColumn';
+import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
+import { StripMic } from '@/features/voice/sidebarMic';
+import { requestChatSettings } from '@/features/chatTab/chatSettingsRequest';
 import { useTheme, withAlpha } from '@/theme';
 import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { useAvoidsKeyboard, useShowsBack } from '@/features/layout/wideLayout';
@@ -46,6 +48,8 @@ export function AutopilotScreen() {
   const { profile } = useDaemon();
   const snapshot = autopilot.data;
   useAutopilotOpened();
+  // On the folded iPhone Duo the screen keeps the sidebar for Back, Sentinel and Pause.
+  const sidebar = useSidebarInset();
   const panelId = snapshot?.panelId ?? '';
   // Stable across renders, so the chat's memoized rows skip when this screen re-renders.
   const blocks = useMemo(() => ({
@@ -80,13 +84,15 @@ export function AutopilotScreen() {
   }
 
   return (
-    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
+    <KeepsSidebar>
+    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }, sidebar]}>
       <Header snapshot={snapshot} />
       {snapshot?.enabled && snapshot.state !== 'stopped' ? <WalkBar snapshot={snapshot} /> : null}
       <View style={styles.fill}>
         <SkeletonSwap loading={!autopilot.unsupported && !autopilot.isError && !snapshot} skeleton={<StartSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
     </KeyboardAvoider>
+    </KeepsSidebar>
   );
 }
 
@@ -100,6 +106,8 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const showsBack = useShowsBack();
   const strip = useControlStrip();
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  // The chat is open once Autopilot has started: its mic and model are in the sidebar with Sentinel and Pause.
+  const chatPanelId = snapshot?.enabled && snapshot.state !== 'stopped' ? snapshot.panelId : undefined;
   return (
     <>
       <BesideColumn style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
@@ -118,11 +126,16 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           {snapshot?.enabled && snapshot.state === 'stopped' && !strip ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
       </BesideColumn>
-      {/* On the iPhone Duo, Sentinel and Pause or Go on stack under Back instead of sitting in the bars. */}
-      <ControlStrip>
+      {/* On the iPhone Duo, Back is at the top of the sidebar; the chat's mic and model, Sentinel and Pause or Go on are its group at the bottom. */}
+      <ControlStrip
+        group={[
+          <StripMic key="mic" />,
+          chatPanelId ? <StripButton key="model" testID="autopilot-model" ios="slider.horizontal.3" android="tune" label="Model and options" onPress={() => requestChatSettings(chatPanelId)} /> : null,
+          snapshot?.enabled ? <StripSentinel key="sentinel" snapshot={snapshot} /> : null,
+          snapshot?.enabled && snapshot.state !== 'stopped' ? <StripWalkControl key="walk" snapshot={snapshot} /> : null,
+        ]}
+      >
         {showsBack ? <StripBack testID="autopilot-back" onPress={goBack} /> : null}
-        {snapshot?.enabled ? <StripSentinel snapshot={snapshot} /> : null}
-        {snapshot?.enabled && snapshot.state !== 'stopped' ? <StripWalkControl snapshot={snapshot} /> : null}
       </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
