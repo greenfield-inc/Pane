@@ -944,6 +944,19 @@ describe('OrchestrationSessionManager', () => {
         expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.agentProfile?.ref).toBe('greenfield/orchestrator');
       }));
 
+      it('reloads only the agent and profile the person saw, when the request says (T-220)', async () => withChatTabs(async fixture => {
+        const port = chatTabs();
+        fixture.manager.attachChatTabs(port);
+        const { session } = await fixture.manager.create({ name: 'Seen', agentProfile: 'greenfield/orchestrator' });
+        const reload = (expectation: { agent: 'claude' | 'codex'; ref?: string }) => fixture.manager.reloadProfile({ sessionId: session.id }, 'user', expectation);
+        for (const stale of [{ agent: 'claude' as const, ref: 'pane/claude' }, { agent: 'codex' as const, ref: 'greenfield/orchestrator' }, { agent: 'claude' as const }]) {
+          await expect(reload(stale)).rejects.toMatchObject({ code: 'SESSION_PROFILE_CHANGED', message: expect.stringContaining('Nothing was reloaded.') });
+        }
+        expect(port.relaunch).not.toHaveBeenCalled();
+        await reload({ agent: 'claude', ref: 'greenfield/orchestrator' });
+        expect(port.relaunch).toHaveBeenCalledTimes(1);
+      }));
+
       it('refuses a Session with no profile to reload, and one whose agent runs in a terminal', async () => withChatTabs(async fixture => {
         fixture.manager.attachChatTabs(chatTabs());
         const legacy = await fixture.manager.create({ name: 'Before profiles', agent: 'claude' });

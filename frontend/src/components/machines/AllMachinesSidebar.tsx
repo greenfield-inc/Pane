@@ -1,5 +1,5 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
@@ -7,7 +7,7 @@ import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { ProfileChangedDot, SessionProfileMenuItems } from '../SessionProfileMenu';
 import { useSessionProfileChange } from '../../hooks/useSessionProfileChange';
-import { profileChangeBlockedReason, THIS_COMPUTER_PROFILES } from '../../utils/sessionProfileHost';
+import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sessionProfileHost';
 import { readProfiles } from '../../utils/newOnMachine';
 import { useErrorStore } from '../../stores/errorStore';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
@@ -132,7 +132,6 @@ interface RowMenu {
   target: { kind: 'pane'; row: AllMachinesPane } | { kind: 'session'; row: AllMachinesSession };
 }
 
-const readThisComputersProfiles = () => readProfiles({ id: LOCAL_MACHINE_ID, name: 'This computer' });
 const showProfileError = (error: string | null) => { if (error) useErrorStore.getState().showError({ title: 'Profile not changed', error }); };
 
 /** Pin, rename, permission, profile, move and archive for a row, run on the row's own machine without switching. */
@@ -164,7 +163,11 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   useEffect(() => { if (menu) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }, [menu]);
   // Switch and Reload profile, as the Sessions sidebar offers them with Profiles on (T-63). The legacy Pane Chat has no profile.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
-  const { requestSwitch, reloadProfile, elements: profileElements } = useSessionProfileChange(THIS_COMPUTER_PROFILES, showProfileError);
+  const { requestSwitch, reloadProfile, elements: profileElements } = useSessionProfileChange(showProfileError);
+  const machineName = machineId === LOCAL_MACHINE_ID ? 'This computer' : menu?.machine.name ?? 'another computer';
+  const profileHost = useMemo(() => machineProfileHost(machineId, machineName), [machineId, machineName]);
+  const readMachineProfiles = useCallback(() => readProfiles({ id: machineId, name: machineName }), [machineId, machineName]);
+  const profileChanges = useAllMachinesStore(state => state.machines.find(machine => machine.id === machineId)?.profileChanges);
   // The row as its machine lists it now, so a profile that changes while the menu is open shows.
   const listedSession = useAllMachinesStore(state => session ? state.snapshots[machineId]?.sessions.find(candidate => candidate.id === session.session.id) : undefined);
   const profileSession = profiles && session && session.session.id !== LEGACY_ORCHESTRATION_SESSION_ID ? listedSession ?? session.session : undefined;
@@ -195,10 +198,11 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         {profileSession && (
           <SessionProfileMenuItems
             session={profileSession}
-            blocked={profileChangeBlockedReason(machineId, menu?.machine.name ?? 'another computer')}
-            readProfiles={readThisComputersProfiles}
-            onSwitch={requestSwitch}
-            onReload={reloadProfile}
+            blocked={profileChangeBlockedReason(machineId, machineName, profileChanges)}
+            computer={profileHost.computer}
+            readProfiles={readMachineProfiles}
+            onSwitch={(target, choice) => requestSwitch(profileHost, target, choice)}
+            onReload={target => reloadProfile(profileHost, target)}
             onClose={onClose}
           />
         )}

@@ -282,6 +282,19 @@ export function isOwnComputer(computer: Pick<RemoteComputer, 'routes' | 'mine' |
   return computer.mineOverride ?? computer.mine === 'tailscale';
 }
 
+/**
+ * Whether the linked computer with this relay id is the person's own (D-500): never when they turned
+ * "This is my computer" off; else when it called with their Tailscale login (`ownerLogin`), they turned
+ * the switch on, or its saved Tailscale mark was proved for that same relay id. A link alone doesn't say
+ * whose computer it is, so one with none of these is not.
+ */
+export function isOwnLinkedComputer(computers: readonly RemoteComputer[], relayId: string, ownerLogin: boolean): boolean {
+  const linked = computers.filter((computer) => computer.routes.some((route) => route.relay?.computerId === relayId));
+  if (linked.some((computer) => computer.mineOverride === false)) return false;
+  return ownerLogin || linked.length > 0 && linked.every((computer) => isOwnComputer(computer)
+    && (computer.mineOverride === true || computer.mineRelay?.computerId === relayId));
+}
+
 /** One route of a computer in the shape the connection code takes: the profile id is the computer's. */
 export function routeProfile(computer: RemoteComputer, route: ComputerRoute): RemotePaneConnectionProfile {
   const profile: RemotePaneConnectionProfile = {

@@ -1,7 +1,7 @@
 import { agentLabel } from '../../../shared/agents';
 import { plainProfileAgents, plainProfileRef, profileEntryName, profileSwitchEffect, type ProfileSwitchEffect } from '../../../shared/agentProfiles';
 import type { AgentFarmProfileEntry } from '../../../shared/types/agentFarmProfiles';
-import type { OrchestrationSessionRecord, OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionProfileReloadRequest, OrchestrationSessionRecord, OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 
 /** One row of a Session's Switch profile submenu (T-63). */
 export interface ProfileSwitchChoice {
@@ -53,15 +53,26 @@ export function filterProfileSwitchChoices(choices: readonly ProfileSwitchChoice
   return choices.filter(choice => choice.label.toLowerCase().includes(needle) || choice.ref.includes(needle) || choice.agent.includes(needle));
 }
 
+/** What the person saw when they chose Reload profile, for the host to check. */
+export function profileReloadRequest(session: Pick<OrchestrationSessionSummary, 'agent' | 'agentProfile'>): OrchestrationSessionProfileReloadRequest {
+  return { expect: { agent: session.agent, ref: session.agentProfile?.ref } };
+}
+
+/** Who runs the agents a Session can switch between, and so reads a transcript handed to one. */
+const AGENT_PROVIDERS: Readonly<Record<string, string>> = { claude: 'Anthropic', codex: 'OpenAI' };
+
 /** The words for a switch: the toast after it, and the sheet that asks first when the conversation can't go on. */
-export function profileSwitchText(session: Pick<OrchestrationSessionRecord, 'name' | 'agent'>, choice: Pick<ProfileSwitchChoice, 'agent' | 'label'>) {
+export function profileSwitchText(session: Pick<OrchestrationSessionRecord, 'name' | 'agent'>, choice: Pick<ProfileSwitchChoice, 'agent' | 'label'>, computer?: string) {
   const to = agentLabel(choice.agent);
   const from = agentLabel(session.agent);
+  const provider = AGENT_PROVIDERS[choice.agent];
   return {
     done: `${session.name} now runs ${choice.label} · conversation kept`,
     confirmTitle: `Start a new ${to} conversation?`,
     confirmReason: choice.agent === session.agent
       ? `${to} keeps each profile's conversations apart, so a new one starts here and is given this transcript to read first.`
       : `${to} can't continue a ${from} conversation, so a new one starts here and is given this transcript to read first.`,
+    /** For a Session on another computer: where it runs, and who gets the transcript. */
+    confirmWhere: computer ? `This Session runs on ${computer}. ${to}${provider ? ` (${provider})` : ''} on ${computer} gets the transcript.` : undefined,
   };
 }

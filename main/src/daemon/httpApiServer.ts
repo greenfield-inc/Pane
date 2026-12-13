@@ -21,7 +21,7 @@ import {
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
-import type { ComputerRoutesReport } from '../../../shared/types/remoteComputers';
+import { isOwnLinkedComputer, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
 import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
@@ -171,6 +171,11 @@ interface RemoteReadyEventPayload {
   computer?: ComputerRoutesReport;
   /** This host sends `workspace:entry` events, so a Session on another computer hears its members. Hosts before it omit it. */
   workspaceEntries: true;
+  /**
+   * Whether this caller may switch and reload a Session's profile here: true only for the owner's own
+   * computer (`isOwnerDevice`). Hosts before it omit it, and refuse both.
+   */
+  profileChanges: boolean;
 }
 
 interface RemoteHealthPayload {
@@ -188,6 +193,8 @@ type RemoteRequestAuthResult =
       label: string;
       /** "computer" for a computer linked through QR pairing. */
       kind?: 'glasses' | 'computer';
+      /** Linked computers only: the computer's relay id. */
+      computerId?: string;
       /** "read" for a device paired Read only; absent for full access. */
       access?: ReadOnlyMark;
       /** A read-only token another computer handed out: that computer's relay id, and its name. */
@@ -1044,7 +1051,7 @@ export class PaneRemoteHttpApiServer {
       const result = await this.commandRegistry.invokeRemote(
         invokeRequest.channel,
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
-        { teammate, readOnly: access === 'read', caller: invokeRequest.caller },
+        { teammate, readOnly: access === 'read', ownerDevice: this.isOwnerDevice(request, auth), caller: invokeRequest.caller },
       );
       const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
       return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;
@@ -1172,6 +1179,7 @@ export class PaneRemoteHttpApiServer {
       timestamp: new Date().toISOString(),
       deduplicatesRequestIds: true,
       workspaceEntries: true,
+      profileChanges: this.isOwnerDevice(request, auth),
     };
     const access: CallerAccess = glassesClient ? 'glasses' : accessOf(auth);
     if (this.paneVersion) ready.paneVersion = this.paneVersion;
@@ -1836,6 +1844,20 @@ export class PaneRemoteHttpApiServer {
     const login = decodeOptionalBoundary(request.headers['tailscale-user-login'], boundary.string)?.trim().toLowerCase();
     const owner = this.workspace?.access()?.ownerLogin;
     return owner && login === owner.toLowerCase() ? login : null;
+  }
+
+  /**
+   * Whether a request is proved to come from the owner's own full-access device: their Tailscale login
+   * with no token, or the token of a linked computer that is theirs (`isOwnLinkedComputer`). Every other
+   * caller is not: glasses; a Read only device; a paired phone or connection code, whose token doesn't say whose device holds it
+   * (a teammate can scan a code too); a computer not marked as the owner's; a web page let in without pairing.
+   */
+  private isOwnerDevice(request: IncomingMessage, auth: RemoteRequestAuthResult): boolean {
+    if (!auth.ok || accessOf(auth) !== 'full') return false;
+    const ownerLogin = this.workspaceOwnerLogin(request) !== null;
+    if (!auth.client) return ownerLogin;
+    return auth.client.kind === 'computer' && auth.client.computerId !== undefined
+      && isOwnLinkedComputer(this.getRemoteConfig().client.computers, auth.client.computerId, ownerLogin);
   }
 
   /**

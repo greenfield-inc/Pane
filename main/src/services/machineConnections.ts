@@ -87,6 +87,9 @@ export interface MachineConnectionsDeps {
 /** A relay key: the id and fingerprint a Same network or relay route is pinned to. */
 type RelayKey = { computerId: string; fingerprint: string };
 
+/** What a machine said about itself when it connected. */
+type HostFacts = Pick<NonNullable<Parameters<NonNullable<RemoteClientOptions['onConnectionStateChange']>>[2]>, 'hostMachineId' | 'hostWorkspaceEntries' | 'hostProfileChanges'>;
+
 interface RemoteMachine {
   key: string;
   profile: RemotePaneConnectionProfile;
@@ -137,7 +140,7 @@ const commandSchemas = {
   'preview-switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString }),
   'switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString, panelIds: boundary.array(boundary.nonEmptyString) }),
   'switch-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
-  'reload-profile': boundary.object({ sessionId: boundary.nonEmptyString }),
+  'reload-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
   'machine-health': boundary.object({ action: boundary.enumeration(...MACHINE_HEALTH_ACTIONS), request: boundary.jsonObject }),
   'submit-to-agent': boundary.object({ panelId: boundary.nonEmptyString, input: boundary.nonEmptyString }),
   'todo-act': boundary.object({ action: boundary.jsonObject }),
@@ -145,8 +148,8 @@ const commandSchemas = {
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
 };
 
-/** Commands for this computer's own Sessions: a host refuses a profile change from another machine (T-63 review F-1), so none is sent. */
-const THIS_COMPUTER_ONLY_CHANNELS: ReadonlySet<string> = new Set(['orchestration-sessions:switch-profile', 'orchestration-sessions:reload-profile']);
+/** Sent to another machine only when it said it takes them from this computer (`MachineState.profileChanges`); an older Pane refuses them. */
+const PROFILE_CHANGE_CHANNELS: ReadonlySet<string> = new Set(['orchestration-sessions:switch-profile', 'orchestration-sessions:reload-profile']);
 
 /**
  * The desktop's one connection to each saved machine, shared by key sharing and All machines.
@@ -344,9 +347,9 @@ export class MachineConnections {
   /** Runs one allowed command on the named machine. Anything outside the list is refused before it is sent. */
   async run(machineId: string, command: PaneCommandValue): Promise<MachineResult> {
     const invocation = toInvocation(command);
-    if (machineId !== LOCAL_MACHINE_ID && THIS_COMPUTER_ONLY_CHANNELS.has(invocation.channel)) {
+    if (machineId !== LOCAL_MACHINE_ID && PROFILE_CHANGE_CHANNELS.has(invocation.channel) && this.machineState(machineId)?.profileChanges !== true) {
       throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
-        'A Session\'s profile changes only from Pane on the computer it runs on. Nothing was sent.',
+        'That computer takes no profile change from this one. Nothing was sent.',
         'Right-click the Session in Pane on that computer.');
     }
     return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
@@ -444,7 +447,7 @@ export class MachineConnections {
           const moved = metadata?.routeId !== undefined && machine.state.routeId !== metadata.routeId;
           if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
           const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
-          this.updateStatus(machine, status, metadata?.hostMachineId, metadata?.hostWorkspaceEntries);
+          this.updateStatus(machine, status, metadata);
           // Whether the mark counts depends on the route the connection is on now.
           const saved = this.savedComputer(id);
           if (saved && this.updateMine(machine, saved)) this.emitMachines();
@@ -573,11 +576,16 @@ export class MachineConnections {
     await machine.client.disconnect();
   }
 
-  private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, hostMachineId?: string, workspaceEntries?: boolean): void {
+  private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, host: HostFacts = {}): void {
     const { state } = machine;
-    const before = `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}`;
-    if (hostMachineId) state.installId = hostMachineId;
-    if (workspaceEntries !== undefined) state.workspaceEntries = workspaceEntries;
+    const facts = () => `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}|${state.profileChanges}`;
+    const before = facts();
+    if (host.hostMachineId) state.installId = host.hostMachineId;
+    if (host.hostWorkspaceEntries !== undefined) {
+      state.workspaceEntries = host.hostWorkspaceEntries;
+      // Read from the same `ready` event, so a Pane that went back to an older version loses it.
+      state.profileChanges = host.hostProfileChanges;
+    }
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
@@ -597,7 +605,7 @@ export class MachineConnections {
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (`${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
+    if (facts() !== before) this.emitMachines();
   }
 
   private emitMachines(): void {
@@ -674,8 +682,10 @@ function toInvocation(command: PaneCommandValue): Invocation {
         const { sessionId, request } = decodeBoundary(command, commandSchemas['switch-profile']);
         return { channel: 'orchestration-sessions:switch-profile', args: [{ sessionId }, request] };
       }
-      case 'reload-profile':
-        return { channel: 'orchestration-sessions:reload-profile', args: [{ sessionId: decodeBoundary(command, commandSchemas['reload-profile']).sessionId }] };
+      case 'reload-profile': {
+        const { sessionId, request } = decodeBoundary(command, commandSchemas['reload-profile']);
+        return { channel: 'orchestration-sessions:reload-profile', args: [{ sessionId }, request] };
+      }
       case 'move-session': {
         // The Move dialog in All machines drives a move that machine runs; only the dialog's own calls pass.
         const { channel, request } = decodeBoundary(command, commandSchemas['move-session']);

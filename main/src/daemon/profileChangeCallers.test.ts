@@ -1,0 +1,180 @@
+import http from 'http';
+import type { IpcMain } from 'electron';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createDefaultRemoteDaemonConfig, type RemoteDaemonClientRecord, type RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
+import type { RemoteComputer } from '../../../shared/types/remoteComputers';
+import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { registerOrchestrationSessionHandlers } from '../ipc/orchestrationSessions';
+import type { AppServices } from '../ipc/types';
+import { PaneCommandRegistry } from './commandRegistry';
+import { hashDeviceToken, hashRemoteDaemonToken, newDeviceToken } from './auth';
+import { PaneRemoteHttpApiServer } from './httpApiServer';
+
+// T-220: which callers on another computer may switch and reload a Session's profile, through the real
+// HTTP transport and handlers. Every caller but the owner's own computer is refused and changes nothing.
+
+const OWNER = 'owner@example.com';
+const TEAMMATE = 'teammate@example.com';
+const MAC = 'macmacmacmacmac0';
+const FINGERPRINT = 'f'.repeat(43);
+const READ_TOKEN = newDeviceToken('read');
+
+const servers: PaneRemoteHttpApiServer[] = [];
+afterEach(async () => { for (const server of servers.splice(0)) await server.stop(); });
+
+/** The other computer as this one saved it: linked over the relay, with whatever says whose it is. */
+function saved(ownership: Pick<RemoteComputer, 'mine' | 'mineOverride' | 'mineRelay'>): RemoteComputer {
+  const relay = { computerId: MAC, fingerprint: FINGERPRINT };
+  return { id: 'other-mac', label: 'Other Mac', routes: [{ id: 'relay', kind: 'relay', source: 'link', baseUrl: 'https://mac.example', token: 'outbound', relay }], ...ownership };
+}
+
+const client = (id: string, token: string, extra: Partial<RemoteDaemonClientRecord> = {}): RemoteDaemonClientRecord =>
+  ({ id, label: id, createdAt: '2026-12-12T00:00:00Z', tokenHash: hashRemoteDaemonToken(token), ...extra });
+
+async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[] = [], pairingRequired = true) {
+  const switchProfile = vi.fn(async () => ({ switched: true }));
+  const reloadProfile = vi.fn(async () => ({ reloaded: true }));
+  const registry = new PaneCommandRegistry();
+  registerOrchestrationSessionHandlers(
+    // SAFETY: The handlers only call ipcMain.handle, and these tests go through the HTTP server.
+    { handle: () => undefined } as IpcMain,
+    // SAFETY: These channels read only orchestrationSessionManager.switchProfile and reloadProfile.
+    { orchestrationSessionManager: { switchProfile, reloadProfile } } as AppServices,
+    registry,
+  );
+  const remoteDaemon: RemoteDaemonConfig = createDefaultRemoteDaemonConfig();
+  remoteDaemon.host.config = { ...remoteDaemon.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0, pairingRequired };
+  remoteDaemon.host.clients = [
+    client('linked', 'linked-token', { kind: 'computer', computerId: MAC }),
+    client('phone', 'phone-token', { phoneId: 'phone-1' }),
+    client('code', 'code-token'),
+    { ...client('viewer', ''), tokenHash: hashDeviceToken(READ_TOKEN, 'read'), access: 'read', kind: 'computer', computerId: MAC },
+  ];
+  remoteDaemon.client.computers = computers;
+  const server = new PaneRemoteHttpApiServer(registry, { getConfig: () => ({ remoteDaemon }) }, listener === 'workspace' ? {
+    workspace: { listenPort: 0, pathSecret: 's', access: () => ({ ownerLogin: OWNER, visibility: 'tailnet', tailnetLogins: new Set([OWNER, TEAMMATE]), verifySecret: null }) },
+  } : {});
+  servers.push(server);
+  await server.start();
+  return { server, prefix: listener === 'workspace' ? '/s' : '', switchProfile, reloadProfile };
+}
+type Host = Awaited<ReturnType<typeof host>>;
+
+interface Caller { token?: string; login?: string; tab?: string }
+const headersOf = ({ token, login }: Caller) => ({
+  ...(token && { Authorization: `Bearer ${token}` }),
+  ...(login && { 'Tailscale-User-Login': login }),
+});
+
+function post({ server, prefix }: Host, caller: Caller, channel: string, args: JsonValue[]): Promise<JsonValue> {
+  const address = server.getAddress();
+  if (!address) throw new Error('The server is not listening');
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: address.host, port: address.port, path: `${prefix}/invoke`, method: 'POST', headers: { 'Content-Type': 'application/json', ...headersOf(caller) } }, response => {
+      let text = '';
+      response.on('data', chunk => { text += String(chunk); });
+      response.on('end', () => resolve(decodeBoundary(JSON.parse(text), boundary.json)));
+    });
+    request.once('error', reject);
+    request.end(JSON.stringify({ channel, args, ...(caller.tab && { caller: { paneId: 'pane-1', panelId: caller.tab } }) }));
+  });
+}
+
+/** What the host's `ready` event tells this caller about profile changes. */
+function told({ server, prefix }: Host, caller: Caller): Promise<JsonValue | undefined> {
+  const address = server.getAddress();
+  if (!address) throw new Error('The server is not listening');
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: address.host, port: address.port, path: `${prefix}/events`, headers: headersOf(caller) }, response => {
+      let text = '';
+      response.on('data', chunk => {
+        text += String(chunk);
+        const ready = /event: ready\ndata: (.*)\n/.exec(text)?.[1];
+        if (!ready) return;
+        request.destroy();
+        resolve(decodeBoundary(JSON.parse(ready), boundary.jsonObject).profileChanges);
+      });
+    });
+    request.on('error', error => reject(error));
+    request.end();
+  });
+}
+
+const selector = { sessionId: 's' };
+const switchRequest = { ref: 'greenfield/reviewer', agent: 'codex', expect: { agent: 'claude', ref: 'pane/claude', effect: 'new-conversation' } };
+const reloadRequest = { expect: { agent: 'claude', ref: 'pane/claude' } };
+const change = async (on: Host, caller: Caller) => [
+  await post(on, caller, 'orchestration-sessions:switch-profile', [selector, switchRequest]),
+  await post(on, caller, 'orchestration-sessions:reload-profile', [selector, reloadRequest]),
+];
+
+const PROVED = saved({ mine: 'tailscale', mineRelay: { computerId: MAC, fingerprint: FINGERPRINT } });
+const SWITCH_ON = saved({ mineOverride: true });
+
+describe('profile changes from another computer (T-220)', () => {
+  const allowed: Array<[string, 'workspace' | 'paired', RemoteComputer[], Caller]> = [
+    ['the owner\'s Tailscale login', 'workspace', [], { login: OWNER }],
+    ['a linked computer Tailscale proved is the owner\'s', 'paired', [PROVED], { token: 'linked-token' }],
+    ['a linked computer the owner marked as theirs', 'paired', [SWITCH_ON], { token: 'linked-token' }],
+    ['a linked computer signed in to Tailscale as the owner', 'workspace', [saved({})], { token: 'linked-token', login: OWNER }],
+  ];
+  it.each(allowed)('runs them for %s, with what the person saw', async (_who, listener, computers, caller) => {
+    const on = await host(listener, computers);
+    expect(await change(on, caller)).toEqual([
+      { ok: true, result: { success: true, data: { switched: true } } },
+      { ok: true, result: { success: true, data: { reloaded: true } } },
+    ]);
+    expect(on.switchProfile).toHaveBeenCalledWith(selector, switchRequest);
+    expect(on.reloadProfile).toHaveBeenCalledWith(selector, 'user', reloadRequest.expect);
+    expect(await told(on, caller)).toBe(true);
+  });
+
+  const refused: Array<[string, 'workspace' | 'paired', RemoteComputer[], Caller]> = [
+    ['a teammate on the tailnet', 'workspace', [SWITCH_ON], { login: TEAMMATE }],
+    ['a paired phone', 'paired', [SWITCH_ON], { token: 'phone-token' }],
+    ['a paired phone signed in to Tailscale as the owner', 'workspace', [SWITCH_ON], { token: 'phone-token', login: OWNER }],
+    ['a connection code', 'paired', [SWITCH_ON], { token: 'code-token' }],
+    ['a linked computer nothing says is the owner\'s', 'paired', [saved({})], { token: 'linked-token' }],
+    ['a linked computer a teammate is signed in on', 'workspace', [saved({})], { token: 'linked-token', login: TEAMMATE }],
+    ['a linked computer the owner marked as not theirs', 'workspace', [saved({ mine: 'tailscale', mineRelay: { computerId: MAC, fingerprint: FINGERPRINT }, mineOverride: false })], { token: 'linked-token', login: OWNER }],
+    ['a linked computer whose Tailscale mark is for another relay id', 'paired', [saved({ mine: 'tailscale', mineRelay: { computerId: 'anotheranother00', fingerprint: FINGERPRINT } })], { token: 'linked-token' }],
+    ['a linked computer not saved here', 'paired', [], { token: 'linked-token' }],
+    ['a paired caller that writes the owner\'s Tailscale login itself', 'paired', [], { token: 'phone-token', login: OWNER }],
+    ['a page on this computer let in without pairing', 'paired', [SWITCH_ON], {}],
+  ];
+  it.each(refused)('refuses %s, and changes nothing', async (who, listener, computers, caller) => {
+    const on = await host(listener, computers, !who.includes('without pairing'));
+    const answers = await change(on, caller);
+    expect(answers).toEqual([
+      { ok: true, result: { success: false, error: expect.stringContaining('The Session was not switched.') } },
+      { ok: true, result: { success: false, error: expect.stringContaining('Nothing was reloaded.') } },
+    ]);
+    expect(on.switchProfile).not.toHaveBeenCalled();
+    expect(on.reloadProfile).not.toHaveBeenCalled();
+    expect(await told(on, caller)).toBe(false);
+  });
+
+  it('refuses a Read only device before the command runs, even a computer marked as the owner\'s', async () => {
+    const on = await host('paired', [SWITCH_ON]);
+    for (const answer of await change(on, { token: READ_TOKEN })) expect(answer).toMatchObject({ ok: false, error: { code: 'ERR_READ_ONLY_ACCESS' } });
+    expect(on.switchProfile).not.toHaveBeenCalled();
+    expect(on.reloadProfile).not.toHaveBeenCalled();
+    expect(await told(on, { token: READ_TOKEN })).toBe(false);
+  });
+
+  it('refuses an agent\'s tab on the owner\'s own computer', async () => {
+    const on = await host('workspace');
+    for (const answer of await change(on, { login: OWNER, tab: 'panel-1' })) expect(answer).toMatchObject({ result: { success: false } });
+    expect(on.switchProfile).not.toHaveBeenCalled();
+    expect(on.reloadProfile).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request that doesn\'t say what the person saw, from the owner too', async () => {
+    const on = await host('workspace');
+    const ask = (channel: string, args: JsonValue[]) => post(on, { login: OWNER }, channel, args);
+    expect(await ask('orchestration-sessions:switch-profile', [selector, { ref: 'greenfield/reviewer' }])).toMatchObject({ result: { success: false } });
+    expect(await ask('orchestration-sessions:reload-profile', [selector])).toMatchObject({ result: { success: false, error: expect.stringContaining('Nothing was reloaded.') } });
+    expect(on.switchProfile).not.toHaveBeenCalled();
+    expect(on.reloadProfile).not.toHaveBeenCalled();
+  });
+});
