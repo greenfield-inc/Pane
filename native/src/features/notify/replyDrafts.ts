@@ -19,6 +19,9 @@ export function draftOf(card: string): ApprovalDraft {
   return parseStoredDraft(composerDraftStore.read(card).text) ?? NOTHING;
 }
 
+/** What stands on a card now. */
+export const readDraft = draftOf;
+
 function setDraft(card: string, draft: ApprovalDraft): void {
   composerDraftStore.update(card, isEmptyDraft(draft) ? '' : storedDraft(draft));
 }

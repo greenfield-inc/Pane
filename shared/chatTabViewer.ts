@@ -72,6 +72,8 @@ export class ChatTabViewer {
   /** When the window prime() last painted was read (performance.now()); a fresh one moves the attach's read after the paint. */
   private primedAt = 0;
   private keepOnClose = true;
+  /** Told when the draft or its pending send changed, for a surface that saves drafts (the desktop). */
+  onDraftChange?: () => void;
 
   constructor(private chatClient: ChatTabClient, readonly panelId: string) {}
 
@@ -129,8 +131,8 @@ export class ChatTabViewer {
   /** Whether this chat keeps its newest messages once closed (counted among the five). Another machine's shown chat doesn't. */
   setKeepOnClose(keep: boolean): void { this.keepOnClose = keep; }
 
-  setDraft(draft: string): void { this.publish({ draft }); }
-  setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); }
+  setDraft(draft: string): void { this.publish({ draft }); this.onDraftChange?.(); }
+  setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); this.onDraftChange?.(); }
   setError(error?: string): void { this.publish({ error }); }
 
   /**
@@ -228,7 +230,11 @@ export class ChatTabViewer {
       const finishedStarting = this.state.view?.status === 'starting' && view.status !== 'starting';
       if (finishedStarting) switchMark('chat:ready', { panelId: this.panelId });
       this.publish({ view: { ...view, transcript: undefined } });
-      if ((newGeneration || finishedStarting) && view.status !== 'starting') void this.resync();
+      if ((newGeneration || finishedStarting) && view.status !== 'starting') {
+        // A read already on its way can hold the tab as it was before this: its answer must not be the last.
+        if (this.loading) this.resyncNeeded = true;
+        else void this.resync();
+      }
     });
     const reconnect = client.onReconnect?.(() => { void this.refresh(); });
     this.detach = () => { events(); states(); reconnect?.(); };

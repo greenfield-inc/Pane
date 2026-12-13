@@ -47,6 +47,8 @@ env:
     visible:
       id: sessions-list
     timeout: 15000
+- assertNotVisible:
+    id: pane-detail-screen
 - runFlow:
     file: subflows/panes-search.yaml
     env:

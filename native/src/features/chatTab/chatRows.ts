@@ -7,7 +7,9 @@ import type { JsonValue } from '@shared/validation/boundaryDecoder';
 /** One row of the phone's chat list. Rows are flat so Legend List can recycle and window them. */
 export type ChatRow =
   | { key: string; kind: 'user'; message: AgentChatMessage; at?: string }
-  | { key: string; kind: 'text' | 'thought'; text: string; at?: string }
+  /** `copy`: what Copy takes, the whole reply once its turn has ended (D-140, D-182). */
+  | { key: string; kind: 'text'; text: string; copy: string }
+  | { key: string; kind: 'thought'; text: string }
   | { key: string; kind: 'image'; mimeType: string; data: string }
   | { key: string; kind: 'steps'; group: StepGroup }
   /** `waiting`: the running step waits on an approval. */
@@ -16,8 +18,6 @@ export type ChatRow =
   | { key: string; kind: 'content'; content: JsonValue }
   | { key: string; kind: 'stopped'; text: string }
   | { key: string; kind: 'worker'; note: WorkerNote }
-  /** Copies a finished response's text as Markdown (D-140, D-182). */
-  | { key: string; kind: 'copy'; text: string }
   /** When the latest turn finished, with no activity row to say it (D-202). */
   | { key: string; kind: 'time'; short: string; full: string }
   /** A fenced block in a language the screen draws itself (Autopilot's `autopilot-items`). */
@@ -96,14 +96,16 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
     else if (notice === undefined) rows.push({ key: `${turn.id}:user`, kind: 'user', message: turn.user, at: messageTime(turn.startedAt, options.now, options.locale)?.full });
   }
   const { before, after, activity, fold, ended } = turnDisplay(turn, { latest, waiting: options.waiting, now: options.now, locale: options.locale });
+  // One reply can be several rows: Copy on any of them takes all of it, or that row's text while more is coming.
+  const response = turn.running ? '' : responseText(turn);
   const pushItem = (item: TurnItem) => {
     if (item.type === 'text' && options.blocks?.size) {
       const segments = splitFencedBlocks(item.text, options.blocks);
       segments.forEach((segment, index) => {
         const key = segments.length === 1 ? item.id : `${item.id}:${index}`;
-        rows.push(segment.kind === 'text' ? { key, kind: 'text', text: segment.text, at: ended?.full } : { key, kind: 'block', language: segment.language, content: segment.content });
+        rows.push(segment.kind === 'text' ? { key, kind: 'text', text: segment.text, copy: response || segment.text } : { key, kind: 'block', language: segment.language, content: segment.content });
       });
-    } else if (item.type === 'text') rows.push({ key: item.id, kind: 'text', text: item.text, at: ended?.full });
+    } else if (item.type === 'text') rows.push({ key: item.id, kind: 'text', text: item.text, copy: response || item.text });
     else if (item.type === 'image') rows.push({ key: item.id, kind: 'image', mimeType: item.mimeType, data: item.data });
     else if (item.type === 'user') rows.push({ key: item.id, kind: 'user', message: item.message });
   };
@@ -119,8 +121,6 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
     }
   }
   after.forEach(pushItem);
-  const response = turn.running ? '' : responseText(turn);
-  if (response) rows.push({ key: `${turn.id}:copy`, kind: 'copy', text: response });
   if (latest && !turn.running && !activity.length && ended) rows.push({ key: `${turn.id}:time`, kind: 'time', short: ended.short, full: ended.full });
   const stopped = stoppedText(turn);
   if (stopped) rows.push({ key: `${turn.id}:stopped`, kind: 'stopped', text: stopped });

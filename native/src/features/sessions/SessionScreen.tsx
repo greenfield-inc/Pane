@@ -6,7 +6,7 @@ import { useTheme } from '@/theme';
 import { ErrorState, SkeletonSwap } from '@/ui';
 
 import { TerminalScreen } from '../terminal/TerminalScreen';
-import { ChatRowsSkeleton } from '../chatTab/ChatTabRows';
+import { CHAT_LIST, ChatRowsSkeleton } from '../chatTab/ChatTabRows';
 import { PanelTabsSkeleton } from '../terminal/TerminalSkeletons';
 import { TerminalTopBar } from '../terminal/TerminalTopBar';
 import { useWideLayout } from '../layout/wideLayout';
@@ -54,6 +54,6 @@ export function SessionScreen() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  // The chat's rows: their inset and the 4 pt padding above and below each.
-  rows: { paddingHorizontal: 16, paddingTop: 12, gap: 8 },
+  // Where the chat's rows go.
+  rows: { paddingHorizontal: CHAT_LIST.side, paddingTop: CHAT_LIST.top, gap: CHAT_LIST.gap },
 });

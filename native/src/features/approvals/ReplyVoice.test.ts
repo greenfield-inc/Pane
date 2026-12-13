@@ -6,7 +6,7 @@ import { miniReact as react } from '@/testing/miniReact';
 
 import { ownWordsBox } from './answerInPlace';
 
-const phone = vi.hoisted((): { granted: boolean; heard: string; item: unknown } => ({ granted: true, heard: 'hello', item: undefined }));
+const phone = vi.hoisted((): { granted: boolean; heard: string; item: unknown; said: string[] } => ({ granted: true, heard: 'hello', item: undefined, said: [] }));
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('react-native', () => ({ Keyboard: { dismiss: () => undefined } }));
@@ -26,6 +26,7 @@ vi.mock('@/daemon', () => ({
   invokeChannel: () => Promise.resolve({ text: phone.heard }),
 }));
 vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }) }));
+vi.mock('@/ui/toast', () => ({ showToast: ({ message }: { message: string }) => void phone.said.push(message) }));
 vi.mock('../notify/hooks', () => ({ useItemOfCard: () => () => phone.item }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
@@ -34,14 +35,14 @@ vi.mock('@/features/composer/composerDrafts', async () => {
 });
 
 const { ReplyVoiceProvider, useCardVoice, useReplyVoice } = await import('./ReplyVoice');
-const { setBoxText, useApprovalReply } = await import('../notify/replyDrafts');
+const { setBoxText, startLanding, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
 let item: NotifyItem;
 const reply = () => useApprovalReply(item);
 
 /** The provider, a card, and the composer open on one of its boxes, each rendered again until nothing changes. */
-function mount() {
+function mount(box = ownWordsBox(item, 0), replaces: number | undefined = box === 'reply' ? undefined : 0) {
   const [above, card, composer] = [react.create(), react.create(), react.create()];
   const sent = vi.fn();
   let open = true;
@@ -57,8 +58,8 @@ function mount() {
       props.value.voice.audio.onReady({ recorder: { uri: 'file:///a.m4a', prepareToRecordAsync: () => Promise.resolve(), record: () => undefined, stop: () => Promise.resolve(), getStatus: () => ({ metering: 0 }) }, stream: { stop: () => undefined } });
     }
     return {
-      card: react.render(card, () => useCardVoice(reply().card, [ownWordsBox(item, 0)], sent)),
-      box: open ? react.render(composer, () => useReplyVoice(reply().card, ownWordsBox(item, 0), 0)) : null,
+      card: react.render(card, () => useCardVoice(reply().card, [box], sent)),
+      box: open ? react.render(composer, () => useReplyVoice(reply().card, box, replaces)) : null,
     };
   };
   sync();
@@ -75,7 +76,7 @@ function mount() {
 
 beforeEach(() => {
   item = { id: `q-${++count}`, ui: 'approve', title: 'Run the migration?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
-  Object.assign(phone, { granted: true, heard: 'hello', item });
+  Object.assign(phone, { granted: true, heard: 'hello', item, said: [] });
   vi.stubGlobal('fetch', () => Promise.resolve({ blob: () => Promise.resolve({}) }));
   vi.stubGlobal('FileReader', class {
     result = 'data:audio/x-m4a;base64,AAAA';
@@ -142,16 +143,76 @@ it('puts the pick back when the microphone is refused, nothing is heard, the rec
   expect(reply().read().answer).toEqual({ picks: ['Approve'] });
 });
 
-it('has the pick back before a Send pressed while recording goes, when nothing was heard', async () => {
-  phone.heard = '';
-  setBoxText(reply().card, ownWordsBox(item, 0), 'older', 0);
-  reply().pick(0, 'Approve');
-  const card = mount();
+/** Presses Send while it records; what went, and what the phone said. */
+async function pressSend(meanwhile: () => void = () => undefined, box?: string) {
+  const card = mount(box);
   const sent: unknown[] = [];
   card.sent.mockImplementation(() => void sent.push(reply().read().answer));
   card.now.box?.toggle();
   await card.until('listening');
   expect(card.now.card.finishAndSend()).toBe(true);
+  meanwhile();
   await card.until('idle');
-  expect(sent).toEqual([{ picks: ['Approve'] }]);
+  return { sent, said: phone.said };
+}
+
+it('puts the pick back but sends nothing when Send was pressed on a recording that heard nothing', async () => {
+  phone.heard = '';
+  for (const older of ['', 'older']) {
+    setBoxText(reply().card, ownWordsBox(item, 0), older, 0);
+    reply().pick(0, 'Approve');
+    const { sent, said } = await pressSend();
+    expect(sent).toEqual([]);
+    expect(said).toEqual(['Nothing was heard, so nothing was sent.']);
+    expect(reply().read().answer).toEqual({ picks: ['Approve'] });
+    phone.said = [];
+  }
+});
+
+it('sends nothing from the full approval either, where the pick stays on while a note is recorded', async () => {
+  phone.heard = '';
+  for (const older of ['', 'older']) {
+    setBoxText(reply().card, 'reply', older);
+    reply().pick(0, 'Approve');
+    expect(await pressSend(undefined, 'reply')).toEqual({ sent: [], said: ['Nothing was heard, so nothing was sent.'] });
+    expect(reply().read().answer).toEqual({ picks: ['Approve'], ...(older ? { text: older } : {}) });
+    phone.said = [];
+  }
+});
+
+it('sends nothing when the microphone is refused or the recording is thrown away after Send was pressed', async () => {
+  reply().pick(0, 'Approve');
+  for (const how of ['refused', 'thrown away']) {
+    phone.granted = how !== 'refused';
+    const card = mount();
+    card.now.box?.toggle();
+    if (how === 'thrown away') await card.until('listening');
+    expect(card.now.card.finishAndSend(), how).toBe(true);
+    if (how === 'thrown away') card.now.box?.cancel();
+    await card.until('idle');
+    expect(card.sent, how).not.toHaveBeenCalled();
+    expect(reply().read().answer, how).toEqual({ picks: ['Approve'] });
+  }
+});
+
+it('sends only what stood when Send was pressed, and the words it waited for', async () => {
+  const deploy: NotifyItem = { ...item, ui: 'options', questions: [{ title: 'Run it?', choices: [{ label: 'Yes' }] }, { title: 'Tell the team?', choices: [{ label: 'Tell' }] }] };
+  phone.item = item = deploy;
+  reply().pick(1, 'Tell');
+  // A file for question 2 is refused after Send was pressed: its pick goes back, and that Send never saw it.
+  const file = startLanding({ card: reply().card, box: ownWordsBox(item, 1), replaces: 1 }, () => item);
+  const { sent, said } = await pressSend(() => file.end());
+  expect(reply().picks[1]).toBe('Tell');
+  expect(sent).toEqual([]);
+  expect(said).toEqual(['Your answer changed, so it wasn’t sent. Check it and press Send again.']);
+});
+
+it('sends nothing when a pick goes back as the words land', async () => {
+  reply().pick(0, 'Approve');
+  const place = { card: reply().card, box: ownWordsBox(item, 0), replaces: 0 };
+  const refused = startLanding(place, () => item);
+  refused.end();
+  const { sent } = await pressSend(() => refused.again());
+  refused.end();
+  for (const answer of sent) expect(answer).toEqual({ picks: [''], text: 'hello' });
 });

@@ -2,13 +2,14 @@ import { createContext, use, useEffect, useEffectEvent, useRef, useState, type R
 
 import { Keyboard } from 'react-native';
 
-import type { ReplyBoxName } from '@shared/approvalReply';
+import { sameDraft, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
+import { showToast } from '@/ui/toast';
 
 import { useItemOfCard } from '../notify/hooks';
-import { addWords, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
+import { addWords, readDraft, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
 
 type Voice = ReturnType<typeof useVoiceDictation>;
 interface Target { card: string; box: ReplyBoxName; landing: Landing }
@@ -24,6 +25,8 @@ interface ReplyVoice {
 }
 
 const Context = createContext<ReplyVoice | null>(null);
+/** Long enough to read why a Send didn't go. */
+const UNSENT_MS = 5000;
 const nameOf = ({ card, box }: LandingPlace) => `${card}/${box}`;
 
 /**
@@ -35,13 +38,19 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const itemOf = useItemOfCard();
   const [senders] = useState(() => new Map<string, (() => void)[]>());
   // "Send when I stop" is for chats and terminals: an approval goes only when its own Send is pressed.
-  const asked = useRef(false);
+  /** The card as it stood when its Send was pressed on a recording; null while none waits. */
+  const pressed = useRef<ApprovalDraft | null>(null);
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
-    // Before a Send: it reads the card with the words on it, or with the pick back when nothing was heard.
+    const asOf = send ? pressed.current : null;
+    const before = readDraft(target.card);
     if (words) target.landing.land(addWords(words));
     else target.landing.end();
-    if (send && asked.current) senders.get(target.card)?.at(-1)?.();
+    if (!asOf) return;
+    // That Send was for the card as it looked then, and these words. Anything else on it now, such as a pick that went back, waits for another.
+    if (!words) showToast({ message: 'Nothing was heard, so nothing was sent.', duration: UNSENT_MS });
+    else if (!sameDraft(before, asOf) || readDraft(target.card).picks.join('\n') !== asOf.picks.join('\n')) showToast({ message: 'Your answer changed, so it wasn’t sent. Check it and press Send again.', duration: UNSENT_MS });
+    else senders.get(target.card)?.at(-1)?.();
   });
   // Refused, thrown away, nothing heard, or this computer left: no words are coming.
   const ended = useEffectEvent(() => target?.landing.end());
@@ -50,8 +59,8 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const take = (place: LandingPlace) => setTarget({ card: place.card, box: place.box, landing: startLanding(place, () => itemOf(place.card)) });
   const shared: Voice = {
     ...voice,
-    start: (mode, confirmMs) => { asked.current = false; return voice.start(mode, confirmMs); },
-    finish: (send = false) => { if (send) asked.current = true; voice.finish(send); },
+    start: (mode, confirmMs) => { pressed.current = null; return voice.start(mode, confirmMs); },
+    finish: (send = false) => { if (send && target) pressed.current = readDraft(target.card); voice.finish(send); },
   };
   return (
     <Context value={{ voice: shared, target, take, senders }}>

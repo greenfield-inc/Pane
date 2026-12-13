@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { parseRelayPairingLink } from '@shared/remoteClient';
 
+import { goHome } from '@/features/app/goBack';
 import { takePendingPairingCode } from '@/features/pairing/deepLink';
 import { ConnectForm } from '@/features/pairing/ConnectForm';
 import { RelayPairPrompt } from '@/features/pairing/RelayPairPrompt';
@@ -15,10 +16,9 @@ function PairFromLinkScreen() {
   const link = parseRelayPairingLink(code);
   // Pairing switches hosts, which remounts the navigator; leave for the
   // app root first so this screen isn't left behind with an empty code.
-  const onPaired = () => router.replace('/');
   return (
     <Screen scroll>
-      {link ? <RelayPairPrompt code={code} link={link} onPaired={onPaired} /> : <ConnectForm initialCode={code} onPaired={onPaired} />}
+      {link ? <RelayPairPrompt code={code} link={link} onPaired={goHome} /> : <ConnectForm initialCode={code} onPaired={goHome} />}
     </Screen>
   );
 }

@@ -1,3 +1,4 @@
+import { paneDeletedForGood } from './chatTab/useKeptDraft';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ChevronDown, ChevronRight, Archive, ArchiveRestore, Trash2 } from 'lucide-react';
 import { useSessionStore } from '../stores/sessionStore';
@@ -129,6 +130,7 @@ export function useArchivedSessions() {
         showActionError('Could not delete the Pane', response.error);
         return;
       }
+      paneDeletedForGood(session.id);
       if (activeSessionId === session.id) {
         await setActiveSession(null);
         navigateToSessions();
@@ -154,6 +156,7 @@ export function useArchivedSessions() {
         showActionError('Could not delete the archived Panes', response.error);
         return;
       }
+      for (const project of archivedProjects) for (const session of project.sessions) paneDeletedForGood(session.id);
       const deletedActiveSession = archivedProjects.some(project =>
         project.sessions.some(session => session.id === activeSessionId),
       );

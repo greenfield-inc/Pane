@@ -1,7 +1,7 @@
 import { useNavigationContainerRef } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { cubicBezier, Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -9,11 +9,10 @@ import { ScreenFocus } from '@/daemon';
 import { closedAny } from '@/features/app/reopenScreen';
 import { ArchiveHoldProvider } from '@/features/approvals/ArchiveUndo';
 import { HomeScreen } from '@/features/home/HomeScreen';
-import { useReducedTransparency, useTheme } from '@/theme';
+import { useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle, SPRING } from '@/ui';
 
 import { ColumnHandle } from './ColumnHandle';
-import { HomeOver } from './HomeOver';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
 import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
@@ -60,7 +59,6 @@ export function WideFrame({ children }: { children: ReactNode }) {
   const target = wide ? (rail ? RAIL_WIDTH : column) : 0;
   const edge = useSharedValue(target);
   const reduced = useReducedMotion();
-  const solid = useReducedTransparency();
   // Docking from the rail and back (round 2): Home grows and the open screen makes room, quicker
   // than other width changes. Reduce Motion jumps it, and the screen beside fades back in (`fade`).
   const wasRail = useRef(rail);
@@ -104,30 +102,6 @@ export function WideFrame({ children }: { children: ReactNode }) {
     });
   }, [edge, target, flying, basisLeft, rail, reduced, fade]);
 
-  // Home over a Pane, on a folded phone: 0 closed, 1 open. The Pane recedes to 92%, rounds its
-  // corners and dims under it; with Reduce Motion it only dims, and Home fades in (HomeOver).
-  const homeOver = useWideLayout(state => state.homeOver);
-  const over = useSharedValue(0);
-  useEffect(() => {
-    const duration = reduced ? GLASS_MOTION.crossfade : homeOver ? GLASS_MOTION.homeOver.in : GLASS_MOTION.homeOver.out;
-    over.value = withTiming(homeOver ? 1 : 0, { duration, easing: homeOver ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic), reduceMotion: ReduceMotion.Never });
-  }, [homeOver, reduced, over]);
-  // The Pane's part is a transition, not a worklet style: React then always holds where it ends. With
-  // a worklet style, Reanimated 4.5.1 could put back the receded frame when the stack next changed,
-  // and the app stayed at 92% and dimmed.
-  const recedes = homeOver && !wide;
-  const transition = {
-    transitionDuration: reduced ? GLASS_MOTION.crossfade : recedes ? GLASS_MOTION.homeOver.in : GLASS_MOTION.homeOver.out,
-    transitionTimingFunction: recedes ? cubicBezier(0.215, 0.61, 0.355, 1) : cubicBezier(0.645, 0.045, 0.355, 1),
-  };
-  const recedeStyle = {
-    ...transition,
-    transitionProperty: ['transform', 'borderRadius'] as ('transform' | 'borderRadius')[],
-    borderRadius: recedes && !reduced ? theme.radius.hero : 0,
-    transform: [{ scale: recedes && !reduced ? GLASS_MOTION.homeOver.scale : 1 }],
-  };
-  const dimStyle = { ...transition, transitionProperty: 'opacity' as const, opacity: recedes ? (solid ? 1 : 0.5) : 0 };
-
   // Home's content keeps its final width; arriving from the left edge, it slides in with the edge.
   const contentStyle = useAnimatedStyle(() => ({ transform: [{ translateX: Math.min(0, edge.value - target) }] }));
   // Position lives only on the UI thread. React sets the width alone: if it also moved the view, its
@@ -161,12 +135,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
             ? [styles.stack, { width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
             : [styles.fill, stackStyle]}
         >
-          <Animated.View style={[styles.fill, recedeStyle]}>
-            <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
-            {wide ? null : <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: solid ? theme.colors.scrimSolid : theme.colors.scrim }, dimStyle]} />}
-          </Animated.View>
+          <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
         </Animated.View>
-        {wide ? null : <HomeOver over={over} width={frameWidth} reduced={reduced} />}
         {wide && !rail ? (
           <ColumnHandle
             inset={insets.left}
@@ -198,6 +168,5 @@ const styles = StyleSheet.create({
     position: 'absolute', top: 0, bottom: 0, overflow: 'hidden',
     elevation: 10, shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: -2, height: 0 },
   },
-  // Clipped, so the Pane's corners round as it recedes under Home.
   fill: { flex: 1, overflow: 'hidden' },
 });

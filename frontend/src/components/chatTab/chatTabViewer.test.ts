@@ -508,3 +508,21 @@ describe('a Session shown by the sidebar cursor (T-87)', () => {
     offStale();
   });
 });
+
+it('reads again when the tab finishes starting while a read is on its way', async () => {
+  const fake = host(3);
+  let say: (view: ChatTabView) => void = () => undefined;
+  fake.client.onState = callback => { say = callback; return () => undefined; };
+  // The host took this answer while the tab was starting, and the phone or desktop gets it last.
+  const { transcript: _, ...starting } = { ...fake.view(), status: 'starting' as const };
+  let release!: () => void;
+  fake.get.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(starting); }));
+  const viewer = new ChatTabViewer(fake.client, 'p');
+  viewer.subscribe(() => undefined);
+  say(fake.view());
+  release();
+  await settle();
+  await settle();
+  expect(viewer.snapshot().view?.status).toBe('idle');
+  expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
+});

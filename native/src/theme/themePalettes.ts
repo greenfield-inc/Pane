@@ -113,7 +113,9 @@ const CHAT_TOKENS = {
   foreground: '--color-text-primary',
   primary: '--color-button-primary-bg',
   onPrimary: '--color-button-primary-text',
-  muted: '--color-surface-secondary',
+  // What stands out from the page: loading bones, code, buttons. Five themes, Folio among them, paint
+  // surface-secondary as the page itself.
+  muted: '--color-surface-tertiary',
   mutedForeground: '--color-text-muted',
   border: '--color-border-primary',
   card: '--color-card-bg',
