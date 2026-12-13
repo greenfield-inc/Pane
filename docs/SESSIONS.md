@@ -160,6 +160,39 @@ the agent to finish its current reply, then restart its chat tab on the new laun
 with the new profile's photo; replies on either side keep the photo of the profile
 that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 
+**All machines** has both items too, by right-click or the row's **⋯** button, for
+this computer's Sessions, whichever machine the window shows, and for Sessions on your
+other computers. There the list is that computer's profiles, the change runs on it, and
+the sheet before a new conversation names the computer and the provider that gets the
+transcript. A window switched to that computer offers the same. The Session's computer
+decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request reached it:
+- your Tailscale login, while **This is my computer** is turned off for no saved computer.
+  The login doesn't say which computer is calling, so with one off it proves nothing; or
+- the token of a linked computer you marked: **This is my computer** is turned on for it
+  there. The mark covers the link it had then (`RemoteComputer.mineLink`: the client record
+  and its relay id). A link you haven't answered for, such as one made again, isn't covered:
+  Settings shows it as Not confirmed, with one click to confirm it and one to turn it off.
+  One another device made never is, so link the two directly.
+
+A linked computer calling with both needs a saved relay route here, and then either one.
+A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
+link's token. So while any computer is off, your other devices need their own mark to
+change profiles. Off lasts while the computer is saved here.
+
+Everyone else is refused: teammates, Read only devices, paired phones and connection
+codes (their token doesn't say whose device holds it), glasses, a browser, and a request
+that names an agent's tab. The Session's computer says yes or no when a computer connects
+(`MachineState.profileChanges`) and decides again on every request; on no, or from an older
+Pane, which says nothing, both items are disabled with the reason and nothing is sent. The
+answer is from the last connection, so after marking a computer restart Pane on it. A
+Read only computer's Sessions have no menu.
+
+Two limits. The host checks what a request states, not that a person saw the sheet: a
+program that holds your computer's token or Tailscale login and calls the API itself,
+naming no tab, looks the same as a click. And this guards the menu's commands only: a
+device with full access can already run commands on the computer
+([QR_PAIRING.md](QR_PAIRING.md)), so it doesn't contain one.
+
 - Between Claude profiles the switch happens at once and the conversation goes on
   (ACP `session/load` re-reads the Session folder's instructions, the profile's
   skills and its subagents); an Undo toast switches back. Reload always keeps the
@@ -177,8 +210,8 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 - The menu sends what the person saw: the Session's agent and profile, and whether
   the switch keeps the conversation. The host refuses a switch when either changed
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
-  agent the Session ran before, so a profile variant comes back too. Both commands
-  answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+  agent the Session ran before, so a profile variant comes back too. Reload sends the
+  agent and profile the person saw, checked the same way; from another computer it must.
 - Agents and scripts on that computer run the same switch and reload with
   `runpane sessions switch-profile --session <id|name> --profile <ref>` and
   `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
