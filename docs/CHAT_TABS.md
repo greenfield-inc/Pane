@@ -662,6 +662,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
   about 700 messages: **Earlier messages** pages older ones in
   (`chat-tab:history`) and drops the newest, **Newer messages** pages back
   down, and the jump-to-latest arrow returns to the live end.
+- When the agent starts again (a pause, a restart), an open chat with earlier
+  messages loaded reads the same number again from the new run. The newest
+  messages wait at most two seconds for them, then show without them.
 - Only the chat tab on screen renders. A hidden tab is unmounted; the five
   hidden most recently keep their newest 200 messages, and the rest hold no
   transcript. Showing a tab paints the messages it kept, then reads the newest
