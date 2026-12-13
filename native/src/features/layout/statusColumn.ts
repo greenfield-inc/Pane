@@ -73,3 +73,95 @@ export function stripBottom(controls: number): number {
 export function restsBesideColumn(top: number): boolean {
   return top < stripBottom(1);
 }
+
+/**
+ * Where the bottom zone rests: on the window's bottom edge, or just above the keyboard. Never lower
+ * than at rest, so it does not dip as the keyboard starts to rise.
+ */
+export function stripActionsBottom(keyboard: number): number {
+  'worklet';
+  return Math.max(STRIP_BOTTOM, keyboard + STRIP_GAP);
+}
+
+/**
+ * Whether one button above a keyboard `keyboard` points tall clears the control at the strip's top
+ * (`top` down a window `windowHeight` tall). A tall keyboard on a short display leaves no room: the
+ * button is left out then, instead of covering Back.
+ */
+export function fitsAboveKeyboard(windowHeight: number, keyboard: number, top: number): boolean {
+  if (keyboard <= 0) return true;
+  return windowHeight - stripActionsBottom(keyboard) - STRIP_BUTTON >= top + STRIP_BUTTON + STRIP_GAP;
+}
+
+/** A strip button's top and bottom edges, in points down the window. */
+export interface StripSource {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Where a strip button rests: the first control `offset` points under the window's top edge, or a
+ * bottom action whose lower edge is `offset` points above the window's bottom edge.
+ */
+export interface StripSlot {
+  edge: 'top' | 'bottom';
+  offset: number;
+}
+
+/**
+ * The slots of the strip's bottom zone at rest, with `group` actions in the capsule (one alone is a
+ * plain button): the button above the group (`more`) and each of the group's, top first.
+ */
+export function bottomSlots(group: number): { more: StripSlot; group: StripSlot[] } {
+  const groupHeight = group * STRIP_BUTTON;
+  return {
+    more: { edge: 'bottom', offset: STRIP_BOTTOM + (group > 0 ? groupHeight + STRIP_GAP : 0) },
+    group: Array.from({ length: group }, (_, index) => ({ edge: 'bottom' as const, offset: STRIP_BOTTOM + (group - 1 - index) * STRIP_BUTTON })),
+  };
+}
+
+/** The edges of the button in `slot`, down a window `windowHeight` tall. */
+export function slotSource(windowHeight: number, slot: StripSlot): StripSource {
+  if (slot.edge === 'top') return { top: slot.offset, bottom: slot.offset + STRIP_BUTTON };
+  return { top: windowHeight - slot.offset - STRIP_BUTTON, bottom: windowHeight - slot.offset };
+}
+
+/** Where a strip menu's card goes, and the point on it that it grows from. */
+export interface StripMenuPlace {
+  /** The card's top edge, down the window. */
+  top: number;
+  /** The most the card may be tall before its rows scroll. */
+  maxHeight: number;
+  /** The source button's centre, down the card: the menu grows out of it and shrinks back to it. */
+  originY: number;
+  /** Whether the card drops from its button (one in the window's top half) or rises from it. */
+  down: boolean;
+}
+
+/**
+ * Places a strip menu's card, `height` points tall, on the button that opened it, as the system's
+ * pull-down menu sits on its button: a button in the window's top half has the card's top edge on its
+ * own and the card drops from it; one in the bottom half has the card's bottom edge on its own and
+ * the card rises. A card with no room that way slides along until it fits: it never goes under the
+ * tall status column, which takes the taps on anything under it, nor past the strip's bottom margin.
+ */
+export function placeStripMenu(windowHeight: number, source: StripSource, height: number): StripMenuPlace {
+  const centre = (source.top + source.bottom) / 2;
+  const down = centre < windowHeight / 2;
+  const floor = windowHeight - STRIP_BOTTOM;
+  const ceiling = down ? Math.min(source.top, floor - STRIP_MENU_ROW * 2) : Math.min(STATUS_COLUMN_TALL, floor - STRIP_MENU_ROW * 2);
+  const maxHeight = floor - ceiling;
+  const tall = Math.min(height, maxHeight);
+  const wanted = down ? source.top : source.bottom - tall;
+  const top = Math.min(Math.max(wanted, ceiling), floor - tall);
+  return { top, maxHeight, originY: Math.min(Math.max(centre - top, 0), tall), down };
+}
+
+/** A strip menu row's least height: the system menu's 44pt row. */
+export const STRIP_MENU_ROW = 44;
+
+/** A badge shows at most two digits. */
+export function badgeCount(count: number): string | undefined {
+  if (count <= 0) return undefined;
+  return count > 99 ? '99+' : String(count);
+}

@@ -17,7 +17,7 @@ import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { approvalRowSpoken, ApprovalRowLines } from '@/features/approvals/ApprovalRowLines';
 import { autopilotEntries, autopilotRowState, startBlocked } from '@/features/autopilot/autopilot';
-import type { StripMenuItem } from '@/features/layout/StripMenu';
+import type { StripMenuItem } from '@/features/layout/StripMenuLayer';
 import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { Focusable } from '@/features/controller/Focusable';
@@ -28,6 +28,7 @@ import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
 import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { badgeCount } from '@/features/layout/statusColumn';
 import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineChips } from '@/features/machines/MachineChips';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
@@ -68,6 +69,9 @@ type HomeRow =
   | { kind: 'sidebar'; key: string; item: SidebarItem; previous: SidebarItem | undefined; first: boolean };
 
 const CLOSED: Record<SidebarSection, boolean> = { pinned: false, sessions: false, repositories: false, archived: false };
+
+/** How many of the last opened a held Recent button offers. */
+const RECENT_HELD = 5;
 
 const SECTION_ROWS: ReadonlyArray<{ section: Exclude<SidebarSection, 'pinned'>; title: string; icon: Pick<IconProps, 'ios' | 'android'> }> = [
   { section: 'sessions', title: 'Sessions', icon: { ios: 'bubble.left', android: 'chat_bubble' } },
@@ -594,6 +598,18 @@ export function HomeScreen() {
     { id: 'shortcuts', title: 'Shortcuts', ios: 'bolt', android: 'bolt', onPress: () => router.push('/settings/shortcuts') },
     { id: 'computers', title: 'Computers', ios: 'desktopcomputer', android: 'computer', onPress: () => router.push('/computers') },
   ];
+  // Held, New starts one kind or the other, and Recent opens one of the last few straight away.
+  const newHeld: StripMenuItem[] = [
+    { id: 'session', title: 'New Session', ios: 'bubble.left', android: 'chat_bubble', onPress: () => router.push({ pathname: '/new', params: { kind: 'session' } }) },
+    { id: 'pane', title: 'New Pane', ios: 'apple.terminal', android: 'terminal', onPress: () => router.push({ pathname: '/new', params: { kind: 'pane' } }) },
+  ];
+  const recentHeld: StripMenuItem[] = recentRows.slice(0, RECENT_HELD).map(row => ({
+    id: row.key,
+    title: row.type === 'pane' ? row.pane.name : row.session.name || 'Untitled',
+    ios: row.type === 'pane' ? 'apple.terminal' : 'bubble.left',
+    android: row.type === 'pane' ? 'terminal' : 'chat_bubble',
+    onPress: () => openRecentRow(row, profile.id, actions, sayOffline),
+  }));
   if (rail) {
     return (
       <HomeRail
@@ -622,6 +638,9 @@ export function HomeScreen() {
   return (
     <KeepsSidebar>
     <View style={[styles.fill, pageStyle(theme.colors, true), keptSidebar]}>
+      {/* Everything but the strip is in this view, which ends at the sidebar: padding alone does not hold back
+          what is placed on the root's edges (the search bar across all computers, the Undo toast). */}
+      <View style={styles.fill}>
       <BesideColumn>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <View
@@ -663,33 +682,6 @@ export function HomeScreen() {
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
       </BesideColumn>
-      {/* The iPhone Duo's sidebar: Settings under the status column; at the bottom Autopilot on its own, then New, search, Recent and History as one group. */}
-      <ControlStrip
-        // Autopilot on its own above the group, in its colour. It shows its state, and moves while there is
-        // something to know: a slow ring while Sentinel is on, a quick one and a count while it waits for an answer.
-        more={openAutopilot && autopilotState ? (
-          <StripButton
-            testID="home-strip-autopilot"
-            ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
-            android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
-            label={['Autopilot', autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'paused' ? 'paused' : autopilotState.kind === 'sentinel' ? 'Sentinel on' : 'running', autopilotNeeds > 0 ? `${autopilotNeeds} waiting for you` : null].filter(Boolean).join(', ')}
-            fill={autopilotState.kind === 'start' ? undefined : theme.colors.autopilot}
-            tint={theme.colors.autopilot}
-            badge={autopilotNeeds > 0 ? String(autopilotNeeds) : undefined}
-            pulse={autopilotNeeds > 0 ? 'urgent' : autopilotState.kind === 'sentinel' ? 'calm' : undefined}
-            held={autopilotHeld}
-            onPress={openAutopilot}
-          />
-        ) : undefined}
-        group={[
-          canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} onPress={() => router.push('/new')} /> : null,
-          <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
-          <StripButton key="recent" testID="home-strip-recent" ios="clock" android="schedule" label="Recent" onPress={() => router.push('/recent')} />,
-          <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,
-        ]}
-      >
-        <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" held={settingsHeld} onPress={() => router.push('/settings')} />
-      </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (
         <>
@@ -712,6 +704,34 @@ export function HomeScreen() {
       )}
       {all ? <HomeBottomBar query={query} onQuery={setQuery} canCreate={canCreate} /> : null}
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={bottomBarHeight(insets.bottom) + 8} />
+      </View>
+      {/* The iPhone Duo's sidebar: Settings under the status column; at the bottom Autopilot on its own, then New, search, Recent and History as one group. */}
+      <ControlStrip
+        // Autopilot on its own above the group, in its colour. It shows its state, and moves while there is
+        // something to know: a slow ring while Sentinel is on, a quick one and a count while it waits for an answer.
+        more={openAutopilot && autopilotState ? (
+          <StripButton
+            testID="home-strip-autopilot"
+            ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
+            android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
+            label={['Autopilot', autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'paused' ? 'paused' : autopilotState.kind === 'sentinel' ? 'Sentinel on' : 'running', autopilotNeeds > 0 ? `${autopilotNeeds} waiting for you` : null].filter(Boolean).join(', ')}
+            fill={autopilotState.kind === 'start' ? undefined : theme.colors.autopilot}
+            tint={theme.colors.autopilot}
+            badge={badgeCount(autopilotNeeds)}
+            pulse={autopilotNeeds > 0 ? 'urgent' : autopilotState.kind === 'sentinel' ? 'calm' : undefined}
+            held={autopilotHeld}
+            onPress={openAutopilot}
+          />
+        ) : undefined}
+        group={[
+          canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} held={newHeld} onPress={() => router.push('/new')} /> : null,
+          <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
+          <StripButton key="recent" testID="home-strip-recent" ios="clock" android="schedule" label="Recent" held={recentHeld} onPress={() => router.push('/recent')} />,
+          <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,
+        ]}
+      >
+        <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" held={settingsHeld} onPress={() => router.push('/settings')} />
+      </ControlStrip>
     </View>
     </KeepsSidebar>
   );

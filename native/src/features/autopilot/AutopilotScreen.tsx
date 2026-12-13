@@ -246,7 +246,8 @@ function StripWalkControl({ snapshot }: { snapshot: AutopilotSnapshot }) {
   const control = paused ? goOn : pause;
   return (
     <StripButton testID={paused ? 'autopilot-go-on' : 'autopilot-pause'} label={paused ? 'Go on' : 'Pause'}
-      ios={paused ? 'play' : 'stop'} android={paused ? 'play_arrow' : 'stop'} tint={paused ? colors.accentText : undefined}
+      // A symbol alone has to say it: a square reads as Stop, and this pauses.
+      ios={paused ? 'play' : 'pause'} android={paused ? 'play_arrow' : 'pause'} tint={paused ? colors.accentText : undefined}
       disabled={control.isPending}
       onPress={() => control.mutate([], { onError: error => toastFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })} />
   );

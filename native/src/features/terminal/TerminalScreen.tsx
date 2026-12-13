@@ -63,7 +63,7 @@ import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { ColumnActive } from '../controller/focusContext';
 import { requestChatSettings } from '../chatTab/chatSettingsRequest';
-import type { StripMenuItem } from '../layout/StripMenu';
+import type { StripMenuItem } from '../layout/StripMenuLayer';
 import { Focusable } from '../controller/Focusable';
 import { KeyPad } from '../controller/KeyPad';
 import { rumbleOnConfirm } from '../controller/rumble';

@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDaemon } from '@/daemon';
 import { BesideColumn } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
-import { StripMenu, type StripMenuItem } from '@/features/layout/StripMenu';
+import type { StripMenuItem } from '@/features/layout/StripMenuLayer';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Text } from '@/ui';
 
@@ -59,7 +59,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onN
   };
   const items: StripMenuItem[] = [
     ...(menu ?? []),
-    ...(onClearScrollback ? [{ id: 'clear', title: 'Clear scrollback', ios: 'clear' as const, android: 'clear_all' as const, onPress: onClearScrollback }] : []),
+    ...(onClearScrollback ? [{ id: 'clear', title: 'Clear scrollback', ios: 'clear' as const, android: 'clear_all' as const, destructive: true, onPress: onClearScrollback }] : []),
     { id: 'settings', title: 'Settings', ios: 'gearshape', android: 'settings', onPress: () => router.push('/settings') },
   ];
 
@@ -121,7 +121,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onN
             <Icon ios="ellipsis" android="more_horiz" size={20} color={colors.textSecondary} />
           </Pressable>}
         </View>
-        {/* Everywhere but the iPhone Duo the menu is a sheet; there it opens beside its strip button (StripMenu). */}
+        {/* Everywhere but the iPhone Duo the menu is a sheet; there it opens out of its strip button (`menu` on StripButton). */}
         <ComposerSheet
           visible={menuOpen && !strip}
           onClose={() => setMenuOpen(false)}
@@ -142,20 +142,25 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onN
       </BesideColumn>
       {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the menu, then the chat's model, a new tab and Home as one group. */}
       <ControlStrip
-        more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
+        more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" menu={items} menuTestID="terminal-menu" />}
         group={[
           onModel ? <StripButton key="model" testID="terminal-model" ios="slider.horizontal.3" android="tune" label="Model and options" onPress={onModel} /> : null,
           onNewTab ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onNewTab} /> : null,
-          wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={() => (homeOver ? setHomeOver(true) : router.dismissTo('/'))} />,
+          wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" held={HOME_HELD} onPress={() => (homeOver ? setHomeOver(true) : router.dismissTo('/'))} />,
         ]}
       >
         {showsBack ? <StripBack testID="terminal-back" label={homeOver ? 'Home' : paneName ? `Back from ${paneName}` : 'Back'} onPress={() => (homeOver ? setHomeOver(true) : router.back())} /> : null}
       </ControlStrip>
-      {strip ? <StripMenu testID="terminal-menu" visible={menuOpen} onClose={() => setMenuOpen(false)} items={items} /> : null}
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
 }
+
+/** Held, the sidebar's Home button goes straight to Home's two lists. */
+const HOME_HELD: readonly StripMenuItem[] = [
+  { id: 'recent', title: 'Recent', ios: 'clock', android: 'schedule', onPress: () => router.push('/recent') },
+  { id: 'history', title: 'History', ios: 'tray.full', android: 'inventory_2', onPress: () => router.push('/history') },
+];
 
 const styles = StyleSheet.create({
   // One fixed box, so the title doesn't shift while the machine list loads.

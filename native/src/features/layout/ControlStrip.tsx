@@ -1,15 +1,15 @@
 import * as Haptics from 'expo-haptics';
 import { useIsFocused } from 'expo-router';
-import { createContext, Fragment, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { createContext, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
+import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
-import { useTheme } from '@/theme';
+import { symbolOn, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text, useGlass, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
-import { STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING } from './statusColumn';
+import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
 
 /** What a screen puts in the strip. */
 interface StripContent {
@@ -25,22 +25,18 @@ interface StripContent {
  * Where the strip is drawn in a window whose sides are padded as a whole (the unfolded iPhone Duo):
  * a screen there stops short of the status column, and a view outside its parent takes no taps. So
  * `WideFrame` holds the strip over the padding (`StripHost`) and the open screen hands it its
- * buttons, and a menu to draw over the whole window.
+ * buttons. The strip draws its buttons' menus, so there they cover the whole window.
  */
 interface StripStore {
   show(id: string, content: StripContent | null): void;
-  cover(id: string, overlay: ReactNode | null): void;
   subscribe(listener: () => void): () => void;
   content(): StripContent | null;
-  overlay(): ReactNode | null;
 }
 
 function createStripStore(): StripStore {
   const shown = new Map<string, StripContent>();
-  const covers = new Map<string, ReactNode>();
   const listeners = new Set<() => void>();
   let content: StripContent | null = null;
-  let overlay: ReactNode | null = null;
   const changed = () => {
     for (const listener of listeners) listener();
   };
@@ -52,18 +48,11 @@ function createStripStore(): StripStore {
       content = [...shown.values()].at(-1) ?? null;
       changed();
     },
-    cover(id, next) {
-      covers.delete(id);
-      if (next !== null) covers.set(id, next);
-      overlay = [...covers.values()].at(-1) ?? null;
-      changed();
-    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     content: () => content,
-    overlay: () => overlay,
   };
 }
 
@@ -110,21 +99,6 @@ function Hosted({ store, content }: { store: StripStore; content: StripContent }
 }
 
 /**
- * Draws `overlay` over the whole window where the strip is the window's own, and says so: there a
- * screen ends at the sidebar, and its menu covers the sidebar. False where the screen fills the
- * window and draws the overlay itself.
- */
-export function useWindowOverlay(overlay: ReactNode | null): boolean {
-  const store = use(StripStoreContext);
-  const id = useId();
-  useEffect(() => {
-    store?.cover(id, overlay);
-  });
-  useEffect(() => () => store?.cover(id, null), [store, id]);
-  return store !== null;
-}
-
-/**
  * The window's own strip, for `WideFrame`: drawn over the padding beside the screens in `children`,
  * with the buttons of the one that has focus. With `enabled` off it only renders `children`; the tree
  * keeps its shape either way, so folding remounts nothing.
@@ -141,73 +115,86 @@ export function StripHost({ enabled, children }: { enabled: boolean; children: R
 
 function HostedStrip({ store }: { store: StripStore }) {
   const content = useSyncExternalStore(store.subscribe, store.content);
-  const overlay = useSyncExternalStore(store.subscribe, store.overlay);
-  return (
-    <>
-      {content === null ? null : <Zones content={content} top={STRIP_TOP_INNER} />}
-      {overlay}
-    </>
-  );
+  return content === null ? null : <Zones content={content} top={STRIP_TOP_INNER} />;
 }
 
 const InGroup = createContext(false);
-/** Opens a held button's menu: the strip draws it, over the screen. */
-const HoldMenu = createContext<(items: readonly StripMenuItem[]) => void>(() => undefined);
+/** Where the button rests in the strip: its menu opens from there. */
+const Slot = createContext<StripSlot>({ edge: 'bottom', offset: STRIP_BOTTOM });
+/** A button's menu, and where the button is. */
+interface OpenMenu {
+  items: readonly StripMenuItem[];
+  slot: StripSlot;
+  testID?: string;
+}
+/** Opens a button's menu: the strip draws it, over the screen. */
+const OpensMenu = createContext<(menu: OpenMenu) => void>(() => undefined);
 
 /** The strip's two ends: `top` under the status column, the actions at the bottom, above the keyboard. */
 function Zones({ content, top }: { content: StripContent; top: number }) {
-  const keyboardUp = useKeyboardUp();
+  const keyboardEnd = useKeyboardEnd();
+  const keyboardUp = keyboardEnd > 0;
   const keyboard = useKeyboardHeight();
-  const bottom = useAnimatedStyle(() => ({ bottom: keyboard.value > 0 ? keyboard.value + STRIP_GAP : STRIP_BOTTOM }));
-  const [held, setHeld] = useState<readonly StripMenuItem[] | null>(null);
+  const window = useWindowDimensions();
+  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(keyboard.value) }));
+  const [menu, setMenu] = useState<OpenMenu | null>(null);
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
+  // A tall keyboard on a short display leaves no room between it and the top control: no button then, instead of one over Back.
+  const more = fitsAboveKeyboard(window.height, keyboardEnd, top) ? content.more : null;
+  // Where each button rests with the keyboard down: a menu takes the keyboard down as it opens.
+  const slots = bottomSlots(group.length);
   return (
-    <HoldMenu value={setHeld}>
-      <View testID="control-strip" pointerEvents="box-none" style={[styles.zone, { top }]}>{content.top}</View>
+    <OpensMenu value={setMenu}>
+      <View testID="control-strip" pointerEvents="box-none" style={[styles.zone, { top }]}>
+        <Slot value={{ edge: 'top', offset: top }}>{content.top}</Slot>
+      </View>
       <Animated.View testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]}>
-        {content.more}
-        {keyboardUp ? null : group.length > 1 ? <Group>{group}</Group> : group[0]}
+        <Slot value={slots.more}>{more}</Slot>
+        {keyboardUp ? null : group.length > 1 ? <Group slots={slots.group}>{group}</Group> : <Slot value={slots.group[0] ?? slots.more}>{group[0]}</Slot>}
       </Animated.View>
-      {held ? <StripMenuLayer testID="strip-hold-menu" items={held} onClose={() => setHeld(null)} /> : null}
-    </HoldMenu>
+      {menu ? <StripMenuLayer testID={menu.testID} items={menu.items} source={slotSource(window.height, menu.slot)} onClose={() => setMenu(null)} /> : null}
+    </OpensMenu>
   );
 }
 
 /** Related actions as one glass capsule, the way the system groups a toolbar's buttons. */
-function Group({ children }: { children: readonly ReactNode[] }) {
+function Group({ children, slots }: { children: readonly ReactNode[]; slots: readonly StripSlot[] }) {
   const { colors } = useTheme();
   const glass = useGlass();
   return (
     <View style={[styles.group, glass.style, { shadowColor: colors.text }]}>
-      <InGroup value>{children.map((node, index) => <Fragment key={index}>{node}</Fragment>)}</InGroup>
+      <InGroup value>{children.map((node, index) => <Slot key={index} value={slots[index] ?? slots[0]}>{node}</Slot>)}</InGroup>
     </View>
   );
 }
 
-function useKeyboardUp(): boolean {
-  const [up, setUp] = useState(() => Keyboard.isVisible());
+/** The height the keyboard is at or on its way to, and 0 while it is down or on its way down. */
+function useKeyboardEnd(): number {
+  const [end, setEnd] = useState(() => (Keyboard.isVisible() ? Keyboard.metrics()?.height ?? 1 : 0));
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardWillShow', () => setUp(true));
-    const hide = Keyboard.addListener('keyboardWillHide', () => setUp(false));
+    // iOS says where the keyboard is going before it moves, and again when its height changes (the bar of suggestions).
+    const show = Keyboard.addListener('keyboardWillShow', event => setEnd(Math.max(1, event.endCoordinates.height)));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setEnd(0));
     return () => {
       show.remove();
       hide.remove();
     };
   }, []);
-  return up;
+  return end;
 }
 
 /**
  * One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. In
  * the bottom group it is a plain symbol on the group's capsule.
  */
-export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, pulse, held }: {
+export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, pulse, held, menu, menuTestID }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
   label: string;
   hint?: string;
-  onPress: () => void;
+  /** What a tap does. Left out for a button whose tap opens `menu`. */
+  onPress?: () => void;
   onLongPress?: () => void;
   testID?: string;
   disabled?: boolean;
@@ -221,31 +208,45 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   badge?: string;
   /** A ring in the fill's colour that breathes while the feature is at work (`calm`) or beats while it waits for the person (`urgent`). Still with Reduce Motion on. */
   pulse?: 'calm' | 'urgent';
-  /** More about the button, as a menu that opens when it is held. */
+  /**
+   * More about the button, as a menu that opens out of it when it is held. VoiceOver, Switch Control
+   * and Voice Control get the same rows as the button's actions.
+   */
   held?: readonly StripMenuItem[];
+  /** For the "…" button: the menu a tap opens out of it. */
+  menu?: readonly StripMenuItem[];
+  /** The opened menu's `testID`; its rows are `<menuTestID>-<id>`. */
+  menuTestID?: string;
 }) {
   const { colors } = useTheme();
   const glass = useGlass();
   const grouped = use(InGroup);
-  const openHeld = use(HoldMenu);
-  const hold = held && held.length > 0 ? () => {
+  const openMenu = use(OpensMenu);
+  const slot = use(Slot);
+  const more = held && held.length > 0 ? held : undefined;
+  const hold = more ? () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    openHeld(held);
+    openMenu({ items: more, slot, testID: menuTestID ?? 'strip-hold-menu' });
   } : onLongPress;
+  const press = menu ? () => openMenu({ items: menu, slot, testID: menuTestID }) : onPress;
   return (
     <Pressable
       testID={testID}
       accessibilityRole={checked === undefined ? 'button' : 'switch'}
       accessibilityLabel={label}
-      accessibilityHint={hint ?? (held && held.length > 0 ? 'Hold for more' : undefined)}
+      accessibilityHint={hint}
       accessibilityState={checked === undefined ? { disabled } : { checked, disabled }}
+      // What holding the button offers is, for VoiceOver, Switch Control and Voice Control, the button's
+      // own actions: they are read as "actions available" and picked without a hold.
+      accessibilityActions={more?.map(item => ({ name: item.id, label: item.title }))}
+      onAccessibilityAction={more ? event => more.find(item => item.id === event.nativeEvent.actionName)?.onPress() : undefined}
       disabled={disabled}
-      onPress={onPress}
+      onPress={press}
       onLongPress={hold}
       style={({ pressed }) => [styles.button, grouped ? null : [styles.round, glass.style, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}
     >
       {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
-      <Icon ios={ios} android={android} size={20} color={fill ? '#fff' : tint ?? colors.text} />
+      <Icon ios={ios} android={android} size={20} color={fill ? symbolOn(fill) : tint ?? colors.text} />
       {badge ? (
         <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
           <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
