@@ -17,11 +17,12 @@ const places = new Map<string, HomePlace>();
  * machine opens. The list starts at its saved place and is put back there as rows arrive, until it
  * has been in view for a moment or the person scrolls it. A drag says so itself; once the list has
  * settled, so does any report from somewhere else (a controller, a mouse, a screen reader). That is
- * the place from then on. `list` names the list; undefined while searching, whose results have no
+ * the place from then on. While Home is stepped back behind a sheet, rows that arrive measure short
+ * and the list corrects itself once Home is full size, so then only a drag counts. `list` names the list; undefined while searching, whose results have no
  * place to keep. Legend List's own `maintainVisibleContentPosition` isn't enough: it keeps the rows
  * on screen, which aren't the ones the person left while some are still missing.
  */
-export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys, inView }: { list: string | undefined; keys: readonly string[]; inView: boolean }) {
+export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys, inView, steppedBack }: { list: string | undefined; keys: readonly string[]; inView: boolean; steppedBack: boolean }) {
   // React Compiler can't see `places` change, so it would start a list drawn again (Home back from
   // its rail) at the place it read the first time.
   'use no memo';
@@ -35,6 +36,7 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
   const stoppedShort = useRef(false);
   const placed = useRef('');
   const searched = useRef(false);
+  const small = useRef(false);
   const order = JSON.stringify(keys);
 
   /** Takes the list's position as the person's, unless it is where holding the place puts it. */
@@ -51,7 +53,7 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     clearTimeout(settling.current);
     settling.current = setTimeout(() => {
       settling.current = undefined;
-      if (held.current) read();
+      if (held.current && !small.current) read();
     }, SETTLE_MS);
   };
   const putBack = () => {
@@ -91,6 +93,12 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
       settle();
     } else putBack();
   }, [list, order]);
+  // After the rows' effect, which forgets the height of a list just replaced.
+  useEffect(() => {
+    const landed = small.current && !steppedBack;
+    small.current = steppedBack;
+    if (landed && held.current) putBack();
+  }, [steppedBack]);
 
   // With none of its rows listed, the list starts at the top.
   const row = rowToHold(list === undefined ? undefined : places.get(list), keys);
@@ -109,7 +117,7 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     },
     onScroll: (offset: number) => {
       latest.current.offset = offset;
-      if (!held.current || settling.current === undefined) read();
+      if (!held.current || (settling.current === undefined && !small.current)) read();
     },
   };
 }

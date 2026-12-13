@@ -143,7 +143,7 @@ export function HomeScreen() {
   const focusList = useFocusList(listRef);
   const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);
   const place = `${all ? 'all' : currentKey}:${filter}`;
-  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused });
+  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
 
   // The rail's counts, Autopilot and recent rows are read only while it shows.
   const autopilot = useAutopilot();
