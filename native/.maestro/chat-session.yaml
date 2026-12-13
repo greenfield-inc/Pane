@@ -31,6 +31,12 @@ name: Session chat
 - tapOn: "Worked for .* · .*"
 - assertVisible:
     id: chat-step-explore
+# A long press on a message offers Copy and Select text.
+- longPressOn:
+    id: chat-reply
+- assertVisible: "Select text"
+- tapOn: "Copy"
+- assertVisible: "Copied"
 # The Session's Panes open from its ••• menu.
 - tapOn:
     id: terminal-more

@@ -18,16 +18,16 @@ describe('phone chat rows', () => {
   it('folds a finished turn to one row and opens it on request (D-192)', () => {
     const turns = chatTurns(messages, { running: false });
     const folded = chatRows(turns, { open: new Set(), now: new Date(2026, 10, 5), locale: 'en-US' });
-    expect(folded.map(row => row.kind)).toEqual(['user', 'fold', 'text', 'copy']);
+    expect(folded.map(row => row.kind)).toEqual(['user', 'fold', 'text']);
     // D-202: the latest turn says when it finished.
     const folded1 = folded[1];
     expect(folded1.kind === 'fold' && folded1.summary.replace(/\s/g, ' ')).toMatch(/^Worked for 2m 40s · Nov 3, \d{1,2}:\d{2} [AP]M$/);
     expect(folded1).toMatchObject({ open: false, running: false });
     const opened = chatRows(turns, { open: new Set([turns[0].id]) });
-    expect(opened.map(row => row.kind)).toEqual(['user', 'fold', 'steps', 'steps', 'text', 'copy']);
+    expect(opened.map(row => row.kind)).toEqual(['user', 'fold', 'steps', 'steps', 'text']);
     // D-182: a finished response copies as the agent's text only, not its activity lines.
     const copy = opened.at(-1);
-    expect(copy?.kind === 'copy' && copy.text).toBe('Three rebased cleanly.');
+    expect(copy?.kind === 'text' && copy.copy).toBe('Three rebased cleanly.');
   });
 
   it('says what a running turn is doing in one row', () => {
@@ -74,7 +74,7 @@ describe('phone chat rows', () => {
       notice: text => (text.startsWith('[Pane · Start]') ? 'You pressed Start' : undefined),
     });
     // A finished response ends with its copy row (D-140).
-    expect(rows.map(row => row.kind)).toEqual(['notice', 'text', 'block', 'text', 'copy']);
+    expect(rows.map(row => row.kind)).toEqual(['notice', 'text', 'block', 'text']);
     expect(rows[0]).toMatchObject({ text: 'You pressed Start' });
     expect(rows[2]).toMatchObject({ language: 'autopilot-items', content: 'q14\n' });
     expect(new Set(rows.map(row => row.key)).size).toBe(rows.length);
@@ -88,9 +88,9 @@ describe('streaming', () => {
     const before = chatRows(chatTurns([...next, { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: 'Push' }] }], { running: true }), { open });
     const turns = chatTurns([...next, { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: 'Pushing.' }] }], { running: true });
     const after = chatRows(turns, { open });
-    // The finished turn's rows: its message, fold, reply and copy row.
-    expect(after.slice(0, 4).map(row => row.kind)).toEqual(['user', 'fold', 'text', 'copy']);
-    after.slice(0, 4).forEach((row, index) => expect(row).toBe(before[index]));
+    // The finished turn's rows: its message, fold and reply.
+    expect(after.slice(0, 3).map(row => row.kind)).toEqual(['user', 'fold', 'text']);
+    after.slice(0, 3).forEach((row, index) => expect(row).toBe(before[index]));
     expect(after.find(row => row.key === 'a2:0')).toMatchObject({ kind: 'text', text: 'Pushing.' });
     const opened = chatRows(turns, { open: new Set([turns[0].id]) });
     expect(opened[1]).toMatchObject({ kind: 'fold', open: true });
@@ -104,7 +104,7 @@ describe('hidden lines', () => {
       { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Checked in: nothing new.' }] },
     ];
     const rows = chatRows(chatTurns(messages, { running: false }), { open: new Set(), notice: text => (text.startsWith('[Pane · Sentinel check]') ? '' : undefined) });
-    expect(rows.map(row => row.kind)).toEqual(['text', 'copy']);
+    expect(rows.map(row => row.kind)).toEqual(['text']);
   });
 });
 
@@ -142,11 +142,11 @@ describe('approvals in a Session’s chat', () => {
   });
 
   it('puts one after the turn it was asked in, and an older one first', () => {
-    expect(keys([asked('old', started - 1), asked('new', started + 1)])).toEqual(['approval:old', 'user', 'fold', 'text', 'copy', 'approval:new']);
+    expect(keys([asked('old', started - 1), asked('new', started + 1)])).toEqual(['approval:old', 'user', 'fold', 'text', 'approval:new']);
   });
 
   it('leaves out one from before the loaded turns until they load', () => {
-    expect(keys([asked('old', started - 1)], { hasEarlier: true })).toEqual(['user', 'fold', 'text', 'copy']);
+    expect(keys([asked('old', started - 1)], { hasEarlier: true })).toEqual(['user', 'fold', 'text']);
   });
 
   it('puts them last when no turn has a time, and alone in an empty chat', () => {
