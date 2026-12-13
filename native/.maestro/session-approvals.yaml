@@ -19,13 +19,14 @@ name: Answer a Session's approvals in place
     id: session-segment-approvals
 - extendedWaitUntil:
     visible:
-      id: answer-card-demo-q-colors
+      id: answer-card-demo-ap-q5
     timeout: 10000
 
 # Words of your own are typed in the composer, which names the question, and stay on the card.
 - tapOn:
     id: answer-own-0
-    index: 0
+    childOf:
+      id: answer-card-demo-ap-q5
 - extendedWaitUntil:
     visible:
       id: answer-target
@@ -38,26 +39,27 @@ name: Answer a Session's approvals in place
 # A pick, sent and undone: the pick is back on the card.
 - tapOn:
     id: answer-own-0
-    index: 0
+    childOf:
+      id: answer-card-demo-ap-q5
 - eraseText: 40
 - tapOn:
     id: answer-cancel
-- tapOn: "Design-system tokens, recommended"
+- tapOn: "Account menu, recommended"
 - tapOn:
-    id: answer-send-demo-q-colors
+    id: answer-send-demo-ap-q5
     waitToSettleTimeoutMs: 50
 - tapOn:
     text: Undo
     waitToSettleTimeoutMs: 50
 - extendedWaitUntil:
     visible:
-      id: answer-send-demo-q-colors
+      id: answer-send-demo-ap-q5
     timeout: 5000
 - tapOn:
-    id: answer-send-demo-q-colors
+    id: answer-send-demo-ap-q5
 - extendedWaitUntil:
     visible:
-      id: answered-row-demo-q-colors
+      id: answered-row-demo-ap-q5
     timeout: 15000
 
 # Everything else the Session holds is in the ••• menu.

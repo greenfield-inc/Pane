@@ -7,7 +7,7 @@ import { useNotifyCommand } from '@/features/notify/hooks';
 import { isReply } from '@/features/notify/notifyQuestions';
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 import { failureHaptic, toastFailure } from '@/ui';
-import { showToast } from '@/ui/toast';
+import { dismissToast, showToast } from '@/ui/toast';
 
 /** How long a computer holds an answer before its agent gets it (NOTIFY_UNDO_MS in its notifyQueue.ts). */
 const UNDO_MS = 3_000;
@@ -25,7 +25,10 @@ export function useSendAnswer(item: NotifyItem, reply: ApprovalReply) {
     command.mutateAsync([notifyAnswerCommand(item, answer)]).then(() => {
       reply.clear(sent);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      if (!isReply(answer)) showToast({ message: `Sent to ${item.source.session?.name ?? item.source.name}`, tone: 'success', duration: UNDO_MS, action: { label: 'Undo', onPress: undo } });
+      if (isReply(answer)) return;
+      const toast = showToast({ message: `Sent to ${item.source.session?.name ?? item.source.name}`, tone: 'success', duration: UNDO_MS, action: { label: 'Undo', onPress: undo } });
+      // A sheet opening over the toast starts its time again; its Undo must not outlast the computer's hold.
+      setTimeout(() => dismissToast(toast), UNDO_MS);
     }, (error: unknown) => {
       failureHaptic();
       toastFailure('Your answer wasn’t sent', error);
