@@ -1,5 +1,6 @@
 import { useDaemon } from '@/daemon';
 import type { AllMachinesFeed } from '@/features/allMachines/AllMachinesRows';
+import { activityNow } from '@/features/allMachines/machineSnapshotRead';
 import { useOtherMachines } from '@/features/allMachines/useOtherMachines';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
@@ -26,7 +27,7 @@ export function useCurrentMachine({ name, unreachable = false, retry }: { name?:
     name: name ?? profile.label,
     // Approvals still list when only the Panes read failed.
     snapshot: projects.data || permissions.data || notify.data
-      ? { projects: projects.data ?? [], statuses: statuses.data, permissions: permissions.data, notify: notify.data, sessions: sessions.data?.sessions, activity: activity.data, ...(sessions.isError && !sessions.unavailable ? { missed: ['sessions' as const] } : {}) }
+      ? { projects: projects.data ?? [], statuses: statuses.data, permissions: permissions.data, notify: notify.data, sessions: sessions.data?.sessions, activity: activityNow(activity), ...(sessions.isError && !sessions.unavailable ? { missed: ['sessions' as const] } : {}) }
       : undefined,
     offlineSince: unreachable ? projects.dataUpdatedAt : undefined,
     // Wait for statuses too, so dots don't flip from "No agent" to their real status.

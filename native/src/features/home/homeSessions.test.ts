@@ -4,6 +4,7 @@ import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 
 import type { MachineFeed } from '@/features/allMachines/allMachinesList';
+import { activityNow } from '@/features/allMachines/machineSnapshotRead';
 
 import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, rowPreview, rowSpoken, rowTime } from './homeSessions';
 
@@ -97,6 +98,14 @@ describe('homeSessions', () => {
     expect(homeSessions([answered]).rows.filter(row => row.working).map(row => row.session.id)).toEqual(['a']);
   });
 
+  it('goes by the Panes\' statuses once the read of who works fails, not by its last answer', () => {
+    const last = [{ sessionId: 'b', state: 'working' as const, workingPanes: 0 }];
+    const working = (isError: boolean) => homeSessions([{ ...studio, snapshot: { ...studio.snapshot!, activity: activityNow({ isError, data: last }) } }])
+      .rows.filter(row => row.working).map(row => row.session.id);
+    expect(working(false)).toEqual(['b']);
+    expect(working(true)).toEqual(['a', 'c']);
+  });
+
   it('times a row by its agent\'s last reply when that is newer than its latest message, as after a cut-off turn', () => {
     const cutOff = session('a', 'Cut off', { latestMessage: { text: 'Yesterday\'s news', at: ago(24 * 60) }, agentRepliedAt: ago(1) });
     const other = session('b', 'Other', { latestMessage: { text: 'Hi', at: ago(60) } });
@@ -110,6 +119,13 @@ describe('homeSessions', () => {
     const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [quiet, other] } }]);
     expect(rows.map(row => row.session.name)).toEqual(['Other', 'Quiet']);
     expect(rowSpoken(rows[1], undefined, NOW)).toContain('Quiet, Pinned');
+  });
+
+  it('goes by the last change on a computer too old to report replies', () => {
+    const busy = session('a', 'Busy', { createdAt: ago(60 * 24 * 40), updatedAt: ago(3) });
+    const idle = session('b', 'Idle', { createdAt: ago(60 * 24), updatedAt: ago(60 * 5) });
+    const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [idle, busy] } }]);
+    expect(rows.map(row => [row.session.name, row.at])).toEqual([['Busy', NOW - 3 * 60_000], ['Idle', NOW - 300 * 60_000]]);
   });
 
   it('keeps an offline machine\'s rows and counts, but not unread or working', () => {
@@ -188,7 +204,10 @@ describe('offlineWords', () => {
   const seen = (name: string) => ({ name, snapshot, offlineSince: NOW - 5 * 60_000 });
   const never = (name: string) => ({ name, snapshot: undefined, offlineSince: 0 });
   it('names every machine, and promises only what it last sent', () => {
-    expect(offlineWords([seen('A')], NOW)).toEqual({ title: 'A is offline.', text: 'Its Sessions show what it last sent, 5 min ago.' });
+    expect(offlineWords([seen('A')], NOW)).toEqual({ title: 'A is offline.', text: expect.stringMatching(/^Its Sessions show what it last sent, at 0?1:55.*\.$/) as string });
+    // The same words a minute later, so a screen reader isn't told again.
+    expect(offlineWords([seen('A')], NOW + 60_000)).toEqual(offlineWords([seen('A')], NOW));
+    expect(offlineWords([{ ...seen('A'), offlineSince: NOW - 24 * 60 * 60_000 }], NOW).text).toMatch(/last sent, yesterday at 0?2:00/);
     expect(offlineWords([never('A')], NOW).text).toBe('Its Sessions show here once it answers.');
     expect(offlineWords([seen('A'), seen('B'), seen('C')], NOW)).toEqual({ title: 'A, B and C are offline.', text: 'Their Sessions show what they last sent.' });
     expect(offlineWords([seen('A'), never('B')], NOW).text).toBe('Their Sessions show what each last sent, if anything.');
