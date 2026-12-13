@@ -13,8 +13,8 @@ export type ProfilePictures = Pick<ProfilePhotos, 'profiles'>;
  */
 export const picturesMayCome = (error: Error | null): boolean => !channelUnavailable(error) && !error?.message.includes('Profiles is off on this computer');
 
-/** How long until New asks for the pictures again, or false. A read that failed isn't "no pictures"; an empty answer is. */
-export const picturesRetryMs = (error: Error | null): number | false => (error && picturesMayCome(error) ? 15_000 : false);
+/** How long until New asks for the pictures again, or false: less often after a few failures. A read that failed isn't "no pictures"; an empty answer is. */
+export const picturesRetryMs = (error: Error | null, failures = 1): number | false => (error && picturesMayCome(error) ? (failures < 5 ? 15_000 : 5 * 60_000) : false);
 
 /**
  * A profile's picture as SVG text, or undefined, which draws its initials: the pictures haven't come
@@ -32,6 +32,9 @@ export function profilePicture(pictures: ProfilePictures | undefined, profileRef
     return undefined;
   }
 }
+
+/** An attribute that points at another part, under any of the names it has. */
+const isLink = (key: string) => /href$/i.test(key);
 
 /** Far more than a face needs, and quick to draw. */
 const MAX_REPEATED_ELEMENTS = 10_000;
@@ -56,14 +59,14 @@ export function drawsQuickly(svg: string): boolean {
     }
     const values = [...attributes.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/g)].map(([, key = '', double, single]) => ({ key, value: double ?? single ?? '' }));
     // A name spelled with character references can't be followed here.
-    if (values.some(({ key, value }) => (key === 'id' || key === 'href' || key.endsWith(':href')) && value.includes('&'))) return false;
+    if (values.some(({ key, value }) => (key === 'id' || isLink(key)) && value.includes('&'))) return false;
     open.push(values.find(({ key }) => key === 'id')?.value);
     const inside = open.filter(id => id !== undefined);
     for (const id of inside) sizes.set(id, (sizes.get(id) ?? 0) + 1);
     if (name === 'use') {
       for (const id of inside) using.add(id);
       for (const { key, value } of values) {
-        if (key === 'href' || key.endsWith(':href')) targets.push(value.trim().replace(/^#/, ''));
+        if (isLink(key)) targets.push(value.trim().replace(/^#/, ''));
       }
     }
     if (selfClosing) open.pop();

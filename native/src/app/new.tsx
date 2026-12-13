@@ -10,6 +10,7 @@ import { FocusScope } from '@/features/controller/FocusScope';
 import { useMachinePrefs, type NewKind } from '@/features/machines/machinePrefs';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { useMachines } from '@/features/machines/useMachines';
+import { newId } from '@/features/newSession/attempt';
 import { creatable, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
 import { newPaneDraft, NewPane } from '@/features/newSession/NewPane';
 import { BarButton } from '@/features/newSession/NewParts';
@@ -19,7 +20,7 @@ import { PickerSheet } from '@/features/newSession/PickerSheet';
 import { Notice } from '@/features/panes/PaneKit';
 import { useSessions } from '@/features/sessions/hooks';
 import { useTheme } from '@/theme';
-import { BottomGap, failureHaptic, KeyboardAvoider, pageStyle, Segments } from '@/ui';
+import { BottomGap, failureHaptic, toastFailure, KeyboardAvoider, pageStyle, Segments } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 import { showToast } from '@/ui/toast';
 
@@ -47,7 +48,8 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const machines = useMachines();
   const { lastNew, newKind, setLastNew, setNewKind } = useMachinePrefs();
   const here = params.projectId !== undefined || params.sessionId !== undefined;
-  const { session, machineKey, setMachineKey, entered, left } = useNewDrafts();
+  const [newKey] = useState(newId);
+  const { session, machineKey, mayLeave, setMachineKey, entered, left } = useNewDrafts();
   const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, last: machineKey ?? lastNew, here }));
   const pickMachine = (key: string) => {
     setPickedKey(key);
@@ -60,13 +62,16 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const kind = openedOn ?? newKind;
   const [pickingMachine, setPickingMachine] = useState(false);
   const [dictating, setDictating] = useState(false);
-  const [pane, setPane] = useState(() => {
+  const [pane, setPane] = useState(newPaneDraft);
+  const [repositories, setRepositories] = useState<Readonly<Record<string, number>>>(() => {
     const current = machines.find(candidate => candidate.current);
-    return newPaneDraft(params.projectId && current ? { machineKey: current.key, id: Number(params.projectId) } : undefined);
+    return params.projectId && current ? { [current.key]: Number(params.projectId) } : {};
   });
   const openedFrom = useSessions().data?.sessions.find(candidate => candidate.id === params.sessionId);
   // While a create is in flight the screen stays (no Close, no swipe back), so its answer still opens what it made.
+  // Once only the wait for a Pane to show is left it can close: a message then says how that ended.
   const creating = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0;
+  const held = creating && !mayLeave;
 
   const open = (target: { paneId: string } | { sessionId: string }, leave: boolean) => {
     if (!machine) return;
@@ -81,12 +86,12 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    entered();
+    entered(newKey);
     return () => {
       mounted.current = false;
-      left();
+      left(newKey);
     };
-  }, [entered, left]);
+  }, [entered, left, newKey]);
   const inFront = () => mounted.current && navigation.isFocused();
   const created = (target: { paneId: string } | { sessionId: string }) => {
     if (!machine) return;
@@ -97,8 +102,8 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
     else showToast({ message: `The ${kind === 'session' ? 'Session' : 'Pane'} was created on ${machine.name}.` });
   };
   const failed = (message: string) => {
-    failureHaptic();
-    if (!inFront()) showToast({ message });
+    if (inFront()) failureHaptic();
+    else toastFailure(message);
   };
   const switchKind = (next: NewKind) => {
     setOpenedOn(undefined);
@@ -110,10 +115,10 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   return (
     <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
       {/* A swipe back closes New: not while it creates, nor from a page of options, which Back leaves first. */}
-      <Stack.Screen options={{ gestureEnabled: newBack(page, creating) === 'close' }} />
+      <Stack.Screen options={{ gestureEnabled: newBack(page, held) === 'close' }} />
       {page === 'main' ? (
         <View style={styles.bar}>
-          <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={creating} onPress={() => router.back()} />
+          <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={held} onPress={() => router.back()} />
           <View style={styles.fill}>
             <Segments<NewKind> testIDPrefix="new-kind" selected={kind} onSelect={creating || dictating ? undefined : switchKind} items={[{ id: 'session', title: 'Session' }, { id: 'pane', title: 'Pane' }]} />
           </View>
@@ -121,12 +126,12 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
         </View>
       ) : null}
       {!shared ? <View style={[styles.fill, styles.none]}><Notice testID="new-no-machine" message="This phone can only watch your computers, so it can’t create anything on them." /></View> : kind === 'session' ? (
-        <NewSession {...shared} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
+        <NewSession {...shared} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
           onCreated={sessionId => created({ sessionId })} onFailed={failed}
           // With something written, New stays under a Session on this machine, so going back finds it; from another machine, the next New has it.
           onOpenRecent={sessionId => open({ sessionId }, !started)} />
       ) : (
-        <NewPane {...shared} draft={pane} setDraft={setPane} busy={creating} onFailed={failed} options={page !== 'main'} onCloseOptions={() => setPage('main')}
+        <NewPane {...shared} draft={pane} setDraft={setPane} shown={repositories} setShown={setRepositories} busy={creating} onFailed={failed} options={page !== 'main'} onCloseOptions={() => setPage('main')}
           session={openedFrom && shared.machine.current ? { id: openedFrom.id, name: openedFrom.name } : undefined}
           onCreated={paneId => created({ paneId })} />
       )}
@@ -150,14 +155,15 @@ const styles = StyleSheet.create({
 /** A controller stays inside New while it is open; B and Android's Back go back a page, then close it, and wait for a create. */
 export default function NewRoute() {
   const [page, setPage] = useState<NewPage>('main');
-  const creating = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0;
+  const mayLeave = useNewDrafts(state => state.mayLeave);
+  const held = useIsMutating({ mutationKey: CREATE_ON_MACHINE }) > 0 && !mayLeave;
   const back = () => {
-    const to = newBack(page, creating);
+    const to = newBack(page, held);
     if (to === 'close') router.back();
     else if (to !== 'hold') setPage(to);
   };
   // The stack's own handling closes New, and gestureEnabled doesn't stop it; pages of options have their own.
-  const holding = newBack(page, creating) === 'hold';
+  const holding = newBack(page, held) === 'hold';
   useEffect(() => {
     if (!holding) return;
     const held = BackHandler.addEventListener('hardwareBackPress', () => true);

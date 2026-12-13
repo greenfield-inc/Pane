@@ -13,12 +13,17 @@ import type { ProjectWithPanes } from './paneList';
 /** One entry of `projects:list-branches`. */
 export type BranchInfo = PaneNameBranchInfo;
 
+/** The repository New shows on a computer: the one picked or first shown there, else the default. */
+export function shownProject(projects: readonly ProjectWithPanes[], pickedId: number | undefined): ProjectWithPanes | undefined {
+  return projects.find(project => project.id === pickedId) ?? defaultProject(projects);
+}
+
 /**
- * The repository New shows: the one picked or first shown there, else the default. The default follows
- * what is open on the computer, so New keeps the first one it shows as if it were picked.
+ * Keeps the repository shown on a computer as if it were picked, since the default follows what is
+ * open there. Each computer keeps its own, so looking at another one changes nothing.
  */
-export function shownProject(projects: readonly ProjectWithPanes[], machineKey: string, picked: { machineKey: string; id: number } | undefined): ProjectWithPanes | undefined {
-  return projects.find(project => picked?.machineKey === machineKey && project.id === picked.id) ?? defaultProject(projects);
+export function keepShown(shown: Readonly<Record<string, number>>, machineKey: string, id: number): Readonly<Record<string, number>> {
+  return shown[machineKey] === id ? shown : { ...shown, [machineKey]: id };
 }
 
 /** What a create is aimed at: an unconfirmed one is repeated only for the same repository and branch there. */
@@ -116,59 +121,88 @@ function paneNames(name: string, count: number, existing: readonly string[]): st
 }
 
 const FOLDER_PANE_POLL_MS = 500;
-const FOLDER_PANE_POLLS = 60;
+/** How long New waits for the Pane to show, whatever the reads take. */
+const FOLDER_PANE_WAIT_MS = 30_000;
+/** How long the read before a create may take. */
+const LIST_WAIT_MS = 15_000;
+
+const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
+
+/** The work's result, or undefined once `ms` have passed. */
+function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** Whether a Pane has the name asked for, or that name as the host numbers it when it is taken ("fix 1"). */
+function hasName(pane: { name: string }, name: string): boolean {
+  return pane.name === name || (pane.name.startsWith(`${name} `) && /^\d+$/.test(pane.name.slice(name.length + 1)));
+}
 
 /**
  * Creates a Pane in the repository's own folder and starts its agent. The host queues that create and
  * answers before the Pane exists, so this reads its list until the new Pane shows, then opens the tab.
- * A repeat of an unconfirmed `attempt` looks for the Pane its first try may have made, and one of an
- * attempt given up on creates again only when that Pane still isn't there.
+ * A repeat of an `attempt` first looks for the Pane an earlier try may have made, and creates only
+ * when it isn't there. `onTaken` runs once the computer has the create and only the wait is left.
  */
-export async function createFolderPane({ request: asked, agent, attempt, listPanes, create, startAgent, wait = ms => new Promise(resolve => { setTimeout(resolve, ms); }) }: {
+export async function createFolderPane({ request: asked, agent, attempt, listPanes, create, startAgent, onTaken }: {
   request: CreateSessionRequest;
   agent: AgentLaunchPresetId;
   attempt: Attempt;
   listPanes: () => Promise<{ id: string; name: string }[]>;
   create: (request: CreateSessionRequest) => Promise<unknown>;
   startAgent: (request: RunpanePanelCreateRequest) => Promise<unknown>;
-  wait?: (ms: number) => Promise<void>;
+  onTaken?: () => void;
 }): Promise<{ paneId: string; agentProblem?: string }> {
-  const folder = attempt.folder ??= { request: asked, panesBefore: new Set((await listPanes()).map(pane => pane.id)) };
-  const { request, panesBefore: before } = folder;
-  const name = request.worktreeTemplate ?? '';
-  // The host numbers a name already taken.
-  const isMade = (pane: { id: string; name: string }) => !before.has(pane.id) && (pane.name === name || pane.name.startsWith(`${name}-`));
-  let late = false;
-  if (folder.gaveUp) {
-    const panes = await listPanes().catch(() => undefined);
+  const again = attempt.folder !== undefined;
+  if (!attempt.folder) {
+    const there = await within(LIST_WAIT_MS, listPanes());
+    if (!there) throw new Error('The computer’s list of Panes didn’t come in time, so nothing was sent. Try again once it answers.');
+    attempt.folder = { request: asked, panesBefore: new Set(there.map(pane => pane.id)) };
+  }
+  const folder = attempt.folder;
+  const { request, panesBefore } = folder;
+  const findMade = (panes: { id: string; name: string }[]) => panes.find(pane => !panesBefore.has(pane.id) && hasName(pane, request.worktreeTemplate ?? ''));
+  let made: { id: string } | undefined;
+  if (again) {
+    const panes = await within(LIST_WAIT_MS, listPanes()).catch(() => undefined);
     if (!panes) throw new RemoteUnconfirmedResultError('The computer’s list can’t be read to see whether the first Pane has turned up, so nothing new was sent. Try again once it answers.');
-    late = panes.some(isMade);
-    if (!late) {
+    made = findMade(panes);
+    if (!made && folder.gaveUp) {
       folder.gaveUp = false;
       attempt.id = newId();
     }
   }
-  if (!late) await create(request);
+  if (!made) await create(request);
+  onTaken?.();
+  const until = Date.now() + FOLDER_PANE_WAIT_MS;
+  // Whether the last read that ended could be read. One that fails is read again: the Pane is on its way.
   let listed = false;
-  for (let poll = 0; poll < FOLDER_PANE_POLLS; poll++) {
-    // A read that fails is read again: the Pane is on its way.
-    const panes = await listPanes().catch(() => undefined);
-    listed = panes !== undefined;
-    const made = panes?.find(isMade);
-    if (made) {
-      try {
-        await startAgent({ paneId: made.id, tool: { agent } });
-        return { paneId: made.id };
-      } catch (cause) {
-        return {
-          paneId: made.id,
-          agentProblem: cause instanceof RemoteUnconfirmedResultError
-            ? 'The Pane was created, but the computer didn’t confirm that its agent started. Look in the Pane before starting one from its +.'
-            : `The Pane was created, but its agent didn’t start: ${cause instanceof Error ? cause.message : 'The computer gave no reason.'} Start it from the Pane’s +.`,
-        };
+  while (!made && Date.now() < until) {
+    try {
+      const panes = await within(until - Date.now(), listPanes());
+      if (panes) {
+        listed = true;
+        made = findMade(panes);
       }
+    } catch {
+      listed = false;
     }
-    await wait(FOLDER_PANE_POLL_MS);
+    if (!made) await pause(FOLDER_PANE_POLL_MS);
+  }
+  if (made) {
+    try {
+      await startAgent({ paneId: made.id, tool: { agent } });
+      return { paneId: made.id };
+    } catch (cause) {
+      return {
+        paneId: made.id,
+        agentProblem: cause instanceof RemoteUnconfirmedResultError
+          ? 'The Pane was created, but the computer didn’t confirm that its agent started. Look in the Pane before starting one from its +.'
+          : `The Pane was created, but its agent didn’t start: ${cause instanceof Error ? cause.message : 'The computer gave no reason.'} Start it from the Pane’s +.`,
+      };
+    }
   }
   if (!listed) throw new RemoteUnconfirmedResultError('The computer took the Pane, but its list can’t be read to see whether it was made. Check there before trying again: the Pane may already exist.');
   // The host tells only its own window why a queued create failed.
@@ -177,13 +211,15 @@ export async function createFolderPane({ request: asked, agent, attempt, listPan
 }
 
 /** Sends a built request to a computer, and says what to tell the person when only part of it worked. */
-export async function createPane({ made, command, profile, name, attempt, timeoutMs }: {
+export async function createPane({ made, command, profile, name, attempt, timeoutMs, onTaken }: {
   made: CreatePaneRequest;
   command: MachineCommand;
   profile: RemotePaneConnectionProfile;
   name: string;
   attempt: Attempt;
   timeoutMs: number;
+  /** The computer has the create, and only the wait for the Pane to show is left. */
+  onTaken?: () => void;
 }): Promise<{ paneId: string; problem?: { title: string; message: string } }> {
   const unconfirmed = `The connection dropped before ${name} answered. Check its list before trying again: the Pane may already exist, and trying again can make a second one.`;
   if (made.kind === 'panes') {
@@ -194,6 +230,7 @@ export async function createPane({ made, command, profile, name, attempt, timeou
     request: made.request,
     agent: made.agent,
     attempt,
+    onTaken,
     listPanes: async () => {
       const list = await command<ProjectWithPanes[]>(profile, 'sessions:get-all-with-projects', [], unconfirmed);
       return list.find(candidate => candidate.id === made.request.projectId)?.sessions ?? [];

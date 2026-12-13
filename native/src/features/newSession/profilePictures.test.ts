@@ -38,6 +38,8 @@ describe('a picture that repeats parts of itself', () => {
       '<use href="#root"/>',
       '<g data-x="a>b" id="a"><use href="#b"/></g><use href="#a"/>',
       '<use href="#&#97;"/>',
+      '<g id="a"><use href="#b"/></g><use xlink-href="#a"/>',
+      '<g id="a"><use xlinkHref="#b"/></g><use xlinkHref="#a"/>',
       '<g id="&#97;"><use href="#b"/></g><use href="#a"/>',
     ]) expect(drawsQuickly(picture(nested)), nested).toBe(false);
   });
@@ -65,6 +67,8 @@ it('asks again after a failed read, never after an answer, nor a computer withou
   };
   expect(picturesRetryMs(failure({ success: false, error: 'Profiles could not be listed' }))).toBeGreaterThan(0);
   expect(picturesRetryMs(failure({ success: true, data: { profiles: {} } }))).toBe(false);
+  const real = new Error('did not answer');
+  expect(picturesRetryMs(real, 5)).toBeGreaterThan(Number(picturesRetryMs(real, 4)));
   // What a computer answers however often it is asked.
   const never = [
     new Error('No Pane daemon command registered for channel "profiles:photos". This Pane does not have that command.'),

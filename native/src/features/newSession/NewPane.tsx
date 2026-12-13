@@ -12,11 +12,11 @@ import { useTheme } from '@/theme';
 import { Button, Icon, ListSection, Skeleton, Text } from '@/ui';
 
 import type { Machine } from '../machines/machines';
-import { buildCreatePaneRequest, createPane, defaultBaseBranch, filterBranches, folderNote, paneTarget, shownProject, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
+import { buildCreatePaneRequest, createPane, defaultBaseBranch, filterBranches, folderNote, keepShown, paneTarget, shownProject, suggestPaneName, type BranchInfo, type CreatePaneRequest } from '../panes/createPane';
 import { Notice } from '../panes/PaneKit';
 import type { ProjectWithPanes } from '../panes/paneList';
 import { withAttempt } from './attempt';
-import { createOnce } from './newDrafts';
+import { createOnce, useNewDrafts } from './newDrafts';
 import { machineBlocked } from './newMachine';
 import { Dock, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
@@ -25,9 +25,8 @@ import { ProfileAvatar } from './ProfileAvatar';
 const PROJECTS = 'sessions:get-all-with-projects';
 const MAX_PANES = 5;
 
-/** What the person has picked for a Pane. A repository and its branch belong to one machine; the rest goes along to another. */
+/** What the person has picked for a Pane. A branch belongs to one machine's repository; the rest goes along to another. */
 export interface PaneDraft {
-  project?: { machineKey: string; id: number };
   branch?: { machineKey: string; projectId: number; name: string };
   /** Undefined follows the branch. */
   name?: string;
@@ -39,12 +38,15 @@ export interface PaneDraft {
   join: boolean;
 }
 
-export const newPaneDraft = (project: PaneDraft['project']): PaneDraft => ({ project, agent: DEFAULT_AGENT_ID, pinned: false, worktree: true, count: 1, join: true });
+export const newPaneDraft = (): PaneDraft => ({ agent: DEFAULT_AGENT_ID, pinned: false, worktree: true, count: 1, join: true });
 
 export interface NewPaneProps {
   machine: Machine & { profile: RemotePaneConnectionProfile };
   draft: PaneDraft;
   setDraft: Dispatch<SetStateAction<PaneDraft>>;
+  /** The repository shown on each computer. Not part of the draft: looking at another computer isn't an edit. */
+  shown: Readonly<Record<string, number>>;
+  setShown: Dispatch<SetStateAction<Readonly<Record<string, number>>>>;
   /** A create runs, from here or from the New before this one. */
   busy: boolean;
   /** The Session New was opened from, on this machine. */
@@ -57,23 +59,24 @@ export interface NewPaneProps {
 }
 
 /** New's Pane side: a repository, a branch, an agent and a name, with the rest behind Options. */
-export function NewPane({ machine, draft, setDraft, busy, session, options, onCloseOptions, onPickMachine, onCreated, onFailed }: NewPaneProps) {
+export function NewPane({ machine, draft, setDraft, shown, setShown, busy, session, options, onCloseOptions, onPickMachine, onCreated, onFailed }: NewPaneProps) {
   const theme = useTheme();
   const { colors } = theme;
   const queryClient = useQueryClient();
   const send = useMachineCommand();
+  const setMayLeave = useNewDrafts(state => state.setMayLeave);
   const [sheet, setSheet] = useState<'repo' | 'branch' | 'agent' | null>(null);
   const { profile } = machine;
   const patch = (change: Partial<PaneDraft>) => setDraft(current => ({ ...current, ...change }));
 
   const projects = useMachineQuery<ProjectWithPanes[]>(profile, PROJECTS);
   const projectList = projects.data ?? [];
-  const project = shownProject(projectList, machine.key, draft.project);
+  const project = shownProject(projectList, shown[machine.key]);
   const shownId = project?.id;
   // Once shown, the repository stays: another one opened on the computer must not move the Pane there.
   useEffect(() => {
-    if (shownId !== undefined) setDraft(current => (current.project?.machineKey === machine.key && current.project.id === shownId ? current : { ...current, project: { machineKey: machine.key, id: shownId } }));
-  }, [machine.key, shownId, setDraft]);
+    if (shownId !== undefined) setShown(current => keepShown(current, machine.key, shownId));
+  }, [machine.key, shownId, setShown]);
   const branches = useMachineQuery<BranchInfo[]>(profile, 'projects:list-branches', [String(project?.id)], { enabled: project !== undefined });
   const branchList = branches.data ?? [];
   const picked = draft.branch?.machineKey === machine.key && draft.branch.projectId === project?.id ? draft.branch.name : undefined;
@@ -86,7 +89,7 @@ export function NewPane({ machine, draft, setDraft, busy, session, options, onCl
   const create = useMutation({
     mutationKey: CREATE_ON_MACHINE,
     mutationFn: ({ made }: { made: CreatePaneRequest; draft: PaneDraft; machineKey: string }) => withAttempt(draft, paneTarget(machine.key, project?.id, baseBranch), attempt => (
-      createPane({ made, command: send, profile, name: machine.name, attempt, timeoutMs: CREATE_TIMEOUT_MS })
+      createPane({ made, command: send, profile, name: machine.name, attempt, timeoutMs: CREATE_TIMEOUT_MS, onTaken: () => setMayLeave(true) })
     )),
     onSuccess: ({ paneId, problem }) => {
       if (problem) Alert.alert(problem.title, problem.message);
@@ -94,7 +97,10 @@ export function NewPane({ machine, draft, setDraft, busy, session, options, onCl
     },
     onError: error => onFailed(error.message),
     // Created, refused or unconfirmed: read that machine again, so its lists show whether the Pane exists.
-    onSettled: () => { void queryClient.invalidateQueries({ queryKey: [profile.id] }); },
+    onSettled: () => {
+      setMayLeave(false);
+      void queryClient.invalidateQueries({ queryKey: [profile.id] });
+    },
   });
   const request = buildCreatePaneRequest({
     projectId: project?.id, name, baseBranch, agent: draft.agent, pinned: draft.pinned, count: draft.count, worktree: draft.worktree, sessionId: joining ? session.id : undefined, existingNames,
@@ -172,7 +178,7 @@ export function NewPane({ machine, draft, setDraft, busy, session, options, onCl
       <PickerSheet testID="new-pane-repo-sheet" title="Repository" visible={sheet === 'repo'} onClose={() => setSheet(null)} selected={String(project?.id)}
         options={projectList.map(candidate => ({ key: String(candidate.id), title: candidate.name }))}
         search={{ placeholder: 'Search repositories', match: (option, query) => option.title.toLowerCase().includes(query) }}
-        onPick={id => patch({ project: { machineKey: machine.key, id: Number(id) } })} />
+        onPick={id => setShown(current => keepShown(current, machine.key, Number(id)))} />
       <PickerSheet testID="new-pane-branch-sheet" title="Base branch" visible={sheet === 'branch'} onClose={() => setSheet(null)} selected={baseBranch}
         options={filterBranches(branchList, '').map(branch => ({ key: branch.name, title: branch.name, group: branch.isRemote ? 'Remote branches' : 'Local branches', detail: branch.isCurrent ? 'Current' : branch.hasWorktree ? 'Has a worktree' : undefined }))}
         search={{ placeholder: 'Search branches', match: (option, query) => option.title.toLowerCase().includes(query) }}

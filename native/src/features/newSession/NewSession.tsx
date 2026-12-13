@@ -31,7 +31,7 @@ import { sessionsUnavailable, sessionViewArgs } from '../sessions/hooks';
 import { withAttempt } from './attempt';
 import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
-import { createOnce, savedBehavior, useNewDrafts, type NewPage, type SessionDraft } from './newDrafts';
+import { createOnce, savedBehavior, shownProblem, useNewDrafts, type NewPage, type SessionDraft } from './newDrafts';
 import { machineBlocked } from './newMachine';
 import { Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
@@ -40,6 +40,8 @@ import { picturesMayCome, picturesRetryMs, profilePicture, type ProfilePictures 
 import { ALL_AGENTS, machineRead, sessionOptions, startsPinned } from './sessionOptions';
 
 export interface NewSessionProps {
+  /** This New's own key in `useNewDrafts`. */
+  newKey: string;
   machine: Machine & { profile: RemotePaneConnectionProfile };
   /** A create runs, from here or from the New before this one. */
   busy: boolean;
@@ -55,22 +57,22 @@ export interface NewSessionProps {
 }
 
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ machine, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent }: NewSessionProps) {
+export function NewSession({ newKey, machine, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
   const { newTo, setNewTo } = useMachinePrefs();
-  const { session: draft, setSession: setDraft, sendAsked, sendTaken, dictated, sent } = useNewDrafts();
+  const drafts = useNewDrafts();
+  const { session: draft, patchSession: patch, sendAsked, sendTaken, dictated, began, sent } = drafts;
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | null>(null);
   const [imageProblem, setImageProblem] = useState<string>();
   const { profile } = machine;
-  const patch = (change: Partial<SessionDraft>) => setDraft(current => ({ ...current, ...change }));
 
   const sessions = useMachineQuery<OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], { retry: false });
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
   const profiles = useMachineQuery<AgentFarmProfileList>(profile, 'chat-tab:profiles', [], { retry: false, staleTime: 60_000 });
   // Pictures and pins only add to what shows: a computer too old to have them leaves initials, its own order and Start pinned off.
   const pictures = useMachineQuery<ProfilePictures>(profile, 'profiles:photos', [], {
-    retry: false, staleTime: 5 * 60_000, refetchInterval: ({ state }) => picturesRetryMs(state.error),
+    retry: false, staleTime: 5 * 60_000, refetchInterval: ({ state }) => picturesRetryMs(state.error, state.errorUpdateCount),
     refetchOnWindowFocus: ({ state }) => picturesMayCome(state.error), refetchOnReconnect: ({ state }) => picturesMayCome(state.error),
     enabled: !!profiles.data?.profiles.length,
   }).data;
@@ -114,7 +116,10 @@ export function NewSession({ machine, busy, dictating, onDictating, page, setPag
       if (notSent) Alert.alert('First message not sent', notSent);
       onCreated(view.session.id);
     },
-    onError: error => onFailed(error.message),
+    onError: (error, { draft: made, machineKey }) => {
+      drafts.failed({ machineKey, draft: made, message: error.message, unconfirmed: error instanceof RemoteUnconfirmedResultError });
+      onFailed(error.message);
+    },
     // Created, refused or unconfirmed: read that machine again, so its lists show whether the Session exists.
     // Not waited for: on a dropped connection the read can take minutes, and the failure shows first.
     onSettled: () => { void queryClient.invalidateQueries({ queryKey: [profile.id] }); },
@@ -122,7 +127,10 @@ export function NewSession({ machine, busy, dictating, onDictating, page, setPag
   const submit = () => {
     if (busy || blocked || !to) return;
     setImageProblem(undefined);
-    createOnce(() => create.mutateAsync({ draft, machineKey: machine.key }));
+    createOnce(() => {
+      began();
+      return create.mutateAsync({ draft, machineKey: machine.key });
+    });
   };
   // A dictation that sends itself: its words are in the draft drawn here, with the launch they call for.
   const sendDictated = useEffectEvent(() => {
@@ -130,15 +138,15 @@ export function NewSession({ machine, busy, dictating, onDictating, page, setPag
     submit();
   });
   useEffect(() => {
-    if (sendAsked) sendDictated();
-  }, [sendAsked]);
+    if (sendAsked === newKey) sendDictated();
+  }, [sendAsked, newKey]);
 
   const addImages = async (read: () => Promise<PickedChatImages>) => {
     patch({ readingImages: true });
     setImageProblem(undefined);
     try {
       const picked = await read();
-      setDraft(current => ({ ...current, images: [...current.images, ...picked.images] }));
+      patch(current => ({ images: [...current.images, ...picked.images] }));
       setImageProblem(picked.problem);
     } catch (error) {
       setImageProblem(`${error instanceof Error ? error.message : 'The images couldn’t be read.'} No image was attached: try again, or choose another image.`);
@@ -198,9 +206,7 @@ export function NewSession({ machine, busy, dictating, onDictating, page, setPag
   }
 
   const recents = recentSessions(sessions.data?.sessions ?? []);
-  // A failure belongs to the computer and the draft it happened with; one that may have gone through stays in view.
-  const failed = create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError);
-  const problem = (failed ? create.error?.message : undefined) ?? imageProblem;
+  const problem = shownProblem(drafts, machine.key) ?? imageProblem;
   const holding = busy || dictating;
   return (
     <>
@@ -226,8 +232,8 @@ export function NewSession({ machine, busy, dictating, onDictating, page, setPag
         {profilesFailed && !machineBlocked(machine) ? <NewNote info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null}
         {blocked ? <NewNote message={blocked} /> : null}
         <NewComposer
-          text={draft.text} onText={text => patch({ text })} onDictated={dictated} onDictating={onDictating}
-          images={draft.images} onRemoveImage={key => setDraft(current => ({ ...current, images: current.images.filter(image => image.key !== key) }))}
+          text={draft.text} onText={text => patch({ text })} onDictated={(insert, send) => dictated(newKey, insert, send)} onDictating={onDictating}
+          images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
           readingImages={draft.readingImages}
           onAttach={() => void addImages(pickChatImages)}
           onReceive={content => (content.files.length ? void addImages(() => chatImagesFrom(content.files, uri => new File(uri).base64())) : setImageProblem(content.error))}

@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 
 import { withAttempt } from '../newSession/attempt';
-import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, folderNote, paneFromCreateResult, paneTarget, shownProject, suggestPaneName } from './createPane';
+import { buildCreatePaneRequest, createFolderPane, defaultBaseBranch, defaultProject, filterBranches, folderNote, keepShown, paneFromCreateResult, paneTarget, shownProject, suggestPaneName } from './createPane';
 import type { ProjectWithPanes } from './paneList';
 
 const branches = [
@@ -109,70 +109,125 @@ describe('several Panes, a Session, and no worktree', () => {
 });
 
 describe('createFolderPane', () => {
-  const request = { prompt: '', worktreeTemplate: 'fix' };
-  const wait = async () => undefined;
+  type Listed = { id: string; name: string }[];
+  const request = { prompt: '', worktreeTemplate: 'fix', baseBranch: 'main' };
+  const startAgent = vi.fn(async () => undefined);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    startAgent.mockClear();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Runs it to its end, however long it waits. */
+  const settled = async <T>(work: Promise<T>): Promise<T> => {
+    work.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(600_000);
+    return work;
+  };
+  /** Taps Create on one form, each time with the computer's list as `listPanes` gives it. */
+  const form = (create: () => Promise<unknown> = async () => undefined) => {
+    const draft = {};
+    const ids: string[] = [];
+    const tap = (listPanes: () => Promise<Listed>) => settled(withAttempt(draft, 'mac', attempt => (
+      createFolderPane({ request, agent: 'codex', attempt, listPanes, create: () => { ids.push(attempt.id); return create(); }, startAgent })
+    )));
+    return { tap, ids };
+  };
+  const unread = () => Promise.reject(new Error('offline'));
 
   it('waits for the new Pane, not one that was there, then starts its agent', async () => {
     const old = { id: 'old', name: 'fix' };
-    const listPanes = vi.fn().mockResolvedValueOnce([old]).mockResolvedValueOnce([old]).mockResolvedValue([old, { id: 'other', name: 'docs' }, { id: 'new', name: 'fix-1' }]);
-    const startAgent = vi.fn(async () => undefined);
-    await expect(createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes, create: async () => undefined, startAgent, wait })).resolves.toEqual({ paneId: 'new' });
+    const listPanes = vi.fn().mockResolvedValueOnce([old]).mockResolvedValueOnce([old]).mockResolvedValue([old, { id: 'other', name: 'docs' }, { id: 'new', name: 'fix 1' }]);
+    await expect(form().tap(listPanes)).resolves.toEqual({ paneId: 'new' });
     expect(startAgent).toHaveBeenCalledExactlyOnceWith({ paneId: 'new', tool: { agent: 'codex' } });
   });
 
-  it('still opens the Pane when only its agent failed to start', async () => {
-    const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
-    const made = createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes, create: async () => undefined, startAgent: async () => { throw new Error('Codex is missing'); }, wait });
-    await expect(made).resolves.toMatchObject({ paneId: 'new', agentProblem: expect.stringContaining('didn’t start: Codex is missing') });
+  it('never opens another Pane whose name only starts the same', async () => {
+    const theirs = ['fix-the-docs', 'fix the docs', 'fix 2 docs', 'fix-1b', 'fixes'].map(name => ({ id: name, name }));
+    const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce(theirs).mockResolvedValue([...theirs, { id: 'mine', name: 'fix' }]);
+    await expect(form().tap(listPanes)).resolves.toEqual({ paneId: 'mine' });
   });
 
-  it('finds the Pane an unconfirmed first try made, though New suggests another name by then', async () => {
-    const attempt = { id: 'a' };
-    const create = vi.fn().mockRejectedValueOnce(new RemoteUnconfirmedResultError('may exist')).mockResolvedValue(undefined);
-    const listPanes = vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('dropped')).mockResolvedValue([{ id: 'new', name: 'fix' }]);
-    const run = (asked: typeof request) => createFolderPane({ request: asked, agent: 'codex', attempt, listPanes, create, startAgent: async () => undefined, wait });
-    await expect(run(request)).rejects.toThrow('may exist');
-    await expect(run({ ...request, worktreeTemplate: 'other' })).resolves.toEqual({ paneId: 'new' });
-    expect(create).toHaveBeenLastCalledWith(request);
+  it('still opens the Pane when only its agent failed to start', async () => {
+    startAgent.mockRejectedValueOnce(new Error('Codex is missing'));
+    const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
+    await expect(form().tap(listPanes)).resolves.toMatchObject({ paneId: 'new', agentProblem: expect.stringContaining('didn’t start: Codex is missing') });
   });
 
   it('says to look before starting another agent when its start wasn\'t confirmed', async () => {
+    startAgent.mockRejectedValueOnce(new RemoteUnconfirmedResultError('lost'));
     const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
-    const startAgent = () => Promise.reject(new RemoteUnconfirmedResultError('lost'));
-    const made = await createFolderPane({ request, agent: 'codex', attempt: { id: 'a' }, listPanes, create: async () => undefined, startAgent, wait });
-    expect(made.agentProblem).toContain('Look in the Pane before starting one');
+    expect((await form().tap(listPanes)).agentProblem).toContain('Look in the Pane before starting one');
   });
 
-  it('opens a Pane that turned up after New gave up on it, rather than making a second', async () => {
-    const draft = {};
-    const create = vi.fn(async () => undefined);
-    const startAgent = vi.fn(async () => undefined);
-    const run = (listPanes: () => Promise<{ id: string; name: string }[]>) => withAttempt(draft, 'mac', attempt => (
-      createFolderPane({ request, agent: 'codex', attempt, listPanes, create, startAgent, wait })
-    ));
-    await expect(run(async () => [])).rejects.toThrow('may still add it');
-    await expect(run(() => Promise.reject(new Error('offline')))).rejects.toThrow('nothing new was sent');
-    await expect(run(async () => [{ id: 'late', name: 'fix' }])).resolves.toEqual({ paneId: 'late' });
-    expect(create).toHaveBeenCalledOnce();
-    expect(startAgent).toHaveBeenCalledExactlyOnceWith({ paneId: 'late', tool: { agent: 'codex' } });
+  it('opens the Pane a create made though its answer was lost, rather than sending another', async () => {
+    const { tap, ids } = form(() => Promise.reject(new RemoteUnconfirmedResultError('may exist')));
+    await expect(tap(async () => [])).rejects.toThrow('may exist');
+    await expect(tap(async () => [{ id: 'made', name: 'fix' }])).resolves.toEqual({ paneId: 'made' });
+    expect(ids).toHaveLength(1);
+    expect(startAgent).toHaveBeenCalledOnce();
   });
 
-  it('says a Pane that never shows has probably failed and why, and lets the next try create it', async () => {
+  it('repeats a create whose answer was lost under its own id, for the first name, when its Pane isn\'t there', async () => {
     const draft = {};
+    const create = vi.fn().mockRejectedValueOnce(new RemoteUnconfirmedResultError('may exist')).mockResolvedValue(undefined);
     const ids: string[] = [];
-    const run = (listPanes: () => Promise<{ id: string; name: string }[]>) => withAttempt(draft, 'mac', attempt => createFolderPane({
-      request: { ...request, baseBranch: 'main' }, agent: 'codex', attempt, listPanes, create: async () => { ids.push(attempt.id); }, startAgent: async () => undefined, wait,
+    const tap = (listPanes: () => Promise<Listed>, worktreeTemplate: string) => settled(withAttempt(draft, 'mac', attempt => {
+      ids.push(attempt.id);
+      return createFolderPane({ request: { ...request, worktreeTemplate }, agent: 'codex', attempt, listPanes, create, startAgent });
     }));
-    await expect(run(async () => [])).rejects.toThrow(/probably failed.*stop it switching to main/);
-    // Still not there when looked for again, so this is a new create. Then its list can't be read: the Pane may be there.
-    let reads = 0;
-    const unread = () => (reads++ === 0 ? Promise.resolve([]) : Promise.reject(new Error('offline')));
-    await expect(run(unread)).rejects.toThrow('can’t be read to see');
-    // So the next try repeats that one.
-    await expect(run(async () => [])).rejects.toThrow('probably failed');
-    expect(ids).toHaveLength(3);
+    await expect(tap(async () => [], 'fix')).rejects.toThrow('may exist');
+    const listPanes = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ id: 'new', name: 'fix' }]);
+    await expect(tap(listPanes, 'other')).resolves.toEqual({ paneId: 'new' });
+    expect(create).toHaveBeenLastCalledWith(request);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('opens a Pane that turned up after New gave up on it, whichever way the wait ended', async () => {
+    // Its list was read to the end, or not at the end.
+    for (const lastReads of [async () => [], unread]) {
+      const { tap, ids } = form();
+      const from = Date.now();
+      await expect(tap(() => (Date.now() - from < 25_000 ? Promise.resolve([]) : lastReads()))).rejects.toBeInstanceOf(RemoteUnconfirmedResultError);
+      await expect(tap(unread)).rejects.toThrow('nothing new was sent');
+      await expect(tap(async () => [{ id: 'late', name: 'fix' }])).resolves.toEqual({ paneId: 'late' });
+      expect(ids).toHaveLength(1);
+    }
+    expect(startAgent).toHaveBeenCalledTimes(2);
+  });
+
+  it('says a Pane that never shows has probably failed and why, and creates again only when it still isn\'t there', async () => {
+    const { tap, ids } = form();
+    await expect(tap(async () => [])).rejects.toThrow(/probably failed.*stop it switching to main.*may still add it/);
+    await expect(tap(async () => [])).rejects.toThrow('probably failed');
+    expect(ids).toHaveLength(2);
     expect(ids[1]).not.toBe(ids[0]);
-    expect(ids[2]).toBe(ids[1]);
+  });
+
+  it('stops waiting after 30 seconds, however long each read takes, and says when only the wait is left', async () => {
+    const reads: (() => Promise<Listed>)[] = [
+      () => new Promise((_, refuse) => { setTimeout(() => refuse(new Error('timeout')), 15_000); }),
+      () => new Promise(() => undefined),
+    ];
+    for (const slow of reads) {
+      const listPanes = vi.fn(slow).mockResolvedValueOnce([]);
+      let taken = 0;
+      let ended = 0;
+      const from = Date.now();
+      await settled(createFolderPane({
+        request, agent: 'codex', attempt: { id: 'a' }, listPanes, startAgent,
+        create: () => new Promise(resolve => { setTimeout(resolve, 5_000); }), onTaken: () => { taken = Date.now() - from; },
+      }).catch(() => { ended = Date.now() - from; }));
+      expect(taken).toBe(5_000);
+      expect(ended).toBeGreaterThanOrEqual(35_000);
+      expect(ended).toBeLessThan(36_000);
+    }
+  });
+
+  it('sends nothing when the list before a create doesn\'t come', async () => {
+    const { tap, ids } = form();
+    await expect(tap(() => new Promise(() => undefined))).rejects.toThrow('nothing was sent');
+    expect(ids).toHaveLength(0);
   });
 });
 
@@ -180,13 +235,17 @@ describe('the repository New shows', () => {
   const project = (id: number, active: boolean) => ({ id, name: `repo-${id}`, active, sessions: [] }) as unknown as ProjectWithPanes;
 
   it('stays the one first shown when another is opened on the computer', () => {
-    const shown = shownProject([project(1, true), project(2, false)], 'mac', undefined);
-    expect(shown?.id).toBe(1);
-    const kept = { machineKey: 'mac', id: shown?.id ?? 0 };
-    const opened = [project(1, false), project(2, true)];
-    expect(shownProject(opened, 'mac', kept)?.id).toBe(1);
-    expect(shownProject(opened, 'mini', kept)?.id).toBe(2);
-    expect(shownProject([project(2, true)], 'mac', kept)?.id).toBe(2);
+    const shown = keepShown({}, 'mac', shownProject([project(1, true), project(2, false)], undefined)?.id ?? 0);
+    expect(shownProject([project(1, false), project(2, true)], shown.mac)?.id).toBe(1);
+    expect(shownProject([project(2, true)], shown.mac)?.id).toBe(2);
+  });
+
+  it('is still the one picked after a look at another computer', () => {
+    const mac = [project(1, true), project(2, false)];
+    let shown = keepShown({}, 'mac', 2);
+    shown = keepShown(shown, 'mini', shownProject([project(7, true)], shown.mini)?.id ?? 0);
+    expect(shownProject(mac, shown.mac)?.id).toBe(2);
+    expect(keepShown(shown, 'mac', 2)).toBe(shown);
   });
 
   it('never repeats an unconfirmed create for another repository or branch', async () => {

@@ -5,17 +5,17 @@ import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
 import { withAttempt } from './attempt';
-import { newBack, newSessionDraft, oneAtATime, savedBehavior, useNewDrafts } from './newDrafts';
+import { newBack, newSessionDraft, oneAtATime, savedBehavior, shownProblem, useNewDrafts } from './newDrafts';
 
 const drafts = () => useNewDrafts.getState();
-const write = (change: Partial<ReturnType<typeof newSessionDraft>>) => drafts().setSession(current => ({ ...current, ...change }));
-beforeEach(() => useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, open: true, sendAsked: false }));
+const write = (change: Partial<ReturnType<typeof newSessionDraft>>) => drafts().patchSession(change);
+beforeEach(() => useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: ['a'], sendAsked: null, sending: false, problem: null, mayLeave: false }));
 
 describe('the Session being written', () => {
   it('waits for the next New, with its computer, whatever closes the screen', () => {
     for (const change of [{ text: 'fix the login' }, { images: [{ key: 'a', mimeType: 'image/png', data: '', uri: '' }] }, { name: 'Login' }, { goal: 'ship it' }, { behavior: 'be brief' }]) {
-      useNewDrafts.setState({ session: { ...newSessionDraft(), ...change }, machineKey: 'mini' });
-      drafts().left();
+      useNewDrafts.setState({ session: { ...newSessionDraft(), ...change }, machineKey: 'mini', news: ['a'] });
+      drafts().left('a');
       expect(drafts()).toMatchObject({ session: change, machineKey: 'mini' });
     }
   });
@@ -23,7 +23,7 @@ describe('the Session being written', () => {
   it('drops picks alone when New closes', () => {
     write({ toKey: 'agent:codex', pinned: true });
     drafts().setMachineKey('mini');
-    drafts().left();
+    drafts().left('a');
     expect(drafts()).toMatchObject({ session: newSessionDraft(), machineKey: null });
   });
 
@@ -41,28 +41,80 @@ describe('the Session being written', () => {
 describe('a dictation that sends itself', () => {
   it('adds its words to the text as it is by then, and asks to send in the same step', () => {
     write({ text: 'typed meanwhile' });
-    const seen: [string, boolean][] = [];
+    const seen: [string, string | null][] = [];
     const stop = useNewDrafts.subscribe(state => seen.push([state.session.text, state.sendAsked]));
-    drafts().dictated(text => `${text} and said`, true);
+    drafts().dictated('a', text => `${text} and said`, true);
     stop();
-    expect(seen).toEqual([['typed meanwhile and said', true]]);
+    expect(seen).toEqual([['typed meanwhile and said', 'a']]);
   });
 
-  it('keeps words that arrive after New closed, and never sends them from the next New', () => {
-    drafts().left();
-    drafts().dictated(() => 'said late', true);
-    drafts().entered();
-    expect(drafts()).toMatchObject({ session: { text: 'said late' }, sendAsked: false });
+  it('only keeps words that arrive after their New closed, also when another is open by then', () => {
+    write({ text: 'hello' });
+    drafts().left('a');
+    drafts().entered('b');
+    drafts().setMachineKey('mini');
+    drafts().dictated('a', text => `${text} said late`, true);
+    expect(drafts()).toMatchObject({ session: { text: 'hello said late' }, sendAsked: null });
+  });
+
+  it('still sends from the first New after one opened over it closed', () => {
+    drafts().entered('b');
+    drafts().left('b');
+    drafts().dictated('a', () => 'fix it', true);
+    expect(drafts().sendAsked).toBe('a');
   });
 
   it('repeats one request id when Create is tapped after its answer was lost', async () => {
     const ids: string[] = [];
     const send = () => withAttempt(drafts().session, 'mac', attempt => { ids.push(attempt.id); return Promise.reject(new RemoteUnconfirmedResultError('may exist')); }).catch(() => undefined);
-    drafts().dictated(() => 'fix it', true);
+    drafts().dictated('a', () => 'fix it', true);
     await send();
     drafts().sendTaken();
     await send();
     expect(ids[1]).toBe(ids[0]);
+  });
+});
+
+describe('a draft on its way', () => {
+  it('doesn\'t come back in New when the keyboard changes or repeats its text after Create', () => {
+    for (const text of ['fix the login', 'fix teh login']) {
+      write({ text: 'fix teh login' });
+      const made = drafts().session;
+      drafts().began();
+      write({ text });
+      drafts().sent(made);
+      expect(drafts()).toMatchObject({ session: newSessionDraft(), sending: false });
+    }
+  });
+
+  it('is the same draft, with the same request id, when nothing about it changed', () => {
+    write({ text: 'fix' });
+    const made = drafts().session;
+    write({ text: 'fix' });
+    expect(drafts().session).toBe(made);
+  });
+
+  it('can be edited again once it failed', () => {
+    write({ text: 'fix' });
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'No space left', unconfirmed: false });
+    expect(shownProblem(drafts(), 'mac')).toBe('No space left');
+    expect(shownProblem(drafts(), 'mini')).toBeUndefined();
+    write({ text: 'fix it' });
+    expect(drafts().session.text).toBe('fix it');
+    expect(shownProblem(drafts(), 'mac')).toBeUndefined();
+  });
+
+  it('still says in the next New that it may have gone through', () => {
+    write({ text: 'fix' });
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'may already exist', unconfirmed: true });
+    drafts().left('a');
+    drafts().entered('b');
+    write({ text: 'fix it' });
+    expect(shownProblem(drafts(), 'mac')).toBe('may already exist');
+    drafts().began();
+    expect(shownProblem(drafts(), 'mac')).toBeUndefined();
   });
 });
 

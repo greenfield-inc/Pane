@@ -1,4 +1,3 @@
-import type { SetStateAction } from 'react';
 import { create } from 'zustand';
 
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
@@ -29,55 +28,97 @@ export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], read
 const written = (draft: SessionDraft) =>
   [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.readingImages || draft.behavior !== undefined;
 
+/** Why the last create from New didn't end in a Session, and the draft it was made of. */
+interface SendProblem {
+  machineKey: string;
+  draft: SessionDraft;
+  message: string;
+  /** The Session may exist all the same. */
+  unconfirmed: boolean;
+}
+
 interface NewDraftsState {
   session: SessionDraft;
   /** The machine picked for the draft; null until the person picks one. */
   machineKey: string | null;
-  /** New is on the stack: a dictation that ends after it closed keeps its words but sends nothing. */
-  open: boolean;
-  /** A dictation that sends itself has put its words in: the next render sends the draft. */
-  sendAsked: boolean;
-  setSession(update: SetStateAction<SessionDraft>): void;
+  /** Each New on the stack, by its own key: one can stay under a Session opened from it. */
+  news: readonly string[];
+  /** The New whose dictation sends itself, once its words are in: that New's next render sends the draft. */
+  sendAsked: string | null;
+  /** The draft is on its way: edits wait, so the keyboard's last correction can't turn it into another message. */
+  sending: boolean;
+  problem: SendProblem | null;
+  /** The computer has the Pane being made and New only waits for it to show: Close and Back work. */
+  mayLeave: boolean;
+  patchSession(change: Partial<SessionDraft> | ((draft: SessionDraft) => Partial<SessionDraft>)): void;
   setMachineKey(key: string): void;
-  /** Puts dictated words into the text as it is now, and asks to send it in the same step. */
-  dictated(insert: (text: string) => string, send: boolean): void;
+  /**
+   * Puts dictated words into the text as it is now, and asks `from`, the New that recorded them, to
+   * send it in the same step. Once that New has closed they are only kept.
+   */
+  dictated(from: string, insert: (text: string) => string, send: boolean): void;
   sendTaken(): void;
-  entered(): void;
+  entered(key: string): void;
+  began(): void;
   /** The Session exists: its draft is done, unless another was begun meanwhile. */
   sent(draft: SessionDraft): void;
-  /** New closed: what was written waits for the next New, and picks alone are dropped. */
-  left(): void;
+  failed(problem: SendProblem): void;
+  setMayLeave(mayLeave: boolean): void;
+  /** A New closed: what was written waits for the next one, and picks alone are dropped with the last. */
+  left(key: string): void;
 }
 
 /** The Session being written in New, kept until it is sent, whatever closes the screen. In memory only. */
 export const useNewDrafts = create<NewDraftsState>(set => ({
   session: newSessionDraft(),
   machineKey: null,
-  open: false,
-  sendAsked: false,
-  setSession: update => set(state => ({ session: typeof update === 'function' ? update(state.session) : update })),
-  setMachineKey: machineKey => set({ machineKey }),
-  dictated: (insert, send) => set(state => {
-    const text = insert(state.session.text);
-    // Nothing heard leaves the same draft, so a create still waiting for its answer keeps its request id.
-    return { session: text === state.session.text ? state.session : { ...state.session, text }, sendAsked: send && state.open };
+  news: [],
+  sendAsked: null,
+  sending: false,
+  problem: null,
+  mayLeave: false,
+  // The same values leave the same draft, so a create still waiting for its answer keeps its request id.
+  patchSession: change => set(state => {
+    if (state.sending) return {};
+    const session = { ...state.session, ...(typeof change === 'function' ? change(state.session) : change) };
+    return (Object.keys(session) as (keyof SessionDraft)[]).every(key => session[key] === state.session[key]) ? {} : { session };
   }),
-  sendTaken: () => set({ sendAsked: false }),
-  entered: () => set({ open: true }),
-  sent: draft => set(state => (state.session === draft ? { session: newSessionDraft(), machineKey: null } : {})),
-  left: () => set(state => ({ open: false, sendAsked: false, ...(written(state.session) ? null : { session: newSessionDraft(), machineKey: null }) })),
+  setMachineKey: machineKey => set({ machineKey }),
+  dictated: (from, insert, send) => set(state => {
+    const text = insert(state.session.text);
+    return { session: text === state.session.text ? state.session : { ...state.session, text }, ...(send && state.news.includes(from) ? { sendAsked: from } : null) };
+  }),
+  sendTaken: () => set({ sendAsked: null }),
+  entered: key => set(state => ({ news: [...state.news, key] })),
+  began: () => set({ sending: true, problem: null }),
+  sent: draft => set(state => ({ sending: false, ...(state.session === draft ? { session: newSessionDraft(), machineKey: null } : null) })),
+  failed: problem => set({ sending: false, problem }),
+  setMayLeave: mayLeave => set({ mayLeave }),
+  left: key => set(state => {
+    const news = state.news.filter(open => open !== key);
+    return {
+      news,
+      sendAsked: state.sendAsked === key ? null : state.sendAsked,
+      ...(news.length > 0 || written(state.session) ? null : { session: newSessionDraft(), machineKey: null, problem: null }),
+    };
+  }),
 }));
+
+/** A failure belongs to the computer and the draft it happened with; one that may have gone through stays in view, also in the next New. */
+export const shownProblem = ({ problem, session }: Pick<NewDraftsState, 'problem' | 'session'>, machineKey: string): string | undefined => (
+  problem?.machineKey === machineKey && (problem.unconfirmed || problem.draft === session) ? problem.message : undefined
+);
 
 /** The behavior text to send: Pane's own text, left as it was, leaves the one saved on the computer. */
 export const savedBehavior = (text: string): string | undefined => (text === DEFAULT_SESSION_PROFILE ? undefined : text);
 
 export type NewPage = 'main' | 'options' | 'behavior';
 
-/** What Back does: goes up a page, closes New, or nothing while a create is on its way, so its answer still finds New. */
-export function newBack(page: NewPage, creating: boolean): NewPage | 'close' | 'hold' {
+/** What Back does: goes up a page, closes New, or nothing while New is held by a create on its way, so its answer still finds New. */
+export function newBack(page: NewPage, held: boolean): NewPage | 'close' | 'hold' {
   if (page === 'behavior') return 'options';
   if (page === 'options') return 'main';
-  return creating ? 'hold' : 'close';
+  return held ? 'hold' : 'close';
 }
 
 /**
