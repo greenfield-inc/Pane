@@ -120,7 +120,7 @@ export function FilterChips({ filter, working, machines, onPick }: {
     ...machines.map(machine => ({ id: machine.key, label: machine.name, machine })),
   ];
   return (
-    <View testID="home-filters" onLayout={event => setWidth(Math.round(event.nativeEvent.layout.width))}>
+    <View testID="home-filters" style={styles.filters} onLayout={event => setWidth(Math.round(event.nativeEvent.layout.width))}>
       <LegendList
         key={width}
         horizontal
@@ -173,6 +173,8 @@ const styles = StyleSheet.create({
   badgeText: { fontWeight: '700' },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 34, lineHeight: 41, letterSpacing: -0.6, paddingHorizontal: 16, paddingBottom: 8 },
-  chips: { gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  // Here, not on the chips: Legend List leaves its content's bottom padding out until a chip changes.
+  filters: { paddingBottom: 8 },
+  chips: { gap: 8, paddingHorizontal: 16 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, borderRadius: 17, borderWidth: 1, paddingHorizontal: 13 },
 });

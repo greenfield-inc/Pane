@@ -18,8 +18,13 @@ env:
       visible: "Allow"
     commands:
       - takeScreenshot: screenshots/notifications-permission
-      - tapOn: "Allow"
+      # Maestro answers this prompt itself on some versions, so it may be gone by now.
+      - tapOn:
+          text: "Allow"
+          optional: true
 - runFlow: subflows/open-settings.yaml
+- tapOn:
+    id: settings-notifications
 - extendedWaitUntil:
     visible:
       id: notifications-needs-input
