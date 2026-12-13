@@ -7,6 +7,7 @@ import { draw, textOf } from '@/testing/miniReact';
 
 const undone = vi.hoisted(() => vi.fn());
 const offers = vi.hoisted((): boolean[] => []);
+const part = vi.hoisted(() => ({ current: null }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ colors: {} }) }));
@@ -16,7 +17,7 @@ vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
 vi.mock('@/features/notify/replyDrafts', () => ({ useApprovalReply: () => ({}) }));
 vi.mock('@/features/panes/SwipeRow', () => ({ SwipeRow: 'SwipeRow', useRowMenu: () => ({}), useSwipeRowAccessibility: () => ({}) }));
-vi.mock('./undoInView', () => ({ useUndoInView: (_id: string, offer: boolean) => { offers.push(offer); return { current: null }; } }));
+vi.mock('./undoInView', () => ({ useUndoInView: (_id: string, offer: boolean) => { offers.push(offer); return part; } }));
 vi.mock('./useSendAnswer', () => ({ UNDO_MS: 3_000, useSendAnswer: () => ({ busy: false, undoing: false, sendPicks: () => undefined, undo: undone }) }));
 
 const { WaitingApprovalRow } = await import('./ApprovalListRow');
@@ -70,9 +71,14 @@ it('takes an Undo while the rest of the list is changing, once its own row has s
   }
 });
 
-it('leaves Undo to the toast on a computer this phone only watches, whose row has none', () => {
-  row(item);
+it('takes Undo from the toast only while the row shows one, judged by the button itself', () => {
+  const undo = row(item, true).find(element => element.props.testID === 'row-undo');
   expect(offers.at(-1)).toBe(true);
-  row(item, false, false);
+  expect(undo?.props.ref).toBe(part);
+  // Answered, but the list couldn't be read again: the row still has its buttons.
+  row(item);
+  expect(offers.at(-1)).toBe(false);
+  // A computer this phone only watches.
+  row(item, true, false);
   expect(offers.at(-1)).toBe(false);
 });
