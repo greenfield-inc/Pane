@@ -222,6 +222,8 @@ export function HomeScreen() {
             extraData={[now, openNow, chipMachines]}
             {...scroll.start}
             onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
+            onScrollBeginDrag={scroll.onScrollBeginDrag}
+            onContentSizeChange={(_width, height) => scroll.onContentSizeChange(height)}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
