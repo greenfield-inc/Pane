@@ -55,7 +55,8 @@ import { DevicePanel } from '../components/panels/device/DevicePanel';
 import { DeviceClientContext } from '../components/panels/device/deviceClient';
 import { remoteDeviceClient } from './components/remoteDeviceClient';
 import { RemoteTodos } from './components/RemoteTodos';
-import { startRemoteTodos } from './runtime/remoteTodosHost';
+import { remoteDictation, startRemoteTodos } from './runtime/remoteTodosHost';
+import { DictationLayer } from '../controller/ControllerDictation';
 import { isOverlayRoute, parseRouteView, routeParent, routeView, stepTodosStack, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
 import { todoDetailNow, useSessionTodosWaiting, useTodosStore } from '../stores/todosStore';
 import type { PhoneTodosSession } from '../components/todos/phone/PhoneSessionTodos';
@@ -582,6 +583,7 @@ export function RemotePwaApp() {
 
   // The host's to-dos and approvals while connected to it; a new host starts with none.
   useEffect(() => (adapter ? startRemoteTodos(adapter) : undefined), [adapter]);
+  const dictation = useMemo(() => (adapter ? remoteDictation(adapter) : null), [adapter]);
 
 
   const refreshOrchestrationSessions = useCallback(async (runtime: RemoteRuntimeAdapter | null = adapter, required = false) => {
@@ -1296,6 +1298,7 @@ export function RemotePwaApp() {
 
   return (
     <div className="flex h-dvh min-h-dvh w-full overflow-hidden bg-bg-primary text-text-primary">
+      {dictation && <DictationLayer transport={dictation} />}
       <ErrorDialog
         isOpen={creationFailure !== null}
         onClose={() => setCreationFailure(null)}

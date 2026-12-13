@@ -145,6 +145,7 @@ export type SettingsSettingId =
   | 'autopilot-instructions'
   | 'notes'
   | 'todos'
+  | 'auto-continue'
   | 'profiles'
   | 'usage-leaderboard';
 

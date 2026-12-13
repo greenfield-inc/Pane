@@ -10,7 +10,7 @@ import {
 
 type Reply = ScreenState | RestoreSnapshot | string | null;
 
-const EMPTY_STATE: ScreenState = { screenText: '', inputScreenText: '', ghostScreenText: '', isAlternateScreen: false, oscTitle: '', oscProgress: '', programStatus: null };
+const EMPTY_STATE: ScreenState = { screenText: '', inputScreenText: '', ghostScreenText: '', isAlternateScreen: false, oscTitle: '', oscProgress: '', programStatus: null, scrollbackFull: false };
 
 /** Main-side end of an emulator host; one host serves many terminals. */
 export class TerminalEmulatorHostConnection {
@@ -74,9 +74,9 @@ export class TerminalEmulatorHostConnection {
   }
 
   /** Rendered plain-text scrollback plus viewport, once every write sent so far has been parsed. */
-  readScrollback(id: number, maxLines: number): Promise<string | null> {
+  readScrollback(id: number, maxLines: number, joinWrapped?: boolean): Promise<string | null> {
     // SAFETY: the host answers 'scrollback' with a string (or null).
-    return this.request({ op: 'scrollback', id, maxLines }) as Promise<string | null>;
+    return this.request({ op: 'scrollback', id, maxLines, joinWrapped }) as Promise<string | null>;
   }
 
   /** Drop the model; resolves to its final capture, scrollback included. */
@@ -217,8 +217,8 @@ export class RemoteTerminalEmulator {
   }
 
   /** Null once disposed, so callers fall back to persisted scrollback. */
-  readScrollback(maxLines: number): Promise<string | null> {
-    return this.final ? Promise.resolve(null) : this.host.readScrollback(this.id, maxLines);
+  readScrollback(maxLines: number, joinWrapped?: boolean): Promise<string | null> {
+    return this.final ? Promise.resolve(null) : this.host.readScrollback(this.id, maxLines, joinWrapped);
   }
 
   /** Stop the model; later reads return its final capture, scrollback included. */

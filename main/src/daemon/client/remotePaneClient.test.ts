@@ -7,7 +7,7 @@ import { createHash, X509Certificate } from 'crypto';
 import { EventEmitter } from 'events';
 import net, { type LookupFunction } from 'net';
 import { hostname as getOsHostname } from 'os';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemotePaneConnectionState } from '../../../../shared/types/remoteDaemon';
 import { primaryProfile } from '../../../../shared/types/remoteComputers';
 import type { PaneEventSink } from '../../core/eventSink';
@@ -778,6 +778,10 @@ describe('RemotePaneClient writes through a drop', () => {
     const client = new RemotePaneClient(profileFor(server, 'unconfirmed'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
     await client.connect();
     server.truncateInvoke();
+    // The clock moves 40 ms with each send the host gets, so a pause of this process uses up no budget.
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + server.getInvokes().length * 40);
+    onTestFinished(() => clock.mockRestore());
     const started = Date.now();
 
     await expect(client.invoke('sessions:create', [])).rejects.toMatchObject({
@@ -791,6 +795,20 @@ describe('RemotePaneClient writes through a drop', () => {
     expect(ids.length).toBeGreaterThan(3);
     expect(new Set(ids).size).toBe(1);
     expect(server.getEventRequestCount()).toBe(1);
+    await client.disconnect();
+  });
+
+  it('never resends a command, since a host that restarted would run it a second time', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    server.deduplicateRequestIds();
+    const client = new RemotePaneClient(profileFor(server, 'run-again'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
+    await client.connect();
+    server.truncateInvoke();
+
+    await expect(client.invoke('runpane:panels:run-again', [{ panelId: 'panel-1', startedAt: null }])).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    await sleep(300);
+    expect(server.getInvokes()).toHaveLength(1);
     await client.disconnect();
   });
 
@@ -996,6 +1014,8 @@ describe('RemotePaneClientController', () => {
     });
     expect(controller.shouldForwardLocalRendererEvent('session:created')).toBe(false);
     expect(controller.shouldForwardLocalRendererEvent('window:focus-changed')).toBe(true);
+    // Adding an SSH host always runs on this computer, so its progress is this window's to show.
+    expect(controller.shouldForwardLocalRendererEvent('ssh:route-progress')).toBe(true);
   });
 
   it('connects a codeless profile at its address on the current tailnet, relying on Tailscale identity alone', async () => {

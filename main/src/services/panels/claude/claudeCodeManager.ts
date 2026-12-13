@@ -42,10 +42,6 @@ const READY_TIMEOUT_MS = 30000;
 // `mcp_base_config_<id>` and `mcp_script_<id>`, so cleanup can delete them.
 const mcpStorage: Record<string, string | undefined> = {};
 
-// Set once a direct spawn of `claude` fails the way a shebang or npm bin stub
-// does (and always on Windows); later spawns then go straight to Node.js.
-let claudeNeedsNodeFallback = false;
-
 /**
  * The part of `pty.IPty` this manager touches. Two things satisfy it at
  * runtime: `pty.IPty` itself (ptyHost off or no supervisor) and the
@@ -275,7 +271,8 @@ export class ClaudeCodeManager extends EventEmitter {
         console.log(`[ClaudeCodeManager] Clearing skip_continue_next flag for session ${sessionId}`);
         this.sessionManager.updateSession(sessionId, { skip_continue_next: false });
         console.log(`[ClaudeCodeManager] Skipping --resume flag for panel ${panelId} due to prompt compaction`);
-        return this.spawnCliProcess({ ...options, isResume: false, isInteractive: useInteractive });
+        // A fresh conversation, started as any other: interactive mode sends the prompt once Claude is ready.
+        return this.startPanel(panelId, sessionId, worktreePath, prompt, permissionMode, model);
       }
 
       // For continuing a session, we use the --resume flag
@@ -650,7 +647,7 @@ export class ClaudeCodeManager extends EventEmitter {
    * `sh -c 'exec …'`: the shell resets fd and signal state before Bun loads,
    * which keeps Electron main's libuv fds, V8 inspector sockets, renderer-IPC
    * pipes and (on macOS) Mach exception ports out of Claude's process. Windows
-   * stays on the Node.js fallback in `spawnPtyProcess`.
+   * runs the CLI through Node.js in `spawnPtyProcess`.
    */
   private wrapSpawnArgs(cmd: string, args: string[]) {
     if (process.platform === 'win32') return { cmd, args };
@@ -732,15 +729,14 @@ export class ClaudeCodeManager extends EventEmitter {
   }
 
   /**
-   * Spawn the PTY, falling back to running the CLI through Node.js. The
-   * fallback covers a `claude` that is a Node.js script behind a shebang or an
-   * npm bin stub, which some systems cannot execute directly.
+   * Spawn the PTY. On Windows the CLI runs through Node.js: npm bin stubs are
+   * shell scripts node-pty cannot execute (error 193), and they use relative
+   * paths that break when the cwd differs. Elsewhere `wrapSpawnArgs` has already
+   * wrapped the command in `/bin/sh -c 'exec …'`, which runs a native binary and
+   * a Node.js script behind a shebang alike, so there is nothing to fall back to.
    *
-   * When the `usePtyHost` setting is on (and a supervisor is live), both
-   * attempts go through `spawnViaHost`. The fallback classifier below still
-   * runs in main: ptyHost rejects with a `.code`-tagged error (see
-   * `PtyHostSpawnError` / `rpc.ts:toError`) and preserves the original message,
-   * so the substring checks keep matching. `spawnCliProcess` holds
+   * When the `usePtyHost` setting is on (and a supervisor is live), the spawn
+   * goes through `spawnViaHost`. `spawnCliProcess` holds
    * `withLock('claude-spawn-<panelId>')` around this call; on a supervisor
    * restart mid-RPC the `PTY_HOST_RESTARTED` rejection propagates through and
    * the lock releases normally.
@@ -759,100 +755,57 @@ export class ClaudeCodeManager extends EventEmitter {
       );
     }
 
-    let spawnAttempt = 0;
-    let lastError: unknown;
+    try {
+      const startTime = Date.now();
 
-    // On Windows, always use Node.js fallback because:
-    // 1. npm bin stubs are shell scripts that node-pty can't execute directly (error 193)
-    // 2. Even if we could execute them, they use relative paths that break when cwd differs
-    if (os.platform() === 'win32') {
-      this.logger?.verbose(`[Claude Code] Windows detected, using Node.js fallback proactively`);
-      claudeNeedsNodeFallback = true;
-    }
-
-    // Try normal spawn first, then fallback to Node.js invocation if it fails
-    while (spawnAttempt < 2) {
-      try {
-        const startTime = Date.now();
-
-        // On Linux, add a small delay before spawning to avoid resource contention
-        if (os.platform() === 'linux' && this.processes.size > 0) {
-          await new Promise(resolve => setTimeout(resolve, 500));
-        }
-
-        const useHost = (this.configManager?.getUsePtyHost() ?? false) && getPtyHostRuntime() !== null;
-        const spawn = (cmd: string, cmdArgs: string[]): PtyLike | Promise<PtyLike> => useHost
-          ? this.spawnViaHost(cmd, cmdArgs, cwd, env, 80, 30)
-          : pty.spawn(cmd, cmdArgs, { name: 'xterm-color', cols: 80, rows: 30, cwd, env });
-
-        let ptyProcess: PtyLike;
-        if (spawnAttempt === 0 && !claudeNeedsNodeFallback) {
-          // First attempt: normal spawn
-          ptyProcess = await spawn(command, args);
-        } else {
-          // Second attempt, or a known need for Node.js. `wrapSpawnArgs` ran
-          // once before this loop, so this branch works on the pair it was
-          // given. Claude v2.1.113+ is a native binary that never needs the
-          // fallback; v1.x Node-based Claude still works because sh exec'd the
-          // Node wrapper transparently on attempt 1.
-          this.logger?.verbose(`[Claude Code] Using Node.js fallback for execution`);
-
-          // For tools installed via npm, the command might be a symlink or stub; find the real script.
-          let scriptPath = command;
-          try {
-            const foundScript = findCliNodeScript(command);
-            if (foundScript) {
-              scriptPath = foundScript;
-              this.logger?.verbose(`[Claude Code] Found script at: ${scriptPath}`);
-            }
-          } catch {
-            this.logger?.verbose(`[Claude Code] Using command directly for Node.js invocation`);
-          }
-
-          const nodePath = await findNodeExecutable();
-          this.logger?.verbose(`[Claude Code] Using Node.js: ${nodePath}`);
-
-          const nodeArgs = scriptPath === command
-            ? [command, ...args] // Command might be a direct script path
-            : ['--no-warnings', '--enable-source-maps', scriptPath, ...args]; // Found script path
-
-          ptyProcess = await spawn(nodePath, nodeArgs);
-        }
-
-        this.logger?.verbose(`Claude Code process spawned successfully in ${Date.now() - startTime}ms`);
-        return ptyProcess;
-      } catch (spawnError) {
-        lastError = spawnError;
-        spawnAttempt++;
-
-        if (spawnAttempt === 1 && !claudeNeedsNodeFallback) {
-          const errorMsg = spawnError instanceof Error ? spawnError.message : String(spawnError);
-          this.logger?.error(`First Claude Code spawn attempt failed: ${errorMsg}`);
-
-          // Check for typical shebang-related errors or Windows executable format errors
-          // Error code 193 on Windows means "not a valid Win32 application" - happens when
-          // trying to execute a shell script (like npm bin stubs) directly
-          if (errorMsg.includes('No such file or directory') ||
-              errorMsg.includes('env: node:') ||
-              errorMsg.includes('is not recognized') ||
-              errorMsg.includes('ENOENT') ||
-              errorMsg.includes('error code: 193') ||
-              errorMsg.includes('not a valid Win32 application')) {
-            this.logger?.verbose(`Error suggests shebang issue or Windows executable format error, will try Node.js fallback`);
-            claudeNeedsNodeFallback = true;
-            continue;
-          }
-        }
-        break;
+      // On Linux, add a small delay before spawning to avoid resource contention
+      if (os.platform() === 'linux' && this.processes.size > 0) {
+        await new Promise(resolve => setTimeout(resolve, 500));
       }
-    }
 
-    this.logger?.error(`Failed to spawn Claude Code process after ${spawnAttempt} attempts: ${reasonOf(lastError)}`);
-    throw new PaneError(
-      'CLAUDE_SPAWN_FAILED',
-      `Failed to spawn Claude Code: ${reasonOf(lastError)}. The session was not started.`,
-      'Check that `claude --version` runs in your terminal, or set a custom Claude executable path in Pane Settings, then try again.',
-    );
+      const useHost = (this.configManager?.getUsePtyHost() ?? false) && getPtyHostRuntime() !== null;
+      const spawn = (cmd: string, cmdArgs: string[]): PtyLike | Promise<PtyLike> => useHost
+        ? this.spawnViaHost(cmd, cmdArgs, cwd, env, 80, 30)
+        : pty.spawn(cmd, cmdArgs, { name: 'xterm-color', cols: 80, rows: 30, cwd, env });
+
+      let ptyProcess: PtyLike;
+      if (process.platform !== 'win32') {
+        ptyProcess = await spawn(command, args);
+      } else {
+        this.logger?.verbose(`[Claude Code] Windows detected, running through Node.js`);
+
+        // For tools installed via npm, the command might be a symlink or stub; find the real script.
+        let scriptPath = command;
+        try {
+          const foundScript = findCliNodeScript(command);
+          if (foundScript) {
+            scriptPath = foundScript;
+            this.logger?.verbose(`[Claude Code] Found script at: ${scriptPath}`);
+          }
+        } catch {
+          this.logger?.verbose(`[Claude Code] Using command directly for Node.js invocation`);
+        }
+
+        const nodePath = await findNodeExecutable();
+        this.logger?.verbose(`[Claude Code] Using Node.js: ${nodePath}`);
+
+        const nodeArgs = scriptPath === command
+          ? [command, ...args] // Command might be a direct script path
+          : ['--no-warnings', '--enable-source-maps', scriptPath, ...args]; // Found script path
+
+        ptyProcess = await spawn(nodePath, nodeArgs);
+      }
+
+      this.logger?.verbose(`Claude Code process spawned successfully in ${Date.now() - startTime}ms`);
+      return ptyProcess;
+    } catch (spawnError) {
+      this.logger?.error(`Failed to spawn Claude Code process: ${reasonOf(spawnError)}`);
+      throw new PaneError(
+        'CLAUDE_SPAWN_FAILED',
+        `Failed to spawn Claude Code: ${reasonOf(spawnError)}. The session was not started.`,
+        'Check that `claude --version` runs in your terminal, or set a custom Claude executable path in Pane Settings, then try again.',
+      );
+    }
   }
 
   /**
@@ -864,9 +817,7 @@ export class ClaudeCodeManager extends EventEmitter {
    * Error mapping: on reject, the supervisor's `RpcDispatcher` converts the
    * host's `PtyHostSpawnError` into an `Error` with the original `message`
    * preserved verbatim AND a `.code` property set to one of
-   * `ENOENT | E193 | SHEBANG | OTHER` (see `rpc.ts:toError`). The two-attempt
-   * classifier in `spawnPtyProcess` branches on the message substring, so the
-   * shebang / ENOENT / Windows-193 checks match either way.
+   * `ENOENT | E193 | SHEBANG | OTHER` (see `rpc.ts:toError`).
    */
   private async spawnViaHost(
     cmd: string,
@@ -878,8 +829,7 @@ export class ClaudeCodeManager extends EventEmitter {
   ): Promise<PtyLike> {
     const supervisor = getPtyHostRuntime();
     if (!supervisor) {
-      // Guard: caller must have checked already; if we got here without one,
-      // surface a classifier-agnostic OTHER to avoid accidental fallback.
+      // Guard: the caller checked already.
       throw new PtyHostUnavailableError('ptyHost supervisor not available');
     }
 
@@ -895,8 +845,7 @@ export class ClaudeCodeManager extends EventEmitter {
 
     const handle = supervisor.getHandle(ptyId);
     if (!handle) {
-      // This shouldn't happen: supervisor.spawn() registers the handle before
-      // resolving. If it does, treat as OTHER so the fallback path doesn't fire.
+      // This shouldn't happen: supervisor.spawn() registers the handle before resolving.
       throw new PtyHostUnavailableError(`ptyHost returned ptyId ${ptyId} but no handle`);
     }
 

@@ -618,6 +618,27 @@ describe('OrchestrationSessionManager', () => {
         expect(fixture.store.read().sessions.find(session => session.id === id)).toEqual(before);
       }));
 
+      // T-220: the Session is checked again under the lock, since another window can change it while the snapshot is written.
+      it.each(['switch', 'reload'] as const)('refuses a %s whose Session changed while it waited, and keeps that change', async action => withChatTabs(async (fixture, farm) => {
+        const port = chatTabs();
+        fixture.manager.attachChatTabs(port);
+        const created = await fixture.manager.create({ name: 'Changes meanwhile', agent: 'claude' });
+        const id = created.session.id;
+        const seen = { agent: 'claude' as const, ref: 'pane/claude' };
+        const take = farm.snapshot.getMockImplementation();
+        if (!take) throw new Error('The snapshot mock has no implementation');
+        farm.snapshot.mockImplementationOnce(async folder => {
+          await switchTo(fixture, id, 'greenfield/orchestrator', 'kept');
+          port.relaunch.mockClear();
+          return take(folder);
+        });
+        await expect(action === 'switch'
+          ? fixture.manager.switchProfile({ sessionId: id }, { ref: 'greenfield/product-researcher', expect: { ...seen, effect: 'new-conversation' } })
+          : fixture.manager.reloadProfile({ sessionId: id }, 'user', seen)).rejects.toMatchObject({ code: 'SESSION_PROFILE_CHANGED', message: expect.stringContaining('changed since you chose') });
+        expect(port.relaunch).not.toHaveBeenCalled();
+        expect(fixture.store.read().sessions.find(session => session.id === id)).toMatchObject({ agentProfile: { ref: 'greenfield/orchestrator' } });
+      }));
+
       // Review F-3: a new conversation is given the whole outgoing one, or the switch doesn't happen.
       it('refuses a switch whose outgoing conversation can\'t be saved, and says so when it was empty', async () => withChatTabs(async fixture => {
         const port = chatTabs();
@@ -942,6 +963,19 @@ describe('OrchestrationSessionManager', () => {
         await expect(fixture.manager.reloadProfile({ sessionId: created.session.id })).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNSUPPORTED' });
         expect(port.relaunch).not.toHaveBeenCalled();
         expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.agentProfile?.ref).toBe('greenfield/orchestrator');
+      }));
+
+      it('reloads only the agent and profile the person saw, when the request says (T-220)', async () => withChatTabs(async fixture => {
+        const port = chatTabs();
+        fixture.manager.attachChatTabs(port);
+        const { session } = await fixture.manager.create({ name: 'Seen', agentProfile: 'greenfield/orchestrator' });
+        const reload = (expectation: { agent: 'claude' | 'codex'; ref?: string }) => fixture.manager.reloadProfile({ sessionId: session.id }, 'user', expectation);
+        for (const stale of [{ agent: 'claude' as const, ref: 'pane/claude' }, { agent: 'codex' as const, ref: 'greenfield/orchestrator' }, { agent: 'claude' as const }]) {
+          await expect(reload(stale)).rejects.toMatchObject({ code: 'SESSION_PROFILE_CHANGED', message: expect.stringContaining('Nothing was reloaded.') });
+        }
+        expect(port.relaunch).not.toHaveBeenCalled();
+        await reload({ agent: 'claude', ref: 'greenfield/orchestrator' });
+        expect(port.relaunch).toHaveBeenCalledTimes(1);
       }));
 
       it('refuses a Session with no profile to reload, and one whose agent runs in a terminal', async () => withChatTabs(async fixture => {
@@ -3446,6 +3480,25 @@ describe('OrchestrationSessionManager', () => {
       expect(await fixture.manager.viewNeedsWrite(created.internalSession.id, '2026-11-26 10:00:00', now)).toBe(true);
       // Any other Pane is recorded as before.
       expect(await fixture.manager.viewNeedsWrite('some-ordinary-pane', '2026-11-26 10:00:00', now)).toBe(true);
+    });
+
+    it('tells the live board when the Session was last open before this visit', async () => {
+      const { fixture, created } = await fixtureWithSession('Board visits');
+      const pane = created.internalSession;
+      const previous = async () => (await fixture.manager.boardOverview({ sessionId: created.session.id })).previousOpenedAt;
+      const view = (lastViewedAt: string, now: string) => {
+        fixture.sessionManager.getSession(pane.id)!.lastViewedAt = lastViewedAt;
+        return fixture.manager.viewNeedsWrite(pane.id, lastViewedAt, Date.parse(now));
+      };
+      // Opened at 10:30, then again at 12:00: the board asks before or after that view is recorded.
+      fixture.sessionManager.getSession(pane.id)!.lastViewedAt = '2026-11-26 10:30:00';
+      expect(await previous()).toBe('2026-11-26T10:30:00.000Z');
+      await view('2026-11-26 10:30:00', '2026-11-26T12:00:00.000Z');
+      fixture.sessionManager.getSession(pane.id)!.lastViewedAt = '2026-11-26 12:00:00';
+      expect(await previous()).toBe('2026-11-26T10:30:00.000Z');
+      // The window regains focus two minutes later: still the same visit.
+      await view('2026-11-26 12:00:00', '2026-11-26T12:02:00.000Z');
+      expect(await previous()).toBe('2026-11-26T10:30:00.000Z');
     });
 
     it('clears a Session when it is selected, the way a click opens it', async () => {

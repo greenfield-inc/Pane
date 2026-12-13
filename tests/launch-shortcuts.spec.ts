@@ -56,11 +56,17 @@ async function panelCreates(page: Page): Promise<JsonObject[]> {
   return page.evaluate(() => (window as typeof window & { __paneTestElectronMock: LaunchMock }).__paneTestElectronMock.getPanelCreates());
 }
 
-async function openSession(page: Page, sessionName: string) {
+/** Opens a Pane from its sidebar row, or the repository view from its project's menu: the repository is never a row. */
+async function openSession(page: Page, view: { name: string; isMainRepo?: boolean }) {
   await gotoApp(page);
-  await page.getByRole('button', { name: /^Expand project Launch shortcut fixture$/ }).click();
-  await page.getByRole('button', { name: sessionName, exact: true }).click();
-  await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 15_000 });
+  if (view.isMainRepo) {
+    await page.getByRole('button', { name: `Project actions for ${project.name}`, exact: true }).click();
+    await page.getByText('Open session on main', { exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: /^Expand project Launch shortcut fixture$/ }).click();
+    await page.getByRole('button', { name: view.name, exact: true }).click();
+  }
+  await expect(page.locator('.xterm-screen').filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 });
   await page.mouse.click(120, 20);
 }
 
@@ -76,7 +82,7 @@ for (const preset of AGENT_LAUNCH_PRESETS) {
         initialTerminalStates: Object.fromEntries(allPanels.map((panel) => [panel.id, { scrollbackBuffer: 'ready\r\n' }])),
         activeProjectId: project.id,
       });
-      await openSession(page, view.name);
+      await openSession(page, view);
       const before = (await panelCreates(page)).length;
 
       // The default chord no longer launches the agent.
@@ -113,7 +119,7 @@ for (const alternateScreen of [false, true]) {
       },
       activeProjectId: project.id,
     });
-    await openSession(page, worktreeSession.name);
+    await openSession(page, worktreeSession);
     await page.locator('.xterm-helper-textarea').last().focus();
     const before = (await panelCreates(page)).length;
     await page.keyboard.press('Alt+F7');
@@ -134,7 +140,7 @@ test('Add tool menu lists every built-in preset with its icon and launches Antig
     initialTerminalStates: { 'wt-0': { scrollbackBuffer: 'ready\r\n' }, 'wt-1': { scrollbackBuffer: 'ready\r\n' } },
     activeProjectId: project.id,
   });
-  await openSession(page, worktreeSession.name);
+  await openSession(page, worktreeSession);
   const before = (await panelCreates(page)).length;
 
   await page.getByRole('button', { name: 'Add tool', exact: true }).first().click();

@@ -22,14 +22,19 @@ export type SharedCredentials = Partial<Record<SharedCredentialId, SharedCredent
    */
   paneSecretReferences?: Record<string, SharedCredential>;
   /**
-   * Typed logins by `<project>/<NAME>`: `value` holds the sites and the value together. A field of its
+   * Typed strict secrets (logins) by `<project>/<NAME>`: `value` holds the sites and the value together. A field of its
    * own, so a host from before logins never holds one, and never puts one in a command's environment.
    */
   paneLogins?: Record<string, SharedCredential>;
+  /**
+   * Where agents start with a normal secret, by `<project>/<NAME>`: `value` is one site a line, null once cleared.
+   * A field of its own, so a machine from before it drops it and keeps the secret.
+   */
+  paneSecretSites?: Record<string, SharedCredential>;
 };
 
 /** The per-key maps that merge by newest copy. */
-const SECRET_MAPS = ['paneSecrets', 'paneSecretReferences', 'paneLogins'] as const;
+const SECRET_MAPS = ['paneSecrets', 'paneSecretReferences', 'paneLogins', 'paneSecretSites'] as const;
 
 /** When and where a host's copy of a key was set; stored next to the key in host config. */
 export interface SharedCredentialMeta extends Pick<SharedCredential, 'updatedAt' | 'source'> {

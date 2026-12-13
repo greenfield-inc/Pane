@@ -687,6 +687,15 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'chat:c1:q')).toMatchObject({ state: 'answered', reply: { state: 'sent', reader: { name: 'Claude' } } });
   });
 
+  it('J12: Undo on a typed answer to a chat tab question takes the "Sent to" line back with it', async () => {
+    const queue = queueWith();
+    void queue.ask({ id: 'chat:c1:q', question: { ui: 'options', title: 'Which tests?', choices: [{ label: 'Unit' }, { label: 'E2E' }], replyIsAnswer: true }, source: { ...orchestrator, panelId: 'c1', agent: 'Claude' } });
+    queue.run({ type: 'answer', id: 'chat:c1:q', answer: { picks: [], text: 'Both, unit first' } });
+    queue.run({ type: 'undo', id: 'chat:c1:q' });
+    expect(item(queue, 'chat:c1:q')?.state).toBe('waiting');
+    expect(item(queue, 'chat:c1:q')?.reply).toBeUndefined();
+  });
+
   it('J12: a chat tab question that takes only its choices refuses typed text, and still takes a pick', async () => {
     const queue = queueWith();
     const call = queue.ask({ id: 'chat:c1:q', question: { ui: 'options', title: 'Which colour?', choices: [{ label: 'Red' }, { label: 'Blue' }], optionsOnly: true }, source: { ...orchestrator, panelId: 'c1' } });

@@ -206,7 +206,7 @@ test('markdown preview: matches scrolled into view by hand are highlighted', asy
   await expect(findBar(page)).toContainText('1 of 1100');
 });
 
-// ⌘F on approvals, the Approvals screen, the Summary and chats (keyboard-approvals C2, C3).
+// ⌘F on approvals, the Approvals screen, the Explainer and chats (keyboard-approvals C2, C3).
 
 const asker = { paneId: 'worker-pane', panelId: 'worker-panel', name: 'planner', agent: 'Claude', session: { id: 'plans', name: 'Pane UI/UX improvements', paneId: 'find-session' } };
 const approvals: NotifyItem[] = [
@@ -229,7 +229,7 @@ function notifySnapshot(items: NotifyItem[]): NotifySnapshot {
   };
 }
 
-const summaryHtml = '<!doctype html><html><head><title>Summary</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
+const summaryHtml = '<!doctype html><html><head><title>Explainer</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
 
 async function openApprovals(page: Page) {
   const terminal = panel('find-terminal', 'terminal', 'Terminal', 0, true, { isInitialized: true }, true);
@@ -287,9 +287,9 @@ test('Approvals screen: Cmd+F from the reply box searches the approval and keeps
   await expect(reply).toHaveValue('a draft answer');
 });
 
-test('Summary: Cmd+F finds text inside the sandboxed page, also with focus inside it', async ({ page }) => {
+test('Explainer: Cmd+F finds text inside the sandboxed page, also with focus inside it', async ({ page }) => {
   await openApprovals(page);
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Explainer/ }).click();
   const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
   await expect(frame.getByRole('heading', { name: 'What is decided' })).toBeVisible();
   const frameMatches = () => page.locator('[data-testid="approval-summary-frame"]').evaluate((element) => {

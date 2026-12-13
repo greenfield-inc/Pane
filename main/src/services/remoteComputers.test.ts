@@ -3,7 +3,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
-import { applyRoutesReport, decodeComputers, isOwnComputer, verifiedTailnetName, routesReachableHere, upsertComputer, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { applyRoutesReport, decodeComputers, isOwnComputer, linkMark, verifiedTailnetName, routesReachableHere, upsertComputer, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import type { RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
 
 // Saved by v2.4.225: the same Mac once through Tailscale and once through the relay, plus a code host.
 const tailnetMac = {
@@ -140,6 +141,41 @@ describe('which saved computers are yours (D-500)', () => {
     const saved: RemoteComputer = { id: 'k', label: 'k', machineId: 'k-install', mine: 'tailscale', mineOverride: true, routes: [relayRoute] };
     const { computers } = applyRoutesReport([saved], 'k', relayRoute, { machineId: 'k-install', name: 'k', relay: { id: 'k', address: 'https://k.runpane.net', fingerprint: 'fp', local: [] } });
     expect(computers[0]).toMatchObject({ mine: 'tailscale', mineOverride: true });
+  });
+});
+
+describe('This is my computer, turned off', () => {
+  const route = (id: string) => ({ id: `relay:https://${id}.runpane.net`, kind: 'relay' as const, source: 'link' as const, baseUrl: `https://${id}.runpane.net`, token: 'tok', relay: { computerId: id, fingerprint: `fp-${id}` } });
+  const report = (machineId: string) => ({ machineId, name: 'k', relay: { id: 'k', address: 'https://k.runpane.net', fingerprint: 'fp-k', local: [] } });
+  const off: RemoteComputer = { id: 'k', label: 'k', machineId: 'k-install', mineOverride: false, routes: [route('k')] };
+
+  it('stays off when the computer reports another install id', () => {
+    expect(applyRoutesReport([off], 'k', off.routes[0], report('new-install')).computers.map((computer) => computer.mineOverride)).toEqual([false]);
+  });
+
+  it('stays off when its entry is folded into another for the same computer, and drops that one\'s mark', () => {
+    const marked: RemoteComputer = { id: 'again', label: 'k', mineOverride: true, mineLink: { clientId: 'c', computerId: 'k' }, routes: [route('k')] };
+    const { computers } = applyRoutesReport([off, marked], 'again', marked.routes[0], report('k-install'));
+    expect(computers).toMatchObject([{ id: 'again', mineOverride: false }]);
+    expect(computers[0]).not.toHaveProperty('mineLink');
+  });
+
+  it('shows a link as unconfirmed until the mark covers it, and one no mark can cover as none', () => {
+    const client = (id: string, extra: Partial<RemoteDaemonClientRecord> = {}): RemoteDaemonClientRecord => ({ id, label: id, createdAt: '', tokenHash: '', kind: 'computer', computerId: 'k', ...extra });
+    const marked: RemoteComputer = { ...off, mineOverride: true, mineLink: { clientId: 'c', computerId: 'k' } };
+    expect(linkMark(marked, [client('c')])).toBe('marked');
+    expect(linkMark(marked, [client('c2')])).toBe('unconfirmed');
+    expect(linkMark({ ...off, mineOverride: undefined, mine: 'tailscale' }, [client('c')])).toBe('unconfirmed');
+    expect(linkMark(marked, [client('c2', { mintedBy: 'phone' }), client('c3', { access: 'read' }), client('c4', { computerId: 'other' })])).toBe('none');
+    // Only what Settings shows: the computer is still theirs for everything else that reads the mark.
+    expect(isOwnComputer(marked)).toBe(true);
+  });
+
+  it('reads the link a mark covers only beside a mark that is on', () => {
+    const saved = { id: 'k', label: 'k', mineLink: { clientId: 'c', computerId: 'k' }, routes: [{ ...route('k') }] };
+    expect(decodeComputers([{ ...saved, mineOverride: true }])[0].mineLink).toEqual(saved.mineLink);
+    expect(decodeComputers([{ ...saved, mineOverride: false }])[0]).not.toHaveProperty('mineLink');
+    expect(decodeComputers([saved])[0]).not.toHaveProperty('mineLink');
   });
 });
 

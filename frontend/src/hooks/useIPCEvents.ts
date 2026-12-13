@@ -116,7 +116,11 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     if (activeSessionId && useSessionStore.getState().getActiveSession()?.isMainRepo) {
       const response = await API.sessions.get(activeSessionId);
       if (!ownsRuntime()) return;
-      activeIsGone = !response.success || !response.data || response.data.archived === true;
+      // A read that failed on the way says nothing about the Pane, so the view stays as it was;
+      // only the host's own answer (no such Pane, or an archived one) closes it.
+      activeIsGone = response.success
+        ? !response.data || response.data.archived === true
+        : response.error === 'Session not found';
       if (!activeIsGone && response.data) useSessionStore.getState().updateSession(response.data);
     }
     if (activeSessionId && activeIsGone) {

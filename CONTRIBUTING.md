@@ -326,7 +326,8 @@ themselves.
 - `pnpm lint` runs Oxlint, the boundary-decoder conformance check, the
   agent-facts check and Knip; `pnpm lint:code` runs all but Knip. Blocking lint
   is the floor for new code. See [docs/lint/oxlint.md](docs/lint/oxlint.md) and
-  [docs/lint/anti-slop.md](docs/lint/anti-slop.md).
+  [docs/lint/anti-slop.md](docs/lint/anti-slop.md). Review checks that need
+  judgment are in [docs/lint/decision-lints.md](docs/lint/decision-lints.md).
 - Two-space indentation. `camelCase` for variables and functions, `PascalCase`
   for React components and types, `kebab-case` for other filenames.
 - There is no formatter; follow the surrounding code. The pre-push hook

@@ -8,6 +8,7 @@ import { isMac } from '../utils/platformUtils';
 import { LiveRegion } from './ui/LiveRegion';
 import { DiscordIcon, DISCORD_INVITE_URL } from './DiscordIcon';
 import type { UpdateCapabilities } from '../../../shared/types/updater';
+import { reportActionFailure } from '../stores/errorStore';
 
 interface UpdateDialogProps {
   isOpen: boolean;
@@ -364,7 +365,7 @@ export function UpdateDialogContent({
 }: UpdateDialogContentProps) {
   const openDmgDownload = () => {
     if (versionInfo?.downloadUrl) {
-      window.electronAPI.openExternal(versionInfo.downloadUrl);
+      void reportActionFailure('Could not open the download', window.electronAPI.openExternal(versionInfo.downloadUrl));
     }
   };
 

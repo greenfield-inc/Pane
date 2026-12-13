@@ -393,3 +393,21 @@ test('remote-mode normal-buffer CLI panel tracks ?2004h toggles without ?1049h',
   await dispatchTerminalPaste(page, 'line 1\n\tline 2');
   await expect.poll(() => inputMessages(page)).toEqual(['line 1\x1b\r    line 2']);
 });
+
+test('a terminal in a Pane that has no folder yet still starts its shell', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [{ ...session, worktreePath: '' }], initialPanels: panels,
+    activeProjectId: project.id,
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Expand project Terminal input fixture', exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+
+  // SAFETY: installElectronApiMock defines this test-only object before the app loads.
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getInvokeCalls(channel: string): Array<{ args: unknown[] }> } })
+    .__paneTestElectronMock.getInvokeCalls('panels:initialize').map(call => call.args[0]))).toContain(panels[1].id);
+  await expect(page.getByRole('tabpanel').getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});

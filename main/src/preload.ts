@@ -1,5 +1,5 @@
 import type { DeviceInput } from '../../shared/types/devices';
-import type { SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
+import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { LoopInput } from '../../shared/types/loop';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
@@ -14,7 +14,7 @@ import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
   type WindowControlsOverlayColors,
@@ -61,7 +61,7 @@ import type {
   OrchestrationSessionCreateInput,
   OrchestrationSessionArchiveSelection,
   OrchestrationSessionSelector,
-  OrchestrationSessionProfileSwitchRequest,
+  OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest,
   SessionActivity,
   OrchestrationSessionUpdateInput,
 } from '../../shared/types/orchestrationSession';
@@ -252,6 +252,9 @@ const DOM_EVENT_CHANNELS = [
   BROWSER_TAB_NOTICE_CHANNEL,
   // View live from a browser tab's page menu.
   BROWSER_VIEW_LIVE_CHANNEL,
+  // A browser tab's zoom changed, and a zoom key meant for its page.
+  BROWSER_PAGE_ZOOM_CHANNEL,
+  BROWSER_PAGE_ZOOM_KEY_CHANNEL,
   // A docs page's link that opens a new window.
   'docs:open-link',
 ];
@@ -383,10 +386,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
   paneSecrets: {
     list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
-    set: (project: string, name: string, value: string, sites?: string[]): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, sites),
-    setSites: (project: string, name: string, sites: string[]): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-sites', project, name, sites),
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website),
+    edit: (project: string, name: string, edit: PaneSecretEdit): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:edit', project, name, edit),
     delete: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:delete', project, name),
-    setReference: (project: string, name: string, reference: string, sites?: string[]): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, sites),
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website),
     startLease: (request: SecretLeaseStartRequest): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:start-lease', request),
     endLease: (leaseId: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-lease', leaseId),
     endAllLeases: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-all-leases'),
@@ -583,7 +586,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
     switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
-    reloadProfile: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector),
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: OrchestrationSessionProfileReloadRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector, request),
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:associate', selector, association),
     detach: (selector: OrchestrationSessionSelector, paneId?: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
     overview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:overview', selector),
@@ -612,7 +615,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     join: (): Promise<IPCResponse> => invokeIpc('leaderboard:join'),
     leave: (): Promise<IPCResponse> => invokeIpc('leaderboard:leave'),
     sendNow: (): Promise<IPCResponse> => invokeIpc('leaderboard:send-now'),
-    fetch: (): Promise<IPCResponse> => invokeIpc('leaderboard:fetch'),
+    fetch: (window?: '7d' | '30d'): Promise<IPCResponse> => invokeIpc('leaderboard:fetch', window),
   },
 
   // Image export (save-to-file / OS share sheet)
@@ -1000,7 +1003,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),
     onOrchestrationSessionActivity: on<[activity: SessionActivity]>('orchestration-sessions:activity'),
-    onOrchestrationSessionsOverviewUpdated: on<[change: { panelId: string; sessionId?: string; state: string }]>('orchestration-sessions:overview-updated'),
+    onOrchestrationSessionsOverviewUpdated: on<[change: { sessionId?: string; panelId?: string; state?: string }]>('orchestration-sessions:overview-updated'),
     
     // Project events
     onProjectUpdated: on<[project: Project]>('project:updated'),

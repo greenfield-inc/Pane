@@ -2,7 +2,7 @@ import { customCommandResumeSchema } from '../../../shared/types/customCommandRe
 import { listWSLDistributions } from '../utils/wslUtils';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { IpcMain } from 'electron';
-import { readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type {
   OrchestrationAssociationInput,
@@ -17,7 +17,7 @@ import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
-import { previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
+import { previewOrchestrationSessionArchive, refuseProfileChangeUnlessOwner, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
 import {
   decodeOrchestrationSessionPayload,
@@ -37,7 +37,9 @@ const profileSwitchSchema = boundary.object({
   agent: boundary.optional(configuredAgentSchema),
   expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema), effect: boundary.enumeration('kept', 'new-conversation') }),
 });
-
+const profileReloadSchema = boundary.object({
+  expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema) }),
+});
 
 const openOptionsSchema = boundary.object({ select: boundary.optional(boundary.boolean), resume: boundary.optional(boundary.boolean) });
 /** Newest chat messages an open or peek returns, as the desktop's chat viewer reads them. */
@@ -272,16 +274,20 @@ export function registerOrchestrationSessionHandlers(
   // T-63: Switch profile and Reload profile from the Session's right-click menu.
   commandRegistry.register('orchestration-sessions:switch-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(() => {
-      refuseRemoteProfileChange('The Session was not switched.');
+      refuseProfileChangeUnlessOwner('The Session was not switched.');
       return requireManager().switchProfile(decodeSelector(value), decodeBoundary(request, profileSwitchSchema));
     });
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:switch-profile');
 
-  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue) => {
+  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(() => {
-      refuseRemoteProfileChange('Nothing was reloaded.');
-      return requireManager().reloadProfile(decodeSelector(value));
+      refuseProfileChangeUnlessOwner('Nothing was reloaded.');
+      // Another computer's list can be behind this one, so it must say what the person saw.
+      if (request === undefined && isRemotePaneCommand()) {
+        throw new PaneError('SESSION_PROFILE_CHANGED', 'The request didn\'t say which agent and profile you saw, so this computer can\'t check it. Nothing was reloaded.', 'Update Pane on the computer you asked from, then choose Reload profile again.');
+      }
+      return requireManager().reloadProfile(decodeSelector(value), 'user', request === undefined ? undefined : decodeBoundary(request, profileReloadSchema).expect);
     });
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:reload-profile');
@@ -315,7 +321,7 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry.register('orchestration-sessions:activity-list', () => invokeSafely(async () => requireManager().liveActivity.snapshot()));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:activity-list');
   commandRegistry.register('orchestration-sessions:overview', async (value: PaneCommandValue) => {
-    return invokeSafely(() => requireManager().overview(decodeSelector(value)));
+    return invokeSafely(() => requireManager().boardOverview(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:overview');
 

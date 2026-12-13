@@ -1,10 +1,10 @@
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import {
-  AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, ThreadPrimitive,
+  AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
-import { ArrowDown, ArrowUp, Eraser, FileText, Image as ImageIcon, LoaderCircle, Paperclip, Plus, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eraser, ListPlus, Paperclip, Square } from 'lucide-react';
 import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
@@ -24,7 +24,7 @@ import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
 import { ChatReferencesContext, type ChatReferences } from './chatReferences';
 import { ComposerHighlight } from './ComposerHighlight';
-import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
+import { ChatDictationMic, ChatDictationNote, ChatDictationPreview, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation, type PanelDictation } from '../dictation/DictationMic';
 import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './chatCommands';
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
@@ -32,16 +32,20 @@ import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../..
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
-import { ChatModeChip, ChatModelMenu, ChatPhoneModelMenu, ChatRiskyModeMarker, riskySetting, useElementWidth, usePhoneWidth } from './ChatComposerControls';
-import { statusMenuFitsRow } from '../../../../shared/chatStatusBar';
-import { ChatStatusBar, ChatStatusMenu, type ChatStatusPullRequest } from './ChatStatusBar';
+import { ChatModeChip } from './ChatComposerControls';
+import { ChatContextRing, ChatStatusBar, type ChatStatusPullRequest } from './ChatStatusBar';
 import { sendNowEffect, sendNowKeys } from './chatKeys';
 import { arrangeComposerControls } from '../../../../shared/chatComposerControls';
-import { ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
-import { describeUpload } from '../../utils/hostUpload';
+import { ChatAttachmentAdapter, MAX_IMAGE_BYTES, type SaveChatFile } from './chatAttachments';
+import { AgentChatActions, AgentChatConfiguration } from '../agentChat/AgentChatConfiguration';
+import { AttachmentAlert, ComposerAttachments } from '../agentChat/ComposerAttachments';
+import { useAttachmentInput } from '../agentChat/useAttachmentInput';
+import { ComposerTooltip } from '../agentChat/ComposerTooltip';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatCopyButton } from './ChatCopyButton';
-import { draftAttachments, shownComposers } from './chatDrafts';
+import { attachAgain, clearSentMessage, draftAttachments, keptDrafts, returnSentAttachments, sentMessages, shownComposers } from './chatDrafts';
+import type { DraftPlace } from './keptDrafts';
+import { useDraftFill, useKeptDraft } from './useKeptDraft';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
@@ -60,38 +64,33 @@ import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
-
-/** A small preview of an attached image, read from the dropped or pasted file itself. */
-function ImagePreview() {
-  const file = useAuiState(state => state.attachment.file);
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    if (!file) return;
-    const objectUrl = URL.createObjectURL(file);
-    setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [file]);
-  return url ? <img className="chat-attachment-preview" src={url} alt="" /> : <span className="chat-attachment-icon" aria-hidden><ImageIcon /></span>;
-}
-
-/** How each file's copy to the chat's machine is going, by attachment id. */
-const CopyProgressContext = createContext<ReadonlyMap<string, UploadProgress>>(new Map());
-
-/** An attached image or file before sending; a file shows its copy's progress until it is on the chat's machine. */
-function Attachment() {
-  const kind = useAuiState(state => state.attachment.type);
-  const id = useAuiState(state => state.attachment.id);
-  const copying = useAuiState(state => state.attachment.status.type === 'running');
-  const progress = useContext(CopyProgressContext).get(id);
-  return <AttachmentPrimitive.Root className="chat-attachment" data-kind={kind} aria-busy={copying}>
-    {kind === 'image' ? <ImagePreview /> : <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>}
-    <span className="chat-attachment-name"><AttachmentPrimitive.Name /></span>
-    {copying && <span className="chat-attachment-status" title={progress ? `Copying ${describeUpload(progress)}` : 'Copying'}>{progress ? describeUpload(progress, { short: true }) : '0%'}</span>}
-    <AttachmentPrimitive.Remove aria-label="Remove attachment" title="Remove attachment"><X className="h-3 w-3" /></AttachmentPrimitive.Remove>
-  </AttachmentPrimitive.Root>;
-}
+import { isImeComposing } from '../../utils/ime';
+import { reportActionFailure } from '../../stores/errorStore';
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
+
+/**
+ * The message box's one button, the same place and size in every state: Send; Stop while the agent
+ * works and there is nothing to send; Queue, what Enter does then, once there is. During a
+ * dictation it is on even with an empty box: the words are on their way.
+ */
+function SendStopQueueButton({ working, steers, dictation, disabled, onSend, onStop }: { working: boolean; steers?: boolean; dictation: PanelDictation; disabled: boolean; onSend: (event: FormEvent | MouseEvent) => void; onStop: () => void }) {
+  const empty = useAuiState(state => state.composer.isEmpty);
+  const dictating = dictation.phase !== 'idle';
+  if (working && empty && !dictating) return <ComposerTooltip content="Stop agent turn">
+    <button type="button" aria-label="Stop agent turn" className="chat-send chat-stop" onClick={onStop}><Square className="h-3.5 w-3.5 fill-current" /></button>
+  </ComposerTooltip>;
+  if (dictation.sending) return <ComposerTooltip content="Sending once your words are ready">
+    <button type="submit" aria-label="Sending once your words are ready" aria-busy className="chat-send"><i className="chat-dictation-spinner" aria-hidden /></button>
+  </ComposerTooltip>;
+  const label = working ? 'Queue message' : 'Send message';
+  const title = working ? `Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(steers)}` : label;
+  const icon = working ? <ListPlus className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />;
+  return <ComposerTooltip content={title}>{dictating
+    ? <button type="submit" aria-label={label} disabled={disabled} className="chat-send">{icon}</button>
+    : <ComposerPrimitive.Send aria-label={label} className="chat-send" onClick={onSend}>{icon}</ComposerPrimitive.Send>}
+  </ComposerTooltip>;
+}
 
 /** A window scrolled back from the newest message reads the newest window again first. */
 /** `follow` is set to a function that makes the thread follow its live end again (used when sending). */
@@ -108,11 +107,12 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
 }
 
 /**
- * The dock (cards, status row, input) floats over the conversation, which shows through the
+ * The dock (cards, input, status row) floats over the conversation, which shows through the
  * gaps around it (T-137). The conversation pads its end by the dock's height so its last line
  * scrolls fully above it, and the input may grow to 40% of the chat's height.
  */
 function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>) {
+  const [phone, setPhone] = useState(false);
   useLayoutEffect(() => {
     const root = rootRef.current;
     const footer = footerRef.current;
@@ -122,11 +122,37 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
       root.style.setProperty('--chat-height', `${root.clientHeight}px`);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(entries => {
+      measure();
+      // Measure the footer because switching layouts changes the row's own width (D-118).
+      const dock = entries.find(entry => entry.target === footer);
+      if (dock) setPhone(dock.contentRect.width < 480);
+    });
     observer.observe(root);
     observer.observe(footer);
     return () => observer.disconnect();
   }, [rootRef, footerRef]);
+  return phone;
+}
+
+/**
+ * The input fits its height to its text only when it renders or the window resizes, so a draft
+ * also renders again when the chat itself gets narrower or wider (a side panel, a split).
+ */
+function useDraftRefit(inputRef: RefObject<HTMLTextAreaElement | null>) {
+  const [, refit] = useState(0);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      if (input.value) refit(width);
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [inputRef]);
 }
 
 interface ScrollAnchor {
@@ -297,12 +323,11 @@ export interface ChatTabPanelProps {
    * `composer`, that box replaces it (PR 7: typing there engages the Session on its machine).
    */
   watchOnly?: { placeholder: string } | { note: ReactNode } | { composer: ReactNode };
+  /** Keeps the unsent message on this computer through a restart (the desktop); without it, only while Pane runs. */
+  draftPlace?: DraftPlace;
   /** Shown instead of "Earlier messages" when they exist but can't be read from here yet (another machine's chat, D-19). */
   earlierNote?: ReactNode;
 }
-
-/** The most text one paste puts in the composer, in UTF-16 units (about 1 MiB). */
-const PASTE_LIMIT = 1024 * 1024;
 
 /** Input that arrives whole: pasted or dropped text opens no menu. */
 const PASTE_INPUTS: ReadonlySet<string> = new Set(['insertFromPaste', 'insertFromDrop', 'insertFromYank']);
@@ -326,7 +351,7 @@ function TurnsSkeleton() {
   </>;
 }
 
-export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote }: ChatTabPanelProps) {
+export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote, draftPlace }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
   // A Session the sidebar cursor only shows (T-87): its chat reads never start the agent,
   // and it paints the window the Session's one open or peek call returned.
@@ -340,6 +365,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const catalog = useChatAgents(client);
   const snapshot = useSyncExternalStore(viewer.subscribe, viewer.snapshot, viewer.snapshot);
   const view = snapshot.view;
+  const keptDraft = useKeptDraft(viewer, draftPlace);
   const [busy, setBusy] = useState(false);
   /** Paged with Earlier or Newer messages: stay put until the reader scrolls back to the live end, even once the window reaches it. */
   const [paged, setPaged] = useState(() => leftAway(panelId));
@@ -411,12 +437,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const options = { images: canAttachImages, saveFile, onProgress, panelId };
     return ChatAttachmentAdapter.available(options) ? new ChatAttachmentAdapter(options) : undefined;
   }, [canAttachImages, saveFile, panelId]);
-  /** Why dropped, pasted or picked files were not attached; shown until dismissed or the next attempt. */
-  const [attachProblems, setAttachProblems] = useState<string[]>([]);
-  const [dragging, setDragging] = useState(false);
-  const dragDepth = useRef(0);
   const stopped = view?.status === 'stopped';
-  const readOnly = useReadOnlyHost() || watchOnly !== undefined;
+  const hostReadOnly = useReadOnlyHost();
+  const readOnly = hostReadOnly || watchOnly !== undefined;
   const disabled = !connected || stopped || !view || readOnly;
   // Reading a chat starts no agent for a read-only viewer, so one nobody opened has no transcript to wait for.
   const notRunning = readOnly && !snapshot.transcript && !view?.problem && (view?.status === 'idle' || view?.status === 'stopped');
@@ -446,32 +469,27 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   /** /clear while a turn runs asks first. */
   const [confirmClear, setConfirmClear] = useState(false);
   const composerRow = useMemo(() => arrangeComposerControls(view?.controls ?? []), [view?.controls]);
-  const settingsLocked = disabled || view?.status !== 'idle';
-  const actionsRef = useRef<HTMLDivElement>(null);
-  const phone = usePhoneWidth(actionsRef);
-  const rowWidth = useElementWidth(actionsRef);
+  const openMode = useRef<() => void>(null);
+  const settingsLocked = disabled || view?.status !== 'idle' || !!view.permissions.length;
   const footerRef = useRef<HTMLDivElement>(null);
-  useDockSize(findRootRef, footerRef);
-  /** The bar's "2 queued": brings the queue into view and puts focus on its first row. */
-  const showQueue = () => {
-    const queue = footerRef.current?.querySelector<HTMLElement>('.chat-queue');
-    queue?.scrollIntoView({ block: 'nearest' });
-    queue?.querySelector<HTMLElement>('button')?.focus();
-  };
+  const phone = useDockSize(findRootRef, footerRef);
 
   /** True when the host took the message. */
   const settle = (receipt: AgentChatReceipt): boolean => {
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-    if (receipt.state === 'failed') return false;
+    if (receipt.state === 'failed') { void returnSentAttachments(viewer); return false; }
     composerMenu.clearPicks();
-    viewer.setDraft('');
-    runtime.thread.composer.setText('');
+    const rest = clearSentMessage(viewer);
+    // The box the chat has now: it may have been left, and shown again, since the send.
+    (shownComposers.get(viewer) ?? runtime.thread.composer).setText(rest);
+    keptDrafts?.sent(viewer);
     noteSendConfirmed(panelId);
     return true;
   };
   const deliver = (request: ChatTabSend, retry: boolean): Promise<boolean> => viewer.confirmDelivery(request, async () => {
     try {
+      if (retry) await keptDrafts?.beforeSend(viewer);
       const receipt = retry ? await client.send(panelId, request) : await client.receipt(panelId, request.operationId);
       if (!receipt) { viewer.setError('Pane has no record of that message yet. Retry sends it once, with the same ID.'); return false; }
       return settle(receipt);
@@ -480,14 +498,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       // Pane refused it (too large, the chat stopped): with no record of it, nothing was sent, so the
       // composer is free again with the message still in it. Unreachable, it may have gone through.
       const known = await client.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
-      if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); return false; }
+      if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); void returnSentAttachments(viewer); return false; }
       if (known?.receipt) return settle(known.receipt);
       viewer.setError(`${reason} Check delivery before sending again.`);
       return false;
     }
   });
 
-  const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0;
+  // A restored file not back in the box yet would be left out of the message.
+  const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0 || (keptDraft.filesDue && !!attachments);
   const runtime = useExternalStoreRuntime({
     messages, convertMessage: toAssistantMessage,
     // The host queues a message sent while the agent works, so the composer never locks
@@ -513,9 +532,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         if (!match) throw new Error('This image could not be read. Attach it again.');
         return [{ mimeType: match[1], data: match[2] }];
       });
-      viewer.setDraft(text);
-      // The composer clears before onNew; keep the text until the host confirms it.
-      runtime.thread.composer.setText(text);
+      const typed = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+      sentMessages.set(viewer, { text: typed, attachments: message.attachments ?? [] });
+      // The composer clears before onNew; keep the text until the host confirms it, as it was typed:
+      // the paths of its files stay with `sentMessages`.
+      viewer.setDraft(typed);
+      runtime.thread.composer.setText(typed);
       const waitingPermissions = view?.permissions ?? [];
       // Sending returns to the live end, wherever the reader had paged to.
       setPaged(false);
@@ -543,7 +565,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // composer (a microtask queued on unmount) and cancels the adds still waiting.
   useLayoutEffect(() => {
     const composer = runtime.thread.composer;
-    const save = () => draftAttachments.set(viewer, composer.getState().attachments);
+    const save = () => {
+      const { attachments: inBox, submission } = composer.getState();
+      // Sending takes them out of the box a moment before the message is ready to go (`onNew`).
+      draftAttachments.set(viewer, submission ? [...submission.attachments, ...inBox] : inBox);
+      keptDrafts?.changed(viewer);
+    };
     if (restore.current?.runtime !== runtime) {
       const restoring: NonNullable<typeof restore.current> = { runtime, done: false, mounted: 0 };
       restore.current = restoring;
@@ -551,19 +578,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       const saved = draftAttachments.get(viewer) ?? [];
       // In their order: a file already copied to the chat's machine comes back with its path; an
       // image (or a file still copying) is added again from the file itself. One the chat now
-      // refuses says why through attachmentAddError, below.
+      // refuses says why through the attachmentAddError handler in useAttachmentInput.
       void (async () => {
         for (const { id, type, name, contentType, content, file } of saved) {
-          const restored = content ? { id, type, name, contentType, content } : file;
-          if (!restored) continue;
+          const restored = type === 'image' && file ? file : content ? { id, type, name, contentType, content } : file;
           // On to the next once this one shows, without waiting for a file to copy again.
-          const count = composer.getState().attachments.length;
-          let stopWatching = () => {};
-          const shown = new Promise<void>(resolve => {
-            stopWatching = composer.subscribe(() => { if (composer.getState().attachments.length > count) resolve(); });
-          });
-          await Promise.race([composer.addAttachment(restored).catch(() => undefined), shown]);
-          stopWatching();
+          if (restored) await attachAgain(composer, restored);
         }
         restoring.done = true;
         // Left before every attachment was back: the saved list stays whole for next time.
@@ -581,6 +601,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       if (shownComposers.get(viewer) === composer) shownComposers.delete(viewer);
     };
   }, [runtime, viewer]);
+  useDraftFill(keptDraft, {
+    viewer, runtime, canAttach: !!attachments,
+    onUnsure: text => setDraftNote({ text, note: 'Pane closed while this message was being sent and could not check whether it arrived. Look for it in the conversation before you send it again.' }),
+  });
   // A game controller's dictation (added to the draft), Send (Y) and jump to bottom (frontend/src/controller).
   useControllerTarget(findRootRef, {
     panelId,
@@ -620,6 +644,19 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const input = () => document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`);
     const take = (draft: LaunchDraft) => {
       switchMark('chat:draft', { panelId, status: draft.send ? 'send' : 'text' });
+      const left = { text: viewer.snapshot().draft, attachments: draftAttachments.get(viewer)?.length ?? 0 };
+      // Nothing was typed there: the message restored in this box stays, and takes the focus.
+      if (!draft.text && (left.text || left.attachments)) {
+        const box = input();
+        if (!box || !draft.focused) return;
+        box.value = left.text;
+        box.focus({ preventScroll: true });
+        box.setSelectionRange(left.text.length, left.text.length);
+        return;
+      }
+      // A restored message is neither replaced nor sent along: it waits, and comes back once this one is sent.
+      const conflicts = draftConflicts(draft.text, left) || keptDrafts?.state(viewer).filesDue;
+      if (conflicts && keptDrafts?.setAside(viewer)) void runtime.thread.composer.clearAttachments();
       viewer.setDraft(draft.text);
       runtime.thread.composer.setText(draft.text);
       if (draft.send) launchSend.current = { text: draft.text, until: sendDeadline(draft, LAUNCH_SEND_MS), expiredNote: draft.expiredNote };
@@ -638,7 +675,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     // the box stays as it was, and the typed text is kept unsent beside the Session (#1781 review F-1).
     const takeHandedOver = (draft: LaunchDraft) => {
       const box = runtime.thread.composer.getState();
-      const attachments = Math.max(box.attachments.length, draftAttachments.get(viewer)?.length ?? 0);
+      const attachments = Math.max(box.attachments.length, draftAttachments.get(viewer)?.length ?? 0, keptDrafts?.state(viewer).filesDue ? 1 : 0);
       if (draftConflicts(draft.text, { text: box.text || viewer.snapshot().draft, attachments })) {
         switchMark('chat:draft', { panelId, status: 'declined' });
         declineChatDraft(panelId, draft);
@@ -690,49 +727,8 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     const composer = runtime.thread.composer;
     return composer.subscribe(() => { if (!draftNoteStays(draftNote, composer.getState().text)) setDraftNote(null); });
   }, [draftNote, runtime, setDraftNote]);
-  // Every refusal is shown (assistant-ui's own paste and picker swallow them), and a file
-  // that failed while copying leaves no chip behind.
-  useEffect(() => runtime.thread.composer.unstable_on('attachmentAddError', event => {
-    setAttachProblems(problems => [...problems, event.message]);
-    const composer = runtime.thread.composer;
-    // From the end, so removing one leaves the indexes still to check unchanged.
-    for (let index = composer.getState().attachments.length - 1; index >= 0; index -= 1) {
-      if (composer.getState().attachments[index]?.status.type === 'incomplete') void composer.getAttachmentByIndex(index).remove().catch(() => undefined);
-    }
-  }), [runtime]);
-
-  const attachFiles = (files: File[]) => {
-    if (!files.length) return;
-    setAttachProblems([]);
-    if (!attachments || disabled) {
-      setAttachProblems([disabled ? 'Nothing was attached: this chat is not running.' : `Nothing was attached: ${agentName} can't take files or images in this chat.`]);
-      return;
-    }
-    // Each file is checked and attached on its own; a refusal arrives as attachmentAddError.
-    for (const file of files) void runtime.thread.composer.addAttachment(file).catch(() => undefined);
-  };
-  const dragProps = {
-    onDragEnter: (event: DragEvent) => {
-      if (!dragHasFiles(event.dataTransfer.types)) return;
-      dragDepth.current += 1;
-      setDragging(true);
-    },
-    onDragOver: (event: DragEvent) => {
-      // Always allow the drop: some platforms hide the drag's types until it lands.
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'copy';
-    },
-    onDragLeave: () => {
-      dragDepth.current = Math.max(0, dragDepth.current - 1);
-      if (!dragDepth.current) setDragging(false);
-    },
-    onDrop: (event: DragEvent) => {
-      event.preventDefault();
-      dragDepth.current = 0;
-      setDragging(false);
-      attachFiles([...event.dataTransfer.files]);
-    },
-  };
+  const upload = useAttachmentInput(runtime.thread.composer, !!attachments, disabled || !!snapshot.pendingDelivery, agentName);
+  const missingFiles = keptDraft.missing.map(name => `${name} is missing from your unsent message: Pane could not bring it back. Attach it again.`);
 
   const act = async <Result,>(operation: () => Promise<Result>) => {
     setBusy(true);
@@ -773,11 +769,17 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setPicking(true);
   }
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useDraftRefit(inputRef);
   // The mic: its words show dimmed in the box while listening, then join the draft (the controller target above).
   const dictation = usePanelDictation(panelId, disabled || readOnly || !!snapshot.pendingDelivery);
   const dictatedWords = hasDictationWords(dictation);
-  // "…" (the status bar's menu) is on the composer's row when this window can use that row and it has room; otherwise on the status line.
-  const menuOnRow = !readOnly && statusMenuFitsRow(rowWidth, { working, mic: !stopped && dictation.ready, dictating: dictation.phase !== 'idle' });
+  /** True when the send waits for this chat's dictation, which then sends the box itself (the controller target above). */
+  const sendWaits = (now: boolean): boolean => {
+    if (dictation.sending) return true;
+    sendNowNext.current = now;
+    return !sendDisabled && dictation.finishAndSend();
+  };
+  const onSend = (event: FormEvent | MouseEvent) => { if (sendWaits(false)) event.preventDefault(); };
   const composerMenu = useComposerMenu({
     client, panelId, view, draft: snapshot.draft, commands, skills, input: inputRef,
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
@@ -785,10 +787,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   });
   const menuOpen = !!composerMenu.menu;
 
-  return <AssistantRuntimeProvider runtime={runtime}><CopyProgressContext.Provider value={copies}>
-    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...dragProps}>
+  return <AssistantRuntimeProvider runtime={runtime}>
+    <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
       <FindBar panelId={panelId} />
-      {dragging && <div className="chat-drop" aria-hidden>
+      {upload.dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
           <Paperclip className="chat-drop-icon" />
           <p className="chat-drop-title">Drop to attach</p>
@@ -801,17 +803,18 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         restart={!readOnly && !(stoppedNotice && stopped)}
         onRestart={() => void act(() => client.restart(panelId))}
         onSignIn={() => void act(() => client.signIn(panelId))}
-        onInstall={url => void window.electronAPI?.openExternal(url)}
+        onInstall={url => void reportActionFailure('Could not open the link', window.electronAPI?.openExternal(url))}
         onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
         onPickAnother={() => setPicking(true)} onDismiss={() => void act(() => client.dismissBanner(panelId))} />}
       {snapshot.error && <div role="alert" className="chat-alert">{snapshot.error}</div>}
       {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
+      {keptDraft.olderWaits && <div role="status" className="chat-alert chat-alert-calm" data-testid="chat-older-draft">Another unsent message is kept for this chat. It comes back here once you send this one.</div>}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}
-      {!!attachProblems.length && <div role="alert" className="chat-alert chat-attach-alert">
-        <ul>{attachProblems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
-        <button type="button" className="chat-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setAttachProblems([])}><X className="h-3.5 w-3.5" /></button>
-      </div>}
+      <AttachmentAlert problems={[...missingFiles, ...upload.problems]} dismiss={() => {
+        upload.dismiss();
+        keptDrafts?.dismissMissing(viewer);
+      }} />
       {turns.length > 0 && <div className="chat-header-bar">
         {/* A narrow chat has no room beside its replies: the photo and name sit here instead (chatTab.css). */}
         {photo?.current && <div className="chat-header-who" data-testid="chat-header-who">{photo.avatar(photo.current, 22)}{photo.heading}</div>}
@@ -871,39 +874,25 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />
-        {view && <ChatStatusBar context={view.context} tasks={view.tasks}
-          queued={view.queue.length} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} working={working} sendNowSteers={view.sendNowSteers} phone={phone} menu={!menuOnRow} onClear={clearable && !disabled ? requestClear : undefined}
-          onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} onShowQueue={showQueue} />}
         {readOnly && !watchOnly && <p role="status" className="chat-notice">Read only: you can watch this chat, and its owner sends the messages.</p>}
         <ChatDictationNote dictation={dictation} />
-        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer">
+        {watchOnly && 'composer' in watchOnly ? watchOnly.composer : watchOnly && 'note' in watchOnly ? <div role="status" className="chat-notice" data-testid="chat-watch-note">{watchOnly.note}</div> : <ComposerPrimitive.Root className="needs-full-access chat-composer" data-pane-part="chat-composer" data-dragging={upload.dragging || undefined} onSubmit={onSend}>
           {composerMenu.menu && <ChatComposerMenu id={composerMenu.listId} menu={composerMenu.menu} active={composerMenu.active} onHover={composerMenu.hover} onPick={composerMenu.pick} />}
-          <div className="flex flex-wrap gap-2 empty:hidden"><ComposerPrimitive.Attachments components={{ Attachment }} /></div>
+          <ComposerAttachments picker={upload.picker} copies={copies} />
           <div className="chat-input-box" data-dictating={dictatedWords || undefined}>
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
-          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || watchOnly !== undefined} aria-label={`Message ${agentName}`}
-            placeholder={dictation.phase === 'listening' ? 'Listening…' : (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
-            // Pasted images and files attach through attachFiles, which shows any refusal.
-            addAttachmentOnPaste={false}
-            onPaste={event => {
-              const files = [...event.clipboardData.files];
-              if (!files.length) {
-                // The composer lays out its whole text on every render: megabytes of it stall the window (D-7).
-                if (event.clipboardData.getData('text/plain').length <= PASTE_LIMIT) return;
-                event.preventDefault();
-                setAttachProblems([`Nothing was pasted: the text is larger than 1 MiB, too large to paste into a message. Save it as a file, then attach the file or ask ${agentName} to read it.`]);
-                return;
-              }
-              event.preventDefault();
-              attachFiles(files);
-            }}
+          <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+            placeholder={dictationPlaceholder(dictation.phase) ?? (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
+            addAttachmentOnPaste={false} onPaste={upload.onPaste}
             onChange={event => { composerMenu.changed(event.target, PASTE_INPUTS.has('inputType' in event.nativeEvent ? String(event.nativeEvent.inputType) : '')); viewer.setDraft(event.target.value); }}
             onSelect={event => composerMenu.caretMoved(event.currentTarget)}
             onKeyDown={event => {
               // Keys that pick an IME candidate are the input method's. Safari reports the commit
               // Enter with isComposing false and keyCode 229, as assistant-ui's own guard knows.
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (isImeComposing(event)) return;
+              upload.onKeyDown(event);
+              if (event.defaultPrevented) return;
               // Esc ends a recording before it means anything else; the words heard go into the box.
               if (event.key === 'Escape' && dictation.phase === 'listening') {
                 event.preventDefault();
@@ -930,8 +919,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               // Cmd/Ctrl+Enter sends now (sendNowEffect) while a turn runs; otherwise it is a plain send.
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
                 event.preventDefault();
-                sendNowNext.current = true;
-                void runtime.thread.composer.send();
+                if (!sendWaits(true)) void runtime.thread.composer.send();
                 return;
               }
               if (composerMenu.keyDown(event)) return;
@@ -946,29 +934,22 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
             }}
             className="chat-input" />
           </div>
-          <div ref={actionsRef} className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
-            {attachments && <ComposerPrimitive.AddAttachment aria-label={saveFile ? 'Attach files' : 'Attach image'} title={saveFile ? 'Attach photos or files' : 'Attach image'} className="chat-icon"><Plus className="h-4 w-4" /></ComposerPrimitive.AddAttachment>}
-            {/* Model and mode stay on the composer row (D-267). */}
-            {phone || !composerRow.mode
-              ? <ChatRiskyModeMarker setting={riskySetting(composerRow)} />
-              : <ChatModeChip control={composerRow.mode} risky={!!riskySetting(composerRow)} disabled={settingsLocked} configure={configure} />}
-            {!readOnly && !stopped && <ChatDictationMic dictation={dictation} />}
-            {/* "…" for the status bar: here, so the bar takes no row when it has nothing to say. */}
-            {view && menuOnRow && <ChatStatusMenu />}
+          <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
+            <AgentChatActions upload={upload.open} files={!!saveFile} refresh={disabled ? undefined : () => void viewer.refresh()} />
+            <ChatModeChip controls={composerRow} disabled={settingsLocked || dictation.phase !== 'idle'} onOpen={() => openMode.current?.()} />
             <div className="chat-composer-end">
-              {phone
-                ? <ChatPhoneModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />
-                : <ChatModelMenu arranged={composerRow} disabled={settingsLocked} configure={configure} />}
-              {working
-                ? <>
-                  <ComposerPrimitive.Send aria-label="Queue message" title={`Queue message: sends after this turn (Enter). Send now (${sendNowKeys()}): ${sendNowEffect(view?.sendNowSteers)}`} className="chat-icon"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>
-                  <button type="button" aria-label="Stop agent turn" title="Stop" className="chat-send" onClick={() => void act(() => client.cancel(panelId))}><Square className="h-3.5 w-3.5 fill-current" /></button>
-                </>
-                : <ComposerPrimitive.Send aria-label="Send message" title="Send message" className="chat-send"><ArrowUp className="h-4 w-4" /></ComposerPrimitive.Send>}
+              {dictation.phase !== 'idle' && <DictationRecording dictation={dictation} />}
+              <ChatContextRing context={view?.context} onClear={clearable && !disabled ? requestClear : undefined} />
+              <AgentChatConfiguration controls={composerRow} disabled={settingsLocked} configure={configure} openModeRef={openMode} />
+              {!readOnly && !stopped && <ChatDictationMic dictation={dictation} onSetupHidden={() => inputRef.current?.focus()} />}
+              <SendStopQueueButton working={working} steers={view?.sendNowSteers} dictation={dictation} disabled={sendDisabled} onSend={onSend} onStop={() => void act(() => client.cancel(panelId))} />
             </div>
           </div>
         </ComposerPrimitive.Root>}
+        {/* Where the box is hidden (read-only access) or replaced (a chat you only watch), the ring sits on the row under it. */}
+        <ChatStatusBar context={hostReadOnly || (watchOnly && !('placeholder' in watchOnly)) ? view?.context : undefined} tasks={view?.tasks} pr={pr} agents={agentsWorking} onOpenAgent={actions.onOpenWorker} phone={phone}
+          onStopTask={taskId => void act(() => client.stopTask(panelId, taskId))} />
       </div>
     </ThreadPrimitive.Root>
-  </CopyProgressContext.Provider></AssistantRuntimeProvider>;
+  </AssistantRuntimeProvider>;
 }

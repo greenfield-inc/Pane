@@ -108,6 +108,10 @@ export function useRemoteTerminal({
       await adapter.initializePanel(panel.id, { sessionId, cols: terminal.cols, rows: terminal.rows });
     }
     if (!owns()) return false;
+    // Before the snapshot is read: once a device has said which terminals it shows, the host sends
+    // it only those terminals' output, so what this one prints after the snapshot would be lost.
+    await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
+    if (!owns()) return false;
     let fullScreen = false;
     const hydrated = await hydrateRemoteTerminalSnapshot(terminal, async () => {
       const state = await adapter.getTerminalState(panel.id);
@@ -296,7 +300,6 @@ export function useRemoteTerminal({
           if (!await hydrateTerminal(terminal, owns)) return;
           if (!owns()) return;
           fitTerminal();
-          await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
           if (owns()) {
             setStatus({ kind: 'ready' });
           }
@@ -344,7 +347,6 @@ export function useRemoteTerminal({
     setStatus({ kind: 'loading' });
     try {
       if (!await hydrateTerminal(terminal, owns)) return;
-      await adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID);
       if (owns()) setStatus({ kind: 'ready' });
     } catch (error) {
       if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });

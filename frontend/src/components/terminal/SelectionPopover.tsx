@@ -20,6 +20,7 @@ import { isCopyOnSelectEnabled, isNotesEnabled, useConfigStore } from '../../sto
 import { terminalActionBindings } from '../../stores/hotkeyStore';
 import { useCommittedRef } from '../../hooks/useCommittedRef';
 import { decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { reportActionFailure } from '../../stores/errorStore';
 
 const NotesPanel = lazy(() => import('../panels/notes/NotesPanel'));
 
@@ -133,7 +134,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
 
   const handleOpenUrl = () => {
     if (url) {
-      window.electronAPI.openExternal(url);
+      void reportActionFailure('Could not open the link', window.electronAPI.openExternal(url));
       onClose();
     }
   };
@@ -174,7 +175,7 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
         if (targets.url) await openInBrowser(targets.url);
         return;
       case 'open-url':
-        if (targets.url) window.electronAPI.openExternal(targets.url);
+        if (targets.url) void reportActionFailure('Could not open the link', window.electronAPI.openExternal(targets.url));
         return;
       case 'show-in-explorer':
         if (targets.file) await showInExplorer(targets.file);

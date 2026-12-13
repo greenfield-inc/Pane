@@ -10,6 +10,7 @@ import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageRe
 import { useSessionStore } from '../../../stores/sessionStore';
 import { openFileInEditor } from '../../../services/openFileInEditor';
 import { hasFileProtocol, localTargetOf, loopbackPortOf, remapLoopbackPort, type LocalTarget } from '../../../../../shared/utils/browserUrl';
+import type { ZoomStep } from '../../../../../shared/utils/zoomSteps';
 import { useListeningPorts } from '../../../hooks/useListeningPorts';
 import { useConfigStore } from '../../../stores/configStore';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
@@ -18,12 +19,13 @@ import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../ui/Skeleton';
 import { PortsList } from './PortsList';
 import { RefusedFilesNotice, type FileRefusal } from './RefusedFilesNotice';
 import { TabNotices, type ShownTabNotice } from './TabNotices';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
+import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
 import { FindBar } from '../../find/FindBar';
 import { usePanelFind } from '../../find/usePanelFind';
 import { closeFind, getFindBar, reportFindResult, setFindQuery, useFindBar } from '../../find/findController';
 import { createBrowserFindAdapter } from './browserFind';
 import { AgentOverlay } from './AgentDriving';
+import { BrowserZoomControls, useBrowserZoomKeys } from './BrowserZoom';
 import { ExpandButton } from '../../expand/ExpandButton';
 import { registerExpandTarget } from '../../expand/expandTargets';
 import { useGuestEscape } from '../../expand/guestEscape';
@@ -130,9 +132,17 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   // The mounted <webview>, as state so its listeners attach whenever it mounts:
   // SkeletonSwap can mount it from its own timer, without a render of this panel.
   const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
+  // The page's webContents id, for IPC about it. Also state, so docked DevTools follow a remounted webview.
+  // Null while no <webview> is mounted: the id of a page that unloaded names nothing in main.
+  const pageWcIdRef = useRef<number | null>(null);
+  const [pageWcId, setPageWcId] = useState<number | null>(null);
   const attachWebview = useCallback((element: Electron.WebviewTag | null) => {
     webviewRef.current = element;
     setWebview(element);
+    if (!element) {
+      pageWcIdRef.current = null;
+      setPageWcId(null);
+    }
   }, []);
   const devToolsPlaceholderRef = useRef<HTMLDivElement>(null);
   // Expand to fill the main content (T-161): BrowserLayer draws this tab's page element over it.
@@ -217,10 +227,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     return () => { cancelled = true; };
   }, [panel.id, isFileUrl, isHostFileUrl]);
 
-  // The page's webContents id, for IPC about it. Also state, so docked DevTools follow a remounted webview.
-  const pageWcIdRef = useRef<number | null>(null);
-  const [pageWcId, setPageWcId] = useState<number | null>(null);
-
   // Pane find (Cmd/Ctrl+F). The root holds both the URL bar and the page, so
   // Cmd+F from either routes here. findInPage only works after dom-ready.
   const findRootRef = useRef<HTMLDivElement>(null);
@@ -238,6 +244,26 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     focusFindInput: () => document.querySelector<HTMLInputElement>(`[data-find-input="${CSS.escape(panel.id)}"]`)?.focus(),
   }), [panel.id]);
   usePanelFind(panel.id, findRootRef, findAdapter);
+  // The page's zoom as main last said it; a page that mounts anew starts at 100%.
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    setZoom(1);
+    const handler = (event: Event) => {
+      // SAFETY: preload dispatches this event with main's payload.
+      const detail = (event as CustomEvent<{ panelId: string; zoom: number }>).detail;
+      if (detail.panelId === panel.id) setZoom(detail.zoom);
+    };
+    window.addEventListener(BROWSER_PAGE_ZOOM_CHANNEL, handler);
+    return () => window.removeEventListener(BROWSER_PAGE_ZOOM_CHANNEL, handler);
+  }, [panel.id, webview]);
+  const zoomUnavailable = pageWcId === null ? '' : pageSize?.mobile ? 'A phone controls this page. Click the page to zoom it here.' : undefined;
+  const zoomPage = useCallback((step: ZoomStep) => {
+    if (pageWcId === null) return;
+    void window.electronAPI.invoke('browser-panel:zoom', pageWcId, step).then((result: { success: boolean; error?: string }) => {
+      if (!result.success) setUrlError(`Unable to zoom this page: ${result.error ?? 'it did not answer'}`);
+    });
+  }, [pageWcId]);
+  useBrowserZoomKeys(findRootRef, panel.id, zoomPage);
   const findOpen = useFindBar(panel.id).open;
   // Main forwards Escape from the page only while this tab's bar is open.
   const syncFindActive = useCallback((open: boolean) => {
@@ -386,12 +412,12 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   };
 
   const handleToggleDevTools = useCallback(async () => {
-    if (!pageWcIdRef.current) return;
     if (devToolsOpen) {
-      await window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
+      // An unloaded page took its DevTools view with it: the column still closes.
+      if (pageWcIdRef.current) await window.electronAPI?.invoke('browser-panel:close-devtools', pageWcIdRef.current);
       devToolsPageRef.current = null;
       setDevToolsOpen(false);
-    } else {
+    } else if (pageWcIdRef.current) {
       setDevToolsOpen(true);
       // The effect below opens the view once the placeholder renders
     }
@@ -414,7 +440,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     if (devToolsPageRef.current !== pageWcId) {
       // First open, or the webview remounted as a new page: main removed the old page's view with it.
       devToolsPageRef.current = pageWcId;
-      window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el));
+      void window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el))
+        // A call that was refused outright drew nothing either.
+        .catch((error: Error) => ({ success: false, error: error.message }))
+        .then((result: { success?: boolean; error?: string } | undefined) => {
+          // Main drew nothing (the page went first): an open column over no view would stay empty.
+          if (result?.success !== false || devToolsPageRef.current !== pageWcId) return;
+          devToolsPageRef.current = null;
+          setDevToolsOpen(false);
+          setUrlError(result.error || 'Pane could not open DevTools for this page');
+        });
     } else {
       window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcId, devToolsBounds(el));
     }
@@ -721,8 +756,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
 
   return (
     <div ref={findRootRef} className="flex flex-col h-full bg-bg-primary">
-      {/* Browser chrome */}
-      <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
+      {/* Browser chrome: in a narrow split the last tools wrap to a second row, so the address keeps its room. */}
+      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
         <button
           onClick={handleBack}
           disabled={!canGoBack}
@@ -769,6 +804,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             devToolsOpen && 'bg-surface-hover text-text-primary'
           )}
           title="Toggle DevTools"
+          aria-pressed={devToolsOpen}
         >
           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polyline points="16 18 22 12 16 6" />
@@ -778,7 +814,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         <form
           onSubmit={handleSubmit}
           className={cn(
-            'flex flex-1 min-w-0 items-center rounded bg-bg-primary border border-border-primary',
+            'flex flex-1 min-w-36 items-center rounded bg-bg-primary border border-border-primary',
             'focus-within:border-border-focus',
             urlError && 'border-red-500'
           )}
@@ -889,7 +925,10 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             }
           />
         )}
-        <ExpandButton id={expandId} />
+        <div className="ml-auto flex flex-shrink-0 items-center gap-1.5">
+          <BrowserZoomControls zoom={zoom} onZoom={zoomPage} unavailable={zoomUnavailable} />
+          <ExpandButton id={expandId} />
+        </div>
       </div>
 
       {/* Error feedback */}

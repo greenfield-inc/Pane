@@ -643,7 +643,7 @@ export class PtyHostSupervisor extends EventEmitter {
           await phase.ready.promise;
           break;
         case 'idle':
-          throw new Error('PTY_HOST_NOT_READY');
+          throw new PaneError('PTY_HOST_NOT_READY', 'Pane\'s terminal host has not been started, so this terminal request was not sent.', 'Restart Pane.');
         case 'failed':
           throw phase.error;
         case 'stopped':

@@ -33,6 +33,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
   const files: string[] = [];
   const params = new Map<string, unknown>();
   let attached = false;
+  let scale = 1;
   const page = Object.assign(events, {
     id,
     sent,
@@ -47,6 +48,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
     getTitle: () => 'Sign up',
     isLoading: () => false,
     isDevToolsOpened: () => false,
+    setVisualZoomLevelLimits: async () => undefined,
     devToolsWebContents: null,
     insertText: async () => undefined,
     sendInputEvent: () => undefined,
@@ -59,20 +61,22 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
       if (method === 'snapshot') return { snapshot: '- textbox "Email" [ref=e1]\n- button "Sign up" [ref=e2]', truncated: false, url, title: 'Sign up' };
       if (method === 'point') return { x: 40, y: 80 };
       if (method === 'check') return { met: true };
+      if (code.includes('visualViewport; return')) return { scale, left: 0, top: 0, width: 800 / scale, height: 600 / scale };
       return true;
     },
     debugger: Object.assign(new EventEmitter(), {
       attach: () => { attached = true; },
       isAttached: () => attached,
       detach: () => { attached = false; },
-      sendCommand: async (method: string, given?: { files?: string[]; expression?: string }) => {
+      sendCommand: async (method: string, given?: { files?: string[]; expression?: string; pageScaleFactor?: number }) => {
+        if (method === 'Emulation.setPageScaleFactor') scale = given?.pageScaleFactor ?? 1;
         sent.push(method);
         params.set(method, given);
         if (method === 'DOM.setFileInputFiles') files.push(...(given?.files ?? []));
         if (method === 'Page.captureScreenshot') return { data: pngOf(780, 1688).toString('base64') };
         if (method === 'Runtime.evaluate' && JSON.stringify(given).includes('innerWidth')) return { result: { value: { width: 800, height: 600, x: 0, y: 120, ratio: 2 } } };
         if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width: 800, height: 600 }, cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } };
-        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', loaderId: 'load-1' } } };
         if (method === 'Page.createIsolatedWorld') return { executionContextId: 9 };
         if (method === 'Runtime.evaluate') return { result: { objectId: 'login-world' } };
         if (method === 'Runtime.callFunctionOn') return { result: { value: JSON.stringify(given).includes('this.check') ? { origin: new URL(url).origin } : {} } };
@@ -862,6 +866,21 @@ describe('browser tabs: streaming a page to another screen', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(TOUCH_HOLD_MS - 300);
   });
 
+  it('zooms the page from another screen, sized to it first, and every screen reads the zoom', async () => {
+    const fixture = setup([browserTab('persons', 'pane-a')], { holds });
+    await fixture.registry.invokeRemote('browser:watch', ['persons', 'phone-1', { ...phone, kind: 'desktop' }], { caller: undefined });
+    const view = async () => decodeBoundary(await fixture.registry.invokeRemote('browser:view', ['persons', 0], { caller: undefined }), browserTabViewSchema);
+    expect((await view()).zoom).toBe(1);
+    await input(fixture, 'persons', [{ kind: 'zoom', step: 'in' }]);
+    expect((await view()).zoom).toBe(1.25);
+    const sent = fixture.pages.get('persons')?.sent ?? [];
+    expect(sent.indexOf('Emulation.setPageScaleFactor')).toBeGreaterThan(sent.indexOf('Emulation.setDeviceMetricsOverride'));
+    await input(fixture, 'persons', [{ kind: 'pinch', x: 10, y: 20, factor: 2 }]);
+    expect((await view()).zoom).toBe(2.5);
+    await input(fixture, 'persons', [{ kind: 'zoom', step: 'reset' }]);
+    expect((await view()).zoom).toBe(1);
+  });
+
   it('answers a page\'s dialog from a screen with the browser-side command alone, as the page stays blocked until then', async () => {
     const fixture = setup([browserTab('persons', 'pane-a')], { holds });
     await fixture.registry.invokeRemote('browser:watch', ['persons', 'phone-1', phone], { caller: undefined });
@@ -1069,14 +1088,14 @@ describe('browser tools: Take over pressed during a call', () => {
   });
 });
 
-describe('browser tools: filling a saved login', () => {
+describe('browser tools: filling a secret', () => {
   const VALUE = 'canary-9f31-login';
   const SITE = 'https://bank.example';
 
   function savedLogins(overrides: Partial<BrowserLogins> = {}) {
     const used: PaneLoginUse[] = [];
     const logins: BrowserLogins = {
-      sites: (project, name) => (project === 'bank' && name === 'PIN' ? [SITE] : null),
+      sites: (project, name) => (project === 'bank' && name === 'PIN' ? { sites: [SITE] } : null),
       read: async () => ({ value: VALUE, sites: [SITE] }),
       record: async use => { used.push(use); },
       ...overrides,
@@ -1100,21 +1119,41 @@ describe('browser tools: filling a saved login', () => {
     expect(JSON.stringify([result, used, fixture.shownLogins, view, fixture.tabs])).not.toContain(VALUE);
   });
 
-  it('reads no value for another site, a malformed request or a call that names no agent tab, and refuses a plain secret', async () => {
+  it('reads no value for another site, a malformed request or a call that names no agent tab, and passes on a name with no secret', async () => {
     let reads = 0;
     const { logins, used } = savedLogins({ read: async (_project, name) => {
-      if (name === 'PLAIN') throw new PaneError('SECRET_NOT_LOGIN', 'x', 'y');
+      if (name === 'MISSING') throw new PaneError('SECRET_NOT_FOUND', 'x', 'y');
       reads += 1;
       return { value: VALUE, sites: [SITE] };
     } });
     const fixture = setup([browserTab('mine', 'pane-a', 'claude-a', 'https://evil.test/')], { logins });
     expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_LOGIN_SITE');
-    expect(await code(call(fixture, 'fill', { ...request, name: 'PLAIN' }))).toBe('SECRET_NOT_LOGIN');
+    expect(await code(call(fixture, 'fill', { ...request, name: 'MISSING' }))).toBe('SECRET_NOT_FOUND');
     expect(await code(call(fixture, 'fill', { ref: 'e1', project: 'bank' }))).toBe('ERR_BROWSER_INVALID_REQUEST');
-    // Sites, origins and values in the request are ignored: they come only from the saved login.
+    // Sites, origins and values in the request are ignored: they come only from the saved secret.
     expect(await code(call(fixture, 'fill', { ...request, sites: ['https://evil.test'], site: 'https://evil.test', value: 'x' }))).toBe('ERR_BROWSER_LOGIN_SITE');
     expect(await code(call(fixture, 'fill', request, { paneId: 'pane-a' }))).toBe('ERR_BROWSER_NO_PANE');
     expect([reads, used]).toEqual([0, []]);
+  });
+
+  it('asks the agent to confirm a site a normal secret isn\'t saved for, then fills and records it there', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a', 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true })).toMatchObject({ ok: true });
+    expect(used).toMatchObject([{ site: 'https://login.bank.example' }]);
+    // A confirmation counts once.
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }))).toBe('ERR_BROWSER_CONFIRM_SITE');
+  });
+
+  it('takes no agent\'s confirmation for a question another agent was asked in the person\'s tab', async () => {
+    const { logins, used } = savedLogins({ sites: () => ({ sites: [SITE], anySite: true }), read: async () => ({ value: VALUE, sites: [SITE], anySite: true }) });
+    const fixture = setup([browserTab('persons', 'pane-a', undefined, 'https://login.bank.example/')], { logins });
+    expect(await code(call(fixture, 'fill', request))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(await code(call(fixture, 'fill', { ...request, confirmSite: true }, codexInA))).toBe('ERR_BROWSER_CONFIRM_SITE');
+    expect(used).toEqual([]);
+    expect(await call(fixture, 'fill', { ...request, confirmSite: true }, codexInA)).toMatchObject({ ok: true });
   });
 
   it('is only for agents that may act on the tab, in its own Pane, while the tools are on, and never for a teammate', async () => {
