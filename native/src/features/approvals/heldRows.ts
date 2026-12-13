@@ -37,6 +37,12 @@ export function useHeldRows(rows: readonly WaitingRow[]): { held: ReadonlySet<st
   };
 }
 
+/** Where a row stands: the groups and rows above it. A held row's Undo waits only when this changes, not when another row is answered. */
+export function placeInList(groups: readonly { key: string; entries: readonly { key: string }[] }[], key: string): string {
+  const order = groups.flatMap(group => [group.key, ...group.entries.map(row => row.key)]);
+  return order.slice(0, order.indexOf(key)).join();
+}
+
 /**
  * What a tap on an approval would answer. Its words are in it too: an orchestrator that relays a
  * worker's question rewords it without a new version.

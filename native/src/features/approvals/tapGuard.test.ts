@@ -23,9 +23,10 @@ const show = (arrangement: string[]) => {
   const top = arrangement[0];
   return miniReact.render(miniReact.create(), () => useGuardedPress(() => void answers.push(top)));
 };
-const tap = (button: ReturnType<typeof show>) => { button.onPressIn(); button.onPress(); };
+// React Native ends a lift with onPressOut, then onPress.
+const tap = (button: ReturnType<typeof show>) => { button.onPressIn(); button.onPressOut(); button.onPress(); vi.advanceTimersByTime(0); };
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['performance'] }); answers = []; show(['a', 'b']); vi.advanceTimersByTime(1_000); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'setTimeout'] }); answers = []; show(['a', 'b']); vi.advanceTimersByTime(1_000); });
 afterEach(() => vi.useRealTimers());
 
 it.each([0, 250, 450])('ignores a second tap %i ms after the next approval moved under the finger', wait => {
@@ -64,6 +65,7 @@ it('ignores a press that lifts after its approval was reworded under the finger'
   before.onPressIn();
   const after = screenOf('version 2', () => void answers.push('v2'));
   vi.advanceTimersByTime(800);
+  after.onPressOut();
   after.onPress();
   expect(answers).toEqual([]);
   tap(after);
@@ -77,6 +79,22 @@ it('doesn’t wait while a screen reader is on, which may tap like a finger', ()
   reader.changed(false);
   tap(show(['c']));
   expect(answers).toEqual(['b']);
+});
+
+it('forgets a touch that became a scroll, so the next activation without one goes through', () => {
+  const button = miniReact.create();
+  const draw = (list: string) => {
+    show([list]);
+    return miniReact.render(button, () => useGuardedPress(() => void answers.push(list)));
+  };
+  const before = draw('start');
+  before.onPressIn();
+  before.onPressOut();
+  vi.advanceTimersByTime(5_000);
+  draw('later');
+  vi.advanceTimersByTime(5_000);
+  draw('later').onPress();
+  expect(answers).toEqual(['later']);
 });
 
 it('lets through an activation with no finger landing, as a controller’s', () => {

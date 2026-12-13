@@ -16,7 +16,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
-import { useGuardedPress } from './tapGuard';
+import { useGuardedPress, useTapGuard } from './tapGuard';
 import { UNDO_MS, useSendAnswer } from './useSendAnswer';
 
 interface RowBase {
@@ -31,9 +31,11 @@ interface RowBase {
  * A question that waits on the person: its title, two lines of why (a longer one ends in …, and the row opens the rest), what it would run, and its answers
  * one tap away. Once answered (`held`) it keeps its place and height for as long as Undo works.
  */
-export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, held, onHeldEnd, ...row }: RowBase & {
+export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, held, place, onHeldEnd, ...row }: RowBase & {
   item: NotifyItem;
   held: boolean;
+  /** What is above it on the list (`placeInList`). */
+  place: string;
   onHeldEnd: () => void;
   at: number;
   /** New since the person last looked. */
@@ -74,7 +76,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
                 <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.sendPicks([label]))} />
               ))}
           </View>
-          {held ? <HeldAnswer testID={row.testID} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
+          {held ? <HeldAnswer testID={row.testID} place={place} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
         </View>
       ) : undefined}
     >
@@ -87,14 +89,14 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 }
 
 /** Over an answered row's buttons: what was sent, where they were, and Undo at the far end, away from a second tap. */
-function HeldAnswer({ title, summary, undoing, onUndo, onEnd, testID }: { title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
+function HeldAnswer({ place, title, summary, undoing, onUndo, onEnd, testID }: { place: string; title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
   const { colors } = useTheme();
   const end = useEffectEvent(onEnd);
   useEffect(() => {
     const timer = setTimeout(() => end(), UNDO_MS);
     return () => clearTimeout(timer);
   }, []);
-  const undo = useGuardedPress(() => onUndo?.());
+  const undo = useGuardedPress(() => onUndo?.(), useTapGuard(place));
   return (
     <View style={styles.held}>
       <Icon ios="checkmark" android="check" size={16} color={colors.success} />

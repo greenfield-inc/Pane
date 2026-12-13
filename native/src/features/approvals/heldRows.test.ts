@@ -4,7 +4,7 @@ import type { WaitingRow } from '@/features/allMachines/allMachinesList';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { approvalTabs } from './approvalWalk';
-import { approvalMark, holdPhases } from './heldRows';
+import { approvalMark, holdPhases, placeInList } from './heldRows';
 
 const item = (id: string, state: NotifyItem['state'] = 'waiting'): NotifyItem => ({ id, ui: 'approve', title: id, state, createdAt: 1, source: { name: 'lead', agent: 'Claude' } });
 const row = (id: string, state: NotifyItem['state'] = 'waiting'): WaitingRow => ({ key: id, machineKey: 'mac', stale: false, type: 'question', item: item(id, state), at: 1, waiting: state === 'waiting' });
@@ -36,6 +36,15 @@ it('never lists one that was answered before this list opened', () => {
 it('gives the same phases back when nothing changed, so drawing settles', () => {
   const phases = holdPhases(new Map(), [row('a')]);
   expect(holdPhases(phases, [row('a')])).toBe(phases);
+});
+
+it('places a row by what is above it, whatever happens to the rows around it', () => {
+  const place = (...rows: WaitingRow[]) => placeInList([{ key: 'recent', entries: rows }], 'b');
+  const before = place(row('a'), row('b', 'sent'), row('c'));
+  expect(place(row('a', 'sent'), row('b', 'sent'), row('c', 'sent'))).toBe(before);
+  expect(place(row('a'), row('b', 'sent'))).toBe(before);
+  expect(place(row('new'), row('a'), row('b', 'sent'), row('c'))).not.toBe(before);
+  expect(place(row('b', 'sent'), row('c'))).not.toBe(before);
 });
 
 it('marks any reworded title, reason, command or option, also without a new version', () => {
