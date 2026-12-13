@@ -131,7 +131,7 @@ const NO_SKILLS: ReadonlySet<string> = new Set();
 /** A sent message's text with its references marked; a tap on a file opens it. */
 function UserText({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
-  const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.border };
+  const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.mark };
   return <Text style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
     const { reference } = segment;
     if (!reference) return segment.text;
