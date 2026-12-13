@@ -2,13 +2,15 @@ import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
 import { agentInputInFlight, ALLOWED_CDP_METHODS, PageDriver, type BrowserPageContents } from './pageDriver';
 
+/** What a capture or a cleared size waits for before it answers. */
+interface SlowAnswers { capture?: Promise<void>; clear?: Promise<void> }
+
 /** A page whose debugger records every method sent to it and opens a confirm() on a click. */
 function recordingPage() {
   const log: string[] = [];
   const sent: string[] = [];
   const zoom = { scale: 1 };
-  /** What a capture or a cleared size waits for before it answers. */
-  const slow: { capture?: Promise<void>; clear?: Promise<void> } = {};
+  const slow: SlowAnswers = {};
   const mouse: { type?: string; x?: number; y?: number }[] = [];
   const debug = Object.assign(new EventEmitter(), {
     attached: false,
