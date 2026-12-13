@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import type { NotifyItem } from '@shared/types/notify';
 
@@ -21,6 +21,9 @@ import { useSendAnswer } from './useSendAnswer';
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
 const MAX_TEXT_SCALE = 1.5;
 
+/** At the accessibility text sizes, what sits beside a title or an option goes under it: there is no room for both. */
+const useStacked = () => useWindowDimensions().fontScale > 1.6;
+
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /**
@@ -33,6 +36,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
   const theme = useTheme();
   const { colors } = theme;
   const { opened, open } = useAnsweringState();
+  const stacked = useStacked();
   const list = item.state === 'answered' ? 'answered' : isWithAgent(item) ? 'agent' : 'waiting';
   const openInFull = () => openSessionApproval(sessionId, { id: item.id, list });
   const card = [styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }];
@@ -50,13 +54,13 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
             <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>
           </View>
         ) : null}
-        <View style={styles.titleRow}>
-          <Text variant="headline" accessibilityRole="header" style={styles.fill}>{item.title}</Text>
+        <View style={stacked ? undefined : styles.titleRow}>
+          <Text variant="headline" accessibilityRole="header" style={stacked ? undefined : styles.fill}>{item.title}</Text>
           {inChat ? null : <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>}
         </View>
         {expanded ? (
           <Pressable testID={`answer-full-${item.id}`} accessibilityRole="link" accessibilityLabel="Files, Explainer and activity" accessibilityHint="Opens the approval in full" hitSlop={10} onPress={openInFull} style={({ pressed }) => [styles.link, { opacity: pressedOpacity(pressed) }]}>
-            <Text variant="callout" tone="accent" style={styles.bold}>Files, Explainer and activity</Text>
+            <Text variant="callout" tone="accent" style={[styles.bold, styles.shrink]}>Files, Explainer and activity</Text>
             <Icon ios="chevron.right" android="chevron_right" size={13} color={colors.accentText} />
           </Pressable>
         ) : null}
@@ -196,6 +200,7 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
 }) {
   const theme = useTheme();
   const { colors } = theme;
+  const stacked = useStacked();
   return (
     <Focusable enabled={!disabled} onActivate={onPress}>
       <Pressable
@@ -206,7 +211,7 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
         accessibilityState={own ? { selected: on, disabled } : { checked: on, disabled }}
         disabled={disabled}
         onPress={onPress}
-        style={({ pressed }) => [styles.option, {
+        style={({ pressed }) => [styles.option, stacked && recommended && styles.wrap, {
           borderColor: on || typing ? colors.accentText : colors.border,
           backgroundColor: on ? withAlpha(colors.accent, 0.12) : pressed ? colors.surfacePressed : colors.background,
         }]}
@@ -262,6 +267,7 @@ function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }
 const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
+  wrap: { flexWrap: 'wrap' },
   bold: { fontWeight: '600' },
   center: { textAlign: 'center' },
   hidden: { opacity: 0 },

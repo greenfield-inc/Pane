@@ -32,6 +32,9 @@ describe('several questions', () => {
     const questions = placedQuestions(several, ['Message'], { text: '' });
     expect(sendLabel(questions)).toEqual({ title: '1 of 2 answered', ready: false });
     expect(draftAnswer(several, ['Message'], { text: '' })).toBeNull();
+    // Words on one question alone don't send the card either; a reply to all of it does.
+    expect(draftAnswer(several, [], own('At most 3'))).toBeNull();
+    expect(draftAnswer(several, [], { text: 'Not yet' })).toEqual({ picks: ['', ''], text: 'Not yet' });
   });
 
   it('puts a pick in front of own words, which are kept behind it', () => {

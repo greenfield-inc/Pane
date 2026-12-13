@@ -43,7 +43,10 @@ export function answerBoxes(item: NotifyItem, picks: readonly string[]): ReplyBo
 /** The answer a draft makes, or null while it makes none. While its reader has the last reply, only an answer can go. */
 export function draftAnswer(item: NotifyItem, picks: readonly string[], draft: Draft): NotifyAnswer | null {
   if (item.state !== 'waiting') return null;
-  const answer = questionsAnswer(item, picks, questionWords(item, picks, draft), draft.text);
+  const words = questionWords(item, picks, draft);
+  // Words typed for one question don't go while another is open. A reply to the whole approval does.
+  if (asksSeveral(item) && !draft.text.trim() && words.some((typed, at) => !picks[at] && !typed.trim())) return null;
+  const answer = questionsAnswer(item, picks, words, draft.text);
   return answer && 'picks' in answer && answer.text && replyBeingRead(item) ? null : answer;
 }
 
