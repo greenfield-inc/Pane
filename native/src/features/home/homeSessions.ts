@@ -27,7 +27,7 @@ export interface SessionRow {
   question?: string;
   message?: string;
   repliedAt?: number;
-  /** Epoch ms it sorts by: its latest message or question, else when it last changed. */
+  /** Epoch ms it sorts by: its latest reply or question, else when it was made, which pinning doesn't change. */
   at: number;
 }
 
@@ -72,27 +72,28 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
     const asked = bySession.get(sessionKey(machineKey, session.id)) ?? [];
     const newest = asked.reduce<{ text: string; at: number } | undefined>((last, next) => (last && last.at >= next.at ? last : next), undefined);
     const message = latestMessage(session);
-    const repliedAt = message?.at ?? timeOf(session.agentRepliedAt);
+    // A turn that was cut off counts as a reply but leaves the older message in place.
+    const repliedAt = Math.max(message?.at ?? 0, timeOf(session.agentRepliedAt) ?? 0) || undefined;
     return [{
       key: row.key,
       machineKey,
       session,
       stale,
       unread: !stale && sessionIsUnread(session),
-      // What a machine you can't reach is doing now isn't known.
+      // What a machine is doing now isn't known while it can't be reached, or from what the phone saved last time.
       working: !stale && !paused && (
         // The host's own answer covers the Session's agent and its Panes; older ones leave it to their statuses.
         activity
           ? activity.some(entry => entry.sessionId === session.id && entry.state === 'working')
-          : (statuses !== undefined && paneDisplayStatus(statuses, session.internalSessionId) === 'working')
-            || session.associations.some(association => !association.machine && workingPanes.has(`${machineKey}:${association.paneId}`))
+          : statuses !== undefined && !statuses.saved && (paneDisplayStatus(statuses, session.internalSessionId) === 'working'
+            || session.associations.some(association => !association.machine && workingPanes.has(`${machineKey}:${association.paneId}`)))
       ),
       paused,
       waiting: asked.length,
       ...(newest?.text ? { question: newest.text } : {}),
       ...(message ? { message: message.text } : {}),
       ...(repliedAt === undefined ? {} : { repliedAt }),
-      at: Math.max(repliedAt ?? 0, newest?.at ?? 0) || row.activeAt,
+      at: Math.max(repliedAt ?? 0, newest?.at ?? 0) || (timeOf(session.createdAt) ?? row.activeAt),
     }];
   });
   return { rows: rows.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key)), waiting: things.length };
@@ -140,6 +141,14 @@ function repliedLabel(at: number, now: number): string {
   return dayStart(at) === dayStart(now) ? `at ${label}` : `on ${label}`;
 }
 
+/** A row's time for a screen reader, which can take "2m" for two metres. */
+function spokenTime(at: number, now: number): string {
+  const label = rowTime(at, now);
+  if (label === 'now') return 'just now';
+  if (label === '1m') return '1 minute ago';
+  return /^\d+m$/.test(label) ? `${label.slice(0, -1)} minutes ago` : label;
+}
+
 /** A row's time: "now", "2m", the clock earlier today, "Yesterday", a weekday within the week, then the date. */
 export function rowTime(at: number, now: number): string {
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
@@ -163,13 +172,26 @@ export function rowSpoken(row: SessionRow, machine: string | undefined, now: num
   const { state, text } = rowPreview(row, now);
   return [
     row.session.name || 'Untitled',
+    row.session.isPinned ? 'Pinned' : undefined,
     row.unread ? 'Unread' : undefined,
     row.waiting > 0 ? `${row.waiting} waiting` : undefined,
     state,
     text,
-    row.stale ? 'Offline' : rowTime(row.at, now),
+    row.stale ? 'Offline' : spokenTime(row.at, now),
     machine,
   ].filter(Boolean).join(', ');
+}
+
+/** What Home says about the machines that can't be reached, and whether their Sessions are from before. */
+export function offlineWords(feeds: ReadonlyArray<Pick<MachineFeed, 'name' | 'snapshot' | 'offlineSince'>>, now: number): { title: string; text: string } {
+  const names = feeds.map(feed => feed.name);
+  const seen = feeds.filter(feed => feed.offlineSince && feed.snapshot?.sessions).length;
+  const title = `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} ${names.length > 1 ? 'are' : 'is'} offline.`;
+  if (names.length === 1) {
+    return { title, text: seen ? `Its Sessions show what it last sent, ${repliedLabel(feeds[0].offlineSince ?? now, now)}.` : 'Its Sessions show here once it answers.' };
+  }
+  if (seen === 0) return { title, text: 'Their Sessions show here once they answer.' };
+  return { title, text: seen === names.length ? 'Their Sessions show what they last sent.' : 'Their Sessions show what each last sent, if anything.' };
 }
 
 /**

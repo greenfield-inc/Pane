@@ -126,5 +126,17 @@ function withoutMachine(query: SavedQuery): SavedQuery {
 
 function withMachine(query: SavedQuery, machineId: string): SavedQuery {
   const queryKey = [machineId, ...query.queryKey.slice(1)];
-  return { ...query, queryKey, queryHash: hashKey(queryKey) };
+  return { ...query, queryKey, queryHash: hashKey(queryKey), state: { ...query.state, data: fromBefore(queryKey[1], query.state.data) } };
+}
+
+/**
+ * Who was at work when a list was saved says nothing about now: restored statuses are marked `saved`,
+ * which a live status event keeps and the next read drops, and a restored activity list is left out.
+ */
+function fromBefore(channel: unknown, data: unknown): unknown {
+  if (typeof data !== 'object' || data === null) return data;
+  if (channel === 'runpane:workspace:state') return { ...data, saved: true };
+  if (channel !== 'all-machines:snapshot') return data;
+  const { activity: _, statuses, ...lists } = data as { activity?: unknown; statuses?: object };
+  return { ...lists, ...(statuses ? { statuses: { ...statuses, saved: true } } : {}) };
 }

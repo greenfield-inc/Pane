@@ -19,7 +19,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
-import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
+import { InColumn, screenId, useOpenFromHome, useOpenSheetFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
@@ -28,7 +28,7 @@ import { useTheme } from '@/theme';
 import { Button, Icon, SkeletonSwap, Text } from '@/ui';
 
 import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
-import { filterSessions, homeSessions, noSessions, sessionsMissed, type SessionRow } from './homeSessions';
+import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
 import { homeScroll, useHomeView } from './homeView';
 import { SearchField } from './SearchField';
 import { useSeenWaiting } from './seenStore';
@@ -200,7 +200,7 @@ export function HomeScreen() {
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
-        <OfflineNote names={offline.map(feed => feed.name)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} onRetry={() => offline.forEach(feed => feed.retry())} />
+        <OfflineNote {...offlineWords(offline, now)} retryLabel={`Retry ${offline.map(feed => feed.name).join(' and ')}`} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} onRetry={() => offline.forEach(feed => feed.retry())} />
       ) : null}
       {problems.map(feed => (
         <View key={feed.key} style={styles.note}>
@@ -272,21 +272,20 @@ function useClock(): number {
   return now;
 }
 
-/** "Mac mini is offline. Its Sessions show what it last sent.", with Retry. */
-function OfflineNote({ names, detail, onRetry }: { names: string[]; detail?: string; onRetry: () => void }) {
+/** "Mac mini is offline. Its Sessions show what it last sent, 5 min ago.", with Retry. */
+function OfflineNote({ title, text, retryLabel, detail, onRetry }: { title: string; text: string; retryLabel: string; detail?: string; onRetry: () => void }) {
   const theme = useTheme();
-  const one = names.length === 1;
   return (
     <View testID="home-offline" accessibilityLiveRegion="polite" style={[styles.offline, { backgroundColor: theme.colors.skeleton }]}>
       <Icon ios="desktopcomputer" android="desktop_windows" size={17} color={theme.colors.textSecondary} />
       <View style={styles.fill}>
         <Text variant="subhead" tone="secondary">
-          <Text variant="subhead" tone="secondary" style={styles.bold}>{`${names.join(' and ')} ${one ? 'is' : 'are'} offline.`}</Text>
-          {one ? ' Its Sessions show what it last sent.' : ' Their Sessions show what they last sent.'}
+          <Text variant="subhead" tone="secondary" style={styles.bold}>{title}</Text>
+          {` ${text}`}
         </Text>
         {detail ? <Text variant="footnote" tone="muted">{detail}</Text> : null}
       </View>
-      <Pressable testID="home-offline-retry" accessibilityRole="button" accessibilityLabel={`Retry ${names.join(' and ')}`} hitSlop={12} onPress={onRetry}>
+      <Pressable testID="home-offline-retry" accessibilityRole="button" accessibilityLabel={retryLabel} hitSlop={12} onPress={onRetry}>
         <Text variant="subhead" tone="accent" style={styles.bold}>Retry</Text>
       </Pressable>
     </View>
@@ -296,19 +295,21 @@ function OfflineNote({ names, detail, onRetry }: { names: string[]; detail?: str
 /** Home with no Session to list, and what to do about it. A failed read already says so above. */
 function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {
   const theme = useTheme();
+  const open = useOpenFromHome();
+  const openSheet = useOpenSheetFromHome();
   if (none === 'loading' || none === 'failed') return null;
   if (none === 'unreachable') {
     return <Empty testID="sessions-unreachable" title={machine ? `Can’t reach ${machine}` : 'Can’t reach your machines'} message="Is it awake, with Pane open, and this phone online? Pane keeps trying." action={<Button testID="sessions-retry" pill title="Try again" onPress={onRetry} />} />;
   }
   if (none === 'unsupported') {
-    return <Empty testID="sessions-unsupported" title="Update Pane to use Sessions" message={`The Pane on ${machine ?? 'your machines'} is older than Sessions. Its Panes are still here.`} action={<Button testID="sessions-open-panes" pill title="Panes and repositories" onPress={() => router.push('/panes')} />} />;
+    return <Empty testID="sessions-unsupported" title="Update Pane to use Sessions" message={`The Pane on ${machine ?? 'your machines'} is older than Sessions. Its Panes are still here.`} action={<Button testID="sessions-open-panes" pill title="Panes and repositories" onPress={() => open({ pathname: '/panes', params: {} })} />} />;
   }
   return (
     <Empty
       testID="sessions-empty"
       title="No Sessions yet"
       message="A Session holds one piece of work: its chat, its files and what it needs from you."
-      action={canCreate ? <Button testID="sessions-start" pill title="Start a Session" icon={<Icon ios="plus" android="add" size={16} color={theme.colors.onAccent} />} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : undefined}
+      action={canCreate ? <Button testID="sessions-start" pill title="Start a Session" icon={<Icon ios="plus" android="add" size={16} color={theme.colors.onAccent} />} onPress={() => openSheet({ pathname: '/new', params: { kind: 'session' } })} /> : undefined}
     />
   );
 }
