@@ -10,8 +10,9 @@ import { ReplyStatusLines, RevisionLines } from '@/features/notify/NotifySheet';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
+import { showToast } from '@/ui/toast';
 
-import { answerBoxes, answersInPlace, approvalCount, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, type PlacedQuestion } from './answerInPlace';
+import { answerBoxes, answersInPlace, approvalCount, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { isWithAgent } from './approvals';
 import { useCardVoice } from './ReplyVoice';
@@ -20,6 +21,8 @@ import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
 const MAX_TEXT_SCALE = 1.5;
+
+const DISABLED_OPACITY = 0.4;
 
 /** At the accessibility text sizes, what sits beside a title or an option goes under it: there is no room for both. */
 const useStacked = () => useWindowDimensions().fontScale > 1.6;
@@ -93,7 +96,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
-  const { live, target, setTarget } = useAnsweringState();
+  const { live, target, setTarget, bringIntoView } = useAnsweringState();
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), answer.send);
@@ -108,6 +111,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   }
   const questions = placedQuestions(item, reply.picks, reply.draft);
   const { title, ready } = sendLabel(questions);
+  const left = stillToAnswer(item, questions);
   const beside = replyBesideAnswers(item, reply.draft);
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
   const pick = (question: PlacedQuestion, label: string, on: boolean) => {
@@ -116,6 +120,13 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
     // The box being typed into belongs to the answer this pick replaces.
     else if (target?.itemId === item.id && target.at === question.at) setTarget(null);
+  };
+  const send = () => {
+    if (left) {
+      showToast({ message: left.message });
+      bringIntoView(item.id, left.at);
+    } else if (!voice.finishAndSend()) answer.send();
+    setTarget(null);
   };
   return (
     <>
@@ -162,10 +173,12 @@ function AnswerForm({ item }: { item: NotifyItem }) {
             testID={`answer-send-${item.id}`}
             title={title}
             primary={ready && reply.canSend}
-            disabled={!ready || !reply.canSend || voice.phase === 'starting'}
+            quiet={!ready}
+            hint={left ? 'Shows the question left to answer' : undefined}
+            disabled={ready && (!reply.canSend || voice.phase === 'starting')}
             busy={answer.busy}
             large
-            onPress={() => { if (!voice.finishAndSend()) answer.send(); setTarget(null); }}
+            onPress={send}
           />
         ) : <OfflineLine machine={profile.label} />}
       </View>
@@ -224,16 +237,17 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
   );
 }
 
-function PillButton({ title, hint, primary = false, disabled = false, busy = false, large = false, onPress, testID }: { title: string; hint?: string; primary?: boolean; disabled?: boolean; busy?: boolean; large?: boolean; onPress: () => void; testID: string }) {
+/** `quiet`: it can be pressed, but there is something to do first. */
+function PillButton({ title, hint, primary = false, quiet = false, disabled = false, busy = false, large = false, onPress, testID }: { title: string; hint?: string; primary?: boolean; quiet?: boolean; disabled?: boolean; busy?: boolean; large?: boolean; onPress: () => void; testID: string }) {
   const { colors } = useTheme();
   const inactive = disabled || busy;
   return (
     <View style={large ? styles.large : styles.button}>
       <Focusable enabled={!inactive} onActivate={onPress}>
         <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} onPress={onPress}
-          style={({ pressed }) => [styles.pill, large && styles.largePill, { backgroundColor: primary ? colors.accent : colors.skeleton, opacity: pressedOpacity(pressed) }]}>
+          style={({ pressed }) => [styles.pill, large && styles.largePill, { backgroundColor: primary ? colors.accent : colors.skeleton, opacity: disabled ? DISABLED_OPACITY : pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
-          <Text variant="callout" tone={primary ? 'onAccent' : disabled ? 'muted' : 'primary'} style={[styles.bold, styles.center, busy && styles.hidden]}>{title}</Text>
+          <Text variant="callout" tone={primary ? 'onAccent' : quiet ? 'muted' : 'primary'} style={[styles.bold, styles.center, busy && styles.hidden]}>{title}</Text>
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={primary ? colors.onAccent : colors.textMuted} /> : null}
         </Pressable>
       </Focusable>
@@ -245,8 +259,9 @@ function PillButton({ title, hint, primary = false, disabled = false, busy = fal
 function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
+  const { live } = useAnsweringState();
   const answer = useSendAnswer(item, useApprovalReply(item));
-  const held = item.state === 'sent';
+  const held = live && item.state === 'sent';
   return (
     <View testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, item.answerSummary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"

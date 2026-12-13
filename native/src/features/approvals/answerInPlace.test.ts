@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { answerBoxes, answersInPlace, draftAnswer, ownWordsBox, placedQuestions, questionWords, recommendedPicks, replyBesideAnswers, sendLabel, targetLabel } from './answerInPlace';
+import { answerBoxes, answersInPlace, draftAnswer, ownWordsBox, placedQuestions, questionWords, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, targetLabel } from './answerInPlace';
 
 const base: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
 const several: NotifyItem = {
@@ -64,6 +64,26 @@ describe('several questions', () => {
 
   it('names the question in the composer', () => {
     expect(targetLabel(several, { itemId: 'q1', at: 1, box: ownWordsBox(several, 1) })).toBe('Answering 2 · Previews');
+  });
+});
+
+describe('an unfinished Send', () => {
+  const left = (item: NotifyItem, picks: string[], draft: { text: string; words?: Record<string, string> } = { text: '' }) => stillToAnswer(item, placedQuestions(item, picks, draft));
+
+  it('names the first question still open', () => {
+    expect(left(several, [])).toEqual({ at: 0, message: 'Still to answer: Where?' });
+    expect(left(several, ['Message'])).toEqual({ at: 1, message: 'Still to answer: Previews' });
+    expect(left(one, [])).toEqual({ at: 0, message: 'Still to answer: Ship it?' });
+  });
+
+  it('asks for the words a pick needs', () => {
+    expect(left(several, ['Message', 'Other'])).toEqual({ at: 1, message: 'Still needs your words: Previews' });
+    expect(left(one, ['No'])).toEqual({ at: 0, message: 'Still needs your words: Ship it?' });
+  });
+
+  it('has nothing to say once every question is answered', () => {
+    expect(left(several, ['Message'], own('At most 3'))).toBeNull();
+    expect(left(one, ['Yes'])).toBeNull();
   });
 });
 

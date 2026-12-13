@@ -125,6 +125,14 @@ export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered'>[]
   return { title: questions.length > 1 ? `Send ${questions.length} answers` : 'Send answer', ready };
 }
 
+/** The first question still open, and how a tap on an unfinished Send says so. Null once every question is answered. */
+export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuestion[]): { at: number; message: string } | null {
+  const left = questions.find(question => !question.answered);
+  if (!left) return null;
+  const name = asksSeveral(item) ? questionsOf(item)[left.at].title : item.title;
+  return { at: left.at, message: left.optionWords ? `Still needs your words: ${name}` : `Still to answer: ${name}` };
+}
+
 /** The box the composer is typing into, on which approval. */
 export interface AnswerTarget {
   itemId: string;
@@ -139,8 +147,8 @@ export function targetLabel(item: NotifyItem, target: AnswerTarget): string {
   return `Answering ${target.at + 1} · ${questionsOf(item)[target.at]?.title ?? ''}`;
 }
 
-/** How far down its card the question being answered ends, so the list can keep it above the keyboard: 0 is its top, 1 its end. */
-export function targetPosition(item: NotifyItem, target: AnswerTarget): number {
+/** How far down its card a question ends, so the list can bring it into view above the keyboard: 0 is its top, 1 its end. */
+export function targetPosition(item: NotifyItem, target: Pick<AnswerTarget, 'at'>): number {
   return (target.at + 1) / Math.max(1, item.questions?.length ?? 1);
 }
 

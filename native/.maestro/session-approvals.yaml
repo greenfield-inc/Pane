@@ -22,6 +22,16 @@ name: Answer a Session's approvals in place
       id: answer-card-demo-ap-q5
     timeout: 10000
 
+# Send with nothing answered says what is left, and sends nothing.
+- tapOn:
+    id: answer-send-demo-ap-q5
+    waitToSettleTimeoutMs: 50
+- extendedWaitUntil:
+    visible: "Still to answer: .*"
+    timeout: 5000
+- assertVisible:
+    id: answer-card-demo-ap-q5
+
 # Words of your own are typed in the composer, which names the question, and stay on the card.
 - tapOn:
     id: answer-own-0

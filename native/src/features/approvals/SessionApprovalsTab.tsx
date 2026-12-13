@@ -11,7 +11,7 @@ import { CardSkeleton } from '@/features/home/BoardRows';
 
 import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
-import { useAnswering } from './Answering';
+import { useAnswering, useWanted } from './Answering';
 import { targetPosition } from './answerInPlace';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
@@ -28,7 +28,9 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
   const rows = sessionApprovalRows(shared.data, sessionId, Date.now(), todos);
-  const answering = useAnswering(rows.flatMap(row => (row.kind === 'card' ? [row.item] : [])));
+  const cards = rows.flatMap(row => (row.kind === 'card' ? [row.item] : []));
+  const answering = useAnswering(cards);
+  const wanted = useWanted(cards);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     setRefreshing(true);
@@ -45,6 +47,19 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     const timer = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: share }), 80);
     return () => clearTimeout(timer);
   }, [at, share, keyboard]);
+  // A tap on an unfinished Send, once per tap; one made before this tab opened is done with.
+  const tap = wanted?.tap ?? 0;
+  const wantedAt = wanted ? rows.findIndex(row => row.key === wanted.item.id) : -1;
+  const wantedShare = wanted ? targetPosition(wanted.item, wanted) : 0;
+  const seenTap = useRef(tap);
+  useEffect(() => {
+    if (wantedAt < 0 || seenTap.current === tap) return undefined;
+    const timer = setTimeout(() => {
+      seenTap.current = tap;
+      void list.current?.scrollToIndex({ index: wantedAt, animated: true, viewPosition: wantedShare });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [tap, wantedAt, wantedShare, keyboard]);
   const empty = rows.length === 0;
   return (
     <View testID="session-approvals" style={styles.fill}>

@@ -4,7 +4,7 @@ import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 
-import { chatRows, splitFencedBlocks } from './chatRows';
+import { chatRows, splitFencedBlocks, whileLive } from './chatRows';
 
 const messages: AgentChatMessage[] = [
   { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Rebase them' }] },
@@ -151,4 +151,10 @@ describe('approvals in a Session’s chat', () => {
     const row = () => chatRows(turns, { open: new Set(), approvals: [item] }).at(-1);
     expect(row()).toBe(row());
   });
+});
+
+it('keeps an offline chat readable, without what needs the computer', () => {
+  const actions = { onToggleTurn: () => undefined, onOpenFile: () => undefined };
+  expect(whileLive(true, actions)).toBe(actions);
+  expect(whileLive(false, actions)).toEqual({ onToggleTurn: actions.onToggleTurn, onOpenFile: undefined, offline: true });
 });

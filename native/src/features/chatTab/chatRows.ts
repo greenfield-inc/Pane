@@ -167,3 +167,8 @@ export function chatRows(turns: readonly ChatTurn[], options: ChatRowOptions): C
   for (const note of workerNotes(turns, options.workers ?? [])) rows.push({ key: `worker:${note.worker.paneId}`, kind: 'worker', note });
   return rows;
 }
+
+/** What a row can do: offline the chat stays readable and folds open, but a file can't be fetched and no spinner claims work goes on. */
+export function whileLive<T extends { offline?: boolean; onOpenFile?: unknown }>(live: boolean, actions: T): T {
+  return live ? actions : { ...actions, offline: true, onOpenFile: undefined };
+}

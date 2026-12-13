@@ -27,6 +27,8 @@ export interface ChatRowActions {
   onOpenDevice?: (panelId: string) => void;
   /** The agent's skills, marked in sent messages. */
   skills?: ReadonlySet<string>;
+  /** The computer can't be reached: nothing here is shown as still running. */
+  offline?: boolean;
   /** Opens a file a sent message names. */
   onOpenFile?: (path: string) => void;
   /** Draws a `block` row (a fenced block in a language the screen registered). */
@@ -205,7 +207,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
       {/* The icon box stays after the turn ends, so the summary never shifts. */}
       <View style={styles.stepIcon}>{row.waiting
         ? <Icon ios="exclamationmark.shield" android="shield" size={15} color={theme.colors.warning} />
-        : row.running ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} /> : null}</View>
+        : row.running && !actions.offline ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} /> : null}</View>
       <Text variant="subhead" numberOfLines={1} style={{ color: theme.chat.mutedForeground, flexShrink: 1 }}>{row.summary}</Text>
       {row.expandable && <Icon ios={row.open ? 'chevron.down' : 'chevron.right'} android={row.open ? 'expand_more' : 'chevron_right'} size={13} color={theme.chat.mutedForeground} />}
     </Pressable>;

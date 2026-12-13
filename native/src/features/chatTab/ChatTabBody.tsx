@@ -17,7 +17,7 @@ import { useOwnsBack } from '../app/backOwner';
 import { AnswerCard } from '../approvals/AnswerCard';
 import { AnswerComposer } from '../approvals/AnswerComposer';
 import { targetPosition } from '../approvals/answerInPlace';
-import { useAnswering, useLastOpened } from '../approvals/Answering';
+import { useAnswering, useLastOpened, useWanted } from '../approvals/Answering';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
@@ -60,6 +60,7 @@ export function ChatTabBody({ panel, panels, title }: {
   const todos = useSessionTodoScope(sessionId ?? '');
   const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
   const answering = useAnswering(approvals);
+  const wanted = useWanted(approvals);
   const opened = useLastOpened();
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
@@ -103,6 +104,7 @@ export function ChatTabBody({ panel, panels, title }: {
         renderApproval={renderApproval}
         show={answering
           ? { key: `approval:${answering.item.id}`, position: targetPosition(answering.item, answering.target), follow: true }
+          : wanted ? { key: `approval:${wanted.item.id}`, position: targetPosition(wanted.item, wanted), time: wanted.tap }
           : opened ? { key: `approval:${opened}`, position: 0 } : undefined}
         answering={answering ? <AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /> : undefined}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
