@@ -6,10 +6,11 @@ import type { EditorPanelState, ToolPanel, ToolPanelType } from '@shared/types/p
 import type { RemotePwaCustomCommand } from '@shared/types/remoteDaemon';
 
 /** How the phone draws a tab. A placeholder names the computer, where the tab opens. */
-export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'placeholder';
+export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'approvals' | 'placeholder';
 
 export function tabView(panel: ToolPanel): TabView {
   if (overviewSessionId(panel) !== undefined) return 'overview';
+  if (panel.id.startsWith(APPROVALS_TAB)) return 'approvals';
   switch (panel.type) {
     case 'terminal':
     case 'chat':
@@ -39,6 +40,13 @@ function overviewPanel(session: Pick<OrchestrationSessionRecord, 'id'>, chat: To
 /** The Session an Overview tab shows, or undefined for any other tab. */
 export function overviewSessionId(panel: Pick<ToolPanel, 'id'>): string | undefined {
   return panel.id.startsWith(OVERVIEW_TAB) ? panel.id.slice(OVERVIEW_TAB.length) : undefined;
+}
+
+const APPROVALS_TAB = 'session-approvals:';
+
+/** A Session's Approvals on a phone: a tab only this screen draws, like the Overview. The host has no panel for it. */
+export function sessionApprovalsPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
+  return { id: `${APPROVALS_TAB}${view.session.id}`, sessionId: view.panel.sessionId, type: 'dashboard', title: 'Approvals', state: { isActive: false }, metadata: view.panel.metadata };
 }
 
 /** Strip groups, as the web phone app sorts them: agents and terminals, pages, Explorer and Diff, other tabs, desktop-only tabs. */

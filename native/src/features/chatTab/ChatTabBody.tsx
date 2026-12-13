@@ -6,14 +6,22 @@ import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
 import { workerLines } from '@shared/chatTabPresentation';
 import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
+import type { NotifyItem } from '@shared/types/notify';
 import type { ToolPanel } from '@shared/types/panels';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
+import { EmptyState, Icon, Text } from '@/ui';
 
 import { useOwnsBack } from '../app/backOwner';
+import { AnswerCard } from '../approvals/AnswerCard';
+import { AnswerComposer } from '../approvals/AnswerComposer';
+import { useAnswering } from '../approvals/Answering';
+import { chatApprovals } from '../approvals/sessionApprovalRows';
+import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
+import { useNotifyShared } from '../notify/hooks';
 import { ChatTabScreen } from './ChatTabScreen';
 
 /** Brings a device tab forward in the phone's tab strip. */
@@ -33,17 +41,28 @@ function useSessionWorkers(sessionId: string | undefined) {
 
 /**
  * A chat tab in the phone's tab strip. The Session orchestrator's chat
- * lists its workers, each opening its Pane (D-18, D-19).
+ * lists its workers, each opening its Pane (D-18, D-19), and shows the Session's
+ * approvals where they were asked, answered in place.
  */
-export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: readonly ToolPanel[] }) {
+export function ChatTabBody({ panel, panels, title }: {
+  panel: ToolPanel;
+  panels: readonly ToolPanel[];
+  /** The Pane's or Session's name. */
+  title: string;
+}) {
   // SAFETY: the panel type 'chat' carries ChatPanelState as its custom state.
   const state = panel.state.customState as ChatPanelState | undefined;
   const sessionId = state?.orchestrationSessionId;
   const readOnly = useReadOnlyHost();
   const workers = useSessionWorkers(sessionId);
+  const shared = useNotifyShared();
+  const todos = useSessionTodoScope(sessionId ?? '');
+  const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
+  const answering = useAnswering(approvals);
+  const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
-  const { client } = useDaemon();
+  const { client, profile } = useDaemon();
   const theme = useTheme();
   const [file, setFile] = useState<{ path: string; size?: number }>();
   const close = useCallback(() => setFile(undefined), []);
@@ -77,6 +96,12 @@ export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: reado
     <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
+        placeholder={sessionId && title ? `Message ${title}` : undefined}
+        approvals={approvals}
+        renderApproval={renderApproval}
+        answering={answering ? <AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /> : undefined}
+        offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
+        empty={sessionId ? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done. Approvals show up here too." /> : undefined}
         onOpenFile={readOnly ? undefined : openFile}
         onOpenWorker={openWorker}
         onOpenDevice={readOnly ? undefined : openDevice}
@@ -88,7 +113,21 @@ export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: reado
   </View>;
 }
 
-const styles = StyleSheet.create({ fill: { flex: 1, minHeight: 0 } });
+/** In the message box's place while the computer can't be reached; what was typed is still there after. */
+function OfflineNotice({ machine }: { machine: string }) {
+  const theme = useTheme();
+  return <View testID="chat-offline" style={[styles.offline, { borderRadius: theme.radius.card, backgroundColor: theme.colors.skeleton }]}>
+    <Icon ios="wifi.slash" android="wifi_off" size={18} color={theme.colors.textSecondary} />
+    <Text variant="subhead" tone="secondary" style={styles.offlineText}><Text variant="subhead" style={styles.bold}>{`${machine} is offline. `}</Text>You can write to this Session when it’s back online.</Text>
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, minHeight: 0 },
+  offline: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
+  offlineText: { flex: 1 },
+  bold: { fontWeight: '600' },
+});
 
 /** A path under the tab's folder, as one under its Pane's; undefined when it leaves the Pane. */
 function underPane(reference: string, cwd: string | undefined, pane: string | undefined): string | undefined {

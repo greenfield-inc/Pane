@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import { needsText, optionBox, questionsOf, shownBoxes } from '@shared/approvalReply';
+import { needsText, optionBox, questionsOf } from '@shared/approvalReply';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyItem, type NotifyLeaseTarget, type NotifyRemoteCommand } from '@shared/types/notify';
 
 import { useHostsStore } from '@/auth/hostsStore';
@@ -17,6 +17,7 @@ import { Icon, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 import { addBoxPath, setBoxText, useApprovalReply } from './replyDrafts';
 import { useMachineNotifyCommand, useMachineNotifyShared, useNotifyCommand, useNotifyShared } from './hooks';
 import { type AnsweredHere, isReply, leaseLengthText, NOTIFY_KIND_LABEL, notifySheetState, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { answerBoxes, ownWordsBox } from '@/features/approvals/answerInPlace';
 import { summaryItemId } from '@/features/approvals/approvals';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
 import { useCardVoice } from '@/features/approvals/ReplyVoice';
@@ -200,7 +201,7 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
     const { answer: value, sent } = reply.read();
     if (value && !busy && !copying) void answer(value).then(took => { if (took) reply.clear(sent); });
   };
-  const voice = useCardVoice(reply.card, shownBoxes(item, reply.picks), deliver);
+  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
   // Every Send on the card goes through here, once a dictation's words and the files are in.
   const canSend = !copying && voice.phase !== 'starting' && (reply.canSend || voice.phase !== 'idle');
   const send = () => { if (canSend && !voice.finishAndSend()) deliver(); };
@@ -243,6 +244,10 @@ export function QuestionForm({ item, answer, busy, override = false, otherHost =
               </ChoiceRow>
             );
           })}
+          {/* Words typed for this question on the Session's card: shown, edited and sent here too. */}
+          {replies && !override && questions.length > 1 && !reply.picks[at] && reply.draft.words?.[ownWordsBox(item, at)] !== undefined ? (
+            <ReplyBox testID={`notify-own-words-${at}`} card={reply.card} box={ownWordsBox(item, at)} label={`Your own words for ${question.title}`} placeholder="Your own words" canSend={canSend} busy={busy} onSend={send} />
+          ) : null}
         </View>
       ))}
 

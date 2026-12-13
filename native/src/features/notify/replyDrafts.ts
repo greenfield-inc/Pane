@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
-import { canSendReply, isEmptyDraft, notedAnswer, parseStoredDraft, pickedAnswer, pickedWords, sameDraft, standingPicks, storedDraft, withBoxText, withBoxWords, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, isEmptyDraft, needsText, notedAnswer, optionBox, parseStoredDraft, pickedWords, sameDraft, standingPicks, storedDraft, withBoxText, withBoxWords, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
+import { draftAnswer } from '@/features/approvals/answerInPlace';
 import { composerDraftStore } from '@/features/composer/composerDrafts';
 
 /**
@@ -31,9 +32,22 @@ export function addBoxWords(card: string, box: ReplyBoxName, words: string): voi
 }
 
 /** A copied file's path on the asker's computer, on its own line after what the box holds. */
-export function addBoxPath(card: string, path: string): void {
+export function addBoxPath(card: string, path: string, box: ReplyBoxName = 'reply'): void {
   const draft = draftOf(card);
-  setDraft(card, withBoxText(draft, 'reply', [draft.text.trimEnd(), path].filter(Boolean).join('\n')));
+  setDraft(card, withBoxText(draft, box, [boxText(draft, box).trimEnd(), path].filter(Boolean).join('\n')));
+}
+
+const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
+
+/** The last answer sent from each card: the computer holds it a few seconds for Undo, which brings it back. */
+const sentDrafts = new Map<string, ApprovalDraft>();
+
+/** An Undo was taken: the card gets back what was picked and typed on it, unless something new is there. */
+export function restoreSentDraft(profileId: string, itemId: string): void {
+  const card = cardOf(profileId, itemId);
+  const sent = sentDrafts.get(card);
+  sentDrafts.delete(card);
+  if (sent && isEmptyDraft(draftOf(card))) setDraft(card, sent);
 }
 
 export function useReplyDraft(card: string): ApprovalDraft {
@@ -46,10 +60,12 @@ export interface ApprovalReply {
   /** The draft's key: the card on its computer, or its own for an Override, which starts a new answer. */
   card: string;
   picks: string[];
-  words: string[];
   text: string;
-  /** Picks `label` on question `at`; '' clears it. Nothing is sent. */
-  pick: (at: number, label: string) => void;
+  /** Everything picked and typed, by box. */
+  draft: ApprovalDraft;
+  /** Picks `label` on question `at`; '' clears it. Nothing is sent. Returns the box the pick asks for words in, if any. */
+  pick: (at: number, label: string) => ReplyBoxName | null;
+  type: (box: ReplyBoxName, text: string) => void;
   canSend: boolean;
   /** The answer as it stands now, and how to clear what was sent once it is accepted. */
   read: () => { answer: NotifyAnswer | null; sent: ApprovalDraft };
@@ -59,23 +75,30 @@ export interface ApprovalReply {
 /** The person's unsent reply to a card, the same on every screen that shows it. */
 export function useApprovalReply(item: NotifyItem, override = false): ApprovalReply {
   const { profile } = useDaemon();
-  const card = `approval/${profile.id}/${item.id}${override ? '/override' : ''}`;
+  const card = `${cardOf(profile.id, item.id)}${override ? '/override' : ''}`;
   const draft = useReplyDraft(card);
   const picks = standingPicks(item, draft);
-  const words = pickedWords(item, picks, draft);
+  const answerOf = (from: ApprovalDraft, going: string[]) => (override ? notedAnswer(item, going, pickedWords(item, going, from), from.text) : draftAnswer(item, going, from));
   return {
     card,
     picks,
-    words,
     text: draft.text,
-    pick: (at, label) => setDraft(card, withPick(item, draftOf(card), at, label)),
-    canSend: override ? notedAnswer(item, picks, words, draft.text) !== null : canSendReply(item, picks, words, draft.text),
+    draft,
+    pick: (at, label) => {
+      setDraft(card, withPick(item, draftOf(card), at, label));
+      return needsText(item, at, label) ? optionBox(item, at, label) : null;
+    },
+    type: (box, text) => setBoxText(card, box, text),
+    canSend: answerOf(draft, picks) !== null,
     read: () => {
       const sent = draftOf(card);
-      const going = standingPicks(item, sent);
-      return { answer: (override ? notedAnswer : pickedAnswer)(item, going, pickedWords(item, going, sent), sent.text), sent };
+      return { answer: answerOf(sent, standingPicks(item, sent)), sent };
     },
     // Words or picks changed while the send was on its way stay.
-    clear: sent => { if (sameDraft(draftOf(card), sent)) setDraft(card, NOTHING); },
+    clear: sent => {
+      if (!sameDraft(draftOf(card), sent)) return;
+      sentDrafts.set(card, sent);
+      setDraft(card, NOTHING);
+    },
   };
 }

@@ -1,6 +1,7 @@
 import { responseText } from '@shared/chatTabMarkdown';
 import { messageTime, stoppedText, turnDisplay, workerNotes, type ChatTurn, type ChatWorkerLine, type WorkerNote, type PlanEntry, type StepGroup, type TurnItem } from '@shared/chatTabPresentation';
 import type { AgentChatMessage } from '@shared/types/agentChat';
+import type { NotifyItem } from '@shared/types/notify';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
 /** One row of the phone's chat list. Rows are flat so Legend List can recycle and window them. */
@@ -22,7 +23,9 @@ export type ChatRow =
   /** A fenced block in a language the screen draws itself (Autopilot's `autopilot-items`). */
   | { key: string; kind: 'block'; language: string; content: string }
   /** A person's message the screen shows as a short notice instead ("You pressed Start"). */
-  | { key: string; kind: 'notice'; text: string };
+  | { key: string; kind: 'notice'; text: string }
+  /** An approval of the Session, where it was asked. */
+  | { key: string; kind: 'approval'; item: NotifyItem };
 
 export interface ChatRowOptions {
   open: ReadonlySet<string>;
@@ -35,6 +38,10 @@ export interface ChatRowOptions {
   blocks?: ReadonlySet<string>;
   /** A person's text as a notice, '' to hide it, or undefined to keep it a message. */
   notice?: (text: string) => string | undefined;
+  /** The Session's approvals, oldest first, each shown after the turn it was asked in. */
+  approvals?: readonly NotifyItem[];
+  /** The transcript starts past the conversation's beginning: approvals from before it wait for it. */
+  hasEarlier?: boolean;
 }
 
 export type TextSegment = { kind: 'text'; text: string } | { kind: 'block'; language: string; content: string };
@@ -120,6 +127,32 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
   return rows;
 }
 
+/** An approval keeps its row until the approval itself changes, so its memoized card skips the rest. */
+const approvalRows = new WeakMap<NotifyItem, ChatRow>();
+
+function approvalRow(item: NotifyItem): ChatRow {
+  let row = approvalRows.get(item);
+  if (!row) approvalRows.set(item, row = { key: `approval:${item.id}`, kind: 'approval', item });
+  return row;
+}
+
+/**
+ * Where each approval goes: `[0]` before the first turn, `[n + 1]` after turn n, the last one begun
+ * when it was asked. Turns an agent replayed without a time say nothing, so with none timed they
+ * all go at the end. One asked before the loaded turns is left out until they are loaded.
+ */
+function placeApprovals(turns: readonly ChatTurn[], approvals: readonly NotifyItem[], hasEarlier: boolean): ChatRow[][] {
+  const placed: ChatRow[][] = Array.from({ length: turns.length + 1 }, () => []);
+  if (approvals.length === 0) return placed;
+  const starts = turns.map(turn => Date.parse(turn.startedAt ?? turn.divider?.at ?? ''));
+  const timed = starts.some(start => !Number.isNaN(start));
+  for (const item of approvals) {
+    const at = timed ? starts.findLastIndex(start => start <= item.createdAt) + 1 : turns.length;
+    if (at > 0 || !hasEarlier) placed[at].push(approvalRow(item));
+  }
+  return placed;
+}
+
 /**
  * The conversation as rows (D-192): the agent's text, with each turn's activity
  * folded into one row that `open` expands. While a turn runs the row says what it's
@@ -129,7 +162,8 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
  * row objects, so memoized rows skip it while the latest turn streams.
  */
 export function chatRows(turns: readonly ChatTurn[], options: ChatRowOptions): ChatRow[] {
-  const rows = turns.flatMap((turn, index) => cachedTurnRows(turn, index === turns.length - 1, options));
+  const placed = placeApprovals(turns, options.approvals ?? [], options.hasEarlier ?? false);
+  const rows = [...placed[0], ...turns.flatMap((turn, index) => [...cachedTurnRows(turn, index === turns.length - 1, options), ...placed[index + 1]])];
   for (const note of workerNotes(turns, options.workers ?? [])) rows.push({ key: `worker:${note.worker.paneId}`, kind: 'worker', note });
   return rows;
 }

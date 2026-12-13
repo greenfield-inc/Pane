@@ -9,6 +9,7 @@ import type { PlanEntry, StepGroup, WorkerNote } from '@shared/chatTabPresentati
 import { describeChatContent } from '@shared/agentChatPresentation';
 import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
+import type { NotifyItem } from '@shared/types/notify';
 
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
@@ -30,6 +31,8 @@ export interface ChatRowActions {
   onOpenFile?: (path: string) => void;
   /** Draws a `block` row (a fenced block in a language the screen registered). */
   renderBlock?: (language: string, content: string) => ReactNode;
+  /** Draws an `approval` row: a Session's approval, answered in place. */
+  renderApproval?: (item: NotifyItem) => ReactNode;
 }
 
 function Markdown({ text }: { text: string }) {
@@ -211,6 +214,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
     case 'worker': return <WorkerNoteRow note={row.note} onOpen={actions.onOpenWorker} />;
     case 'block': return actions.renderBlock?.(row.language, row.content) ?? <Markdown text={`\`\`\`${row.language}\n${row.content}\`\`\``} />;
     case 'notice': return <Text testID="chat-notice" variant="footnote" style={[styles.notice, { color: theme.chat.mutedForeground }]}>{row.text}</Text>;
+    case 'approval': return actions.renderApproval?.(row.item) ?? null;
     case 'content': return <Text variant="footnote" numberOfLines={2} style={{ color: theme.chat.mutedForeground }}>{describeChatContent(row.content).label}</Text>;
   }
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
 import type { AgentChatMessage } from '@shared/types/agentChat';
+import type { NotifyItem } from '@shared/types/notify';
 
 import { chatRows, splitFencedBlocks } from './chatRows';
 
@@ -123,3 +124,31 @@ describe('splitFencedBlocks', () => {
   });
 });
 
+
+describe('approvals in a Session’s chat', () => {
+  const started = Date.parse('2026-11-03T10:00:00.000Z');
+  const asked = (id: string, createdAt: number): NotifyItem => ({ id, ui: 'approve', title: id, state: 'waiting', createdAt, source: { name: 'lead', agent: 'Claude' } });
+  const turns = chatTurns(messages, { running: false });
+  const keys = (approvals: NotifyItem[], options: { hasEarlier?: boolean } = {}) =>
+    chatRows(turns, { open: new Set(), approvals, ...options }).map(row => (row.kind === 'approval' ? row.key : row.kind));
+
+  it('puts one after the turn it was asked in, and an older one first', () => {
+    expect(keys([asked('old', started - 1), asked('new', started + 1)])).toEqual(['approval:old', 'user', 'fold', 'text', 'copy', 'approval:new']);
+  });
+
+  it('leaves out one from before the loaded turns until they load', () => {
+    expect(keys([asked('old', started - 1)], { hasEarlier: true })).toEqual(['user', 'fold', 'text', 'copy']);
+  });
+
+  it('puts them last when no turn has a time, and alone in an empty chat', () => {
+    const untimed = chatTurns(messages.slice(0, 4), { running: false });
+    expect(chatRows(untimed, { open: new Set(), approvals: [asked('a', 1)], hasEarlier: true }).at(-1)?.kind).toBe('approval');
+    expect(chatRows([], { open: new Set(), approvals: [asked('a', 1)] }).map(row => row.key)).toEqual(['approval:a']);
+  });
+
+  it('keeps an unchanged approval’s row object', () => {
+    const item = asked('a', started + 1);
+    const row = () => chatRows(turns, { open: new Set(), approvals: [item] }).at(-1);
+    expect(row()).toBe(row());
+  });
+});

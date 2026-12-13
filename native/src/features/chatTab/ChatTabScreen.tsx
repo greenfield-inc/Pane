@@ -11,6 +11,7 @@ import { applyPick, commandText, composerPlaceholder, fileReference, messageRefe
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
 import type { ChatTabSend } from '@shared/types/chatTab';
+import type { NotifyItem } from '@shared/types/notify';
 
 import type { ReceivedContent } from '../../../modules/pane-content';
 
@@ -75,6 +76,15 @@ export interface ChatTabScreenProps {
   userNotice?: (text: string) => string | undefined;
   /** Shows the agent's settings control in the composer; Autopilot's chat has none to change. */
   settings?: boolean;
+  /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
+  approvals?: readonly NotifyItem[];
+  renderApproval?: (item: NotifyItem) => ReactNode;
+  /** Stands in for the message box: a Session's composer while it types an answer. */
+  answering?: ReactNode;
+  /** Stands in for the message box while the computer can't be reached. */
+  offline?: ReactNode;
+  /** Shown while the conversation has nothing in it. */
+  empty?: ReactNode;
 }
 
 /**
@@ -83,7 +93,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, approvals, renderApproval, answering, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
@@ -104,7 +114,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
-  const rows = chatRows(chatTurns(messages, { running: working }), { open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice });
+  const rows = chatRows(chatTurns(messages, { running: working }), { open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, approvals, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
   const commands = useMemo(() => view?.commands ?? [], [view?.commands]);
   // A view carries its whole command list each time; rows re-render only when a skill's name changes.
   const skillKey = [...skillNames(commands)].sort().join('\n');
@@ -114,8 +124,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const rowActions = useMemo<ChatRowActions>(() => ({
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
     onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile,
-    renderBlock: (language, content) => blocks?.[language]?.(content),
-  }), [onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks]);
+    renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval,
+  }), [onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
   // The computer starts no agent for a phone that only watches, so a chat nobody opened there has nothing to show.
@@ -335,7 +345,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             {/* The host is launching the agent and replaying its history: a real state, which can take seconds. */}
             {starting && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Starting {agent}…</Text>}
           </View>}>
-          {notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+          {empty && snapshot.transcript && rows.length === 0 && !starting ? empty : notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
             contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
@@ -362,6 +372,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
+        {/* A recording keeps the box it was started in, and its keys. */}
+        {voice.phase === 'idle' && (answering || (!live && offline)) ? answering || offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !pending && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
@@ -373,6 +385,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           onSubmit={() => runtime.thread.composer.send()}
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
+        </>}
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">

@@ -9,6 +9,7 @@ import { useMachineCommand, useMachineQuery } from '@/daemon/machines';
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
 import { waitingQuestions } from './notifyQuestions';
+import { restoreSentDraft } from './replyDrafts';
 
 const SNAPSHOT = 'notify:remote-snapshot';
 
@@ -23,10 +24,18 @@ export function useNotifyShared() {
 
 /**
  * Answers, Undo and the rest; the host fills in this phone's name as the sender. Each stays
- * pending until the snapshot refetches, so an Undo shows as pending until the host confirms it.
+ * pending until the snapshot refetches, so an Undo shows as pending until the host confirms it,
+ * and brings back what this phone had picked and typed.
  */
 export function useNotifyCommand(onAccepted?: (command: NotifyRemoteCommand) => void) {
-  return useInvokeMutation<[NotifyRemoteCommand]>('notify:remote-command', { invalidates: [SNAPSHOT], onAccepted: ([command]) => onAccepted?.(command) });
+  const { profile } = useDaemon();
+  return useInvokeMutation<[NotifyRemoteCommand]>('notify:remote-command', {
+    invalidates: [SNAPSHOT],
+    onAccepted: ([command]) => {
+      if (command.type === 'undo') restoreSentDraft(profile.id, command.id);
+      onAccepted?.(command);
+    },
+  });
 }
 
 /**

@@ -1,0 +1,47 @@
+import * as Haptics from 'expo-haptics';
+
+import type { ApprovalDraft } from '@shared/approvalReply';
+import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '@shared/types/notify';
+
+import { useNotifyCommand } from '@/features/notify/hooks';
+import { isReply } from '@/features/notify/notifyQuestions';
+import type { ApprovalReply } from '@/features/notify/replyDrafts';
+import { failureHaptic, toastFailure } from '@/ui';
+import { showToast } from '@/ui/toast';
+
+/** How long a computer holds an answer before its agent gets it (NOTIFY_UNDO_MS in its notifyQueue.ts). */
+const UNDO_MS = 3_000;
+
+/**
+ * Sends an answer from a card in a Session. A toast says it went, with Undo for as long as the
+ * computer holds it. A typed reply has no Undo: the card then says who is reading it.
+ */
+export function useSendAnswer(item: NotifyItem, reply: ApprovalReply) {
+  const command = useNotifyCommand();
+  const undo = () => {
+    command.mutateAsync([{ type: 'undo', id: item.id }]).catch((error: unknown) => toastFailure('Couldn’t undo', error));
+  };
+  const deliver = (answer: NotifyAnswer, sent: ApprovalDraft) => {
+    command.mutateAsync([notifyAnswerCommand(item, answer)]).then(() => {
+      reply.clear(sent);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (!isReply(answer)) showToast({ message: `Sent to ${item.source.session?.name ?? item.source.name}`, tone: 'success', duration: UNDO_MS, action: { label: 'Undo', onPress: undo } });
+    }, (error: unknown) => {
+      failureHaptic();
+      toastFailure('Your answer wasn’t sent', error);
+    });
+  };
+  return {
+    busy: command.isPending,
+    /** Sends what the draft holds now. */
+    send: () => {
+      const { answer, sent } = reply.read();
+      if (answer && !command.isPending) deliver(answer, sent);
+    },
+    /** Sends these picks instead; Undo brings back what the draft held. */
+    sendPicks: (picks: string[]) => {
+      if (!command.isPending) deliver({ picks }, reply.read().sent);
+    },
+    undo,
+  };
+}

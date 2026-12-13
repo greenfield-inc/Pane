@@ -1,0 +1,126 @@
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { useReadOnlyHost, useDaemon } from '@/daemon';
+import { useNotifyShared } from '@/features/notify/hooks';
+import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
+import { useTheme } from '@/theme';
+import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
+import { CardSkeleton } from '@/features/home/BoardRows';
+
+import { AnswerCard } from './AnswerCard';
+import { AnswerComposer } from './AnswerComposer';
+import { useAnswering } from './Answering';
+import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
+import { openSessionApproval } from './SessionApprovalsPill';
+import { useSessionTodoScope } from './useSessionTodoScope';
+
+/**
+ * A Session's Approvals tab: every approval waiting in it as a card answered in place, then those
+ * its agents are reading a reply to, then what was answered today. Words typed for a question go
+ * through the composer at the bottom, as in the chat.
+ */
+export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
+  const shared = useNotifyShared();
+  const todos = useSessionTodoScope(sessionId);
+  const { profile } = useDaemon();
+  const readOnly = useReadOnlyHost();
+  const rows = sessionApprovalRows(shared.data, sessionId, Date.now(), todos);
+  const answering = useAnswering(rows.flatMap(row => (row.kind === 'card' ? [row.item] : [])));
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    setRefreshing(true);
+    void shared.refetch().catch(() => undefined).then(() => setRefreshing(false));
+  };
+  // The composer and the keyboard take the lower half: the question being answered stays above them.
+  const list = useRef<LegendListRef>(null);
+  const keyboard = useKeyboardVisible();
+  const at = answering ? rows.findIndex(row => row.key === answering.item.id) : -1;
+  const share = answering ? (answering.target.at + 1) / Math.max(1, answering.item.questions?.length ?? 1) : 0;
+  useEffect(() => {
+    if (at < 0 || !keyboard) return undefined;
+    // After the list has its shorter height. `share` is how far down the card the question ends.
+    const timer = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: share }), 80);
+    return () => clearTimeout(timer);
+  }, [at, share, keyboard]);
+  const empty = rows.length === 0;
+  return (
+    <View testID="session-approvals" style={styles.fill}>
+      <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={styles.content}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
+        {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
+          <EmptyState
+            testID="session-approvals-empty"
+            icon={<Icon ios="tray" android="inbox" size={34} />}
+            title="Nothing waiting on you"
+            message={readOnly ? `This phone only watches ${profile.label}, so its questions stay there.` : 'Questions from this Session show up here, and you can answer them in place.'}
+          />
+        ) : (
+          <LegendList
+            ref={list}
+            testID="session-approvals-list"
+            data={rows}
+            keyExtractor={row => row.key}
+            getItemType={row => row.kind}
+            estimatedItemSize={220}
+            recycleItems={false}
+            extraData={sessionId}
+            refreshing={refreshing}
+            onRefresh={refresh}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
+            style={styles.fill}
+            contentContainerStyle={styles.content}
+            renderItem={({ item: row }) => <ApprovalsRow row={row} sessionId={sessionId} />}
+          />
+        )}
+      </SkeletonSwap>
+      {answering ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+    </View>
+  );
+}
+
+function ApprovalsRow({ row, sessionId }: { row: SessionApprovalRow; sessionId: string }) {
+  const theme = useTheme();
+  const { colors } = theme;
+  if (row.kind === 'label') {
+    return (
+      <View style={styles.label} accessible accessibilityRole="header" accessibilityLabel={`${row.title}, ${row.count}`}>
+        <Text variant="callout" tone="secondary" style={styles.labelText}>{row.title}</Text>
+        <Text variant="rowDetail" tone="muted">{row.count}</Text>
+      </View>
+    );
+  }
+  if (row.kind === 'card') return <View style={styles.row}><AnswerCard item={row.item} sessionId={sessionId} /></View>;
+  const { item } = row;
+  const closed = item.state === 'expired';
+  const summary = item.answerSummary ?? item.closed?.reason;
+  return (
+    <Pressable
+      testID={`answered-row-${item.id}`}
+      accessibilityRole="button"
+      accessibilityLabel={[closed ? 'Closed' : 'Answered', item.title, summary].filter(Boolean).join(', ')}
+      accessibilityHint="Opens the approval in full"
+      onPress={() => openSessionApproval(sessionId, { id: item.id, list: 'answered' })}
+      style={({ pressed }) => [styles.done, { borderBottomColor: colors.border, opacity: pressedOpacity(pressed) }]}
+    >
+      <View style={styles.mark}>{closed ? <Icon ios="minus.circle" android="do_not_disturb_on" size={15} /> : <Icon ios="checkmark" android="check" size={15} color={colors.success} />}</View>
+      <View style={styles.doneText}>
+        <Text variant="callout" numberOfLines={2}>{item.title}</Text>
+        {summary ? <Text variant="subhead" tone="muted" numberOfLines={2}>{summary}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, minHeight: 0 },
+  content: { paddingHorizontal: 16, paddingBottom: 24 },
+  label: { flexDirection: 'row', alignItems: 'center', minHeight: 24, marginTop: 14, marginBottom: 8 },
+  labelText: { flex: 1, fontWeight: '600' },
+  row: { paddingBottom: 12 },
+  done: { flexDirection: 'row', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  mark: { width: 18, height: 20, alignItems: 'center', justifyContent: 'center' },
+  doneText: { flex: 1, minWidth: 0, gap: 2 },
+  dock: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6 },
+});

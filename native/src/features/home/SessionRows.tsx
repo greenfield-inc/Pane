@@ -27,8 +27,8 @@ const TURN_MS = 1_000;
 const turn = makeMutable(0);
 let turning = 0;
 
-/** The ring on a working Session's avatar. It holds still under Reduce Motion. */
-function WorkingRing() {
+/** The ring that says a Session works: on its avatar here, and in its own header. It holds still under Reduce Motion. */
+export function WorkingRing({ size }: { size: number }) {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
   useEffect(() => {
@@ -45,9 +45,7 @@ function WorkingRing() {
   }, [reduceMotion]);
   const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 360}deg` }] }));
   return (
-    <View style={[styles.working, { backgroundColor: theme.colors.background }]}>
-      <Animated.View style={[styles.ring, { borderColor: withAlpha(theme.colors.accentText, 0.2), borderTopColor: theme.colors.accentText }, spin]} />
-    </View>
+    <Animated.View style={[styles.ring, { width: size, height: size, borderRadius: size / 2, borderColor: withAlpha(theme.colors.accentText, 0.2), borderTopColor: theme.colors.accentText }, spin]} />
   );
 }
 
@@ -101,7 +99,7 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
         <View style={[styles.avatar, { backgroundColor: withAlpha(tint, AVATAR_WASH[theme.scheme]), opacity: row.stale ? 0.5 : 1 }]}>
           <Text variant="headline" maxScale={1} style={[styles.initials, { color: tint }]}>{initials(name)}</Text>
         </View>
-        {row.working ? <WorkingRing /> : null}
+        {row.working ? <View style={[styles.working, { backgroundColor: colors.background }]}><WorkingRing size={13} /></View> : null}
       </View>
       <View style={styles.body}>
         <View style={styles.top}>
@@ -159,7 +157,7 @@ const styles = StyleSheet.create({
   avatar: { width: AVATAR, height: AVATAR, borderRadius: AVATAR / 2, alignItems: 'center', justifyContent: 'center' },
   initials: { fontWeight: '700' },
   working: { position: 'absolute', right: -2, bottom: -2, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  ring: { width: 13, height: 13, borderRadius: 7, borderWidth: 2 },
+  ring: { borderWidth: 2 },
   body: { flex: 1, minWidth: 0, paddingBottom: 10 },
   top: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   name: { flex: 1, minWidth: 0 },
