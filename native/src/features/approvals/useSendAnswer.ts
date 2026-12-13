@@ -14,39 +14,40 @@ import { dismissToast, showToast } from '@/ui/toast';
 
 import { answeredLine } from './approvalRules';
 import { undoInView } from './undoInView';
-
-/** How long a computer holds an answer before its agent gets it (NOTIFY_UNDO_MS in its notifyQueue.ts). */
-export const UNDO_MS = 3_000;
+import { answerTaken, answerUndone, undoLeft, UNDO_MS, WORTH_OFFERING_MS } from './undoTime';
 
 /** How often a sent answer looks whether its own Undo came into view or left it. The first look gives a page or card the time to draw it. */
 const LOOK_MS = 100;
-
-/** Less than this is too short to read a toast and tap its Undo, so none comes up. */
-const WORTH_SHOWING_MS = 500;
 
 /** Ends each sent answer's toast, so an Undo on its card takes it away too. */
 const sentToasts = new Map<string, () => void>();
 const dismissSent = (itemId: string) => sentToasts.get(itemId)?.();
 
-/** Says what went, with Undo, until the computer stops holding it. One Undo at a time: the toast shows only while the one on the approval's row, page or card is out of sight. `stateNow` reads the approval's state where the phone can: once the answer is no longer held, it ends early. */
+/** Says what went, with Undo, until the computer stops holding it. One Undo at a time: the toast shows only while the one on the approval's row, page or card is out of sight. `stateNow` reads the approval's state where the phone can: once the answer is no longer held, it ends early. Too late for an Undo, it only says what went. */
 function showSent(itemId: string, message: string, undo: () => void, stateNow: () => NotifyItem['state'] | undefined): void {
   dismissSent(itemId);
-  const until = Date.now() + UNDO_MS;
+  const until = Date.now() + undoLeft(itemId);
   let toast: number | undefined;
   let said = false;
   let wasSent = false;
   const hide = () => { if (toast !== undefined) dismissToast(toast); toast = undefined; };
   const look = () => {
     const left = until - Date.now();
-    const sent = stateNow() === 'sent';
-    // A list that couldn't be read again still says waiting, so only one that said sent can say it's over.
-    if (left <= 0 || (wasSent && !sent)) return end();
-    wasSent = sent;
+    const state = stateNow();
+    const over = state === 'answered' || state === 'expired';
+    if (!said && (over || left < WORTH_OFFERING_MS)) {
+      end();
+      showToast({ message, tone: 'success' });
+      return;
+    }
+    // A list that couldn't be read again still says waiting, so that means undone only after it said sent.
+    if (left <= 0 || over || (wasSent && state !== 'sent')) return end();
+    wasSent = state === 'sent';
     if (undoInView(itemId)) {
       hide();
       // A toast is read out; without one, this says it.
-      if (!said && left >= WORTH_SHOWING_MS) AccessibilityInfo.announceForAccessibility(`${message}${/[.!?]$/.test(message) ? '' : '.'} You can undo it for three seconds.`);
-    } else if (left >= WORTH_SHOWING_MS) toast ??= showToast({ message, tone: 'success', duration: left, action: { label: 'Undo', onPress: undo } });
+      if (!said) AccessibilityInfo.announceForAccessibility(`${message}${/[.!?]$/.test(message) ? '' : '.'} You can undo it for ${left > UNDO_MS / 2 ? 'three seconds' : 'a moment'}.`);
+    } else if (left >= WORTH_OFFERING_MS) toast ??= showToast({ message, tone: 'success', duration: left, action: { label: 'Undo', onPress: undo } });
     said = true;
   };
   const timer = setInterval(look, LOOK_MS);
@@ -61,14 +62,15 @@ function showSent(itemId: string, message: string, undo: () => void, stateNow: (
  * then says who is reading it.
  */
 export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'read' | 'clear'>, machine: RemotePaneConnectionProfile | null = null) {
-  const here = useNotifyCommand();
-  const there = useMachineNotifyCommand(machine);
+  const taken = () => answerTaken(item.id);
+  const here = useNotifyCommand(taken);
+  const there = useMachineNotifyCommand(machine, taken);
   const command = machine ? there : here;
   const taking = useUndoAnswer(machine);
-  const stateNow = useApprovalState();
+  const stateNow = useApprovalState(machine);
   const undo = () => {
     dismissSent(item.id);
-    taking.mutateAsync(item.id).catch((error: unknown) => toastFailure('Couldn’t undo', error));
+    taking.mutateAsync(item.id).then(() => answerUndone(item.id), (error: unknown) => toastFailure('Couldn’t undo', error));
   };
   const deliver = (answer: NotifyAnswer, sent: ApprovalDraft) => {
     command.mutateAsync([notifyAnswerCommand(item, answer)]).then(() => {
@@ -76,7 +78,7 @@ export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'read
       if (!machine) reply.clear(sent);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (isReply(answer)) return;
-      showSent(item.id, answeredLine(item, answer), undo, () => (machine ? undefined : stateNow(item.id)));
+      showSent(item.id, answeredLine(item, answer), undo, () => stateNow(item.id));
     }, (error: unknown) => {
       // The connection dropped with the answer on its way: the computer may have it.
       if (error instanceof RemoteUnconfirmedResultError) toastFailure('Pane couldn’t confirm your answer arrived. The approval shows it once it has', undefined);

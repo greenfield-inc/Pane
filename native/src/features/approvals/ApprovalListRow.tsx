@@ -19,7 +19,8 @@ import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
 import { useGuardedPress, useTapGuard } from './tapGuard';
 import { useUndoInView } from './undoInView';
-import { UNDO_MS, useSendAnswer } from './useSendAnswer';
+import { useUndoTime } from './undoTime';
+import { useSendAnswer } from './useSendAnswer';
 
 interface RowBase {
   onPress: () => void;
@@ -79,7 +80,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
                 <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.sendPicks([label]))} />
               ))}
           </View>
-          {held ? <HeldAnswer undoPart={undoPart} testID={row.testID} place={place} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
+          {held ? <HeldAnswer itemId={item.id} undoPart={undoPart} testID={row.testID} place={place} title={item.title} summary={item.answerSummary} undoing={answer.undoing} onUndo={canAnswer ? answer.undo : undefined} onEnd={onHeldEnd} /> : null}
         </View>
       ) : undefined}
     >
@@ -92,19 +93,17 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 }
 
 /** Over an answered row's buttons: what was sent, where they were, and Undo at the far end, away from a second tap. */
-function HeldAnswer({ undoPart, place, title, summary, undoing, onUndo, onEnd, testID }: { undoPart: RefObject<View | null>; place: string; title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
+function HeldAnswer({ itemId, undoPart, place, title, summary, undoing, onUndo, onEnd, testID }: { itemId: string; undoPart: RefObject<View | null>; place: string; title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
   const { colors } = useTheme();
   const end = useEffectEvent(onEnd);
-  useEffect(() => {
-    const timer = setTimeout(() => end(), UNDO_MS);
-    return () => clearTimeout(timer);
-  }, []);
+  const open = useUndoTime(itemId);
+  useEffect(() => { if (!open) end(); }, [open]);
   const undo = useGuardedPress(() => onUndo?.(), useTapGuard(place));
   return (
     <View style={styles.held}>
       <Icon ios="checkmark" android="check" size={16} color={colors.success} />
       <Text testID={`${testID}-held`} variant="callout" numberOfLines={1} style={[styles.fill, styles.bold, { color: colors.success }]}>{summary?.trim() || 'Sent'}</Text>
-      {onUndo ? (
+      {onUndo && open ? (
         <Pressable ref={undoPart} testID={`${testID}-undo`} accessibilityRole="button" accessibilityLabel={`Undo, ${title}`} accessibilityState={{ disabled: undoing, busy: undoing }} disabled={undoing} hitSlop={12} {...undo}>
           <Text variant="callout" tone={undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text>
         </Pressable>

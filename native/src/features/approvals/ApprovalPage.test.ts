@@ -42,6 +42,8 @@ vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing
 
 const { ApprovalPage } = await import('./ApprovalPage');
 
+const { answerTaken, answerUndone } = await import('./undoTime');
+
 const item: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'sent', answerSummary: 'Ship', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Ship' }, { label: 'Wait' }] };
 const draws = (shown: NotifyItem) => draw(createElement(ApprovalPage, {
   item: shown, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
@@ -58,6 +60,14 @@ it('offers Undo for a question’s answer while it is held, also one sent from a
   expect(phone.offers.at(-1)).toEqual(['q1', true]);
   expect(page('answered')).toBeUndefined();
   expect(phone.offers.at(-1)).toEqual(['q1', false]);
+  // The computer took it 2.6 s ago: too late to start offering one.
+  vi.useFakeTimers();
+  answerTaken('q1');
+  vi.advanceTimersByTime(2_600);
+  expect(page('sent')).toBeUndefined();
+  expect(phone.offers.at(-1)).toEqual(['q1', false]);
+  vi.useRealTimers();
+  answerUndone('q1');
 });
 
 it('says which version of a secret’s request was on screen', () => {

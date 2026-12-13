@@ -6,6 +6,7 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { sendToMachine, useMachineCommand } from '@/daemon/machines';
+import type { MachineSnapshot } from '@/features/allMachines/allMachinesList';
 import { OTHER_MACHINE_SNAPSHOT } from '@/features/allMachines/useOtherMachines';
 import { dismissNotifyAlerts } from '@/features/notifications/device';
 
@@ -32,11 +33,16 @@ export function useItemOfCard(): (card: string) => NotifyItem | undefined {
   return card => itemOfCard(profile.id, card, latest.current ?? []);
 }
 
-/** Reads an approval's state as it is when called, on the computer the phone was on at this render. */
-export function useApprovalState(): (itemId: string) => NotifyItem['state'] | undefined {
+/** Reads an approval's state as it is when called, on another saved `machine`, or (null) the one the phone was on at this render. */
+export function useApprovalState(machine: RemotePaneConnectionProfile | null): (itemId: string) => NotifyItem['state'] | undefined {
   const queryClient = useQueryClient();
   const { profile } = useDaemon();
-  return itemId => queryClient.getQueryData<NotifySharedState>([profile.id, SNAPSHOT])?.items.find(item => item.id === itemId)?.state;
+  return itemId => {
+    const shared = machine
+      ? queryClient.getQueryData<MachineSnapshot>([machine.id, OTHER_MACHINE_SNAPSHOT, machine.baseUrl])?.notify
+      : queryClient.getQueryData<NotifySharedState>([profile.id, SNAPSHOT]);
+    return shared?.items.find(item => item.id === itemId)?.state;
+  };
 }
 
 /**

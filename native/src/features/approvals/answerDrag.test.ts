@@ -60,7 +60,7 @@ vi.mock('./StrandedWords', () => ({ StrandedWords: () => null }));
 vi.mock('./SummaryTab', () => ({}));
 vi.mock('./undoInView', () => ({ UndoFrame: 'RCTView', useUndoInView: () => ({ current: null }) }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
-vi.mock('./useSendAnswer', () => ({ UNDO_MS: 60_000, useSendAnswer: () => ({ busy: false, undoing: false, send: () => void did.push('sent'), sendPicks: (picks: string[]) => void did.push(`sent ${picks.join()}`), undo: () => void did.push('undone') }) }));
+vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, send: () => void did.push('sent'), sendPicks: (picks: string[]) => void did.push(`sent ${picks.join()}`), undo: () => void did.push('undone') }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
 const { AskBox } = await import('./AskBox');

@@ -45,6 +45,7 @@ const press = (testID: string, inChat = false) => {
   (button.props.onPress as () => void)();
 };
 const words = (testID: string) => { const found = find(testID); return found && textOf(found); };
+const { answerTaken } = await import('./undoTime');
 
 beforeEach(() => {
   Object.assign(phone, { live: true, copying: [], target: null, opened: [], sent: [], said: [], wanted: null });
@@ -64,6 +65,14 @@ it('tells the toast its card offers Undo while the computer holds the answer and
   phone.live = false;
   expect(find(`answered-undo-${item.id}`)).toBeUndefined();
   expect(phone.offers.at(-1)).toEqual([item.id, false]);
+  phone.live = true;
+  // The computer took it 2.6 s ago: too late to start offering one.
+  vi.useFakeTimers();
+  answerTaken(item.id);
+  vi.advanceTimersByTime(2_600);
+  expect(find(`answered-undo-${item.id}`)).toBeUndefined();
+  expect(phone.offers.at(-1)).toEqual([item.id, false]);
+  vi.useRealTimers();
 });
 
 it('opens the full approval from the chat, where nothing is picked or typed', () => {

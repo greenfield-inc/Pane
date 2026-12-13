@@ -24,6 +24,7 @@ import { openSessionApproval } from './SessionApprovalsPill';
 import { StrandedWords } from './StrandedWords';
 import { useGuardedPress } from './tapGuard';
 import { useUndoInView } from './undoInView';
+import { useUndoTime } from './undoTime';
 import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
@@ -286,7 +287,8 @@ function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }
   const { colors } = theme;
   const { live } = useAnsweringState();
   const answer = useSendAnswer(item, useApprovalReply(item));
-  const held = live && item.state === 'sent';
+  const open = useUndoTime(item.id);
+  const held = live && open && item.state === 'sent';
   const undoPart = useUndoInView(item.id, held);
   return (
     <RowTouch testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
