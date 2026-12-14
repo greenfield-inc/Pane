@@ -29,7 +29,7 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
-  const { notice, retry } = useConnectionPresence();
+  const { live, notice, retry } = useConnectionPresence();
   const notify = useNotifyShared();
   const autopilot = useAutopilot();
   const item = autopilotItems(autopilot.data, notify.data?.items).find(candidate => candidate.id === notifyId);
@@ -54,7 +54,7 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
         </View>
       </View>
       <ConnectionBar notice={notice} onRetry={retry} />
-      <View style={styles.fill}>{path ? <FileDoc path={path} /> : url ? <UrlDoc url={url} /> : null}</View>
+      <View style={styles.fill}>{path ? <FileDoc path={path} offline={!live} /> : url ? <UrlDoc url={url} offline={!live} /> : null}</View>
       <Pressable testID="autopilot-doc-return" accessibilityRole="button" accessibilityLabel={footer} onPress={backToItem}
         style={({ pressed }) => [styles.footer, { paddingBottom: insets.bottom + 12, borderTopColor: colors.border, backgroundColor: pressed ? colors.surfacePressed : colors.surface }]}>
         <Icon ios="chevron.left" android="chevron_left" size={13} color={colors.textMuted} />

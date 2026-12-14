@@ -25,7 +25,7 @@ export function ChatFiles({ sessionId, files, more }: { sessionId: string; files
           key={fileKey(file)}
           testID={`chat-file-${fileKey(file)}`}
           file={file}
-          line={[fileWords(file), rowTime(file.addedAt ?? now, now)].join(' · ')}
+          facts={{ lead: fileWords(file), time: rowTime(file.addedAt ?? now, now) }}
           picture={PICTURE}
           onPress={() => openFileViewer({ sessionId }, file)}
           style={styles.card}

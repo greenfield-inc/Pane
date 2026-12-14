@@ -36,9 +36,9 @@ name: Look through a Session's files
     timeout: 10000
 - assertVisible: "options.html.*"
 - swipe:
-    from:
-      id: viewer-files
-    direction: LEFT
+    start: 80%, 50%
+    end: 15%, 50%
+    duration: 300
 - waitForAnimationToEnd
 - assertNotVisible:
     id: viewer-title

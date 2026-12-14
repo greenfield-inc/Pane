@@ -4,9 +4,11 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { DataDetectorTypes } from 'react-native-webview/lib/WebViewTypes';
 
+import { documentFileName } from '@shared/utils/documentFile';
 import { mediaFileWords } from '@shared/utils/mediaFile';
 import { withSummaryPolicy } from '@shared/utils/summaryPolicy';
 
+import { useDaemon } from '@/daemon';
 import { browserPage } from '@/features/browser/browserPage';
 import { usePorts } from '@/features/browser/usePorts';
 import { MarkdownView } from '@/features/files/FileViewer';
@@ -77,19 +79,23 @@ export function PageSkeleton({ testID, label }: { testID: string; label: string 
  * policy (nothing from the network, no form posts), a PDF in its viewer, audio or video as where
  * it plays, Markdown rendered, other text as text, a picture to pinch, and any other file as a card to save or share it from.
  */
-export function FileDoc({ onZoomed, ...source }: DocSource & {
+export function FileDoc({ onZoomed, offline = false, ...source }: DocSource & {
+  /** The phone's computer can't be reached: a file not read yet says so in place of loading. */
+  offline?: boolean;
   /** Android: a zoomed picture takes one-finger drags, so a pager around it must hold still. */
   onZoomed?: (zoomed: boolean) => void;
 }) {
   const { path } = source;
   const { colors } = useTheme();
   const machine = useDocMachine(source);
-  const name = path.split('/').pop() ?? path;
+  const name = documentFileName(path);
   const doc = useDoc(source);
   const read = doc.data;
   let content: ReactNode = null;
-  if (doc.isError) content = <ErrorState title={`Couldn’t open ${name}${source.machine ? ` on ${source.machine.label}` : ''}`} error={doc.error} onRetry={() => void doc.refetch()} testID="autopilot-doc-error" />;
-  else if (read?.kind === 'missing') content = <StateScreen testID="autopilot-doc-missing" icon={{ ios: 'doc.questionmark', android: 'draft' }} title={`Can’t open ${name}`} message={read.message} />;
+  const away = offline && !source.machine && !read;
+  if (away) content = <OfflineDoc computer={machine.label} />;
+  else if (doc.isError) content = <ErrorState title={`Couldn’t open ${name}${source.machine ? ` on ${source.machine.label}` : ''}`} error={doc.error} onRetry={() => void doc.refetch()} testID="autopilot-doc-error" />;
+  else if (read?.kind === 'missing') content = <StateScreen testID="autopilot-doc-missing" icon={{ ios: 'doc.questionmark', android: 'draft' }} title={`Can’t open ${name}`} message={read.message.replaceAll(path, name)} />;
   // The computer streams audio and video only to its own desktop.
   else if (read?.kind === 'media') content = <StateScreen testID="autopilot-doc-media" icon={read.mediaKind === 'audio' ? { ios: 'waveform', android: 'audio_file' } : { ios: 'film', android: 'video_file' }} title={`${name} is ${mediaFileWords(read.mediaKind)}`} message={`Play it in Pane on ${machine.label}.`} />;
   else if (read?.kind === 'pdf') {
@@ -114,12 +120,18 @@ export function FileDoc({ onZoomed, ...source }: DocSource & {
       </ScrollView>
     );
   }
-  return <SkeletonSwap loading={doc.isPending} skeleton={<PageSkeleton testID="doc-skeleton" label={`Loading ${name}`} />} style={styles.fill}>{content}</SkeletonSwap>;
+  return <SkeletonSwap loading={doc.isPending && !away} skeleton={<PageSkeleton testID="doc-skeleton" label={`Loading ${name}`} />} style={styles.fill}>{content}</SkeletonSwap>;
+}
+
+function OfflineDoc({ computer }: { computer: string }) {
+  return <StateScreen testID="doc-offline" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`${computer} is offline`} message="This file shows here once it’s back online." />;
 }
 
 /** A page: through the phone addresses the computer makes for its dev servers, or the address itself. */
-export function UrlDoc({ url }: { url: string }) {
+export function UrlDoc({ url, offline = false }: { url: string; offline?: boolean }) {
+  const { profile } = useDaemon();
   const page = browserPage(url, usePorts(), 'autopilot');
+  if (page.kind === 'loading' && offline) return <OfflineDoc computer={profile.label} />;
   return (
     <SkeletonSwap loading={page.kind === 'loading'} skeleton={<PageSkeleton testID="doc-skeleton" label="Loading the page" />} style={styles.fill}>
       <UrlDocBody url={url} page={page} />

@@ -4,7 +4,7 @@ import type { NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
-import { approvalFile, askAbout, fileKey, fileLine, fileMachine, fileRows, fileWords, gridColumns, isFarLocalPage, shownFiles } from './sessionFiles';
+import { approvalFile, askAbout, factsLine, fileFacts, fileKey, fileMachine, fileRows, fileWords, gridColumns, isFarLocalPage, shownFiles } from './sessionFiles';
 
 const file = (over: Partial<SessionFile>): SessionFile => ({ label: 'Plan', kind: 'page', path: '/w/plan.html', machine: 'studio', ...over });
 const item = (over: Partial<NotifyItem> = {}): NotifyItem => ({ id: 'n1', ui: 'approve', title: 'Ship?', state: 'waiting', createdAt: 5, source: { name: 'lead', agent: 'Claude', paneId: 'p1' }, ...over });
@@ -64,8 +64,17 @@ describe('what a file is called', () => {
   ])('%o is %s', (over, words) => expect(fileWords(file(over))).toBe(words));
 
   it('says what it is when nobody is recorded for it', () => {
-    expect(fileLine(file({}), 0, false)).toBe('Page');
-    expect(fileLine(file({ addedBy: 'reviewer' }), 0, false)).toBe('reviewer');
+    expect(fileFacts(file({}), 0, false)).toEqual({ lead: 'Page' });
+    expect(fileFacts(file({ addedBy: 'reviewer' }), 0, false)).toEqual({ lead: 'reviewer' });
+  });
+
+  it('names an orchestrator by its role, then the time, also from an approval', () => {
+    const now = 60 * 60_000;
+    const listed = file({ addedBy: 'Spring sale orchestrator', addedAt: now - 5 * 60_000 });
+    expect(fileFacts(listed, now, false)).toEqual({ lead: 'orchestrator', time: '5m' });
+    expect(factsLine(fileFacts(listed, now))).toBe('Page · orchestrator · 5m');
+    const asked = approvalFile(item({ source: { name: 'Session: Spring sale', agent: 'Claude', session: { id: 's1', name: 'Spring sale', paneId: 'p1', orchestrator: true } } }), { label: 'Plan', path: '/w/plan.html' }, 'studio');
+    expect(fileFacts(asked!, 5, false)).toEqual({ lead: 'orchestrator', time: 'now' });
   });
 
   it('asks about it by name and place, with the computer when it is another', () => {

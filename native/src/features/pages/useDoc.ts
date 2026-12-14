@@ -31,8 +31,8 @@ export function useDocMachine(source: DocSource): RemotePaneConnectionProfile {
 }
 
 /** A document, read for showing: pages, text and pictures whole, another file only named. */
-export function useDoc(source: DocSource) {
-  return useMachineQuery<AutopilotDocument>(useDocMachine(source), READ_DOC, docArgs(source), { retry: false, timeoutMs: FAR_DOC_TIMEOUT_MS });
+export function useDoc(source: DocSource, enabled = true) {
+  return useMachineQuery<AutopilotDocument>(useDocMachine(source), READ_DOC, docArgs(source), { enabled, retry: false, timeoutMs: FAR_DOC_TIMEOUT_MS });
 }
 
 /** Reads a document for handing on. What the phone already shows is used as it is; another file is read with its bytes. */

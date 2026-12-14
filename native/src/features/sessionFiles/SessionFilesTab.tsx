@@ -17,7 +17,7 @@ import { FileRowCard, FileTile } from './FileTiles';
 import { useFilesView } from './filesViewPreference';
 import { useReadFilesAgain, useReadOnOpen, useSessionFiles } from './hooks';
 import { openFileViewer } from './openFile';
-import { fileKey, fileLine, fileRows, gridColumns, type FileRow, type FilesView } from './sessionFiles';
+import { fileFacts, fileKey, fileRows, gridColumns, type FileRow, type FilesView } from './sessionFiles';
 
 const LIST_PICTURE = { width: 46, height: 46 };
 
@@ -91,7 +91,7 @@ function Row({ row, now, onOpen }: { row: FileRow; now: number; onOpen: (file: S
         <FileRowCard
           testID={`session-file-${fileKey(row.file)}`}
           file={row.file}
-          line={fileLine(row.file, now)}
+          facts={fileFacts(row.file, now)}
           picture={LIST_PICTURE}
           onPress={() => onOpen(row.file)}
           // One card per section: its rows share their edges.

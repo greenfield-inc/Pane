@@ -76,11 +76,26 @@ export function fileWords(file: Pick<SessionFile, 'kind' | 'path' | 'url' | 'lab
   return documentFileType(file.path ?? '').words;
 }
 
-/** "Page · reviewer · 9:25": what it is, who added it and when, as far as they are known. */
-export function fileLine(file: SessionFile, now: number, words = true): string {
-  const line = [file.addedBy, file.addedAt === undefined ? undefined : rowTime(file.addedAt, now)];
-  // Nobody is recorded for a page only the status file names: what it is stands in.
-  return [words || !line.some(Boolean) ? fileWords(file) : undefined, ...line].filter(Boolean).join(' · ');
+/** A file's second line. The time is apart so that it stays when the rest is too long. */
+export interface FileFacts {
+  lead: string;
+  time?: string;
+}
+
+/** What it is (unless `words` is off), who added it and when, as far as they are known. */
+export function fileFacts(file: SessionFile, now: number, words = true): FileFacts {
+  // "Spring sale orchestrator": the Session's name is on the screen already.
+  const by = file.addedBy && / orchestrator$/iu.test(file.addedBy) ? 'orchestrator' : file.addedBy;
+  return {
+    // Nobody is recorded for a page only the status file names: what it is stands in.
+    lead: [words || !by ? fileWords(file) : undefined, by].filter(Boolean).join(' · '),
+    ...(file.addedAt === undefined ? {} : { time: rowTime(file.addedAt, now) }),
+  };
+}
+
+/** "Page · reviewer · 9:25", in one piece. */
+export function factsLine({ lead, time }: FileFacts): string {
+  return time ? `${lead} · ${time}` : lead;
 }
 
 export function fileIcon(file: Pick<SessionFile, 'kind' | 'url'>) {
@@ -123,7 +138,7 @@ export function approvalFile(item: NotifyItem, link: NotifyLink, here: string): 
     label: link.label,
     kind: linkKindOf(target, link.label, 'url' in link),
     ...('path' in link ? { path: link.path } : { url: link.url }),
-    addedBy: link.addedBy ?? item.source.name,
+    addedBy: link.addedBy ?? (item.source.session?.orchestrator ? `${item.source.session.name} orchestrator` : item.source.name),
     addedAt: link.addedAt ?? item.createdAt,
     machine,
     ...(machine === here ? {} : { elsewhere: true }),

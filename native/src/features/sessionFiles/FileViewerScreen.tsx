@@ -1,11 +1,12 @@
 import * as Linking from 'expo-linking';
 import { router, Stack, useIsFocused } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
+import { setStatusBarStyle, StatusBar } from 'expo-status-bar';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
+import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { useDaemon, useInvokeMutation, useReadOnlyHost } from '@/daemon';
@@ -30,16 +31,18 @@ import { useNotifyShared } from '../notify/hooks';
 import { useHandOver } from '../pages/FileCard';
 import { handOverTitle } from '../pages/fileDoc';
 import { FileDoc, PageSkeleton, UrlDoc } from '../pages/StaticPage';
+import { useDoc, type DocSource } from '../pages/useDoc';
 import { useSessionView } from '../sessions/hooks';
 import { shareText } from '../share/share';
 import { StateScreen } from '../tabs/StateScreen';
 import { tabView } from '../terminal/panels';
 import { FileFlow } from './FileFlow';
+import { FactsText } from './FileTiles';
 import { useFileMachine, useSessionFiles } from './hooks';
-import { approvalFile, askAbout, fileIcon, fileKey, fileLine, isFarLocalPage } from './sessionFiles';
+import { approvalFile, askAbout, fileFacts, fileIcon, fileKey, isFarLocalPage, type FileFacts } from './sessionFiles';
 import { dotWindow, filesWithOpen, openOnLabel, type OpenFile } from './viewerRules';
 
-/** Text on the fixed-height bars stops growing here. */
+/** Text on the bars stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
 
 /** The files the viewer moves through, as their list is now, and the Session they can be asked about in. */
@@ -64,7 +67,7 @@ function useViewedFiles(sessionId: string | undefined, notifyId: string | undefi
  */
 export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: string; notifyId?: string; file: string }) {
   const insets = useSafeAreaInsets();
-  const { notice, retry } = useConnectionPresence();
+  const { live, notice, retry } = useConnectionPresence();
   const viewed = useViewedFiles(sessionId, notifyId);
   const [open, setOpen] = useState<OpenFile>({ key: file, index: 0 });
   const [full, setFull] = useState(false);
@@ -95,7 +98,7 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
   if (shown) {
     body = (
       <FileFlow files={files} at={at} full={full} onAt={show} onFull={() => setFull(true)}>
-        {(candidate, { open: isOpen, near, onZoomed }) => <FilePage file={candidate} open={isOpen} near={near} onZoomed={full ? onZoomed : undefined} />}
+        {(candidate, { open: isOpen, near, onZoomed }) => <FilePage file={candidate} open={isOpen} near={near} offline={!live} onZoomed={full ? onZoomed : undefined} />}
       </FileFlow>
     );
   } else {
@@ -114,26 +117,47 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
         <Round testID={full ? 'viewer-close-full' : 'viewer-back'} label={full ? 'Close full size' : 'Back'} icon={full ? { ios: 'xmark', android: 'close' } : { ios: 'chevron.left', android: 'arrow_back' }} size={40} onPress={full ? () => setFull(false) : goBack} />
         <View testID="viewer-title" accessible accessibilityRole="header" style={styles.fill}>
           <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.text}>{shown?.label ?? ''}</Text>
-          <Text variant="rowDetail" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.muted}>{shown ? [fileLine(shown, now), shown.elsewhere ? `on ${shown.machine}` : ''].filter(Boolean).join(' · ') : ''}</Text>
+          {shown ? <FactsText facts={viewerFacts(shown, now)} maxScale={MAX_TEXT_SCALE} style={styles.muted} /> : null}
         </View>
         {shown ? <Place at={at} files={files} onAt={show} /> : null}
       </View>
-      <ConnectionBar notice={notice} onRetry={retry} />
+      <ConnectionBar viewer notice={notice} onRetry={retry} />
       {body}
       {shown && !full ? (
         <>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.dots}>
             {dotWindow(files.length, at).map(index => <View key={index} style={[styles.dot, index === at && styles.dotOn]} />)}
           </View>
-          <View style={styles.actions}>
-            <ShareAction key={fileKey(shown)} file={shown} />
-            <OpenOnComputer file={shown} />
-            <OpenInBrowser url={shown.url} />
-            {viewed.sessionId ? <AskAction sessionId={viewed.sessionId} file={shown} /> : null}
-            <Action testID="viewer-full" label="Full size" icon={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' }} onPress={() => setFull(true)} />
-          </View>
+          <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} onFull={() => setFull(true)} />
         </>
       ) : null}
+    </View>
+  );
+}
+
+/** The line under the title. Where the file is comes before who added it, so the time stays last. */
+function viewerFacts(file: SessionFile, now: number): FileFacts {
+  const { lead, time } = fileFacts(file, now);
+  return { lead: file.elsewhere ? `${lead} · on ${file.machine}` : lead, time };
+}
+
+/** A listed file as it is read: over a connection of its own when it is on another computer. */
+function docSource(file: SessionFile, machine: RemotePaneConnectionProfile | null, here: RemotePaneConnectionProfile): DocSource {
+  return { path: file.path ?? '', approval: file.approval, machine: machine && machine.id !== here.id ? machine : undefined };
+}
+
+function Actions({ file, sessionId, onFull }: { file: SessionFile; sessionId: string | undefined; onFull: () => void }) {
+  const machine = useFileMachine(file);
+  const { profile } = useDaemon();
+  // The page's own read. A file the computer can't give has nothing to share or ask about.
+  const missing = useDoc(docSource(file, machine, profile), file.path !== undefined && machine !== null).data?.kind === 'missing';
+  return (
+    <View style={styles.actions}>
+      {missing ? null : <ShareAction file={file} />}
+      <OpenOnComputer file={file} />
+      <OpenInBrowser url={file.url} />
+      {sessionId && !missing ? <AskAction sessionId={sessionId} file={file} /> : null}
+      <Action testID="viewer-full" label="Full size" icon={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' }} onPress={onFull} />
     </View>
   );
 }
@@ -157,7 +181,7 @@ function Place({ at, files, onAt }: { at: number; files: readonly SessionFile[];
 }
 
 /** A file itself, in the app's theme. Web pages load only while open, so a swipe past one visits nothing. */
-function FilePage({ file, open, near, onZoomed }: { file: SessionFile; open: boolean; near: boolean; onZoomed?: (zoomed: boolean) => void }) {
+function FilePage({ file, open, near, offline, onZoomed }: { file: SessionFile; open: boolean; near: boolean; offline: boolean; onZoomed?: (zoomed: boolean) => void }) {
   const { colors } = useTheme();
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
@@ -165,8 +189,8 @@ function FilePage({ file, open, near, onZoomed }: { file: SessionFile; open: boo
     return <Plain><StateScreen testID="viewer-elsewhere" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`It is on ${file.machine}`} message={machine ? `This page runs on ${file.machine}. Connect this phone to ${file.machine} to see it.` : `This phone isn’t paired with ${file.machine}. Pair it to see the file here, or open it in Pane there.`} /></Plain>;
   }
   if (file.path ? !near : !open) return <Plain><View style={styles.waiting}><Icon {...fileIcon(file)} size={40} color={colors.textMuted} /></View></Plain>;
-  if (file.path) return <Plain><FileDoc path={file.path} approval={file.approval} machine={machine && machine.id !== profile.id ? machine : undefined} onZoomed={onZoomed} /></Plain>;
-  return <Plain><UrlDoc url={file.url ?? ''} /></Plain>;
+  if (file.path) return <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} /></Plain>;
+  return <Plain><UrlDoc url={file.url ?? ''} offline={offline} /></Plain>;
 }
 
 /** The theme's own page behind a file, over the viewer's dark. */
@@ -178,7 +202,7 @@ function Plain({ children }: { children: ReactNode }) {
 function ShareAction({ file }: { file: SessionFile }) {
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
-  const { handOver, busy } = useHandOver({ path: file.path ?? '', approval: file.approval, machine: machine && machine.id !== profile.id ? machine : undefined }, note => showToast({ message: note }));
+  const { handOver, busy } = useHandOver(docSource(file, machine, profile), note => showToast({ message: note }));
   if (file.path && !machine) return null;
   // Android saves a file to a folder; a link goes to the share sheet on both.
   const saves = Platform.OS === 'android' && file.path !== undefined;
@@ -210,11 +234,14 @@ function OpenInBrowser({ url }: { url: string | undefined }) {
 function AskAction({ sessionId, file }: { sessionId: string; file: SessionFile }) {
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
+  const { scheme } = useTheme();
   const { data } = useSessionView(sessionId);
   if (readOnly || !data) return null;
   const { panel } = data;
   const ask = () => {
     const text = askAbout(file);
+    // Now, not as the viewer closes: iOS drops the change once the message box's keyboard is coming up.
+    setStatusBarStyle(scheme === 'dark' ? 'light' : 'dark');
     if (tabView(panel) === 'chat') addToChatDraft(panel.id, { text, images: [], focus: true });
     else composerDraftStore.update(draftKey(profile.id, panel.sessionId, panel.id), draft => insertAtSelection(draft, null, text).text);
     router.dismissTo({ pathname: '/session/[sessionId]', params: { sessionId, panelId: panel.id } });
@@ -240,7 +267,7 @@ function Action({ testID, label, icon, busy = false, onPress }: { testID: string
     <Focusable onActivate={press} style={styles.actionSlot}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={press} style={({ pressed }) => [styles.action, { opacity: busy ? 0.5 : pressedOpacity(pressed) }]}>
         <View style={[styles.round, styles.actionIcon]}><Icon {...icon} size={22} color={viewerColors.text} /></View>
-        <Text variant="rowDetail" maxScale={MAX_TEXT_SCALE} numberOfLines={2} style={[styles.text, styles.actionText]}>{label}</Text>
+        <Text variant="rowDetail" maxScale={MAX_TEXT_SCALE} numberOfLines={3} style={[styles.text, styles.actionText]}>{label}</Text>
       </Pressable>
     </Focusable>
   );

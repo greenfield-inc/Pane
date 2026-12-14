@@ -28,7 +28,7 @@ export function FilesPart({ item, onOpen }: { item: NotifyItem; onOpen: (link: N
             const file = approvalFile(item, link, profile.label);
             return file
               ? <FileTile key={testID} testID={testID} file={file} now={now} onPress={() => onOpen(link)} />
-              : <Tile key={testID} testID={testID} icon={linkIcon(link)} title={link.label} detail={linkKind(link)} label={`${link.label}, ${linkKind(link)}`} onPress={() => onOpen(link)} />;
+              : <Tile key={testID} testID={testID} icon={linkIcon(link)} title={link.label} facts={{ lead: linkKind(link) }} label={`${link.label}, ${linkKind(link)}`} onPress={() => onOpen(link)} />;
           })}
           {links.length - from < COLUMNS ? <View style={styles.rest} /> : null}
         </View>
