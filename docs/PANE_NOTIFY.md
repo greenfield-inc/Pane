@@ -799,7 +799,9 @@ An approval exists only while you can act on it and someone can take the answer
 | You or Autopilot answered | Done today lists it for 24 hours. |
 
 The store keeps answered and closed items 7 days for the record and for
-orchestrators catching up on decisions (`runpane inbox`), then drops them. On the
+orchestrators catching up on decisions (`runpane inbox`), then drops them. Their
+linked files can be listed (`orchestration-sessions:files`) and read
+(`autopilot:read-doc`) for the same 7 days. On the
 first start of a build with this table, a one-time cleanup closes every item
 whose asker is gone ("closed on upgrade: <reason>"), and one summary card lists
 what's left, oldest first, with **Close all** and **Keep**.
