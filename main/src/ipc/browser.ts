@@ -53,7 +53,10 @@ export interface BrowserHost {
   hosts(panelId: string): boolean;
   /** Where a Pane's screenshots go: its scratch folder, deleted with the Pane. */
   shotsDirectory(paneId: string): Promise<string>;
-  /** A hidden window holding the tab's page (a host with no window) takes `size`, or its default size. */
+  /**
+   * A hidden window holding the tab's page (a host with no window) takes `size`, or its default
+   * size. Only through sizeWindow: a resize during a capture of the page is lost.
+   */
   sizeHidden(panelId: string, size: BrowserPageSize | undefined): void;
   /** Shows the agent's cursor where it clicked, in the tab. */
   showCursor(panelId: string, x: number, y: number): void;
@@ -353,8 +356,11 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
   /** The screen each tab's page takes its size from, while one on another device controls it. */
   const controllers = new Map<string, string>();
-  /** The size each page main hosts last took from its tab in this computer's window. */
-  const filledTabs = new Map<string, string>();
+  /**
+   * The size each page main hosts has, or is taking, from its tab in this computer's window. One the
+   * page did not take is forgotten, so the window's next report asks again.
+   */
+  const filledTabs = new Map<string, { key: string }>();
   /** Tabs the person took over with the chip: they hold them until Hand to agent. */
   const chipHeld = new Set<string>();
   /** How each live page was last set up for its watchers, so a report that changes nothing touches nothing. */
@@ -662,10 +668,35 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     await host.update(tab, next);
     // The page's own view takes the size, so what streams is exactly the page (the window's tab
     // reads it from the tab's state).
-    host.sizeHidden(tabId, size);
-    void refreshStill(tabId);
+    void sizeWindow(tabId, size).catch(cause => console.warn(`[browser] Could not size tab ${tabId}'s window:`, cause));
     applyWatch(tabId);
     changedView(tabId);
+  }
+
+  /** Resizes the hidden window holding the tab's page, once no capture of the page runs. */
+  async function sizeWindow(tabId: string, size: BrowserPageSize | undefined): Promise<void> {
+    const page = host.page(tabId);
+    if (!page || page.isDestroyed()) return;
+    // The tab may have closed, or have another page, once it is this resize's turn.
+    await driverFor(tabId, page).resizeWindow(() => { if (host.page(tabId)?.id === page.id) host.sizeHidden(tabId, size); });
+    void refreshStill(tabId);
+  }
+
+  /** The page main hosts fills its tab in this computer's window. */
+  async function fillTab(tabId: string, page: BrowserPageContents, size: BrowserPageSize): Promise<void> {
+    const key = `${page.id}:${size.width}x${size.height}`;
+    if (filledTabs.get(tabId)?.key === key) return;
+    const filling = { key };
+    filledTabs.set(tabId, filling);
+    let filled = false;
+    try {
+      await sizeWindow(tabId, size);
+      // A newer size took this one's place.
+      if (filledTabs.get(tabId) !== filling) return;
+      filled = await driverFor(tabId, page).showsSize(size);
+    } finally {
+      if (!filled && filledTabs.get(tabId) === filling) filledTabs.delete(tabId);
+    }
   }
 
   /**
@@ -1033,12 +1064,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (kind === 'host' && decoded.onScreen && host.hosts(id) && !tabOf(id)?.pageSize) {
         const size = { width: Math.min(PAGE_MAX.width, Math.max(PAGE_MIN, Math.round(decoded.width))), height: Math.min(PAGE_MAX.height, Math.max(PAGE_MIN, Math.round(decoded.height))), mobile: false };
         // A page that woke from sleep is a new page, at its default size again.
-        const key = `${host.page(id)?.id ?? 0}:${size.width}x${size.height}`;
-        if (filledTabs.get(id) !== key) {
-          filledTabs.set(id, key);
-          host.sizeHidden(id, size);
-          void refreshStill(id);
-        }
+        const page = host.page(id);
+        if (page) void fillTab(id, page, size).catch(cause => console.warn(`[browser] Tab ${id}'s page could not fill it:`, cause));
       }
     }
     applyWatch(id);
