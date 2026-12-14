@@ -23,7 +23,7 @@ const pause = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve,
  * lost is looked up before another is sent. A computer runs a request id once and gives any repeat
  * of it the first answer (main/src/daemon/recentWrites.ts), so reading the list under the create's
  * own id brings back one of two things:
- * - the create's answer: that is the Session the first try made;
+ * - the create's answer: that is the Session the first try made, or why the computer refused it;
  * - the list: the create never ran, and can't run late, as its id is now taken. Or the computer ran
  *   it and forgot (10 minutes, or a restart), and then the list holds a Session that wasn't there
  *   before the first try. Which one can't be told, so nothing is sent and the person is asked to look.
@@ -41,7 +41,7 @@ export async function createSurely({ profile, name, input, attempt, before, send
   whenConnected?: (timeoutMs: number) => Promise<void>;
   timeoutMs: number;
 }): Promise<CreatedSession> {
-  const unconfirmed = `The connection dropped before ${name} answered, so the Session may already be there. Create looks for it before making one. If you change the message, Create makes a new one.`;
+  const unconfirmed = `The connection dropped before ${name} answered, so the Session may already be there. Create looks for it before making one. If you change anything here, Create makes a new one.`;
   const tryMs = whenConnected ? TRY_MS : timeoutMs;
   const deadline = Date.now() + KEEP_TRYING_MS;
   const createId = () => `${attempt.id}-create`;
@@ -68,8 +68,12 @@ export async function createSurely({ profile, name, input, attempt, before, send
   /** The Session the last try made, or undefined when it certainly made none. */
   async function findMade(session: NonNullable<Attempt['session']>): Promise<CreatedSession | undefined> {
     const answer = await send<CreatedSession | OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], unconfirmed, tryMs, createId()).catch((error: Error) => {
-      // The create's own refusal, or a list that can't be read: either way, no reason to make another.
-      throw error instanceof RemoteUnconfirmedResultError ? error : new UndecidedError(`${name} couldn’t say whether the first try made a Session, so nothing new was sent: ${error.message}`);
+      if (error instanceof RemoteUnconfirmedResultError) throw error;
+      // The create's own refusal, or a list that failed. The computer repeats either for ten minutes, so the
+      // next press looks under a new id. It still compares with `before`: a refused create can leave its
+      // Session behind. One still running is seen too, as the computer's list waits for it.
+      attempt.id = newId();
+      throw new UndecidedError(`${name} answered: ${error.message.replace(/[.\s]+$/, '')}. Nothing new was sent. Create looks for the Session again, then tries again.`);
     });
     if ('session' in answer) return answer;
     const since = answer.sessions.filter(candidate => !session.before?.has(candidate.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));

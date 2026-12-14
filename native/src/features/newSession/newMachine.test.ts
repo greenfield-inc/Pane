@@ -33,16 +33,19 @@ describe('why a machine can\'t take it now', () => {
   const gaveUp = { message: "Can't reach here.", canRetry: true };
   const off = machine('here', { current: true, state: 'dimmed' });
   it('says nothing while it can, and only waits while it reconnects', () => {
-    expect(machineBlocked(here, { notice: null, locked: false })).toBeUndefined();
-    expect(machineBlocked({ ...off, state: 'pulsing' }, { notice: null, locked: false })).toEqual({ message: 'Reconnecting to here…', canRetry: false });
+    expect(machineBlocked(here, { notice: null, others: true })).toBeUndefined();
+    expect(machineBlocked({ ...off, state: 'pulsing' }, { notice: null, others: true })).toEqual({ message: 'Reconnecting to here…', canRetry: false });
   });
   it('offers Home\'s Retry once the phone stopped trying, and not for a computer that removed it', () => {
-    expect(machineBlocked(off, { notice: gaveUp, locked: false })).toEqual({ message: "Can't reach here. You can pick another computer.", canRetry: true });
-    expect(machineBlocked(off, { notice: { message: 'here removed this device.', canRetry: false }, locked: false })?.canRetry).toBe(false);
+    expect(machineBlocked(off, { notice: gaveUp, others: true })).toEqual({ message: "Can't reach here. You can pick another computer.", canRetry: true });
+    expect(machineBlocked(off, { notice: { message: 'here removed this device.', canRetry: false }, others: true })?.canRetry).toBe(false);
   });
-  it('names no other computer while the picks are locked', () => {
-    expect(machineBlocked(off, { notice: gaveUp, locked: true })?.message).toBe("Can't reach here.");
-    expect(machineBlocked(machine('mini', { state: 'dimmed' }), { notice: gaveUp, locked: true })).toEqual({ message: 'mini is offline.', canRetry: false });
+  it('ends Home\'s words with a full stop before its own', () => {
+    expect(machineBlocked(off, { notice: { message: 'here: Asleep since 3:04 PM', canRetry: true }, others: true })?.message).toBe('here: Asleep since 3:04 PM. You can pick another computer.');
+  });
+  it('names no other computer when none can be picked', () => {
+    expect(machineBlocked(off, { notice: gaveUp, others: false })?.message).toBe("Can't reach here.");
+    expect(machineBlocked(machine('mini', { state: 'dimmed' }), { notice: gaveUp, others: false })).toEqual({ message: 'mini is offline.', canRetry: false });
   });
 });
 

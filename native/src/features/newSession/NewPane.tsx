@@ -17,7 +17,7 @@ import { Notice } from '../panes/PaneKit';
 import type { ProjectWithPanes } from '../panes/paneList';
 import { withAttempt } from './attempt';
 import { createOnce, useNewDrafts } from './newDrafts';
-import type { MachineBlock } from './newMachine';
+import { blockAlert, type MachineBlock } from './newMachine';
 import { BlockedNote, Greeting, MachineChip, NewLayout, NewNote, OptionsPage, PickRow, SwitchRow, useLargeText } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -167,12 +167,13 @@ export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setSh
     </>
   );
 
+  // A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view.
+  const problem = create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? create.error.message : undefined;
   return (
     <>
-      <NewLayout testID="new-pane-sheet" picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />} notes={[
+      <NewLayout testID="new-pane-sheet" alert={problem ?? blockAlert(machine, block)} picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />} notes={[
         project && baseBranch && !draft.worktree ? <NewNote key="folder" info testID="new-pane-folder-note" message={folderNote(project.name, baseBranch, branchList)} /> : null,
-        // A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view.
-        create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? <NewNote key="error" danger message={create.error.message} /> : null,
+        problem ? <NewNote key="error" danger message={problem} /> : null,
         block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : 'error' in request && project && baseBranch ? <NewNote key="request" message={request.error} /> : null,
       ]} action={
         <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />

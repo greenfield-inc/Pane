@@ -27,6 +27,16 @@ describe('the Session being written', () => {
     expect(drafts()).toMatchObject({ session: newSessionDraft(), machineKey: null });
   });
 
+  it('keeps picks whose create may have gone through, so the next New finds its Session', () => {
+    write({ pinned: true });
+    const made = drafts().session;
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: made, message: 'may already be there', unconfirmed: true });
+    drafts().left('a');
+    expect(drafts().session).toBe(made);
+    expect(shownProblem(drafts(), 'mac')).toBe('may already be there');
+  });
+
   it('is done once sent, unless another was begun meanwhile', () => {
     write({ text: 'first' });
     const first = drafts().session;

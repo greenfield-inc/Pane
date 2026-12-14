@@ -116,7 +116,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const { notice, retry } = useConnectionPresence();
   const shared = machine?.profile ? {
     machine: { ...machine, profile: machine.profile }, onPickMachine: () => setPickingMachine(true),
-    block: machineBlocked(machine, { notice, locked: creating || dictating }), onRetry: retry,
+    block: machineBlocked(machine, { notice, others: !creating && !dictating && usable.some(other => other.key !== machine.key && reachable(other)) }), onRetry: retry,
   } : null;
 
   return (

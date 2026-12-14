@@ -1,5 +1,5 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
-import { Children, Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type TextInputProps } from 'react-native';
 
 import { useTheme } from '@/theme';
@@ -168,19 +168,24 @@ export function MachineChip({ machine, disabled, onPress }: { machine: Machine; 
 /**
  * New's main page: what scrolls, and under it the picks, why it can't go yet (`notes`) and the main
  * action, which ride above the keyboard. In large text the picks and notes would leave the page no
- * room, so they scroll at its end; a note is scrolled to, so it is seen. `held`: the action is busy
- * with something a redraw would end.
+ * room, so they scroll at its end. `alert` is what went wrong, if anything: New scrolls to it once, so it
+ * is seen, and never for a plain note. `held`: the action is busy with something a redraw would end.
  */
-export function NewLayout({ testID, children, picks, notes, held, action }: { testID?: string; children: ReactNode; picks: ReactNode; notes?: ReactNode; held?: boolean; action?: ReactNode }) {
+export function NewLayout({ testID, children, picks, notes, alert, held, action }: { testID?: string; children: ReactNode; picks: ReactNode; notes?: ReactNode; alert?: string; held?: boolean; action?: ReactNode }) {
   const large = useLargeText();
   const textSize = useTextSizeKey();
   const actionTextSize = useTextSizeKey(held);
   const scroll = useRef<ScrollView>(null);
-  const hasNotes = Children.toArray(notes).length > 0;
+  const scrolledTo = useRef<string>(undefined);
+  const showAlert = () => {
+    if (!large || alert === scrolledTo.current) return;
+    scrolledTo.current = alert;
+    if (alert) scroll.current?.scrollToEnd();
+  };
   const above = <View key={textSize} style={styles.above}><View style={styles.picks}>{picks}</View>{notes}</View>;
   return (
     <>
-      <NewScroll testID={testID} ref={scroll} onContentSizeChange={() => { if (large && hasNotes) scroll.current?.scrollToEnd(); }}>
+      <NewScroll testID={testID} ref={scroll} onContentSizeChange={showAlert}>
         {children}
         {large ? above : null}
       </NewScroll>

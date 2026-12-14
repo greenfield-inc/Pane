@@ -3,7 +3,7 @@ import { createContext, createElement, use, useImperativeHandle, useState, useSy
 import type { TextInputProps } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConnectionNotice } from '@shared/remoteClient';
+import { RemoteUnconfirmedResultError, type ConnectionNotice } from '@shared/remoteClient';
 
 import type { Machine } from '@/features/machines/machines';
 import { drawn, drawTouchable, finger } from '@/testing/touch';
@@ -13,7 +13,7 @@ import type { ListRowProps } from '@/ui/ListRow';
 import type { NewComposerProps } from './NewComposer';
 import type { PickerSheetProps } from './PickerSheet';
 
-type Call = { channel: string; args: unknown[]; answer: (value: unknown) => void };
+type Call = { channel: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
 /** The phone around New: what it read, what it sent, and where it went. */
 const phone = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session',
@@ -21,8 +21,10 @@ const phone = vi.hoisted(() => ({
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
-  send(_machine: unknown, channel: string, args: unknown[]): Promise<unknown> {
-    return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, args, answer }); });
+  /** Every line of text New drew. */
+  said: [] as unknown[], others: [] as Partial<Machine>[],
+  send(_machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
+    return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, args, answer, repeatable }); });
   },
 }));
 
@@ -55,7 +57,7 @@ vi.mock('@/ui', async () => {
   const Inside = ({ children }: { children?: ReactNode }) => children;
   const button = ({ testID, onPress, disabled, trailing }: { testID?: string; onPress?: () => void; disabled?: boolean; trailing?: ReactNode }) => createElement(Pressable, { testID, onPress, disabled }, typeof trailing === 'string' ? null : trailing);
   return {
-    Button: button, ListRow: (props: ListRowProps) => { phone.rows[props.testID ?? props.title] = props; return button(props); }, Text: () => null, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
+    Button: button, ListRow: (props: ListRowProps) => { phone.rows[props.testID ?? props.title] = props; return button(props); }, Text: ({ children }: { children?: ReactNode }) => { phone.said.push(children); return null; }, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
     ListSection: Inside, KeyboardAvoider: Inside, Segments: () => null, pageStyle: () => ({}), pressedOpacity: () => 1, failureHaptic: () => undefined, toastFailure: () => undefined,
   };
 });
@@ -64,7 +66,7 @@ vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/daemon/machines', () => ({
   CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 1,
   useMachineQuery: (_machine: unknown, channel: string) => ({ data: phone.reads[channel], error: null, isPending: false, isError: false, refetch: () => undefined }),
-  useMachineCommand: () => phone.send,
+  useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.send(machine, channel, args),
   useRepeatableCommand: () => ({ send: phone.send }),
 }));
 vi.mock('@/features/controller/FocusScope', () => ({ FocusScope: ({ children }: { children: ReactNode }) => children }));
@@ -75,7 +77,7 @@ vi.mock('@/features/machines/MachineMark', () => ({ MachineMark: () => {
   return null;
 } }));
 vi.mock('@/features/machines/useMachines', () => ({
-  useMachines: () => [{ key: 'mac', name: 'MacBook', os: 'macOS', slot: 0, state: 'solid', status: 'Connected', current: true, selectable: true, readOnly: false, profile: { id: 'mac', label: 'MacBook' }, ...phone.machine }],
+  useMachines: () => [{ key: 'mac', name: 'MacBook', os: 'macOS', slot: 0, state: 'solid', status: 'Connected', current: true, selectable: true, readOnly: false, profile: { id: 'mac', label: 'MacBook' }, ...phone.machine }, ...phone.others],
 }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ notice: phone.notice, retry: () => { phone.retries += 1; } }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
@@ -102,7 +104,7 @@ vi.mock('./PickerSheet', async original => {
 });
 
 const { default: NewRoute } = await import('@/app/new');
-const { newSessionDraft, useNewDrafts } = await import('./newDrafts');
+const { newSessionDraft, shownProblem, useNewDrafts } = await import('./newDrafts');
 
 const tap = { x: 100, y: 40 };
 const drafts = () => useNewDrafts.getState();
@@ -131,7 +133,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], said: [], others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -217,6 +219,19 @@ describe('once the phone stopped trying to reach the computer', () => {
     finger('new-blocked-action', tap);
     expect(phone.retries).toBe(1);
   });
+
+  it('offers another computer only when there is one to pick', async () => {
+    Object.assign(phone, { machine: { state: 'dimmed', status: 'Offline' }, notice: { message: "Can't reach MacBook.", canRetry: true } });
+    const mini = { key: 'mini', name: 'Mini', profile: { id: 'mini', label: 'Mini' }, state: 'dimmed', current: false, readOnly: false };
+    Object.assign(phone, { others: [mini] });
+    open('session');
+    await settle();
+    expect(phone.said).toContain("Can't reach MacBook.");
+    Object.assign(phone, { others: [{ ...mini, state: 'solid' }] });
+    composer().onText('again');
+    await settle();
+    expect(phone.said).toContain("Can't reach MacBook. You can pick another computer.");
+  });
 });
 
 // iOS draws a one-line field's text low when it has a lineHeight, and cuts its bottom off.
@@ -284,6 +299,28 @@ describe('in the largest text', () => {
     await settle();
     phone.grew?.();
     expect(phone.ends).toBe(1);
+    // Recent Sessions that arrive later don't move it again.
+    phone.grew?.();
+    expect(phone.ends).toBe(1);
+  });
+
+  it('stays at the title when only a plain note shows', async () => {
+    open('pane');
+    await resize(LARGEST);
+    finger('new-options', tap);
+    await settle();
+    finger('new-pane-worktree', tap);
+    await settle();
+    finger('new-options-back', tap);
+    await settle();
+    expect(drawn('new-pane-folder-note')).toBe(true);
+    phone.grew?.();
+    Object.assign(phone, { machine: { state: 'pulsing' } });
+    phone.inputs['new-pane-name'].onChangeText?.('again');
+    await settle();
+    expect(drawn('new-blocked')).toBe(true);
+    phone.grew?.();
+    expect(phone.ends).toBe(0);
   });
 
   it('draws New again when the size changes, with everything written and picked kept', async () => {
@@ -307,6 +344,39 @@ describe('in the largest text', () => {
     composer().onDictating(false);
     await settle();
     expect(phone.boxes).toBe(boxes + 1);
+  });
+});
+
+describe('a Session whose answer was lost', () => {
+  const OLD = { id: 'old', name: 'Old', agent: 'claude', createdAt: '2026-01-01', updatedAt: '2026-01-01', activity: [], archived: false };
+  const creates = () => sent('orchestration-sessions:create');
+  const lose = async () => {
+    phone.reads['orchestration-sessions:list'] = { sessions: [OLD] };
+    open('session');
+    composer().onText('fix it');
+    await settle();
+    finger('new-session-create', tap);
+    await settle();
+    creates()[0].answer(Promise.reject(new RemoteUnconfirmedResultError('lost')));
+    await settle();
+  };
+
+  it('is sent under a request id New knows, and again only when no Session was added', async () => {
+    await lose();
+    expect(creates()[0].repeatable).toMatch(/-create$/);
+    finger('new-session-create', tap);
+    await settle();
+    expect(creates()).toHaveLength(2);
+    expect(creates()[1].repeatable).not.toBe(creates()[0].repeatable);
+  });
+
+  it('is looked for first: with a Session that wasn\'t there before, nothing is sent', async () => {
+    await lose();
+    phone.reads['orchestration-sessions:list'] = { sessions: [OLD, { ...OLD, id: 'new', name: 'Fix it', createdAt: '2026-01-02' }] };
+    finger('new-session-create', tap);
+    await settle();
+    expect(creates()).toHaveLength(1);
+    expect(shownProblem(drafts(), 'mac')).toContain('The newest there is “Fix it”');
   });
 });
 

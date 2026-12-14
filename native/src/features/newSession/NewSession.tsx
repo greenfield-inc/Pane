@@ -32,7 +32,7 @@ import { withAttempt } from './attempt';
 import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
 import { createOnce, savedBehavior, shownProblem, useNewDrafts, type NewPage, type SessionDraft } from './newDrafts';
-import type { MachineBlock } from './newMachine';
+import { blockAlert, type MachineBlock } from './newMachine';
 import { BlockedNote, FieldCard, Greeting, MachineChip, NewLayout, NewNote, OptionsPage, PickChip, PickRow, SwitchRow, useLargeText } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
@@ -213,7 +213,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const holding = busy || dictating;
   return (
     <>
-      <NewLayout testID="new-session-sheet" held={dictating} picks={(
+      <NewLayout testID="new-session-sheet" held={dictating} alert={problem ?? blockAlert(machine, block)} picks={(
         <>
           <PickChip testID="new-session-to" label="Start with" name={to?.label ?? 'Pick an agent'} disabled={holding} onPress={() => setSheet('to')}
             leading={<ProfileAvatar profileRef={to?.profileRef} agent={to?.agent} title={to?.profileRef ? to.label : undefined} picture={profilePicture(pictures, to?.profileRef)} size={24} />} />

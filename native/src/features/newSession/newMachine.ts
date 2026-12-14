@@ -32,14 +32,17 @@ export interface MachineBlock {
 /**
  * Why nothing can be created there now, or undefined. What was written stays. For the machine the
  * phone is on it says what Home's bar does (`notice`): after five minutes the phone stops trying by
- * itself, and only Retry starts again. `locked`: the picks are held, so it names no other computer.
+ * itself, and only Retry starts again. `others`: another computer can be picked now.
  */
-export function machineBlocked(machine: Machine, { notice, locked }: { notice: ConnectionNotice | null; locked: boolean }): MachineBlock | undefined {
+export function machineBlocked(machine: Machine, { notice, others }: { notice: ConnectionNotice | null; others: boolean }): MachineBlock | undefined {
   if (machine.state === 'solid') return undefined;
   if (machine.state === 'pulsing') return { message: `Reconnecting to ${machine.name}…`, canRetry: false };
   const why = machine.current ? notice?.message ?? `Can't reach ${machine.name}.` : `${machine.name} is offline.`;
-  return { message: locked ? why : `${why} You can pick another computer.`, canRetry: machine.current && (notice?.canRetry ?? true) };
+  return { message: others ? `${why}${/[.!?…]$/.test(why) ? '' : '.'} You can pick another computer.` : why, canRetry: machine.current && (notice?.canRetry ?? true) };
 }
+
+/** The block when it is something wrong, not only a wait for the connection: New scrolls to it. */
+export const blockAlert = (machine: Machine, block: MachineBlock | undefined) => (machine.state === 'pulsing' ? undefined : block?.message);
 
 /** A machine's second line in Run on: why it can't be picked, or how it is connected. */
 export function machineDetail(machine: Machine, last: string | null): string {
