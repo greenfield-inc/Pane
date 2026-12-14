@@ -5,6 +5,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
+import { decodeChatTabView } from '../../../../shared/types/chatTabDecoders';
 import { sessionMentionPrompt } from '../../../../shared/sessionMentions';
 import { PaneError } from '../../../../shared/paneError';
 import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
@@ -65,6 +66,44 @@ const turnEnds = (view: ChatTabView) => view.transcript?.messages.flatMap(messag
 const newTab = (cwd: string): ChatPanelState => ({ agent: 'claude', launch: { kind: 'agent' }, cwd, status: 'starting' });
 
 describe('chat tab manager', () => {
+  it('offers a prediction only on idle views, never in the transcript or across /clear', async () => {
+    const { manager, store, directory, states } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'suggest' });
+    await expect.poll(() => states().at(-1)?.promptSuggestion).toBe('Run the tests.');
+    expect(states().some(view => view.status !== 'idle' && view.promptSuggestion)).toBe(false);
+    const remote = decodeChatTabView(JSON.parse(JSON.stringify(manager.view('p1'))));
+    expect(remote.promptSuggestion).toBe('Run the tests.');
+    expect(JSON.stringify(remote.transcript)).not.toContain('Run the tests.');
+    expect(store.saved.get('p1')).not.toContain('Run the tests.');
+    manager.send('p1', { operationId: 'b', text: 'suggest draft' });
+    expect(manager.view('p1').promptSuggestion).toBeUndefined();
+    await expect.poll(() => manager.view('p1').promptSuggestion).toBe('Check the build');
+    expect(JSON.stringify(manager.view('p1').transcript)).not.toContain('Check the build');
+    const cleared = manager.clear('p1');
+    expect(states().at(-1)?.promptSuggestion).toBeUndefined();
+    await cleared;
+    expect(manager.view('p1').promptSuggestion).toBeUndefined();
+  });
+
+  it('hides predictions live and turns off both adapter generators on the next launch', async () => {
+    const { manager, store, directory, states } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'suggest' });
+    await expect.poll(() => states().at(-1)?.promptSuggestion).toBe('Run the tests.');
+    manager.setPromptSuggestionsEnabled(false);
+    expect(states().at(-1)?.promptSuggestion).toBeUndefined();
+    expect(manager.view('p1').promptSuggestion).toBeUndefined();
+    manager.setPromptSuggestionsEnabled(true);
+    expect(states().at(-1)?.promptSuggestion).toBe('Run the tests.');
+    manager.setPromptSuggestionsEnabled(false);
+    await manager.restart('p1');
+    manager.send('p1', { operationId: 'b', text: 'env CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION CODEX_ACP_PROMPT_SUGGESTIONS' });
+    await expect.poll(() => replyText(manager.view('p1'))).toContain('{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false","CODEX_ACP_PROMPT_SUGGESTIONS":"false"}');
+  });
+
   it('counts a turn as mid-turn while it streams or runs a tool, and not once it stalls or ends', { timeout: 30_000 }, async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));

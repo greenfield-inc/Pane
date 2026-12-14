@@ -64,6 +64,8 @@ export type HtmlFileOpenMode = 'preview' | 'source';
 export interface AppConfig {
   // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
   chatTabsEnabled?: boolean;
+  /** Offer the agent's predicted follow-up in an empty chat box. On by default. */
+  chatPromptSuggestions?: boolean;
   /** Settings > Devices (docs/DEVICES.md). */
   devices?: Partial<DeviceSettings>;
   /** Settings > Browser. */
@@ -286,6 +288,7 @@ export interface UpdateConfigRequest {
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;
+  chatPromptSuggestions?: boolean;
   autopilotEnabled?: boolean;
   autoCheckUpdates?: boolean;
   autoStartOnBoot?: boolean;

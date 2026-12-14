@@ -44,6 +44,7 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'chat-tab:history',
   // The names of the agents chats can run.
   'chat-tab:agents',
+  // Not `orchestration-sessions:files`: it lists what approvals link, and a read-only device reads neither approvals nor a file (`autopilot:read-doc`).
   // Sessions: their list, one Session (opening it changes nothing here for a read-only device), overview and activity.
   'orchestration-sessions:list',
   'orchestration-sessions:get',
@@ -57,8 +58,9 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'todos:snapshot',
   'todos:detail',
   'loops:list',
-  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands or voice (`remote:pwa-affordances`).
+  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands, voice, pinned profiles or Start pinned default (`remote:pwa-affordances`).
   'remote:pwa-affordances',
+  // Not `profiles:photos`: the pictures are for New Session, and a read-only device starts none.
   // The same reads for runpane and the pane MCP.
   'runpane:repos:list',
   'runpane:panes:list',
@@ -237,10 +239,12 @@ export function isReadableTabType(type: string): boolean {
   return READABLE_TAB_TYPES.has(type);
 }
 
-/** A chat without what waits on its owner: approvals, questions and prompts not sent yet. */
+/** A read-only device sees no approvals, questions, unsent prompts or composer suggestions. */
 function readableChat(view: JsonValue | undefined): JsonValue {
   const chat = decodeOptionalBoundary(view, boundary.jsonObject);
-  return chat ? { ...chat, permissions: [], questions: [], queue: [] } : null;
+  if (!chat) return null;
+  delete chat.promptSuggestion;
+  return { ...chat, permissions: [], questions: [], queue: [] };
 }
 
 const listAnswerSchema = boundary.object({ data: boundary.array(boundary.json) });
