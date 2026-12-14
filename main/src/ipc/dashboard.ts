@@ -6,6 +6,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { PathResolver } from '../utils/pathResolver';
 import { noteFetch, recordProjectFetch } from '../services/worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { escapeShellArg } from '../utils/shellEscape';
 
 interface MainBranchStatus {
   status: 'up-to-date' | 'behind' | 'ahead' | 'diverged';
@@ -484,7 +485,7 @@ async function getSessionBranchInfoAsync(
       // Try to find the merge-base with main
       try {
         const mergeBaseResult = await ctx.commandRunner.execAsync(
-          `git merge-base ${branchName} ${mainBranch}`,
+          `git merge-base ${escapeShellArg(branchName)} ${escapeShellArg(mainBranch)}`,
           session.worktree_path,
           { timeout: 5000 }
         );
@@ -502,7 +503,7 @@ async function getSessionBranchInfoAsync(
     if (baseCommit && baseCommit !== 'unknown') {
       try {
         const currentBaseResult = await ctx.commandRunner.execAsync(
-          `git rev-parse ${baseBranch}`,
+          `git rev-parse ${escapeShellArg(baseBranch)}`,
           projectPath,
           { timeout: 5000 }
         );
@@ -533,7 +534,7 @@ async function getSessionBranchInfoAsync(
 
     try {
       const aheadBehindResult = await ctx.commandRunner.execAsync(
-        `git rev-list --left-right --count ${branchName}...${baseBranch}`,
+        `git rev-list --left-right --count ${escapeShellArg(`${branchName}...${baseBranch}`)}`,
         session.worktree_path,
         { timeout: 5000 }
       );
@@ -550,7 +551,7 @@ async function getSessionBranchInfoAsync(
     let pullRequest: SessionBranchInfo['pullRequest'];
     try {
       const prResult = await ctx.commandRunner.execAsync(
-        `gh pr list --head ${branchName} --state all --json number,title,state,url --limit 1`,
+        `gh pr list --head ${escapeShellArg(branchName)} --state all --json number,title,state,url --limit 1`,
         projectPath,
         { timeout: 10000 }
       );

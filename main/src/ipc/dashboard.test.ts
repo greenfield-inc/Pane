@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { execFileSync } from 'child_process';
 import os from 'os';
 import path from 'path';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
@@ -61,4 +62,53 @@ it('reports main and remote counts after one completed fetch per remote', async 
   expect(result.data.mainBranchStatus).toEqual({ status: 'behind', behindCount: 2 });
   expect(result.data.remotes).toEqual([{ name: 'origin', behindCount: 2 }]);
   expect(commands.filter(command => command === 'git fetch origin')).toHaveLength(1);
+});
+
+it('passes a branch name with shell syntax to git and gh as one literal argument', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-dashboard-'));
+  directories.push(directory);
+  const branch = 'feat;>semicolon-ran;$(>substitution-ran)';
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
+  const mainCommit = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '-b', branch);
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work');
+  const project = { id: 1, name: 'Repo', path: directory };
+  const runner = new CommandRunner(project);
+  const context = { commandRunner: runner, pathResolver: new PathResolver(project) };
+  const realExec = runner.execAsync.bind(runner);
+  const ghArgs: string[] = [];
+  vi.spyOn(runner, 'execAsync').mockImplementation(async (command, cwd, options) => {
+    if (!command.startsWith('gh ')) return realExec(command, cwd, options);
+    // Stand-in for gh: the shell prints each argument gh would receive on its own line.
+    ghArgs.push(...(await realExec(`printf '%s\\n' ${command.slice(3)}`, cwd, options)).stdout.split('\n'));
+    return { stdout: '', stderr: '' };
+  });
+  const session = { id: 's1', name: 'Work', worktree_path: directory, base_branch: 'main', archived: false };
+  // SAFETY: Registration and this request use only these public service methods.
+  const services = {
+    databaseService: { getProject: () => project, getAllSessions: () => [session] },
+    sessionManager: { getProjectContextByProjectId: () => context, getProjectContext: () => context },
+    worktreeManager: { getProjectMainBranch: async () => 'main' },
+  } as AppServices;
+  const handlers = new Map<string, Parameters<IpcMain['handle']>[1]>();
+  const handle: IpcMain['handle'] = (channel, listener) => { handlers.set(channel, listener); };
+  // SAFETY: The registrar only uses IpcMain.handle; no Electron runtime is launched.
+  registerDashboardHandlers({ handle } as IpcMain, services);
+  const handler = handlers.get('dashboard:get-project-status-progressive');
+  if (!handler) throw new Error('Dashboard command was not registered');
+  // SAFETY: This command only publishes progressive updates through sender.send.
+  const event = { sender: { send: vi.fn() } } as IpcMainInvokeEvent;
+
+  const result = decodeBoundary(await handler(event, 1), boundary.object({
+    success: boundary.literal(true),
+    data: boundary.object({ sessionBranches: boundary.array(boundary.object({
+      branchName: boundary.string, baseCommit: boundary.string, commitsAhead: boundary.number,
+    })) }),
+  }));
+
+  expect(result.data.sessionBranches).toEqual([{ branchName: branch, baseCommit: mainCommit, commitsAhead: 1 }]);
+  expect(ghArgs.slice(0, 4)).toEqual(['pr', 'list', '--head', branch]);
+  expect(fs.readdirSync(directory)).toEqual(['.git']);
 });
