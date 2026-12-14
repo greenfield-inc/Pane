@@ -191,6 +191,8 @@ which the editor takes in around whatever was typed meanwhile.
   save, or Pane quitting during one, loses nothing. A save that can't reach its
   computer is held in the window's own storage, under that computer. Each open
   editor holds its own text: one editor's save or undo never clears another's.
+  Text discarded while that computer can't be reached leaves a note in the browser,
+  so it is cleared there when the file next opens instead of coming back.
 - Like the plain write it replaced, a save does not wait for the disk to flush, so
   a power cut can lose the last one.
 

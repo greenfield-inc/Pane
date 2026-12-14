@@ -268,6 +268,25 @@ describe('an open text file', () => {
     expect(text.get()).toMatchObject({ content: FILE, unsaved: false });
     await discarding;
     expect(text.get()).toMatchObject({ content: FILE, unsaved: false, problem: null });
+    expect([...storage.values()].join()).not.toContain('typed');
+  });
+
+  it('does not bring back text discarded while the other computer could not be reached', async () => {
+    const studio = computer();
+    const held = [{ id: 7, kind: 'unsaved' as const, base: FILE, content: 'left by an earlier editor\n', writer: 'earlier' }];
+    studio.read = { ...studio.read, kept: held };
+    const first = await open(studio.host, null);
+    expect(first.get().content).toBe('left by an earlier editor\n');
+    studio.answer = async () => { throw new Error('offline'); };
+    await first.discard();
+
+    // The page loads again before that computer heard of it, twice.
+    expect((await open(studio.host, null)).get()).toMatchObject({ content: FILE, unsaved: false });
+    await vi.advanceTimersByTimeAsync(0);
+    studio.answer = async () => ({ success: true });
+    expect((await open(studio.host, null)).get()).toMatchObject({ content: FILE, unsaved: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(studio.writes.at(-1)).toMatchObject({ content: FILE, base: FILE, adopts: [7] });
     expect(storage.size).toBe(0);
   });
 
