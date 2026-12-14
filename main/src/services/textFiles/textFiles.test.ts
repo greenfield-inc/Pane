@@ -44,7 +44,7 @@ describe('saving a file nobody else changed', () => {
 
   it('creates a new file, its folders too, exactly as sent', async () => {
     file = path.join(folder, 'new', 'deep', 'a.txt');
-    expect(await save('a\r\nb', '')).toEqual({ success: true });
+    expect(await save('a\r\nb', '', { recreate: true })).toEqual({ success: true });
     expect(await disk()).toBe('a\r\nb');
   });
 
@@ -168,10 +168,10 @@ describe('what a save leaves as it was', () => {
 describe('a save that fails', () => {
   it.runIf(!posix)('waits while another program refuses the swap, and says so when it never ends', async () => {
     let refusals = 2;
-    files = new TextFiles(versions, (from, to) => {
+    files = new TextFiles(versions, { rename: (from, to) => {
       if (refusals > 0) { refusals -= 1; throw Object.assign(new Error('refused'), { code: 'EPERM' }); }
       renameSync(from, to);
-    });
+    } });
     expect(await save(`${BASE}six\n`, BASE)).toEqual({ success: true });
     expect(await disk()).toBe(`${BASE}six\n`);
 
@@ -234,6 +234,25 @@ describe('a save from an older Pane, which names no text it started from', () =>
   });
 });
 
+it('notices an old copy by itself, so the words can come back after Pane restarts', async () => {
+  const changed: string[] = [];
+  files = new TextFiles(versions, { changed: ({ filePath }) => changed.push(filePath) });
+  await files.read(ref(), 'tab');
+  await save(`${BASE}my line\n`, BASE);
+  await fs.writeFile(file, BASE);
+  await expect.poll(() => changed, { timeout: 10_000 }).toEqual(['notes.txt']);
+  // Nobody read the file again before Pane quit.
+  expect((await new TextFiles(versions).read(ref(), 'tab')).kept).toMatchObject([{ kind: 'mine', content: `${BASE}my line\n` }]);
+}, 15_000);
+
+it('does not put an empty file back under its old name', async () => {
+  await fs.writeFile(file, '');
+  await files.read(ref(), 'tab');
+  await fs.rename(file, path.join(folder, 'renamed.txt'));
+  expect(await save('first words\n', '')).toMatchObject({ success: false, missing: true });
+  expect(await fs.readdir(folder)).toEqual(['renamed.txt']);
+});
+
 it('leaves the file alone when the other program\'s words can\'t be kept', async () => {
   await fs.writeFile(file, BASE.replace('two', 'THEIRS'));
   db.exec('ALTER TABLE file_versions RENAME TO away');
@@ -245,7 +264,8 @@ it('leaves the file alone when the other program\'s words can\'t be kept', async
   expect(await disk()).toBe(BASE.replace('two', 'mine'));
 });
 
-it('loses no line while a program writes the same file every few milliseconds', async () => {
+// Windows can't look at a file after it is replaced, so there a save waits for a pause and may say the file is busy.
+it('loses no line while a program keeps writing the same file', async () => {
   const theirs: string[] = [];
   let writing = true;
   const program = (async () => {
@@ -258,7 +278,7 @@ it('loses no line while a program writes the same file every few milliseconds', 
         // Windows can refuse a program the file for the moment Pane swaps it: that program is told, and nothing is lost.
         if (posix) throw error;
       }
-      await new Promise(resolve => { setTimeout(resolve, 4); });
+      await new Promise(resolve => { setTimeout(resolve, posix ? 4 : 100); });
     }
   })();
   let base = BASE;
@@ -266,7 +286,13 @@ it('loses no line while a program writes the same file every few milliseconds', 
   for (let count = 0; count < 25; count += 1) {
     mine.push(`typed ${count}`);
     const content = `${base}typed ${count}\n`;
-    const result = await save(content, base);
+    const attempt = () => save(content, base).catch(error => { if (posix) throw error; return null; });
+    let result = await attempt();
+    // The editor tries a refused save again.
+    while (!result) {
+      await new Promise(resolve => { setTimeout(resolve, 50); });
+      result = await attempt();
+    }
     base = result.content ?? content;
     await new Promise(resolve => { setTimeout(resolve, 20); });
   }
@@ -276,4 +302,4 @@ it('loses no line while a program writes the same file every few milliseconds', 
   await files.read(ref(), 'tab');
   const everything = [await disk(), ...versions.forMove('pane-1').flatMap(version => [version.base, version.content])].join('\n');
   expect([...theirs, ...mine].filter(line => !everything.split('\n').includes(line))).toEqual([]);
-}, 30_000);
+}, 60_000);

@@ -23,6 +23,7 @@ interface FileMemory {
   writers: Map<string, { base: string; sent: string }>;
   /** The file as last read, for putting a deleted file back as it was written. */
   raw?: string;
+  stopWatching(): void;
 }
 
 type Kept = Omit<KeptVersion, 'id'>;
@@ -40,8 +41,16 @@ const CHANGING_READS = 3;
 const EMPTY_READS = 12;
 /** When a replaced file is checked again, for a program that had it open and wrote late. */
 const LATE_WRITE_CHECK_MS = 250;
+/** How often an open file is looked at for another program's change, whatever this computer's window shows. */
+const LOOK_MS = 2000;
 /** An older Pane names no writer. */
 const OLDER_PANE = '';
+
+interface TextFilesOptions {
+  rename?: typeof fs.renameSync;
+  /** Another program changed, deleted or put back a file an editor opened. */
+  changed?: (ref: TextFileRef) => void;
+}
 
 const pause = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
 
@@ -55,7 +64,7 @@ export class TextFiles {
   private readonly memory = new Map<string, FileMemory>();
   private readonly turns = new Map<string, Promise<void>>();
 
-  constructor(private readonly versions: FileVersions, private readonly rename?: typeof fs.renameSync) {}
+  constructor(private readonly versions: FileVersions, private readonly options: TextFilesOptions = {}) {}
 
   read(ref: TextFileRef, writer?: string): Promise<TextReadResult> {
     return this.inTurn(ref, async target => {
@@ -67,18 +76,48 @@ export class TextFiles {
       }
       try {
         const { raw, text } = await this.readSettled(ref, file);
-        const { writers, history } = this.memoryOf(ref);
-        const overwritten = history.length ? this.overwritten(ref, text, text) : [];
-        this.remember(ref, text, false);
+        const { writers } = this.memoryOf(ref);
         // This reader's next save starts from this text, whether or not it says so.
         if (writer) writers.delete(writer);
         else writers.set(OLDER_PANE, { base: text, sent: text });
-        this.keep(ref, overwritten);
+        this.notice(ref, text);
         return { success: true, content: raw, savesSafely: true, kept: this.offered(ref, text) };
       } finally {
         await file.close();
       }
     });
+  }
+
+  /** Takes in what another program left in the file: what Pane wrote that it lacks is kept now, while Pane still knows it. */
+  private notice(ref: TextFileRef, text: string): void {
+    const { history } = this.memoryOf(ref);
+    const overwritten = history.length ? this.overwritten(ref, text, text) : [];
+    this.remember(ref, text, false);
+    this.keep(ref, overwritten);
+  }
+
+  /** The file is not as it was a moment ago: says so, unless that was Pane's own save. */
+  private look(ref: TextFileRef): Promise<void> {
+    return this.inTurn(ref, async target => {
+      const file = await fs.promises.open(target, 'r').catch(error => { if (codeOf(error) === 'ENOENT') return null; throw error; });
+      if (file) {
+        try {
+          const { history } = this.memoryOf(ref);
+          const { text } = await this.readSettled(ref, file);
+          if (text === history[history.length - 1]?.text) return;
+          this.notice(ref, text);
+        } finally {
+          await file.close();
+        }
+      }
+      this.options.changed?.(ref);
+    });
+  }
+
+  private watch(ref: TextFileRef): () => void {
+    const look = () => { void this.look(ref).catch(error => console.error(`Could not look at ${ref.filePath}:`, error)); };
+    fs.watchFile(ref.fullPath, { persistent: false, interval: LOOK_MS }, look);
+    return () => fs.unwatchFile(ref.fullPath, look);
   }
 
   write(ref: TextFileRef, request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate'>): Promise<TextWriteResult> {
@@ -94,7 +133,7 @@ export class TextFiles {
       if (said !== undefined) this.attempt(() => this.versions.holdUnsaved(ref.sessionId, ref.filePath, said, sent));
       const kept: KeptVersion[] = [];
       const text = await this.change(ref, target, kept, disk => {
-        if (disk === null) return !base || request.recreate || request.base === undefined ? { text: sent, keep: [] } : null;
+        if (disk === null) return request.recreate || request.base === undefined ? { text: sent, keep: [] } : null;
         if (base === undefined) return { text: sent, keep: disk === sent ? [] : [{ kind: 'theirs', base: sent, content: disk }] };
         const merged = mergeKeeping(base, sent, disk);
         return { text: merged.text, keep: [...merged.keep, ...this.overwritten(ref, disk, merged.text)] };
@@ -137,7 +176,7 @@ export class TextFiles {
           try {
             if (process.platform === 'win32') { await file.close(); file = null; }
             const raw = withEndingsOf(disk.raw, change.text);
-            replaced = await swapFile(target, raw, { before: disk.stat, rename: this.rename });
+            replaced = await swapFile(target, raw, { before: disk.stat, rename: this.options.rename });
             this.memoryOf(ref).raw = raw;
           } catch (error) {
             for (const { id } of keeping) this.attempt(() => this.versions.forget(id));
@@ -248,10 +287,14 @@ export class TextFiles {
 
   private memoryOf(ref: TextFileRef): FileMemory {
     const key = keyOf(ref);
-    const memory = this.memory.get(key) ?? { history: [], writers: new Map() };
+    const memory = this.memory.get(key) ?? { history: [], writers: new Map(), stopWatching: this.watch(ref) };
     this.memory.delete(key);
     this.memory.set(key, memory);
-    if (this.memory.size > MAX_FILES) this.memory.delete(this.memory.keys().next().value ?? key);
+    if (this.memory.size > MAX_FILES) {
+      const [oldest, { stopWatching }] = [...this.memory][0];
+      stopWatching();
+      this.memory.delete(oldest);
+    }
     return memory;
   }
 

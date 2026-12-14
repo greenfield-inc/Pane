@@ -182,8 +182,12 @@ which the editor takes in around whatever was typed meanwhile.
 - Like the plain write it replaced, a save does not wait for the disk to flush, so
   a power cut can lose the last one.
 
-`session:files-changed` names the files that changed in the Pane being watched
-(`paths` is null when that isn't known), and open editors read theirs again. A
+`session:files-changed` names the files that changed (`paths` is null when that
+isn't known), and open editors read theirs again. It comes from the watcher of the
+Pane this computer shows, and from the saver, which looks every 2 seconds at the
+last 50 files an editor opened, for phones and linked computers. What Pane wrote
+is remembered only while it runs, so an older copy saved while Pane is closed
+isn't noticed. A
 computer whose Pane predates this answers `file:read` without `savesSafely`; the
 editor then reads the file just before it writes, and refuses when it changed.
 

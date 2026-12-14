@@ -15,6 +15,9 @@ interface FileEditorTabPanelProps {
   isActive: boolean;
 }
 
+/** Tabs whose editor is open now, by panel: each says for itself whether it has unsaved text. */
+const editorsOnScreen = new Set<string>();
+
 /** A center `editor` tab: one file, persisted cursor/scroll, pins itself on edit. */
 const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive }) => {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
@@ -76,6 +79,22 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
     handleStateChange({ isDirty });
   }, [panel.id, panel.title, handleStateChange]);
 
+  // The save that leaving the tab starts ends after the editor is gone, so the tab hears of it here.
+  const handleClosed = useCallback((closedPath: string, isDirty: boolean) => {
+    const current = usePanelStore.getState().getSessionPanels(panel.sessionId).find((p) => p.id === panel.id);
+    // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+    const shown = current?.state?.customState as EditorPanelState | undefined;
+    if (!current || shown?.filePath !== closedPath || editorsOnScreen.has(panel.id)) return;
+    const title = editorTitleFor(closedPath, isDirty);
+    if (title !== current.title) void panelApi.updatePanel(panel.id, { title });
+    stateWriter.update(panel.id, panel.sessionId, { isDirty });
+  }, [panel.id, panel.sessionId, stateWriter]);
+  useEffect(() => {
+    if (!isActive) return;
+    editorsOnScreen.add(panel.id);
+    return () => { editorsOnScreen.delete(panel.id); };
+  }, [isActive, panel.id]);
+
   const handleUserEdit = useCallback(() => {
     const current = usePanelStore.getState().getSessionPanels(panel.sessionId).find((p) => p.id === panel.id);
     if (current) void pinEditorPanel(current);
@@ -110,6 +129,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
         initialState={editorState}
         onFileChange={handleFileChange}
         onStateChange={handleStateChange}
+        onClosed={handleClosed}
         onUserEdit={handleUserEdit}
         machine={remote.mode === 'remote' ? { name: remote.activeProfileLabel ?? 'The linked computer', offline: remote.status !== 'connected' } : null}
       />

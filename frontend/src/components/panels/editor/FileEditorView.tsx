@@ -32,6 +32,8 @@ export interface FileEditorViewProps {
   initialState?: EditorPanelState;
   onFileChange?: (filePath: string | undefined, isDirty: boolean) => void;
   onStateChange?: (state: Partial<EditorPanelState>) => void;
+  /** Fired once the file this editor leaves is saved, or could not be. */
+  onClosed?: (filePath: string, isDirty: boolean) => void;
   /** Fired when the user edits or saves (⌘S) the file — pins preview tabs. */
   onUserEdit?: () => void;
   /** The linked computer that has the file; null on this one. */
@@ -47,6 +49,7 @@ export function FileEditorView({
   initialState,
   onFileChange,
   onStateChange,
+  onClosed,
   onUserEdit,
   machine = null,
 }: FileEditorViewProps) {
@@ -138,6 +141,7 @@ export function FileEditorView({
     restoreEditorPosition(editor, initialState);
   };
 
+  const onClosedRef = useCommittedRef(onClosed);
   // Other programs change the file too: their changes come into the editor around what is typed.
   useEffect(() => {
     if (!text) return;
@@ -155,9 +159,9 @@ export function FileEditorView({
       window.removeEventListener('focus', refresh);
       stopText();
       // Saves what is typed before another file, or nothing, takes this editor.
-      void text.close();
+      void text.close().then(() => { if (path) onClosedRef.current?.(path, text.get().unsaved); });
     };
-  }, [text, sessionId, selectedFilePathRef]);
+  }, [text, sessionId, selectedFilePathRef, onClosedRef]);
 
   const onFileChangeRef = useCommittedRef(onFileChange);
   useEffect(() => {

@@ -125,7 +125,10 @@ export function registerFileHandlers(
 ): void {
   const { sessionManager, gitStatusManager, configManager } = services;
   const fileVersions = new FileVersions(() => services.databaseService.getDb());
-  const textFiles = new TextFiles(fileVersions);
+  const textFiles = new TextFiles(fileVersions, {
+    // The Pane's own watcher runs only while this computer shows it; a phone or a linked computer may have the file open too.
+    changed: ({ sessionId, filePath }) => { gitStatusManager.emit('files-changed', sessionId, [filePath]); },
+  });
   // The change has landed; the caller is not held on a status read, which can take tens of
   // seconds through wsl.exe.
   const refreshGitStatusAfter = (sessionId: string, change: string): void => {

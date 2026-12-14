@@ -165,6 +165,15 @@ test('the phone\'s text box saves the same way', async ({ page }) => {
   expect(await onDisk()).toContain('const line40 = "from the script";');
   await expect(box).toHaveValue(/line40 = "from the script"/u);
 
+  // A change above the cursor leaves it at the same words.
+  const at = (await box.inputValue()).indexOf('const line5 = 5;');
+  await box.evaluate((node: HTMLTextAreaElement, offset) => { node.focus(); node.setSelectionRange(offset, offset); }, at);
+  await fs.writeFile(file, `added above\n${await onDisk()}`);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(box).toHaveValue(/^added above\n/u);
+  await page.keyboard.type('HERE ');
+  await expect(box).toHaveValue(/\nHERE const line5 = 5;/u);
+
   await script('const line3 = 3;', 'const line3 = "theirs";');
   await box.fill((await box.inputValue()).replace('const line3 = 3;', 'const line3 = "mine";'));
   await page.getByRole('button', { name: 'Save', exact: true }).click();

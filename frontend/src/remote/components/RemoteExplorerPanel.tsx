@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, File, Folder, Loader2, RotateCw } from 'lucide-react';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { filePreviewKind, type FilePreviewKind } from '../../../../shared/utils/filePreview';
@@ -9,6 +9,7 @@ import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui
 import { TextFileNotices } from '../../components/panels/editor/TextFileNotices';
 import { OpenTextFile } from '../../services/openTextFile';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { textEdits } from '../../../../shared/utils/mergeText';
 import { phoneMediaUrl } from '../../../../shared/utils/phonePage';
 
 interface RemoteExplorerPanelProps {
@@ -153,6 +154,16 @@ function rowIndent(depth: number): string {
   return `${0.5 + depth * 0.875}rem`;
 }
 
+/** Puts `text` in the box by changing only what differs, so the cursor stays at the same words. */
+function showInTextArea(box: HTMLTextAreaElement | null, text: string): void {
+  if (!box || box.value === text) return;
+  for (const { start, end, text: added } of textEdits(box.value, text).reverse()) box.setRangeText(added, start, end, 'preserve');
+  // React reads what the box last had from this setter, and would miss an edit that brings the old text back.
+  const { selectionStart, selectionEnd } = box;
+  box.value = text;
+  box.setSelectionRange(selectionStart, selectionEnd);
+}
+
 /** A worktree text file in a text area; Save writes it to the host, which merges what another program wrote there. */
 function TextFileView({ adapter, sessionId, file, host, onBack }: {
   adapter: RemoteRuntimeAdapter;
@@ -167,6 +178,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
   const [notice, setNotice] = useState<string | null>(null);
   const state = useSyncExternalStore(text?.subscribe ?? neverChanges, text?.get ?? noText);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   const dirty = state?.unsaved ?? false;
   const saving = state?.saving ?? false;
 
@@ -201,6 +213,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
     unsavedTexts.set(draftKey, text);
     const refresh = () => { if (document.visibilityState === 'visible') void text.refresh(); };
     document.addEventListener('visibilitychange', refresh);
+    const stopText = text.subscribe(() => showInTextArea(boxRef.current, text.get().content));
     const stopEvents = adapter.onEvent(event => {
       if (event.channel !== 'session:files-changed') return;
       const change = decodeOptionalBoundary(event.args[0], filesChangedSchema);
@@ -209,6 +222,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       stopEvents();
+      stopText();
       const { unsaved, saving: stillSaving } = text.get();
       if (unsaved || stillSaving) return;
       unsavedTexts.delete(draftKey);
@@ -246,6 +260,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
         </Skeleton>
       </>}>{text && state && (
         <textarea
+          ref={boxRef}
           aria-label={file.path}
           value={state.content}
           onChange={event => text.edit(event.target.value)}
