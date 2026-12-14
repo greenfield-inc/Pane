@@ -38,6 +38,18 @@ export interface NativeImageModule {
   createThumbnailFromPath?(file: string, size: { width: number; height: number }): Promise<NativeImageLike>;
 }
 
+/** The system's thumbnail of an image, decoded off the main thread from a private copy; undefined when it has none to give in time. */
+export async function systemThumbnail<Image>(create: (file: string, size: { width: number; height: number }) => Promise<Image>, bytes: Buffer, type: string, size: { width: number; height: number }, timeoutMs = THUMBNAIL_TIMEOUT_MS): Promise<Image | undefined> {
+  const folder = await fsp.mkdtemp(path.join(os.tmpdir(), 'pane-page-image-'));
+  try {
+    const file = path.join(folder, type === 'image/png' ? 'image.png' : 'image.jpg');
+    await fsp.writeFile(file, bytes, { mode: 0o600 });
+    return await withTimeout(create(file, size).catch(() => undefined), timeoutMs, undefined);
+  } finally {
+    await fsp.rm(folder, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /** Tests: a stand-in nativeImage, whether the system thumbnailer is used, and how long it may take. */
 interface ResizerOptions {
   native?: NativeImageModule;
@@ -76,20 +88,12 @@ export function nativeImageResizer(options: ResizerOptions = {}): ImageResizer {
   const timeoutMs = options.thumbnailTimeoutMs ?? THUMBNAIL_TIMEOUT_MS;
   return async (bytes, type, width) => {
     if (!native) return null;
-    if (native.createThumbnailFromPath && thumbnails) {
-      const folder = await fsp.mkdtemp(path.join(os.tmpdir(), 'pane-page-image-'));
-      try {
-        const file = path.join(folder, type === 'image/png' ? 'image.png' : 'image.jpg');
-        await fsp.writeFile(file, bytes, { mode: 0o600 });
-        // A thumbnailer that never answers doesn't hold the pass: past the timeout the image is decoded here.
-        const thumbnail = await withTimeout(native.createThumbnailFromPath(file, { width, height: width * 4 }).catch(() => undefined), timeoutMs, undefined);
-        const size = !thumbnail || thumbnail.isEmpty() ? undefined : thumbnail.getSize();
-        if (thumbnail && size && size.width <= width && size.width >= width / 2) return smallerEncoding(thumbnail);
-      } catch {
-        // Fall through to the in-process decode.
-      } finally {
-        await fsp.rm(folder, { recursive: true, force: true }).catch(() => undefined);
-      }
+    const { createThumbnailFromPath } = native;
+    if (createThumbnailFromPath && thumbnails) {
+      // A thumbnailer that never answers doesn't hold the pass: past the timeout the image is decoded here.
+      const thumbnail = await systemThumbnail((file, size) => createThumbnailFromPath(file, size), bytes, type, { width, height: width * 4 }, timeoutMs).catch(() => undefined);
+      const size = !thumbnail || thumbnail.isEmpty() ? undefined : thumbnail.getSize();
+      if (thumbnail && size && size.width <= width && size.width >= width / 2) return smallerEncoding(thumbnail);
     }
     try {
       const image = native.createFromBuffer(bytes);

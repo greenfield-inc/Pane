@@ -6,6 +6,7 @@ import { isolatedPane, type IsolatedPane } from './isolatedPane';
 import { endMark as sessionEndMark, launchWithScriptedAgent, seedChatSessions, withFakeClaude } from './scriptedChats';
 import { armVisibleProbe, readVisibleProbe } from './switchProbe';
 import type { SwitchMark } from '../shared/switchMarks';
+import type { SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
 
 /**
@@ -617,20 +618,28 @@ function columnMoves(frames: ColumnFrame[]): Array<{ session: string; first: Col
   });
 }
 
-/** The Session's Pane laid out with its chat alone: Overview and To-dos as tabs beside it, no right split. */
-async function withoutSplit(page: Page, session: Seeded): Promise<void> {
-  await page.evaluate(async ({ sessionId, panelId }) => {
+/** Saves the Session's layout: its chat alone, or with a notes tab in a right split. */
+async function saveLayout(page: Page, session: Seeded, split: boolean): Promise<void> {
+  await page.evaluate(async ({ sessionId, panelId, split }) => {
     const list = await window.electronAPI.orchestrationSessions.list();
     // SAFETY: orchestration-sessions:list returns an OrchestrationSessionListResult in `data`.
     const records = ((list.data as { sessions?: Array<{ id: string; internalSessionId: string }> } | undefined)?.sessions) ?? [];
     const internal = records.find(record => record.id === sessionId)?.internalSessionId;
     if (!internal) throw new Error(`Session ${sessionId} has no internal Pane in the list.`);
     const id = `t140-${internal}`;
-    const layout = { version: 1 as const, root: { type: 'group' as const, id, panelIds: [panelId, `session-overview:${internal}`, `session-todos:${internal}`], activePanelId: panelId }, focusedGroupId: id };
+    const chat = { type: 'group' as const, id, panelIds: [panelId], activePanelId: panelId };
+    let root: SessionPanelLayout['root'] = chat;
+    if (split) {
+      // SAFETY: panels:create returns the new ToolPanel in `data`.
+      const notes = (await window.electronAPI.invoke('panels:create', { sessionId: internal, type: 'notes', title: 'Notes' }) as { data?: ToolPanel }).data;
+      if (!notes) throw new Error(`Session ${sessionId} got no notes tab for its split.`);
+      root = { type: 'split', id: `${id}-split`, direction: 'row', sizes: [50, 50], children: [chat, { type: 'group', id: `${id}-side`, panelIds: [notes.id], activePanelId: notes.id }] };
+    }
+    const layout: SessionPanelLayout = { version: 1, root, focusedGroupId: id };
     // The host's last-used layout and this desktop's own copy, which wins.
     await window.electronAPI.invoke('panels:set-layout', internal, layout);
     await window.electronAPI.uiState.savePaneLayout(null, internal, layout);
-  }, { sessionId: session.id, panelId: session.panelId });
+  }, { sessionId: session.id, panelId: session.panelId, split });
 }
 
 /** A frame strip of one move when SESSION_SWITCH_FRAMES names a folder: the window's screencast. */
@@ -684,7 +693,8 @@ test('the chat column holds still from the first preview frame to settle, with a
     // Then a fast walk over rows 4-9 (two without a split), not opened, and back up over them, held.
     const [start, splitRow, plainRow, beyond] = order;
     const fast = order.slice(4, 10);
-    for (const session of [plainRow, fast[1], fast[3]]) await withoutSplit(page, session);
+    const plain = [plainRow, fast[1], fast[3]];
+    for (const session of [splitRow, beyond, ...plain, fast[0], fast[2]]) await saveLayout(page, session, !plain.includes(session));
     await switchTo(page, start, 'click', 't140-start');
     await page.waitForTimeout(1_500);
     await focusRow(page, start);
