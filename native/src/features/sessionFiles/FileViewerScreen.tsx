@@ -116,7 +116,6 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
           <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.text}>{shown?.label ?? ''}</Text>
           <Text variant="rowDetail" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.muted}>{shown ? [fileLine(shown, now), shown.elsewhere ? `on ${shown.machine}` : ''].filter(Boolean).join(' · ') : ''}</Text>
         </View>
-        {shown?.url ? <Round testID="viewer-external" label="Open in the browser" icon={{ ios: 'arrow.up.right.square', android: 'open_in_new' }} size={40} onPress={() => void Linking.openURL(shown.url!).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'))} /> : null}
         {shown ? <Place at={at} files={files} onAt={show} /> : null}
       </View>
       <ConnectionBar notice={notice} onRetry={retry} />
@@ -129,6 +128,7 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
           <View style={styles.actions}>
             <ShareAction key={fileKey(shown)} file={shown} />
             <OpenOnComputer file={shown} />
+            <OpenInBrowser url={shown.url} />
             {viewed.sessionId ? <AskAction sessionId={viewed.sessionId} file={shown} /> : null}
             <Action testID="viewer-full" label="Full size" icon={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' }} onPress={() => setFull(true)} />
           </View>
@@ -198,6 +198,12 @@ function OpenOnComputer({ file }: { file: SessionFile }) {
     onError: error => toastFailure(`Couldn’t open ${label} on ${profile.label}`, error),
   });
   return <Action testID="viewer-open-on-computer" label={openOnLabel(os)} busy={opening.isPending} icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} onPress={open} />;
+}
+
+/** A web page or pull request in the phone's own browser, signed in as the person is there. */
+function OpenInBrowser({ url }: { url: string | undefined }) {
+  if (!url) return null;
+  return <Action testID="viewer-external" label="Open in the browser" icon={{ ios: 'arrow.up.right.square', android: 'open_in_new' }} onPress={() => void Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'))} />;
 }
 
 /** Puts the file in its Session's message box and goes there. Nothing is sent. */

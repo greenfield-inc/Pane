@@ -12,9 +12,10 @@ const item = (over: Partial<NotifyItem> = {}): NotifyItem => ({ id: 'n1', ui: 'a
 const profile = (id: string, label: string, tailnetMachine?: string) => ({ id, label, tailnetMachine }) as RemotePaneConnectionProfile;
 
 describe('the files a Session shows', () => {
-  it('leaves out agents\' status JSON and keeps other JSON', () => {
-    const paths = ['/s/status/builder.json', 'C:\\s\\status\\builder.json', '/s/pr8-status.json', '/s/package.json', '/s/status.md'];
-    expect(shownFiles(paths.map(path => file({ kind: 'other', path }))).map(shown => shown.path)).toEqual(['/s/package.json', '/s/status.md']);
+  it('leaves out only workers\' status JSON', () => {
+    const status = ['/p/sessions/s1/status/builder.json', 'C:\\p\\sessions\\s1\\status\\builder.json', '/w/.agent/status.json', '/w/.agent/status/qa.json', '/w/status.json'];
+    const others = ['/w/package.json', '/w/http-status-codes.json', '/w/src/status/labels.json', '/w/status.md'];
+    expect(shownFiles([...status, ...others].map(path => file({ kind: 'other', path }))).map(shown => shown.path)).toEqual(others);
   });
 
   it('goes by section, in the order the computer gave within one', () => {

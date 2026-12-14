@@ -8,7 +8,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 import { useFilePreview } from './hooks';
-import { fileIcon, fileLine } from './sessionFiles';
+import { fileIcon, fileLine, fileWords } from './sessionFiles';
 
 type Glyph = Pick<IconProps, 'ios' | 'android'>;
 
@@ -21,6 +21,20 @@ function FilePicture({ file, iconSize }: { file: SessionFile; iconSize: number }
   const picture = useFilePreview(file);
   if (picture) return <Image accessible={false} source={{ uri: picture }} resizeMode="cover" style={StyleSheet.absoluteFill} />;
   return <Icon {...fileIcon(file)} size={iconSize} color={colors.textSecondary} />;
+}
+
+/** In place of the picture a web page or pull request never has: its icon, what it is and its title. */
+function LinkFace({ file }: { file: SessionFile }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.link}>
+      <View style={styles.linkKind}>
+        <Icon {...fileIcon(file)} size={20} color={colors.textSecondary} />
+        <Text variant="rowDetail" tone="secondary" numberOfLines={1} style={styles.shrink}>{fileWords(file)}</Text>
+      </View>
+      <Text variant="callout" numberOfLines={3} style={styles.rowName}>{file.label}</Text>
+    </View>
+  );
 }
 
 /** One tile of the grid: the picture (or an icon) over its name and one line. */
@@ -39,7 +53,7 @@ export function Tile({ title, detail, icon, file, label, onPress, testID }: {
     <Focusable onActivate={onPress} style={styles.tile}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
         <View style={[styles.picture, styles.tilePicture, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
-          {file ? <FilePicture file={file} iconSize={30} /> : <Icon {...icon} size={30} color={colors.textSecondary} />}
+          {file?.url ? <LinkFace file={file} /> : file ? <FilePicture file={file} iconSize={30} /> : <Icon {...icon} size={30} color={colors.textSecondary} />}
         </View>
         <Text variant="callout" numberOfLines={1} style={styles.tileName}>{title}</Text>
         <View style={styles.tileLine}>
@@ -86,6 +100,8 @@ const styles = StyleSheet.create({
   picture: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth * 2 },
   tile: { flex: 1, minWidth: 0 },
   tilePicture: { aspectRatio: TILE_RATIO, borderRadius: 16 },
+  link: { ...StyleSheet.absoluteFill, padding: 12, gap: 6, justifyContent: 'center' },
+  linkKind: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   tileName: { fontWeight: '600', marginTop: 8 },
   tileLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },

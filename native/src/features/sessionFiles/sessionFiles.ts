@@ -28,9 +28,12 @@ export function fileKey(file: Pick<SessionFile, 'path' | 'url' | 'machine' | 'el
   return file.url ?? `${file.elsewhere ? file.machine : ''}:${file.path ?? ''}`;
 }
 
-/** An agent's own status file (`status/<worker>.json`, `status.json`): it is for other agents, not the person. */
+/**
+ * A worker's own status file, where Pane has workers keep it: `status.json`, or `<worker>.json` in a Session's or
+ * `.agent`'s `status` folder. It is for other agents, not the person. Any other JSON is listed.
+ */
 function isStatusFile(file: SessionFile): boolean {
-  return file.kind === 'other' && /(?:^|[\\/])(?:status[\\/][^\\/]+|[^\\/]*status[^\\/]*)\.json$/iu.test(file.path ?? '');
+  return file.kind === 'other' && /[\\/](?:status|(?:\.agent|sessions[\\/][^\\/]+)[\\/]status[\\/][^\\/]+)\.json$/iu.test(file.path ?? '');
 }
 
 /** The files a person looks through, in the sections' order, so a swipe in the viewer follows the tab. */
