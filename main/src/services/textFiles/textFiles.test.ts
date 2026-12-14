@@ -198,11 +198,11 @@ describe('what a save leaves as it was', () => {
 
   it.runIf(process.platform === 'darwin')('keeps its access list and attributes', async () => {
     execFileSync('/bin/chmod', ['+a', 'everyone allow read', file]);
-    execFileSync('/usr/bin/xattr', ['-w', 'com.example.note', 'kept', file]);
+    execFileSync('/usr/bin/env', ['xattr', '-w', 'com.example.note', 'kept', file]);
     await save(`${BASE}six\n`, BASE);
     expect(await disk()).toBe(`${BASE}six\n`);
     expect(execFileSync('/bin/ls', ['-le', file]).toString()).toContain('everyone allow read');
-    expect(execFileSync('/usr/bin/xattr', ['-p', 'com.example.note', file]).toString()).toBe('kept\n');
+    expect(execFileSync('/usr/bin/env', ['xattr', '-p', 'com.example.note', file]).toString()).toBe('kept\n');
 
     // One that forbids deleting the file forbids replacing it, not writing it.
     execFileSync('/bin/chmod', ['+a', 'everyone deny delete', file]);
