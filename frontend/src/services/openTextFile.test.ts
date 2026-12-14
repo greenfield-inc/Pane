@@ -159,9 +159,8 @@ describe('an open text file', () => {
     const text = await open(studio.host);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(studio.writes).toEqual([]);
-    expect(text.get()).toMatchObject({ content: 'три\n', unsaved: true, problem: { missing: true, message: expect.stringContaining('read as text') } });
-    await text.save({ recreate: true });
-    expect(studio.writes).toMatchObject([{ content: 'три\n', recreate: true, adopts: [3] }]);
+    expect(text.get()).toMatchObject({ content: 'три\n', unsaved: true, problem: { message: expect.stringContaining('read as text') } });
+    expect(text.get().problem?.missing).toBeUndefined();
     studio.read = { success: false, binary: true };
     expect(await OpenTextFile.open({ host: studio.host, draftKey: 'pane:b.png', autosaveMs: 1000, machine: () => null })).toMatchObject({ binary: true });
   });

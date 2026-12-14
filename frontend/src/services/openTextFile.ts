@@ -33,7 +33,7 @@ export interface OpenTextState {
 
 const RETRY_MS = 5000;
 const GONE = 'The file was deleted or renamed.';
-const UNREADABLE = { message: 'The file can\'t be read as text.', missing: true };
+const UNREADABLE = { message: 'The file can\'t be read as text, so Pane won\'t write over it. Copy your text from here.' };
 /** Text an earlier editor left: shown, and not written until the person saves it or types on. */
 const LEFT = { message: 'The file does not have this text from an earlier edit.' };
 const DRAFT_PREFIX = 'pane:unsaved-text:';

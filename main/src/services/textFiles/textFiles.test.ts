@@ -389,11 +389,28 @@ describe('a save that fails', () => {
     const opened = await files.read(ref(), 'new');
     expect(opened).toMatchObject({ success: false, binary: true, savesSafely: true, kept: [{ kind: 'unsaved', base: lf(old), content: lf(next) }] });
     const adopts = [opened.kept![0].id];
-    await expect(save(lf(next), lf(old), { writer: 'new', adopts })).rejects.toThrow();
+    await expect(save(lf(next), lf(old), { writer: 'new', adopts })).rejects.toThrow(/not text|as text/);
+    await expect(save(lf(next), lf(old), { writer: 'new', adopts, recreate: true })).rejects.toThrow(/not text|as text/);
     expect(await fs.readFile(file)).toEqual(cut);
-    expect(await save(lf(next), lf(old), { writer: 'new', adopts, recreate: true })).toEqual({ success: true });
-    expect(await disk()).toBe(next);
-    expect((await files.read(ref(), 'later')).kept).toEqual([]);
+    expect((await files.read(ref(), 'later')).kept).toMatchObject([{ kind: 'unsaved', content: lf(next) }]);
+  });
+
+  const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+
+  it('does not make a new file over a picture of the same name', async () => {
+    file = path.join(folder, 'logo.png');
+    await fs.writeFile(file, PICTURE);
+    await expect(save('', '', { writer: 'tab', recreate: true })).rejects.toThrow('as text');
+    expect(await fs.readFile(file)).toEqual(PICTURE);
+  });
+
+  it('does not put a file back over a picture that appeared at its name', async () => {
+    await fs.rm(file);
+    expect(await save(`${BASE}six\n`, BASE)).toMatchObject({ missing: true });
+    await fs.writeFile(file, PICTURE);
+    await expect(save(`${BASE}six\n`, BASE, { writer: 'tab', recreate: true })).rejects.toThrow('as text');
+    expect(await fs.readFile(file)).toEqual(PICTURE);
+    expect((await files.read(ref(), 'later')).kept).toMatchObject([{ kind: 'unsaved', content: `${BASE}six\n` }]);
   });
 });
 

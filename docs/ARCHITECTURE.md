@@ -174,7 +174,9 @@ which the editor takes in around whatever was typed meanwhile.
   files an access list. If Pane dies in the middle of such a write, the file holds
   the start of the new text over the old one. The whole new text is in
   `file_versions`, and the editor offers it when the file opens again, also when the
-  file was cut inside a character and no longer reads as text.
+  file was cut inside a character and no longer reads as text. Pane never writes over
+  a file that isn't text (New File and putting a file back included), so such text
+  is there to copy.
 - A file that isn't there is always created whole, by the same rename.
 - Links are followed, and where one leads is checked again at every read and
   write: never outside the worktree. Permissions, line endings and the byte mark

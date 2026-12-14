@@ -136,12 +136,9 @@ export class TextFiles {
       // Text equal to its base is an edit the person took back: nothing is left to hold.
       if (said === sent) this.attempt(() => store(said, sent));
       else if (said !== undefined) this.storeFirst(ref, () => store(said, sent));
-      const there = await fs.promises.stat(target, { bigint: true }).catch(() => null);
-      if (there && request.recreate && !await isText(ref, target)) {
-        // The person chose this text over bytes nothing can be merged with.
-        const raw = withEndingsOf(await fs.promises.readFile(target, 'utf8'), sent);
-        await swapFile(target, raw, there).catch(error => { throw explain(error, ref.filePath); });
-      } else if (there && await isBinaryFile(path.join(ref.root, ref.filePath))) throw new Error(NOT_AS_TEXT);
+      // Never over a file that isn't text, for any save, New File and "Put the file back" too; the text stays on offer.
+      // Bytes past the start that aren't text are refused where the file is read, once it holds still.
+      if (fs.existsSync(target) && await isBinaryFile(path.join(ref.root, ref.filePath))) throw new Error(NOT_AS_TEXT);
       const kept: KeptVersion[] = [];
       const text = await this.change(ref, target, kept, disk => {
         if (disk === null) return request.recreate || request.base === undefined ? { text: sent, keep: [] } : null;
