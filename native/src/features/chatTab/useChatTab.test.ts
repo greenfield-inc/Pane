@@ -4,6 +4,7 @@ import type { RemoteDaemonClient } from '@shared/remoteClient';
 import type { ChatTabClient, ChatTabView } from '@shared/types/chatTab';
 
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => undefined }) } }));
+vi.mock('expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }));
 vi.mock('@/daemon', () => ({ useDaemon: () => { throw new Error('not rendered in this test'); } }));
 const chats = vi.hoisted(() => new WeakMap<object, unknown>());
 vi.mock('./chatTabClient', () => ({ chatTabClient: (client: object) => chats.get(client) }));

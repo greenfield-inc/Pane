@@ -29,13 +29,13 @@ import { useTheme } from '@/theme';
 import { Button, Icon, SkeletonSwap, Text } from '@/ui';
 
 import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
-import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
+import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, workingSessions, type SessionRow } from './homeSessions';
 import { useHomeView } from './homeView';
 import { SearchField } from './SearchField';
 import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
-import { boardCounts, terminalWaiting } from './statusBoard';
+import { terminalWaiting } from './statusBoard';
 import { useBoard } from './useBoard';
 import { useHomeFeeds } from './useHomeData';
 import { useHomePlace } from './useHomePlace';
@@ -83,7 +83,7 @@ export function HomeScreen() {
   // + shows only while some machine here takes new work: a phone paired read-only can't create.
   const canCreate = all ? home.saved.some(machine => !machine.readOnly) : !current?.readOnly;
 
-  const working = sessions.filter(row => row.working).length;
+  const working = workingSessions(sessions);
   useValueMark('counts', loading ? '-' : `${waiting}/${working}/${sessions.length}`);
   useLiveMarks('home', presence === 'connected' && !loading, Math.min(here.projects.dataUpdatedAt, here.statuses.dataUpdatedAt, here.notify.dataUpdatedAt));
   useEffect(() => markNextFrame(['launch', 'switch'], 'home-frame'), []);
@@ -151,7 +151,7 @@ export function HomeScreen() {
   const openedOnPhone = useOpenedOnPhone(state => state.opened);
   if (rail) {
     const answered = feedsAnswered(feeds);
-    const tally = boardCounts(board, held);
+    const tally = railCounts(board, held, sessions);
     const firstAutopilot = autopilotEntries([{ key: currentKey, snapshot: autopilot.data }, ...otherAutopilots], currentKey)[0];
     return (
       <HomeRail

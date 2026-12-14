@@ -54,7 +54,7 @@ export const LANES = [
   { workflow: 'quality.yml', job: 'functional-smoke-webgl', run: 'playwright test --config=playwright.ci.webgl.config.ts', list: { playwright: 'playwright.ci.webgl.config.ts' } },
   { workflow: 'quality.yml', job: 'renderer-selection', run: 'playwright test --config=tests/renderer/playwright.config.ts', list: { playwright: 'tests/renderer/playwright.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.chat-tabs.config.ts', list: { playwright: 'playwright.chat-tabs.config.ts' } },
-  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: todos-upgrade.spec.ts (R21, added by #1481) hung past its 180 s timeout once on main (run 44596759187) after passing 10 of 10 in probe #1610, cause not yet known; returns to the required Electron specs once it is found; approval-pages-cross-machine.spec.ts (T-181) is new: two isolated Panes over the loopback remote listener, reported here until it has run green on Linux CI' },
+  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: approval-pages-cross-machine.spec.ts (T-181) is new: two isolated Panes over the loopback remote listener, reported here until it has run green on Linux CI' },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.session-switch.config.ts', list: { playwright: 'playwright.session-switch.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.remote-switch.config.ts', list: { playwright: 'playwright.remote-switch.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
@@ -102,7 +102,6 @@ export const NOT_IN_CI = {
   'tests/terminal-frames.perf.spec.ts': '120 Hz frame harness; needs PANE_FRAME_HARNESS=1 and a running dev server, and measures rather than checks.',
   'tests/nbr-ui-bench.spec.ts': 'Wire-byte and frame-latency benchmark harness (playwright -c playwright.evidence.config.ts --project=nbr); measures performance metrics rather than CI functional assertions.',
   'tests/session-activity-real.spec.ts': 'Spends real Claude Code and Codex model turns; runs only by hand with SESSION_ACTIVITY_REAL=1.',
-  'tests/sidebar-compact.known-bug.spec.ts': 'Fails on product bug #1561 (the compact rail toggle is covered in a short window); back in CI once fixed.',
   'tests/command-palette.speed.spec.ts': 'Speed budgets (16 ms ranking, 100 ms repaint) that a 4-vCPU CI runner misses; run by hand.',
 };
 

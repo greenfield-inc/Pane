@@ -39,8 +39,7 @@ export interface SessionTopBarProps {
   sessionId: string;
   /** Null while another of the Session's tabs shows. */
   segment: SessionSegment | null;
-  /** Absent until the Session is read: the control then only shows. */
-  onSegment?: (segment: SessionSegment) => void;
+  onSegment: (segment: SessionSegment) => void;
   /** Every tab but the chat, for the ••• menu. */
   tabs?: readonly ToolPanel[];
   /** The one of them that shows. */
@@ -152,13 +151,13 @@ const tabIcon = (panel: ToolPanel) => {
   return { ios, android };
 };
 
-function Segment({ id, title, count = 0, selected, onPress }: { id: SessionSegment; title: string; count?: number; selected: boolean; onPress?: (id: SessionSegment) => void }) {
+function Segment({ id, title, count = 0, selected, onPress }: { id: SessionSegment; title: string; count?: number; selected: boolean; onPress: (id: SessionSegment) => void }) {
   const theme = useTheme();
   const { colors } = theme;
   const press = () => {
     if (selected) return;
     void Haptics.selectionAsync();
-    onPress?.(id);
+    onPress(id);
   };
   return (
     <Focusable onActivate={press} style={styles.fill}>

@@ -1,54 +1,76 @@
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useNavigation } from 'expo-router';
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { ErrorState, SkeletonSwap } from '@/ui';
+import { BottomGap, ErrorState, KeyboardAvoider, SkeletonSwap } from '@/ui';
 
+import { AnsweringProvider } from '../approvals/Answering';
+import { SessionApprovalsTab } from '../approvals/SessionApprovalsTab';
+import { sessionApprovalsTabId } from '../terminal/panels';
 import { TerminalScreen } from '../terminal/TerminalScreen';
 import { CHAT_LIST, ChatRowsSkeleton } from '../chatTab/ChatTabRows';
 import { PanelTabsSkeleton } from '../terminal/TerminalSkeletons';
 import { TerminalTopBar } from '../terminal/TerminalTopBar';
-import { useWideLayout } from '../layout/wideLayout';
+import { useAvoidsKeyboard, useWideLayout } from '../layout/wideLayout';
 import { useSessionView } from './hooks';
 import { SessionTopBar } from './SessionTopBar';
 
-/** Opens a Session: its workspace pane with the agent chat as the first tab. */
+/**
+ * Opens a Session: its workspace pane with the agent chat as the first tab. Until the Session is read,
+ * which a computer that doesn't answer can hold up for long, a phone's header already switches: the
+ * route keeps what was picked, Approvals shows by itself, and the Session then opens on that tab.
+ */
 export function SessionScreen() {
-  const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
+  const { sessionId, panelId } = useLocalSearchParams<{ sessionId: string; panelId?: string }>();
+  const navigation = useNavigation<{ setParams(params: { panelId: string | undefined }): void }>();
   const theme = useTheme();
   useScreenJourney('session', sessionId);
   const view = useSessionView(sessionId);
   const wide = useWideLayout(state => state.wide);
-  const topBar = wide ? <TerminalTopBar paneName="" /> : <SessionTopBar sessionId={sessionId} segment="chat" />;
+  const avoidsKeyboard = useAvoidsKeyboard();
+  const approvals = !wide && panelId === sessionApprovalsTabId(sessionId);
+  /** The screen before the Session is read: its header, over Approvals when picked, else `chat`. */
+  const early = (testID: string, chat: ReactNode) => (
+    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: approvals ? theme.chat.background : theme.colors.surface }]}>
+      {wide ? <TerminalTopBar paneName="" /> : (
+        <SessionTopBar
+          sessionId={sessionId}
+          segment={approvals ? 'approvals' : 'chat'}
+          // No tab named opens the chat.
+          onSegment={segment => navigation.setParams({ panelId: segment === 'approvals' ? sessionApprovalsTabId(sessionId) : undefined })}
+        />
+      )}
+      {approvals ? <><SessionApprovalsTab sessionId={sessionId} /><BottomGap /></> : chat}
+    </KeyboardAvoider>
+  );
   useJourneyMark('session', 'data', view.data !== undefined);
 
   return (
-    // The skeleton draws the header (beside Home, the top bar and tab strip), so the Session doesn't fade them in again.
+    <AnsweringProvider>
     <SkeletonSwap
       loading={view.data === undefined && !view.isError}
+      // The skeleton draws the header (beside Home, the top bar and tab strip), so the Session doesn't fade them in again.
       fade={false}
-      skeleton={(
-        <View testID="session-skeleton" style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
-          {topBar}
+      skeleton={early('session-skeleton', (
+        <>
           {wide ? <PanelTabsSkeleton /> : null}
           {/* A Session opens on its agent chat. */}
           <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background }]}>
             <ChatRowsSkeleton />
           </View>
-        </View>
-      )}
+        </>
+      ))}
       style={styles.fill}
     >
-      {view.data ? <TerminalScreen paneId={view.data.internalSession.id} session={view.data} /> : (
-        <View testID="session-error-screen" style={[styles.fill, { backgroundColor: theme.colors.surface }]}>
-          {topBar}
-          <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
-            <ErrorState title="Couldn’t open the Session" error={view.error} onRetry={() => void view.refetch()} />
-          </View>
+      {view.data ? <TerminalScreen paneId={view.data.internalSession.id} session={view.data} /> : early('session-error-screen', (
+        <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
+          <ErrorState title="Couldn’t open the Session" error={view.error} onRetry={() => void view.refetch()} />
         </View>
-      )}
+      ))}
     </SkeletonSwap>
+    </AnsweringProvider>
   );
 }
 

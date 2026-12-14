@@ -68,19 +68,13 @@ describe('ConfigManager appearance persistence', () => {
     warn.mockRestore();
   });
 
-  it('keeps To-dos off for a fresh install and for a config saved before the key existed (T-39)', async () => {
-    const fresh = new ConfigManager();
-    await fresh.initialize();
-    expect(fresh.getConfig().todosEnabled).toBe(false);
-    expect(todosEnabled(fresh.getConfig())).toBe(false);
-
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+  it('reads To-dos as off whatever a saved config says, and leaves the saved value for an older Pane', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', todosEnabled: true }));
     const existing = new ConfigManager();
     await existing.initialize();
     expect(todosEnabled(existing.getConfig())).toBe(false);
-
-    await existing.updateConfig({ todosEnabled: true });
-    expect(todosEnabled(existing.getConfig())).toBe(true);
+    await existing.updateConfig({ theme: 'dark' });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'dark', todosEnabled: true });
   });
 
   it('keeps Profiles off for a fresh install, an older config, and one the removed Profiles engine turned on (T-63)', async () => {

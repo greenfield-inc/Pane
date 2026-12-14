@@ -439,6 +439,25 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(result.warnings?.[0]).toContain('saved it as this version\'s --asked');
   });
 
+  it.each([
+    { reason: 'Session archived', says: 'Session archived' },
+    { reason: 'Pane archived', says: 'its tab closed' },
+    { reason: ASKING_TAB_CLOSED, says: 'its tab closed' },
+  ])('a typed reply nobody read when its asker goes ($reason) stays on the card with the real reason, and no call gets it', async ({ reason, says }) => {
+    const queue = restoredQ20();
+    tabs.set('orch', 'busy');
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Which two?' } });
+    await vi.advanceTimersByTimeAsync(1);
+    const call = queue.ask({ resume: 'q20', source: orchestrator });
+    gone.set('orch', reason);
+    queue.sweep();
+    expect(await call).toEqual({ unavailable: `Closed: ${reason}.`, next: expect.any(String) });
+    expect(await queue.ask({ resume: 'q20', source: orchestrator })).not.toHaveProperty('answer');
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Which two?', undelivered: { reason: says } });
+    expect(item(queue, 'q20')?.delivered).toBeUndefined();
+    expect(typed).toEqual([]);
+  });
+
   it('the asker\'s update quotes a reply Autopilot read while its tab could not take it (#1464)', async () => {
     const queue = restoredQ20();
     tabs.set('orch', 'gone');

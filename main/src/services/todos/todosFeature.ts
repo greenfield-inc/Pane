@@ -3,35 +3,31 @@ import type { AppConfig } from '../../types/config';
 import type { TodoService } from './todoService';
 
 /**
- * To-dos is experimental and off by default (T-39). This is the one place main reads the switch
- * (Settings › Advanced › Experimental › To-dos): the IPC handlers, the supervisor and load gate,
- * agent-start hooks, and every instruction and skill Pane writes for agents ask it. Turning it off
- * hides and stops To-dos without touching the saved to-dos or their Sessions.
+ * To-dos is removed: it is off for everyone, whatever `todosEnabled` a config still says. The saved
+ * value and the saved to-dos are left alone, so an older Pane opening the same data shows To-dos
+ * again. This is the one place main answers the question: the IPC handlers, agent-start hooks,
+ * approvals, and every instruction and skill Pane writes for agents ask it.
  */
-export function todosEnabled(config: Pick<AppConfig, 'todosEnabled'> | undefined): boolean {
-  return config?.todosEnabled === true;
+export function todosEnabled(_config?: Pick<AppConfig, 'todosEnabled'>): boolean {
+  return false;
 }
 
-let readConfig: () => Pick<AppConfig, 'todosEnabled'> | undefined = () => undefined;
-
-/** Startup points the switch at the live config once; until then (and in tests that don't) To-dos reads as off. */
-export function readTodosSwitchFrom(read: () => Pick<AppConfig, 'todosEnabled'> | undefined): void {
-  readConfig = read;
-}
-
-/** The switch, for code without a config of its own at hand: Session instructions and Pane's skills. */
+/** The same, for code without a config of its own at hand: Session instructions and Pane's skills. */
 export function todosOn(): boolean {
-  return todosEnabled(readConfig());
+  return todosEnabled();
 }
 
 const TODOS_DISABLED_CODE = 'TODOS_DISABLED';
 
-/** The refusal `runpane todos …`, the todos_* MCP tools and the app's To-dos channels give while it is off. */
+/**
+ * The refusal `runpane todos …`, the todos_* MCP tools and the app's To-dos channels give. Released
+ * desktops and web apps look for the words "To-dos is turned off", so those stay.
+ */
 function todosDisabledError(): PaneError {
   return new PaneError(
     TODOS_DISABLED_CODE,
-    'To-dos is turned off in this Pane, so nothing was read or changed. Saved to-dos are kept.',
-    'Turn it on in Settings > Advanced > Experimental > To-dos, then run this again.',
+    "To-dos is turned off: this version of Pane no longer has it, so nothing was read or changed. Saved to-dos are kept in Pane's database.",
+    'Start work in its own Session with `runpane sessions create`, and ask the person with `runpane notify`.',
   );
 }
 
@@ -39,7 +35,7 @@ export function requireTodosOn(config: Pick<AppConfig, 'todosEnabled'> | undefin
   if (!todosEnabled(config)) throw todosDisabledError();
 }
 
-/** The to-do service while To-dos is on; undefined while it is off, so callers skip their to-do work. */
+/** The to-do service while To-dos is on, so never: callers skip their to-do work. */
 export function activeTodoService(services: { todoService?: TodoService; configManager: { getConfig(): Pick<AppConfig, 'todosEnabled'> } }): TodoService | undefined {
   return todosEnabled(services.configManager.getConfig()) ? services.todoService : undefined;
 }

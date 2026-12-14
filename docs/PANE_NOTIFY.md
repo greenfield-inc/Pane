@@ -70,7 +70,7 @@ page's own folder, or, when the page is inside the worktree of the Pane that
 asked or that approval's Session folder, anywhere in that folder. The scope is
 the approval's own: a screen asks for a linked file by its approval
 (`autopilot:read-doc` with `approval`), and only that approval's links are
-served; a to-do's attachment, Autopilot's own page or a read that names no
+served; Autopilot's own page or a read that names no
 approval gets its folder only. The post-time check uses the scope of the item
 that will be served (the card an `--update` changes keeps its own). Links are
 followed, and the file read is the one that was checked: opened without
@@ -243,21 +243,6 @@ Session go under "Not in a Session". Items Autopilot asks itself go under
 
 Claude's permission prompts and chat tab prompts (below) still come straight
 from the asking tab, filed under its Session.
-
-### Questions about a to-do
-
-A question can be linked to a [to-do](TODOS.md): an agent adds `--todo T-n`
-to `runpane notify` or `runpane report --state blocked`, or Pane links it
-when the asking tab works on exactly one open to-do. A linked approval is
-labelled with the to-do ("T-14 · Build the sheet…") instead of its hidden
-Session's name, shows as a card in the to-do's chat, and makes the to-do
-and its parent read Waiting on you, which pauses the to-do's supervisor.
-Answering in Approvals or in the to-do's chat answers the same item. A
-to-do's orchestrator asks its requester first (`runpane todos ask`), so a
-question reaches you only when you are the requester or the requester can't
-settle it. Review cards (`runpane todos review`, with Accept and Ask for
-changes) and the supervisor's stuck cards are linked approvals too. Pane
-stores the link in the `todo_id` column of the `approvals` table.
 
 Each row also names the machine that wrote it twice: `machine`, its
 hostname-style name, which macOS changes with the network (`Mac`,
@@ -463,7 +448,7 @@ asker stopped waiting").
   while Pane is in front. ⌘F finds text in Decide, the Explainer (the frame
   shares Pane's origin so it can be searched, with scripts still off) and
   each reference. ⌘/ lists every key. The right
-  sidebar (Files, Changes, To-dos) is never covered. The Session's title
+  sidebar (Files, Changes) is never covered. The Session's title
   bar shows **Approvals n · n ready**, and a Session row's count in the
   sidebar opens the newest ready-again approval, or the first waiting one. A
   Session's orchestrator chat docks one compact card above its composer, for
@@ -588,7 +573,11 @@ each item it clears whose answer Pane could not type into the worker's tab, it p
 the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not
 listed: Pane types it at the tab's next prompt, and passing it on too would
-deliver it twice. An
+deliver it twice. A chat tab counts as closing from the moment you close it or
+archive its Pane: nothing is typed into it and no agent starts in it. An answer
+or a typed reply given in that time also skips a call the tab's agent still has
+open, and ends as "its tab closed". If the close fails, the tab takes messages
+again and the answer is typed into it. An
 asker that posts the same question again from the same tab (same Q-n or title)
 joins the waiting card instead of adding one.
 
