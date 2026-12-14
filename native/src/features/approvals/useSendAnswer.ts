@@ -19,6 +19,9 @@ import { answerTaken, answerUndone, undoLeft, UNDO_MS, WORTH_OFFERING_MS } from 
 /** How often a sent answer looks whether its own Undo came into view or left it. The first look gives a page or card the time to draw it. */
 const LOOK_MS = 100;
 
+/** How long “Couldn’t undo” stays. The answer stands and nothing is left to do, so unlike other failures it closes by itself, off the list under it. */
+const NOT_UNDONE_MS = 6_000;
+
 /** Ends each sent answer's toast, so an Undo on its card takes it away too. */
 const sentToasts = new Map<string, () => void>();
 const dismissSent = (itemId: string) => sentToasts.get(itemId)?.();
@@ -70,7 +73,10 @@ export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'read
   const stateNow = useApprovalState(machine);
   const undo = () => {
     dismissSent(item.id);
-    taking.mutateAsync(item.id).then(() => answerUndone(item.id), (error: unknown) => toastFailure('Couldn’t undo', error));
+    taking.mutateAsync(item.id).then(() => answerUndone(item.id), (error: unknown) => {
+      // With no reply the Undo may have worked: that one stays until the person has read it.
+      toastFailure('Couldn’t undo', error, error instanceof RemoteUnconfirmedResultError ? undefined : NOT_UNDONE_MS);
+    });
   };
   const deliver = (answer: NotifyAnswer, sent: ApprovalDraft) => {
     command.mutateAsync([notifyAnswerCommand(item, answer)]).then(() => {

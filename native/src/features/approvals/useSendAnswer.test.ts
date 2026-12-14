@@ -7,7 +7,7 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { ApprovalReply } from '@/features/notify/replyDrafts';
 
 interface Shown { message: string; duration?: number; action?: { onPress: () => void } }
-const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; shown: Shown[]; undone: unknown[]; by: string[]; sent: unknown[]; send: (taken: () => void) => Promise<unknown> } => ({ failures: [], dismissed: [], shown: [], undone: [], by: [], sent: [], send: () => Promise.resolve() }));
+const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; shown: Shown[]; undone: unknown[]; by: string[]; sent: unknown[]; send: (taken: () => void) => Promise<unknown>; undo: () => Promise<unknown>; stays: unknown[] } => ({ failures: [], dismissed: [], shown: [], undone: [], by: [], sent: [], send: () => Promise.resolve(), undo: () => Promise.resolve(), stays: [] }));
 
 const spoken = vi.hoisted((): string[] => []);
 const seen = vi.hoisted((): { undo: boolean; state: NotifyItem['state'] | undefined; on: string | undefined } => ({ undo: false, state: undefined, on: undefined }));
@@ -18,9 +18,9 @@ vi.mock('@/features/notify/hooks', () => ({
   useApprovalState: (machine: { id: string } | null) => (id: string) => (id === 'q1' && (machine?.id === seen.on) ? seen.state : undefined),
   useNotifyCommand: (taken: () => void) => ({ isPending: false, mutateAsync: ([command]: [unknown]) => { phone.by.push('connection'); phone.sent.push(command); return phone.send(taken); } }),
   useMachineNotifyCommand: (machine: { id: string } | null, taken: () => void) => ({ isPending: false, mutateAsync: ([command]: [unknown]) => { phone.by.push(String(machine?.id)); phone.sent.push(command); return phone.send(taken); } }),
-  useUndoAnswer: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: (id: string) => { phone.undone.push([machine?.id, id]); return Promise.resolve(); } }),
+  useUndoAnswer: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: (id: string) => { phone.undone.push([machine?.id, id]); return phone.undo(); } }),
 }));
-vi.mock('@/ui', () => ({ toastFailure: (what: string) => void phone.failures.push(what) }));
+vi.mock('@/ui', () => ({ toastFailure: (what: string, _error: unknown, duration?: number) => { phone.failures.push(what); phone.stays.push(duration); } }));
 vi.mock('@/ui/toast', () => ({ showToast: (toast: Shown) => phone.shown.push(toast), dismissToast: (id: number) => void phone.dismissed.push(id) }));
 
 const { useSendAnswer } = await import('./useSendAnswer');
@@ -30,7 +30,7 @@ const clear = vi.fn();
 // SAFETY: sending reads the draft and clears it, nothing else.
 const reply = { read: () => ({ answer: { picks: ['Approve'] }, sent: { picks: ['Approve'], text: '' } }), clear } as unknown as ApprovalReply;
 
-beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [], sent: [] }); clear.mockClear(); spoken.length = 0; seen.undo = false; seen.state = undefined; seen.on = undefined; });
+beforeEach(() => { Object.assign(phone, { failures: [], dismissed: [], shown: [], undone: [], by: [], sent: [], stays: [], undo: () => Promise.resolve() }); clear.mockClear(); spoken.length = 0; seen.undo = false; seen.state = undefined; seen.on = undefined; });
 afterEach(() => { useSendAnswer(item, reply).undo(); useSendAnswer({ ...item, id: 'q2' }, reply).undo(); vi.useRealTimers(); });
 
 it('does not say an answer failed when the connection dropped before the computer confirmed it', async () => {
@@ -220,4 +220,15 @@ it('offers no Undo once another computer’s list says the answer is gone, from 
   seen.state = 'answered';
   await vi.advanceTimersByTimeAsync(100);
   expect(phone.dismissed).toEqual([2]);
+});
+
+it('closes “Couldn’t undo” by itself, unless the Undo may have arrived', async () => {
+  phone.undo = () => Promise.reject(new Error('Already answered by you'));
+  useSendAnswer(item, reply, studio).undo();
+  await vi.waitFor(() => expect(phone.stays).toEqual([6_000]));
+  phone.undo = () => Promise.reject(new RemoteUnconfirmedResultError('Your Undo may have reached Studio.'));
+  useSendAnswer(item, reply, studio).undo();
+  await vi.waitFor(() => expect(phone.stays).toEqual([6_000, undefined]));
+  expect(phone.failures).toEqual(['Couldn’t undo', 'Couldn’t undo']);
+  phone.undo = () => Promise.resolve();
 });
