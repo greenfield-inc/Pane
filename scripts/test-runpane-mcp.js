@@ -24,7 +24,7 @@ function assertMatchesAdvertisedSchema(tool, payload) {
   assert.equal(validate(payload), true, JSON.stringify(validate.errors));
 }
 
-/** A Pane directory with To-dos on (T-39: it is off unless config.json says otherwise). */
+/** A Pane directory whose saved settings still have To-dos on, which no longer turns it on. */
 function todosOnPaneDir() {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-on-'));
   fs.writeFileSync(path.join(paneDir, 'config.json'), JSON.stringify({ todosEnabled: true }));
@@ -978,8 +978,6 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
     'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'sessions_reload_profile', 'sessions_switch_profile', 'theme_read', 'theme_set',
-    'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
-    'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_exec', 'workspace_list', 'workspace_read', 'workspace_state', 'workspace_write',
   ]);
   const devices = await names(['--toolsets', 'devices']);
@@ -996,11 +994,7 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'panes_commit', 'panes_fetch', 'panes_git_status', 'panes_pull', 'panes_push', 'panes_rebase_main',
     'panes_soft_reset', 'panes_squash_rebase', 'panes_stash', 'panes_stash_pop',
   ]);
-  const todos = await names(['--toolsets', 'todos']);
-  assert.deepEqual(todos.map((tool) => tool.name).sort(), [
-    'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
-    'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
-  ]);
+  assert.deepEqual(await names(['--toolsets', 'todos']), []);
   const secrets = await names(['--toolsets', 'secrets']);
   assert.deepEqual(secrets.map((tool) => tool.name).sort(), ['secrets_delete', 'secrets_lease', 'secrets_lease_end', 'secrets_list']);
   const readOnly = await names(['--toolsets', 'all', '--read-only']);
@@ -1019,8 +1013,6 @@ test('the plugin toolset is core without the tools that reach other machines', a
     'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
     'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
-    'todos_archive', 'todos_ask', 'todos_assign', 'todos_attach', 'todos_comment', 'todos_create', 'todos_detach', 'todos_done',
-    'todos_drop', 'todos_list', 'todos_review', 'todos_show', 'todos_snooze', 'todos_start', 'todos_stop', 'todos_update', 'todos_wake',
     'workspace_state',
   ]);
 });
@@ -1694,13 +1686,13 @@ test("Pane's HTTP endpoint serves the same instructions, tools and docs as stdio
   }
 });
 
-// T-39: To-dos is off unless the person turns it on. While off, agents see no to-do text in help,
+// To-dos is removed, whatever config.json says. Agents see no to-do text in help,
 // agent-context or the MCP tool list, `todos` refuses, and `--todo` elsewhere is accepted and dropped.
 const TODO_TEXT = /to-do|todos|--todo/i;
 const TODOS_DISABLED = {
   code: 'TODOS_DISABLED',
-  message: 'To-dos is turned off in this Pane, so nothing was read or changed. Saved to-dos are kept.',
-  next: 'Turn it on in Settings > Advanced > Experimental > To-dos, then run this again.',
+  message: "To-dos is turned off: this version of Pane no longer has it, so nothing was read or changed. Saved to-dos are kept in Pane's database.",
+  next: 'Start work in its own Session with `runpane sessions create`, and ask the person with `runpane notify`.',
 };
 const pythonSource = path.join(rootDir, 'packages', 'runpane-py', 'src');
 
@@ -1722,38 +1714,31 @@ async function withTodosDirs(action) {
   }
 }
 
-test('with To-dos off, help and agent-context carry no to-do text in either CLI; with it on they keep it', () => withTodosDirs(({ off, on }) => {
+test('help and agent-context carry no to-do text in either CLI, though the saved setting is on', () => withTodosDirs(({ off, on }) => {
   const views = [['--help'], ['agent-context'], ['agent-context', '--json'], ['agent-context', '--command', 'report', '--json'],
     ['agent-context', '--command', 'notify'], ['agent-context', '--command', 'agents start', '--json'], ['help', 'report'], ['help', 'agents start']];
   for (const args of views) {
-    for (const [runtime, result] of Object.entries(runBoth(args, off))) {
-      assert.equal(result.status, 0, `${runtime} ${args.join(' ')}: ${result.stderr}`);
-      assert.doesNotMatch(result.stdout, TODO_TEXT, `${runtime} ${args.join(' ')} names to-dos with To-dos off`);
+    for (const paneDir of [off, on]) {
+      for (const [runtime, result] of Object.entries(runBoth(args, paneDir))) {
+        assert.equal(result.status, 0, `${runtime} ${args.join(' ')}: ${result.stderr}`);
+        assert.doesNotMatch(result.stdout, TODO_TEXT, `${runtime} ${args.join(' ')} names to-dos`);
+      }
     }
   }
-  for (const args of [['--help'], ['agent-context', '--command', 'report', '--json'], ['help', 'agents start']]) {
-    for (const [runtime, result] of Object.entries(runBoth(args, on))) {
-      assert.match(result.stdout, TODO_TEXT, `${runtime} ${args.join(' ')} lost its to-do text with To-dos on`);
-    }
-  }
-  // Off keeps every other usage intact: only `[--todo <T-n>]` leaves the report line.
-  const report = runBoth(['help', 'report'], off).npm.stdout.split('\n')[1];
-  const reportOn = runBoth(['help', 'report'], on).npm.stdout.split('\n')[1];
-  assert.equal(report, reportOn.replace(' [--todo <T-n>]', ''));
 }));
 
-test('with To-dos off, runpane todos refuses before reaching Pane, and its help and agent-context refuse too', () => withTodosDirs(({ off }) => {
+test('runpane todos refuses before reaching Pane, and its help and agent-context refuse too, though the saved setting is on', () => withTodosDirs(({ on }) => {
   for (const args of [['todos', 'list', '--json'], ['todos', 'show', 'T-1', '--json'], ['agent-context', '--command', 'todos list', '--json'], ['help', 'todos']]) {
-    for (const [runtime, result] of Object.entries(runBoth(args, off))) {
+    for (const [runtime, result] of Object.entries(runBoth(args, on))) {
       assert.equal(result.status, 1, `${runtime} ${args.join(' ')} should refuse: ${result.stdout}${result.stderr}`);
-      assert.match(result.stderr, /^To-dos is turned off in this Pane, so nothing was read or changed\. Saved to-dos are kept\.\r?\nNext: Turn it on in Settings > Advanced > Experimental > To-dos, then run this again\.\r?\n$/);
+      assert.equal(result.stderr.replace(/\r\n/g, '\n'), `${TODOS_DISABLED.message}\nNext: ${TODOS_DISABLED.next}\n`);
       if (args.includes('--json') && !args.includes('agent-context')) assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: TODOS_DISABLED });
     }
   }
 }));
 
-test('with To-dos off, notify --todo still asks the person, without the to-do', async () => {
-  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-off-'));
+test('notify --todo still asks the person, without the to-do', async () => {
+  const paneDir = todosOnPaneDir();
   try {
     await withStubDaemon(paneDir, { 'runpane:notify': { answer: 'Yes' } }, async (requests) => {
       const result = await runCli(['notify', '--ui', 'ask', '--title', 'Which way?', '--todo', 'T-3', '--json', '--pane-dir', paneDir]);
@@ -1795,29 +1780,14 @@ test('the notify tool\'s check is a switch: it returns the card as Pane would po
   }
 });
 
-test('with To-dos off, the MCP server lists no to-do tools or text and refuses a todos call; on, it serves them', async () => withTodosDirs(async ({ off, on }) => {
+test('the MCP server lists no to-do tools or text and refuses a todos call, though the saved setting is on', async () => withTodosDirs(async ({ on }) => {
   const listed = (paneDir, args) => withMcpClient(async (client) => (await client.listTools()).tools, { args, env: { PANE_DIR: paneDir } });
   for (const args of [[], ['--toolsets', 'all'], ['--toolsets', 'todos']]) {
-    const tools = await listed(off, args);
+    const tools = await listed(on, args);
     assert.equal(tools.filter((tool) => tool.name.startsWith('todos_')).length, 0, `todos tools listed with ${args.join(' ')}`);
     assert.doesNotMatch(JSON.stringify(tools), TODO_TEXT);
   }
-  assert.equal((await listed(on, [])).filter((tool) => tool.name.startsWith('todos_')).length, 17);
-  const refused = await withMcpClient((client) => client.callTool({ name: 'todos_list', arguments: {} }), { args: [], env: { PANE_DIR: off } });
+  const refused = await withMcpClient((client) => client.callTool({ name: 'todos_list', arguments: {} }), { args: [], env: { PANE_DIR: on } });
   assert.equal(refused.isError, true);
   assert.equal(refused.content[0].text, `${TODOS_DISABLED.message}\nNext: ${TODOS_DISABLED.next}\nCode: ${TODOS_DISABLED.code}`);
 }));
-
-test('the MCP server reads the To-dos setting on each tools/list, so a flip shows without a restart', async () => {
-  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-todos-flip-'));
-  try {
-    await withMcpClient(async (client) => {
-      const count = async () => (await client.listTools()).tools.filter((tool) => tool.name.startsWith('todos_')).length;
-      assert.equal(await count(), 0);
-      fs.writeFileSync(path.join(paneDir, 'config.json'), JSON.stringify({ todosEnabled: true }));
-      assert.equal(await count(), 17);
-    }, { args: [], env: { PANE_DIR: paneDir } });
-  } finally {
-    fs.rmSync(paneDir, { recursive: true, force: true });
-  }
-});

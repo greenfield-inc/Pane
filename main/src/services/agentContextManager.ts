@@ -80,11 +80,31 @@ async function applyManagedAgentsMdSettingNow<P extends Pick<Project, 'path' | '
   return succeeded;
 }
 
+/**
+ * To-dos is removed: takes its paragraph out of the section Pane already published in each saved
+ * repository. Nothing is published where there is none, and a section without the paragraph isn't touched.
+ */
+export async function dropTodosFromManagedAgentsMd(
+  config: Pick<AppConfig, 'agentContext'>,
+  projects: ReadonlyArray<Pick<Project, 'path' | 'wsl_enabled' | 'wsl_distribution'>>,
+): Promise<void> {
+  if (config.agentContext?.managedAgentsMd !== true) return;
+  for (const project of projects) {
+    try {
+      const { filePath } = await findExistingAgentsFile(resolveProjectRoot(project));
+      const published = filePath ? (await fs.readFile(filePath, 'utf8')).split(PANE_AGENT_CONTEXT_START)[1]?.split(PANE_AGENT_CONTEXT_END)[0] : undefined;
+      if (published && /^To-dos:/m.test(published)) await ensureProjectAgentContext(project, config);
+    } catch (error) {
+      console.warn('[AgentContext] Could not take To-dos out of the Pane section for project; Pane tries again at the next start:', project.path, error);
+    }
+  }
+}
+
 function renderManagedAgentContextBlock(): string[] {
   return [
     PANE_AGENT_CONTEXT_START,
     // The Pane and Tab rules come from workspaceRules, the one place the contract states them.
-    // T-39: the To-dos paragraph is written only while To-dos is on.
+    // To-dos is removed, so its paragraph is never written.
     ...RUNPANE_CONTRACT.agentContext.managedBlock
       .filter(line => todosOn() || !line.startsWith('To-dos:'))
       .map(line => line.replace('{{paneAndTabRules}}', paneAndTabRules())),

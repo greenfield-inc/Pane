@@ -223,9 +223,9 @@ export interface NotifyQueueEnvironment {
   /** Why this item's asker is gone (the owning machine decides, D-145), or undefined while someone can take the answer. */
   askerGone?: (item: NotifyItem) => string | undefined;
   /**
-   * T-39: while To-dos is off, its own cards (review, stuck, question, reminder) are left out of every list
+   * To-dos is removed, so this is always true in the app: its own cards (review, stuck, question, reminder) are left out of every list
    * and can't be acted on, so nothing answers a to-do while it can't act; and a worker's card loses its
-   * to-do link. They come back as they were when it is turned on. Absent: To-dos is on.
+   * to-do link. They stay saved as they were. Absent: To-dos is on (tests).
    */
   todosOff?: () => boolean;
   /** The person used this computer in the last 2 minutes, with its screen unlocked (D-144). Absent: yes. */
@@ -1586,11 +1586,6 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /** The person came back to or left this computer, or "Show cards on" moved: the strip and Settings follow (D-144). */
-  /** T-39: To-dos was turned on or off, which changes what every list shows; send every screen and phone a fresh copy. */
-  todosSwitched(): void {
-    this.changed();
-  }
-
   pollInUse(): void {
     const now = JSON.stringify([this.inUse(), this.cardsOn()]);
     if (now === this.lastAlertState) return;
@@ -1673,11 +1668,11 @@ export class NotifyQueue extends EventEmitter {
     return items.filter(item => !isTodosOwnCard(item)).map(item => item.todo ? { ...item, todo: undefined } : item);
   }
 
-  /** T-39: To-dos' own card can't be acted on while To-dos is off; the to-do keeps it for when it is back. */
+  /** To-dos' own card can't be acted on now that To-dos is removed; it stays saved as it was. */
   private refuseWhileTodosOff(id: string): void {
     const entry = this.entries.get(id);
     if (!entry || !this.env.todosOff?.() || !isTodosOwnCard(entry.item)) return;
-    throw new PaneError('TODOS_DISABLED', `"${entry.item.title}" belongs to a to-do, and To-dos is turned off in this Pane, so nothing was changed.`, 'Turn it on in Settings > Advanced > Experimental > To-dos, then answer it.');
+    throw new PaneError('TODOS_DISABLED', `"${entry.item.title}" belongs to a to-do. To-dos is turned off: this version of Pane no longer has it, so nothing was changed.`, 'Tell the Session that did the work what you decided.');
   }
 
   /** What every connected screen and phone shares: the questions, their order and who answered. */

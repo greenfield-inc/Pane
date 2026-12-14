@@ -1505,43 +1505,54 @@ describe('OrchestrationSessionManager', () => {
       .rejects.toThrow('Session resume must be a native session id');
   });
 
-  it('marks a to-do\'s Session in its first write, so the first changed event already reads as the to-do\'s (T-7)', async () => {
+  it('hands out a to-do\'s former Session as an ordinary one, and keeps its number in the store for an older Pane', async () => {
     const fixture = createFixture();
-    await fixture.manager.initialize();
-    const writes: OrchestrationSessionStoreData[] = [];
-    const write = fixture.store.write.bind(fixture.store);
-    vi.spyOn(fixture.store, 'write').mockImplementation(next => { writes.push(next); write(next); });
-    const atChange: Array<number | undefined> = [];
-    fixture.manager.on('changed', (event: { sessionId: string }) => {
-      atChange.push(fixture.store.read().sessions.find(session => session.id === event.sessionId)?.todoNumber);
-    });
     const created = await fixture.manager.create({ name: 'T-26 · Invoice PDFs', todoNumber: 26 });
-    expect(writes[0]?.sessions.find(session => session.id === created.session.id)?.todoNumber).toBe(26);
-    expect(created.session.todoNumber).toBe(26);
-    expect(atChange[0]).toBe(26);
-    // It survives a restart (a fresh store reads the file), and a Session made without one has none.
-    const storePath = path.join(temporaryDirectories[temporaryDirectories.length - 1], 'orchestration-sessions.json');
-    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager,
-      fixture.skillCacheManager, fixture.paneChatManager, undefined, new OrchestrationSessionStore(storePath));
-    expect((await restarted.list()).sessions.find(session => session.id === created.session.id)?.todoNumber).toBe(26);
-    expect((await fixture.manager.create({ name: 'Plain' })).session.todoNumber).toBeUndefined();
-    await expect(fixture.manager.create({ name: 'Bad number', todoNumber: 0 })).rejects.toThrow('to-do number');
+    const selector = { sessionId: created.session.id };
+    const stored = () => fixture.store.read().sessions.find(session => session.id === created.session.id)?.todoNumber;
+    expect(stored()).toBe(26);
+
+    // Everything an app, a phone or another computer reads a Session from.
+    const read = [
+      created.session,
+      ...(await fixture.manager.list()).sessions, ...(await fixture.manager.list({ summary: true })).sessions,
+      await fixture.manager.get(selector),
+      ...(await fixture.manager.select(selector, { summary: true })).sessions,
+      (await fixture.manager.getView(selector)).session,
+      (await fixture.manager.peekView(selector))?.session,
+      (await fixture.manager.overview(selector)).session,
+      (await fixture.manager.boardOverview(selector)).session,
+      await fixture.manager.update(selector, { isPinned: true }),
+    ];
+    const found = read.filter(session => session?.id === created.session.id);
+    // Once in each of the three lists, and in each of the seven single reads.
+    expect(found).toHaveLength(10);
+    for (const session of found) {
+      expect(session?.name).toBe('T-26 · Invoice PDFs');
+      expect(session).not.toHaveProperty('todoNumber');
+    }
+    // Reading and changing it took nothing from the saved record.
+    expect(stored()).toBe(26);
   });
 
-  it('marks a to-do\'s Session made before Sessions carried the number, once, at startup (T-7)', async () => {
+  it('rewrites only the Session folders whose instructions match, and only once', async () => {
     const fixture = createFixture();
-    const older = await fixture.manager.create({ name: 'T-26 · Add animation for moving' });
+    const told = await fixture.manager.create({ name: 'Told about To-dos' });
     const plain = await fixture.manager.create({ name: 'Plain' });
-    const changed: string[] = [];
-    fixture.manager.on('changed', (event: { sessionId: string }) => { changed.push(event.sessionId); });
-    await fixture.manager.markTodoSessions([{ sessionId: older.session.id, todoNumber: 26 }, { sessionId: 'gone', todoNumber: 3 }]);
-    const sessions = (await fixture.manager.list()).sessions;
-    expect(sessions.find(session => session.id === older.session.id)?.todoNumber).toBe(26);
-    expect(sessions.find(session => session.id === plain.session.id)?.todoNumber).toBeUndefined();
-    expect(changed).toEqual([older.session.id]);
-    // Already marked: nothing is written or announced again.
-    await fixture.manager.markTodoSessions([{ sessionId: older.session.id, todoNumber: 26 }]);
-    expect(changed).toEqual([older.session.id]);
+    const fileOf = (id: string) => path.join(sessionWorkspacePath(id), 'AGENTS.md');
+    const clean = fs.readFileSync(fileOf(told.session.id), 'utf8');
+    const mark = '## Session behavior';
+    expect(clean).toContain(mark);
+    for (const id of [told.session.id]) fs.writeFileSync(fileOf(id), clean.replace(mark, `Run \`runpane todos list\`.\n\n${mark}`));
+    const plainAt = fs.statSync(fileOf(plain.session.id)).mtimeMs;
+
+    const mentionsTodos = (text: string) => text.includes('runpane todos');
+    await fixture.manager.refreshSessionInstructions(mentionsTodos);
+    expect(fs.readFileSync(fileOf(told.session.id), 'utf8')).not.toContain('runpane todos');
+    expect(fs.statSync(fileOf(plain.session.id)).mtimeMs).toBe(plainAt);
+    const writtenAt = fs.statSync(fileOf(told.session.id)).mtimeMs;
+    await fixture.manager.refreshSessionInstructions(mentionsTodos);
+    expect(fs.statSync(fileOf(told.session.id)).mtimeMs).toBe(writtenAt);
   });
 
   it('saves the resumed conversation with the Session, so a tab created after an interrupted create still resumes it', async () => {

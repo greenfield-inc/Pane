@@ -40,11 +40,9 @@ import { confirmMachineArchive } from './archiveConfirm';
 import type { MachineRef } from '../utils/allMachinesTree';
 import {
   buildMachineSearchItems, buildSearchItems, matchedRanges, searchItems, SEARCH_FILTERS,
-  type SearchFilter, type SearchItem, type SearchSection, type TodoSearchRef,
+  type SearchFilter, type SearchItem, type SearchSection,
 } from '../utils/spotlightSearch';
 import type { Project } from '../types/project';
-import { useTodosEnabled, useTodosStore } from '../stores/todosStore';
-import { openTodo } from './todos/todosNavigation';
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 
 interface CommandPaletteProps {
@@ -211,15 +209,8 @@ function hostActionsFor(item: SearchItem, context: ActionContext): LauncherActio
       ];
     }
     case 'session': {
-      const { session, todoNumber } = item;
+      const { session } = item;
       const fail = (title: string) => (cause: unknown) => showActionError(title, cause);
-      // A to-do's own Session opens its to-do's page (D-409); its Session is one click on from there.
-      if (todoNumber !== undefined) {
-        return [
-          { id: 'open', label: 'Open To-do', icon: SquareArrowOutUpRight, run: () => afterLeavingSettings(() => openTodo(todoNumber)) },
-          { id: 'open-session', label: 'Open Session', icon: MessageSquare, run: () => afterLeavingSettings(() => openSession(session.id)) },
-        ];
-      }
       return [
         { id: 'open', label: 'Open Session', icon: SquareArrowOutUpRight, run: () => afterLeavingSettings(() => openSession(session.id)) },
         {
@@ -376,32 +367,19 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   const allMachines = useAllMachinesStore(isAllMachinesOn);
   const { views: machineViews } = useAllMachinesTree();
 
-  const todoSnapshot = useTodosStore(s => s.snapshot);
-  const todoSessions = useMemo(() => {
-    const bySession = new Map<string, TodoSearchRef>();
-    for (const { todo } of todoSnapshot?.rows ?? []) {
-      if (todo.sessionId && todo.parentNumber === null) bySession.set(todo.sessionId, { number: todo.number, title: todo.title });
-    }
-    return bySession;
-  }, [todoSnapshot]);
-  // To-dos off (T-39): a to-do's own Session stays out of search, as it stays out of the sidebar.
-  const todosOn = useTodosEnabled();
-  const searchedSessions = useMemo(() => (todosOn ? sessions : sessions.filter(session => session.todoNumber == null)), [todosOn, sessions]);
-
   // Rebuilt when the launcher opens or its sources change, never per keystroke.
   const localItems = useMemo(() => isOpen
     ? buildSearchItems({
       panes,
-      sessions: searchedSessions,
+      sessions,
       projects,
       commands: useHotkeyStore.getState().getAll({ paletteOnly: true }),
       activePaneId,
       selectedSessionId,
-      todoSessions,
     })
     : [],
   // oxlint-disable-next-line react/exhaustive-deps -- getAll reads the hotkeys registry
-  [isOpen, panes, searchedSessions, projects, hotkeys, activePaneId, selectedSessionId, todoSessions]);
+  [isOpen, panes, sessions, projects, hotkeys, activePaneId, selectedSessionId]);
   const items = useMemo(() => isOpen && allMachines
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
     : localItems,

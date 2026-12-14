@@ -1,14 +1,14 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyManagedAgentsMdSetting,
+  dropTodosFromManagedAgentsMd,
   ensureProjectAgentContext,
   PANE_AGENT_CONTEXT_END,
   PANE_AGENT_CONTEXT_START,
 } from './agentContextManager';
-import { readTodosSwitchFrom } from './todos/todosFeature';
 
 const tempDirs: string[] = [];
 
@@ -28,7 +28,6 @@ async function createTempProject(): Promise<string> {
 
 describe('agentContextManager', () => {
   afterEach(async () => {
-    readTodosSwitchFrom(() => undefined);
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop();
       if (dir) {
@@ -61,20 +60,54 @@ describe('agentContextManager', () => {
     expect(content).toContain(PANE_AGENT_CONTEXT_END);
   });
 
-  it('writes the To-dos paragraph only while To-dos is on (T-39)', async () => {
-    const projectPath = await createTempProject();
-    const agentsFile = path.join(projectPath, 'AGENTS.md');
+  describe('with To-dos removed', () => {
+    const paragraph = 'To-dos: `runpane todos` (or the `todos_*` MCP tools) is a work list Pane keeps moving.\n';
+    /** A repository whose section an earlier Pane wrote with To-dos on. */
+    async function publishedWithTodos(): Promise<{ path: string; agentsFile: string; without: string }> {
+      const projectPath = await createTempProject();
+      const agentsFile = path.join(projectPath, 'AGENTS.md');
+      await fs.writeFile(agentsFile, '# Repo Rules\n\nTo-dos: ours, not Pane\'s.\n', 'utf8');
+      await ensureProjectAgentContext({ path: projectPath }, enabledConfig());
+      const without = await fs.readFile(agentsFile, 'utf8');
+      await fs.writeFile(agentsFile, without.replace(PANE_AGENT_CONTEXT_END, `${paragraph}${PANE_AGENT_CONTEXT_END}`), 'utf8');
+      return { path: projectPath, agentsFile, without };
+    }
 
-    await ensureProjectAgentContext({ path: projectPath }, enabledConfig());
-    const off = await fs.readFile(agentsFile, 'utf8');
-    expect(off).not.toMatch(/to-do|todos|--todo/i);
-    expect(off).toContain('This repository is used with [Pane]');
+    it('writes no To-dos paragraph', async () => {
+      const projectPath = await createTempProject();
+      await ensureProjectAgentContext({ path: projectPath }, enabledConfig());
+      const content = await fs.readFile(path.join(projectPath, 'AGENTS.md'), 'utf8');
+      expect(content).not.toMatch(/to-do|todos|--todo/i);
+      expect(content).toContain('This repository is used with [Pane]');
+    });
 
-    readTodosSwitchFrom(() => ({ todosEnabled: true }));
-    await ensureProjectAgentContext({ path: projectPath }, enabledConfig());
-    const on = await fs.readFile(agentsFile, 'utf8');
-    expect(on).toContain('To-dos: `runpane todos` (or the `todos_*` MCP tools) is a work list Pane keeps moving.');
-    expect(on.replace(/^To-dos: .*\n/m, '')).toBe(off);
+    it('takes the paragraph out of every repository that has it, keeps the person\'s own lines, and writes once', async () => {
+      const published = [await publishedWithTodos(), await publishedWithTodos()];
+      await dropTodosFromManagedAgentsMd(enabledConfig(), published);
+      for (const { agentsFile, without } of published) expect(await fs.readFile(agentsFile, 'utf8')).toBe(without);
+      const written = (await fs.stat(published[0].agentsFile)).mtimeMs;
+      await dropTodosFromManagedAgentsMd(enabledConfig(), published);
+      expect((await fs.stat(published[0].agentsFile)).mtimeMs).toBe(written);
+    });
+
+    it('publishes nothing in a repository without Pane\'s section, and passes one that is gone', async () => {
+      const bare = await createTempProject();
+      const mine = await createTempProject();
+      await fs.writeFile(path.join(mine, 'AGENTS.md'), 'To-dos: mine\n', 'utf8');
+      const last = await publishedWithTodos();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await dropTodosFromManagedAgentsMd(enabledConfig(), [{ path: bare }, { path: mine }, { path: path.join(bare, 'gone') }, last]);
+      warn.mockRestore();
+      await expect(fs.access(path.join(bare, 'AGENTS.md'))).rejects.toThrow();
+      expect(await fs.readFile(path.join(mine, 'AGENTS.md'), 'utf8')).toBe('To-dos: mine\n');
+      expect(await fs.readFile(last.agentsFile, 'utf8')).toBe(last.without);
+    });
+
+    it('leaves the section alone while publishing is off', async () => {
+      const { path: projectPath, agentsFile } = await publishedWithTodos();
+      await dropTodosFromManagedAgentsMd(disabledConfig(), [{ path: projectPath }]);
+      expect(await fs.readFile(agentsFile, 'utf8')).toContain(paragraph);
+    });
   });
 
   it('leaves repositories untouched when the setting is absent', async () => {

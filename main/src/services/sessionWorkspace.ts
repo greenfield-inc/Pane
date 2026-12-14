@@ -92,6 +92,15 @@ export function prepareSessionWorkspace(
   return cwd;
 }
 
+/** What the Session folder's AGENTS.md says now; empty when there is none to read. */
+export function sessionInstructionsNow(sessionId: string): string {
+  try {
+    return fs.readFileSync(path.join(sessionWorkspacePath(sessionId), 'AGENTS.md'), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 const PROFILE_START = '<!-- pane-session-profile:start -->';
 const PROFILE_END = '<!-- pane-session-profile:end -->';
 const PROFILE_MARKERS: BlockMarkers = { begin: PROFILE_START, end: PROFILE_END, repair: 'try again' };
@@ -291,7 +300,7 @@ function sessionInstructions(
   profile: string,
   record: OrchestrationSessionRecord | undefined,
 ): string {
-  // T-39: the To-dos parts (marked in sessionTidyRules) leave the file while To-dos is off.
+  // To-dos is removed, so its parts (marked in sessionTidyRules) are left out.
   const statusPage = statusPageRenderer(record);
   return withTodosText([
     '# Pane Session',
