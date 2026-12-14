@@ -10717,6 +10717,39 @@ describe('runpane IPC handlers', () => {
         });
       });
 
+      it('stops the Session\'s own agent tabs before the archive returns, so Undo right after finds them stopped', async () => {
+        const { services } = createBulkServices([], []);
+        const record = { id: 'orchestration-1', name: 'refactor', internalSessionId: 'session-pane', associations: [] };
+        // SAFETY: This test fixture supplies the Sessions manager surface the Session archive reads and writes.
+        services.orchestrationSessionManager = { get: vi.fn(async () => record), update: vi.fn(async () => ({ ...record, archived: true })) } as never;
+        const registry = createRegistry(services);
+        const agentTerminal: ToolPanel = { ...terminalPanel, id: 'agent-terminal', sessionId: 'session-pane' };
+        const agentChat: ToolPanel = { ...terminalPanel, id: 'agent-chat', type: 'chat', sessionId: 'session-pane' };
+        vi.mocked(panelManager.getPanelsForSession).mockImplementation((paneId: string) => paneId === 'session-pane' ? [agentTerminal, agentChat] : []);
+        vi.mocked(terminalPanelManager.isTerminalInitialized).mockReturnValue(true);
+        let stopTerminal: () => void = () => {};
+        const terminalPause = vi.spyOn(terminalPanelManager, 'pausePanels').mockImplementation(panelIds => new Promise(resolve => {
+          stopTerminal = () => resolve({ paused: [...panelIds], failed: [] });
+        }));
+        const chatRunning = vi.spyOn(getChatTabManager(), 'isRunning').mockReturnValue(true);
+        const chatPause = vi.spyOn(getChatTabManager(), 'pause').mockResolvedValue({ paused: ['agent-chat'], failed: [] });
+        try {
+          let returned = false;
+          const archiving = updateOrchestrationSession(services, registry, { sessionId: 'refactor' }, { archived: true }).then(() => { returned = true; });
+          await vi.waitFor(() => expect(terminalPause).toHaveBeenCalledWith(['agent-terminal'], expect.objectContaining({ by: 'manual' })));
+          expect(chatPause).toHaveBeenCalledWith(['agent-chat'], expect.objectContaining({ by: 'manual' }));
+          await new Promise(resolve => setTimeout(resolve, 0));
+          expect(returned).toBe(false);
+          stopTerminal();
+          await archiving;
+          expect(returned).toBe(true);
+        } finally {
+          terminalPause.mockRestore();
+          chatRunning.mockRestore();
+          chatPause.mockRestore();
+        }
+      });
+
       it('rejects a Session archive without --merged or with --force', async () => {
         const { services } = createBulkServices([], []);
         const registry = createRegistry(services);

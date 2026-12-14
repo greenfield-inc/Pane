@@ -6669,14 +6669,22 @@ export async function updateOrchestrationSession(
 
 /**
  * Stops an archived Session's own agent tabs, so an archived Session holds no memory. Waits for them to
- * stop, so a restore right after (Undo) starts them again instead of racing the stop. A Session whose
- * agent was not running gets no pause mark. A failure is logged: the Session is archived either way.
+ * stop, so a restore right after (Undo) starts them again instead of racing the stop. A terminal agent
+ * stops at once; a chat tab's agent stops only when idle, as auto-pause does, and one with work in
+ * flight runs until its idle release. A Session whose agent was not running gets no pause mark. A
+ * failure is logged: the Session is archived either way.
  */
 async function stopArchivedSessionAgent(commandRegistry: PaneCommandRegistry, session: Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId'>): Promise<void> {
   const paneId = session.internalSessionId;
-  if (!terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId))) return;
+  const mark: TerminalPausedMark = { at: new Date().toISOString(), by: 'manual' };
+  const terminalRunning = terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId));
+  const chats = chatPanelIdsOf([paneId]).filter(panelId => getChatTabManager().isRunning(panelId));
   try {
-    const { failed } = await pausePanes(commandRegistry, [paneId], { at: new Date().toISOString(), by: 'manual' });
+    const outcomes = await Promise.all([
+      terminalRunning ? pausePanes(commandRegistry, [paneId], mark) : { paused: [], failed: [] },
+      chats.length > 0 ? getChatTabManager().pause(chats, mark) : { paused: [], failed: [] },
+    ]);
+    const failed = outcomes.flatMap(outcome => outcome.failed);
     if (failed.length > 0) console.warn(`[Sessions] Archived Session ${session.id}, but ${failed.length} of its tabs did not stop: ${failed.map(item => item.error).join('; ')}`);
   } catch (error) {
     console.warn(`[Sessions] Archived Session ${session.id}, but its agent did not stop: ${reasonOf(error)}`);
