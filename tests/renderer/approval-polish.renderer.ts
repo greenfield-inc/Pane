@@ -59,6 +59,8 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     await paste(page, 'shot.png');
     await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false');
     await expect(page.getByTestId('approval-attachment')).toHaveAttribute('data-kind', 'image');
+    // The chat composer's preview: the image itself, once its object URL is made.
+    await expect(page.getByTestId('approval-attachment').locator('img.chat-attachment-preview')).toBeVisible();
     await expect(page.getByTestId('approval-attach-problems')).toHaveCount(0);
     const start = (await invokes(page)).find((call) => call.channel === 'terminal:upload-start');
     expect(start).toMatchObject({ machineId: 'studio-mac', args: [{ sessionId: 'pane-approvals', fileName: 'shot.png', keepName: true }] });

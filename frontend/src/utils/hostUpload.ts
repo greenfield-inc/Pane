@@ -27,7 +27,7 @@ export function uploadFileToHost({ invoke, file, sessionId, keepName, signal, on
  * (`machines:run`), whichever machine the window shows.
  */
 export function uploadToMachine(machineId: string): UploadInvoke {
-  // SAFETY: `uploadToHost` calls only MACHINE_UPLOAD_CHANNELS, and main refuses any other.
+  // SAFETY: with `keepName`, which every caller passes, `uploadToHost` calls only MACHINE_UPLOAD_CHANNELS; main refuses any other channel before sending.
   return async (channel, args) => (await window.electronAPI.machines.run(machineId, { type: 'upload', channel: channel as MachineUploadChannel, args })).data as JsonValue | undefined;
 }
 

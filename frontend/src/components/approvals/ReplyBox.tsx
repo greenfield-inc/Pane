@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { isImeComposing } from '../../utils/ime';
-import { ArrowUp, FileText, Image as ImageIcon, LoaderCircle, Plus, X } from 'lucide-react';
+import { ArrowUp, FileText, LoaderCircle, Plus, X } from 'lucide-react';
 import { boxText, type ReplyBoxName } from '../../../../shared/approvalReply';
 import { addBoxWords, approvalDraft, setBoxText, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { registerControllerTarget } from '../../controller/controllerTargets';
@@ -8,6 +8,7 @@ import { describeUpload } from '../../utils/hostUpload';
 import { bulletKey, typeBulletEdit } from '../chatTab/composerBullets';
 import { ChatDictationNote, ChatDictationPreview, DictationControls, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { ComposerTooltip } from '../agentChat/ComposerTooltip';
+import { ImagePreview } from '../agentChat/ComposerAttachments';
 import { APPROVAL_COLUMN } from './approvalDom';
 import type { ReplyAttachments } from './replyAttachments';
 import { replyBoxId } from './useApprovalReply';
@@ -38,17 +39,6 @@ export interface ReplyBoxProps {
   testId?: string;
   fieldTestId?: string;
   sendTestId?: string;
-}
-
-/** A small preview of an attached image, read from the file itself, as the chat composer shows one. */
-function ImagePreview({ file }: { file: File }) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const objectUrl = URL.createObjectURL(file);
-    setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [file]);
-  return url ? <img className="chat-attachment-preview" src={url} alt="" /> : <span className="chat-attachment-icon" aria-hidden><ImageIcon /></span>;
 }
 
 /** The box grows with what's typed up to 40% of the column (at least 192px), then scrolls. */
