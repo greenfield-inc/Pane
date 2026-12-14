@@ -81,11 +81,15 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await queue?.close();
+  // A test that timed out leaves its creation running: Git still holds the repository, which Windows then
+  // refuses to remove, and the creation would go on to write into the next test's database.
+  const jobs = queue && testAccess<{ sessionQueue: { activeJobs: number } }>(queue).sessionQueue;
+  await vi.waitFor(() => expect(jobs?.activeJobs ?? 0).toBe(0), { timeout: 60_000 });
   vi.restoreAllMocks();
   resetPaneRuntimeForTests();
   database?.close();
   rmSync(tempDir, { recursive: true, force: true });
-});
+}, 70_000);
 
 async function createPane(name = 'Feature', isMainRepo = false, taskQueue = queue) {
   const result = await taskQueue.createSessionAndWait({
@@ -185,6 +189,11 @@ describe('pane creation name reuse', () => {
   }, 15000);
 
   it('waits beyond the default mutex timeout for a preceding checkout', async () => {
+    // The wait is under test, not this Pane's own checkout: that is 16 more Git processes, about 0.6 s on an
+    // idle Windows runner and 20 s on a busy one. The other tests here check out for real.
+    vi.spyOn(queueOptions.worktreeManager, 'resolveWorkingDirectory').mockImplementation(async (_projectPath, worktreeName) => (
+      { worktreePath: path.join(tempDir, worktreeName), baseCommit: undefined, baseBranch: 'main' }
+    ));
     let releaseCheckout!: () => void;
     let reservationHeld!: () => void;
     const held = new Promise<void>((resolve) => { reservationHeld = resolve; });
