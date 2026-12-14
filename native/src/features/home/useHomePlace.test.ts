@@ -11,7 +11,7 @@ const HEIGHT = 400;
 const rows = (name: string, count: number) => Array.from({ length: count }, (_, index) => `${name}${index}`);
 const all = rows('s', 20);
 
-type Args = { list: string | undefined; keys: readonly string[]; inView: boolean };
+type Args = { list: string | undefined; keys: readonly string[]; inView: boolean; steppedBack: boolean };
 type HomePlaceHook = (ref: { current: unknown }, args: Args) => {
   start: { initialScrollIndex?: { index: number; viewOffset: number }; initialScrollOffset?: number };
   onScroll(offset: number): void;
@@ -131,7 +131,7 @@ describe('Home’s list, compiled as the app ships it', () => {
       drag: (offset: number) => { api.onScrollBeginDrag(); list.scroll(offset); },
       draw: (nextKeys: readonly string[], more: Partial<Args> = {}) => {
         keys = nextKeys;
-        api = mounted.draw(() => hook(ref, { list: 'all:all', keys, inView: true, ...options, ...more }));
+        api = mounted.draw(() => hook(ref, { list: 'all:all', keys, inView: true, steppedBack: false, ...options, ...more }));
       },
       /** Rows arrive, and the list settles. */
       arrive: (nextKeys: readonly string[], more: Partial<Args> = {}) => { list.draw(nextKeys, more); list.settle(); },
@@ -254,6 +254,45 @@ describe('Home’s list, compiled as the app ships it', () => {
     again.drag(80);
     again.arrive(['newer', 'new', ...all]);
     expect(again.offset).toBe(80);
+  });
+
+  it('holds through the list’s own corrections while Home is stepped back behind a sheet', () => {
+    const again = homeAgain(640);
+    again.settle();
+    again.arrive(['a', ...all], { steppedBack: true });
+    expect(again.offset).toBe(720);
+    // Its new row measured short, and the list moves to make up for it, long after it settled.
+    again.scroll(700);
+    vi.advanceTimersByTime(600);
+    again.draw(['a', ...all]);
+    again.settle();
+    expect(again.offset).toBe(720);
+    again.arrive(['b', 'a', ...all]);
+    expect(again.offset).toBe(800);
+  });
+
+  it('doesn’t take a correction for the person’s scroll when the list settles behind the sheet', () => {
+    const again = homeAgain(640);
+    again.settle();
+    again.draw(['a', ...all], { steppedBack: true });
+    again.report();
+    again.scroll(700);
+    again.settle();
+    again.draw(['a', ...all]);
+    again.settle();
+    expect(again.offset).toBe(720);
+  });
+
+  it('stops holding on a drag while Home comes forward', () => {
+    const again = homeAgain(640);
+    again.settle();
+    again.draw(all, { steppedBack: true });
+    again.drag(240);
+    again.draw(all);
+    again.settle();
+    expect(again.offset).toBe(240);
+    again.arrive(['a', ...all]);
+    expect(again.offset).toBe(240);
   });
 
   it('stays at the top after a tap on the status bar, even while the list settles', () => {

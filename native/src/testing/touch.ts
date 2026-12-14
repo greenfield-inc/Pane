@@ -50,7 +50,7 @@ const { renderer, Pressability } = (() => {
     'react-native/Libraries/ReactPrivate/ReactNativePrivateInitializeCore': {},
     'react-native/Libraries/ReactPrivate/ReactNativePrivateInterface': {
       ReactNativeViewConfigRegistry: {
-        customBubblingEventTypes: { topTouchStart: bubbling('TouchStart'), topTouchMove: bubbling('TouchMove'), topTouchEnd: bubbling('TouchEnd'), topTouchCancel: bubbling('TouchCancel') },
+        customBubblingEventTypes: { topTouchStart: bubbling('TouchStart'), topTouchMove: bubbling('TouchMove'), topTouchEnd: bubbling('TouchEnd'), topTouchCancel: bubbling('TouchCancel'), topClick: bubbling('Click') },
         customDirectEventTypes: { topLayout: direct('Layout') },
         get: (name: string) => ({ uiViewClassName: name, validAttributes: { testID: true } }),
       },
@@ -134,3 +134,10 @@ export const tap = (testID: string) => finger(testID, { x: 100, y: 40 });
 
 /** A tap whose finger slips a few points. */
 export const slippedTap = (testID: string) => finger(testID, { x: 100, y: 40 }, { x: 108, y: 42 });
+
+/** What VoiceOver or TalkBack does on a double tap: a click on the button itself, with no finger on it. */
+export function activate(testID: string): void {
+  const handle = native.handles.get(testID);
+  if (!handle) throw new Error(`${testID} isn't drawn`);
+  native.send(handle, 'topClick', { target: handle });
+}

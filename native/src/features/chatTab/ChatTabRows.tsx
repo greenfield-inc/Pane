@@ -16,6 +16,7 @@ import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 
+import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
 import { fingerMoved } from './fingerMoved';
 import { messageMenu } from './messageMenu';
 
@@ -48,14 +49,16 @@ function Markdown({ text, copy = text, actions }: { text: string; copy?: string;
   const menu = messageMenu(copy, actions.onSelectText);
   const renderer = useLinkRenderer(renderCodeBlock, menu.accessibility);
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: {
-    text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: 24 * theme.uiScale },
-    link: { color: theme.chat.foreground, textDecorationLine: 'underline' },
-    codespan: { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily, fontSize: 14 * theme.uiScale, fontStyle: 'normal', fontWeight: '400' },
+    ...MARKDOWN_LINES,
+    text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: CHAT_LINE_HEIGHT * theme.uiScale },
+    link: { ...MARKDOWN_LINES.link, color: theme.chat.foreground, textDecorationLine: 'underline' },
+    codespan: { ...MARKDOWN_LINES.codespan, color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily, fontSize: 14 * theme.uiScale, fontStyle: 'normal', fontWeight: '400' },
     code: { backgroundColor: theme.chat.muted, borderRadius: 8, padding: 10 },
-    codeText: { color: theme.chat.foreground, fontSize: 12 * theme.uiScale, fontFamily: monoFontFamily },
+    codeText: { ...MARKDOWN_LINES.codeText, color: theme.chat.foreground, fontSize: 12 * theme.uiScale, fontFamily: monoFontFamily },
     // The parts of a reply stand apart by the list's own gap, and add none above or below it.
     paragraph: { paddingVertical: 0 },
-    h1: { marginVertical: 0 }, h2: { marginVertical: 0 }, h3: { marginVertical: 0 }, h4: { marginVertical: 0 }, h5: { marginVertical: 0 }, h6: { marginVertical: 0 },
+    h1: { ...MARKDOWN_LINES.h1, marginVertical: 0 }, h2: { ...MARKDOWN_LINES.h2, marginVertical: 0 }, h3: { ...MARKDOWN_LINES.h3, marginVertical: 0 },
+    h4: { ...MARKDOWN_LINES.h4, marginVertical: 0 }, h5: { ...MARKDOWN_LINES.h5, marginVertical: 0 }, h6: { ...MARKDOWN_LINES.h6, marginVertical: 0 },
   } });
   // Not one element to a screen reader: its links are reached on their own.
   return <Pressable testID="chat-reply" accessible={false} cancelable={menu.cancelable} onLongPress={menu.onLongPress} style={styles.reply}>{content}</Pressable>;
@@ -132,7 +135,7 @@ const NO_SKILLS: ReadonlySet<string> = new Set();
 function UserText({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
   const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.mark };
-  return <Text style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
+  return <Text style={{ color: theme.chat.foreground, lineHeight: CHAT_LINE_HEIGHT }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
     const { reference } = segment;
     if (!reference) return segment.text;
     if (reference.kind !== 'file' || !actions.onOpenFile) return <Text key={segment.start} style={tint}>{segment.text}</Text>;

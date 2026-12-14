@@ -12,7 +12,8 @@ import { machineSnapshotFrom } from './machineSnapshotRead';
 
 /** How often All machines reads every machine the phone isn't on, while it is on screen. */
 const ALL_MACHINES_REFRESH_MS = 15_000;
-const SNAPSHOT = 'all-machines:snapshot';
+/** Where each other machine's lists are kept, after its profile id. */
+export const OTHER_MACHINE_SNAPSHOT = 'all-machines:snapshot';
 
 export interface OtherMachine {
   profile: RemotePaneConnectionProfile;
@@ -32,8 +33,8 @@ export interface OtherMachine {
 export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[], enabled: boolean): OtherMachine[] {
   const results = useQueries({
     queries: profiles.map(profile => ({
-      queryKey: [profile.id, SNAPSHOT, profile.baseUrl],
-      queryFn: () => readMachineSnapshot(profile, queryClient.getQueryData<MachineSnapshot>([profile.id, SNAPSHOT, profile.baseUrl])),
+      queryKey: [profile.id, OTHER_MACHINE_SNAPSHOT, profile.baseUrl],
+      queryFn: () => readMachineSnapshot(profile, queryClient.getQueryData<MachineSnapshot>([profile.id, OTHER_MACHINE_SNAPSHOT, profile.baseUrl])),
       enabled,
       refetchInterval: ALL_MACHINES_REFRESH_MS,
       staleTime: ALL_MACHINES_REFRESH_MS,

@@ -5,7 +5,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ undone: 0, offers: [] as unknown[], sent: [] as unknown[] }));
+const phone = vi.hoisted(() => ({ undoing: false, undone: 0, offers: [] as unknown[], sent: [] as unknown[] }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
@@ -38,9 +38,11 @@ vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
 vi.mock('./SummaryTab', () => ({}));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
 vi.mock('./undoInView', () => ({ UndoFrame: 'UndoFrame', useUndoInView: (id: string, offers: boolean) => { phone.offers.push([id, offers]); return { current: null }; } }));
-vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, undo: () => { phone.undone += 1; } }) }));
+vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: phone.undoing, undo: () => { phone.undone += 1; } }) }));
 
 const { ApprovalPage } = await import('./ApprovalPage');
+
+const { answerTaken, answerUndone } = await import('./undoTime');
 
 const item: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'sent', answerSummary: 'Ship', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Ship' }, { label: 'Wait' }] };
 const draws = (shown: NotifyItem) => draw(createElement(ApprovalPage, {
@@ -58,6 +60,18 @@ it('offers Undo for a question’s answer while it is held, also one sent from a
   expect(phone.offers.at(-1)).toEqual(['q1', true]);
   expect(page('answered')).toBeUndefined();
   expect(phone.offers.at(-1)).toEqual(['q1', false]);
+  // The computer took it 2.6 s ago: too late to start offering one.
+  vi.useFakeTimers();
+  answerTaken('q1');
+  vi.advanceTimersByTime(2_600);
+  expect(page('sent')).toBeUndefined();
+  expect(phone.offers.at(-1)).toEqual(['q1', false]);
+  // Tapped in time, and still on its way.
+  phone.undoing = true;
+  expect(page('sent')?.props.disabled).toBe(true);
+  phone.undoing = false;
+  vi.useRealTimers();
+  answerUndone('q1');
 });
 
 it('says which version of a secret’s request was on screen', () => {
