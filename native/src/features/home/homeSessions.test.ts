@@ -141,6 +141,12 @@ describe('latestMessage', () => {
     expect(latestMessage(session('x', 'X', { latestMessage: { text: 'a', at: '2026-12-12T10:00:00.000Z' } }))).toEqual({ text: 'a', at: Date.parse('2026-12-12T10:00:00.000Z') });
     expect(latestMessage(session('x', 'X'))).toBeUndefined();
   });
+
+  it('ignores a message whose text isn’t text', () => {
+    // SAFETY: wrong on purpose, as a newer Pane might send it.
+    const odd = { text: { parts: ['a'] }, at: ago(1) } as unknown as OrchestrationSessionRecord['latestMessage'];
+    expect(latestMessage(session('x', 'X', { latestMessage: odd }))).toBeUndefined();
+  });
 });
 
 describe('filterSessions', () => {

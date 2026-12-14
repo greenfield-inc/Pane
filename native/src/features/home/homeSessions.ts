@@ -33,7 +33,8 @@ export interface SessionRow {
 
 /** The last message a Session's own agent finished, from hosts that send it, with its time in epoch ms. */
 export function latestMessage({ latestMessage: message }: OrchestrationSessionRecord): { text: string; at: number | undefined } | undefined {
-  return message?.text ? { text: message.text, at: timeOf(message.at) } : undefined;
+  // A newer Pane could send something else here, which React Native can't draw.
+  return message?.text && typeof message.text === 'string' ? { text: message.text, at: timeOf(message.at) } : undefined;
 }
 
 /**
