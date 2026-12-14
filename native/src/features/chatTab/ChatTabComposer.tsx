@@ -5,6 +5,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RN
 import type { ComposerMark } from '@shared/composerMentions';
 import { dictationPreview } from '@shared/voice/dictationMic';
 
+import { RowTouch } from '@/features/panes/RowTouch';
 import { scaleType, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
@@ -152,20 +153,24 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       {/* A recording already running keeps its keys. */}
       {recording ? <DictationKeys testID="chat-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
         : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
-      {voiceBusy ? <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={sendingWords ? 'Sending once your words are ready' : working ? 'Queue message' : 'Send message'} accessibilityState={{ busy: sendingWords }} disabled={disabled || pending || sendingWords}
-        onPress={() => { setSendingWords(true); voice.finish(true); }} android_ripple={rippleOnTop}
-        style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
-        <View style={[styles.send, { backgroundColor: theme.chat.primary }]}>{sendingWords ? <ActivityIndicator size="small" color={theme.chat.onPrimary} /> : <SendGlyph queues={working} color={theme.chat.onPrimary} />}</View>
-      </Pressable>
-        // Stop cancels the host's turn; the runtime never runs, since the host queues a message sent meanwhile.
-        : stops ? <Pressable testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
-          style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
-          <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
+      {/* A sideways drag on the last button never sends or stops. The mic and the text stay outside it. */}
+      <RowTouch>
+        {voiceBusy ? <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={sendingWords ? 'Sending once your words are ready' : working ? 'Queue message' : 'Send message'} accessibilityState={{ busy: sendingWords }} disabled={disabled || pending || sendingWords}
+          onPress={() => { setSendingWords(true); voice.finish(true); }} android_ripple={rippleOnTop}
+          style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
+          <View style={[styles.send, { backgroundColor: theme.chat.primary }]}>{sendingWords ? <ActivityIndicator size="small" color={theme.chat.onPrimary} /> : <SendGlyph queues={working} color={theme.chat.onPrimary} />}</View>
         </Pressable>
-          : <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
-            style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
-            <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><SendGlyph queues={working} color={theme.chat.onPrimary} /></View>
-          </ComposerPrimitive.Send>}
+          // Stop cancels the host's turn; the runtime never runs, since the host queues a message sent meanwhile.
+          // Its key keeps it a button of its own: a finger held on the voice Send must not press Stop, nor the reverse.
+          : stops ? <Pressable key="stop" testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
+            style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
+            <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
+          </Pressable>
+            : <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
+              style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
+              <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><SendGlyph queues={working} color={theme.chat.onPrimary} /></View>
+            </ComposerPrimitive.Send>}
+      </RowTouch>
     </View>
   </ComposerPrimitive.Root>;
 }

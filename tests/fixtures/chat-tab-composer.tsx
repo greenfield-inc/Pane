@@ -105,6 +105,13 @@ window.qaResumed = [];
 window.qaDismissed = 0;
 const stateListeners = new Set<(next: ChatTabView) => void>();
 const eventListeners = new Set<(event: ChatTabEvent) => void>();
+// A live prediction can arrive separately from the end of a turn.
+declare global { interface Window { qaPrediction: (status: ChatTabView['status'], text?: string) => void } }
+window.qaPrediction = (status, text) => {
+  view.status = status;
+  view.promptSuggestion = text;
+  stateListeners.forEach(listener => listener(structuredClone(view)));
+};
 // window.qaStream(text): the agent writes `text` at the end of the conversation, as a new reply or onto the one it is writing.
 declare global { interface Window { qaStream: (text: string, fresh?: boolean) => void } }
 let revision = 0;

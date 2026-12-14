@@ -22,9 +22,20 @@ import { panelTranscriptLocator } from './agentTranscript/panelLocator';
 import { panelManager } from './panelManager';
 import { terminalPanelManager } from './terminalPanelManager';
 
+export interface TurnReply {
+  /** Whether the turn counts as a message the person can read. */
+  replied: boolean;
+  /** That message; absent for an agent whose transcript Pane can't read. */
+  text?: string;
+  /** The turn was stopped or failed partway, so what it wrote is not a finished message. */
+  cutOff?: boolean;
+}
+
+const NO_REPLY: TurnReply = { replied: false };
+
 export interface ReplyProbe {
-  /** Whether the tab's turn that just ended (with any others finished since the last judgment) ended with text the person can read. */
-  turnEnded(panelId: string): Promise<boolean>;
+  /** How the tab's turn that just ended (with any others finished since the last judgment) ended. */
+  turnEnded(panelId: string): Promise<TurnReply>;
 }
 
 export interface ReplyProbeSources {
@@ -56,7 +67,7 @@ export function createReplyProbe(sources: ReplyProbeSources): ReplyProbe {
   const seen = new Map<string, Set<string>>();
   const runStartedAtMs = sources.runStartedAtMs ?? Date.now();
   /** Per tab, the judgment running now: the next one waits for it. */
-  const running = new Map<string, Promise<boolean>>();
+  const running = new Map<string, Promise<TurnReply>>();
 
   /** Records where reading `cursor.file` stopped, in place of that path's earlier cursor, newest last. */
   const keep = async (panelId: string, known: readonly TranscriptCursor[], cursor: TranscriptCursor) => {
@@ -66,10 +77,10 @@ export function createReplyProbe(sources: ReplyProbeSources): ReplyProbe {
     await sources.saveCursors(panelId, next).catch(error => { console.warn(`[Sessions] Could not save where panel ${panelId}'s turns were read to:`, error); });
   };
 
-  const judge = async (panelId: string): Promise<boolean> => {
-    if (!isTranscriptAgent(sources.agentTypeOf(panelId))) return true;
+  const judge = async (panelId: string): Promise<TurnReply> => {
+    if (!isTranscriptAgent(sources.agentTypeOf(panelId))) return { replied: true };
     const locator = sources.locatorOf(panelId);
-    if (!locator) return false;
+    if (!locator) return NO_REPLY;
     const known = cursors.get(panelId) ?? await sources.loadCursors(panelId).catch(() => []);
     let previous: boolean | undefined;
     let last: FinishedTurns | undefined;
@@ -80,12 +91,12 @@ export function createReplyProbe(sources: ReplyProbeSources): ReplyProbe {
         last = await sources.readTurns(locator, known, sources.isIdle(panelId), runStartedAtMs, seen.get(panelId) ?? new Set());
       } catch (error) {
         console.warn(`[Sessions] Could not read panel ${panelId}'s transcript, so its turn does not mark the Session unread:`, error);
-        return false;
+        return NO_REPLY;
       }
       // No cursor for this transcript: keep the fresh start, credit nothing.
       if (last.missed) {
         if (last.cursor) await keep(panelId, known, last.cursor);
-        return false;
+        return NO_REPLY;
       }
       settled = last.endedWithText === true && previous === true;
       if (settled) break;
@@ -93,12 +104,14 @@ export function createReplyProbe(sources: ReplyProbeSources): ReplyProbe {
     }
     // Judged: the next turn is read from where this judgment stopped. Nothing found leaves the cursor.
     if (last?.endedWithText !== undefined && last.cursor) await keep(panelId, known, last.cursor);
-    return settled;
+    if (!settled) return NO_REPLY;
+    // Its text was read, so a turn without any finished message was cut off.
+    return last?.text === undefined ? { replied: true, cutOff: true } : { replied: true, text: last.text };
   };
 
   return {
     turnEnded(panelId) {
-      const next = (running.get(panelId) ?? Promise.resolve(false)).catch(() => false).then(() => judge(panelId));
+      const next = (running.get(panelId) ?? Promise.resolve(NO_REPLY)).catch(() => NO_REPLY).then(() => judge(panelId));
       running.set(panelId, next);
       void next.finally(() => { if (running.get(panelId) === next) running.delete(panelId); }).catch(() => undefined);
       return next;

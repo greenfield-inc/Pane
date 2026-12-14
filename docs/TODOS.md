@@ -279,7 +279,7 @@ with its **plan beside it** in a split at half the width.
   will adopt it in a follow-up.
 - **The Session's Overview** is a tab in the split, after the plan, when the
   to-do (or its parent) has a Session on this machine: the same live board as
-  the Session's own [Overview tab](SESSIONS.md#session-sidebar-and-archive).
+  the Session's own [Overview](SESSIONS.md#session-sidebar-and-archive).
 - **To the Session and back.** The agents chip (or Session in the details)
   opens the to-do's Session chat. A bar above the Session's tabs reads
   "← T-12 · Invoice PDFs" with the to-do's status; one click returns to the
@@ -308,7 +308,7 @@ with its **plan beside it** in a split at half the width.
 
 ## In a Session
 
-Every Session's split has a **To-dos** tab after Overview: the top-level
+Every Session's split has a **To-dos** tab, first in it: the top-level
 to-dos its orchestrator asked for (and, in a to-do's own Session, that to-do),
 with live status. Its label shows an amber count while their approvals wait
 on you, each counted once, the same approvals as the sidebar row's count and

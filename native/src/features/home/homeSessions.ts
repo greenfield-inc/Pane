@@ -31,16 +31,9 @@ export interface SessionRow {
   at: number;
 }
 
-/**
- * The last message a Session's own agent finished, as plain text, from hosts that send it. The one
- * place the phone reads the field: `latestMessage` isn't in the shared type until the desktop change lands.
- */
-export function latestMessage(session: OrchestrationSessionRecord): { text: string; at: number | undefined } | undefined {
-  // SAFETY: both fields are checked below before use.
-  const message = (session as { latestMessage?: { text?: unknown; at?: unknown } | null }).latestMessage;
-  if (typeof message?.text !== 'string') return undefined;
-  const text = message.text.replace(/\s+/g, ' ').trim();
-  return text ? { text, at: typeof message.at === 'string' ? timeOf(message.at) : undefined } : undefined;
+/** The last message a Session's own agent finished, from hosts that send it, with its time in epoch ms. */
+export function latestMessage({ latestMessage: message }: OrchestrationSessionRecord): { text: string; at: number | undefined } | undefined {
+  return message?.text ? { text: message.text, at: timeOf(message.at) } : undefined;
 }
 
 /**
