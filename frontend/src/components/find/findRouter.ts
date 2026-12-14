@@ -18,7 +18,8 @@ export interface FindRouteInput<N> {
   activeIsEditable: boolean;
   /** Focus is in a widget with its own Cmd+F (Monaco, the Files tree filter). */
   activeOwnsFind: boolean;
-  targets: Array<{ id: string; root: { contains(other: N): boolean } | null; visible: boolean }>;
+  /** `area`: how much of the window the root covers, for the last fallback. */
+  targets: Array<{ id: string; root: { contains(other: N): boolean } | null; visible: boolean; area?: number }>;
   /** The searchable tab last clicked or focused, if any. */
   lastInteractedId: string | null;
   /** The focused group's active tab. */
@@ -38,10 +39,24 @@ export function resolveFindPanelId<N>(input: FindRouteInput<N>): string | null {
   const isShown = (id: string | null) => id !== null && shown.some(target => target.id === id);
   if (isShown(input.lastInteractedId)) return input.lastInteractedId;
   if (isShown(input.fallbackId)) return input.fallbackId;
-  return null;
+  // Focus is on the sidebar or the body (Approvals just opened, the window brought up from a
+  // notification) and no tab is on screen: search the biggest surface that is.
+  let biggest: (typeof shown)[number] | null = null;
+  for (const target of shown) {
+    if (!biggest || (target.area ?? 0) > (biggest.area ?? 0)) biggest = target;
+  }
+  return biggest?.id ?? null;
 }
 
 let lastInteractedId: string | null = null;
+
+/**
+ * A surface the person just opened counts as the last one they used: an approval column opened
+ * from a card in a chat takes ⌘F, although the last click was on the chat's Open button.
+ */
+export function noteFindInteraction(id: string): void {
+  lastInteractedId = id;
+}
 
 interface Nested {
   parentNode: Nested | null;
@@ -87,6 +102,11 @@ export function isFindRootShown<N extends LaidOut<N>>(element: N | null, hit: (x
 
 const hitTest = (x: number, y: number): Element | null => document.elementFromPoint(x, y);
 
+function areaOf(root: Element | null): number {
+  const rect = root?.getBoundingClientRect();
+  return rect ? rect.width * rect.height : 0;
+}
+
 function targetsInnermostFirst() {
   return innermostFirst(Array.from(getFindTargets(), ([id, target]) => ({ id, target, root: target.root() })));
 }
@@ -117,7 +137,7 @@ function resolveFocusedFindPanelId(): string | null {
     activeIsEditable: isTypingTarget(active, { frames: true, terminals: false }),
     // Monaco has its own find; the Files tree uses Cmd/Ctrl+F as its filter.
     activeOwnsFind: !!active?.closest('.monaco-editor, [data-native-find]'),
-    targets: targetsInnermostFirst().map(({ id: targetId, root }) => ({ id: targetId, root, visible: isFindRootShown(root, hitTest) })),
+    targets: targetsInnermostFirst().map(({ id: targetId, root }) => ({ id: targetId, root, visible: isFindRootShown(root, hitTest), area: areaOf(root) })),
     lastInteractedId,
     fallbackId: focusedGroupActivePanelId(),
   });

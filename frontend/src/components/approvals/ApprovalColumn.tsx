@@ -31,6 +31,7 @@ import { useNow } from '../notify/useNow';
 import { FindBar } from '../find/FindBar';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { approvalFindId, useSurfaceFind } from '../find/surfaceFind';
+import { noteFindInteraction } from '../find/findRouter';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { enterHeld, holdEnterUntilReleased } from './heldEnter';
 import { choiceStep, highlightOf, isChoiceEnter, stepHighlight } from './choiceCursor';
@@ -231,6 +232,8 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
   const expandId = tab && canExpand(tab) ? approvalExpandId(surface, item?.id ?? itemId, tab.key) : undefined;
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
+  // A card opened here (from a chat's card, the list, the pager) is what ⌘F searches next.
+  useEffect(() => { noteFindInteraction(approvalFindId(surface)); }, [surface, itemId]);
 
   if (!item) {
     return (

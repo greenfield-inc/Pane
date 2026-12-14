@@ -4804,3 +4804,39 @@ for (const profilesOn of [false, true]) {
     await expect(button).toHaveAttribute('aria-current', 'page');
   });
 }
+
+test('⌘F after Open on a chat\'s approval card searches the column that opened, not the chat', async ({ page }) => {
+  const base = sessionApprovalsSnapshot();
+  const [, worker] = base.items;
+  const now = Date.now();
+  const items = (['A', 'B'] as const).map((name, at) => ({ ...worker, id: `q-${name}`, title: `Approval ${name} about the lighthouse`, createdAt: now - (30 - at) * 60_000 }));
+  const at = new Date(0).toISOString();
+  const chat = { id: '__orchestration_panel_plans_claude', sessionId: '__orchestration_session_plansterminal__', type: 'chat', title: 'Plan demo · Claude Code',
+    state: { isActive: true, hasBeenViewed: true, customState: { agent: 'claude', launch: { kind: 'new' }, cwd: '/tmp/pane-fixtures', status: 'idle', orchestrationSessionId: 'plans' } },
+    metadata: { createdAt: at, lastActiveAt: at, position: 0 } };
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', at)], [], {
+    notifySnapshot: { ...base, items, queue: items.map(item => item.id) }, initialPanels: [chat],
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  const bar = (id: string) => page.locator(`[data-find-bar="${id}"]`);
+  // The card in the chat is the chat's text: ⌘F there searches the chat, the card included.
+  await page.getByTestId('session-approval-card').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(bar(chat.id).getByRole('textbox', { name: 'Find' })).toBeFocused();
+  await page.keyboard.type('lighthouse');
+  await expect(bar(chat.id)).toContainText('1 of 1');
+  await page.keyboard.press('Escape');
+  await expect(bar(chat.id)).toHaveCount(0);
+
+  // Open puts the card in the column beside the chat; ⌘F then searches that column.
+  await page.getByTestId('session-approval-card-open').click();
+  await expect(page.getByTestId('approval-column').getByTestId('approval-title')).toHaveText(/lighthouse/);
+  await page.keyboard.press('ControlOrMeta+f');
+  const columnInput = bar('approval:session:plans').getByRole('textbox', { name: 'Find' });
+  await expect(columnInput).toBeFocused();
+  await page.keyboard.type('lighthouse');
+  await expect(bar('approval:session:plans')).toContainText(/1 of [1-9]/);
+  await expect(bar(chat.id)).toHaveCount(0);
+});

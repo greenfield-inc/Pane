@@ -728,9 +728,10 @@ async function createWindow() {
     // Forward Pane's hotkeys from webview to renderer (see webviewKeyForwarding.ts).
     // Webviews are separate processes — keyboard events inside them never reach
     // the renderer's window listener where the hotkey system lives. Pane's find
-    // keys (Cmd/Ctrl+F, Cmd/Ctrl+G, Shift+Cmd/Ctrl+G) are taken from browser
-    // tabs only, and Escape only while that tab's find bar is open; the Docs
-    // dialog webview and every other key stay with the page.
+    // keys (Cmd/Ctrl+F, Cmd/Ctrl+G, Shift+Cmd/Ctrl+G) are taken from every
+    // page but the Docs dialog's (browser tabs, an approval's pages), and Escape
+    // only while a browser tab's find bar is open; every other key stays with
+    // the page.
     // A page keeps the first step of a two-step key (⌘K is many sites' search);
     // this remembers it so ⌘K ⌘M still reaches Pane (D-250).
     // Clicks inside a page never reach Pane's DOM, so the split it sits in
@@ -740,6 +741,7 @@ async function createWindow() {
       if (context) mainWindow?.webContents.send('browser-panel:page-focused', { panelId: context.panelId });
     });
     const keySequence = createWebviewSequenceState();
+    const isDocsGuest = wvContents.session === session.fromPartition(DOCS_BROWSER_PARTITION);
     const zoomer = pageZoomer(wvContents);
     zoomer.onChange(zoom => {
       const context = webviewContextMap.get(wvContents.id);
@@ -758,6 +760,8 @@ async function createWindow() {
       const forwarded = webviewKeysToForward(input, {
         config: configManager.getConfig(),
         isBrowserTab,
+        // An approval's linked page or web page has no find of its own: Pane's find searches it.
+        paneFind: isBrowserTab || !isDocsGuest,
         findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
