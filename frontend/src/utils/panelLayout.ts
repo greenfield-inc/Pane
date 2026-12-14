@@ -226,7 +226,10 @@ export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activa
     : splitGroup(root, primary.id, panelId, 'row', true);
 }
 
-/** The id of a Session's Overview tab, which has no panel record: Pane draws it, so it never closes. */
+/**
+ * The id that asks a Session to show its Overview, which has no panel record: it opens the Session's sidebar there.
+ * Layouts saved when the Overview was a tab in the split still hold it; `reconcile` drops it.
+ */
 export function sessionOverviewTabId(sessionId: string): string {
   return `session-overview:${sessionId}`;
 }
@@ -252,26 +255,9 @@ export function placeLeadingSideTab(root: PanelLayoutNode, panelId: string, besi
   return insert(root);
 }
 
-/** A Session's To-dos tab (T-23): a permanent tab after its Overview, with no panel record either. */
+/** A Session's To-dos tab (T-23): a permanent tab in its right split, with no panel record. */
 export function sessionTodosTabId(sessionId: string): string {
   return `session-todos:${sessionId}`;
-}
-
-/**
- * Put a tab right after `afterId`, in that tab's group, keeping the tab selected there. A tab already in
- * the layout stays where the person put it; without `afterId` in the layout, nothing changes.
- */
-export function placeTabAfter(root: PanelLayoutNode, panelId: string, afterId: string): PanelLayoutNode {
-  if (allPanelIds(root).includes(panelId)) return root;
-  const host = findGroupContainingPanel(root, afterId);
-  if (!host) return root;
-  const insert = (node: PanelLayoutNode): PanelLayoutNode => {
-    if (node.type !== 'group') return { ...node, children: node.children.map(insert) };
-    if (node.id !== host.id) return node;
-    const at = node.panelIds.indexOf(afterId) + 1;
-    return { ...node, panelIds: [...node.panelIds.slice(0, at), panelId, ...node.panelIds.slice(at)] };
-  };
-  return insert(root);
 }
 
 /**

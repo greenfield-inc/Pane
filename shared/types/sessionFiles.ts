@@ -29,3 +29,19 @@ export interface SessionFilesResult {
   /** Newest first; those with no `addedAt` come last. */
   files: SessionFile[];
 }
+
+/** Takes a listed file's `path` and SessionFilePreviewOptions. Ask the machine the file is on: `elsewhere` entries have no preview here. */
+export const SESSION_FILE_PREVIEW_CHANNEL = 'autopilot:doc-preview';
+
+export interface SessionFilePreviewOptions {
+  /** The entry's `approval`, as for `autopilot:read-doc`. */
+  approval?: string;
+  /** Draw a page for a dark screen. */
+  dark?: boolean;
+}
+
+/**
+ * `image`: a PNG or JPEG data URL of at most 200 KB that covers a 171 × 128 point tile at 3x; crop it from the top.
+ * `none`: draw an icon. `busy`: the computer ran out of time, so asking again may give a picture.
+ */
+export type SessionFilePreview = { kind: 'image'; dataUrl: string } | { kind: 'none'; busy?: true };
