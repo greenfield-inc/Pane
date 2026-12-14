@@ -11,6 +11,15 @@ const snap = (sessionId: string, panelId: string, revision: number, count: numbe
     transcript: { panelId, generation: 1, revision, start: 0, messages: Array.from({ length: count }, (_, index) => msg(index)) } },
 });
 const listing = (sessions: Record<string, number>) => ({ build: { state: { machineId: 'build', sync: 'live' as const, lastSeenAt: null, sessionCount: Object.keys(sessions).length }, sessions } });
+type HostChat = ReturnType<typeof snap>['chat'];
+/** Chat `rp` in conversation run `generation`, as a host read answers it. */
+const chatAt = (generation: number, count: number, revision = 5) => {
+  const { chat } = snap('b', 'rp', revision, count);
+  return { ...chat, generation, transcript: { ...chat.transcript, generation } };
+};
+const peekAnswer = (chat: HostChat) => ({ success: true, data: { view: null, panels: [], layout: null, chat } });
+/** The host's live view of chat `rp`, which carries no messages. */
+const hearView = (chat: HostChat) => chatListeners.forEach(listener => listener({ machineId: 'build', channel: 'chat-tab:view', payload: { ...chat, transcript: undefined } }));
 /** The host's live event for message `index` of chat `rp`, at `revision`. */
 const event = (index: number, revision: number) => ({ machineId: 'build', channel: 'chat-tab:event', payload: { panelId: 'rp', generation: 1, revision, index, change: { type: 'append', id: `m${index}`, role: 'assistant', part: { type: 'text', text: 'x' } } } });
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -112,6 +121,56 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(machineRead).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['answers the old conversation', () => peekAnswer(chatAt(1, 3))],
+    ['fails', () => ({ success: false, error: 'nope' })],
+  ])('a clear during a read that a gap started never brings the old conversation back when that read %s', async (_case, first) => {
+    const { viewer } = await shown(5, 3);
+    const answers = [first(), peekAnswer(chatAt(2, 0, 0))];
+    machineRead.mockImplementation((machineId: string) => {
+      const data = answers.shift();
+      return new Promise(resolve => setTimeout(() => resolve({ machineId, data }), 300));
+    });
+    chatListeners.forEach(listener => listener(event(5, 9)));
+    await tick(100);
+    const seen: Array<number | undefined> = [];
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    viewer.subscribe(() => { seen.push(viewer.snapshot().view?.generation); });
+    await tick(5000);
+
+    expect(seen).not.toContain(1);
+    expect(viewer.snapshot().view?.generation).toBe(2);
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 2, messages: [] });
+    expect(machineRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('a clear whose host read fails keeps the new conversation, and follows it from its first message', async () => {
+    const { viewer, remote, useMachineMirrorStore } = await shown(5, 3);
+    machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(2000);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 2, status: 'idle' });
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 2, messages: [] });
+    expect(machineRead).toHaveBeenCalledTimes(1);
+
+    const first = event(0, 1);
+    chatListeners.forEach(listener => listener({ ...first, payload: { ...first.payload, generation: 2 } }));
+    await tick(50);
+    expect(viewer.snapshot().transcript?.messages.map(message => message.id)).toEqual(['m0']);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+
+    // The mirror's copy of the new conversation wins over an older host read, though its revisions start again.
+    remote.useRemoteSessionView.setState(state => {
+      const key = remote.remoteSessionKey('build', 'b');
+      // SAFETY: the store reads only the chat of a held read; this fixture has it.
+      return { entries: { ...state.entries, [key]: { ...state.entries[key], read: peekAnswer(chatAt(1, 3, 9)).data as never } } };
+    });
+    mirrorSession.mockResolvedValue({ ...snap('b', 'rp', 12, 1), chat: chatAt(2, 1, 1) });
+    useMachineMirrorStore.setState({ listings: listing({ b: 12 }) });
+    await tick(50);
+    expect(remote.heldRemoteChat(remote.cachedRemoteSession('build', 'b'))?.generation).toBe(2);
+  });
+
   it('a chat whose host no longer answers shows what is held and reads no more (reread loop)', async () => {
     const { remote, viewer } = await shown(5, 3);
     machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));
@@ -119,8 +178,8 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     const answer = client.get;
     // Reads past the tenth stay unanswered, so a loop fails here instead of hanging.
     const get = vi.spyOn(client, 'get').mockImplementation((...args) => get.mock.calls.length > 10 ? new Promise(() => undefined) : answer(...args));
-    // A newer run is heard, but the host's read fails, so only the older held copy can answer.
-    chatListeners.forEach(listener => listener({ machineId: 'build', channel: 'chat-tab:view', payload: { ...snap('b', 'rp', 0, 0).chat, generation: 2, transcript: undefined } }));
+    // A newer run with messages is heard, but the host's read fails, so only the older held copy has any to show.
+    hearView(chatAt(2, 3));
     await tick(2000);
 
     expect(get.mock.calls.length).toBeLessThanOrEqual(2);
