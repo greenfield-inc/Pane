@@ -39,6 +39,82 @@ describe("an approval's Explainer page", () => {
     expect(html).not.toMatch(/<script/iu);
   });
 
+  describe('as a TL;DR for someone who never saw the work', () => {
+    const textOf = async (item: NotifyItem) => {
+      const page = await summaryPage(item);
+      const html = page.kind === 'template' ? page.html : '';
+      return html.replace(/<head>[\s\S]*?<\/head>/u, '').replace(/<[^>]+>/gu, ' ').replace(/\s+/gu, ' ');
+    };
+    // The card in the person's screenshot (2026-12-10): a worker's title and two labels, nothing else.
+    const bare: NotifyItem = {
+      id: 'in-1', ui: 'options', state: 'waiting', createdAt: Date.UTC(2026, 11, 10, 23, 38), originKind: 'worker',
+      title: 'Raise 349644140 and 349644141 to P1, or keep P2?',
+      choices: [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }],
+      source: { name: 'sync-runbooks', agent: 'Claude', paneId: 'wp', panelId: 'w1', session: { id: 's', name: 'Ops', paneId: 'p' } },
+    };
+
+    it('says once what the asker left out, and where its own words are, instead of an empty table', async () => {
+      const text = await textOf(bare);
+      expect(text).toContain('The agent that asked sent only the question and its options: no background, no consequence for any option and no recommendation. What it wrote is in its tab: sync-runbooks (Claude).');
+      expect(text).not.toContain('No consequence was sent.');
+      expect(text).not.toContain('No recommendation was sent.');
+      expect(text.split(bare.title)).toHaveLength(2);
+      expect(text.indexOf('What it wrote is in its tab')).toBeLessThan(text.indexOf('Raise to P1'));
+      expect(text).toContain('Raise to P1 Keep P2, resolve the thread');
+    });
+
+    it('names only what is missing', async () => {
+      const text = await textOf({ ...bare, context: 'The release-bot monitors are P2 and page nobody overnight.' });
+      expect(text).toContain('The agent that asked sent no consequence for any option and no recommendation. What it wrote');
+      expect(text).not.toContain('no background');
+      expect(await textOf({ ...bare, ui: 'ask', choices: undefined })).toContain('The agent that asked sent no background. What it wrote is in its tab');
+    });
+
+    it('points to no tab when the asker has none, and says nothing is missing on a card Pane wrote itself', async () => {
+      const outside = await textOf({ ...bare, originKind: 'agent', source: { name: 'scripts', agent: 'Claude' } });
+      expect(outside).toContain('and no recommendation. ');
+      expect(outside).not.toContain('in its tab');
+      expect(await textOf({ ...bare, originKind: 'pane', source: { name: 'Pane', agent: 'Pane' } })).not.toContain('The agent that asked');
+    });
+
+    it('reads top to bottom: what it is about, the pick and its reason, what the other option leads to, where to read more', async () => {
+      const text = await textOf({
+        ...bare,
+        context: 'The release-bot health monitors are P2 and page nobody, so an outage overnight posts no sync alerts until morning.\n\nThe PR is a draft until this is settled.',
+        choices: [{ label: 'Raise to P1', detail: 'On-call is paged on weekdays 08:00 to 20:00 ET.', recommended: true }, { label: 'Keep P2, resolve the thread', detail: 'The thread is resolved with the decision recorded.' }],
+        links: [{ label: 'PR #411', url: 'https://github.com/o/r/pull/411' }],
+      });
+      const order = ['page nobody', 'The PR is a draft', 'Pick: Raise to P1 On-call is paged', 'Keep P2, resolve the thread : The thread is resolved', 'Read more', 'The asking tab : sync-runbooks (Claude)', 'PR #411 : https://github.com/o/r/pull/411'].map(part => text.indexOf(part));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(order[0]).toBeGreaterThan(-1);
+      expect(text).not.toContain('The agent that asked');
+    });
+
+    it("shows the asker's last message as its own words, as text, after the decision, and no longer says it sent no background", async () => {
+      const at = new Date(2026, 11, 10, 18, 38).getTime();
+      const item = { ...bare, askerWords: { text: '- **The open finding:** the monitors are P2.\n- <img src=x onerror=alert(1)> Raise to P1: I add @oncall.', at } };
+      const page = await summaryPage(item);
+      const html = page.kind === 'template' ? page.html : '';
+      expect(html).toContain('<div class="said">- **The open finding:** the monitors are P2.\n- &lt;img src=x onerror=alert(1)&gt; Raise to P1: I add @oncall.</div>');
+      expect(html).not.toContain('<img');
+      const text = await textOf(item);
+      expect(text).toContain('In the agent’s own words The last message Claude wrote in its tab (sync-runbooks) before it asked, copied at 18:38. Pane did not write or check it, and it may be about earlier work.');
+      expect(text).toContain('The agent that asked sent no consequence for any option and no recommendation.');
+      expect(text).not.toContain('no background');
+      expect(text.indexOf('Keep P2, resolve the thread')).toBeLessThan(text.indexOf('In the agent’s own words'));
+      expect(await textOf({ ...item, askerWords: { ...item.askerWords, truncated: true } })).toContain('It was long, so this is its end.');
+      // The message that ended the turn it asked in was written with the question, so it carries no such caution.
+      const after = await textOf({ ...item, askerWords: { ...item.askerWords, turnEnd: true } });
+      expect(after).toContain('In the agent’s own words The message Claude wrote in its tab (sync-runbooks) as it asked, copied at 18:38. Pane did not write or check it.');
+      expect(after).not.toContain('earlier work');
+    });
+
+    it('shows a subtitle of several paragraphs paragraph by paragraph, escaped', async () => {
+      const page = await summaryPage({ ...bare, context: 'First <b>part</b>.\n\nSecond part.' });
+      expect(page.kind === 'template' && page.html).toContain('<p class="lede">First &lt;b&gt;part&lt;/b&gt;.</p><p class="lede">Second part.</p>');
+    });
+  });
+
   it("styles Pane's page with the example page's own style sheet", () => {
     const example = fs.readFileSync(path.join(__dirname, '../../../../docs/approval-page.html'), 'utf8');
     expect(/<style>\n([\s\S]*?)<\/style>/u.exec(example)?.[1], 'Copy the style between docs/approval-page.html and approvalPageStyle.ts').toBe(APPROVAL_PAGE_STYLE);

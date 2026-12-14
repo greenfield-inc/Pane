@@ -233,6 +233,167 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, 'in-1')?.decision).toBe('D-147');
   });
 
+  describe("the asker's own words (D-2, 2026-12-10)", () => {
+    const said = 'The release-bot monitors are P2 and page nobody, so an outage overnight posts no sync alerts until morning.';
+    let reads: string[];
+    const reading = () => queueWith({ askerWords: async (source) => { reads.push(source.panelId ?? ''); return { text: said }; } });
+    beforeEach(() => { reads = []; });
+
+    it('are copied once when a tab asks, kept on the approval, and not read again after a restart', async () => {
+      const queue = reading();
+      void queue.ask({ question: ask('Q-1: raise the monitors to P1?'), source: orchestrator, id: 'a1' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'a1')?.askerWords).toEqual({ text: said, at: Date.now() - 1 });
+      // The same tab asking the same thing again joins its card: the words stay the first ones.
+      void queue.ask({ question: ask('Q-1: raise the monitors to P1?'), source: orchestrator });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual(['orch']);
+      queue.dispose();
+      const after = reading();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(after, 'a1')?.askerWords?.text).toBe(said);
+      expect(reads).toEqual(['orch']);
+    });
+
+    it("are a worker's when it reports blocked, and stay its own when the orchestrator relays", async () => {
+      const queue = reading();
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+      await vi.advanceTimersByTimeAsync(1);
+      void queue.ask({ relays: 'in-1', question: ask('Q-39: run the script?'), source: orchestrator });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual(['w1']);
+      expect(item(queue, 'in-1')?.askerWords?.text).toBe(said);
+    });
+
+    it('are not copied for a question asked before this start, an asker with no tab, a card with its own page, or an update', async () => {
+      const queue = reading();
+      // Carded from the inbox at a later start: its tab has moved on since it asked.
+      queue.addWorkerQuestion({ id: 'in-old', question: 'Q-2: run?', source: worker, at: Date.now() - 5 * 60_000 });
+      void queue.ask({ question: ask('Ship it?'), source: outside, id: 'a2' });
+      void queue.ask({ question: { ...ask('Q-3: merge?'), summaryPage: '/w/explainer.html' }, source: orchestrator, id: 'a3' });
+      void queue.ask({ question: { ui: 'info', title: 'Deployed' }, source: orchestrator, id: 'a4' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual([]);
+      void queue.ask({ question: ask('Q-4: deploy?'), source: orchestrator, id: 'a5' });
+      await vi.advanceTimersByTimeAsync(1);
+      void queue.update({ paneId: 'sp', panelId: 'orch' }, 'a5', { asked: 'Why?', whatChanged: 'Added why.', context: 'Because.' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reads).toEqual(['orch']);
+    });
+
+    describe('when the asker writes its story after it asks', () => {
+      const before = 'Reporting blocked to the orchestrator.';
+      let now: string | undefined;
+      const telling = () => queueWith({ askerWords: async (source) => { reads.push(source.panelId ?? ''); return now ? { text: now } : undefined; } });
+      beforeEach(() => { now = before; });
+
+      it('takes the message that ends the asking turn in place of the one before it, once', async () => {
+        const queue = telling();
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: raise the monitors to P1?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(before);
+        // `runpane report` returned, and the worker ended its turn with the whole story.
+        now = said;
+        await vi.advanceTimersByTimeAsync(20_000);
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords).toEqual({ text: said, at: Date.now() - 1, turnEnd: true });
+        // A later turn is other work: the card keeps what was written with the question.
+        now = 'Tests pass on the other branch.';
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(said);
+        expect(reads).toEqual(['w1', 'w1']);
+      });
+
+      it('takes it when the tab had written nothing before it asked', async () => {
+        now = undefined;
+        const queue = telling();
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        now = said;
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords).toMatchObject({ text: said, turnEnd: true });
+      });
+
+      it('waits for the next prompt when the tab reads as idle with nothing new written', async () => {
+        const queue = telling();
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords).toEqual({ text: before, at: Date.now() - 2 });
+        now = said;
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(said);
+      });
+
+      it('keeps the first words once the card is answered, for another tab, or long after it asked', async () => {
+        const queue = telling();
+        void queue.ask({ question: ask('Q-1: raise?'), source: orchestrator, id: 'a1' });
+        queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(1);
+        now = said;
+        // An open call's turn ends only with its answer: what it writes then is about the answer.
+        queue.run({ type: 'answer', id: 'a1', answer: { text: 'Yes' } });
+        queue.askerTurnEnded('orch');
+        queue.askerTurnEnded('someone-else');
+        await vi.advanceTimersByTimeAsync(11 * 60_000);
+        queue.askerTurnEnded('w1');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(item(queue, 'a1')?.askerWords?.text ?? before).toBe(before);
+        expect(item(queue, 'in-1')?.askerWords?.text).toBe(before);
+      });
+    });
+
+    it('leave the approval as it is when the tab has nothing to read or reading fails', async () => {
+      const queue = queueWith({ askerWords: async (source) => { if (source.panelId === 'w1') throw new Error('no transcript'); return undefined; } });
+      void queue.ask({ question: ask('Q-1: raise?'), source: orchestrator, id: 'a1' });
+      queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(item(queue, 'a1')).toMatchObject({ state: 'waiting' });
+      expect(item(queue, 'a1')?.askerWords).toBeUndefined();
+      expect(item(queue, 'in-1')?.askerWords).toBeUndefined();
+    });
+  });
+
+  describe("a relay keeps the worker's background", () => {
+    const asked = { id: 'in-1', question: 'Q-39: run?', source: worker, at: 0, context: 'The migration is written and tested on a copy; running it locks the orders table for about a minute.', summaryPage: '/w/explainer.html', statusFile: '/w/status.json',
+      choices: [{ label: 'Run', detail: 'Applies it now, during the quiet hour.', recommended: true }, { label: 'Stop', detail: 'Leaves the table as it is; the release waits.', short: 'Stop' }] };
+    const relayed = (question: NotifyQuestion) => {
+      const queue = queueWith();
+      queue.addWorkerQuestion({ ...asked, at: Date.now() });
+      void queue.ask({ relays: 'in-1', question, source: orchestrator });
+      return item(queue, 'in-1');
+    };
+
+    it('when the relay gives a title only: the subtitle, each consequence, the pick and the Explainer page stay', () => {
+      // A request decoded from the CLI carries the fields it did not give as undefined.
+      expect(relayed({ ui: 'options', title: 'Q-39: run the migration tonight?', context: undefined, choices: undefined, links: undefined, summaryPage: undefined })).toMatchObject({
+        title: 'Q-39: run the migration tonight?', ui: 'options', context: asked.context, choices: asked.choices, summaryPage: '/w/explainer.html', statusFile: '/w/status.json',
+      });
+    });
+
+    it('when the relay asks in words: the worker\'s buttons stay', () => {
+      expect(relayed({ ui: 'ask', title: 'Q-39: run the migration tonight?' })).toMatchObject({ ui: 'options', choices: asked.choices, context: asked.context });
+    });
+
+    it('when the relay gives an empty subtitle: the worker\'s stays', () => {
+      expect(relayed({ ui: 'ask', title: 'Q-39: run?', context: '  ' })?.context).toBe(asked.context);
+    });
+
+    it('when the relay repeats the options as bare labels: each keeps its consequence, and the pick stays', () => {
+      expect(relayed({ ui: 'options', title: 'Q-39: run?', choices: [{ label: 'Run' }, { label: 'Stop' }, { label: 'Ask me tomorrow' }] })?.choices).toEqual([...asked.choices, { label: 'Ask me tomorrow' }]);
+    });
+
+    it("the relay's own consequence and pick win over the worker's", () => {
+      expect(relayed({ ui: 'options', title: 'Q-39: run?', choices: [{ label: 'Run', detail: 'Locks orders for a minute.' }, { label: 'Stop', recommended: true }] })?.choices)
+        .toEqual([{ label: 'Run', detail: 'Locks orders for a minute.' }, { label: 'Stop', detail: 'Leaves the table as it is; the release waits.', short: 'Stop', recommended: true }]);
+    });
+  });
+
   it("a relay call that ends lets go of the worker's card, which keeps waiting and still answers the worker", async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });

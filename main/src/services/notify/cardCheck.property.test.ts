@@ -6,8 +6,9 @@ import type { NotifyChoice, NotifySubQuestion } from '../../../../shared/types/n
 import { assertCard, bareIds, checkCard, type CardFields } from './cardCheck';
 import { assertCompact, compactWarnings } from './compactCheck';
 
-// An approval card is refused for two mistakes only (a title over 160 characters or on two lines,
-// and two recommended options in one question), and its small text for phones is one line within
+// An approval card is refused for three mistakes only (a title over 160 characters or on two lines,
+// two recommended options in one question, and buttons with no subtitle, no consequence and no
+// page), and its small text for phones is one line within
 // 40, 80 and 12 characters whoever wrote it. These hold both to cards of any shape.
 
 const TEXT = [
@@ -46,8 +47,8 @@ function refusalCode(card: CardFields): string | undefined {
 }
 
 describe('checkCard, for a card of any shape', () => {
-  it('refuses a title past 160 characters or with a line break, and two recommended options in a question, and nothing else', async () => {
-    const refused = { title: 0, recommended: 0, none: 0 };
+  it('refuses a title past 160 characters or with a line break, two recommended options in a question, and a bare card, and nothing else', async () => {
+    const refused = { title: 0, recommended: 0, bare: 0, none: 0 };
     await forAll({
       runs: 600,
       seed: 0xca4d,
@@ -66,17 +67,22 @@ describe('checkCard, for a card of any shape', () => {
     }, (card) => {
       // Several questions replace the card's own choices.
       const questions = card.questions?.length ? card.questions.map(question => question.choices) : [card.choices ?? []];
+      // Buttons with nothing to decide from: no subtitle and no consequence (these cards have no page).
+      const buttons = Boolean(card.questions?.length || card.choices?.length);
+      const bare = buttons && !card.context?.trim() && !questions.some(asked => asked.some(choice => choice.detail?.trim()));
       const expected = hasBreak(card.title) || codePoints(card.title) > 160
         ? 'ERR_NOTIFY_TITLE'
-        : questions.some(asked => asked.filter(choice => choice.recommended).length > 1) ? 'ERR_NOTIFY_RECOMMENDED' : undefined;
+        : questions.some(asked => asked.filter(choice => choice.recommended).length > 1) ? 'ERR_NOTIFY_RECOMMENDED'
+          : bare ? 'ERR_NOTIFY_BARE' : undefined;
       const check = checkCard(card);
       assertSame(check.refusal?.code, expected, 'the refusal');
       assertSame(refusalCode(card), expected, 'what assertCard throws');
       if (check.refusal) assertSame(check.warnings, [], 'the warnings beside a refusal');
-      refused[expected === 'ERR_NOTIFY_TITLE' ? 'title' : expected ? 'recommended' : 'none'] += 1;
+      refused[expected === 'ERR_NOTIFY_TITLE' ? 'title' : expected === 'ERR_NOTIFY_RECOMMENDED' ? 'recommended' : expected ? 'bare' : 'none'] += 1;
     });
     // The cards did land on every side of the rules.
     expect(Math.min(refused.title, refused.recommended, refused.none)).toBeGreaterThan(40);
+    expect(refused.bare).toBeGreaterThan(5);
   }, PROPERTY_TEST_TIMEOUT_MS);
 });
 

@@ -109,7 +109,8 @@ export function todoQuestionCard(input: TodoQuestionInput): TodoQuestionCardResu
   let fields: CardFields = { title, context, choices: card.choices, questions: card.questions };
   const warnings: string[] = [];
   if (hasCardFields(input.card)) {
-    const admitted = admitCard(fields, { tidy: false, files: input.files });
+    // The question in full is on Pane's own Explainer, so buttons without a subtitle still have their background.
+    const admitted = admitCard(fields, { tidy: false, files: input.files, background: summarySections.length > 0 });
     // A to-do question can't carry links or an Explainer page (todos ask and --escalate take only
     // --title, --context and --choices or --questions), and Pane writes its Explainer from the full
     // text: the explainer warning would ask for something the asker can't give.

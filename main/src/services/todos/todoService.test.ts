@@ -521,7 +521,7 @@ describe('TodoService', () => {
     it('types a pick with a note as both, and several questions’ picks in order (review F-1)', async () => {
       const todo = await service.create({ title: 'Ask me' }, person);
       host.panels.set('w1', { name: 'implementer', sessionId: 's1', orchestrator: false });
-      await service.ask(todo.number, 'Bundle or split?', { kind: 'agent', panelId: 'w1' }, { choices: [{ label: 'Bundle both' }, { label: 'Split them' }] });
+      await service.ask(todo.number, 'Bundle or split?', { kind: 'agent', panelId: 'w1' }, { choices: [{ label: 'Bundle both', detail: 'One release carries both fixes.' }, { label: 'Split them', detail: 'The second fix waits a week.' }] });
       host.cards[0].answer({ reply: 'Only after the smoke test', picks: ['Bundle both'] });
       await settle();
       await service.flush();

@@ -32,6 +32,37 @@ describe('checking an approval card', () => {
     expect(refusal?.message).toContain('Second?');
   });
 
+  describe('a bare card: buttons with no subtitle, no consequence on any option and no page (D-1, 2026-12-10)', () => {
+    const labels = [{ label: 'Raise to P1' }, { label: 'Keep P2, resolve the thread' }];
+    const title = 'Raise the release-bot monitors to P1, or keep P2?';
+
+    it('is refused, saying what the person would have seen and what to add', () => {
+      const { refusal } = checkCard({ title, choices: labels });
+      expect(refusal?.code).toBe('ERR_NOTIFY_BARE');
+      expect(refusal?.message).toContain('no subtitle, no consequence on any option and no page');
+      expect(refusal?.message).toContain('was not posted');
+      expect(refusal?.next).toMatch(/--context.*"detail"/u);
+      expect(checkCard({ title: 'Two things', questions: [{ title: 'First?', choices: labels }, { title: 'Second?', choices: labels }] }).refusal?.code).toBe('ERR_NOTIFY_BARE');
+    });
+
+    it('is posted, with its warnings, once it has any one of them', () => {
+      expect(checkCard({ title, choices: labels, context: subtitle }).refusal).toBeUndefined();
+      expect(checkCard({ title, choices: [{ label: 'Raise to P1', detail: 'On-call is paged on weekdays.' }, labels[1]] }).refusal).toBeUndefined();
+      expect(checkCard({ title, choices: labels, summaryPage }).refusal).toBeUndefined();
+      expect(checkCard({ title, choices: labels, links: [{ label: 'Plan', path: '/Users/me/q/plan.html' }] }).refusal).toBeUndefined();
+      expect(checkCard({ title: 'Two things', questions: [{ title: 'First?', why: 'Old emails use it.', choices: labels }, { title: 'Second?', choices: labels }] }).refusal).toBeUndefined();
+      expect(checkCard({ title, choices: labels, context: subtitle }).warnings).toContainEqual(expect.stringMatching(/^Some options have no consequence/u));
+    });
+
+    it('is not a card without buttons, one whose background Pane shows itself, or the fields of an update alone', () => {
+      expect(checkCard({ title: 'Which region should the replica go in?' }).refusal).toBeUndefined();
+      expect(checkCard({ title, choices: labels }, { background: true }).refusal).toBeUndefined();
+      expect(checkCard({ title, choices: labels }, { partial: true }).refusal).toBeUndefined();
+      // A link that is not a page explains nothing.
+      expect(checkCard({ title, choices: labels, links: [{ label: 'brief.md', path: '/Users/me/q/brief.md' }] }).refusal?.code).toBe('ERR_NOTIFY_BARE');
+    });
+  });
+
   it('warns, without refusing, on a 120-character title and a card with no subtitle', () => {
     const result = checkCard({ summaryPage, title: `${'word '.repeat(23)}ok?`, choices });
     expect(result.refusal).toBeUndefined();

@@ -55,6 +55,15 @@ describe('to-do question cards (T-147)', () => {
     expect(() => todoQuestionCard({ question: 'Q?', card: { title: 'Pick one', choices: twice }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_RECOMMENDED' }));
   });
 
+  it('refuses a bare card as notify does (D-1): buttons on the question alone, with no subtitle and no consequence', () => {
+    const labels = [{ label: 'EUR' }, { label: 'USD' }];
+    expect(() => todoQuestionCard({ question: 'Which currency?', card: { choices: labels }, files: NO_FILES })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_BARE' }));
+    // Any one of a subtitle or a consequence posts it, and so does an escalation, whose text Pane shows in full.
+    expect(todoQuestionCard({ question: 'Which currency?', card: { choices: labels, context: 'Invoices go out Monday and the EU customers asked for euros.' }, files: NO_FILES }).choices).toEqual(labels);
+    expect(todoQuestionCard({ question: 'Which currency?', card: { choices: [{ label: 'EUR', detail: 'EU customers pay no conversion fee.' }, { label: 'USD' }] }, files: NO_FILES }).choices).toHaveLength(2);
+    expect(todoQuestionCard({ question: 'Which currency?', card: { choices: labels }, escalation: { by: 'Billing orchestrator', text: 'The plan names neither currency.' }, files: NO_FILES }).choices).toEqual(labels);
+  });
+
   it('warns as notify warns: no subtitle, no recommendation, options without a consequence', () => {
     const card = todoQuestionCard({ question: 'Which currency?', card: { title: 'Which currency should invoices use?', choices: [{ label: 'EUR' }, { label: 'USD' }] }, files: NO_FILES });
     expect(card.warnings).toEqual([
