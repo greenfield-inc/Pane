@@ -154,7 +154,7 @@ export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setSh
         <View style={[styles.nameRow, large && styles.nameRowLarge]}>
           <Text variant="rowTitle">Name</Text>
           <HintedField testID="new-pane-name" accessibilityLabel="Pane name" value={draft.name} editable={!busy} hint={suggested || 'pane-name'} variant="rowTitle"
-            autoCapitalize="none" autoCorrect={false} returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
+            code returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
             frame={large ? null : styles.fill} style={large ? styles.nameInputLarge : styles.nameInput} />
         </View>
       </ListSection>

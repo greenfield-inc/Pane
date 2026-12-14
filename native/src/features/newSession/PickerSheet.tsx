@@ -1,7 +1,7 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
@@ -39,6 +39,8 @@ type Row = { key: string; heading: string } | { key: string; option: PickerOptio
 
 const ROW = 58;
 const HEADING = 34;
+/** Room left under the field being typed in. */
+const FIELD_GAP = 12;
 
 /** One choice from a list, over New: a title, a search when the list can be long, and its groups. */
 export function PickerSheet({ testID, title, visible, onClose, options, selected, onPick, search, empty, footer }: PickerSheetProps) {
@@ -48,10 +50,17 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
   const large = useLargeText();
   const textSize = useTextSizeKey();
   const list = useRef<LegendListRef>(null);
-  const typingBelow = useRef(false);
-  // A sheet closed while its field is typed in never hears the field's blur.
-  useEffect(() => { if (!visible) typingBelow.current = false; }, [visible]);
+  const belowView = useRef<View>(null);
   const [belowHeight, setBelowHeight] = useState(0);
+  // The keyboard makes the list shorter: a field below it that is typed in is scrolled to, not the words under it.
+  const showField = () => {
+    const below = belowView.current;
+    if (!below) return;
+    // The search isn't inside what is below: its measure fails and nothing moves.
+    TextInput.State.currentlyFocusedInput()?.measureLayout(below, (_x, top, _width, fieldHeight) => {
+      void list.current?.scrollToEnd({ animated: false, viewOffset: Math.max(0, belowHeight - top - fieldHeight - FIELD_GAP) });
+    }, () => undefined);
+  };
   const [query, setQuery] = useState('');
   const close = () => {
     setQuery('');
@@ -75,7 +84,7 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
           <View style={[styles.search, { backgroundColor: colors.surfaceRaised, borderRadius: theme.radius.lg }]}>
             <Icon ios="magnifyingglass" android="search" size={16} />
             <HintedField testID={`${testID}-search`} accessibilityLabel={search.placeholder} hint={search.placeholder} value={query} onChangeText={setQuery}
-              autoCapitalize="none" autoCorrect={false} frame={styles.searchField} style={styles.searchInput} />
+              code frame={styles.searchField} style={styles.searchInput} />
           </View>
         ) : null}
         {rows.length > 0 ? (
@@ -89,10 +98,9 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
             keyboardShouldPersistTaps="handled"
             // A list in a sheet needs a set height.
             style={[styles.list, { height: Math.min(full + (scrollsBelow ? belowHeight : 0), height * 0.5) }]}
-            // The keyboard makes the list shorter: the field being typed in stays in view.
-            onLayout={() => { if (typingBelow.current) void list.current?.scrollToEnd({ animated: false }); }}
+            onLayout={showField}
             ListFooterComponent={scrollsBelow ? (
-              <View testID={`${testID}-below`} onLayout={({ nativeEvent }) => setBelowHeight(nativeEvent.layout.height)} onFocus={() => { typingBelow.current = true; }} onBlur={() => { typingBelow.current = false; }}>{below}</View>
+              <View ref={belowView} testID={`${testID}-below`} onLayout={({ nativeEvent }) => setBelowHeight(nativeEvent.layout.height)}>{below}</View>
             ) : undefined}
             renderItem={({ item }) => ('heading' in item
               ? <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.heading}>{item.heading}</Text>

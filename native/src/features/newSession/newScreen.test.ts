@@ -21,10 +21,12 @@ const phone = vi.hoisted(() => ({
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
-  /** A sheet's list: its height, and what scrolls at its end. */
-  list: {} as { height?: number; laidOut?: () => void; below?: ViewProps },
-  /** Every line of text New drew. */
-  said: [] as unknown[], others: [] as Partial<Machine>[],
+  /** The field with the keyboard: where it sits in the view it is measured in. */
+  focused: null as { measureLayout: (view: object, done: (...box: number[]) => void) => void } | null,
+  /** A sheet's list: its height, how far from its end it was scrolled, and what scrolls at its end. */
+  list: {} as { height?: number; fromEnd?: number; laidOut?: () => void; below?: ViewProps },
+  /** Every line of text New drew, and the style each was last drawn with. */
+  said: [] as unknown[], styles: new Map<unknown, object>(), others: [] as Partial<Machine>[],
   send(_machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
     return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, args, answer, repeatable }); });
   },
@@ -37,7 +39,7 @@ vi.mock('react-native', async () => ({
     useImperativeHandle(ref, () => ({ scrollToEnd: () => { phone.ends += 1; } }));
     phone.grew = onContentSizeChange;
     return createElement(Scrolls, { value: true }, createElement('RCTView', { testID }, children));
-  }, TextInput: (props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, Pressable: (await import('@/testing/touch')).Pressable,
+  }, TextInput: Object.assign((props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, { State: { currentlyFocusedInput: () => phone.focused } }), Pressable: (await import('@/testing/touch')).Pressable,
   Switch: ({ testID, value, onValueChange }: { testID: string; value: boolean; onValueChange: (value: boolean) => void }) => createElement('RCTView', { testID, onTouchEnd: () => onValueChange(!value) }),
   Alert: { alert: () => undefined }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
   useWindowDimensions: () => ({ height: 800, fontScale: useSyncExternalStore(redraw => { phone.resized.add(redraw); return () => phone.resized.delete(redraw); }, () => phone.fontScale) }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
@@ -53,7 +55,7 @@ vi.mock('@legendapp/list/react-native', () => ({
   LegendList: ({ ref, data, renderItem, style, onLayout, ListFooterComponent }: {
     ref?: Ref<object>; data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode; style: object[]; onLayout?: () => void; ListFooterComponent?: ReactElement<ViewProps>;
   }) => {
-    useImperativeHandle(ref, () => ({ scrollToEnd: () => { phone.ends += 1; } }));
+    useImperativeHandle(ref, () => ({ scrollToEnd: ({ viewOffset }: { viewOffset: number }) => { phone.list.fromEnd = viewOffset; } }));
     phone.list = { height: Object.assign({}, ...style).height, laidOut: onLayout, below: ListFooterComponent?.props };
     return [...data.map(item => createElement('RCTView', { key: item.key }, renderItem({ item }))), ListFooterComponent ? createElement('RCTView', { key: 'below' }, ListFooterComponent) : null];
   },
@@ -65,7 +67,7 @@ vi.mock('@/ui', async () => {
   const Inside = ({ children }: { children?: ReactNode }) => children;
   const button = ({ testID, onPress, disabled, trailing }: { testID?: string; onPress?: () => void; disabled?: boolean; trailing?: ReactNode }) => createElement(Pressable, { testID, onPress, disabled }, typeof trailing === 'string' ? null : trailing);
   return {
-    Button: button, ListRow: (props: ListRowProps) => { phone.rows[props.testID ?? props.title] = props; return button(props); }, Text: ({ children }: { children?: ReactNode }) => { phone.said.push(children); return null; }, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
+    Button: button, ListRow: (props: ListRowProps) => { phone.rows[props.testID ?? props.title] = props; return button(props); }, Text: ({ children, style }: { children?: ReactNode; style?: object[] }) => { phone.said.push(children); phone.styles.set(children, Object.assign({}, ...[style].flat(5).filter(Boolean))); return null; }, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
     ListSection: Inside, KeyboardAvoider: Inside, Segments: () => null, pageStyle: () => ({}), pressedOpacity: () => 1, failureHaptic: () => undefined, toastFailure: () => undefined,
   };
 });
@@ -141,7 +143,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], focused: null, said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -265,6 +267,8 @@ it('draws a search\'s hint as text of its own, gone once something is typed', as
   expect(search()).toMatchObject({ value: '', accessibilityLabel: 'Search repositories' });
   expect(search().placeholder).toBeUndefined();
   expect(phone.said).toContain('Search repositories');
+  // With one, iOS draws the hint lower than what is typed.
+  expect(phone.styles.get('Search repositories')).toHaveProperty('lineHeight', undefined);
   phone.said = [];
   search().onChangeText?.('repo');
   await settle();
@@ -279,6 +283,34 @@ it('draws the hints of one-line options the same way, and a screen reader hears 
   expect(phone.inputs['new-session-name'].placeholder).toBeUndefined();
   expect(phone.inputs['new-session-name'].accessibilityHint).toBe('Named from your first message');
   expect(phone.said).toContain('Named from your first message');
+});
+
+// iOS turns two hyphens into one long dash, also with autocorrect off.
+it('keeps a command and a name as they are typed', async () => {
+  const asTyped = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false, smartInsertDelete: false };
+  open('session');
+  finger('new-options', tap);
+  await settle();
+  finger('new-session-launch', tap);
+  await settle();
+  const command = () => phone.inputs['new-session-command'];
+  expect(command()).toMatchObject(asTyped);
+  command().onChangeText?.('claude -model “sonnet”');
+  await settle();
+  expect(command().value).toBe('claude -model "sonnet"');
+  command().onChangeText?.('claude —model "sonnet"');
+  await settle();
+  expect(command().value).toBe('claude --model "sonnet"');
+});
+
+it('keeps a Pane\'s name as it is typed', async () => {
+  open('pane');
+  await settle();
+  const name = () => phone.inputs['new-pane-name'];
+  expect(name()).toMatchObject({ autoCapitalize: 'none', autoCorrect: false, spellCheck: false });
+  name().onChangeText?.('fix—login');
+  await settle();
+  expect(name().value).toBe('fix--login');
 });
 
 it('shows all of what Use worktree explains', async () => {
@@ -386,18 +418,11 @@ describe('in the largest text', () => {
     await settle();
     expect(phone.list.height).toBe(before + 150);
     phone.list.laidOut?.();
-    expect(phone.ends).toBe(0);
-    // SAFETY: the sheet reads nothing of it.
-    phone.list.below?.onFocus?.({} as never);
+    expect(phone.list.fromEnd).toBeUndefined();
+    // The field ends 70 above the end of what is below the list; its own note is under it.
+    phone.focused = { measureLayout: (_view, done) => done(0, 30, 300, 50) };
     phone.list.laidOut?.();
-    expect(phone.ends).toBe(1);
-    // Closed while typing, with no blur: it opens at its top again.
-    sheet('new-session-launch-sheet').onClose();
-    await settle();
-    finger('new-session-launch', tap);
-    await settle();
-    phone.list.laidOut?.();
-    expect(phone.ends).toBe(1);
+    expect(phone.list.fromEnd).toBe(70 - 12);
   });
 
   it('draws New again when the size changes, with everything written and picked kept', async () => {

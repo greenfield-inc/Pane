@@ -6,6 +6,7 @@ import { useTheme, type TypographyVariant } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
+import { straightenKeyboardEdit } from '../composer/smartPunctuation';
 import { Focusable } from '../controller/Focusable';
 import { MachineMark } from '../machines/MachineMark';
 import type { Machine } from '../machines/machines';
@@ -105,11 +106,15 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   );
 }
 
+const AS_TYPED = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false, smartInsertDelete: false } as const;
+
 /**
  * A one-line field that draws its own hint. iOS reuses its fields, and their own placeholder keeps the
- * size it had before the text size changed. `style` is the words' own place, the hint's too. A screen reader still hears the hint of an empty field.
+ * size it had before the text size changed. `style` is the words' own place, the hint's too. A screen
+ * reader still hears the hint of an empty field. `code`: it takes a command or a name, which the keyboard
+ * must leave as typed. React Native can't turn iOS's smart dashes and quotes off, so they are put back.
  */
-export function HintedField({ hint, frame, variant = 'body', style, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline'> & { hint: string | undefined; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
+export function HintedField({ hint, frame, variant = 'body', style, code, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline'> & { hint: string | undefined; code?: boolean; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
   const theme = useTheme();
   const shown = input.value ? undefined : hint;
   return (
@@ -118,12 +123,14 @@ export function HintedField({ hint, frame, variant = 'body', style, ...input }: 
         accessibilityHint={shown === input.accessibilityLabel ? undefined : shown}
         selectionColor={theme.colors.accent}
         {...input}
+        {...(code ? { ...AS_TYPED, onChangeText: (next: string) => input.onChangeText?.(straightenKeyboardEdit(input.value ?? '', next)) } : null)}
         // No lineHeight: iOS draws its text low with one, and cuts its bottom off.
         style={[theme.typography[variant], style, { lineHeight: undefined, color: theme.colors.text }]}
       />
       {shown ? (
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.fieldHint}>
-          <Text variant={variant} tone="muted" numberOfLines={1} style={style}>{shown}</Text>
+          {/* No lineHeight here either, or the hint sits lower than what is typed. */}
+          <Text variant={variant} tone="muted" numberOfLines={1} style={[style, { lineHeight: undefined }]}>{shown}</Text>
         </View>
       ) : null}
     </View>
@@ -131,7 +138,7 @@ export function HintedField({ hint, frame, variant = 'body', style, ...input }: 
 }
 
 /** A text field in a card of its own, under its label. */
-export function FieldCard({ label, hint, style, placeholder, multiline, ...input }: TextInputProps & { label: string; hint?: string }) {
+export function FieldCard({ label, hint, style, placeholder, multiline, code, ...input }: TextInputProps & { label: string; hint?: string; code?: boolean }) {
   const theme = useTheme();
   return (
     <ListSection title={label} footer={hint}>
@@ -145,7 +152,7 @@ export function FieldCard({ label, hint, style, placeholder, multiline, ...input
           {...input}
           style={[theme.typography.body, styles.multiline, { color: theme.colors.text }, style]}
         />
-      ) : <HintedField accessibilityLabel={label} hint={placeholder} {...input} style={[styles.field, style]} />}
+      ) : <HintedField accessibilityLabel={label} hint={placeholder} code={code} {...input} style={[styles.field, style]} />}
     </ListSection>
   );
 }
