@@ -344,7 +344,7 @@ interface ElectronAPI {
     /** Switch profile (T-63): runs `request.ref` from the agent's next start, after its current reply; refused when `request.expect` no longer holds. */
     switchProfile: (selector: OrchestrationSessionSelector, request: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitchRequest) => Promise<IPCResponse<import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitch>>;
     /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
-    reloadProfile: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileReloadRequest) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;

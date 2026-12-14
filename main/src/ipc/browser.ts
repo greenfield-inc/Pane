@@ -193,6 +193,8 @@ const inputSchema: BoundarySchema<BrowserInput[]> = boundary.array(boundary.unio
   boundary.object({ kind: boundary.literal('mouse'), action: boundary.enumeration('move', 'down', 'up'), x: boundary.number, y: boundary.number, button: boundary.enumeration('none', 'left', 'middle', 'right'), clicks: boundary.number, modifiers: boundary.number }),
   boundary.object({ kind: boundary.literal('wheel'), x: boundary.number, y: boundary.number, dx: boundary.number, dy: boundary.number }),
   boundary.object({ kind: boundary.literal('touch'), action: boundary.enumeration('start', 'move', 'end'), x: boundary.number, y: boundary.number }),
+  boundary.object({ kind: boundary.literal('zoom'), step: boundary.enumeration('in', 'out', 'reset') }),
+  boundary.object({ kind: boundary.literal('pinch'), x: boundary.number, y: boundary.number, factor: boundary.number }),
   boundary.object({ kind: boundary.literal('key'), key: boundary.string, modifiers: boundary.number }),
   boundary.object({ kind: boundary.literal('text'), text: boundary.string }),
   boundary.object({ kind: boundary.literal('navigate'), url: boundary.string }),
@@ -1183,6 +1185,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       driver.notePersonInput(Date.now(), true);
       await personTouched(id, page.id);
     }
+    // Zoom is the exception to sizing the page after the batch (below): the new size comes first, since
+    // leaving a phone's layout drops the zoom.
+    if (taking && viewerId && batch.some(input => input.kind === 'zoom' || input.kind === 'pinch')) {
+      await takeControl(id, viewerId);
+      await driver.setPageSize(tabOf(id)?.pageSize);
+    }
     const files = batch.flatMap(input => (input.kind === 'files' ? input.files : []));
     const bytes = files.reduce((sum, file) => sum + Math.floor(file.data.length * 3 / 4), 0);
     if (bytes > PERSON_UPLOAD_BYTES) throw new PaneError('ERR_BROWSER_UPLOAD_TOO_LARGE', `The files come to ${(bytes / 1_048_576).toFixed(1)} MB, and a page takes up to ${PERSON_UPLOAD_BYTES / 1_048_576} MB from another screen at once. Nothing was sent.`, 'Choose smaller files, or upload them on the computer that runs the tab.');
@@ -1295,6 +1303,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     page.once('destroyed', () => { view.pages.delete(page.id); changed(); });
     const driver = driverFor(tabId, page);
     driver.onEvent(method => { if (method.startsWith('Page.javascriptDialog') || method === 'Page.fileChooserOpened') changed(); });
+    driver.onZoom(changed);
     void driver.listen().catch(() => undefined);
   }
 
@@ -1322,6 +1331,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     };
     if (state.driver) view.driver = state.driver;
     if (state.pageSize) view.size = state.pageSize;
+    const zoom = live ? driver?.zoom ?? (state.pageSize?.mobile ? undefined : 1) : undefined;
+    if (zoom !== undefined) view.zoom = zoom;
     const cursor = agentCursors.get(tabId);
     if (cursor) view.agentCursor = cursor;
     if (driver?.pendingDialog) view.dialog = driver.pendingDialog;

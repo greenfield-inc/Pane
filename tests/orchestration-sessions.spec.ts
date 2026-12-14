@@ -4583,6 +4583,63 @@ for (const theme of ['light', 'night-owl']) {
   });
 }
 
+// T-218, T-220: switched to another computer, this sidebar lists that computer's Sessions, whose profiles change only if it lets this one.
+const ON_STUDIO: JsonObject = { chatTabsEnabled: true, sessionProfilesEnabled: true, remoteDaemon: { host: { config: { enabled: false, listenHost: '127.0.0.1', listenPort: 42137, pairingRequired: true, allowInsecureHttpOnLoopback: true }, clients: [] },
+      client: { mode: 'remote', activeProfileId: 'studio', profiles: [{ id: 'studio', label: 'Studio', baseUrl: 'https://studio.example:8443', token: 'paired', transport: 'http+sse' }],
+        computers: [{ id: 'studio', label: 'Studio', routes: [{ id: 'public:https://studio.example:8443', kind: 'public', source: 'manual', baseUrl: 'https://studio.example:8443', token: 'paired' }] }] } } };
+
+test('Switch and Reload profile are disabled, with the reason, while the window shows another computer with an older Pane (T-218)', async ({ page }) => {
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ], [], {
+    initialConfig: ON_STUDIO,
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-plan').click({ button: 'right' });
+  for (const id of ['session-switch-profile', 'session-reload-profile']) {
+    await expect(page.getByTestId(id)).toHaveAttribute('aria-disabled', 'true');
+    await page.getByTestId(id).click({ force: true });
+  }
+  await expect(page.getByTestId('session-profile-blocked')).toHaveText('This Session runs on Studio, and its profile changes only there. Open Pane on Studio and right-click the Session.');
+  await expect(page.getByTestId('session-switch-profile-menu')).toHaveCount(0);
+  expect(await profileCalls(page)).toEqual([]);
+});
+
+test('Switch and Reload profile work on the owner\'s other computer while the window shows it (T-220)', async ({ page }) => {
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
+  ], [], {
+    initialConfig: ON_STUDIO,
+    machines: {
+      machineConnections: {
+        machines: [{ id: 'studio', label: 'Studio', kind: 'remote', status: 'online', offlineSince: null, profileChanges: true }],
+        reads: { studio: { 'chat-tab:profiles': { profiles: [{ ref: 'greenfield/reviewer', plugin: 'greenfield', version: '1.0.0', harness: 'codex', hidden: false }] } } },
+      },
+      machineRunAnswers: { studio: { 'reload-profile': { success: true, data: {} } } },
+    },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-plan');
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-switch-profile').click();
+  await expect(page.getByTestId('session-switch-profile-menu').getByText('Profiles on Studio')).toBeVisible();
+  await page.getByTestId('session-switch-choice-profile:greenfield/reviewer').click();
+  const sheet = page.getByRole('dialog', { name: 'Start a new Codex conversation?' });
+  await expect(sheet).toContainText('This Session runs on Studio. Codex (OpenAI) on Studio gets the transcript.');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await row.click({ button: 'right' });
+  await page.getByTestId('session-reload-profile').click();
+  // Sent to Studio by name, never to whichever computer the window shows by then.
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: installSessionsFixture builds on the base mock, which has this control.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ machineId: string; command: { type: string } }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns().filter(run => run.command.type.endsWith('-profile'));
+  })).toEqual([{ machineId: 'studio', command: { type: 'reload-profile', sessionId: 'plan', request: { expect: { agent: 'claude', ref: 'greenfield/orchestrator' } } } }]);
+  expect(await profileCalls(page)).toEqual([]);
+});
+
 // Review F-10: another window turns Profiles off while a confirmation or an Undo waits.
 test('a waiting Switch confirmation and Undo go away when Profiles turns off (T-63 PR 4)', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });

@@ -44,6 +44,7 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'chat-tab:history',
   // The names of the agents chats can run.
   'chat-tab:agents',
+  // Not `orchestration-sessions:files`: it lists what approvals link, and a read-only device reads neither approvals nor a file (`autopilot:read-doc`).
   // Sessions: their list, one Session (opening it changes nothing here for a read-only device), overview and activity.
   'orchestration-sessions:list',
   'orchestration-sessions:get',

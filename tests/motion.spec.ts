@@ -5,8 +5,8 @@ import { installElectronApiMock, gotoApp } from './electronApiMock';
 // palette, menus, dialogs) fades in and out with its blur: it already shows on
 // the frame after the input, and closing is shorter than opening. The sidebar
 // docks: it and the content slide together and it never covers content. With
-// Reduce Motion both are a 120 ms crossfade and nothing slides. Buttons still
-// do not scale or ease under the pointer.
+// Reduce Motion both are a 120 ms crossfade and nothing slides. Buttons
+// outside the composers still do not scale or ease under the pointer.
 
 const project = {
   id: 1,
@@ -255,7 +255,7 @@ test.describe('motion', () => {
     expect(bottom).toBeLessThanOrEqual(triggerBox.y);
   });
 
-  test('buttons do not scale or ease under the pointer', async ({ page }) => {
+  test('dialog buttons do not scale or ease under the pointer', async ({ page }) => {
     await openDesktop(page);
 
     await page.getByRole('button', { name: `New pane in ${project.name}` }).click();

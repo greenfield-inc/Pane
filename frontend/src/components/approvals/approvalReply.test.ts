@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { missesWords, optionBox, parseStoredDraft, pickedAnswer, pickedWords, replyWords, standingPicks, storedDraft, withBoxText, withBoxWords, withPick } from '../../../../shared/approvalReply';
+import { missesWords, optionBox, parseStoredDraft, pickedAnswer, pickedWords, questionsAnswer, replyWords, standingPicks, storedDraft, withBoxText, withBoxWords, withPick } from '../../../../shared/approvalReply';
 
 const card = (extra: Partial<NotifyItem>): NotifyItem => ({
   id: 'n-1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Email the print shop?',
@@ -93,6 +93,35 @@ describe('a stored draft', () => {
   it('takes dictated words after what the box holds', () => {
     expect(withBoxWords(draft, 'reply', 'and copy Sam').text).toBe('Thanks and copy Sam');
     expect(withBoxWords(draft, 'box', 'for Ana').words).toEqual({ box: 'Say by Friday for Ana' });
+  });
+});
+
+describe('a pick or typed words on each question', () => {
+  const several = (extra: Partial<NotifyItem> = {}) => card({ choices: undefined, takesQuestionWords: true, questions: [
+    { title: 'Ship when?', choices: [{ label: 'Today' }, { label: 'Monday' }] },
+    { title: 'Who tells customers?', choices: [{ label: 'Support' }, { label: 'Other', needsText: true }] },
+  ], ...extra });
+
+  it('is one answer per question on a machine that takes them', () => {
+    expect(questionsAnswer(several(), ['Monday', ''], ['', ' Sam '])).toEqual({ answers: [{ pick: 'Monday' }, { words: 'Sam' }] });
+    expect(questionsAnswer(several(), ['Monday', 'Other'], ['after lunch', 'Sam'])).toEqual({ answers: [{ pick: 'Monday', words: 'after lunch' }, { pick: 'Other', words: 'Sam' }] });
+  });
+
+  it('is one reply naming each question on an older machine, with every word in it', () => {
+    const older = several({ takesQuestionWords: undefined });
+    expect(questionsAnswer(older, ['Monday', ''], ['after lunch', 'Sam'])).toEqual({ picks: ['Monday', ''], text: 'Ship when? → Monday: after lunch\nWho tells customers? → Sam' });
+  });
+
+  it('is a reply too when a question is still open or the reply box is used', () => {
+    expect(questionsAnswer(several(), ['', ''], ['', 'Sam'])).toEqual({ picks: ['', ''], text: 'Who tells customers? → Sam' });
+    expect(questionsAnswer(several(), ['Monday', ''], ['', 'Sam'], 'Can it wait?')).toEqual({ picks: ['Monday', ''], text: 'Who tells customers? → Sam\nCan it wait?' });
+  });
+
+  it('is picks alone as before when nothing is typed, and nothing when the words can’t go', () => {
+    expect(questionsAnswer(several(), ['Monday', 'Support'], [])).toEqual({ picks: ['Monday', 'Support'] });
+    expect(questionsAnswer(several(), ['Monday', ''], [])).toBeNull();
+    expect(questionsAnswer(several(), ['Monday', 'Other'], ['after lunch', ''])).toBeNull();
+    expect(questionsAnswer(several({ takesQuestionWords: undefined, optionsOnly: true }), ['Monday', ''], ['', 'Sam'])).toBeNull();
   });
 });
 

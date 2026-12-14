@@ -79,16 +79,16 @@ view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
 sidebar's and the app's keep working. A create keeps the page until it is done,
 and one you leave meanwhile finishes without moving you. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
-anywhere else does, and covers the whole main area. The page has a large composer (the
-message and its images, the message growing with its text from about three lines
-to 60% of the window before it scrolls) with the attach **+** at its bottom left
-and a round send arrow at its bottom right; one quiet agent or profile chip
-above it, showing the current choice (plain Claude by default), whose list
-always starts with plain Claude and Codex, in view; Run on as a quiet chip
-below it, with the model and More options at the right; and the three most
-recent Sessions under it, each of which opens on a click. The model shows only
-for plain Claude or Codex: a profile decides its own model (its default
-variant). The page asks, in order:
+anywhere else does, and covers the whole main area.
+
+The agent or profile appears above the message. The list starts with plain
+Claude and Codex. The message grows from about three lines to 60% of the
+window before it scrolls. Use **+** for **Upload images** or **Pin on start**.
+The latter changes the same **Start pinned** setting as **More options**.
+For plain Claude and Codex, the default model appears beside the send arrow.
+Hover over it for guidance on the launch command. A profile chooses its own
+model. **Run on** and **More options** sit below the message, followed by the
+three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then
@@ -98,7 +98,8 @@ variant). The page asks, in order:
    starts on the last choice made here.
 2. **Message** (optional): the agent's first message, sent once as a one-time
    opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
-   can be attached (the button, paste or drop) when the Session will open in a
+   can be attached by **+ → Upload images**, **⌘U** (**Ctrl+U** on Windows
+   and Linux) in the message, paste or drop when the Session will open in a
    chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
    not WSL. They go to its chat with the message; if that send fails, the message
    and images wait unsent in the chat's composer. **Return** or the send
@@ -128,7 +129,6 @@ dialogs' settings: for a Session, an optional **Name** (left empty, the
 Session is named from its first message), what it's for, Start pinned, Run agent in (the Run on machine's WSL distributions), and the
 launch command and behavior; for a Pane, Start pinned, Use worktree and the
 number of Panes. Sending is only on the main screen: **Back** returns there.
-The page shows no hotkey hints.
 With Profiles on, a Session is renamed by double-clicking its name in the
 window title bar (macOS, and Windows or Linux with the title bar overlay) or
 with **Rename Session…** in its sidebar row's right-click menu.
@@ -160,6 +160,39 @@ the agent to finish its current reply, then restart its chat tab on the new laun
 with the new profile's photo; replies on either side keep the photo of the profile
 that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 
+**All machines** has both items too, by right-click or the row's **⋯** button, for
+this computer's Sessions, whichever machine the window shows, and for Sessions on your
+other computers. There the list is that computer's profiles, the change runs on it, and
+the sheet before a new conversation names the computer and the provider that gets the
+transcript. A window switched to that computer offers the same. The Session's computer
+decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request reached it:
+- your Tailscale login, while **This is my computer** is turned off for no saved computer.
+  The login doesn't say which computer is calling, so with one off it proves nothing; or
+- the token of a linked computer you marked: **This is my computer** is turned on for it
+  there. The mark covers the link it had then (`RemoteComputer.mineLink`: the client record
+  and its relay id). A link you haven't answered for, such as one made again, isn't covered:
+  Settings shows it as Not confirmed, with one click to confirm it and one to turn it off.
+  One another device made never is, so link the two directly.
+
+A linked computer calling with both needs a saved relay route here, and then either one.
+A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
+link's token. So while any computer is off, your other devices need their own mark to
+change profiles. Off lasts while the computer is saved here.
+
+Everyone else is refused: teammates, Read only devices, paired phones and connection
+codes (their token doesn't say whose device holds it), glasses, a browser, and a request
+that names an agent's tab. The Session's computer says yes or no when a computer connects
+(`MachineState.profileChanges`) and decides again on every request; on no, or from an older
+Pane, which says nothing, both items are disabled with the reason and nothing is sent. The
+answer is from the last connection, so after marking a computer restart Pane on it. A
+Read only computer's Sessions have no menu.
+
+Two limits. The host checks what a request states, not that a person saw the sheet: a
+program that holds your computer's token or Tailscale login and calls the API itself,
+naming no tab, looks the same as a click. And this guards the menu's commands only: a
+device with full access can already run commands on the computer
+([QR_PAIRING.md](QR_PAIRING.md)), so it doesn't contain one.
+
 - Between Claude profiles the switch happens at once and the conversation goes on
   (ACP `session/load` re-reads the Session folder's instructions, the profile's
   skills and its subagents); an Undo toast switches back. Reload always keeps the
@@ -177,8 +210,8 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 - The menu sends what the person saw: the Session's agent and profile, and whether
   the switch keeps the conversation. The host refuses a switch when either changed
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
-  agent the Session ran before, so a profile variant comes back too. Both commands
-  answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+  agent the Session ran before, so a profile variant comes back too. Reload sends the
+  agent and profile the person saw, checked the same way; from another computer it must.
 - Agents and scripts on that computer run the same switch and reload with
   `runpane sessions switch-profile --session <id|name> --profile <ref>` and
   `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
@@ -1435,8 +1468,8 @@ The daemon and Electron IPC channels are:
 `orchestration-sessions:list`, `orchestration-sessions:select`,
 `orchestration-sessions:create`, `orchestration-sessions:get`,
 `orchestration-sessions:update`, `orchestration-sessions:archive-preview`, `orchestration-sessions:archive`, `orchestration-sessions:reorder`, `orchestration-sessions:set-agent`,
-`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`, and
-`orchestration-sessions:snapshots`.
+`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`,
+`orchestration-sessions:files`, and `orchestration-sessions:snapshots`.
 
 Selectors accept a stable Session ID or an exact Session name. Phone apps
 released before chat tabs crash on a tab kind they don't know, so clients that
@@ -1455,6 +1488,45 @@ a host switch and the phone ask for it; `get` and `overview` still carry the
 full record. A host older than this ignores the argument and sends full records.
 Desktop requests to another machine also ask for gzip, and the host compresses
 answers of 1 KB or more.
+
+`orchestration-sessions:files` takes a selector and lists the files Pane already
+records for that Session, newest first, for the phone's Files tab
+(`shared/types/sessionFiles.ts`). They come from the links on its and its
+workers' approvals (waiting, or ended in the last 7 days, as long as Pane keeps
+them; another machine's for the 24 hours Approvals lists them), the attachments
+of its to-dos and their sub-to-dos, and the `sources` and `links` pages in its
+`.agent/status.json`. A to-do it requested counts with the approvals and Panes of
+that to-do's own Session. Pane scans no folder, so a file nobody linked or
+attached isn't listed.
+
+- A file or page recorded twice is listed once, as its newest entry.
+- `addedBy` is who added it. Pane doesn't know who wrote it. A file an
+  orchestrator adds when it relays or updates a worker's card is the
+  orchestrator's, from then. A page only the status file names has no `addedBy`
+  or `addedAt`, and comes last. A to-do's copy of a link made before Pane saved
+  the name says "Pane" once its approval is gone.
+- `autopilot:read-doc` serves every listed file that is on this machine, under
+  its own rules. A local page only the status file names is therefore left out
+  until an approval links it or a to-do attaches it. A missing file is left out.
+- A file on another machine is marked `elsewhere`; read it from that machine. A
+  card keeps the machine of each file a worker there linked, and so does a
+  to-do's copy, so `autopilot:read-doc` here never serves this machine's file at
+  the same path for it.
+- A file on a disk that doesn't answer within 3 seconds is left out, and not
+  tried again until the disk does. When two such folders or drives are hung, the
+  rest are listed unchecked, without a `paneId`.
+- A list on a slow disk may hold unchecked files: checking stops after 5 seconds,
+  newest files first, and the rest are listed without a `paneId`. One of them may
+  be gone, or be openable in a Pane all the same.
+- `paneId` is the Session's open Pane that `runpane:panels:open` opens it in. It
+  is absent when the file is outside all their worktrees.
+- A link whose path isn't absolute, or ends in `#section`, is left out:
+  `autopilot:read-doc` can't read it.
+
+A device paired Read only is refused: it can read neither approvals nor the
+files themselves. Clients read the list again on `notify:shared-changed`,
+`todos:changed` and `orchestration-sessions:changed`. Nothing announces an edit
+to the status file or a deleted file, so they also read it when the tab opens.
 
 `orchestration-sessions:snapshots` serves host snapshots, which let the owner's
 other machines show a chat Session ahead of opening it. There is one snapshot

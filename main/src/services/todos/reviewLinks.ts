@@ -29,7 +29,7 @@ function isExplainer(attachment: TodoAttachment): boolean {
  * One key per file or page: a URL without its fragment or trailing slash, a path as given. Only a
  * URL's scheme and host ignore case; its path and query keep it, so two pages differing there stay two (F-4).
  */
-function targetKey(target: string): string {
+export function targetKey(target: string): string {
   const trimmed = target.trim();
   if (!/^https?:/iu.test(trimmed)) return trimmed;
   let url: URL;
@@ -56,7 +56,7 @@ function distinct(groups: readonly TodoAttachmentGroup[]): TodoAttachment[] {
 
 function toLink(attachment: TodoAttachment): NotifyLink {
   const label = attachment.label.slice(0, NOTIFY_LINK_LABEL_MAX);
-  return /^https?:/iu.test(attachment.target) ? { label, url: attachment.target } : { label, path: attachment.target };
+  return /^https?:/iu.test(attachment.target) ? { label, url: attachment.target } : { label, path: attachment.target, ...(attachment.elsewhere && { machine: attachment.machine }) };
 }
 
 /**

@@ -1030,7 +1030,7 @@ function QuestionBlock({ question, label, picked, highlighted, onHighlight, disa
             </button>
             {selected && words && (
               // Outside the radio button, so its own text box and mic are controls of their own.
-              <div className="pb-3 pl-10 pr-3" data-option-words={words.at}>
+              <div className="pb-3 pl-10 pr-3 pt-1.5" data-option-words={words.at}>
                 <ReplyBox card={words.card} box={words.box} label={choice.label} placeholder="What should change?" onSend={words.onSend} canSend={words.canSend} sendTip={words.sendTip}
                   testId="approval-option-words" fieldTestId="approval-option-words-text" sendTestId="approval-option-send" />
               </div>

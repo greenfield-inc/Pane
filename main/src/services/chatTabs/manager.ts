@@ -66,12 +66,15 @@ export interface ChatTabStore {
   commit(panelId: string, state: ChatPanelState): void;
 }
 
+/** A status as the host's listeners get it: with the text of the turn it ended. */
+type HostStatusEvent = PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean };
+
 export interface ChatTabManagerOptions {
   store: ChatTabStore;
   launcher: ChatTabLauncher;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
   spoolDirectory: string;
-  onStatus?: (event: PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean }) => void;
+  onStatus?: (event: HostStatusEvent) => void;
   /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
   onConversationChanged?: (panelId: string) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
@@ -180,6 +183,9 @@ export class ChatTabManager {
   private readonly tabs = new Map<string, Tab>();
   private lastGeneration = 0;
   private lastUpdateAt = 0;
+  /** Statuses not yet told to `onStatus`, oldest first, and whether one is being told now (see `announce`). */
+  private readonly statuses: HostStatusEvent[] = [];
+  private announcing = false;
   private readonly bodies: QueuedBodies;
   private readonly sentMessages: SentMessages;
   private readonly name: (agent: string) => string;
@@ -1522,7 +1528,25 @@ export class ChatTabManager {
     if (agentState === 'idle') tab.turnText = tab.turnCutOff = undefined;
     this.options.send('panel:agentStatus', event);
     // The text itself stays on the host: viewers have it from the transcript.
-    this.options.onStatus?.({ ...event, turnText, turnCutOff });
+    this.announce({ ...event, turnText, turnCutOff });
+  }
+
+  /**
+   * Tells every listener about one status before the next. A listener may send the tab its next message
+   * at once (an answer that waited for it), which publishes `working` from inside the `idle` event:
+   * announced there, the listeners after it would hear `working` first and the older `idle` last.
+   */
+  private announce(event: HostStatusEvent): void {
+    this.statuses.push(event);
+    if (this.announcing) return;
+    this.announcing = true;
+    try {
+      for (let next = this.statuses.shift(); next; next = this.statuses.shift()) {
+        // One listener's error must not hold back the statuses after it.
+        try { this.options.onStatus?.(next); }
+        catch (error) { console.error(`[ChatTabs] A listener failed on ${next.panelId}'s ${next.state} status:`, error); }
+      }
+    } finally { this.announcing = false; }
   }
 
   private tab(panelId: string): Tab {
