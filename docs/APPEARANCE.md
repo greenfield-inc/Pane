@@ -25,10 +25,10 @@ The surfaces inside the frame follow the base, and none of them draws a dividing
 
 - **Approvals**: the sidebar and the open approval are platforms, and the list column between them has none of its own. On Layers its rows sit on the window base and its wash, between two rounded platforms; on the Hybrid it is a flat block in the base's tone. On black themes the open approval is told apart by its edge.
 - **Settings** takes the whole window: on Layers its list and its page are two rounded platforms; on the Hybrid the list is a side column.
-- **Side columns** (a Pane's details, a to-do's details) are a tone step from the content beside them. A Pane's details tabs are chips, with no line under the row.
+- **Side columns** (a Pane's details) are a tone step from the content beside them. A Pane's details tabs are chips, with no line under the row.
 - **Text fields** are filled with a tint instead of outlined; focus draws their focus border, an error its red border.
 
-Four more colour tokens, derived from each theme's own colours: `--color-column` (a side column), `--color-field` (a field's tint), and `--color-text-secondary-on-base` and `--color-text-tertiary-on-base` (text straight on the window base, moved toward the main text colour so it keeps 4.5:1 over the wash). `windowBase.test.ts` checks the regions inside the window differ by a tone step, `themeContrast.test.ts` checks text on platforms, side columns and both ends of the wash, and `tests/glass-inside.spec.ts` finds any dividing line left in Approvals, Home, Settings, to-dos, a chat tab and a diff, in a sharp and a rounded theme, light and dark.
+Four more colour tokens, derived from each theme's own colours: `--color-column` (a side column), `--color-field` (a field's tint), and `--color-text-secondary-on-base` and `--color-text-tertiary-on-base` (text straight on the window base, moved toward the main text colour so it keeps 4.5:1 over the wash). `windowBase.test.ts` checks the regions inside the window differ by a tone step, `themeContrast.test.ts` checks text on platforms, side columns and both ends of the wash, and `tests/glass-inside.spec.ts` finds any dividing line left in Approvals, Home, Settings, a chat tab and a diff, in a sharp and a rounded theme, light and dark.
 
 ## Floating glass
 

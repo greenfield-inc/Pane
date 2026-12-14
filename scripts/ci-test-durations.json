@@ -92,8 +92,6 @@
     "tests/remote-pwa-browser.spec.ts": 5.1,
     "tests/remote-pwa-explorer.spec.ts": 5.8,
     "tests/remote-pwa-sidebar.spec.ts": 8.4,
-    "tests/remote-pwa-todos-snooze.spec.ts": 10.8,
-    "tests/remote-pwa-todos.spec.ts": 7.7,
     "tests/remote-pwa-view-state.spec.ts": 11.8,
     "tests/remote-runtime-state.spec.ts": 8.7,
     "tests/resume-selection.spec.ts": 7.3,
@@ -102,8 +100,6 @@
     "tests/session-move-dialog.spec.ts": 10,
     "tests/session-snapshots.spec.ts": 13,
     "tests/session-switch-latency.spec.ts": 26.6,
-    "tests/session-todo-dock.spec.ts": 4.2,
-    "tests/session-todos-tab.spec.ts": 9.4,
     "tests/settings.spec.ts": 8.3,
     "tests/shortcut-sheet.spec.ts": 6.6,
     "tests/shortcuts-settings.spec.ts": 10.1,
@@ -126,21 +122,6 @@
     "tests/terminal-upload-button.spec.ts": 9.2,
     "tests/theme-palettes.spec.ts": 1.3,
     "tests/theme-screenshots.spec.ts": 10.8,
-    "tests/todo-machine-keys.spec.ts": 8.7,
-    "tests/todo-page-machine-key.spec.ts": 8.3,
-    "tests/todo-session-approvals.spec.ts": 3.7,
-    "tests/todo-session-sidebar.spec.ts": 8.4,
-    "tests/todo-split-rule.spec.ts": 8.9,
-    "tests/todos-images.spec.ts": 6.8,
-    "tests/todos-machines.spec.ts": 6.1,
-    "tests/todos-page-frame.spec.ts": 8.3,
-    "tests/todos-page.spec.ts": 17,
-    "tests/todos-session-link.spec.ts": 8,
-    "tests/todos-snooze-ui.spec.ts": 9.5,
-    "tests/todos-split-files.spec.ts": 9.6,
-    "tests/todos-thread.spec.ts": 14.4,
-    "tests/todos-upgrade.spec.ts": 17.2,
-    "tests/todos.spec.ts": 30.4,
     "tests/usage-and-limits.spec.ts": 8,
     "tests/window-title-bar.spec.ts": 6.5
   },
@@ -148,7 +129,6 @@
     "tests/remote-session-switch.spec.ts › another machine's Sessions over a slow link: today's baseline (timing reported only)": 126,
     "tests/session-switch-latency.spec.ts › arrow keys show chat Sessions at once, and only a settle starts an agent (T-87)": 84,
     "tests/session-switch-latency.spec.ts › click and Enter → chat visible, every scenario (timing reported only)": 120,
-    "tests/session-switch-latency.spec.ts › switching leaves at most 200 DOM nodes per switch after GC": 72,
-    "tests/todos-snooze.spec.ts › snooze, held comment, wake on time, and a wake after a restart (S1, S2, S6, S9)": 96
+    "tests/session-switch-latency.spec.ts › switching leaves at most 200 DOM nodes per switch after GC": 72
   }
 }

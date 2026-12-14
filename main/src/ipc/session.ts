@@ -441,8 +441,7 @@ export function registerSessionHandlers(
     await tracker.capture(archiveProcessRoots(sessionId));
     if (databaseService.getSession(sessionId)) await sessionManager.archiveSession(sessionId, { trackedTeardown: true });
     await terminalPanelManager.retireSessionTerminalsForArchive(sessionId);
-    await getChatTabManager().stopSession(sessionId);
-    await panelManager.cleanupSessionPanelsInMemory(sessionId);
+    await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
     gitStatusManager.clearSessionCache(sessionId);
     await runCommandManager.retireRunCommandsForArchive(sessionId);
     sessionImageCounters.delete(sessionId);
@@ -521,10 +520,9 @@ export function registerSessionHandlers(
         });
 
       // Chat tabs end their agents too; each keeps its own session store.
-      await getChatTabManager().stopSession(sessionId);
-      // Release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
+      // Then release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for ${sessionId}:`, err);
       }
@@ -755,9 +753,8 @@ export function registerSessionHandlers(
         console.error(`[Session IPC] clearSessionCache failed for permanently deleted session ${sessionId}:`, err);
       }
 
-      await getChatTabManager().stopSession(sessionId);
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for permanently deleted session ${sessionId}:`, err);
       }

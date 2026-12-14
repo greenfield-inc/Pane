@@ -12,8 +12,6 @@ import type { Project } from '../types/project';
 import { MovedSessionRow } from './MovedSessionRow';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { restoreArchivedPanes } from './orchestrationSessionActions';
-import { useTodoSessionIds } from '../stores/todosStore';
-import { isTodoSession } from './orchestrationSessionVisibility';
 
 type ArchivedProject = Project & { sessions: Session[] };
 
@@ -35,16 +33,14 @@ export function useArchivedSessions() {
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
   const orchestrationSessions = useOrchestrationSessionStore(s => s.sessions);
-  const todoSessionIds = useTodoSessionIds();
   const refreshOrchestrationSessions = useOrchestrationSessionStore(s => s.refresh);
   const updateOrchestrationSession = useOrchestrationSessionStore(s => s.update);
   const archivedOrchestrationSessions = useMemo(
     () => orchestrationSessions
-      // A to-do's own Session archives with its to-do and stays under To-dos (D-409, T-7).
-      .filter(session => isArchivedOrchestrationSession(session) && !isTodoSession(session, todoSessionIds))
+      .filter(session => isArchivedOrchestrationSession(session))
       .slice()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [orchestrationSessions, todoSessionIds],
+    [orchestrationSessions],
   );
   const archivedPaneCount = useMemo(
     () => archivedProjects.reduce((sum, project) => sum + project.sessions.length, 0),

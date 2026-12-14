@@ -49,7 +49,7 @@ every route.
 | Access | What the device can do |
 |---|---|
 | **Full access** (selected) | Everything you can do there: type, run agents, approve, open files. For your own devices. |
-| **Read only** | Sees Sessions, Panes, agent status, transcripts, terminal output, to-dos and loops, live. Can't type, run, approve, open files or see your keys. For a teammate. |
+| **Read only** | Sees Sessions, Panes, agent status, transcripts, terminal output and loops, live. Can't type, run, approve, open files or see your keys. For a teammate. |
 
 A read-only device sees everything your agents and terminals print, including
 any key or password that appears on screen. Pane shows that text as it is.
@@ -62,7 +62,7 @@ These stay with you:
   folder and size;
 - file, diff, browser and log tabs.
 
-An agent's question that waits on you still shows in its to-do and in its report, as
+An agent's question that waits on you still shows in its report, as
 the agent wrote it; you answer it on your own devices.
 
 The computer checks each request, on every route. It answers the reads above
