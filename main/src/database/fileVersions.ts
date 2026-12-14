@@ -41,6 +41,11 @@ export class FileVersions {
     return { id: Number(lastInsertRowid), ...kept };
   }
 
+  /** Drops a version kept for a change that then wasn't made. */
+  forget(id: number): void {
+    this.db().prepare('DELETE FROM file_versions WHERE id = ?').run(id);
+  }
+
   /** Records the text a save is about to write, so it outlives Pane quitting or the save failing. */
   holdUnsaved(sessionId: string, filePath: string, base: string, content: string): void {
     this.db().transaction(() => {

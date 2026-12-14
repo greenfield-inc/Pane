@@ -130,16 +130,23 @@ export class TextFiles {
         }
         const change = decide(disk.text);
         if (!change) return null;
+        // Kept before the file is replaced, so nothing leaves the file that isn't somewhere else.
+        const keeping = this.keepFirst(ref, change.keep);
         let replaced = false;
         if (change.text !== disk.text) {
-          if (process.platform === 'win32') { await file.close(); file = null; }
-          const raw = withEndingsOf(disk.raw, change.text);
-          replaced = await swapFile(target, raw, { before: disk.stat, rename: this.rename });
-          this.memoryOf(ref).raw = raw;
+          try {
+            if (process.platform === 'win32') { await file.close(); file = null; }
+            const raw = withEndingsOf(disk.raw, change.text);
+            replaced = await swapFile(target, raw, { before: disk.stat, rename: this.rename });
+            this.memoryOf(ref).raw = raw;
+          } catch (error) {
+            for (const { id } of keeping) this.attempt(() => this.versions.forget(id));
+            throw error;
+          }
         }
         this.remember(ref, disk.text, false);
         this.remember(ref, change.text, true);
-        kept.push(...this.keep(ref, change.keep));
+        kept.push(...keeping);
         if (!replaced || !file) return change.text;
         const old = file;
         file = null;
@@ -252,6 +259,16 @@ export class TextFiles {
     return versions.flatMap(version => this.attempt(() => this.versions.keep(ref.sessionId, ref.filePath, version)) ?? []);
   }
 
+  /** Keeps what a save is about to take out of the file, or stops that save. */
+  private keepFirst(ref: TextFileRef, versions: readonly Kept[]): KeptVersion[] {
+    try {
+      return versions.map(version => this.versions.keep(ref.sessionId, ref.filePath, version));
+    } catch (error) {
+      console.error('Could not keep a version of a file:', error);
+      throw new PaneError('ERR_FILE_VERSION_NOT_KEPT', `Another program changed the same words in ${ref.filePath}, and Pane could not keep them.`, 'Free some space on the disk Pane keeps its data on, then save again.');
+    }
+  }
+
   private offered(ref: TextFileRef, text: string): KeptVersion[] {
     return (this.attempt(() => this.versions.open(ref.sessionId, ref.filePath)) ?? []).filter(version => {
       if (version.kind !== 'unsaved' || mergeText(version.base, version.content, text).text !== text) return true;
@@ -261,7 +278,7 @@ export class TextFiles {
     });
   }
 
-  /** The database may be on the same full disk as the file; it never stops a save. */
+  /** The database may be on the same full disk as the file; it stops only a save that would lose text (`keepFirst`). */
   private attempt<Result>(run: () => Result): Result | undefined {
     try { return run(); } catch (error) { console.error('Could not keep a version of a file:', error); return undefined; }
   }

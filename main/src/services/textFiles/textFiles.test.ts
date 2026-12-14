@@ -234,6 +234,17 @@ describe('a save from an older Pane, which names no text it started from', () =>
   });
 });
 
+it('leaves the file alone when the other program\'s words can\'t be kept', async () => {
+  await fs.writeFile(file, BASE.replace('two', 'THEIRS'));
+  db.exec('ALTER TABLE file_versions RENAME TO away');
+  await expect(save(BASE.replace('two', 'mine'), BASE)).rejects.toThrow('could not keep');
+  expect(await disk()).toBe(BASE.replace('two', 'THEIRS'));
+
+  db.exec('ALTER TABLE away RENAME TO file_versions');
+  expect((await save(BASE.replace('two', 'mine'), BASE)).kept).toMatchObject([{ kind: 'theirs', content: BASE.replace('two', 'THEIRS') }]);
+  expect(await disk()).toBe(BASE.replace('two', 'mine'));
+});
+
 it('loses no line while a program writes the same file every few milliseconds', async () => {
   const theirs: string[] = [];
   let writing = true;

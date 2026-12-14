@@ -173,7 +173,8 @@ which the editor takes in around whatever was typed meanwhile.
   longer writes where nobody looks.
 - Where both changed the same words, the file gets the person's and the other
   version is kept. The same goes for typed text that another program saves an
-  older copy over. Kept text is in the `file_versions` table (by Pane and path,
+  older copy over. A version is recorded before the file is replaced; when it can't
+  be, the save is refused and the file left alone. Kept text is in the `file_versions` table (by Pane and path,
   up to 200 versions per file) and the editor offers it above the text.
 - The text of a save is held in that table until it is in the file, so a failed
   save, or Pane quitting during one, loses nothing. A save that can't reach its
