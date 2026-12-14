@@ -7,6 +7,7 @@ import { paneDisplayStatus } from '@/features/panes/agentStatus';
 import { describePermission } from '@/features/panes/permissions';
 
 import { waitingThings } from './seenWaiting';
+import { boardCounts, type BoardTile } from './statusBoard';
 
 /** One Session on Home, on one machine. */
 export interface SessionRow {
@@ -35,6 +36,19 @@ export interface SessionRow {
 export function latestMessage({ latestMessage: message }: OrchestrationSessionRecord): { text: string; at: number | undefined } | undefined {
   // A newer Pane could send something else here, which React Native can't draw.
   return message?.text && typeof message.text === 'string' ? { text: message.text, at: timeOf(message.at) } : undefined;
+}
+
+/** How many of `rows` work now: the number Home's "Working" filter shows. */
+export function workingSessions(rows: readonly SessionRow[]): number {
+  return rows.filter(row => row.working).length;
+}
+
+/**
+ * The collapsed rail's counts. Working is Home's, working Sessions, as its tap opens that filter;
+ * All, Needs you and Pinned are the board's, as their taps open Panes and Approvals.
+ */
+export function railCounts(list: Parameters<typeof boardCounts>[0], held: Parameters<typeof boardCounts>[1], rows: readonly SessionRow[]): Record<BoardTile, number> {
+  return { ...boardCounts(list, held), working: workingSessions(rows) };
 }
 
 /**
