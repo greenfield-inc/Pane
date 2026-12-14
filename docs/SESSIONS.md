@@ -2,7 +2,7 @@
 
 A Session is a chat with a lead agent that runs your other agents. Each Session
 opens one chat, and its sidebar row can expand to show associated Panes. The
-**Overview** tab beside the chat keeps the Session name, associated Panes, and
+**Overview** in the right sidebar keeps the Session name, associated Panes, and
 recent activity together while the chat remains the focused work surface. A tab
 shares its parent Pane's worktree.
 
@@ -768,16 +768,19 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 ("3 running · 1 idle") and **Show all** lists every Pane. Pinned rows are
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
-Every Session opens with a split view: the conversation on the left and, on
-the right, the **Overview** tab first, before any page, file or browser tab
-opened beside the chat. A Session with no split yet gets one; an existing
-right split gains Overview as its leftmost tab and keeps the tab that was
-selected there. Overview can be dragged like any tab and stays where you put
-it on this computer, but it has no close button. **To-dos** comes right after
-it, the same kind of permanent tab: the to-dos this Session asked for, with an
-amber count while one of their approvals waits on you (see
-[In a Session](TODOS.md#in-a-session)). A `pane://open?session=` link
-opens the Session with Overview selected.
+A Session opens on its conversation. A page, file or browser tab opened beside
+the chat makes a split to its right, and closing the last one closes the split.
+The panel button at the top right (or **Toggle Right Panel**) opens the right
+sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
+**Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`
+link opens the Session with the sidebar on Overview. A layout saved when
+Overview was a tab in the split opens without it: a split that held nothing
+else closes, and every other tab stays where it was.
+
+With [To-dos](TODOS.md) on, the sidebar also has a **To-dos** tab, and the right
+split always has a permanent **To-dos** tab, first unless you move it: the to-dos
+this Session asked for, with an amber count while one of their approvals waits on
+you (see [In a Session](TODOS.md#in-a-session)).
 
 Overview is a live board that Pane draws, the same on every machine and on the
 phone (`shared/sessionBoard.ts` holds its rules). From top to bottom:
@@ -806,7 +809,12 @@ with the `orchestrate-sessions` skill, adds names, an item's `step`, finished
 work, decisions and pages. Pane treats that file as untrusted text: it drops
 what it can't read and opens only `http`, `https`, `file` and `pane` links. The
 board updates when an agent, an approval or a pull request changes, and reads
-the file again every minute while it is shown.
+the file again when you show it, then every minute while it stays shown.
+An approval it opens beside the chat takes its room from the sidebar, which
+comes back to its width afterwards. In a window too narrow for the chat, the
+approval and the sidebar, the sidebar waits until the approval closes; opening
+the sidebar there closes the approval. Opening an approval or a tab from a
+maximized sidebar restores it first.
 
 When the Session folder holds a status page at `session/index.html` (the same
 skill renders it from that file), the header also has **Show status page**,
@@ -1287,7 +1295,7 @@ In a to-do's own Session, `runpane todos archive T-n` after the person's
 Accept archives its Panes with the same checks:
 
 - It keeps one status document at `session/index.html` in the Session folder,
-  updated in place, which the Session's Overview tab shows (it never opens it
+  updated in place, which the Session's Overview shows (it never opens it
   as a tab), and links plans, PRs, mock-ups and reports from it. It opens a page beside the
   person only when they need to look at it now, and closes it once that's
   done.
