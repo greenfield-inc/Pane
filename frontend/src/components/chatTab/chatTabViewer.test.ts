@@ -771,6 +771,8 @@ describe('earlier messages when the agent starts again', () => {
     ['another conversation', (messages: AgentChatMessage[]) => messages.map(entry => ({ ...entry, id: `other-${entry.id}` }))],
     ['fewer messages', (messages: AgentChatMessage[]) => messages.filter((_, index) => index % 50 !== 0)],
     ['more messages', (messages: AgentChatMessage[]) => messages.flatMap((entry, index) => index % 50 ? [entry] : [entry, { ...entry, id: `extra${index}` }])],
+    // Its newest window starts past the last row shown, so no place is in both.
+    ['so many more at its start that no places overlap', (messages: AgentChatMessage[]) => [...Array.from({ length: 300 }, (_, index) => ({ ...message(index), id: `before${index}` })), ...messages]],
   ])('joins nothing shown to a run with %s whose earlier ones cannot be read', async (_name, replay) => {
     const { fake, viewer, startAgain } = await scrolled();
     fake.client.history = async () => [];

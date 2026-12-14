@@ -319,7 +319,10 @@ export class ChatTabViewer {
     if ((this.state.view?.generation ?? 0) > view.generation && this.liveViewSeq !== liveAtRead) return view;
     const read = { ...fresh, start: fresh.start - older.length, messages: [...older, ...fresh.messages] };
     const missing = read.start - shown.start;
-    if (missing <= 0 || !read.messages.every((message, index) => sameRow(shown.messages.at(missing + index), message))) return { ...view, transcript: read };
+    const linesUp = read.messages.every((message, index) => sameRow(shown.messages.at(missing + index), message))
+      // Past the shown rows nothing is compared, so one of the agent's own must also stand at its own place.
+      && read.messages.some((message, index) => replayedId(message.id) && shown.messages.at(missing + index)?.id === message.id);
+    if (missing <= 0 || !linesUp) return { ...view, transcript: read };
     // Pane numbers its own rows again in each run: a running chat could give a new row an id one of these has.
     const kept = shown.messages.slice(0, missing).map(message => view.generation === 0 || replayedId(message.id) ? message : { ...message, id: `${message.id}:run-${shown.generation}` });
     return { ...view, transcript: this.bounded({ ...read, start: shown.start, messages: [...kept, ...read.messages] }) };
