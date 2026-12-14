@@ -350,6 +350,8 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     });
 
     const MINE = LOST.replace('Autopilot · because D-1', 'you');
+    /** All a call gets from a closing tab: no answer and no reply, and nothing that has the agent ask again. */
+    const ENDED = { unavailable: expect.stringContaining('This tab is closing'), next: expect.stringContaining("don't ask again") };
 
     it.each([
       { what: 'an answer', end: 'closeTab' as const, receipt: LOST },
@@ -366,25 +368,32 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
         if (what === 'an answer') pane.answer('Q-1');
         else pane.reply('Q-1', 'Yes, but only today');
         // The ending agent may call again before it goes.
-        if (what === 'an answer') resumed = await pane.resume('Q-1');
+        resumed = await pane.resume('Q-1');
         await stop.call(this);
       });
       expect(await pane[end]()).toMatchObject({ success: true });
       await expect.poll(() => { pane.queue().sweep(); return pane.receipts(); }, POLL).toEqual([receipt]);
-      expect(await call).not.toHaveProperty('answer', 'Yes');
-      expect(resumed ?? {}).not.toHaveProperty('answer');
+      expect(await call).toEqual(ENDED);
+      expect(resumed).toEqual(ENDED);
       if (what === 'a typed reply') expect(pane.queue().snapshot().items[0].answerSummary).toBe('Yes, but only today');
     });
 
-    it('an answer arrives while the call is open and the tab closes, and the close fails: it is typed into the tab, once', { timeout: 60_000 }, async () => {
+    it.each(['an answer', 'a typed reply'])('%s arrives while the call is open and the tab closes, and the close fails: it is typed into the tab, once, and no call gets it', { timeout: 60_000 }, async (what) => {
       const pane = await startPane();
       await pane.closable();
       const call = pane.call('Q-1');
-      vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => { pane.answer('Q-1'); throw new Error('disk full'); });
+      let resumed: unknown;
+      vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => {
+        if (what === 'an answer') pane.answer('Q-1');
+        else pane.reply('Q-1', 'Yes, but only today');
+        resumed = await pane.resume('Q-1');
+        throw new Error('disk full');
+      });
       expect(await pane.closeTab()).toEqual({ success: false, error: 'disk full' });
-      expect(await call).not.toHaveProperty('answer');
+      expect(await call).toEqual(ENDED);
+      expect(resumed).toEqual(ENDED);
       await pane.quiet(1);
-      expect(pane.answered()).toEqual(['Q-1']);
+      expect(pane.typed()).toEqual(['Q-1']);
       expect(pane.queue().snapshot().items[0].delivered?.via).toBe('tab');
     });
 
