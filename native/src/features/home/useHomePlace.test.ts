@@ -153,7 +153,7 @@ describe('Home’s list, compiled as the app ships it', () => {
     };
     const ref = {
       current: {
-        getState: () => ({ scroll: list.offset, scrollLength: HEIGHT, contentLength: keys.length * ROW, positionAtIndex: (index: number) => (index < keys.length ? index * ROW : undefined) }),
+        getState: () => ({ scroll: list.offset, start: Math.floor(list.offset / ROW), end: Math.ceil((list.offset + HEIGHT) / ROW) - 1, positionByKey: (key: string) => keys.indexOf(key) * ROW, scrollLength: HEIGHT, contentLength: keys.length * ROW, positionAtIndex: (index: number) => (index < keys.length ? index * ROW : undefined) }),
         scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => go(index * ROW - viewOffset),
       },
     };
@@ -244,7 +244,7 @@ describe('Home’s list, compiled as the app ships it', () => {
     again.arrive(['new', ...all]);
     expect(again.offset).toBe(240);
     again.unmount();
-    expect(home(all).offset).toBe(240);
+    expect(home(['new', ...all]).offset).toBe(240);
   });
 
   it('keeps such a scroll made while the list still settles', () => {
@@ -370,9 +370,32 @@ describe('Home’s list, compiled as the app ships it', () => {
     only.drag(640);
     only.arrive(all, { list: undefined });
     expect(only.stayed).toEqual([]);
+    only.arrive(['a', ...all], { list: undefined });
+    expect(only.stayed).toEqual([]);
     only.arrive(all);
     expect(only.stayed).toEqual([]);
     only.arrive(all, { list: 'all:working' });
     expect(only.stayed).toEqual([]);
+  });
+
+  it('comes back to a place a few points down, and holds it as rows arrive', () => {
+    for (const offset of [2, 20, 39]) {
+      const again = homeAgain(offset);
+      again.settle();
+      expect(again.offset).toBe(offset);
+      again.arrive(['a', ...all]);
+      expect(again.offset).toBe(ROW + offset);
+      again.unmount();
+    }
+  });
+
+  it('comes back to the new row that showed a few points down, which no scroll reported', () => {
+    const only = home(all);
+    only.settle();
+    only.scroll(20);
+    only.arrive(['a', ...all]);
+    expect([only.stayed, only.offset]).toEqual([[], 20]);
+    only.unmount();
+    expect(home(['a', ...all]).offset).toBe(20);
   });
 });

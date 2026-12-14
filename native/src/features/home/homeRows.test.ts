@@ -92,6 +92,38 @@ describe('Home’s list as its rows change', () => {
     expect(top('new')).toBe(0);
   });
 
+  it('shows it a few points below the top too, but not from half a row down', () => {
+    const place = `${root}:all`;
+    draw({ keys: all, place });
+    scrollTo(39);
+    draw({ keys: ['new', ...all], place });
+    expect(top('new')).toBe(-39);
+    scrollTo(40);
+    draw({ keys: ['newer', 'new', ...all], place });
+    expect(top('new')).toBe(-40);
+  });
+
+  it('never scrolls past its end when a row in view goes to the top', () => {
+    const place = `${root}:all`;
+    draw({ keys: all, place });
+    const end = () => list.current!.getState().contentLength - WINDOW;
+    for (const [short, gone] of [[0, 's26'], [30, 's26'], [30, 's29']] as const) {
+      draw({ keys: all, place });
+      scrollTo(end() - short);
+      const last = top('s28');
+      draw({ keys: [gone, ...without(gone)], place });
+      expect(list.current!.getState().scroll).toBeLessThanOrEqual(end());
+      // Those below the gap stay; with none below it, they close it.
+      expect(top('s28')).toBe(gone === 's26' ? last : last + ROW);
+    }
+    // A new row makes the list longer, so there is room.
+    draw({ keys: all, place });
+    scrollTo(end());
+    const last = top('s29');
+    draw({ keys: ['new', ...all], place });
+    expect(top('s29')).toBe(last);
+  });
+
   it('keeps them when a row below goes to the top', () => {
     const { place, s12, s17 } = scrolled();
     draw({ keys: ['s25', ...without('s25')], place });

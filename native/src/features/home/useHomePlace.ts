@@ -1,4 +1,4 @@
-import type { LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListRef, LegendListState } from '@legendapp/list/react-native';
 import { useEffect, useRef, type RefObject } from 'react';
 
 import { placeAt, rowsThatStayed, rowToHold, showsPlace, type HomePlace } from './homePlace';
@@ -9,8 +9,8 @@ const ARRIVING_MS = 10_000;
 /** After rows arrive, how long the list takes to grow and move: what it reports meanwhile is its own doing. */
 const SETTLE_MS = 500;
 
-/** Scrolled less than this, the list is at its top. */
-const AT_TOP = 1;
+/** Scrolled less than this, about half a row, the list looks to be at its top, so a new row shows. */
+const AT_TOP = 40;
 
 /** By list: the machine (or All) and the filter. Kept while the app runs. */
 const places = new Map<string, HomePlace>();
@@ -45,15 +45,18 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
   const small = useRef(false);
   const order = JSON.stringify(keys);
 
+  const save = (name: string, shown: readonly string[], offset: number, state: LegendListState) => {
+    const place = placeAt(shown, offset, state.scrollLength, state.positionAtIndex);
+    if (place) places.set(name, place);
+    else places.delete(name);
+  };
   /** Takes the list's position as the person's, unless it is where holding the place puts it. */
   const read = () => {
     const { list: name, keys: shown, offset } = latest.current;
     const state = ref.current?.getState();
     if (name === undefined || offset === undefined || !state || showsPlace(held.current, shown, offset, state)) return;
     held.current = undefined;
-    const place = placeAt(shown, offset, state.scrollLength, state.positionAtIndex);
-    if (place) places.set(name, place);
-    else places.delete(name);
+    save(name, shown, offset, state);
   };
   const settle = () => {
     clearTimeout(settling.current);
@@ -97,7 +100,12 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
       height.current = 0;
       stoppedShort.current = false;
       settle();
-    } else putBack();
+    } else if (held.current) putBack();
+    else {
+      // Rows came or went with no scroll to report, and the rows in view may be others now.
+      const state = ref.current?.getState();
+      if (list !== undefined && state) save(list, keys, state.scroll, state);
+    }
   }, [list, order]);
   // After the rows' effect, which forgets the height of a list just replaced.
   useEffect(() => {
@@ -106,12 +114,23 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     if (landed && held.current) putBack();
   }, [steppedBack]);
 
+  // Where the rows in view are before the list moves them for this draw.
+  const drawn = ref.current?.getState();
+  const positions = new Map(drawn ? latest.current.keys.slice(drawn.start, drawn.end + 1).map((key, index) => [key, drawn.positionAtIndex(drawn.start + index)]) : []);
   /** Found once a draw. `latest` still has the last draw's rows: the list moves its own before any effect here runs. */
   let stayed: ReadonlySet<string> | undefined;
   const findStayed = (): ReadonlySet<string> => {
     const before = latest.current;
-    const atTop = (ref.current?.getState().scroll ?? 0) <= AT_TOP;
+    const atTop = (ref.current?.getState().scroll ?? 0) < AT_TOP;
     return held.current || list === undefined || before.list !== list || atTop ? new Set() : rowsThatStayed(before.keys, keys);
+  };
+  /** Whether going by this row would scroll the list past its end, where an iPhone leaves it. */
+  const passesEnd = (key: string): boolean => {
+    const state = ref.current?.getState();
+    const was = positions.get(key);
+    const now = state?.positionByKey(key);
+    if (!state || was === undefined || now === undefined || now <= was) return false;
+    return state.scroll + now - was > Math.max(0, state.contentLength - state.scrollLength) + 1;
   };
 
   // With none of its rows listed, the list starts at the top.
@@ -121,7 +140,7 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     /** Whether the list may go by this row to keep its place as rows change. It takes the first in view that says yes. */
     staysInPlace: (key: string) => {
       stayed ??= findStayed();
-      return stayed.has(key);
+      return stayed.has(key) && !passesEnd(key);
     },
     onScrollBeginDrag: () => { held.current = undefined; },
     /** A tap on the iPhone's status bar, reported once the list is at its top. */
