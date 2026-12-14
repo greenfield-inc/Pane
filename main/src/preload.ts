@@ -994,6 +994,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
     onSessionDeleted: on<[session: Pick<Session, 'id'>]>('session:deleted'),
     onSessionsLoaded: on<[sessions: Session[]]>('sessions:loaded'),
+    onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
     onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
     onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),

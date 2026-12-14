@@ -1752,7 +1752,9 @@ test('Sessions open persistent shell and Files panels in their own workspace', a
   await expect.poll(() => page.evaluate(() => '__finishEditorRead' in window)).toBe(true);
   const editorInput = page.locator('.monaco-editor textarea.inputarea').filter({ visible: true });
   await editorInput.focus();
-  await editorInput.press('End');
+  // The update above left the cursor where it was, and the line wraps here: End would stop at the end of its first row.
+  await editorInput.press('ControlOrMeta+A');
+  await editorInput.press('ArrowRight');
   await page.keyboard.type(' local edit');
   await page.evaluate(() => {
     // SAFETY: the preceding poll confirmed that the pending file read installed this resolver.

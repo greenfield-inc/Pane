@@ -154,6 +154,75 @@ displayed entries. No table data queries are executed.
 read-only notice, and `file:write` refuses to overwrite binary content as text.
 Preview components never enter the editable auto-save path, even on errors.
 
+## Saving text files
+
+Agents and scripts write the files that are open in Pane, so `file:write` never
+overwrites without looking. The open editor
+(`frontend/src/services/openTextFile.ts`, used by the editor tab and the phone's
+text box) sends the text its edit started from. On the computer with the file,
+`main/src/services/textFiles/` compares that with the file, merges the two when
+they differ (`shared/utils/mergeText.ts`), and answers with the resulting text,
+which the editor takes in around whatever was typed meanwhile.
+
+- On macOS the new text is written beside the file (`.pane-save-*`) and renamed
+  over it, so the file is always whole, old or new. `/bin/cp -p` makes the new
+  file, which keeps the group, access list and attributes; Node's own copy drops
+  them.
+- Everywhere else the text is written into the file itself, because nothing copies
+  those for certain on every Linux or on Windows. So is, on macOS, a file with
+  several names, another owner, or a folder Pane can't write to or that gives new
+  files an access list. If Pane dies in the middle of such a write, the file holds
+  the start of the new text over the old one. The whole new text is in
+  `file_versions`, and the editor offers it when the file opens again, also when the
+  file was cut inside a character and no longer reads as text. Pane never writes over
+  a file that isn't text (New File and putting a file back included), so such text
+  is there to copy.
+- A file that isn't there is always created whole, by the same rename.
+- Links are followed, and where one leads is checked again at every read and
+  write: never outside the worktree. Permissions, line endings and the byte mark
+  stay.
+- If Pane dies between writing the new file and the rename, a `.pane-save-*` file
+  stays behind. Pane never deletes a file for its name alone, so it is yours to delete.
+- On macOS the replaced file is read again after the rename, and 250 ms later, for a
+  program that had it open and wrote late. A program that keeps the old file open
+  longer writes where nobody looks.
+- Where both changed the same words, the file gets the person's and the other
+  version is kept. The same goes for typed text that another program saves an
+  older copy over. A version is recorded before the file is replaced; when it can't
+  be, the save is refused and the file left alone. Kept text is in the `file_versions` table (by Pane and path,
+  up to 200 versions per file) and the editor offers it above the text.
+- The text of a save is stored in that table before the file is touched, and held
+  until it is in the file, so a failed save, or Pane quitting during one, loses
+  nothing. When it can't be stored, the save fails and the file is left alone. Two
+  writes are not stored first: an older Pane's save when nobody knows the text it
+  started from (this Pane restarted, or 50 other files were opened since), and
+  another program's late write that Pane merges in. A save that can't reach its
+  computer is held in the window's own storage, under that computer. Each open
+  editor holds its own text.
+- Opening or refreshing a file never writes it. An editor that opens a file shows the
+  newest text left for it that the file doesn't match exactly, under a "Not saved"
+  notice, and the file stays as it is
+  until the person saves, discards or types on. That save merges like any other. A
+  broken-off save can't be told from another program's change, so when the result
+  isn't exactly the text that was left, that text stays on offer ("Put mine back").
+  The earlier copy is cleared once the save is in the file. If the editor
+  discards that text instead, the copy of an editor this computer still remembers
+  (the last 20 of a file, for the last 50 files, until Pane restarts) stays, and can be offered again.
+  Text discarded while that computer can't be reached leaves a note in the browser,
+  so it is cleared there when the file next opens instead of coming back.
+- Like the plain write it replaced, a save does not wait for the disk to flush, so
+  a power cut can lose the last one.
+
+`session:files-changed` names the files that changed (`paths` is null when that
+isn't known), and open editors read theirs again. It comes from the watcher of the
+Pane this computer shows, and from the saver, which looks every 2 seconds at the
+last 50 files an editor opened, for phones and linked computers. What Pane wrote
+is remembered only while it runs, so an older copy saved while Pane is closed
+isn't noticed. A
+computer whose Pane predates this answers `file:read` without `savesSafely`; the
+editor then reads the file just before it writes, and refuses when it changed. An
+older Pane saving here names no base, so the last text any older Pane read is used.
+
 ## Data
 
 - The data directory is `~/.pane` for an installed app. `--pane-dir` or
