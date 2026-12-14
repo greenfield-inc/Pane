@@ -280,7 +280,7 @@ describe('startLoopRun for a Session loop', () => {
     const { registry, calls } = sessionRegistry();
     await expect(startLoopRun(registry, standup, slotAtMs, { ...noLaunches, isChatTab: panelId => panelId === 'claude-panel' })).resolves.toEqual({
       sessionId: null,
-      warning: 'When this run started, Session Standups runs its agent in a chat tab, which loops cannot send prompts to yet. The loop\'s prompt was not sent. '
+      warning: 'When this run started, Session Standups ran its agent in a chat tab, which loops cannot send prompts to yet. The loop\'s prompt was not sent. '
         + 'Point the loop at a new Session, which runs its agent in a terminal tab.',
     });
     expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get']);

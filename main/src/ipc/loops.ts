@@ -8,7 +8,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { LOOP_AGENTS, LOOP_NEW_SESSION, isLoopAgent, loopInputSchema, loopSlug, type LoopAgent } from '../../../shared/types/loop';
 import { ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX } from '../../../shared/types/orchestrationSession';
 import type { RunpanePaneCreateRequest } from '../../../shared/types/runpaneOrchestration';
-import { PaneError } from '../../../shared/paneError';
+import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { FOLDER_TRUST_PROMPT } from '../services/agents/folderTrustPrompt';
 import { isPlainAgentCommand, normalizeProcessName, tokenizeShellCommand } from '../services/agents/agentIdentity';
 import { agentLabel, agentTerminalCommand, configuredAgentSchema } from '../../../shared/agents';
@@ -70,7 +70,7 @@ async function respond<T>(work: () => T | Promise<T>): Promise<LoopResponse<T>> 
   try {
     return { success: true, data: await work() };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -250,7 +250,7 @@ async function sendToLoopSession(commandRegistry: PaneCommandRegistry, context: 
   if (!isLoopAgent(session.agent)) throw new Error(`Session ${session.name} runs ${agentLabel(session.agent)}, which loops cannot run yet, so the prompt was not sent. Point the loop at a ${loopAgentNames()} Session.`);
   const panelId = session.panelIds[session.agent];
   if (context.isChatTab(panelId)) {
-    return { sessionId: null, warning: `When this run started, Session ${session.name} ${IN_CHAT_TAB}. The loop's prompt was not sent. Point the loop at a new Session, which runs its agent in a terminal tab.` };
+    return { sessionId: null, warning: `When this run started, Session ${session.name} ran its agent in a chat tab, which loops cannot send prompts to yet. The loop's prompt was not sent. Point the loop at a new Session, which runs its agent in a terminal tab.` };
   }
   const { readiness } = decodeBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId, waitReady: true }]), panelResumeResultSchema);
   // Each warning is read later, so it says what was true when this run started.

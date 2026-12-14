@@ -271,7 +271,7 @@ describe('LoopManager cards', () => {
 
   it('raises a held run as a failure card, posts no second one while it waits, and takes it down when a run gets through', async () => {
     const desk = approvals();
-    const warning = 'When this run started, Session promises-watch runs its agent in a chat tab, which loops cannot send prompts to yet. The loop\'s prompt was not sent. Point the loop at a new Session, which runs its agent in a terminal tab.';
+    const warning = 'When this run started, Session promises-watch ran its agent in a chat tab, which loops cannot send prompts to yet. The loop\'s prompt was not sent. Point the loop at a new Session, which runs its agent in a terminal tab.';
     let held = true;
     const { manager } = setup(async () => (held ? { sessionId: null, warning } : { sessionId: null }), undefined, desk.options);
     const { id } = await manager.save(standup);
