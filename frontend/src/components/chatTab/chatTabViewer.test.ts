@@ -36,6 +36,8 @@ function host(count: number) {
   const client: ChatTabClient = {
     get,
     history: async (_panelId, before, limit) => {
+      // A chat not started since Pane did has only its saved newest window, and hands over none of it here.
+      if (state.generation === 0) return [];
       const end = Math.max(0, Math.min(before, state.messages.length));
       // The host returns at most 500 messages from one read.
       return structuredClone(state.messages.slice(Math.max(0, end - Math.min(500, limit)), end));
@@ -739,18 +741,61 @@ describe('earlier messages when the agent starts again', () => {
     expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
   });
 
-  it('shows the newest window when the agent gives no ids of its own, or the earlier ones cannot be read', async () => {
+  it('shows the newest window when the agent gives no ids of its own', async () => {
     const own = await scrolled();
     await own.startAgain(own.fake.state.messages.map((entry, index) => ({ ...entry, id: `${entry.role}:2:${index}` })));
     expect(ids(own.viewer)).toEqual(own.fake.state.messages.slice(800).map(entry => entry.id));
-    const failing = await scrolled();
-    failing.fake.client.history = async () => { throw new Error('offline'); };
-    await failing.startAgain();
-    expect(ids(failing.viewer)).toEqual(failing.fake.state.messages.slice(800).map(entry => entry.id));
-    expect(failing.viewer.snapshot().error).toBeUndefined();
   });
 
-  it.each(['answers late', 'fails late'])('shows the newest messages, and one that arrives meanwhile, after two seconds when the earlier read %s', async outcome => {
+  it.each<[string, (read: ChatTabClient['history']) => ChatTabClient['history']]>([
+    ['nothing', () => async () => []],
+    ['an error', () => async () => { throw new Error('offline'); }],
+    ['only some of them', read => async (panelId, before) => read(panelId, before, 40)],
+  ])('keeps those shown when the computer answers with %s', async (_answer, history) => {
+    const { fake, viewer, startAgain } = await scrolled();
+    const before = texts(viewer);
+    const read = vi.fn(history(fake.client.history));
+    fake.client.history = read;
+    await startAgain();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(texts(viewer)).toEqual(before);
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 2, start: 700 });
+    expect(viewer.snapshot().error).toBeUndefined();
+    fake.append();
+    await new Promise(resolve => setTimeout(resolve, STREAM_FRAME_MS * 2));
+    expect(ids(viewer).at(-1)).toBe('m1000');
+    expect(ids(viewer)).toHaveLength(301);
+  });
+
+  it.each([
+    ['another conversation', (messages: AgentChatMessage[]) => messages.map(entry => ({ ...entry, id: `other-${entry.id}` }))],
+    ['fewer messages', (messages: AgentChatMessage[]) => messages.filter((_, index) => index % 50 !== 0)],
+    ['more messages', (messages: AgentChatMessage[]) => messages.flatMap((entry, index) => index % 50 ? [entry] : [entry, { ...entry, id: `extra${index}` }])],
+  ])('joins nothing shown to a run with %s whose earlier ones cannot be read', async (_name, replay) => {
+    const { fake, viewer, startAgain } = await scrolled();
+    fake.client.history = async () => [];
+    await startAgain(replay(fake.state.messages));
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(-200).map(entry => entry.id));
+  });
+
+  it('never gives two rows one id when the new run numbers a row as a kept one was', async () => {
+    const fake = host(1000);
+    const row = (id: string): AgentChatMessage => ({ id, role: 'assistant', parts: [{ type: 'text', text: id }] });
+    fake.state.messages[701] = row('turn:3');
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    await viewer.loadEarlier();
+    fake.client.history = async () => [];
+    fake.state.generation = 2;
+    fake.state.messages = [...fake.state.messages, row('turn:3')];
+    fake.emitState();
+    await settle(); await settle();
+    expect(ids(viewer)).toHaveLength(301);
+    expect(new Set(ids(viewer)).size).toBe(301);
+  });
+
+  it.each(['answers late', 'fails late'])('keeps those shown, and shows one that arrives meanwhile, after two seconds when the earlier read %s', async outcome => {
     const { fake, viewer, startAgain } = await scrolled();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -766,19 +811,14 @@ describe('earlier messages when the agent starts again', () => {
       fake.append();
       expect(ids(viewer)).toEqual(before);
       await vi.advanceTimersByTimeAsync(200);
-      const newest = fake.state.messages.slice(800).map(entry => entry.id);
-      expect(newest.at(-1)).toBe('m1000');
-      expect(ids(viewer)).toEqual(newest);
+      expect(ids(viewer)).toEqual([...before.slice(0, 100), ...fake.state.messages.slice(800).map(entry => entry.id)]);
+      expect(ids(viewer).at(-1)).toBe('m1000');
       // The late answer changes nothing, not even by drawing the same again.
       const shown = viewer.snapshot();
       finish();
       await vi.advanceTimersByTimeAsync(5000);
       expect(viewer.snapshot()).toBe(shown);
       expect(shown.error).toBeUndefined();
-      // Still one tap away.
-      fake.client.history = history;
-      await viewer.loadEarlier();
-      expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
     } finally { vi.useRealTimers(); }
   });
 
@@ -804,16 +844,27 @@ describe('earlier messages when the agent starts again', () => {
   });
 
   it('keeps them when Pane restarts and the chat is not started again, so its run number goes back to 0', async () => {
-    const { fake, viewer } = await scrolled();
+    const { fake, viewer, say, startAgain } = await scrolled();
     let reads = 0;
     const { get } = fake.client;
     // A runaway is never answered, so it fails here instead of filling the memory.
     fake.client.get = (...args) => ++reads > 20 ? new Promise(() => undefined) : get(...args);
-    Object.assign(fake.state, { generation: 0, revision: 0, status: 'stopped' });
+    const history = vi.spyOn(fake.client, 'history');
+    // The agent ends first: the chat only says so.
+    fake.state.status = 'stopped';
+    say({ ...fake.view(), transcript: undefined });
+    Object.assign(fake.state, { generation: 0, revision: 0 });
     await viewer.refresh();
     await settle();
     expect(reads).toBe(1);
+    expect(history).toHaveBeenCalledTimes(1);
     expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 0, start: 700 });
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+    // Restart: they are the new run's own again.
+    fake.state.status = 'idle';
+    await startAgain();
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 1, start: 700 });
     expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
   });
 
