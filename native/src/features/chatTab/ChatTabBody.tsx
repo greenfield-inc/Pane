@@ -9,6 +9,7 @@ import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 import type { NotifyItem } from '@shared/types/notify';
 import type { ToolPanel } from '@shared/types/panels';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
@@ -24,6 +25,8 @@ import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
 import { useNotifyShared } from '../notify/hooks';
+import { ChatFiles } from '../sessionFiles/ChatFiles';
+import { useSessionFiles } from '../sessionFiles/hooks';
 import { ChatTabScreen } from './ChatTabScreen';
 
 /** Brings a device tab forward in the phone's tab strip. */
@@ -64,6 +67,8 @@ export function ChatTabBody({ panel, panels, title }: {
   const records = shared.data?.items;
   const paneLine = useCallback((text: string) => paneApprovalLine(text, panel.id, records ?? []) !== undefined, [panel.id, records]);
   const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
+  const { files } = useSessionFiles(sessionId);
+  const renderFiles = useCallback((added: readonly SessionFile[], more: number) => (sessionId ? <ChatFiles sessionId={sessionId} files={added} more={more} /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
   const { client, profile } = useDaemon();
@@ -104,6 +109,8 @@ export function ChatTabBody({ panel, panels, title }: {
         paneLine={paneLine}
         approvals={approvals}
         renderApproval={renderApproval}
+        files={files}
+        renderFiles={renderFiles}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
         empty={sessionId ? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done. Approvals show up here too." /> : undefined}
         onOpenFile={readOnly ? undefined : openFile}

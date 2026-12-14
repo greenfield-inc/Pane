@@ -10,6 +10,7 @@ import type { JsonValue } from '@shared/validation/boundaryDecoder';
 import { DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
 import { demoChanges, demoFileDiff, demoFileText, demoFolder, demoLogs, demoSearch } from './demoFiles';
 import { demoPageHtml } from './demoPages';
+import { demoSessionFiles } from './demoSessionFiles';
 import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_BOARD, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoProfiles, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
 
 type Listener = (channel: string, args: JsonValue[]) => void;
@@ -150,6 +151,10 @@ export class DemoWorkspace {
       case 'notify:remote-command': return this.notifyCommand(first as NotifyRemoteCommand);
       case 'orchestration-sessions:list': return toJson({ sessions: this.sessions.map(session => ({ ...session, paused: this.sessionMark(session), openedAt: openedAt(this.pane(session.internalSessionId)) })) });
       case 'orchestration-sessions:get': return toJson(this.sessionView(this.session(first)));
+      case 'orchestration-sessions:files': {
+        const session = this.session(first);
+        return toJson({ files: session.id === DEMO_SESSION.id ? demoSessionFiles(session.id, this.notify, this.startedAt, DEMO_PROFILE_LABEL, session.internalSessionId) : [] });
+      }
       case 'orchestration-sessions:overview': return toJson(this.sessionOverview(this.session(first)));
       case 'orchestration-sessions:create': return toJson(this.createSession(first as Partial<OrchestrationSessionCreateInput>));
       case 'orchestration-sessions:runtimes': return { distributions: [], promptAtLaunch: true };

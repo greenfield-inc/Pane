@@ -2,6 +2,7 @@ import { responseText } from '@shared/chatTabMarkdown';
 import { messageTime, stoppedText, turnDisplay, workerNotes, type ChatTurn, type ChatWorkerLine, type WorkerNote, type PlanEntry, type StepGroup, type TurnItem } from '@shared/chatTabPresentation';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFile } from '@shared/types/sessionFiles';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
 /** One row of the phone's chat list. Rows are flat so Legend List can recycle and window them. */
@@ -27,7 +28,9 @@ export type ChatRow =
   /** A person's message the screen shows as a short notice instead ("You pressed Start"). */
   | { key: string; kind: 'notice'; text: string }
   /** An approval of the Session, where it was asked. */
-  | { key: string; kind: 'approval'; item: NotifyItem };
+  | { key: string; kind: 'approval'; item: NotifyItem }
+  /** Files added to the Session during one turn: the newest few, oldest first, and how many `more` the Files tab has from it. */
+  | { key: string; kind: 'files'; files: readonly SessionFile[]; more: number };
 
 export interface ChatRowOptions {
   open: ReadonlySet<string>;
@@ -44,6 +47,8 @@ export interface ChatRowOptions {
   paneLine?: (text: string) => boolean;
   /** The Session's approvals, oldest first, each shown after the turn it was asked in. */
   approvals?: readonly NotifyItem[];
+  /** The Session's files. Those with a time show after the turn they were added in. */
+  files?: readonly SessionFile[];
   /** The transcript starts past the conversation's beginning: approvals from before it wait for it. */
   hasEarlier?: boolean;
 }
@@ -149,6 +154,47 @@ function approvalRow(item: NotifyItem): ChatRow {
   return row;
 }
 
+const turnStarts = (turns: readonly ChatTurn[]) => turns.map(turn => Date.parse(turn.startedAt ?? turn.divider?.at ?? ''));
+
+/** The file cards one turn shows: the rest are a tap away in the Files tab, so a hundred never bury the conversation. */
+const FILES_SHOWN = 2;
+
+/** A turn's files keep their row until they change, so their memoized cards skip the rest. */
+const filesRows = new WeakMap<SessionFile, Extract<ChatRow, { kind: 'files' }>>();
+
+function filesRow(turn: ChatTurn, newestFirst: readonly SessionFile[]): ChatRow {
+  const files = newestFirst.slice(0, FILES_SHOWN).reverse();
+  const more = newestFirst.length - files.length;
+  const before = filesRows.get(files[0]);
+  const key = `${turn.id}:files`;
+  if (before && before.key === key && before.more === more && before.files.length === files.length && before.files.every((file, index) => file === files[index])) return before;
+  const row = { key, kind: 'files' as const, files, more };
+  filesRows.set(files[0], row);
+  return row;
+}
+
+/**
+ * Where the Session's files go, by the rule approvals follow: after the last turn begun when each
+ * was added. A chat that says no times shows none, since every file would pile up at its end.
+ */
+function placeFiles(turns: readonly ChatTurn[], files: readonly SessionFile[]): ChatRow[][] {
+  const starts = turnStarts(turns);
+  if (starts.every(Number.isNaN)) return [];
+  const placed = new Map<number, SessionFile[]>();
+  for (const file of files) {
+    const { addedAt } = file;
+    if (addedAt === undefined) continue;
+    const at = starts.findLastIndex(start => start <= addedAt);
+    // From before this conversation, or before the part of it that is loaded.
+    if (at < 0) continue;
+    placed.set(at, [...(placed.get(at) ?? []), file]);
+  }
+  return turns.map((turn, index) => {
+    const added = placed.get(index);
+    return added ? [filesRow(turn, added.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)))] : [];
+  });
+}
+
 /**
  * Where each approval goes: `[0]` before the first turn, `[n + 1]` after turn n, the last one begun
  * when it was asked. Turns an agent replayed without a time say nothing, so with none timed they
@@ -158,7 +204,7 @@ function approvalRow(item: NotifyItem): ChatRow {
 function placeApprovals(turns: readonly ChatTurn[], approvals: readonly NotifyItem[], hasEarlier: boolean): ChatRow[][] {
   const placed: ChatRow[][] = Array.from({ length: turns.length + 1 }, () => []);
   if (approvals.length === 0) return placed;
-  const starts = turns.map(turn => Date.parse(turn.startedAt ?? turn.divider?.at ?? ''));
+  const starts = turnStarts(turns);
   const timed = starts.some(start => !Number.isNaN(start));
   const replying = turns.at(-1)?.running ?? false;
   for (const item of approvals) {
@@ -179,7 +225,8 @@ function placeApprovals(turns: readonly ChatTurn[], approvals: readonly NotifyIt
  */
 export function chatRows(turns: readonly ChatTurn[], options: ChatRowOptions): ChatRow[] {
   const placed = placeApprovals(turns, options.approvals ?? [], options.hasEarlier ?? false);
-  const rows = [...placed[0], ...turns.flatMap((turn, index) => [...cachedTurnRows(turn, index === turns.length - 1, options), ...placed[index + 1]])];
+  const files = placeFiles(turns, options.files ?? []);
+  const rows = [...placed[0], ...turns.flatMap((turn, index) => [...cachedTurnRows(turn, index === turns.length - 1, options), ...(files[index] ?? []), ...placed[index + 1]])];
   for (const note of workerNotes(turns, options.workers ?? [])) rows.push({ key: `worker:${note.worker.paneId}`, kind: 'worker', note });
   return rows;
 }

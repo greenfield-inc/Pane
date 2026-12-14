@@ -9,7 +9,7 @@ import { useTheme } from '@/theme';
 import { Icon, showActionMenu, Text } from '@/ui';
 
 import { PausedBadge } from '../panes/StatusBadge';
-import { tabView } from './panels';
+import { isOwnTab, tabView } from './panels';
 import { Focusable } from '../controller/Focusable';
 
 /** Each tab type's icon and the word VoiceOver reads after its title. */
@@ -28,6 +28,8 @@ export const TAB_TYPES: Record<ToolPanelType, { ios: SFSymbol; android: AndroidS
 };
 /** A Session's Overview, which Pane draws itself. */
 const OVERVIEW = { ios: 'square.grid.2x2', android: 'dashboard', label: 'live board' } as const;
+/** A Session's Files, which the phone draws itself. */
+const FILES = { ios: 'folder', android: 'folder', label: 'files' } as const;
 const CHAT = { ios: 'bubble.left', android: 'chat_bubble', label: 'chat' } as const;
 
 /** A long press's menu for tab `title`: View live (a page tab an agent used), Close or Cancel. */
@@ -140,7 +142,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
           const paused = Boolean(pausedMarkOf(panel));
           const view = tabView(panel);
           const dimmed = view === 'placeholder' || paused;
-          const type = panel.id === chatId ? CHAT : view === 'overview' ? OVERVIEW : TAB_TYPES[panel.type];
+          const type = panel.id === chatId ? CHAT : view === 'overview' ? OVERVIEW : view === 'files' ? FILES : TAB_TYPES[panel.type];
           return (
             <StripTab
               key={panel.id}
@@ -154,7 +156,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
               paused={paused}
               onLayout={onTabLayout}
               onSelect={() => onSelect?.(panel)}
-              onClose={onClose && view !== 'overview' ? () => onClose(panel) : undefined}
+              onClose={onClose && !isOwnTab(panel) ? () => onClose(panel) : undefined}
             />
           );
         })}

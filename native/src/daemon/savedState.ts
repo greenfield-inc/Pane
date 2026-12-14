@@ -23,8 +23,8 @@ const SAVED_CHANNELS = new Set([
   // The machine's lists as All reads them while the phone is on another machine.
   'all-machines:snapshot',
 ]);
-/** Lists kept for the Panes and Sessions read most recently: their tabs, and a Session's name and members. */
-const RECENT_CHANNELS = new Set(['panels:list', 'orchestration-sessions:get']);
+/** Lists kept for the Panes and Sessions read most recently: their tabs, and a Session's name, members and files. */
+const RECENT_CHANNELS = new Set(['panels:list', 'orchestration-sessions:get', 'orchestration-sessions:files']);
 
 export { keepMachineFiles, machineFileName, type SavedStateFiles };
 const fileName = machineFileName;

@@ -25,6 +25,7 @@ import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { paneDisplayStatus } from '../panes/agentStatus';
 import { useAgentStatuses } from '../panes/hooks';
+import { useSessionFiles } from '../sessionFiles/hooks';
 import { usePaneActions } from '../panes/usePaneActions';
 import { TAB_TYPES } from '../terminal/PanelTabs';
 import { tabView } from '../terminal/panels';
@@ -55,7 +56,8 @@ export interface SessionTopBarProps {
 
 /**
  * A Session's header on a phone: back, its name over its machine and what it is doing, the •••
- * menu, then Chat and Approvals with how many wait on you. Files joins them with its own screen.
+ * menu, then Chat, Files with how many there are, and Approvals with how many wait on you. Files is
+ * left out where the computer has no list of them for this phone.
  * Everything else the Session holds (its Overview, its other tabs, its Panes, a new tab, Pause) is
  * in the menu, and a tab opened from there is named under the control.
  */
@@ -72,6 +74,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId);
   const waiting = sessionWaitingApprovals(shared.data, sessionId, todos).length;
+  const files = useSessionFiles(sessionId);
   const [menuOpen, setMenuOpen] = useState(false);
   const showsBack = useShowsBack();
   const name = session?.name ?? '';
@@ -121,7 +124,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
           testIDPrefix="session-segment"
           selected={segment}
           onSelect={onSegment}
-          items={[{ id: 'chat', title: 'Chat' }, { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
+          items={[{ id: 'chat', title: 'Chat' }, ...(files.hidden ? [] : [{ id: 'files' as const, title: 'Files', count: files.files.length, counts: files.files.length === 1 ? 'file' : 'files' }]), { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
         />
         {openTab ? (
           <View testID="session-open-tab" accessible accessibilityRole="header" accessibilityLabel={`${openTab.title}, ${TAB_TYPES[openTab.type].label}`} style={styles.openTab}>

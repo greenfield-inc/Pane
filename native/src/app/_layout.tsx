@@ -192,6 +192,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="autopilot/index" options={{ headerShown: false }} />
         <Stack.Screen name="autopilot/item/[notifyId]" options={{ headerShown: false }} />
         <Stack.Screen name="autopilot/doc" options={{ headerShown: false }} />
+        {/* A Session's or an approval's files, full screen and dark. A sideways drag moves between files, so only the left edge swipes back. */}
+        <Stack.Screen name="viewer" options={{ headerShown: false, fullScreenGestureEnabled: false }} />
         {/* New, full screen; draws its own bar. It rises like a sheet and closes the same way. */}
         <Stack.Screen name="new" options={{ headerShown: false, animation: wide ? 'fade' : 'slide_from_bottom' }} />
         {/* Home's machine menu: which machines it lists, and the way to everything that isn't a Session. */}

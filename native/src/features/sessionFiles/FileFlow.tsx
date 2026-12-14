@@ -1,0 +1,156 @@
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View, type ScrollView } from 'react-native';
+import Animated, { useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import type { SessionFile } from '@shared/types/sessionFiles';
+
+import { useTheme, viewerColors } from '@/theme';
+
+import { fileKey } from './sessionFiles';
+import { flowLayout, type Flow } from './viewerRules';
+
+/** Files this far from the open one are drawn, so a swipe always finds its neighbour there. */
+const DRAWN = 2;
+
+interface FlowProps {
+  files: readonly SessionFile[];
+  /** The open file's place. */
+  at: number;
+  /** Edge to edge, where the file itself scrolls and zooms, instead of cards. */
+  full: boolean;
+  onAt: (index: number) => void;
+  onFull: () => void;
+  /** The file's page or picture; `near` is the open one and the ones beside it, which load ahead. */
+  children: (file: SessionFile, place: { open: boolean; near: boolean; onZoomed: (zoomed: boolean) => void }) => ReactNode;
+}
+
+/**
+ * The files side by side, one open: a sideways drag moves through them. It is a native paging scroll
+ * view, so a page or zoomed picture inside one scrolls by itself and hands the drag over at its edge.
+ */
+export function FileFlow(props: FlowProps) {
+  const [room, setRoom] = useState<{ width: number; height: number } | null>(null);
+  return (
+    <View style={styles.fill} onLayout={({ nativeEvent: { layout: { width, height } } }) => setRoom(room?.width === width && room.height === height ? room : { width, height })}>
+      {/* A turn, a fold or Full size lays the files out afresh at the open one. */}
+      {room ? <Files key={`${props.full}:${room.width}`} {...props} flow={flowLayout(room, props.full)} width={room.width} /> : null}
+    </View>
+  );
+}
+
+function Files({ files, at, full, onAt, onFull, children, flow, width }: FlowProps & { flow: Flow; width: number }) {
+  const { spacing } = flow;
+  const list = useRef<ScrollView>(null);
+  const reduceMotion = useReducedMotion();
+  const [start] = useState(at * spacing);
+  const x = useSharedValue(start);
+  const [zoomed, setZoomed] = useState(false);
+  const last = files.length - 1;
+  /** Where the scroll view stands: an `at` that differs came from outside (Next, or the list changed). */
+  const standing = useRef(at);
+  const arrived = (index: number) => {
+    if (index < 0 || index > last || index === standing.current) return;
+    standing.current = index;
+    setZoomed(false);
+    onAt(index);
+  };
+  const onScroll = useAnimatedScrollHandler(event => { x.value = event.contentOffset.x; });
+  useAnimatedReaction(() => Math.round(x.value / spacing), (index, before) => {
+    if (before !== null && index !== before) scheduleOnRN(arrived, index);
+  });
+  const openKey = fileKey(files[at]);
+  const openBefore = useRef(openKey);
+  const follow = useEffectEvent(() => {
+    // The same file in a new place: the list changed under it, and nothing should seem to move.
+    const step = openBefore.current !== openKey && Math.abs(standing.current - at) === 1;
+    openBefore.current = openKey;
+    if (standing.current === at) return;
+    standing.current = at;
+    setZoomed(false);
+    list.current?.scrollTo({ x: at * spacing, animated: step && !reduceMotion });
+  });
+  useEffect(() => { follow(); }, [at, openKey]);
+
+  return (
+    <Animated.ScrollView
+      ref={list}
+      testID="viewer-files"
+      horizontal
+      scrollEnabled={!zoomed}
+      contentOffset={{ x: start, y: 0 }}
+      snapToInterval={spacing}
+      snapToAlignment="start"
+      decelerationRate="fast"
+      disableIntervalMomentum
+      showsHorizontalScrollIndicator={false}
+      contentInsetAdjustmentBehavior="never"
+      scrollEventThrottle={16}
+      onScroll={onScroll}
+      style={styles.fill}
+      contentContainerStyle={{ width: width + last * spacing, height: '100%' }}
+    >
+      {files.map((file, index) => {
+        const away = Math.abs(index - at);
+        if (away > DRAWN) return null;
+        const open = index === at;
+        return (
+          <FileCard key={fileKey(file)} index={index} x={x} flow={flow} full={full} left={(width - flow.width) / 2 + index * spacing} hidden={full && !open}
+            label={open ? `${file.label}. Full size` : `Show ${file.label}`} onPress={open ? onFull : () => onAt(index)}>
+            {children(file, { open, near: away <= 1, onZoomed: zoom => { if (open) setZoomed(zoom); } })}
+          </FileCard>
+        );
+      })}
+    </Animated.ScrollView>
+  );
+}
+
+/** One file: a card that leans away and fades as it leaves the middle, or the whole room. */
+function FileCard({ index, x, flow, full, left, hidden, label, onPress, children }: {
+  index: number;
+  x: SharedValue<number>;
+  flow: Flow;
+  full: boolean;
+  left: number;
+  /** Out of view at full size: a screen reader skips it. */
+  hidden: boolean;
+  label: string;
+  onPress: () => void;
+  children: ReactNode;
+}) {
+  const { colors } = useTheme();
+  const reduceMotion = useReducedMotion();
+  const { spacing, width, height, scale } = flow;
+  const lean = useAnimatedStyle(() => {
+    const away = Math.max(-1, Math.min(1, index - x.value / spacing));
+    const far = Math.abs(away);
+    if (full) return {};
+    return {
+      opacity: 1 - far * 0.35,
+      zIndex: far < 0.5 ? 1 : 0,
+      transform: [{ translateX: away * 8 }, { scale: 1 - far * 0.1 }, { rotate: `${reduceMotion ? 0 : away * 1.6}deg` }],
+    };
+  });
+  if (full) {
+    return (
+      <View accessibilityElementsHidden={hidden} importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'} style={[styles.whole, { left, width, backgroundColor: colors.background }]}>{children}</View>
+    );
+  }
+  return (
+    <Animated.View style={[styles.card, { left, width, height, borderColor: viewerColors.edge, shadowColor: viewerColors.shadow, backgroundColor: colors.background }, lean]}>
+      {/* A card only shows its file: a touch moves to it or opens it at full size, where it scrolls and zooms. */}
+      <Pressable testID={`viewer-card-${index}`} accessible accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.window}>
+        <View pointerEvents="none" style={[styles.shrunk, { width: width / scale, height: height / scale, transform: [{ scale }] }]}>{children}</View>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1, minHeight: 0 },
+  whole: { position: 'absolute', top: 0, bottom: 0 },
+  card: { position: 'absolute', top: 14, borderRadius: 20, borderWidth: 1, transformOrigin: '50% 60%', shadowOpacity: 0.6, shadowRadius: 25, shadowOffset: { width: 0, height: 18 } },
+  // The shadow needs the card unclipped; its page is clipped here.
+  window: { flex: 1, borderRadius: 19, overflow: 'hidden' },
+  shrunk: { transformOrigin: '0% 0%' },
+});

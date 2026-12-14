@@ -2,11 +2,13 @@ import type { AgentChatMessage, AgentChatReceipt } from '@shared/types/agentChat
 import type { AutopilotDocument, AutopilotSnapshot, AutopilotStackEntry } from '@shared/types/autopilot';
 import type { ChatTabSend, ChatTabView } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFilePreview } from '@shared/types/sessionFiles';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
 import { isPdfFile } from '@shared/utils/documentFile';
 
 import { DEMO_BINARY_DOCS } from './demoBinaryDocs';
+import { DEMO_PICTURES, DEMO_TEXTS } from './demoSessionFiles';
 
 const MINUTE = 60_000;
 
@@ -109,6 +111,7 @@ export class DemoAutopilot {
       // The demo has no Sentinel calls to sum up.
       case 'autopilot:opened': return toJson(this.snapshot());
       case 'autopilot:read-doc': return toJson(this.readDoc(String(first), typeof second === 'object' && second !== null && 'bytes' in second && second.bytes === true));
+      case 'autopilot:doc-preview': return toJson(this.preview(String(first)));
       case 'chat-tab:get': return toJson(this.view());
       case 'chat-tab:history': return [];
       case 'chat-tab:send': return toJson(this.send(second as ChatTabSend));
@@ -185,6 +188,12 @@ export class DemoAutopilot {
     return toJson(this.snapshot());
   }
 
+  /** The demo draws no pages: a picture is its own preview, and everything else shows its icon. */
+  private preview(path: string): SessionFilePreview {
+    const dataUrl = DEMO_PICTURES[path.split('/').pop() ?? path];
+    return dataUrl ? { kind: 'image', dataUrl } : { kind: 'none' };
+  }
+
   private readDoc(path: string, bytes: boolean): AutopilotDocument {
     const name = path.split('/').pop() ?? path;
     const data = DEMO_BINARY_DOCS[name];
@@ -194,6 +203,8 @@ export class DemoAutopilot {
       if (isPdfFile(name)) return { kind: 'pdf', path, size, data };
       return bytes ? { kind: 'file', path, size, data } : { kind: 'file', path, size };
     }
+    if (DEMO_PICTURES[name]) return { kind: 'image', path, dataUrl: DEMO_PICTURES[name] };
+    if (DEMO_TEXTS[name]) return { kind: 'text', path, text: DEMO_TEXTS[name] };
     const html = DEMO_DOCS[name];
     return html ? { kind: 'html', url: `file://${path}`, path, html } : { kind: 'missing', path, message: `There is no file at ${path} in the demo.` };
   }

@@ -3,7 +3,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
-import { Keyboard, StyleSheet, View } from 'react-native';
+import { Keyboard, StyleSheet, View, type TextInput } from 'react-native';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
@@ -12,6 +12,7 @@ import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabP
 import { rejectOption } from '@shared/chatTabPermissions';
 import type { ChatTabSend } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import type { ReceivedContent } from '../../../modules/pane-content';
 
@@ -86,6 +87,9 @@ export interface ChatTabScreenProps {
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
   approvals?: readonly NotifyItem[];
   renderApproval?: (item: NotifyItem) => ReactNode;
+  /** The Session's files, shown where they were added and drawn by `renderFiles`. */
+  files?: readonly SessionFile[];
+  renderFiles?: (files: readonly SessionFile[], more: number) => ReactNode;
   /** Stands in for the message box while the computer can't be reached. */
   offline?: ReactNode;
   /** Shown while the conversation has nothing in it, in place of the plain "Start the conversation". */
@@ -98,7 +102,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, paneLine, approvals, renderApproval, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
@@ -119,7 +123,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
-  const rows = chatRows(chatTurns(messages, { running: working }), { open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, paneLine, approvals, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
+  const rows = chatRows(chatTurns(messages, { running: working }), { open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, paneLine, approvals, files, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
   const commands = useMemo(() => view?.commands ?? [], [view?.commands]);
   // A view carries its whole command list each time; rows re-render only when a skill's name changes.
   const skillKey = [...skillNames(commands)].sort().join('\n');
@@ -130,8 +134,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
     onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting,
-    renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval,
-  }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval]);
+    renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
+  }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
   const body = chatBody(snapshot, rows.length, readOnly);
@@ -226,10 +230,23 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   });
   // The draft lives with the host's viewer (it survives leaving the tab); the composer starts from it.
   useEffect(() => { runtime.thread.composer.setText(viewer.snapshot().draft); }, [runtime, viewer]);
-  // What the device tab's Screenshot to chat, or a New Session whose first message wasn't sent, added goes into the composer, unsent.
+  const box = useRef<TextInput>(null);
+  const [focusBox, setFocusBox] = useState(false);
+  const inView = use(ColumnActive);
+  // Once the screen it was asked from has slid away, or the keyboard opens under it.
+  useEffect(() => {
+    if (!focusBox || !inView) return undefined;
+    const timer = setTimeout(() => {
+      box.current?.focus();
+      setFocusBox(false);
+    }, FOCUS_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [focusBox, inView]);
+  // What the device tab's Screenshot to chat, a New Session whose first message wasn't sent, or Ask about a file added goes into the composer, unsent.
   useEffect(() => {
     const take = () => {
-      const { text, images } = takeChatDraftAddition(panelId);
+      const { text, images, focus } = takeChatDraftAddition(panelId);
+      if (focus) setFocusBox(true);
       if (text) {
         const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
         viewer.setDraft(next);
@@ -404,7 +421,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {voice.phase === 'idle' && !live && offline ? offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !pending && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
-        <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
+        <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
           disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
           riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings={showSettings}
@@ -423,6 +440,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     </ThreadPrimitive.Root>
   </AssistantRuntimeProvider>;
 }
+
+/** A screen's slide, and a little. */
+const FOCUS_AFTER_MS = 450;
 
 /** Points the right stick scrolls the conversation per step. */
 const SCROLL_STEP = 40;

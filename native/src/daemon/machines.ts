@@ -34,19 +34,22 @@ export function useMachineQuery<T>(
   machine: RemotePaneConnectionProfile | null,
   channel: string,
   args: unknown[] = [],
-  options?: Omit<UseQueryOptions<T>, 'queryKey' | 'queryFn'>,
+  { timeoutMs, ...options }: Omit<UseQueryOptions<T>, 'queryKey' | 'queryFn'> & {
+    /** How long another machine may take to answer, when 8 seconds is too short (a whole document). */
+    timeoutMs?: number;
+  } = {},
 ) {
   const { profile: current, client } = useDaemon();
   const live = machine?.id === current.id;
   return useQuery<T>({
     ...options,
     queryKey: [machine?.id ?? null, channel, ...args],
-    enabled: machine !== null && (options?.enabled ?? true),
+    enabled: machine !== null && (options.enabled ?? true),
     // A timed read already failed for a reason; the person retries by picking the machine again.
-    retry: live ? options?.retry : false,
+    retry: live ? options.retry : false,
     queryFn: () => readUnlessRefused<T>(machine ?? current, channel, () => {
       if (live || !machine) return invokeChannel<T>(client, channel, args);
-      return withMachineClient(machine, other => readChannel<T>(other, channel, args));
+      return withMachineClient(machine, other => readChannel<T>(other, channel, args, timeoutMs));
     }),
   });
 }

@@ -1,6 +1,6 @@
 import { AttachmentPrimitive, ComposerPrimitive, useAuiState } from '@assistant-ui/react-native';
-import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
+import { useState, type ReactNode, type RefObject } from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
 
 import type { ComposerMark } from '@shared/composerMentions';
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -49,6 +49,8 @@ function SendGlyph({ queues, color }: { queues: boolean; color: string }) {
 }
 
 export interface ChatTabComposerProps {
+  /** The message box itself, to focus it. */
+  box?: RefObject<TextInput | null>;
   agent: string;
   placeholder: string;
   /** No connection, no agent yet, or the agent stopped: nothing can be sent. */
@@ -94,7 +96,7 @@ export interface ChatTabComposerProps {
  * Its last button is the one thing Return would do: Send, Stop while the agent works on an empty
  * box, or Queue once there is something to queue. During a dictation it sends the words with the box.
  */
-export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
+export function ChatTabComposer({ box, agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
   const theme = useTheme();
   const empty = useAuiState(state => state.composer.isEmpty);
   const attached = useAuiState(state => state.composer.attachments.length > 0);
@@ -125,7 +127,8 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
       <ComposerPrimitive.Attachments>{() => <ChatAttachment locked={pending} />}</ComposerPrimitive.Attachments>
     </ScrollView>}
-    <ComposerPrimitive.Input {...autocorrect} {...keyboard.inputProps} autoCapitalize="sentences" testID="chat-input"
+    {/* The library hands every prop to its TextInput, `ref` too, though its type leaves that out. */}
+    <ComposerPrimitive.Input {...{ ref: box }} {...autocorrect} {...keyboard.inputProps} autoCapitalize="sentences" testID="chat-input"
       submitBehavior={keyboard.hardware ? 'submit' : 'newline'} onSubmitEditing={() => { if (keyboard.hardware && !sendDisabled && !previewing) onSubmit(); }} accessibilityLabel={`Message ${agent}`} placeholder={placeholder} placeholderTextColor={theme.chat.mutedForeground}
       onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
       onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}

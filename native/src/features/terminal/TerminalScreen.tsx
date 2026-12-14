@@ -45,6 +45,8 @@ import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
 import { othersOwnBack, useOwnsBack } from '../app/backOwner';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
+import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
+import { useSessionFiles, useSessionFilesLive } from '../sessionFiles/hooks';
 import { SessionTopBar } from '../sessions/SessionTopBar';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
@@ -75,7 +77,7 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
@@ -102,8 +104,8 @@ const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:
  * on top, then the open tab. A terminal shows xterm with the composer box
  * below; other tabs get a view for their type. With a `session`, it shows
  * that Session's workspace pane, its agent chat first: on a phone under its own
- * header (`SessionTopBar`: Chat, Approvals and a menu with the rest), and beside
- * the docked Home in the strip, with its waiting approvals a tap away in the top
+ * header (`SessionTopBar`: Chat, Files, Approvals and a menu with the rest), and beside
+ * the docked Home in the strip, Files among its tabs, with its waiting approvals a tap away in the top
  * bar. The approval screen passes its own
  * `topBar` and its own tabs (`leading`), which open first; beside the docked
  * Home, where two columns fit, its tab shows on the right of the chat.
@@ -189,11 +191,15 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }, [finishedUnseen, paneId]);
 
   const strip = stripPanels(panelList.data ?? [], readOnly);
-  // A phone shows a Session as its chat and approvals; its other tabs open from the header's menu.
+  // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
   const phoneSession = leading || wide ? undefined : session;
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
+  useSessionFilesLive(session?.session.id);
+  const files = useSessionFiles(session?.session.id);
+  const filesTab = session && !leading && !files.hidden ? sessionFilesPanel(session) : undefined;
   const workspace = session ? sessionWorkspacePanels(session, strip) : strip;
-  const panels = approvalsTab ? [...workspace, approvalsTab] : workspace;
+  // Beside the docked Home, Files follows the chat and the Overview in the strip.
+  const panels = approvalsTab ? [...workspace, ...(filesTab ? [filesTab] : []), approvalsTab] : filesTab ? workspace.toSpliced(2, 0, filesTab) : workspace;
   const leadingTab = leading && (panelId ?? leading.tab.id) === leading.tab.id ? leading.tab : undefined;
   const panel = leadingTab ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
   // A second tab beside the route's one. Two columns show when the content is wide enough;
@@ -282,8 +288,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const followed = follow ? panels.find(candidate => candidate.id === follow.panelId) : undefined;
   useEffect(() => {
     if (!followed || !follow) return;
-    // Reading the screen's own tab (an approval, a Session's approvals), the phone stays put.
-    if (followsHost(followed) && !leadingTab && focusedPanel?.id !== approvalsTab?.id) {
+    // Reading the screen's own tab (an approval, a Session's files or approvals) or a file over it, the phone stays put:
+    // Open on Mac must not move the place Back returns to.
+    const reading = leadingTab || (focusedPanel && (focusedPanel.id === approvalsTab?.id || focusedPanel.id === filesTab?.id)) || useWideLayout.getState().open?.pathname === '/viewer';
+    if (followsHost(followed) && !reading) {
       const next = followOpen(split, followed.id, follow.placement, columnOf(followed));
       // Expanded, a tab opened beside the left one is shown: its column is the one drawn.
       if (next.right === followed.id) pickedSide.current = null;
@@ -354,8 +362,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const picked = selectTab(split, next.id, columnOf(next));
     pickedSide.current = picked.focus;
     applySplit(picked);
-    // The Overview and Approvals are drawn here: the host has no tab to bring forward.
-    if (tabView(next) === 'overview' || tabView(next) === 'approvals') return;
+    // The Overview, Files and Approvals are drawn here: the host has no tab to bring forward.
+    if (isOwnTab(next)) return;
     // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
       onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
@@ -434,9 +442,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       {topBar ?? (phoneSession ? (
         <SessionTopBar
           sessionId={phoneSession.session.id}
-          segment={focusedPanel?.id === phoneSession.panel.id ? 'chat' : focusedPanel?.id === approvalsTab?.id ? 'approvals' : null}
+          segment={focusedPanel?.id === phoneSession.panel.id ? 'chat' : filesTab && focusedPanel?.id === filesTab.id ? 'files' : focusedPanel?.id === approvalsTab?.id ? 'approvals' : null}
           onSegment={segment => {
-            const next = panels.find(tab => tab.id === (segment === 'chat' ? phoneSession.panel.id : approvalsTab?.id));
+            const picked = { chat: phoneSession.panel, files: filesTab, approvals: approvalsTab }[segment];
+            const next = panels.find(tab => tab.id === picked?.id);
             if (next) selectPanel(next);
           }}
           tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
@@ -681,6 +690,8 @@ function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; pa
       return <SessionOverviewTab key={panel.id} sessionId={overviewSessionId(panel) ?? ''} />;
     case 'approvals':
       return <SessionApprovalsTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
+    case 'files':
+      return <SessionFilesTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
     case 'device':
       return <DeviceTab key={panel.id} panel={panel} panels={panels} />;
     default:

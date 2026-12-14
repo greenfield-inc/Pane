@@ -5,7 +5,7 @@ import type { ToolPanel } from '@shared/types/panels';
 import { tabView } from '../terminal/panels';
 
 /** The parts of a Session the phone's control shows. Another tab, opened from the ••• menu, is none of them. */
-export type SessionSegment = 'chat' | 'approvals';
+export type SessionSegment = 'chat' | 'files' | 'approvals';
 
 /** What the Session does now, in the word under its name. */
 export type SessionHeaderState = 'offline' | 'paused' | 'working' | 'idle';
@@ -35,8 +35,8 @@ export type SessionMenuRow =
   | { key: string; kind: 'new-tab' | 'new-pane' | 'pause' | 'resume' | 'copy-reply' | 'clear' | 'settings' };
 
 /**
- * Everything a Session holds past its chat and approvals: its Overview and what can be done to it,
- * then its other tabs, then its Panes, which open on their own screen. `tabs` is every tab but those two.
+ * Everything a Session holds past its chat, files and approvals: its Overview and what can be done to it,
+ * then its other tabs, then its Panes, which open on their own screen. `tabs` is every tab but those.
  */
 export function sessionMenuRows({ tabs, panes, canAdd, paused, canCopyReply = false, canClear }: {
   tabs: readonly ToolPanel[];

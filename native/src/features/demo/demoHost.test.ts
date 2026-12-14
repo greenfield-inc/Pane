@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemoteDaemonClient, type RemoteDaemonClientEvent } from '@shared/remoteClient';
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import { newSessionFirstMessagePrompt } from '@shared/types/paneChat';
+import type { SessionFilesResult } from '@shared/types/sessionFiles';
 import type { AutopilotDocument, AutopilotSnapshot } from '@shared/types/autopilot';
 import type { ChatTabView } from '@shared/types/chatTab';
 import type { NotifySharedState } from '@shared/types/notify';
@@ -292,6 +293,11 @@ describe('demo host', () => {
     await vi.waitFor(async () => {
       expect(text(await invokeChannel<ChatTabView>(client, 'chat-tab:get', [panelId])).at(-1)).toContain('demo-ap-q5');
     }, { timeout: 5_000 });
+    // Every file the sample Session lists opens, and is listed once.
+    const { files } = await invokeChannel<SessionFilesResult>(client, 'orchestration-sessions:files', [{ sessionId: DEMO_SESSION.id }]);
+    expect(new Set(files.map(file => file.path ?? file.url)).size).toBe(files.length);
+    expect(files.length).toBeGreaterThanOrEqual(8);
+    for (const { path } of files) if (path) expect((await invokeChannel<AutopilotDocument>(client, 'autopilot:read-doc', [path, { inline: true }])).kind).not.toBe('missing');
     const page = await invokeChannel<AutopilotDocument>(client, 'autopilot:read-doc', ['/Users/you/code/storefront/tmp/plans/dark-mode/cover-sheet.html', { inline: true }]);
     expect(page).toMatchObject({ kind: 'html', html: expect.stringContaining('Dark mode for the storefront') });
     // A PDF comes with its bytes for the viewer; any other file is a card, with bytes only when asked.

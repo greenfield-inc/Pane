@@ -3,9 +3,11 @@ import { router } from 'expo-router';
 import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 import { viewLive } from '@shared/utils/streamChoice';
 
+import { approvalFile } from '@/features/sessionFiles/sessionFiles';
+import { openFileViewer } from '@/features/sessionFiles/openFile';
 import { toastFailure } from '@/ui';
 
-import { approvalLinkTarget, summaryItemId, tabLinkOpen } from './approvals';
+import { approvalLinkTarget, tabLinkOpen } from './approvals';
 
 /**
  * A card's link to a Pane tab (#1975): with the Pane's tabs `beside` the approval it opens there,
@@ -25,7 +27,7 @@ export function openTabLink(item: NotifyItem, link: NotifyTabLink, beside: boole
 
 /**
  * Opens one of an approval's links: a Pane tab, another approval (on this screen, with Back to this
- * one), or a file or page in the viewer. Only the machine the phone is on serves its own files.
+ * one), or a file or page in the viewer, which reads a file on another computer from there.
  */
 export function openApprovalLink(item: NotifyItem, link: NotifyLink, { shared, machine, beside }: { shared: NotifySharedState; machine: string; beside: boolean }): void {
   if (isTabLink(link)) {
@@ -38,16 +40,8 @@ export function openApprovalLink(item: NotifyItem, link: NotifyLink, { shared, m
     else toastFailure(`Couldn’t open ${link.label}`, `${machine} doesn’t list it on Approvals: it may be older than a day or named by its Q-n. Open it in Pane on ${machine}.`);
     return;
   }
-  if ('url' in link) {
-    router.push({ pathname: '/autopilot/doc', params: { notifyId: item.id, url: link.url, label: link.label } });
-    return;
-  }
-  if (!summaryItemId(item)) {
-    const there = item.machine ?? 'its machine';
-    toastFailure(`Couldn’t open ${link.label}`, `It is on ${there}. Connect the phone to ${there} to read it, or open it in Pane there.`);
-    return;
-  }
-  router.push({ pathname: '/autopilot/doc', params: { notifyId: item.id, path: link.path, label: link.label } });
+  const file = approvalFile(item, link, machine);
+  if (file) openFileViewer({ notifyId: item.id }, file);
 }
 
 /** What a link is, under its name. */

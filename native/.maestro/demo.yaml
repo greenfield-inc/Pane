@@ -56,10 +56,10 @@ name: Try the demo
     id: approval-link-0
 - extendedWaitUntil:
     visible:
-      id: autopilot-doc-page
+      id: viewer-title
     timeout: 10000
 - tapOn:
-    id: autopilot-doc-back
+    id: viewer-back
 - tapOn:
     id: approval-part-questions
 - tapOn:

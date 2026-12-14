@@ -4,6 +4,7 @@ import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
 import { answerLine, paneApprovalLine } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { chatRows, splitFencedBlocks, whileLive } from './chatRows';
 
@@ -191,5 +192,32 @@ describe("Pane's own lines about an approval", () => {
     const turns = chatTurns([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: line }] }], { running: false });
     expect(chatRows(turns, { open: new Set(), paneLine: () => false })[0].kind).toBe('user');
     expect(chatRows(turns, { open: new Set(), paneLine })[0].kind).toBe('pane');
+  });
+});
+
+describe('files in the chat', () => {
+  const turns = chatTurns(messages, { running: false });
+  const start = Date.parse('2026-11-03T10:00:00.000Z');
+  const added = (name: string, addedAt?: number): SessionFile => ({ label: name, kind: 'page', path: `/${name}.html`, machine: 'studio', ...(addedAt === undefined ? {} : { addedAt }) });
+  const rowsOf = (files: SessionFile[], from = turns) => chatRows(from, { open: new Set(), files }).filter(row => row.kind === 'files');
+
+  it('follow the turn they were added in: the newest two, oldest first, and how many more', () => {
+    const files = [3, 2, 1].map(minute => added(`f${minute}`, start + minute * 60_000));
+    expect(chatRows(turns, { open: new Set(), files }).map(row => row.kind)).toEqual(['user', 'fold', 'text', 'files']);
+    expect(rowsOf(files)[0]).toMatchObject({ files: [files[1], files[0]], more: 1 });
+  });
+
+  it('leave out one with no time, or from before this conversation', () => {
+    expect(rowsOf([added('never'), added('before', start - 1)])).toEqual([]);
+  });
+
+  it('keep their row while nothing changed, so their cards are not drawn again', () => {
+    const files = [added('a', start + 1)];
+    expect(rowsOf(files)[0]).toBe(rowsOf(files)[0]);
+    expect(rowsOf([added('b', start + 2), ...files])[0]).not.toBe(rowsOf(files)[0]);
+  });
+
+  it('show none in a chat that says no times', () => {
+    expect(rowsOf([added('a', start + 1)], chatTurns(messages.slice(0, 4), { running: false }))).toEqual([]);
   });
 });

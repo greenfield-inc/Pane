@@ -10,6 +10,7 @@ import { describeChatContent } from '@shared/agentChatPresentation';
 import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
 import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
@@ -41,6 +42,8 @@ export interface ChatRowActions {
   renderBlock?: (language: string, content: string) => ReactNode;
   /** Draws an `approval` row: a Session's approval, answered in place. */
   renderApproval?: (item: NotifyItem) => ReactNode;
+  /** Draws a `files` row: cards of files added to a Session, and how many more there are. */
+  renderFiles?: (files: readonly SessionFile[], more: number) => ReactNode;
 }
 
 /** A reply's Markdown; `copy` is what its menu copies. */
@@ -239,6 +242,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
     case 'block': return actions.renderBlock?.(row.language, row.content) ?? <Markdown actions={actions} text={`\`\`\`${row.language}\n${row.content}\`\`\``} />;
     case 'notice': return <Text testID="chat-notice" variant="footnote" style={[styles.notice, { color: theme.chat.mutedForeground }]}>{row.text}</Text>;
     case 'approval': return actions.renderApproval?.(row.item) ?? null;
+    case 'files': return actions.renderFiles?.(row.files, row.more) ?? null;
     case 'content': return <Text variant="footnote" numberOfLines={2} style={{ color: theme.chat.mutedForeground }}>{describeChatContent(row.content).label}</Text>;
   }
 });
