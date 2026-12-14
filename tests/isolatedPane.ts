@@ -1,8 +1,12 @@
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+
+/** What `app.evaluate` hands its code: the app's `require('electron')`. */
+type ElectronModule = typeof import('electron');
 
 /**
  * A fully isolated Pane for end-to-end journeys (D-288): its own PANE_DIR, Electron profile,
@@ -11,6 +15,8 @@ import path from 'node:path';
  * CLAUDE*, AGENT_FARM*). It refuses to start when any of it resolves to the real ~/.pane.
  */
 declare global {
+  /** In the app's main process: the answers `evaluateInMain` keeps. */
+  var __answers: Map<string, Promise<unknown>> | undefined;
   interface Window {
     /** The Session activity recorders the journeys install: each Session's icon changes, with times. */
     __activity?: Record<string, Array<{ state: string; at: number }>>;
@@ -90,6 +96,36 @@ export function isolatedPane(prefix: string, extra: Record<string, string> = {},
   return { root, paneDir, home, env };
 }
 
+/**
+ * `app.evaluate`, for code that must run once and whose answer must arrive. Electron's inspector loses
+ * an answer when V8 collects garbage just as the code finishes: the code has run, but the call fails with
+ * "Resulting promise was garbage collected". So the app keeps each answer, and a lost one is asked for
+ * again without running the code again.
+ */
+export async function evaluateInMain<Value, Arg = undefined>(app: ElectronApplication, run: (electron: ElectronModule, arg: Arg) => Value | Promise<Value>, arg?: Arg): Promise<Value> {
+  const key = randomUUID();
+  const isLost = (error: Error) => error.message.includes('Resulting promise was garbage collected');
+  let answer = app.evaluate((electron, [key, source, arg]) => {
+    // SAFETY: `source` is the text of `run`, which Playwright would send the same way.
+    const code = (0, eval)(`(${source})`) as typeof run;
+    // SAFETY: an `arg` left out is undefined here too, which is what `run` then takes.
+    const kept = (async () => code(electron, arg as Arg))();
+    kept.catch(() => undefined);
+    (globalThis.__answers ??= new Map()).set(key, kept);
+    return kept;
+  }, [key, run.toString(), arg] as const);
+  for (;;) {
+    try {
+      return await answer;
+    } catch (error) {
+      if (!(error instanceof Error) || !isLost(error)) throw error;
+      console.log('[isolated Pane] the inspector lost an answer; asking for it again');
+      // SAFETY: the app keeps, under this key, the promise made above.
+      answer = app.evaluate((_electron, kept) => globalThis.__answers?.get(kept) as Promise<Value>, key);
+    }
+  }
+}
+
 export async function launchIsolated(pane: IsolatedPane, baseURL: string | undefined, extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const env = { ...pane.env, VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port, ...extra };
   assertNotRealPane(env);
@@ -113,7 +149,7 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
     page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') appendFileSync(logFile, `[renderer ${message.type()}] ${message.text()}\n`); });
     page.on('crash', () => appendFileSync(logFile, '[renderer] crashed\n'));
   }
-  await app.evaluate(({ BrowserWindow }) => {
+  await evaluateInMain(app, ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'));
     window?.setContentSize(1500, 950);
   });
@@ -140,7 +176,9 @@ export function runpane(pane: IsolatedPane, args: string[], from?: { paneId: str
     env.PANE_PANEL_ID = from.panelId;
   }
   return new Promise((resolve, reject) => {
-    execFile(path.join(pane.paneDir, 'bin', 'runpane'), args, { env, timeout: 60_000 }, (error, stdout, stderr) => {
+    // Windows cannot execute the `bin/runpane` shell shim, so there the bundled CLI runs through Node.
+    const win = process.platform === 'win32';
+    execFile(win ? process.execPath : path.join(pane.paneDir, 'bin', 'runpane'), win ? [path.resolve('main/dist/runpane/runpane.cjs'), ...args] : args, { env, timeout: 60_000 }, (error, stdout, stderr) => {
       if (error) reject(new Error(`runpane ${args.join(' ')} failed: ${stderr || error.message}`));
       else resolve(stdout);
     });

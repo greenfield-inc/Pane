@@ -4,7 +4,7 @@ import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { loginSitesProblem, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
 
-/** A login as its value is stored: the sites travel with the value, so changing them takes the value. */
+/** A strict secret (a login) as its value is stored: the sites travel with the value, so changing them takes the value. */
 export interface StoredLogin {
   sites: string[];
   value: string;
@@ -29,8 +29,8 @@ export function decodeLogin(text: string): StoredLogin | null {
 export function secretIsLogin(project: string, name: string): PaneError {
   return new PaneError(
     'SECRET_IS_LOGIN',
-    `${paneSecretKey(project, name)} is a login, which Pane only fills on its sites in a browser tab. Nothing was run or changed.`,
-    `Fill it with \`runpane browser fill --project ${project} --name ${name} --ref <ref>\`. Only the person changes a login, in Settings → Secrets.`,
+    `${paneSecretKey(project, name)} is kept to its website: Pane fills it there in a browser tab, and commands can't use or change it. Nothing was run or changed.`,
+    `Fill it with \`runpane browser fill --project ${project} --name ${name} --ref <ref>\`. Only the person changes it, in Settings → Secrets.`,
   );
 }
 
@@ -49,7 +49,7 @@ export const loginUsesSchema = boundary.array(useSchema);
 const LISTED_USES = 50;
 const TAIL_BYTES = 32 * 1024;
 
-/** Every fill of a saved login on this machine, one JSON line each in `login-uses.log`. Names and times, never values. */
+/** Every fill of a secret on this machine, one JSON line each in `login-uses.log`. Names and times, never values. */
 export class LoginUseLog {
   constructor(private readonly directory: string, private readonly onChange: () => void = () => undefined) {}
 
@@ -57,7 +57,7 @@ export class LoginUseLog {
     return path.join(this.directory, 'login-uses.log');
   }
 
-  /** Writes the use before the fill. Throws when it can't, so no login is filled unrecorded. */
+  /** Writes the use before the fill. Throws when it can't, so nothing is filled unrecorded. */
   async record(use: PaneLoginUse): Promise<void> {
     try {
       await fs.mkdir(this.directory, { recursive: true });

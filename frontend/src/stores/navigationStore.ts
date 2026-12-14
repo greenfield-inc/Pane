@@ -59,7 +59,7 @@ interface NavigationState {
   hydrateExpandedSessions: (sessionIds: string[]) => void;
   toggleSessionExpanded: (sessionId: string) => string[];
 
-  // Repositories open inside the sidebar's Archived list, kept here for the same reason.
+  // Repositories open inside the archive popover's list, kept here for the same reason.
   expandedArchivedProjects: Set<number>;
   hydrateExpandedArchivedProjects: (projectIds: number[]) => void;
   toggleArchivedProjectExpanded: (projectId: number) => number[];
@@ -315,10 +315,8 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   // To-dos lists every to-do on every machine, so it clears the project scope.
   navigateToTodos: (options) => {
-    // To-dos off (T-39): no link, search result or remembered view opens it. Before the settings
-    // load it opens, and SessionView leaves it once they say To-dos is off.
-    const config = useConfigStore.getState().config;
-    if (config && !isTodosEnabled(config)) return;
+    // To-dos is removed: no link, search result or remembered view opens it.
+    if (!isTodosEnabled(useConfigStore.getState().config)) return;
     const state = get();
     const todosReturn = state.activeView === 'todos'
       ? state.todosReturn

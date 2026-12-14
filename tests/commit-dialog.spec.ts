@@ -110,6 +110,7 @@ test('main repository commit dialog submits title and description with Ctrl+Ente
 async function openReviewCommitDialog(
   page: Page,
   mockOptions: Pick<ElectronApiMockOptions, 'gitIdentity' | 'gitIdentityDelayMs' | 'gitCommitResults'> = {},
+  beforeCommit: (page: Page) => Promise<void> = async () => undefined,
 ) {
   const session = createSession();
   const panels = [{
@@ -149,6 +150,7 @@ async function openReviewCommitDialog(
   await page.getByRole('button', { name: session.name, exact: true }).click();
   // Move off the session row so its hover card doesn't cover the dialog.
   await page.mouse.move(640, 700);
+  await beforeCommit(page);
   await page.getByRole('button', { name: 'Commit', exact: true }).click();
   const dialog = page.getByRole('dialog');
   // The dialog focuses Title shortly after opening; wait so it can't steal later typing.
@@ -166,6 +168,29 @@ test('review commit dialog keeps its default title and submits the composed mess
   await description.press('Control+Enter');
 
   await expect(dialog).toHaveCount(0);
+});
+
+test('review commit dialog keeps what was typed when the list of changes reloads under it', async ({ page }) => {
+  // The person presses Commit while a refresh is still reading the changes, which now span two files.
+  const dialog = await openReviewCommitDialog(page, {}, async () => {
+    await expect(page.getByTitle('Refresh')).toBeEnabled();
+    await page.evaluate((twoFiles) => {
+      const reload = new Promise(resolve => { Object.assign(window, { finishReload: () => resolve({ success: true, data: twoFiles }) }); });
+      Object.assign(window.electronAPI.sessions, { getDiffManifest: () => reload });
+    }, { ...manifest, files: [...manifest.files, { ...manifest.files[0], path: 'src/other.ts' }], stats: { additions: 2, deletions: 2, filesChanged: 2 } });
+    await page.getByTitle('Refresh').click();
+  });
+  const title = dialog.getByLabel('Title');
+  const description = dialog.getByLabel('Description (optional)');
+  await title.fill('Fix the login redirect');
+  await description.fill('It looped on an expired token.');
+
+  // SAFETY: the page defined finishReload just above.
+  await page.evaluate(() => (window as typeof window & { finishReload(): void }).finishReload());
+  await expect(page.getByText('src/other.ts')).toBeVisible();
+
+  await expect(title).toHaveValue('Fix the login redirect');
+  await expect(description).toHaveValue('It looped on an expired token.');
 });
 
 test('review commit dialog asks for a git identity before committing and saves it', async ({ page }, testInfo) => {

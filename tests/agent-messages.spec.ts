@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { AgentMessageRecord, RunpaneMessageShowResult, RunpaneMessageWaitResult, RunpaneReplyResult } from '../shared/types/agentMessages';
 import { boundary, type BoundarySchema } from '../packages/runpane/src/boundaryDecoder';
 import { invokeDaemon } from '../packages/runpane/src/daemonClient';
-import { createSession, json, setup, shot, transcript, type SessionRef } from './todosHarness';
+import { createSession, json, setup, shot, transcript, type SessionRef } from './scriptedChatHarness';
 
 // Agent-to-agent messages (T-104) in a real, isolated Pane (D-288). Both Sessions' orchestrators are chat tabs
 // running the scripted ACP agent, which echoes what it is sent; each runpane call runs as one of those tabs.
@@ -34,9 +34,9 @@ async function asTab<T>(paneDir: string, from: SessionRef, channel: string, requ
   }
 }
 
-/** Opens a Session's chat and captures it, with the runpane output beside it, when TODOS_SHOTS_DIR names a folder. */
+/** Opens a Session's chat and captures it, with the runpane output beside it, when AGENT_MESSAGES_SHOTS_DIR names a folder. */
 async function evidence(page: Page, session: SessionRef, name: string, text: string): Promise<void> {
-  const folder = process.env.TODOS_SHOTS_DIR;
+  const folder = process.env.AGENT_MESSAGES_SHOTS_DIR;
   if (!folder) return;
   await page.getByTestId(`orchestration-session-${session.id}`).click();
   await page.waitForTimeout(1_000);
@@ -50,6 +50,19 @@ async function forPanel(page: Page, panelId: string): Promise<AgentMessageRecord
     if (!response.success || !response.data) throw new Error(response.error ?? 'no messages');
     return response.data;
   }, panelId);
+}
+
+/**
+ * How many times Pane typed the reply to `ref` into a tab: the tab's own (user) messages that are that reply line.
+ * The scripted agent's echo of the line is an assistant message and is not counted. Counting every match in the
+ * transcript against a baseline taken from an earlier reply read 1 when that reply's echo was late, and then failed
+ * the next reply, typed once and echoed, as "expected 1, received 2".
+ */
+async function typedReplies(page: Page, panelId: string, ref: string): Promise<number> {
+  return page.evaluate(async ({ id, line }) => {
+    const view = await window.electronAPI.chatTab.get(id, 500);
+    return (view.transcript?.messages ?? []).filter(message => message.role === 'user' && message.parts.some(part => part.type === 'text' && part.text.startsWith(line))).length;
+  }, { id: panelId, line: `reply: ${ref} →` });
 }
 
 test('an agent asks another Session, gets its runpane reply in its own tab, after a restart, and with --await-reply (T-104)', async ({ baseURL }) => {
@@ -92,11 +105,10 @@ test('an agent asks another Session, gets its runpane reply in its own tab, afte
     await expect.poll(() => transcript(page, omni.panelId), { timeout: 60_000 }).toContain('reply: M-3 → \\"The Billing team.\\"');
     expect((await json<RunpaneMessageShowResult>(pane, ['messages', 'show', 'M-3'])).replies[0]).toMatchObject({ ref: 'M-4', state: 'delivered' });
 
-    // How often a reply line shows in A's transcript. The scripted agent echoes what it is sent, so one typing shows
-    // as many times as M-3's reply, which Pane typed once.
-    const typedCount = async (ref: string) => (await transcript(page, omni.panelId)).split(`reply: ${ref} →`).length - 1;
-    const once = await typedCount('M-3');
-    expect(once).toBeGreaterThan(0);
+    // Each reply is typed into A's tab exactly once, the one that waited for the restart included.
+    const typedCount = (ref: string) => typedReplies(page, omni.panelId, ref);
+    expect(await typedCount('M-1')).toBe(1);
+    expect(await typedCount('M-3')).toBe(1);
 
     // --await-reply: A's submit returns B's reply as its result, and Pane still types it into A's tab, once.
     const waiting = json<RunpaneMessageWaitResult>(pane, ['panels', 'submit', '--panel', billing.panelId, '--text', 'Ship Friday?', '--no-expect-report', '--await-reply', '--timeout', '45s', '--yes'], caller(omni));
@@ -104,7 +116,7 @@ test('an agent asks another Session, gets its runpane reply in its own tab, afte
     await json(pane, ['reply', 'M-5', 'Yes, ship Friday.'], caller(billing));
     const awaited = await waiting;
     expect(awaited).toMatchObject({ ok: true, outcome: 'reply', message: 'M-5', reply: { ref: 'M-6', text: 'Yes, ship Friday.' } });
-    await expect.poll(() => typedCount('M-5'), { timeout: 30_000 }).toBe(once);
+    await expect.poll(() => typedCount('M-5'), { timeout: 30_000 }).toBe(1);
     await expect.poll(async () => (await json<RunpaneMessageShowResult>(pane, ['messages', 'show', 'M-5'])).replies[0]?.deliveredVia, { timeout: 30_000 }).toBe('tab');
 
     // Forced race: B's reply lands after the submit and before the wait call. The wait still returns it, and A's tab gets it once.
@@ -113,10 +125,9 @@ test('an agent asks another Session, gets its runpane reply in its own tab, afte
     await json<RunpaneReplyResult>(pane, ['reply', 'M-7', 'Yes, freeze it.'], caller(billing));
     const late = await asTab(pane.paneDir, omni, 'runpane:messages:wait', { message: 'M-7', timeoutMs: 5_000 }, raceWaitResult);
     expect(late).toMatchObject({ ok: true, outcome: 'reply', reply: { ref: 'M-8', text: 'Yes, freeze it.' } });
-    await expect.poll(() => typedCount('M-7'), { timeout: 30_000 }).toBe(once);
+    await expect.poll(() => typedCount('M-7'), { timeout: 30_000 }).toBe(1);
     await page.waitForTimeout(4_000);
-    expect(await typedCount('M-5')).toBe(once);
-    expect(await typedCount('M-7')).toBe(once);
+    for (const ref of ['M-1', 'M-3', 'M-5', 'M-7']) expect(await typedCount(ref)).toBe(1);
 
     // What the app reads for a tab's history: every message it sent or received, newest first.
     const records = await forPanel(page, omni.panelId);

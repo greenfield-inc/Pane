@@ -98,8 +98,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'AI & Agents',
     description: 'Agent defaults, context, and CLI installations.',
     icon: Bot,
-    settingIds: ['chat-tabs', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'claude-executable'],
-    aliases: ['chat tabs', 'chat', 'pane chat', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry'],
+    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'claude-executable'],
+    aliases: ['chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry'],
   },
   {
     id: 'agents',
@@ -146,8 +146,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Machine health',
     description: 'Disk warnings, finished Panes, leaks, and what Pane may clean up by itself.',
     icon: HardDrive,
-    settingIds: ['machine-health-notifications', 'machine-health-disk', 'machine-health-memory', 'machine-health-finished', 'machine-health-leak', 'machine-health-auto-archive', 'machine-health-auto-agent-temp', 'machine-health-auto-paused-scratch', 'machine-health-auto-archived-folders', 'machine-health-auto-pause', 'machine-health-hold-todo-agents', 'machine-health-run-now'],
-    aliases: ['notifications', 'alerts', 'quiet', 'mute', 'storage', 'disk', 'disk space', 'free space', 'memory', 'ram', 'pressure', 'swap', 'leak', 'leaking', 'cleanup', 'clean up', 'resources', 'temp', 'tmp', 'snapshot', 'backup', 'finished', 'archive', 'processes', 'load', 'busy', 'cpu', 'queue', 'hold'],
+    settingIds: ['machine-health-notifications', 'machine-health-disk', 'machine-health-memory', 'machine-health-finished', 'machine-health-leak', 'machine-health-auto-archive', 'machine-health-auto-agent-temp', 'machine-health-auto-paused-scratch', 'machine-health-auto-archived-folders', 'machine-health-auto-pause', 'machine-health-run-now'],
+    aliases: ['notifications', 'alerts', 'quiet', 'mute', 'storage', 'disk', 'disk space', 'free space', 'memory', 'ram', 'pressure', 'swap', 'leak', 'leaking', 'cleanup', 'clean up', 'resources', 'temp', 'tmp', 'snapshot', 'backup', 'finished', 'archive', 'processes'],
   },
   {
     id: 'notifications',
@@ -192,7 +192,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'secrets',
     label: 'Secrets',
-    description: 'Values agents use through runpane secrets exec, on every machine.',
+    description: 'Values agents use in commands and on websites, on every machine.',
     icon: KeyRound,
     settingIds: ['pane-secrets'],
     aliases: ['secret', 'secrets', 'api key', 'token', 'password', 'credentials', 'keychain', 'env', 'environment', 'runpane secrets'],
@@ -226,8 +226,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Advanced',
     description: 'Diagnostics, terminal backend, environment paths, and experimental features.',
     icon: SlidersHorizontal,
-    settingIds: ['verbose-logging', 'developer-mode', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'autopilot', 'notes', 'todos', 'profiles', 'attention-inbox'],
-    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'autopilot', 'agent above sessions', 'to-dos', 'todos', 'work list', 'profiles', 'agent farm', 'telemetry'],
+    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'autopilot', 'notes', 'auto-continue', 'profiles', 'attention-inbox'],
+    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'autopilot', 'agent above sessions', 'auto-continue', 'auto continue sessions', 'wake orchestrator', 'profiles', 'agent farm', 'telemetry'],
   },
 ] as const;
 

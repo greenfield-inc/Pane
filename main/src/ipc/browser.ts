@@ -12,7 +12,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
-import { loginUseLog, paneSecretStore } from '../services/paneSecrets';
+import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
@@ -35,9 +35,28 @@ export interface BrowserHost {
   page(panelId: string): BrowserPageContents | undefined;
   /** Whether this Pane has a window that can show a tab (headless hosts have none). */
   hasWindow(): boolean;
+  /**
+   * Whether the window mounts this computer's held tabs now. True once its renderer said so; false
+   * with no window and while the window shows another computer; undefined while a window's
+   * renderer has not said yet (the app is starting, the window reloads).
+   */
+  windowMountsTabs(): boolean | undefined;
+  /** The window can mount the tab again: main closes the page it hosted for it, and the tab's own view reloads from its URL. */
+  release(panelId: string): void;
+  /**
+   * Main loads the tab's page itself, in a hidden window, and returns it at once (it may still be
+   * loading). The page is the tab's page until its hold ends; the window shows it as a stream.
+   * Undefined when the tab is gone.
+   */
+  mount(tab: ToolPanel): BrowserPageContents | undefined;
+  /** Whether main hosts the tab's page itself, in a hidden window (`mount`, or a host with no window). */
+  hosts(panelId: string): boolean;
   /** Where a Pane's screenshots go: its scratch folder, deleted with the Pane. */
   shotsDirectory(paneId: string): Promise<string>;
-  /** A hidden window holding the tab's page (a host with no window) takes `size`, or its default size. */
+  /**
+   * A hidden window holding the tab's page (a host with no window) takes `size`, or its default
+   * size. Only through sizeWindow: a resize during a capture of the page is lost.
+   */
   sizeHidden(panelId: string, size: BrowserPageSize | undefined): void;
   /** Shows the agent's cursor where it clicked, in the tab. */
   showCursor(panelId: string, x: number, y: number): void;
@@ -70,16 +89,21 @@ export interface BrowserHost {
   openerTab(panelId: string): string | undefined;
 }
 
-/** Saved logins, as browser_fill reads and records them. Main's default is this computer's Pane secrets. */
+/** Secrets, as browser_fill reads and records them. Main's default is this computer's Pane secrets. */
 export interface BrowserLogins {
-  /** The sites the person chose, or null when it is not a login. */
-  sites(project: string, name: string): string[] | null;
-  read(project: string, name: string): Promise<{ value: string; sites: string[] }>;
+  /** Where it may be filled, or null when no secret of that name is listed. */
+  sites(project: string, name: string): FillSites | null;
+  read(project: string, name: string): Promise<{ value: string } & FillSites>;
   record(use: PaneLoginUse): Promise<void>;
 }
 
+/** Only where the secret may go, so its value stays out of the request. */
+function places({ sites, anySite }: FillSites): FillSites {
+  return anySite ? { sites, anySite } : { sites };
+}
+
 const savedLogins: BrowserLogins = {
-  sites: (project, name) => paneSecretStore().sitesOf(project, name),
+  sites: (project, name) => paneSecretStore().fillSites(project, name),
   read: (project, name) => paneSecretStore().readLogin(project, name),
   record: use => loginUseLog().record(use),
 };
@@ -116,7 +140,6 @@ interface ToolCall { tab: string | undefined; request: VerbRequest }
 /** Who called: the agent's Pane and tab. */
 interface BrowserCaller { paneId: string; panelId?: string; worktree?: string }
 
-const PAGE_WAIT_MS = 5_000;
 /** The person drives until this long after their last touch on a page an agent was driving. */
 export const TOUCH_HOLD_MS = 750;
 /** Password-like and key files browser_upload never sends. */
@@ -132,7 +155,7 @@ const schemas = {
   screenshot: boundary.object({ tab: tabField, fullPage: boundary.optional(boundary.boolean) }),
   click: boundary.object({ tab: tabField, ref: refField, x: boundary.optional(boundary.number), y: boundary.optional(boundary.number), button: boundary.optional(boundary.enumeration('left', 'right', 'middle')), double: boundary.optional(boundary.boolean) }),
   type: boundary.object({ tab: tabField, ref: boundary.string, text: boundary.string, clear: boundary.optional(boundary.boolean), submit: boundary.optional(boundary.boolean) }),
-  fill: boundary.object({ tab: tabField, ref: boundary.string, project: boundary.string, name: boundary.string }),
+  fill: boundary.object({ tab: tabField, ref: boundary.string, project: boundary.string, name: boundary.string, confirmSite: boundary.optional(boundary.boolean) }),
   press: boundary.object({ tab: tabField, key: boundary.string, ref: refField }),
   select: boundary.object({ tab: tabField, ref: boundary.string, values: boundary.array(boundary.string) }),
   scroll: boundary.object({ tab: tabField, ref: refField, dx: boundary.optional(boundary.number), dy: boundary.optional(boundary.number) }),
@@ -173,6 +196,8 @@ const inputSchema: BoundarySchema<BrowserInput[]> = boundary.array(boundary.unio
   boundary.object({ kind: boundary.literal('mouse'), action: boundary.enumeration('move', 'down', 'up'), x: boundary.number, y: boundary.number, button: boundary.enumeration('none', 'left', 'middle', 'right'), clicks: boundary.number, modifiers: boundary.number }),
   boundary.object({ kind: boundary.literal('wheel'), x: boundary.number, y: boundary.number, dx: boundary.number, dy: boundary.number }),
   boundary.object({ kind: boundary.literal('touch'), action: boundary.enumeration('start', 'move', 'end'), x: boundary.number, y: boundary.number }),
+  boundary.object({ kind: boundary.literal('zoom'), step: boundary.enumeration('in', 'out', 'reset') }),
+  boundary.object({ kind: boundary.literal('pinch'), x: boundary.number, y: boundary.number, factor: boundary.number }),
   boundary.object({ kind: boundary.literal('key'), key: boundary.string, modifiers: boundary.number }),
   boundary.object({ kind: boundary.literal('text'), text: boundary.string }),
   boundary.object({ kind: boundary.literal('navigate'), url: boundary.string }),
@@ -189,13 +214,15 @@ const FRAME_WAIT_MS = 1_000;
 const STREAM_IDLE_MS = 10_000;
 /** How long after a load or resize the page settles before the screens get a still of it. */
 const STILL_SETTLE_MS = 300;
+/** How often Pane asks for a size the page answers it does not have: the system may refuse its window that size. */
+const FILL_TRIES = 3;
 /** JPEG quality of streamed frames (T3 Code's default). */
 const FRAME_QUALITY = 70;
 /** This run of Pane: page ids start again at 1 when it restarts, so screens see `<run>-<id>`. */
 const HOST_RUN = randomUUID();
 /** How long a batch of a screen's input may take before the host answers that it didn't land. */
 const INPUT_MS = 15_000;
-/** How long other screens show that a saved login was filled. Settings > Secrets keeps the record. */
+/** How long other screens show that a secret was filled. Settings > Secrets keeps the record. */
 const LOGIN_SHOWN_MS = 60_000;
 /** How long a state read waits for a change before answering with the same state. */
 const VIEW_WAIT_MS = 10_000;
@@ -257,8 +284,14 @@ function checkedUploadPath(worktree: string | undefined, raw: string): string {
  * and when a screen that stopped reporting counts as gone (D-134). Deadlines: the longest a
  * screenshot, and any other call past its own wait, may take before the agent hears why.
  */
-export interface BrowserHoldSettings { limit: number; idleMs: number; sweepMs: number; watch: WatchLimits; screenshotMs: number; callMs: number }
-const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000 };
+export interface BrowserHoldSettings {
+  limit: number; idleMs: number; sweepMs: number; watch: WatchLimits; screenshotMs: number; callMs: number;
+  /** How long a page stays awake after an agent's last call on it, before it idles again. */
+  activeMs: number;
+  /** How long a call waits for the window to mount a page before main mounts it itself. */
+  pageWaitMs: number;
+}
+const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000, activeMs: 30_000, pageWaitMs: 5_000 };
 
 /**
  * The browser tools (docs/BROWSER_AGENTS.md): agents read and act on the browser tabs of their own
@@ -294,6 +327,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (!hadWindow) holds.forgetScreensOfKind('host');
       host.setHeld(holds.held(), remotelyWatched());
     }
+    for (const tabId of holds.held()) {
+      // The agent is done with a page main hosted and the window can mount it: the tab gets its own
+      // view back (it reloads once from its URL), so no tab stays a stream for good.
+      if (host.hosts(tabId) && !holds.isHeld(tabId) && !isActive(tabId) && host.windowMountsTabs() === true && !holds.viewers(tabId).some(viewer => viewer.kind !== 'host')) host.release(tabId);
+    }
+    for (const tabId of [...filledTabs.keys()]) if (!host.tab(tabId)) filledTabs.delete(tabId);
     for (const tabId of holds.held()) applyWatch(tabId);
     // Nobody read a page's frames for a while (the phone went to the background): stop encoding it.
     for (const [pageId, stream] of streams) {
@@ -319,6 +358,11 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
   /** The screen each tab's page takes its size from, while one on another device controls it. */
   const controllers = new Map<string, string>();
+  /**
+   * The size each page main hosts has, or is taking, from its tab in this computer's window. While
+   * `missed`, the page did not take it, and the window's next report asks again, up to FILL_TRIES.
+   */
+  const filledTabs = new Map<string, { key: string; tries: number; missed: boolean }>();
   /** Tabs the person took over with the chip: they hold them until Hand to agent. */
   const chipHeld = new Set<string>();
   /** How each live page was last set up for its watchers, so a report that changes nothing touches nothing. */
@@ -461,24 +505,64 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     throw new PaneError('ERR_BROWSER_TAB_REQUIRED', `This Pane has ${tabs.length} browser tabs, so the call must name one. Nothing ran.`, `Pass --tab with one of: ${listing(tabs, caller)}.`);
   }
 
-  /** The tab's live page, brought forward (and waited for) when it is not showing. */
+  /**
+   * The tab's live page. A call never depends on what Pane's window does (#1961): when no page is
+   * live, main mounts one itself. A window that may mount this computer's tabs (its renderer said
+   * so, or has not said yet) gets a moment to mount it first, so the person keeps the tab's own
+   * view; when it doesn't (it is throttled, frozen or busy), main mounts the page all the same. A
+   * window that said it shows another computer, or no window, gets no wait. The tab never comes forward.
+   */
   async function livePage(tab: ToolPanel): Promise<BrowserPageContents> {
     let page = host.page(tab.id);
-    // The tab is held (runLocal holds it before this runs), so this computer mounts its page, hidden
-    // when it is not the tab in view; it never comes forward.
-    if (!page) {
-      const deadline = Date.now() + PAGE_WAIT_MS;
-      while (!page && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 100));
-        page = host.page(tab.id);
-      }
+    // The tab is held (runLocal holds it before this runs), so the window's renderer was told to mount it.
+    const deadline = Date.now() + holdSettings.pageWaitMs;
+    while (!page && host.windowMountsTabs() !== false && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      page = host.page(tab.id);
     }
+    page ??= host.mount(tab);
     if (!page) {
       const paneName = services.sessionManager.getSession(tab.sessionId)?.name ?? 'this Pane';
-      const where = host.hasWindow() ? 'Pane\'s window' : 'a hidden window (Pane runs here without a window)';
-      throw new PaneError('ERR_BROWSER_NOT_SHOWING', `Tab ${tab.id} in ${paneName} did not load its page in ${where} within ${PAGE_WAIT_MS / 1000} seconds. Nothing ran.`, `Try again. If it fails again, ask the person to open ${paneName} in Pane.`);
+      throw new PaneError('ERR_BROWSER_NOT_SHOWING', `Tab ${tab.id} in ${paneName} closed before Pane could load its page. Nothing ran.`, 'List the tabs with browser_tabs, or open a new one with browser_open.');
     }
     return page;
+  }
+
+  /** When each tab's page goes idle again: `activeMs` after an agent's last call on it. */
+  const activeUntil = new Map<string, number>();
+  const activeTimers = new Map<string, NodeJS.Timeout>();
+  /** Calls running on each tab now. */
+  const running = new Map<string, number>();
+
+  /** An agent's call starts on the tab: its page is awake, hidden or not. */
+  function beginActive(tabId: string): void {
+    clearTimeout(activeTimers.get(tabId));
+    activeTimers.delete(tabId);
+    running.set(tabId, (running.get(tabId) ?? 0) + 1);
+    applyWatch(tabId);
+  }
+
+  /** The call ended: the page stays awake for `activeMs`, then idles until the next call. */
+  function endActive(tabId: string): void {
+    const left = (running.get(tabId) ?? 1) - 1;
+    if (left > 0) {
+      running.set(tabId, left);
+      return;
+    }
+    running.delete(tabId);
+    activeUntil.set(tabId, Date.now() + holdSettings.activeMs);
+    clearTimeout(activeTimers.get(tabId));
+    const timer = setTimeout(() => {
+      activeTimers.delete(tabId);
+      activeUntil.delete(tabId);
+      applyWatch(tabId);
+    }, holdSettings.activeMs);
+    timer.unref?.();
+    activeTimers.set(tabId, timer);
+  }
+
+  function isActive(tabId: string): boolean {
+    return running.has(tabId) || (activeUntil.get(tabId) ?? 0) > Date.now();
   }
 
   function driverFor(tabId: string, page: BrowserPageContents): PageDriver {
@@ -497,6 +581,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       documents.set(page.id, (documents.get(page.id) ?? 0) + 1);
       forgetTyping(tabId, 'its page loaded a new document');
     });
+    // A page that loaded may take the size it did not take before.
+    page.on('did-stop-loading', () => { if (filledTabs.get(tabId)?.missed) filledTabs.delete(tabId); });
     // The person touching a page an agent drives takes it over until they stop (TOUCH_HOLD_MS).
     page.on('input-event', (_event, input) => {
       if (!['mouseDown', 'rawKeyDown', 'keyDown', 'mouseWheel', 'touchStart', 'gestureScrollBegin'].includes(input.type)) return;
@@ -527,9 +613,11 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
 
   /**
-   * Sets up a tab's live page for the screens watching it: a page another device watches keeps
-   * running while hidden here, and makes no sound here unless this computer's window shows it.
-   * A page that woke from sleep gets back the size a viewer gave it.
+   * Sets up a tab's live page for who uses it now. A page is awake (PageDriver.setAwake) while an
+   * agent's call runs on it and for `activeMs` after, and while a screen that draws it from frames
+   * has it on screen; otherwise a hidden page idles, throttled, to save power. A page another
+   * device watches makes no sound here unless this computer's window shows it. A page that woke
+   * from sleep gets back the size a viewer gave it.
    */
   function applyWatch(tabId: string): void {
     if (sizeOutlivedItsScreen(tabId)) {
@@ -542,11 +630,18 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     // Only a screen that has the tab on screen keeps it running unthrottled here.
     const remote = viewers.some(viewer => viewer.kind !== 'host' && viewer.onScreen);
     const shownHere = viewers.some(viewer => viewer.kind === 'host' && viewer.onScreen);
+    // A page main hosts is drawn from frames on every screen, this computer's window included.
+    const hosted = host.hosts(tabId);
+    const awake = isActive(tabId) || remote || (hosted && shownHere);
+    // A page nobody ever woke has no driver, and needs none to stay idle.
+    if (awake || pages.has(page.id)) void driverFor(tabId, page).setAwake(awake, hosted).catch(cause => console.warn(`[browser] Could not ${awake ? 'wake' : 'idle'} tab ${tabId}'s page:`, cause));
     const key = JSON.stringify([remote, shownHere]);
     if (applied.get(page.id) !== key) {
       if (!applied.has(page.id)) page.once('destroyed', () => applied.delete(page.id));
       applied.set(page.id, key);
-      page.setBackgroundThrottling(!remote);
+      // A tab's own view in the window keeps running for another device this way. A hosted page
+      // runs and idles through setAwake alone.
+      if (!hosted) page.setBackgroundThrottling(!remote);
       page.setAudioMuted(remote && !shownHere);
     }
     const size = tabOf(tabId)?.pageSize;
@@ -568,6 +663,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   /** Sets (or clears) the size a viewer in control gave the tab's page, and keeps it in the tab. */
   async function setPageSize(tabId: string, size: BrowserPageSize | undefined): Promise<void> {
     if (!size) controllers.delete(tabId);
+    filledTabs.delete(tabId);
     const tab = host.tab(tabId);
     if (!tab) return;
     const state = tabState(tab);
@@ -576,10 +672,41 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     await host.update(tab, next);
     // The page's own view takes the size, so what streams is exactly the page (the window's tab
     // reads it from the tab's state).
-    host.sizeHidden(tabId, size);
-    void refreshStill(tabId);
+    void sizeWindow(tabId, size).catch(cause => console.warn(`[browser] Could not size tab ${tabId}'s window:`, cause));
     applyWatch(tabId);
     changedView(tabId);
+  }
+
+  /** Resizes the hidden window holding the tab's page, once no capture of the page runs. */
+  async function sizeWindow(tabId: string, size: BrowserPageSize | undefined): Promise<void> {
+    const page = host.page(tabId);
+    if (!page || page.isDestroyed()) return;
+    // The tab may have closed, or have another page, once it is this resize's turn.
+    await driverFor(tabId, page).resizeWindow(() => {
+      if (host.page(tabId)?.id !== page.id) return;
+      host.sizeHidden(tabId, size);
+      void refreshStill(tabId);
+    });
+  }
+
+  /** The page main hosts fills its tab in this computer's window. */
+  async function fillTab(tabId: string, page: BrowserPageContents, size: BrowserPageSize): Promise<void> {
+    const key = `${page.id}:${size.width}x${size.height}`;
+    const last = filledTabs.get(tabId);
+    const filling = last?.key === key ? last : { key, tries: 0, missed: true };
+    if (!filling.missed || filling.tries >= FILL_TRIES) return;
+    filling.tries += 1;
+    filling.missed = false;
+    filledTabs.set(tabId, filling);
+    let filled = false;
+    try {
+      await sizeWindow(tabId, size);
+      // A newer size took this one's place, or the page closed meanwhile.
+      if (filledTabs.get(tabId) !== filling || page.isDestroyed()) return;
+      filled = await driverFor(tabId, page).showsSize(size);
+    } finally {
+      filling.missed = !filled;
+    }
   }
 
   /**
@@ -675,15 +802,19 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     // A size whose screen left goes back before the call, so the agent works on (and captures) the page at its own size.
     if (sizeOutlivedItsScreen(tab.id)) await setPageSize(tab.id, undefined);
     host.setBusy(tab.id, true);
+    beginActive(tab.id);
     const documentBefore = documents.get(contents.id);
     let outcome: VerbOutcome;
     try {
+      // An idle page main hosts may be stopped entirely, and answers nothing until it is awake.
+      await driverFor(tab.id, contents).setAwake(true, host.hosts(tab.id)).catch(cause => console.warn(`[browser] Could not wake tab ${tab.id}'s page:`, cause));
       if (request.verb === 'evaluate') await noteLinkedScripts(tab.id);
       // A hidden page starts painting again for the call; give it a frame before capturing it.
       if (request.verb === 'screenshot') await new Promise(resolve => setTimeout(resolve, 150));
       outcome = await withinDeadline(tab, request, runVerb(driverFor(tab.id, contents), contents, request));
     } finally {
       host.setBusy(tab.id, false);
+      endActive(tab.id);
     }
     refuseNonWebPage(contents, 'is now on');
     // Typing that loaded a new document (Enter submitting the form) left nothing typed on the page.
@@ -825,18 +956,20 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   });
 
   tool('fill', async (raw, caller) => {
-    const { tab, ref, project, name } = decode('fill', raw, schemas.fill);
+    const { tab, ref, project, name, confirmSite } = decode('fill', raw, schemas.fill);
     // The record names the agent, so the call must come from its tab; a teammate's tab carries their tag.
     const callerTab = caller.panelId ? host.tab(caller.panelId) : undefined;
-    if (!callerTab) throw new PaneError('ERR_BROWSER_NO_PANE', 'Saved logins are filled only for an agent in a Pane tab, and this call named none. Nothing was filled.', 'Run the command from the agent\'s own tab.');
-    if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a saved login');
+    if (!callerTab) throw new PaneError('ERR_BROWSER_NO_PANE', 'Secrets are filled only for an agent in a Pane tab, and this call named none. Nothing was filled.', 'Run the command from the agent\'s own tab.');
+    if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a secret');
     const picked = pickTab(caller, tab, true);
     // A popup shares scripts with the page that opened it, which an agent may have scripted.
-    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and saved logins don\'t go into linked pages. Nothing was filled.', 'Ask the person to sign in here.');
+    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and secrets don\'t go into linked pages. Nothing was filled.', 'Ask the person to sign in here.');
     const login: LoginToFill = {
       key: paneSecretKey(project, name),
-      // Not listed here: read says why (a plain secret, none at all), or has the sites of a lease that came first.
-      sites: logins.sites(project, name) ?? (await logins.read(project, name)).sites,
+      // Not listed here: read says so, or has a lease that came before its reference.
+      ...places(logins.sites(project, name) ?? await logins.read(project, name)),
+      agent: callerTab.id,
+      confirmed: confirmSite === true,
       read: () => logins.read(project, name),
       record: async (site) => {
         const use: PaneLoginUse = { project, name, site, agent: agentName(caller.panelId), pane: services.sessionManager.getSession(caller.paneId)?.name ?? caller.paneId, at: new Date().toISOString() };
@@ -936,6 +1069,14 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       // The page follows the size of the screen in control as it changes (a window resized, a
       // sidebar closed), once the size holds still, so a drag doesn't reflow it at frame rate.
       if (controllers.get(id) === viewerId && tabOf(id)?.pageSize) followSize(id, viewerId);
+      // A page main hosts fills its tab in this computer's window, as the tab's own view would,
+      // unless a screen on another device gave it its size.
+      if (kind === 'host' && decoded.onScreen && host.hosts(id) && !tabOf(id)?.pageSize) {
+        const size = { width: Math.min(PAGE_MAX.width, Math.max(PAGE_MIN, Math.round(decoded.width))), height: Math.min(PAGE_MAX.height, Math.max(PAGE_MIN, Math.round(decoded.height))), mobile: false };
+        // A page that woke from sleep is a new page, at its default size again.
+        const page = host.page(id);
+        if (page) void fillTab(id, page, size).catch(cause => console.warn(`[browser] Tab ${id}'s page could not fill it:`, cause));
+      }
     }
     applyWatch(id);
     return { success: true };
@@ -943,8 +1084,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   // ── Streaming the page to other screens (S2) ──
 
-  /** Each live page viewers read frames of: its newest frame, the reads waiting for the next, and the last read. */
-  interface Stream { driver: PageDriver; frame?: BrowserFrame; waiters: Set<() => void>; lastRead: number }
+  /** Each live page viewers read frames of: its newest frame, the still asked for last, the reads waiting for the next, and the last read. */
+  interface Stream { driver: PageDriver; frame?: BrowserFrame; still?: symbol; waiters: Set<() => void>; lastRead: number }
   const streams = new Map<number, Stream>();
   const streamPages = new Set<number>();
   // Frame numbers run on from the clock, so a host restart never numbers a frame below one a screen already has.
@@ -989,14 +1130,17 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   /**
    * Sends the screens reading a page a fresh still: after a load or a resize the screencast can
-   * stay quiet until something on the page repaints, leaving them on the old picture.
+   * stay quiet until something on the page repaints, leaving them on the old picture. Asked again
+   * while the page settles, only the last one is taken, so a drag never queues one per size.
    */
   async function refreshStill(tabId: string): Promise<void> {
     const page = host.page(tabId);
     const stream = page ? streams.get(page.id) : undefined;
     if (!page || !stream || Date.now() - stream.lastRead > STREAM_IDLE_MS) return;
+    const asked = Symbol('still');
+    stream.still = asked;
     await new Promise(resolve => setTimeout(resolve, STILL_SETTLE_MS));
-    if (page.isDestroyed() || streams.get(page.id) !== stream) return;
+    if (page.isDestroyed() || streams.get(page.id) !== stream || stream.still !== asked) return;
     const still = await stream.driver.still(FRAME_QUALITY, settingsFor(tabId)).catch(() => undefined);
     if (!still) return;
     frameSeq += 1;
@@ -1081,6 +1225,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       driver.notePersonInput(Date.now(), true);
       await personTouched(id, page.id);
     }
+    // Zoom is the exception to sizing the page after the batch (below): the new size comes first, since
+    // leaving a phone's layout drops the zoom.
+    if (taking && viewerId && batch.some(input => input.kind === 'zoom' || input.kind === 'pinch')) {
+      await takeControl(id, viewerId);
+      await driver.setPageSize(tabOf(id)?.pageSize);
+    }
     const files = batch.flatMap(input => (input.kind === 'files' ? input.files : []));
     const bytes = files.reduce((sum, file) => sum + Math.floor(file.data.length * 3 / 4), 0);
     if (bytes > PERSON_UPLOAD_BYTES) throw new PaneError('ERR_BROWSER_UPLOAD_TOO_LARGE', `The files come to ${(bytes / 1_048_576).toFixed(1)} MB, and a page takes up to ${PERSON_UPLOAD_BYTES / 1_048_576} MB from another screen at once. Nothing was sent.`, 'Choose smaller files, or upload them on the computer that runs the tab.');
@@ -1132,7 +1282,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   const pointers = new Map<string, string>();
   /** Downloads that saved on this computer, by tab, for other screens' notices. */
   const tabDownloads = new Map<string, Array<{ name: string; at: number; agent?: string }>>();
-  /** Saved logins agents filled, by tab, for other screens' notices. */
+  /** Secrets agents filled, by tab, for other screens' notices. */
   const tabLogins = new Map<string, Array<BrowserLoginUse & { at: number }>>();
   /** The sign-in each tab stopped, until its page navigates, for other screens' line. */
   const signIns = new Map<string, { site: string; url: string }>();
@@ -1193,6 +1343,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     page.once('destroyed', () => { view.pages.delete(page.id); changed(); });
     const driver = driverFor(tabId, page);
     driver.onEvent(method => { if (method.startsWith('Page.javascriptDialog') || method === 'Page.fileChooserOpened') changed(); });
+    driver.onZoom(changed);
     void driver.listen().catch(() => undefined);
   }
 
@@ -1220,6 +1371,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     };
     if (state.driver) view.driver = state.driver;
     if (state.pageSize) view.size = state.pageSize;
+    const zoom = live ? driver?.zoom ?? (state.pageSize?.mobile ? undefined : 1) : undefined;
+    if (zoom !== undefined) view.zoom = zoom;
     const cursor = agentCursors.get(tabId);
     if (cursor) view.agentCursor = cursor;
     if (driver?.pendingDialog) view.dialog = driver.pendingDialog;
@@ -1254,6 +1407,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   return () => {
     clearInterval(sweeper);
     for (const timer of resizeTimers.values()) clearTimeout(timer);
+    for (const timer of activeTimers.values()) clearTimeout(timer);
   };
 }
 

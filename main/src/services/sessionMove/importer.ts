@@ -157,7 +157,7 @@ function moveError(error: Error | string): MoveFailure {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout.trim();
 }
 
@@ -167,7 +167,7 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
 
 /** Git's output as it printed it (NUL-separated lists keep a name's leading spaces). */
 async function gitRaw(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout;
 }
 
@@ -755,8 +755,8 @@ export class MoveImporter {
     const arriving = JSON.parse(JSON.stringify(rewriteJson(map, record))) as OrchestrationSessionRecord;
     arriving.move = arrivingMark;
     arriving.associations = arriving.associations.filter(association => !association.machine);
-    // T-51 (W11): an older source doesn't refuse to move a to-do's Session; its to-do number names a
-    // different to-do here, so the arriving record keeps none (as moved cards keep no `todo`).
+    // An older source sends the to-do number its Session carried, and that number names a different to-do
+    // here, so the arriving record keeps none (as moved cards keep no `todo`).
     delete arriving.todoNumber;
     // Moving back: the copy that moved away keeps its owner Pane (archiving and recreating a live
     // Pane would let its teardown remove the arriving tabs); only its old tabs give way.

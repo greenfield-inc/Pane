@@ -9,13 +9,13 @@ import { registerAgentMessageHandlers } from './agentMessages';
 const dbs: Database.Database[] = [];
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
 
-function setup(count: number): PaneCommandRegistry {
+function setup(count: number, typed: 'delivered' | 'unsupported' | 'gone' = 'delivered'): PaneCommandRegistry {
   const db = new Database(':memory:');
   dbs.push(db);
   const panel = (panelId: string) => ({ panelId, paneId: `pane-${panelId}`, sessionId: null, name: panelId, orchestrator: false, agent: true });
   const service = new AgentMessageService(new AgentMessageStore(db), {
     panel, orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
-    isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => typed, log: () => undefined,
   });
   for (let index = 0; index < count; index++) service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: `Q${index}` });
   const registry = new PaneCommandRegistry();
@@ -29,6 +29,22 @@ async function page(registry: PaneCommandRegistry, ...args: Array<string | { bef
   if (!response.success) throw new Error(response.error);
   return (response.data ?? []).map(record => record.ref);
 }
+
+describe('runpane:reply that Pane could not type', () => {
+  const reply = (registry: PaneCommandRegistry) => registry.invoke<{ delivery: string; next?: string }>('runpane:reply', [{ message: 'M-1', text: 'Use the id.', callerPanelId: 'b' }]);
+
+  it('says the reply is recorded and how to type it there, where Pane cannot see what runs in the tab', async () => {
+    const result = await reply(setup(1, 'unsupported'));
+    expect(result.delivery).toBe('undelivered');
+    expect(result.next).toContain('The reply is recorded, and a reads it with runpane messages show M-1');
+    expect(result.next).toContain('runpane panels submit --panel a --text "<your reply>" --yes');
+  });
+
+  it('says to pass it on another way when the tab is gone', async () => {
+    const result = await reply(setup(1, 'gone'));
+    expect(result).toMatchObject({ delivery: 'undelivered', next: "It can't reach a: its tab closed. Pass it on another way, such as runpane notify." });
+  });
+});
 
 describe('agent-messages:for-panel (T-105 reads a tab\'s messages)', () => {
   it('returns at most 200, newest first, and pages back with before', async () => {

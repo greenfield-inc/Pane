@@ -51,7 +51,7 @@ import { ActivityRow, ApprovalRow, BoardHeader, BoardSkeleton, Card, CardSkeleto
 import { useBoardTile } from './boardTile';
 import { bottomBarHeight, HomeBottomBar } from './HomeBottomBar';
 import { homeScroll, useHomeView } from './homeView';
-import { useFreshCounts, useSeenWaiting } from './seenStore';
+import { useFreshCounts, usePublishWaiting, useSeenWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { boardCounts, pinnedPanes, PINNED_PREVIEW, sessionWaiting, terminalWaiting, tilePanes, type PaneRecentRow } from './statusBoard';
 import { StatusTiles } from './StatusTiles';
@@ -149,7 +149,7 @@ export function HomeScreen() {
   // all in decide what is gone; Needs you on screen shows everything, and its rows say which were new.
   const things = waitingThings(board, held);
   const complete = new Set(feeds.filter(feed => feed.snapshot && feed.offlineSince === undefined && !feed.waiting?.lists && !feed.waiting?.approvals).map(feed => feed.key));
-  useEffect(() => useSeenWaiting.getState().publish(things, complete), [things, complete]);
+  usePublishWaiting(things, complete);
   const showingNeeds = focused && tile === 'needs' && !searching && !rail;
   useEffect(() => (showingNeeds ? useSeenWaiting.getState().show('needs') : undefined), [showingNeeds]);
   const fresh = useFreshCounts();

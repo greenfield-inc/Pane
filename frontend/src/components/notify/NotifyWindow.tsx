@@ -3,8 +3,10 @@ import { DEFAULT_APPEARANCE, resolveAppearanceTheme, themeBase, THEME_CLASSES } 
 import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, themeChoiceClasses } from '../../../../shared/types/customTheme';
 import { applyCustomThemeStyles, getCustomThemeState, subscribeCustomTheme } from '../../utils/customTheme';
 import { readAppearanceCache } from '../../utils/appearanceCache';
-import { runNotify, subscribeNotify, useNotifyStore } from '../../stores/notifyStore';
+import { sendNotify, subscribeNotify, useNotifyStore } from '../../stores/notifyStore';
 import { cn } from '../../utils/cn';
+import { DictationLayer } from '../../controller/ControllerDictation';
+import { POPUP_DICTATION } from '../../stores/dictationStore';
 import { NotifyStrip } from './NotifyStrip';
 import { CARD_FOCUS_TARGET } from './NotifyCard';
 import { NotifyRound } from './NotifyRound';
@@ -153,7 +155,8 @@ export function NotifyWindow({ view, startId }: { view: 'strip' | 'round'; start
           : cn(atTop ? 'justify-start' : 'justify-end', position === 'bottom-center' ? 'items-center' : 'items-end'),
       )}
     >
-      {snapshot && view === 'round' && <NotifyRound snapshot={snapshot} startId={startId} onCommand={runNotify} />}
+      <DictationLayer transport={POPUP_DICTATION} />
+      {snapshot && view === 'round' && <NotifyRound snapshot={snapshot} startId={startId} onCommand={sendNotify} />}
       {snapshot && view === 'strip' && snapshot.stripSurface === 'window' && (
         <NotifyStrip
           snapshot={snapshot}

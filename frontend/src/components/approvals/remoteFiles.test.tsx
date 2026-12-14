@@ -96,7 +96,7 @@ describe('an approval from another machine opens its files here', () => {
     expect(renderToStaticMarkup(<MachineDocView doc={{ kind: 'missing' }} label="Plan draft" machine="tylers-mac-mini" onRetry={() => undefined} />)).not.toContain('Retry');
   });
 
-  it('remote Summary: read from its machine by that machine\'s id, shown "on <machine>"', async () => {
+  it('remote Explainer: read from its machine by that machine\'s id, shown "on <machine>"', async () => {
     const read = stubRead(async (machineId) => ({ machineId, data: { kind: 'page', path: '/work/bundle/summary.html', html: '<p>s</p>' } }));
     const page = await readSummaryPage(remote, 'dark');
     expect(read).toHaveBeenCalledWith('mini', 'notify:summary-page', ['q7', { theme: 'dark' }]);
@@ -106,7 +106,7 @@ describe('an approval from another machine opens its files here', () => {
     expect(markup).toContain('data-testid="approval-summary-frame"');
   });
 
-  it('Summary frame: shares Pane\'s origin for find, never with scripts, and holds the policy whatever the sending Pane did', () => {
+  it('Explainer frame: shares Pane\'s origin for find, never with scripts, and holds the policy whatever the sending Pane did', () => {
     // An older Pane on the holding machine let a commented-out <head> capture its policy.
     const page = { kind: 'page' as const, path: '/work/s.html', html: '<!doctype html><!-- <head> --><html><head><script>x()</script></head></html>' };
     const markup = renderToStaticMarkup(<SummaryView item={remote} page={page} onRetry={() => undefined} />);
@@ -117,7 +117,7 @@ describe('an approval from another machine opens its files here', () => {
     expect(srcdoc).toBe(`<!doctype html><meta http-equiv="Content-Security-Policy" content="${NOTIFY_SUMMARY_CSP}"><!-- <head> --><html><head><script>x()</script></head></html>`);
   });
 
-  it('remote Summary offline: the reason, with Retry', async () => {
+  it('remote Explainer offline: the reason, with Retry', async () => {
     stubRead(async () => { throw new Error('tylers-mac-mini is offline'); });
     const page = await readSummaryPage(remote, 'light');
     expect(page.kind).toBe('failed');

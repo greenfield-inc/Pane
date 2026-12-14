@@ -21,6 +21,8 @@ export interface ScreenState {
   oscProgress: string;
   /** The most urgent OSC 7501 record a program reported, or null. */
   programStatus: ProgramStatus | null;
+  /** Earlier output may have been dropped: the scrollback has no free row left. */
+  scrollbackFull: boolean;
 }
 
 /**
@@ -35,7 +37,7 @@ export interface RestoreSnapshot extends ScreenState {
 /** A request the host answers; the connection tags each with a `req` id. */
 export type EmulatorQuery =
   | { op: 'state' | 'restore' | 'dispose'; id: number }
-  | { op: 'scrollback'; id: number; maxLines: number };
+  | { op: 'scrollback'; id: number; maxLines: number; joinWrapped?: boolean };
 
 export type EmulatorRequest =
   | { op: 'create'; id: number; cols: number; rows: number }
@@ -83,6 +85,7 @@ function readState(emulator: TerminalStateEmulator): ScreenState {
     oscTitle: emulator.getOscTitle(),
     oscProgress: emulator.getOscProgress(),
     programStatus: emulator.getProgramStatus() ?? null,
+    scrollbackFull: emulator.scrollbackFull,
   };
 }
 
@@ -94,6 +97,7 @@ function sameState(a: ScreenState | undefined, b: ScreenState): boolean {
     && a.isAlternateScreen === b.isAlternateScreen
     && a.oscTitle === b.oscTitle
     && a.oscProgress === b.oscProgress
+    && a.scrollbackFull === b.scrollbackFull
     && sameProgramStatus(a.programStatus, b.programStatus);
 }
 
@@ -153,13 +157,13 @@ export function serveTerminalEmulators(port: HostPort): void {
         schedulePush(message.id);
         return;
       case 'scrollback': {
-        const { req, maxLines } = message;
+        const { req, maxLines, joinWrapped } = message;
         if (!emulator) {
           port.postMessage({ op: 'scrollbackReply', req, text: null });
           return;
         }
         void emulator.waitForIdle().then(() => {
-          port.postMessage({ op: 'scrollbackReply', req, text: emulator.getScrollbackText(maxLines) });
+          port.postMessage({ op: 'scrollbackReply', req, text: emulator.getScrollbackText(maxLines, joinWrapped) });
         });
         return;
       }

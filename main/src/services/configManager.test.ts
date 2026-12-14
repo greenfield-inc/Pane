@@ -35,16 +35,23 @@ describe('ConfigManager appearance persistence', () => {
     });
   });
 
-  it('tells existing configs once about the moved keys, and never a fresh install (D-236)', async () => {
+  it('tells a config Pane saved before the VS Code keymap once about the moved keys, and never a fresh install (D-236, D-123)', async () => {
     const fresh = new ConfigManager();
     await fresh.initialize();
     expect(fresh.getConfig().keymapNotice).toBe('seen');
 
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
-    const existing = new ConfigManager();
-    await existing.initialize();
-    expect(existing.getConfig().keymapNotice).toBe('pending');
-    await existing.updateConfig({ keymapNotice: 'seen' });
+    // The runpane CLI writes its install id before Pane's first launch: still a fresh install.
+    await fs.writeFile(configPath, JSON.stringify({ analytics: { installId: 'cli-made' } }));
+    const cliFirst = new ConfigManager();
+    await cliFirst.initialize();
+    expect(cliFirst.getConfig().keymapNotice).toBe('seen');
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8')).analytics.installId).toBe('cli-made');
+
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionCreationPreferences: { sessionCount: 1 } }));
+    const upgraded = new ConfigManager();
+    await upgraded.initialize();
+    expect(upgraded.getConfig().keymapNotice).toBe('pending');
+    await upgraded.updateConfig({ keymapNotice: 'seen' });
     const relaunched = new ConfigManager();
     await relaunched.initialize();
     expect(relaunched.getConfig().keymapNotice).toBe('seen');
@@ -61,19 +68,13 @@ describe('ConfigManager appearance persistence', () => {
     warn.mockRestore();
   });
 
-  it('keeps To-dos off for a fresh install and for a config saved before the key existed (T-39)', async () => {
-    const fresh = new ConfigManager();
-    await fresh.initialize();
-    expect(fresh.getConfig().todosEnabled).toBe(false);
-    expect(todosEnabled(fresh.getConfig())).toBe(false);
-
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+  it('reads To-dos as off whatever a saved config says, and leaves the saved value for an older Pane', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', todosEnabled: true }));
     const existing = new ConfigManager();
     await existing.initialize();
     expect(todosEnabled(existing.getConfig())).toBe(false);
-
-    await existing.updateConfig({ todosEnabled: true });
-    expect(todosEnabled(existing.getConfig())).toBe(true);
+    await existing.updateConfig({ theme: 'dark' });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'dark', todosEnabled: true });
   });
 
   it('keeps Profiles off for a fresh install, an older config, and one the removed Profiles engine turned on (T-63)', async () => {
@@ -148,7 +149,7 @@ describe('ConfigManager appearance persistence', () => {
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).defaultOrchestratorAgent).toBe('opencode');
   });
 
-  it('ships agent-neutral terminal shortcuts and keeps awake only while sessions are active', async () => {
+  it('ships agent-neutral terminal shortcuts and keeps a plugged-in computer awake', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
     const saved = JSON.parse(await fs.readFile(configPath, 'utf8'));
@@ -158,7 +159,7 @@ describe('ConfigManager appearance persistence', () => {
       ['r', 'Review your own diff'],
       ['t', 'Show it works'],
     ]);
-    expect(saved).toMatchObject({ keepAwakeWhileSessionsActive: true, keepAwakeWhilePluggedIn: false });
+    expect(saved).toMatchObject({ keepAwakeWhileSessionsActive: true, keepAwakeWhilePluggedIn: true, keepAwakeOnBattery: false });
   });
 
   it.each(['mac', 'other'] as const)('gives the default terminal shortcuts keys no default shortcut uses (%s)', async (keyPlatform) => {
@@ -471,6 +472,17 @@ describe('ConfigManager analytics gate', () => {
     const manager = await load();
     expect(manager.isAnalyticsEnabled()).toBe(false);
     expect(await fs.readFile(configPath, 'utf8')).toBe(text);
+  });
+
+  it('keeps the known GitHub name and email hash when a launch cannot look them up', async () => {
+    const manager = await load();
+    const identify = (found: { githubUsername?: string; gitEmailHash?: string }) =>
+      manager.setAnalyticsIdentity({ distinctId: 'person', identitySource: 'github', ...found });
+    await identify({ githubUsername: 'octocat', gitEmailHash: 'hash-1' });
+    await identify({});
+    expect(manager.getAnalyticsSettings()).toMatchObject({ githubUsername: 'octocat', gitEmailHash: 'hash-1' });
+    await identify({ githubUsername: 'renamed' });
+    expect(manager.getAnalyticsSettings()).toMatchObject({ githubUsername: 'renamed', gitEmailHash: 'hash-1' });
   });
 
   it.each([true, false])('keeps the saved analytics settings (enabled: %s) once a broken config.json is fixed', async (enabled) => {

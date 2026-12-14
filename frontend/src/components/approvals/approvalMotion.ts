@@ -7,11 +7,14 @@ import type { ApprovalSurface } from '../../stores/approvalColumnStore';
  * Only the card body moves: the header, pager and reply box stay still.
  */
 
+/** How the person finished a card: Send (an answer or a reply), Close (with a reason or none), or Dismiss. */
+export type ApprovalDone = 'sent' | 'closed' | 'dismissed';
+
 /** Why the card is changing: the side the next card comes from, and whether the one leaving is done. */
 export interface SwitchIntent {
   to: string;
   dir: 1 | -1;
-  done?: 'sent' | 'dismissed' | 'archived';
+  done?: ApprovalDone | 'archived';
 }
 
 const intents = new Map<ApprovalSurface, SwitchIntent>();
@@ -152,7 +155,7 @@ function offsetWithin(element: HTMLElement, root: HTMLElement): Offset {
   return { left, top };
 }
 
-const DONE_WORDS = { sent: 'Sent', dismissed: 'Dismissed', archived: 'Archived' } as const;
+const DONE_WORDS = { sent: 'Sent', closed: 'Closed', dismissed: 'Dismissed', archived: 'Archived' } as const;
 
 /** The leaving card, done: a green edge and a pill saying what happened to it. */
 function doneMark(done: NonNullable<SwitchIntent['done']>): HTMLElement {

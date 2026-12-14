@@ -9,7 +9,7 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
  */
 
 import type { IpcMain } from 'electron';
-import { cleanupSessionLogs } from '../services/session-logs';
+import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -39,6 +39,8 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
 
 const DAEMON_SESSION_CHANNELS = [
+  'sessions:get-logs',
+  'sessions:clear-logs',
   'sessions:get-all',
   'sessions:get',
   'sessions:get-all-with-projects',
@@ -439,8 +441,7 @@ export function registerSessionHandlers(
     await tracker.capture(archiveProcessRoots(sessionId));
     if (databaseService.getSession(sessionId)) await sessionManager.archiveSession(sessionId, { trackedTeardown: true });
     await terminalPanelManager.retireSessionTerminalsForArchive(sessionId);
-    await getChatTabManager().stopSession(sessionId);
-    await panelManager.cleanupSessionPanelsInMemory(sessionId);
+    await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
     gitStatusManager.clearSessionCache(sessionId);
     await runCommandManager.retireRunCommandsForArchive(sessionId);
     sessionImageCounters.delete(sessionId);
@@ -519,10 +520,9 @@ export function registerSessionHandlers(
         });
 
       // Chat tabs end their agents too; each keeps its own session store.
-      await getChatTabManager().stopSession(sessionId);
-      // Release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
+      // Then release in-memory panel state (does NOT hard-delete DB rows — archive-safe)
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for ${sessionId}:`, err);
       }
@@ -753,9 +753,8 @@ export function registerSessionHandlers(
         console.error(`[Session IPC] clearSessionCache failed for permanently deleted session ${sessionId}:`, err);
       }
 
-      await getChatTabManager().stopSession(sessionId);
       try {
-        await panelManager.cleanupSessionPanelsInMemory(sessionId);
+        await getChatTabManager().stopSession(sessionId, () => panelManager.cleanupSessionPanelsInMemory(sessionId));
       } catch (err) {
         console.error(`[Session IPC] cleanupSessionPanelsInMemory failed for permanently deleted session ${sessionId}:`, err);
       }
@@ -1034,6 +1033,7 @@ export function registerSessionHandlers(
           session.worktreePath,
           continuePrompt,
           conversationHistory,
+          undefined,
           model
         );
       }
@@ -1976,6 +1976,34 @@ export function registerSessionHandlers(
     } catch (error) {
       console.error('Failed to dismiss interrupted sessions:', error);
       return { success: false, error: 'Failed to dismiss interrupted sessions' };
+    }
+  });
+
+  // Get logs for a session
+  commandRegistry.register('sessions:get-logs', async (sessionId: string) => {
+    try {
+      const logs = getSessionLogs(sessionId);
+      return { success: true, data: logs };
+    } catch (error) {
+      console.error('Failed to get logs:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get logs',
+      };
+    }
+  });
+
+  // Clear logs for a session
+  commandRegistry.register('sessions:clear-logs', async (sessionId: string) => {
+    try {
+      clearSessionLogs(sessionId);
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to clear logs:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to clear logs',
+      };
     }
   });
 

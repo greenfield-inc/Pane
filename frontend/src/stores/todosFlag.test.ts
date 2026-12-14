@@ -6,10 +6,10 @@ import { SETTINGS_CATEGORIES, matchSettingsCategories } from '../components/sett
 import { isTodosEnabled, useConfigStore } from './configStore';
 import { useNavigationStore } from './navigationStore';
 import { selectNotifyItems, subscribeNotify, useNotifyStore } from './notifyStore';
-import { installTodosApi, resetTodos, sessionTodoScope, switchTodosHost, todosEnabledNow, useTodosStore, type TodosAnswer, type TodosApi } from './todosStore';
+import { installTodosApi, resetTodos, sessionTodoScope, switchTodosHost, todosEnabledNow, useTodosStore, type TodosAnswer } from './todosStore';
 import { sessionApprovals } from '../components/approvals/approvalCard';
 
-/** To-dos behind one switch, off by default (T-39). */
+/** To-dos is removed: off whatever the saved setting says. */
 
 const SNAPSHOT: TodosSnapshot = { rows: [], gate: { state: 'normal', enabled: true, since: 0 }, machine: 'devbox', ownSessionIds: ['session-t12'] };
 
@@ -18,8 +18,8 @@ const linked: NotifyItem = {
   source: { name: 'orchestrator', agent: 'Claude' }, todo: { number: 12, title: 'Invoice PDFs', kind: 'review' },
 };
 
-function turnTodos(on: boolean | undefined): void {
-  useConfigStore.setState({ config: on === undefined ? {} : { todosEnabled: on } });
+function turnTodos(on: boolean): void {
+  useConfigStore.setState({ config: { todosEnabled: on } });
 }
 
 function stubDesktop(snapshot: () => Promise<TodosAnswer<TodosSnapshot>>, items: NotifyItem[] = [linked]) {
@@ -49,56 +49,42 @@ afterEach(() => {
 });
 
 describe('the To-dos switch', () => {
-  it('is off unless the settings turn it on', () => {
+  it('is off whatever the settings say', () => {
     expect(isTodosEnabled(null)).toBe(false);
     expect(isTodosEnabled({})).toBe(false);
     expect(isTodosEnabled({ todosEnabled: false })).toBe(false);
-    expect(isTodosEnabled({ todosEnabled: true })).toBe(true);
+    expect(isTodosEnabled({ todosEnabled: true })).toBe(false);
   });
 
-  it('lives under Settings › Advanced, found by its name', () => {
-    expect(SETTINGS_CATEGORIES.find(category => category.id === 'advanced')?.settingIds).toContain('todos');
-    expect(matchSettingsCategories(SETTINGS_CATEGORIES, 'to-dos').map(category => category.id)).toContain('advanced');
+  it('is in no Settings page, and searching Settings for it finds nothing', () => {
+    expect(SETTINGS_CATEGORIES.flatMap(category => [...category.settingIds]).filter(id => /todo/.test(id))).toEqual([]);
+    expect(matchSettingsCategories(SETTINGS_CATEGORIES, 'to-dos')).toEqual([]);
   });
 });
 
-describe('the desktop with To-dos off', () => {
-  it('reads no to-dos, and reads them once it is turned on', async () => {
+describe('the desktop, with the saved setting still on', () => {
+  it('reads no to-dos', async () => {
     const snapshot = vi.fn(async () => ({ success: true, data: SNAPSHOT }));
     stubDesktop(snapshot);
-    turnTodos(false);
+    turnTodos(true);
     await useTodosStore.getState().refresh();
     expect(snapshot).not.toHaveBeenCalled();
     expect(useTodosStore.getState().snapshot).toBeNull();
     expect(todosEnabledNow()).toBe(false);
-
-    turnTodos(true);
-    await useTodosStore.getState().refresh();
-    expect(snapshot).toHaveBeenCalledTimes(1);
-    expect(useTodosStore.getState().snapshot?.ownSessionIds).toEqual(['session-t12']);
-    expect(todosEnabledNow()).toBe(true);
   });
 
-  it('opens no To-dos view, and opens it once it is turned on', () => {
-    turnTodos(false);
+  it('opens no To-dos view', () => {
+    turnTodos(true);
     useNavigationStore.getState().navigateToTodos({ number: 12 });
     expect(useNavigationStore.getState().activeView).toBe('sessions');
-
-    turnTodos(true);
-    useNavigationStore.getState().navigateToTodos({ number: 12 });
-    expect(useNavigationStore.getState().activeView).toBe('todos');
-    expect(useNavigationStore.getState().selectedTodo?.number).toBe(12);
   });
 
-  it('shows approvals without their to-do, and puts it back when turned on', async () => {
+  it('shows approvals without their to-do', async () => {
     stubDesktop(async () => ({ success: true, data: SNAPSHOT }));
-    turnTodos(false);
+    turnTodos(true);
     subscribeNotify();
     await vi.waitFor(() => expect(useNotifyStore.getState().snapshot?.items).toHaveLength(1));
     expect(useNotifyStore.getState().snapshot?.items[0].todo).toBeUndefined();
-
-    turnTodos(true);
-    expect(useNotifyStore.getState().snapshot?.items[0].todo).toEqual({ number: 12, title: 'Invoice PDFs', kind: 'review' });
   });
 
   it('T-51: a Session docks as before, its own cards and no to-do link, and reads no to-dos for its scope', async () => {
@@ -106,7 +92,7 @@ describe('the desktop with To-dos off', () => {
     const remote: NotifyItem = { ...linked, id: 'macbook:q-84', machineId: 'macbook', todo: { number: 28, title: 'Phone-number sign-up' } };
     const snapshot = vi.fn(async () => ({ success: true, data: SNAPSHOT }));
     stubDesktop(snapshot, [own, remote]);
-    turnTodos(false);
+    turnTodos(true);
     subscribeNotify();
     await vi.waitFor(() => expect(useNotifyStore.getState().snapshot?.items).toHaveLength(2));
     const items = selectNotifyItems(useNotifyStore.getState());
@@ -120,7 +106,7 @@ describe('the desktop with To-dos off', () => {
   it('T-51: opens no to-do page and reads no to-do\'s page, and a computer switch reads nothing either', async () => {
     const snapshot = vi.fn(async () => ({ success: true, data: SNAPSHOT }));
     stubDesktop(snapshot);
-    turnTodos(false);
+    turnTodos(true);
     useNavigationStore.getState().navigateToTodos({ number: 5 });
     expect(useNavigationStore.getState().selectedTodo).toBeNull();
     const stop = useTodosStore.getState().watch(5);
@@ -131,54 +117,5 @@ describe('the desktop with To-dos off', () => {
     expect(snapshot).not.toHaveBeenCalled();
     expect(useTodosStore.getState().details.size).toBe(0);
     expect(useNavigationStore.getState().activeView).toBe('sessions');
-  });
-});
-
-describe('the web app on a host with To-dos off', () => {
-  it('forgets the to-dos it showed once the host refuses them', async () => {
-    let answer: TodosAnswer<TodosSnapshot> = { success: true, data: SNAPSHOT };
-    const api: TodosApi = {
-      snapshot: async () => answer,
-      detail: async () => ({ success: false, error: 'unused' }),
-      create: async () => ({ success: false, error: 'unused' }),
-      act: async () => ({ success: false, error: 'unused' }),
-      onChanged: () => () => undefined,
-      readDoc: () => Promise.reject(new Error('unused')),
-      openUrl: () => undefined,
-      hostIsHere: false,
-    };
-    installTodosApi(api);
-    await useTodosStore.getState().refresh();
-    expect(todosEnabledNow()).toBe(true);
-
-    answer = { success: false, error: 'To-dos is turned off in this Pane, so nothing was read or changed. Saved to-dos are kept. Turn it on in Settings > Advanced > Experimental > To-dos, then run this again.' };
-    await useTodosStore.getState().refresh();
-    expect(useTodosStore.getState().snapshot).toBeNull();
-    expect(useTodosStore.getState().hostTodosOff).toBe(true);
-    expect(todosEnabledNow()).toBe(false);
-
-    // Turned back on, the next read shows them again.
-    answer = { success: true, data: SNAPSHOT };
-    await useTodosStore.getState().refresh();
-    expect(useTodosStore.getState().hostTodosOff).toBe(false);
-    expect(useTodosStore.getState().snapshot).not.toBeNull();
-  });
-
-  it('keeps the to-dos it showed through any other failed read', async () => {
-    let answer: TodosAnswer<TodosSnapshot> = { success: true, data: SNAPSHOT };
-    installTodosApi({
-      snapshot: async () => answer,
-      detail: async () => ({ success: false, error: 'unused' }),
-      create: async () => ({ success: false, error: 'unused' }),
-      act: async () => ({ success: false, error: 'unused' }),
-      onChanged: () => () => undefined,
-      readDoc: () => Promise.reject(new Error('unused')),
-      openUrl: () => undefined,
-      hostIsHere: false,
-    });
-    await useTodosStore.getState().refresh();
-    answer = { success: false, error: 'The host is restarting.' };
-    await useTodosStore.getState().refresh();
-    expect(useTodosStore.getState().snapshot).not.toBeNull();
   });
 });

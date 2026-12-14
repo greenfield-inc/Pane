@@ -1,4 +1,4 @@
-import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import { commandOf, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
 import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { resolveAgentTypeFromCommand } from './agents/agentIdentity';
 
@@ -15,7 +15,7 @@ export function resolveTerminalPanelKind(panel: ToolPanel, sessionPanels: readon
   if (state?.isCliPanel || state?.agentType || resolveAgentTypeFromCommand(initialCommand)) {
     return 'agent';
   }
-  if (initialCommand) {
+  if (initialCommand || commandOf(panel)) {
     return 'command';
   }
   // The spawning panel's own state is the freshest; it may not be stored yet.

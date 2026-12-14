@@ -11,7 +11,7 @@ import {
 } from './utils/sessionValidation';
 import type { GitCommit } from './services/gitDiffManager';
 import type { Project } from './database/models';
-import type { GitStatus } from './types/session';
+import type { GitStatus } from '../../shared/types/session';
 import type { PaneEventArgument } from './core/eventSink';
 import type { AgentState } from '../../shared/types/agentStatus';
 import type { SessionActivity } from '../../shared/types/orchestrationSession';
@@ -59,13 +59,18 @@ export function setupEventListeners(services: AppServices): void {
   orchestrationSessionManager?.liveActivity.on('changed', (activity: SessionActivity) => {
     sendRendererEvent('orchestration-sessions:activity', activity);
   });
-  orchestrationSessionManager?.on('overview-updated', (change: { panelId: string; state: string }) => {
+  orchestrationSessionManager?.on('overview-updated', (change: { sessionId: string; panelId?: string; state?: string }) => {
     sendRendererEvent('orchestration-sessions:overview-updated', change);
   });
-  // A chat tab's idle carries whether its turn ended with text; a terminal tab's transcript is read on the host.
-  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean }) => {
-    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, { turnEndedWithText: change.turnEndedWithText }).catch(error => {
+  // A chat tab's idle carries whether its turn ended with text, and that text; a terminal tab's transcript is read on the host.
+  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean }) => {
+    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, change).catch(error => {
       console.error('[Sessions] Failed to persist live activity:', error);
+    });
+  });
+  terminalPanelManager.on('conversation-changed', (panelId: string) => {
+    void orchestrationSessionManager?.forgetLatestMessage(panelId).catch(error => {
+      console.error('[Sessions] Failed to drop the latest message of a conversation that was left:', error);
     });
   });
 

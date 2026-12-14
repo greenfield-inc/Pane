@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -11,6 +11,7 @@ import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { parseReportOptions, type NotifyChoice, type NotifySubQuestion } from './notify';
 import { waitForMessageReply } from './messages';
+import { panelCommandSchema, type PanelCommand } from './run';
 import {
   CONVERSATION_ID_PATTERN,
   CONVERSATION_SOURCES,
@@ -23,6 +24,7 @@ import {
 } from './commands';
 import type { BoundarySchema, JsonObject, JsonValue } from './boundaryDecoder';
 import { parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { derivedWatchCursorName, sessionWatchCursorName } from './watchCursor';
 import { describeReport, effectiveWatchHeartbeatMs, formatNonEntry, formatWaitResult, type WatchFormat } from './watchLines';
 
 interface OrchestrationLink {
@@ -649,7 +651,8 @@ interface PanelOpenResult {
   ok: true;
   paneId: string;
   panelId: string;
-  type: 'browser' | 'editor';
+  /** `browser` or `editor` for a page or file; a pane:// link to a tab gives that tab's own type. */
+  type: string;
   title: string;
   url?: string;
   filePath?: string;
@@ -852,6 +855,8 @@ interface PanelSummary {
   agentType?: string;
   agentDetection?: 'declared' | 'command' | 'process' | 'screen';
   launchCommand?: string;
+  /** On a `runpane run` tab: its command and how it stands. */
+  command?: PanelCommand;
   isCliPanel?: boolean;
   dock?: boolean;
   position?: number;
@@ -1062,6 +1067,7 @@ interface PanelScreenResult {
   hasMore: boolean;
   text: string;
   state: PanelStateSummary;
+  command?: PanelCommand;
   composer: {
     isPresent: boolean;
     hasUndeliveredText: boolean;
@@ -1115,6 +1121,7 @@ interface PanelWaitResult extends PanelReadiness {
   panelId: string;
   paneId?: string;
   stopped?: true;
+  command?: PanelCommand;
   screen: {
     source: PanelScreenResult['source'] | 'acpTranscript';
     text: string;
@@ -1433,6 +1440,8 @@ const reportChoiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
 });
 const agentReportFields = {
   state: boundary.enumeration('ready', 'blocked', 'failed', 'done'),
@@ -1517,6 +1526,7 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   agentType: boundary.optional(boundary.string),
   agentDetection: boundary.optional(boundary.enumeration('declared', 'command', 'process', 'screen')),
   launchCommand: boundary.optional(boundary.string),
+  command: boundary.optional(panelCommandSchema),
   isCliPanel: boundary.optional(boundary.boolean),
   dock: boundary.optional(boundary.boolean),
   position: boundary.optional(boundary.number),
@@ -2057,7 +2067,7 @@ const panelOpenResultSchema: BoundarySchema<PanelOpenResult> = boundary.object({
   ok: boundary.literal(true),
   paneId: boundary.string,
   panelId: boundary.string,
-  type: boundary.enumeration('browser', 'editor'),
+  type: boundary.string,
   title: boundary.string,
   url: boundary.optional(boundary.string),
   filePath: boundary.optional(boundary.string),
@@ -2191,6 +2201,7 @@ export const panelScreenResultSchema: BoundarySchema<PanelScreenResult> = bounda
   hasMore: boundary.boolean,
   text: boundary.string,
   state: panelStateSchema,
+  command: boundary.optional(panelCommandSchema),
   composer: boundary.object({
     isPresent: boundary.boolean,
     hasUndeliveredText: boundary.boolean,
@@ -2245,6 +2256,7 @@ const panelWaitResultSchema: BoundarySchema<PanelWaitResult> = boundary.object({
   blocked: boundary.optional(panelBlockedSchema),
   reason: panelReadinessReasonSchema,
   stopped: boundary.optional(boundary.literal(true)),
+  command: boundary.optional(panelCommandSchema),
   nextCommand: boundary.optional(boundary.string),
   panelId: boundary.string,
   paneId: boundary.optional(boundary.string),
@@ -3492,29 +3504,6 @@ function exitWhenReaderCloses(): void {
   });
 }
 
-/** Names older daemons accept; the daemon itself allows up to 128 characters. */
-const PORTABLE_WATCH_CURSOR_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
-
-/**
- * Returns a derived watch cursor name (one runpane builds from an ID, not one the user typed)
- * that every daemon accepts. A name that is too long or has other characters becomes
- * `<prefix>-<first 12 hex chars of its sha256>`, which is stable across runs.
- */
-function derivedWatchCursorName(prefix: string, name: string): string {
-  if (PORTABLE_WATCH_CURSOR_PATTERN.test(name)) return name;
-  return `${prefix}-${createHash('sha256').update(name).digest('hex').slice(0, 12)}`;
-}
-
-/**
- * Default cursor for `watch --session`: `session-<uuid>` for a Session id
- * (`__orchestration_session_<uuid>__`), `session-<name>` for a name, shortened like any
- * derived name when it is longer than 64 characters or has other characters.
- */
-function sessionWatchCursorName(session: string): string {
-  const uuid = /^__orchestration_session_(.+)__$/u.exec(session)?.[1];
-  return derivedWatchCursorName('session', `session-${uuid ?? session}`);
-}
-
 function watchErrorCode(error: Error): string {
   return error instanceof PaneDaemonClientError ? error.code ?? 'PaneDaemonClientError' : error.name || 'Error';
 }
@@ -3828,7 +3817,9 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
 }
 
 export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
-  const paneId = parsed.paneId || process.env.PANE_SESSION_ID;
+  // A pane:// link to a tab names its own Pane.
+  const linkedPane = parsed.url && /^pane:/i.test(parsed.url) ? new URLSearchParams(parsed.url.split('?')[1] ?? '').get('pane') : null;
+  const paneId = parsed.paneId || linkedPane || process.env.PANE_SESSION_ID;
   if (!paneId) {
     throw new Error('runpane panels open requires --pane (or PANE_SESSION_ID from a Pane terminal).');
   }
@@ -4194,7 +4185,7 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   const summaryPath = parsed.summaryFile !== undefined && parsed.summaryFile !== '-'
     ? path.resolve(parsed.summaryFile)
     : undefined;
-  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead });
+  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead }, parsed.reportActIn);
   const result = await invokeDaemon('runpane:report', [{
     ...identity,
     state: parsed.reportState,
@@ -4253,6 +4244,8 @@ interface InboxItem {
   lastOutputSource?: 'transcript' | 'screen';
   reason?: string;
   screenLines?: string[];
+  /** When Auto-continue told the orchestrator about it. */
+  toldAt?: string;
 }
 
 /** An answer to one of the Session's workers, kept 7 days so its D-n can be recorded. */
@@ -4266,6 +4259,8 @@ interface InboxAnswer {
   panelId?: string;
   answeredAt: string;
   delivered?: 'call' | 'tab';
+  /** Why Pane can't type it into the worker's tab. */
+  undelivered?: string;
   decision?: string;
 }
 
@@ -4281,6 +4276,8 @@ interface InboxAckResult {
   ok: true;
   acknowledged: string[];
   unknown: string[];
+  /** Acknowledged items whose answer Pane could not type into the worker's tab, each with why (never one still queued). */
+  undelivered?: InboxAnswer[];
 }
 
 const inboxItemSchema: BoundarySchema<InboxItem> = boundary.object({
@@ -4298,6 +4295,7 @@ const inboxItemSchema: BoundarySchema<InboxItem> = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   reason: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  toldAt: boundary.optional(boundary.string),
 });
 const inboxAnswerSchema: BoundarySchema<InboxAnswer> = boundary.object({
   id: boundary.string,
@@ -4322,7 +4320,13 @@ const inboxAckResultSchema: BoundarySchema<InboxAckResult> = boundary.object({
   ok: boundary.literal(true),
   acknowledged: boundary.array(boundary.string),
   unknown: boundary.array(boundary.string),
+  undelivered: boundary.optional(boundary.array(inboxAnswerSchema)),
 });
+
+/** One line per answer Pane could not type into its worker's tab, with the command that passes it on. */
+function undeliveredAnswerLines(answers: readonly InboxAnswer[] | undefined): string[] {
+  return (answers ?? []).map(answer => `Not delivered to ${answer.worker}: "${answer.answer}" (${answer.undelivered ?? 'not typed into its tab'}). Pass it on: runpane panels submit --panel ${answer.panelId ?? '<panel-id>'} --text "answer: ${answer.answer}" --yes`);
+}
 
 const MAX_INBOX_DETAIL_LENGTH = 300;
 const INBOX_DECISION = /^D-\d+$/;
@@ -4383,6 +4387,7 @@ export async function runInboxAck(parsed: ParsedArgs, env: NodeJS.ProcessEnv = p
   } else {
     console.log(`Acknowledged ${result.acknowledged.length} inbox item${result.acknowledged.length === 1 ? '' : 's'}${decision && result.acknowledged.length > 0 ? `, recorded as ${decision}` : ''}.`);
     if (result.unknown.length > 0) console.log(`Not found (already acknowledged?): ${result.unknown.join(', ')}`);
+    for (const line of undeliveredAnswerLines(result.undelivered)) console.log(line);
   }
   return 0;
 }
@@ -5558,7 +5563,7 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
     const left = result.remainingPath ? `its worktree folder was not removed: ${result.remainingPath} is still on disk` : 'its cleanup did not finish';
     console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but ${left}.`);
     if (result.cleanupError) console.error(result.cleanupError);
-    console.error("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.");
+    console.error("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.");
   } else {
     console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
   }
@@ -5720,6 +5725,12 @@ function printPanelResumeResult(result: PanelResumeResult): void {
   console.log(`Next: ${result.nextCommand}`);
 }
 
+/** `running`, `exited with status 2`, or why a command has no exit status. */
+function describePanelCommand(command: PanelCommand): string {
+  if (command.state === 'exited') return `exited with status ${command.exitCode}`;
+  return command.reason ? `${command.state} (${command.reason})` : command.state;
+}
+
 function printPanelWaitResult(result: PanelWaitResult): void {
   if (result.ok) {
     console.log(`Matched ${result.condition} for panel ${result.panelId} after ${result.elapsedMs}ms.`);
@@ -5733,6 +5744,7 @@ function printPanelWaitResult(result: PanelWaitResult): void {
     console.log(`Did not match ${result.condition} for panel ${result.panelId}.`);
   }
   if (result.reason) console.log(`Why: ${result.reason.message}`);
+  if (result.command) console.log(`Command: ${describePanelCommand(result.command)}`);
 
   const statusParts = [
     result.state.running === false ? 'stopped' : undefined,
@@ -5780,11 +5792,12 @@ function printPanelListResult(result: PanelListResult): void {
     const agent = panel.agentType ? ` ${panel.agentType}` : '';
     const detection = panel.agentDetection && panel.agentDetection !== 'command' ? ` (${panel.agentDetection})` : '';
     const resume = panel.resumeId ? ` resume ${panel.resumeId}` : '';
-    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${initialized}${stopped}${agent}${detection}${resume}`);
+    const state = panel.command ? ` command ${describePanelCommand(panel.command)}` : `${initialized}${stopped}`;
+    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${state}${agent}${detection}${resume}`);
   }
 }
 
-function isInteractiveShell(): boolean {
+export function isInteractiveShell(): boolean {
   return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 

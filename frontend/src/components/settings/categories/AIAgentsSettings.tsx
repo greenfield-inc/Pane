@@ -77,6 +77,18 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             onSave={(value) => persistence.saveConfig('chat-tabs', { chatTabsEnabled: value })}
           />
         </SettingRow>
+        <SettingRow
+          settingId="chat-prompt-suggestions"
+          label="Suggest next prompt"
+          description="After a reply, show a follow-up in the empty chat box; Tab fills it in without sending. Predictions may use an extra request. Turning this off hides hints immediately and stops generation on the next agent launch."
+          saveState={persistence.saveStates['chat-prompt-suggestions']}
+        >
+          <ImmediateToggle
+            label="Suggest next prompt"
+            value={config.chatPromptSuggestions !== false}
+            onSave={(value) => persistence.saveConfig('chat-prompt-suggestions', { chatPromptSuggestions: value })}
+          />
+        </SettingRow>
         {(chatTabsOn || keySavedWhileOff) && <SettingRow settingId="chat-tab-keys" label="Chat tab sign-in" description={chatTabsOn ? 'Chat tabs use each agent\'s own sign-in on this machine; Pane never sees or copies it. Sign in by running the agent in a terminal tab, or save an API key here.' : 'Chat tabs are off, and a key saved for them is still on this machine. Remove it here, or turn Chat tabs back on to change it.'} saveState={persistence.saveStates['chat-tab-keys']} details={<ChatTabKeys removeOnly={!chatTabsOn} onRemovedAll={() => setKeySavedWhileOff(false)} />}>
           {null}
         </SettingRow>}
@@ -179,7 +191,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="session-defaults"
           label="Launch command and behavior"
-          description="Used for new Sessions. Existing Sessions keep their saved settings."
+          description="Used for new Sessions. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
           saveState={persistence.saveStates['session-defaults']}
           align="start"
         >

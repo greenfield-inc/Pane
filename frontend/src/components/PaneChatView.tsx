@@ -1,7 +1,7 @@
 import { sessionIsUnread } from '../../../shared/sessionUnread';
 import { sessionAgentTabShown } from '../utils/sessionReplyVisible';
 import { registerRemoteWorkspaceRestore } from '../utils/remoteRestoration';
-import { useApprovalColumnStore } from '../stores/approvalColumnStore';
+import { openSessionApproval, useApprovalColumnStore } from '../stores/approvalColumnStore';
 import { SessionApprovalColumn, SessionApprovalsButton } from './approvals/SessionApprovals';
 import { openNewSessionApprovals } from './approvals/useSessionApprovals';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
@@ -165,7 +165,7 @@ export function PaneChatView() {
           <>
             <h2 className="text-base font-semibold text-text-primary">Choose a Session</h2>
             <p className="mt-2 text-sm text-text-secondary">
-              Create a new Session or restore one from Archived.
+              Create a new Session or restore one from the archive icon in the sidebar.
             </p>
             <Button
               type="button"
@@ -1042,7 +1042,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
             hidden={chrome.hidden}
             tileMaximized={chrome.maximized}
             onToggleTileMaximize={chrome.onToggleMaximize}
-            overviewContent={<SessionOverviewPanel
+            overviewContent={showStage => <SessionOverviewPanel
             record={view.session}
             folderSessionId={view.panel.sessionId}
             overview={overview}
@@ -1054,6 +1054,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
               return record;
             }}
             onRetry={onRetry}
+            onOpenApproval={id => { openSessionApproval(view.session.id, id); showStage(); }}
           />}
             todosContent={<SessionTodosTab sessionId={view.session.id} inChat={view.panel.id} />}
             todosWaiting={todosWaiting}

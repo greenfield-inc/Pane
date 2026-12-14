@@ -6,16 +6,29 @@ import { STREAM_FRAME_MS } from '../../../../shared/constants/streamCadence';
 
 const message = (index: number): AgentChatMessage => ({ id: `m${index}`, role: index % 2 ? 'assistant' : 'user', parts: [{ type: 'text', text: `message ${index}` }] });
 
+interface HostState {
+  generation: number;
+  revision: number;
+  status: ChatTabView['status'];
+  promptSuggestion?: string;
+  messages: AgentChatMessage[];
+}
+
 /** A host conversation with the real chat-tab:get / chat-tab:history semantics. */
 function host(count: number) {
-  const state = { generation: 1, revision: 0, messages: Array.from({ length: count }, (_, index) => message(index)) };
+  const state: HostState = {
+    generation: 1, revision: 0, status: 'idle', messages: Array.from({ length: count }, (_, index) => message(index)),
+  };
   const events = new Set<(event: ChatTabEvent) => void>();
+  const states = new Set<(view: ChatTabView) => void>();
   const view = (limit = 200): ChatTabView => {
     const shown = Math.min(limit, state.messages.length);
-    return {
-      panelId: 'p', agent: 'claude', generation: state.generation, status: 'idle', canAttachImages: false, controls: [], commands: [], permissions: [], questions: [], queue: [], messageCount: state.messages.length,
+    const snapshot: ChatTabView = {
+      panelId: 'p', agent: 'claude', generation: state.generation, status: state.status, canAttachImages: false, controls: [], commands: [], permissions: [], questions: [], queue: [], messageCount: state.messages.length,
       transcript: { panelId: 'p', generation: state.generation, revision: state.revision, start: state.messages.length - shown, messages: structuredClone(state.messages.slice(state.messages.length - shown)) },
     };
+    if (state.promptSuggestion !== undefined) snapshot.promptSuggestion = state.promptSuggestion;
+    return snapshot;
   };
   const gets: Array<(limit?: number) => Promise<ChatTabView>> = [];
   const get = vi.fn(async (_panelId: string, limit?: number) => { const next = gets.shift(); return next ? next(limit) : view(limit); });
@@ -28,9 +41,15 @@ function host(count: number) {
       return structuredClone(state.messages.slice(Math.max(0, end - Math.min(500, limit)), end));
     },
     onEvent: callback => { events.add(callback); return () => events.delete(callback); },
-    onState: () => () => undefined,
+    onState: callback => { states.add(callback); return () => states.delete(callback); },
     send: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused, configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
     conversations: unused, resume: unused, dismissBanner: unused, agents: unused, files: unused,
+  };
+  /** Emits the host's live view (without transcript, as chat-tab:view does). */
+  const emitState = () => {
+    const live: ChatTabView = { ...view(0), transcript: undefined };
+    states.forEach(callback => callback(live));
+    return live;
   };
   /** Appends a message on the host; `deliver: false` loses the event on the way. */
   const append = (deliver = true) => {
@@ -47,7 +66,7 @@ function host(count: number) {
     gets.push(limit => { const taken = view(limit); return new Promise(resolve => { release = () => resolve(taken); }); });
     return () => release();
   };
-  return { state, client, get, append, deferGet, view };
+  return { state, client, get, append, deferGet, view, emitState };
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -506,5 +525,201 @@ describe('a Session shown by the sidebar cursor (T-87)', () => {
     await settle();
     expect(fake.get).toHaveBeenCalledTimes(1);
     offStale();
+  });
+});
+
+describe('chat tab viewer prompt suggestions', () => {
+  it('preserves a live opt-out received while a deferred get() with a suggestion is in flight (F-1)', async () => {
+    const fake = host(2);
+    fake.state.promptSuggestion = 'Run the tests.';
+    const release = fake.deferGet();
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    // Opt-out clears the live suggestion on the same generation and messageCount before get() answers.
+    fake.state.promptSuggestion = undefined;
+    fake.emitState();
+    expect(viewer.snapshot().view?.promptSuggestion).toBeUndefined();
+    release();
+    await settle();
+    expect(viewer.snapshot().view?.promptSuggestion).toBeUndefined();
+    expect(ids(viewer)).toEqual(['m0', 'm1']);
+  });
+
+  it('preserves a live prediction received while a deferred get() without a suggestion is in flight (F-1)', async () => {
+    const fake = host(2);
+    const release = fake.deferGet();
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    fake.state.promptSuggestion = 'Check the build.';
+    fake.emitState();
+    expect(viewer.snapshot().view?.promptSuggestion).toBe('Check the build.');
+    release();
+    await settle();
+    expect(viewer.snapshot().view?.promptSuggestion).toBe('Check the build.');
+    expect(ids(viewer)).toEqual(['m0', 'm1']);
+  });
+
+  it('withholds cached suggestions across detach and closed reads until a fresh host view arrives (F-5)', async () => {
+    const fake = host(2);
+    fake.state.promptSuggestion = 'Run the tests.';
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const detach = viewer.subscribe(() => undefined);
+    await settle();
+    expect(viewer.snapshot().view?.promptSuggestion).toBe('Run the tests.');
+    viewer.setDraft('unsent');
+    viewer.dismissPromptSuggestion();
+
+    // Detaching clears the live prediction while preserving draft, transcript, and dismissal state.
+    detach();
+    expect(viewer.snapshot().view?.promptSuggestion).toBeUndefined();
+    expect(viewer.snapshot().draft).toBe('unsent');
+    expect(ids(viewer)).toEqual(['m0', 'm1']);
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+
+    // Host advances while detached; remounting with a delayed get() keeps the suggestion withheld.
+    fake.state.status = 'working';
+    fake.state.promptSuggestion = undefined;
+    const release = fake.deferGet();
+    const detachAgain = viewer.subscribe(() => undefined);
+    expect(viewer.snapshot().view?.promptSuggestion).toBeUndefined();
+    release();
+    await settle();
+    expect(viewer.snapshot().view?.status).toBe('working');
+    expect(viewer.snapshot().view?.promptSuggestion).toBeUndefined();
+    detachAgain();
+
+    // A read that completes after the last unsubscribe must not repopulate a cached suggestion.
+    fake.state.status = 'idle';
+    fake.state.promptSuggestion = 'Stale from closed read';
+    const releaseClosed = fake.deferGet();
+    const closeImmediately = viewer.subscribe(() => undefined);
+    closeImmediately();
+    releaseClosed();
+    await settle();
+    expect(viewer.snapshot().view?.promptSuggestion).toBeUndefined();
+  });
+
+  it('keeps Escape dismissal sticky for the rest of the idle turn and resets on a new turn or generation (F-6)', async () => {
+    const fake = host(2);
+    fake.state.promptSuggestion = 'Run the tests.';
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const detach = viewer.subscribe(() => undefined);
+    await settle();
+    viewer.dismissPromptSuggestion();
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+
+    // Revising wording on the same idle turn keeps dismissal.
+    fake.state.promptSuggestion = 'Run the linter.';
+    fake.emitState();
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+
+    // Temporarily withdrawing (e.g. toggling setting off and back on) keeps dismissal.
+    fake.state.promptSuggestion = undefined;
+    fake.emitState();
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+    fake.state.promptSuggestion = 'Run the tests.';
+    fake.emitState();
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+
+    // Detach and reopen on the same idle turn keeps dismissal.
+    detach();
+    const detach2 = viewer.subscribe(() => undefined);
+    await settle();
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+
+    // A subsequent working -> idle turn predicting identical text clears dismissal.
+    fake.state.status = 'working';
+    fake.state.promptSuggestion = undefined;
+    fake.emitState();
+    expect(viewer.snapshot().suggestionDismissed).toBe(false);
+    fake.state.status = 'idle';
+    fake.state.promptSuggestion = 'Run the tests.';
+    fake.emitState();
+    expect(viewer.snapshot().suggestionDismissed).toBe(false);
+
+    // A new generation also clears dismissal.
+    viewer.dismissPromptSuggestion();
+    expect(viewer.snapshot().suggestionDismissed).toBe(true);
+    fake.state.generation = 2;
+    fake.emitState();
+    expect(viewer.snapshot().suggestionDismissed).toBe(false);
+    detach2();
+  });
+});
+
+describe('chat tab viewer after its host restarts or clears', () => {
+  /** Answers at most `most` reads and leaves later ones unanswered, so a viewer that reads without end fails instead of hanging. */
+  const capReads = (fake: ReturnType<typeof host>, most = 10) => {
+    const answer = fake.get.getMockImplementation()!;
+    fake.get.mockClear();
+    fake.get.mockImplementation((panelId, limit) => fake.get.mock.calls.length > most ? new Promise<ChatTabView>(() => undefined) : answer(panelId, limit));
+  };
+  /** A chat that showed live generation 5, whose host then restarted without starting its agent. */
+  const restarted = async () => {
+    const fake = host(2);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const close = viewer.subscribe(() => undefined);
+    await settle();
+    fake.state.generation = 5;
+    fake.emitState();
+    await settle();
+    expect(viewer.snapshot().view?.generation).toBe(5);
+    Object.assign(fake.state, { generation: 0, status: 'stopped' });
+    capReads(fake);
+    return { fake, viewer, close };
+  };
+
+  it('shows what a restarted host answers at generation 0 and stops reading', async () => {
+    const { fake, viewer } = await restarted();
+    await viewer.refresh();
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(viewer.snapshot().transcript?.generation).toBe(0);
+    expect(fake.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('does the same when a read-only device opens the chat again', async () => {
+    const { fake, viewer, close } = await restarted();
+    close();
+    viewer.setStartOnRead(false);
+    viewer.subscribe(() => undefined);
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(fake.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a chat that starts again at a generation lower than the old one', async () => {
+    const { fake, viewer } = await restarted();
+    await viewer.refresh();
+    await settle();
+    fake.get.mockClear();
+    Object.assign(fake.state, { generation: 3, status: 'idle' });
+    fake.emitState();
+    await settle();
+    fake.append();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 3, status: 'idle' });
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
+    expect(fake.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('never replaces a newer live conversation with a read from before a restart or clear', async () => {
+    const fake = host(3);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    capReads(fake);
+    const release = fake.deferGet();
+    const reading = viewer.refresh();
+    Object.assign(fake.state, { generation: 2, revision: 0, messages: [] });
+    fake.emitState();
+    const shown: Array<number | undefined> = [];
+    viewer.subscribe(() => { shown.push(viewer.snapshot().view?.generation); });
+    release();
+    await reading;
+    await settle();
+    expect(shown).not.toContain(1);
+    expect(viewer.snapshot().view?.generation).toBe(2);
+    expect(ids(viewer)).toEqual([]);
+    expect(fake.get).toHaveBeenCalledTimes(2);
   });
 });

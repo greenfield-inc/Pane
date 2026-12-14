@@ -42,21 +42,16 @@ function publish(snapshot: NotifySnapshot | null): void {
 }
 
 /**
- * To-dos off on the desktop (T-39): an approval keeps its to-do link in main, but no card, group or
- * count shows it here. The web app reads the host, which stops linking new cards while it is off.
+ * To-dos is removed: an approval may still carry a to-do link, from before or from an older computer,
+ * but no card, group or count shows it.
  */
 function withoutTodoLinks(snapshot: NotifySnapshot | null): NotifySnapshot | null {
-  if (!snapshot || installedApi || isTodosEnabled(useConfigStore.getState().config)) return snapshot;
+  if (!snapshot || isTodosEnabled(useConfigStore.getState().config)) return snapshot;
   if (!snapshot.items.some((item) => item.todo)) return snapshot;
   return { ...snapshot, items: snapshot.items.map((item) => (item.todo ? { ...item, todo: undefined } : item)) };
 }
 
-// Turning To-dos on or off shows or hides the links on the cards already listed.
-useConfigStore.subscribe((state, prior) => {
-  if (isTodosEnabled(state.config) !== isTodosEnabled(prior.config) && received) publish(received);
-});
-
-/** One read from the machine that holds an item: a linked document or its Summary. */
+/** One read from the machine that holds an item: a linked document or its Explainer. */
 export type NotifyMachineRead = (machineId: string, channel: string, args: unknown[]) => Promise<{ data: unknown }>;
 
 /**

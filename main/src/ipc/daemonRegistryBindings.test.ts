@@ -27,6 +27,7 @@ import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/pan
 
 const USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
 ] as const;
@@ -107,6 +108,7 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:detach',
   'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:files',
   'orchestration-sessions:snapshots',
 ] as const;
 
@@ -178,6 +180,7 @@ const PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [
@@ -227,6 +230,8 @@ const SESSION_CHANNELS = [
   'sessions:get-resumable',
   'sessions:resume-interrupted',
   'sessions:dismiss-interrupted',
+  'sessions:get-logs',
+  'sessions:clear-logs',
   'archive:get-progress',
   'archive:retry-cleanup',
   'archive:dismiss-completed',
@@ -314,7 +319,6 @@ function createServicesStub(overrides: Partial<AppServices> = {}): AppServices {
     gitDiffManager: {},
     analyticsManager: {},
     taskQueue: {},
-    cliManagerFactory: {},
     claudeCodeManager: {},
     worktreeNameGenerator: {},
     archiveProgressManager: {},
@@ -403,6 +407,8 @@ describe('daemon registry IPC bindings', () => {
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 
@@ -661,7 +667,7 @@ describe('daemon registry IPC bindings', () => {
     expect(
       ipcMain.boundChannels.filter(
         channel => channel !== 'terminal:clipboard-paste-image' && channel !== 'browser-panel:register-webview'
-          && channel !== 'browser-panel:prepare-file' && channel !== 'browser-panel:offer-live' && channel !== 'browser-data:clear',
+          && channel !== 'browser-panel:prepare-file' && channel !== 'browser-panel:offer-live' && channel !== 'browser-panel:mounts-tabs' && channel !== 'browser-data:clear',
       ).sort(),
     ).toEqual([...PANEL_CHANNELS].sort());
     expect(registry.has('terminal:clipboard-paste-image')).toBe(false);

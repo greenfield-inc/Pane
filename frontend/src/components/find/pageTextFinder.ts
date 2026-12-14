@@ -41,7 +41,7 @@ const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAR
 const FIND_EMPTY_ATTRIBUTE = 'data-find-empty';
 
 // Every page-text tab contributes to the same two named highlights, kept per
-// window: a Summary frame paints its matches with its own highlight registry.
+// window: an Explainer frame paints its matches with its own highlight registry.
 const highlightsByTab = new Map<string, { all: Range[]; current: Range | null; view: HighlightWindow | null }>();
 
 type HighlightWindow = Window & typeof globalThis;
@@ -158,7 +158,7 @@ function scrollRangeIntoView(range: Range, root: Element): void {
   let container: Element | null = range.startContainer.parentElement;
   while (container && container !== root && !isScrollable(container)) container = container.parentElement;
   if (!container || !isScrollable(container)) {
-    // A Summary frame scrolls its own document, not an element inside it.
+    // An Explainer frame scrolls its own document, not an element inside it.
     const frameScroller = root.ownerDocument !== document ? root.ownerDocument.scrollingElement : null;
     if (!frameScroller) return;
     const view = root.ownerDocument.defaultView;

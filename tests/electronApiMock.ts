@@ -22,7 +22,7 @@ import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearanceConfig } from '
 import type { DiffManifest, DiffScope, FileDiffResult } from '../shared/types/gitDiff';
 import type { SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../shared/types/setupTransfer';
 import type { NotifyCommand, NotifySnapshot, NotifyWindowSize } from '../shared/types/notify';
-import type { PaneSecretsOverview, SecretLeaseStartRequest } from '../shared/types/paneSecrets';
+import type { PaneSecretEdit, PaneSecretsOverview, PaneSecretWebsite, SecretLeaseStartRequest } from '../shared/types/paneSecrets';
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { RelayPairingInfo, RelayStatus } from '../shared/types/relay';
 import type { ComputerRoute, ComputerRoutesReport, RemoteComputer } from '../shared/types/remoteComputers';
@@ -52,37 +52,6 @@ export interface TodosMockOptions {
    * "You attached <kind>: <label>", so the thread shows what was sent. Off: the thread stays as the fixture has it.
    */
   recordActivity?: boolean;
-}
-
-/** One `todos:act` the page sent, as getInvokeCalls('todos:act') returns it. */
-interface TodoActCall {
-  channel: 'todos:act';
-  args: [TodoAction];
-}
-
-/** One `todos:create` the New to-do dialog sent (round 9): the mock records it and still refuses it. */
-interface TodoCreateCall {
-  channel: 'todos:create';
-  args: [TodoCreateInput];
-}
-
-/** The to-do hooks on `window.__paneTestElectronMock`, for a spec's `declare global`. */
-export interface TodosMockHooks {
-  getInvokeCalls(channel: 'todos:act'): TodoActCall[];
-  getInvokeCalls(channel: 'todos:create'): TodoCreateCall[];
-  /** While on, a reply (a comment with `replyTo`) fails as main refuses a bad target; returns the words the page shows. */
-  setTodoReplyRefusal(on: boolean): string;
-  /** Stands in for main after a change elsewhere (an answer moves a to-do on): a new list, then todos:changed. */
-  setTodosSnapshot(snapshot: TodosSnapshot): void;
-  /**
-   * Stands in for main switching this window to saved computer `computerId` (All machines, T-37): config names
-   * it, its to-dos replace these without a todos:changed, then the host-change resync.
-   */
-  switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>): void;
-  /** The approvals' commands sent so far (an answer, a close). */
-  getNotifyCommands(): NotifyCommand[];
-  /** Stands in for main: a new approvals snapshot. */
-  emitNotifySnapshot(snapshot: NotifySnapshot): void;
 }
 
 /** What the mock keeps in sessionStorage, so a reload keeps what attach and detach changed. */
@@ -127,6 +96,8 @@ export type ElectronApiMockOptions = {
   remoteConnectError?: string;
   initialArchiveProgress?: ArchiveProgressSnapshot;
   archiveRetryError?: string;
+  /** sessions.getArchivedWithProjects answer: projects, each with its archived Panes. */
+  archivedProjects?: Array<{ id: number; name: string; path: string; sessions: Array<{ id: string; name: string; projectId: number; status: string; archived: boolean; createdAt: string }> }>;
   /** git:identity answer; git:set-identity marks it configured. */
   gitIdentity?: { configured: boolean; name: string; email: string };
   /** Delay before git:identity answers with the identity as it was when called. */
@@ -165,7 +136,12 @@ export type ElectronApiMockOptions = {
   initialAgentUsage?: JsonObject;
   initialUsageReport?: JsonObject;
   initialLeaderboardStatus?: JsonObject;
+  /** The 30-day board. */
   initialLeaderboard?: JsonObject;
+  /** The 7-day board; the 30-day one answers without it. */
+  initialLeaderboard7d?: JsonObject;
+  /** The boards once the person has left. */
+  leaderboardAfterLeave?: JsonObject;
   forcedAgentUsageError?: string;
   detectedBranch?: string | null;
   detectedBranchByPath?: Record<string, string | null>;
@@ -985,6 +961,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }
@@ -1093,6 +1073,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const machineLatencyCalls: string[] = [];
     const machineReads: Array<{ machineId: string; channel: string }> = [];
     const machineListeners = new Set<(event: MachineConnectionsEvent) => void>();
+    let leftLeaderboard = false;
     /** The usage report this computer answers, on `usage.getReport` and as a `machines:read`. */
     const usageReport = () => clone(mockOptions.initialUsageReport ?? {
       totals: {
@@ -1182,9 +1163,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     });
     /** What Settings asked of paneSecrets; values are never recorded. */
     type PaneSecretCall =
-      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; sites?: string[] }
-      | { action: 'setReference'; project: string; name: string; reference: string }
-      | { action: 'setSites'; project: string; name: string; sites: string[] }
+      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; website?: PaneSecretWebsite }
+      | { action: 'setReference'; project: string; name: string; reference: string; website?: PaneSecretWebsite }
+      | { action: 'edit'; project: string; name: string; website?: PaneSecretEdit['website']; newValue?: true }
       | { action: 'startLease'; request: SecretLeaseStartRequest }
       | { action: 'endLease'; leaseId: string }
       | { action: 'endAllLeases' | 'listVaults' }
@@ -1192,28 +1173,47 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       | { action: 'setMoveVault'; vault: string };
     const paneSecretCalls: PaneSecretCall[] = [];
     const sameSecret = (project: string, name: string) => (secret: { project: string; name: string }) => secret.project === project && secret.name === name;
-    const addReference = (project: string, name: string, reference: string) => {
+    /** A website as a listing shows it: `sites` when the secret is kept to it, `startSites` when it only starts there. */
+    const listedSites = (website?: PaneSecretWebsite) => ({
+      sites: website?.strict ? website.sites : undefined,
+      startSites: website && !website.strict && website.sites.length > 0 ? website.sites : undefined,
+    });
+    const addReference = (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
       paneSecrets.secrets = paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret));
       paneSecrets.references = [
         ...paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret)),
-        { project, name, reference, updatedAt: new Date().toISOString(), machine: 'this-mac' },
+        { project, name, reference, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
       ];
     };
     let leaseCount = 0;
     const paneSecretsApi = {
       list: () => Promise.resolve({ success: true, data: clone(paneSecrets) }),
-      set: (project: string, name: string, _value: string, sites?: string[]) => {
-        paneSecretCalls.push(sites ? { action: 'set', project, name, sites } : { action: 'set', project, name });
+      set: (project: string, name: string, _value: string, website?: PaneSecretWebsite) => {
+        paneSecretCalls.push(website ? { action: 'set', project, name, website } : { action: 'set', project, name });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
         paneSecrets.secrets = [
           ...paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret)),
-          { project, name, sites, updatedAt: new Date().toISOString(), machine: 'this-mac' },
+          { project, name, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
         ];
         return Promise.resolve({ success: true, data: replaced });
       },
-      setSites: (project: string, name: string, sites: string[]) => {
-        paneSecretCalls.push({ action: 'setSites', project, name, sites });
-        const withSites = <T extends { project: string; name: string }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, sites } : secret);
+      edit: (project: string, name: string, { value, website }: PaneSecretEdit) => {
+        const call: PaneSecretCall = { action: 'edit', project, name };
+        if (website) call.website = website;
+        if (value) call.newValue = true;
+        paneSecretCalls.push(call);
+        const stamp = { updatedAt: new Date().toISOString(), machine: 'this-mac' };
+        if (!website) {
+          paneSecrets.secrets = paneSecrets.secrets.map((secret) => (sameSecret(project, name)(secret) ? { ...secret, ...stamp } : secret));
+          return Promise.resolve({ success: true, data: true });
+        }
+        const saved = [...paneSecrets.secrets, ...paneSecrets.references].find(sameSecret(project, name));
+        const now = { sites: saved?.sites ?? saved?.startSites ?? [], strict: Boolean(saved?.sites) };
+        // As main does: an edit of a website that has changed since saves nothing.
+        if (JSON.stringify([now.sites, now.strict]) !== JSON.stringify([website.was.sites, website.was.strict])) {
+          return Promise.resolve({ success: false, error: `${project}/${name} was changed somewhere else in the meantime. Nothing was saved.` });
+        }
+        const withSites = <T extends { project: string; name: string }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, ...listedSites(website) } : secret);
         paneSecrets.secrets = paneSecrets.secrets.map(withSites);
         paneSecrets.references = paneSecrets.references.map(withSites);
         return Promise.resolve({ success: true, data: true });
@@ -1224,10 +1224,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         paneSecrets.references = paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret));
         return Promise.resolve({ success: true, data: true });
       },
-      setReference: (project: string, name: string, reference: string) => {
-        paneSecretCalls.push({ action: 'setReference', project, name, reference });
+      setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
+        paneSecretCalls.push(website ? { action: 'setReference', project, name, reference, website } : { action: 'setReference', project, name, reference });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
-        addReference(project, name, reference);
+        addReference(project, name, reference, website);
         return Promise.resolve({ success: true, data: replaced });
       },
       startLease: (request: SecretLeaseStartRequest) => {
@@ -1861,10 +1861,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           lastSubmittedAtMs: null,
           doNotTrack: false,
         })),
-        join: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        leave: () => success(undefined),
-        sendNow: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        fetch: () => success(clone(mockOptions.initialLeaderboard ?? {
+        join: () => success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 }),
+        leave: () => { leftLeaderboard = true; return success(undefined); },
+        sendNow: () => {
+          trackCall('leaderboard:send-now', []);
+          return success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 });
+        },
+        fetch: (window?: string) => success(clone((leftLeaderboard ? mockOptions.leaderboardAfterLeave : undefined)
+          ?? (window === '7d' ? mockOptions.initialLeaderboard7d : undefined) ?? mockOptions.initialLeaderboard ?? {
           windowDays: 30,
           total: 0,
           entries: [],
@@ -2244,7 +2248,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return success(clone(mockSessions));
         },
         getAllWithProjects: () => success(clone(mockSessions)),
-        getArchivedWithProjects: () => success([]),
+        getArchivedWithProjects: () => success(clone(mockOptions.archivedProjects ?? [])),
         getResumable: () => success([]),
         getExecutions: () => success(clone(mockOptions.initialExecutions ?? [])),
         getGitCommands: () => success(clone(mockOptions.gitCommands ?? null)),
@@ -2884,6 +2888,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         /** Which secrets Settings set or deleted; values are never recorded. */
         getPaneSecretCalls() {
           return clone(paneSecretCalls);
+        },
+        /** Replaces the typed secrets, as a sync from another machine does; Settings hears of it only when `announce` is true. */
+        syncPaneSecrets(secrets: PaneSecretsOverview['secrets'], announce: boolean) {
+          paneSecrets.secrets = clone(secrets);
+          if (announce) emit('pane-secrets:changed');
         },
         getNotifyWindowSizes() {
           return clone(notifyWindowSizes);

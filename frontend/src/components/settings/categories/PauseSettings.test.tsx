@@ -4,7 +4,7 @@ import { PauseSettings } from './PauseSettings';
 import { parseAutoPauseHours, parseChatReleaseMinutes } from '../../../../../shared/types/autoPause';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 
 function render(config: AppConfig): string {
   const persistence: SettingsPersistence = {

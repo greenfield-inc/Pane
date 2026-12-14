@@ -65,6 +65,12 @@ export interface NotifyChoice {
    */
   short?: string;
   /**
+   * Picking it asks for the person's words ("Change something"): the card opens a text box in the
+   * choice, and nothing goes until there are words. They come back as the reply's text beside the
+   * pick. Alerts and the Watch leave its button out. Older machines and phones ignore it.
+   */
+  needsText?: boolean;
+  /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
    * choice whose label is unchanged but whose detail changed is reworded too; Pane marks both.
    */
@@ -72,7 +78,7 @@ export interface NotifyChoice {
 }
 
 /** One question of an options approval that asks several at once (Q-20's "Question 1 of 2"). */
-/** A heading and its plain text, shown in full on the Summary Pane writes. */
+/** A heading and its plain text, shown in full on the Explainer Pane writes. */
 export interface NotifySummarySection {
   heading: string;
   text: string;
@@ -97,7 +103,55 @@ export interface NotifyAction {
  * A related link on a card (Approvals): a file on the asking machine, or an http(s) URL. A file
  * opens as a tab of the item's Pane; a URL opens as a browser tab there. Older agents send none.
  */
-export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string };
+export type NotifyLink = ({ label: string; path: string; machine?: string } & NotifyLinkAdded) | ({ label: string; url: string } & NotifyLinkAdded) | { label: string; approval: string } | NotifyTabLink;
+
+/**
+ * Who added a link and when, saved by Pane when that isn't the asker: an orchestrator that relayed the card, say.
+ * `addedAt` alone is the asker's own link on a card Autopilot rewrote, which has a later date of its own.
+ * A path's `machine` is the one that holds the file, saved when that isn't the one that holds the card (a worker on
+ * another machine linked it): the same path on the card's machine is another file. Absent on older cards.
+ */
+interface NotifyLinkAdded {
+  addedBy?: string;
+  /** Epoch ms. */
+  addedAt?: number;
+}
+
+/**
+ * A link to a tab of a Pane on the asking machine (#1975): the browser tab the person signs in on,
+ * a terminal, any tool tab. It opens that tab, live, beside the card.
+ */
+export interface NotifyTabLink {
+  label: string;
+  /** The tab's panel id. */
+  panel: string;
+  /** The Pane the tab is in. */
+  pane: string;
+  /**
+   * The same tab as a `pane://open` link. A Pane or phone from before tab links reads only this
+   * field, as a page it refuses to load, so the card still shows there; this build never opens it.
+   */
+  url: string;
+  /** The tab the person must act in (`runpane report --act-in`): the card's main action, not only a reference. */
+  main?: boolean;
+}
+
+/** Whether a link names a Pane tab. Checked before `'url' in link`: a tab link carries a url too. */
+export function isTabLink(link: NotifyLink): link is NotifyTabLink {
+  return 'panel' in link;
+}
+
+/** The tab link for a tab, as cards store it. */
+export function tabLink(label: string, pane: string, panel: string, main = false): NotifyTabLink {
+  const link: NotifyTabLink = { label, panel, pane, url: `pane://open?${new URLSearchParams({ pane, panel })}` };
+  if (main) link.main = true;
+  return link;
+}
+
+/** The tab the person must act in, when the card names one. */
+export function mainTabLink(links: readonly NotifyLink[] | undefined): NotifyTabLink | undefined {
+  return links?.find((link): link is NotifyTabLink => isTabLink(link) && link.main === true);
+}
 
 /** The to-do a card is about: its number on the asking machine, and its title for the label. */
 export interface NotifyTodoLink {
@@ -115,6 +169,11 @@ export interface NotifyTodoLink {
    * the to-do's page. Absent or 0: every attachment is a reference.
    */
   moreAttachments?: number;
+}
+
+/** A card To-dos raised itself (a review, a stuck card, a requester question, a reminder), not a worker's linked question. */
+export function isTodosOwnCard(item: { todo?: NotifyTodoLink }): boolean {
+  return item.todo?.kind !== undefined;
 }
 
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
@@ -177,17 +236,17 @@ export interface NotifyQuestion {
    */
   asSent?: { title: string; context?: string };
   /**
-   * Set by the host: the asker's own Summary page (an .html passed as a worker's --summary-file,
-   * or `summary` in its needs_you). Absent: Pane writes the Summary from the card (P4).
+   * Set by the host: the asker's own Explainer page (an .html passed as a worker's --summary-file,
+   * or `summary` in its needs_you). Absent: Pane writes the Explainer from the card (P4).
    */
   summaryPage?: string;
   /** Set by Pane for its own machine health cards: the data their dialog shows. */
   machineHealth?: MachineHealthCard;
-  /** Set by the host for a worker's card: its status file, read for "where it stands" on the Summary. */
+  /** Set by the host for a worker's card: its status file, read for "where it stands" on the Explainer. */
   statusFile?: string;
   /**
    * Set by the host (T-147): text the card's title and subtitle only sum up, such as a to-do question
-   * as it was asked and why its requester couldn't settle it. Pane's own Summary shows each in full.
+   * as it was asked and why its requester couldn't settle it. Pane's own Explainer shows each in full.
    */
   summarySections?: NotifySummarySection[];
   /**
@@ -274,7 +333,10 @@ export interface NotifyCheckResult {
 }
 
 export type NotifyResultBody =
-  /** `answers`: one pick per question, when the approval asks several (`answer` joins them with " · "). */
+  /**
+   * `answers`: one per question, in order, when the approval asks several: the pick, the person's own
+   * words, or `<pick> — "<words>"`. `answer` joins them with " · ", with words of their own in quotes.
+   */
   | { answer: string; note?: string; answers?: string[] }
   /**
    * The person typed a reply, and Pane recorded it as the answer. The call ends; when the reply
@@ -464,6 +526,12 @@ export interface NotifyItem extends NotifyQuestion {
   unreachable?: boolean;
   /** Snapshot only: from a saved machine the app isn't on, so it offers no Open in Pane. */
   elsewhere?: boolean;
+  /**
+   * Snapshot only: the machine holding it takes `{ answers }`, typed words for each of its questions.
+   * Absent from an older machine, which refuses that shape, and on a card that takes no such words:
+   * a client sends those one labelled reply instead (`questionsAnswer` in shared/approvalReply.ts).
+   */
+  takesQuestionWords?: boolean;
   /** From an older machine only (state `waiting`, never in `queue`): it takes no answer. */
   relay?: NotifyRelay;
   /** Where it came from. Absent from an older machine. */
@@ -698,14 +766,29 @@ export type NotifyAnswer =
    * anything typed. Picks alone are an answer; typed text is a reply its reader takes either way.
    */
   | { picks: string[]; text?: string }
+  /**
+   * One entry per question of an approval that asks several, each with a pick, the person's own
+   * words, or both. An answer like picks alone: held for Undo, then delivered. Only for an item with
+   * `takesQuestionWords`, and only in an answer command that names its `version`, so words never land
+   * on another question than they were typed for. It is a shape of its own, with no `picks` beside it, because an older
+   * machine ignores a field it doesn't know but refuses a whole answer it can't read.
+   */
+  | { answers: NotifyQuestionAnswer[] }
   | { choice: string; note?: string }
   | { approved: boolean; note?: string; lease?: NotifyLeaseGranted }
   | { text: string };
 
+/** The answer to one question: at least one of the two. */
+export interface NotifyQuestionAnswer {
+  pick?: string;
+  words?: string;
+}
+
 /**
  * The person's answer to a waiting item. `version` is the item's version on the screen that sent
  * it: the machine holding the item refuses the answer when the asker has updated the item since
- * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not checked.
+ * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not
+ * checked; `{ answers }` is refused without it.
  */
 export interface NotifyAnswerCommand {
   type: 'answer';
@@ -785,7 +868,7 @@ export interface NotifyWindowSize {
 }
 
 /**
- * `notify:summary-page <id> [{ theme }]`: an approval's Summary as one HTML page, the same on the
+ * `notify:summary-page <id> [{ theme }]`: an approval's Explainer as one HTML page, the same on the
  * Mac, from another machine and on the phone. `page` is the asker's own page; `template` is the
  * one Pane writes from the card and the worker's status file. Either renders with scripts and
  * network off: the html carries a Content-Security-Policy that allows neither, and every viewer
@@ -796,11 +879,11 @@ export type NotifySummaryPage =
   | { kind: 'template'; html: string }
   | { kind: 'missing'; path?: string; message: string };
 
-/** The policy every Summary page is served with: no scripts, no network, inline styles and data: images only. */
+/** The policy every Explainer page is served with: no scripts, no network, inline styles and data: images only. */
 export const NOTIFY_SUMMARY_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
 
 /**
- * The largest HTML page a card's link or Summary sends whole, to another machine or the phone. A
+ * The largest HTML page a card's link or Explainer sends whole, to another machine or the phone. A
  * review or plan page inlines its screenshots as data: images (the only images the policy above
  * allows), so a real one runs to several MiB; a text file keeps its own, smaller limit.
  */

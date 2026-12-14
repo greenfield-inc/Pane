@@ -1,5 +1,5 @@
+import { getClaudeConfigDir } from '../../utils/env';
 import { promises as fs } from 'fs';
-import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { decodeJsonLine, listDir, textContent, timestampMs, type TranscriptEntry } from './tail';
@@ -15,7 +15,7 @@ import { decodeJsonLine, listDir, textContent, timestampMs, type TranscriptEntry
 const MAX_PROJECT_DIR_NAME = 200;
 
 function claudeProjectsRoot(): string {
-  return path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+  return path.join(getClaudeConfigDir(), 'projects');
 }
 
 /** The directory name Claude Code files a working directory's transcripts under. */
@@ -34,6 +34,8 @@ const claudeLine = boundary.union(
     type: boundary.enumeration('user', 'assistant'),
     isSidechain: boundary.optional(boundary.boolean),
     isMeta: boundary.optional(boundary.boolean),
+    // Claude's own text for a turn that failed (a usage limit, no connection).
+    isApiErrorMessage: boundary.optional(boundary.boolean),
     // Background-task notifications are user entries too; newer builds say who wrote each.
     origin: boundary.optional(boundary.object({ kind: boundary.optional(boundary.string) })),
     timestamp: boundary.optional(boundary.string),
@@ -52,6 +54,9 @@ const contentBlocks = boundary.array(boundary.object({ type: boundary.string }))
 function isToolUse(content: JsonValue): boolean {
   return decodeOptionalBoundary(content, contentBlocks)?.some(block => block.type === 'tool_use') ?? false;
 }
+
+// What Claude writes as a user entry when the person presses Esc; the turn before it was cut off.
+const INTERRUPTED_TEXT = /^\[Request interrupted by user(?: for tool use)?\]$/u;
 
 // Claude queues its own background-task notifications (`<task-notification>…`) like typed messages.
 const INJECTED_TEXT = /^<[a-z_-]+[\s>]/iu;
@@ -75,9 +80,11 @@ export function parseClaudeLine(line: string): TranscriptEntry | undefined {
   if (row.type === 'user') {
     const typed = row.message.role === 'user' && row.isMeta !== true && (row.origin?.kind ?? 'human') === 'human';
     // A prompt nobody typed (a background task's notification) still starts a turn.
-    return { kind: typed ? 'user' : 'boundary', text, timestampMs: timestampMs(row.timestamp) };
+    const entry: TranscriptEntry = { kind: typed ? 'user' : 'boundary', text, timestampMs: timestampMs(row.timestamp) };
+    return INTERRUPTED_TEXT.test(text) ? { ...entry, cutOff: true } : entry;
   }
-  return { kind: 'assistant', text, timestampMs: timestampMs(row.timestamp), messageId: row.message.id };
+  const reply: TranscriptEntry = { kind: 'assistant', text, timestampMs: timestampMs(row.timestamp), messageId: row.message.id };
+  return row.isApiErrorMessage === true ? { ...reply, cutOff: true } : reply;
 }
 
 async function isFile(file: string): Promise<boolean> {

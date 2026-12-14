@@ -1,3 +1,4 @@
+import { getUpdateServerUrl, isTestUpdatesEnabled } from './utils/env';
 import { app, BrowserWindow } from 'electron';
 import { createRequire } from 'node:module';
 import type { AppUpdater } from 'electron-updater';
@@ -25,7 +26,7 @@ interface AutoUpdaterOptions {
 
 export function setupAutoUpdater({ getMainWindow, configManager, onUpdateDownloaded }: AutoUpdaterOptions): void {
   // Only setup auto-updater for packaged apps (not development)
-  if (!app.isPackaged && !process.env.TEST_UPDATES) {
+  if (!app.isPackaged && !isTestUpdatesEnabled()) {
     console.log('[AutoUpdater] App is not packaged, skipping auto-updater setup');
     return;
   }
@@ -33,9 +34,9 @@ export function setupAutoUpdater({ getMainWindow, configManager, onUpdateDownloa
   const autoUpdater = getAutoUpdater();
 
   // TEST MODE: Use local server for testing
-  if (process.env.TEST_UPDATES === 'true') {
+  if (isTestUpdatesEnabled()) {
     setupTestUpdater(autoUpdater);
-    console.log('[AutoUpdater] Using test update server at:', process.env.UPDATE_SERVER_URL || 'http://localhost:8080');
+    console.log('[AutoUpdater] Using test update server at:', getUpdateServerUrl());
   } else {
     // Configure electron-updater for production
     autoUpdater.autoDownload = false; // startBackgroundDownloads turns this on when the install can update itself
@@ -107,7 +108,7 @@ export function setupAutoUpdater({ getMainWindow, configManager, onUpdateDownloa
  * download without asking. "Check for updates automatically" turns this off.
  */
 async function startBackgroundDownloads(autoUpdater: AppUpdater, configManager: ConfigManager): Promise<void> {
-  const testFeed = process.env.TEST_UPDATES === 'true';
+  const testFeed = isTestUpdatesEnabled();
   const capabilities = await getUpdateCapabilities({
     platform: process.platform,
     isPackaged: app.isPackaged,

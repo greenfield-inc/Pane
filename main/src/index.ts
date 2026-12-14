@@ -1,13 +1,14 @@
 // Answer --version before any import below logs or touches the database.
+import { getViteDevPort, isOsIntegrationDisabled } from './utils/env';
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
-// Load ReadableStream polyfill before any other imports
-import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
 import { syntheticInputInFlight } from './services/browser/pageDriver';
+import { pageZoomer } from './services/browser/pageZoom';
+import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
 import { acknowledgeUpdateQuiescence } from './services/updateShutdown';
 
@@ -81,7 +82,7 @@ if (process.platform === 'win32') {
 }
 
 // Now import the rest of electron
-import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, WebContentsView, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
+import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
 import * as path from 'path';
 import * as os from 'os';
 import type { SessionManager } from './services/sessionManager';
@@ -90,6 +91,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
   isWindowCloseInput,
@@ -134,7 +136,7 @@ import { UIStateManager } from './services/uiStateManager';
 import { getActiveRemoteHostId } from '../../shared/types/remoteDaemon';
 import { encodeLaunchChatArg } from '../../shared/types/hostNavigation';
 import { cancelRestartToUpdate, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
-import type { CliManagerFactory } from './services/cliManagerFactory';
+import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManager';
 import { setupConsoleWrapper } from './utils/consoleWrapper';
 import * as fs from 'fs';
 import { terminalPanelManager } from './services/terminalPanelManager';
@@ -169,14 +171,15 @@ import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
-import { popupTabFor, refuseSignIn } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
 
@@ -184,6 +187,7 @@ export let mainWindow: BrowserWindow | null = null;
 
 // Map webContentsId → {panelId, sessionId} for webview popup interception.
 // Populated by browser-panel:register-webview IPC, consumed by did-attach-webview handler.
+// Entries go when their page is destroyed (browserPanelHost.ts).
 export const webviewContextMap = new Map<number, PaneWebviewContext>();
 
 /** Shows a line under a browser tab's address bar: an app link to confirm, a sign-in that refused Pane, a download. */
@@ -193,9 +197,9 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
+/** The browser tab with focus in Pane's window but not in its page (its toolbar, find bar or streamed page): the zoom keys are its. */
+let focusedBrowserTab: string | undefined;
 
-// Active DevTools WebContentsViews, keyed by the page webContentsId they inspect
-const activeDevToolsViews = new Map<number, Electron.WebContentsView>();
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
 
@@ -305,7 +309,7 @@ let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
 let worktreeManager: WorktreeManager;
-let cliManagerFactory: CliManagerFactory;
+let claudeCodeManager: ClaudeCodeManager;
 let gitStatusManager: GitStatusManager;
 let databaseService: DatabaseService;
 let runCommandManager: RunCommandManager;
@@ -610,6 +614,7 @@ async function createWindow() {
   }
   const win = new BrowserWindow(mainWindowOptions);
   mainWindow = win;
+  resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
 
   const revealWindow = (reason: 'first paint' | 'timeout') => {
@@ -735,6 +740,16 @@ async function createWindow() {
       if (context) mainWindow?.webContents.send('browser-panel:page-focused', { panelId: context.panelId });
     });
     const keySequence = createWebviewSequenceState();
+    const zoomer = pageZoomer(wvContents);
+    zoomer.onChange(zoom => {
+      const context = webviewContextMap.get(wvContents.id);
+      if (context) mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_CHANNEL, { panelId: context.panelId, zoom });
+    });
+    wvContents.on('input-event', (_event, input) => {
+      if (input.type !== 'mouseWheel' || !input.modifiers?.includes('control')) return;
+      if (!webviewContextMap.has(wvContents.id) || syntheticInputInFlight(wvContents.id)) return;
+      void zoomer.personPinched().catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+    });
     wvContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
       // An agent's keys belong to the page: Meta+W from browser_press never closes a Pane tab.
@@ -746,7 +761,13 @@ async function createWindow() {
         findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
-        // ⌘= / ⌘- / ⌘⇧0 in a page zoom Pane's window, not the page (T-125).
+        // ⌘= / ⌘- / ⌘⇧0 zoom a browser tab's page, and from any other page (the docs dialog's) Pane's window.
+        const pageZoom = isBrowserTab ? pageZoomForInput(input, configManager.getConfig()) : null;
+        if (pageZoom) {
+          event.preventDefault();
+          void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+          return;
+        }
         const zoom = appZoomForInput(input, configManager.getConfig());
         if (zoom && mainWindow && !mainWindow.isDestroyed()) {
           event.preventDefault();
@@ -814,9 +835,7 @@ async function createWindow() {
     }
   });
 
-  // Inline DevTools: create a WebContentsView overlay at the specified bounds.
-  // WebContentsView from the main process satisfies setDevToolsWebContents' requirement
-  // that the target has never navigated (webview-to-webview is broken since Electron 3).
+  // Browser tab handlers; inline DevTools live in browserPanelHost.ts.
   // Guard: only register once (createWindow can be called again on macOS activate).
   if (!devToolsHandlersRegistered) {
   devToolsHandlersRegistered = true;
@@ -835,49 +854,41 @@ async function createWindow() {
     else findActiveWebviews.delete(wcId);
     return { success: true };
   });
-  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
+  ipcMain.handle('browser-panel:zoom', async (_, wcId: number, step: ZoomStep) => {
+    const guest = webviewContextMap.has(wcId) ? webContents.fromId(wcId) : undefined;
+    if (!guest || guest.isDestroyed()) return { success: false, error: 'The page is not open yet' };
     try {
-      const pageWC = webContents.fromId(pageWcId);
-      if (!pageWC || !mainWindow) return { success: false, error: 'WebContents or window not found' };
-
-      // Clean up any existing devtools view for this page
-      const existing = activeDevToolsViews.get(pageWcId);
-      if (existing) {
-        mainWindow.contentView.removeChildView(existing);
-        existing.webContents.close();
-      }
-
-      const devtoolsView = new WebContentsView();
-      mainWindow.contentView.addChildView(devtoolsView);
-      devtoolsView.setBounds(bounds);
-
-      pageWC.setDevToolsWebContents(devtoolsView.webContents);
-      pageWC.openDevTools({ mode: 'detach' });
-
-      activeDevToolsViews.set(pageWcId, devtoolsView);
+      await pageZoomer(guest).step(step);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
+    }
+  });
+  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom keys.
+  ipcMain.handle('browser-panel:set-focused', (_, panelId: string, focused: boolean) => {
+    if (focused) focusedBrowserTab = panelId;
+    else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
+    return { success: true };
+  });
+  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
+    try {
+      if (!mainWindow) return { success: false, error: 'WebContents or window not found' };
+      openInlineDevTools(mainWindow, pageWcId, bounds);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to open inline devtools:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
     }
   });
 
-  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
-    const view = activeDevToolsViews.get(pageWcId);
-    if (view) view.setBounds(bounds);
+  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
+    resizeInlineDevTools(pageWcId, bounds);
     return { success: true };
   });
 
   ipcMain.handle('browser-panel:close-devtools', async (_, pageWcId: number) => {
     try {
-      const view = activeDevToolsViews.get(pageWcId);
-      if (view && mainWindow) {
-        mainWindow.contentView.removeChildView(view);
-        view.webContents.close();
-        activeDevToolsViews.delete(pageWcId);
-      }
-      const pageWC = webContents.fromId(pageWcId);
-      if (pageWC) pageWC.closeDevTools();
+      closeInlineDevTools(pageWcId);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to close devtools:', error);
@@ -893,6 +904,8 @@ async function createWindow() {
   // re-emit the key as a DOM keydown via IPC so the renderer's hotkey system sees it.
   // View › Zoom's keys are answered here too, on this window (appZoomForInput).
   const menuKeys = createMenuKeyState();
+  // A reloaded window has no focus until its tabs report it again.
+  mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const config = configManager.getConfig();
     const shortcutsOn = areKeyboardShortcutsEnabled(config);
@@ -909,6 +922,12 @@ async function createWindow() {
       });
       return;
     }
+    const pageZoom = focusedBrowserTab ? pageZoomForInput(input, config) : null;
+    if (pageZoom) {
+      event.preventDefault();
+      mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_KEY_CHANNEL, { panelId: focusedBrowserTab, step: pageZoom });
+      return;
+    }
     // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
     const zoom = appZoomForInput(input, config);
     if (zoom && mainWindow) {
@@ -918,7 +937,7 @@ async function createWindow() {
   });
 
   if (isDevelopment) {
-    const devPort = process.env.VITE_PORT || process.env.PORT || '4521';
+    const devPort = getViteDevPort();
     await mainWindow.loadURL(`http://localhost:${devPort}`);
     // DevTools stay closed unless asked for: PANE_OPEN_DEVTOOLS=1 pnpm dev.
     if (process.env.PANE_OPEN_DEVTOOLS === '1') {
@@ -969,6 +988,8 @@ async function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // Hidden windows holding browser tabs' pages never keep Pane open without its window.
+    closeHostedPagesWithWindow();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.
@@ -1294,7 +1315,7 @@ async function initializeServices() {
   databaseService = services.databaseService;
   sessionManager = services.sessionManager;
   worktreeManager = services.worktreeManager;
-  cliManagerFactory = services.cliManagerFactory;
+  claudeCodeManager = services.claudeCodeManager;
   gitStatusManager = services.gitStatusManager;
   runCommandManager = services.runCommandManager;
   versionChecker = services.versionChecker;
@@ -1324,6 +1345,7 @@ async function initializeServices() {
 
   leaderboardService = new LeaderboardService(configManager);
   registerLeaderboardHandlers(ipcMain, leaderboardService);
+  usageManager.onScanComplete(() => { void leaderboardService.submitAfterScan(); });
 
   // One connection per saved machine, shared by key sharing and All machines; started with key sharing.
   const { commandRegistry } = paneDaemonHost;
@@ -1547,7 +1569,7 @@ if (launchRemoteSetup) {
       app.exit(0);
       return;
     }
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1' && app.isPackaged) {
+    if (!isOsIntegrationDisabled() && app.isPackaged) {
       if (!app.isDefaultProtocolClient(PANE_LINK_SCHEME)) app.setAsDefaultProtocolClient(PANE_LINK_SCHEME);
       registerAppImageLinkHandler();
     }
@@ -1562,7 +1584,7 @@ if (launchRemoteSetup) {
     configManager.customTheme.on('changed', () => installMenu(configManager.getConfig()));
     syncAutoStartOnBoot(app, configManager.getConfig().autoStartOnBoot !== false);
     void addRunpaneToUserPathBestEffort();
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1') setTimeout(() => syncPaneMcpForApp({
+    if (!isOsIntegrationDisabled()) setTimeout(() => syncPaneMcpForApp({
       isPackaged: app.isPackaged,
       config: configManager.getConfig(),
       getProjects: () => databaseService.getAllProjects(),
@@ -1609,11 +1631,8 @@ if (launchRemoteSetup) {
         const respawnTasks: Array<Promise<void>> = [
           terminalPanelManager.respawnAll(),
         ];
-        if (cliManagerFactory) {
-          const managers = cliManagerFactory.getAllManagers();
-          for (const manager of managers) {
-            respawnTasks.push(manager.respawnAll());
-          }
+        if (claudeCodeManager) {
+          respawnTasks.push(claudeCodeManager.respawnAll());
         }
         if (runCommandManager) {
           respawnTasks.push(runCommandManager.respawnAll());
@@ -1766,11 +1785,9 @@ if (launchRemoteSetup) {
   // Index agent CLI transcripts for the usage page. Read-only, and deferred so
   // a first pass over a large ~/.claude never delays window creation.
   setTimeout(() => {
-    void usageManager.start()
-      .then(() => leaderboardService.submitOnAppOpen())
-      .catch(error => {
-        console.warn('[Usage] Failed to start transcript indexing:', error);
-      });
+    void usageManager.start().catch(error => {
+      console.warn('[Usage] Failed to start transcript indexing:', error);
+    });
   }, 8000);
 
     app.on('activate', () => {
@@ -1779,7 +1796,8 @@ if (launchRemoteSetup) {
         if (mainWindowRevealed) showMainWindow();
         return;
       }
-      if (BrowserWindow.getAllWindows().length === 0) {
+      // Hidden windows holding browser tabs' pages are not app windows.
+      if (BrowserWindow.getAllWindows().every(isBrowserPageHost)) {
         console.log('[Main] Activating app, creating new window...');
         createWindow();
       }
@@ -1891,18 +1909,8 @@ if (launchRemoteSetup) {
     const shutdownStartTime = Date.now();
     logToFile('Phase 1: sending Ctrl+C to all terminals');
     console.log('[Main] Graceful shutdown: sending Ctrl+C to all terminals...');
-    const signaledPanels = terminalPanelManager.sendCtrlCToAll();
+    const signaledPanels = await terminalPanelManager.interruptAllTerminals();
     logToFile(`Signaled ${signaledPanels.length} terminals: ${signaledPanels.join(', ')}`);
-    if (signaledPanels.length > 0) {
-      // Send a second Ctrl+C after a short delay to ensure Claude exits
-      await new Promise(resolve => setTimeout(resolve, 200));
-      terminalPanelManager.sendCtrlCToAll();
-      logToFile('Sent second Ctrl+C, waiting 2s...');
-      // Wait for Claude to fully exit and release session locks
-      console.log(`[Main] Waiting for ${signaledPanels.length} terminal(s) to exit (2s)...`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      logToFile('2s wait complete');
-    }
 
     // Phase 2: Save terminal states and mark CLI agent terminals as interrupted
     logToFile('Phase 2: saving terminal states');
@@ -1957,6 +1965,10 @@ if (launchRemoteSetup) {
       paneDaemonHost = null;
       console.log('[Main] Daemon host services stopped');
     }
+
+    // After the managers killed their PTYs: stops the host and cancels a
+    // pending restart, so nothing forks while the app exits.
+    ptyHostSupervisor?.stop();
 
     acknowledgeUpdateQuiescence();
 

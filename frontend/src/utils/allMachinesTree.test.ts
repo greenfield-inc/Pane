@@ -216,14 +216,16 @@ describe('buildAllMachinesTree', () => {
     ]);
   });
 
-  it('leaves out a to-do\'s Session and its Panes from its record alone, before that machine\'s to-dos arrive (T-7)', () => {
+  it('lists a Session an older computer still marks with a to-do\'s number, and its Panes, once each', () => {
     const tree = buildAllMachinesTree([
       view(build, snapshot([project(1, 'infra', [pane('p1', 'nightly-backup'), pane('p2', 'invoice-pdfs')])], {
         sessions: [record('s1', 'Backup rotation', ['p1']), record('s2', 'T-26 · Invoice PDFs', ['p2'], { todoNumber: 26 })],
       })),
     ]);
-    expect(tree.sessions.map(row => row.key)).toEqual(['build-box-profile:s1']);
-    expect(tree.panes.map(row => row.pane.name)).toEqual(['nightly-backup']);
+    expect(tree.sessions.map(row => [row.key, row.panes.map(item => item.pane.name)])).toEqual([
+      ['build-box-profile:s1', ['nightly-backup']], ['build-box-profile:s2', ['invoice-pdfs']],
+    ]);
+    expect(tree.panes.map(row => row.pane.name)).toEqual(['nightly-backup', 'invoice-pdfs']);
   });
 });
 

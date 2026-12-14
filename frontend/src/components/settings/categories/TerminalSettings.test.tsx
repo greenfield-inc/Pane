@@ -4,7 +4,7 @@ import { TerminalSettings } from './TerminalSettings';
 import { SETTINGS_CATEGORIES, settingDomId, terminalSettingsFor } from '../catalog';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 import { createDefaultRemoteDaemonConfig } from '../../../../../shared/types/remoteDaemon';
 
 function createPersistence(config: AppConfig = {}): SettingsPersistence {

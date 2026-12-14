@@ -7,7 +7,7 @@ import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import type { VersionInfo } from '../../../types/session';
 import { API } from '../../../utils/api';
-import type { HtmlFileOpenMode } from '../../../types/config';
+import type { HtmlFileOpenMode } from '../../../../../shared/types/config';
 import { htmlFileOpenModeOf } from '../../../stores/configStore';
 import { DEFAULT_BACKGROUND_ACTIVITY, type BackgroundActivityProfile } from '../../../../../shared/types/backgroundActivity';
 import { KeepAwakeSetting } from './KeepAwakeSetting';

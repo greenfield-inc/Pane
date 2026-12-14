@@ -1,6 +1,6 @@
 import type { NotifySnapshot } from '../../../../shared/types/notify';
 import { isMac } from '../../utils/platformUtils';
-import { notifyItem, runNotify } from '../../stores/notifyStore';
+import { notifyItem, runNotify, sendNotify } from '../../stores/notifyStore';
 import { NotifyCard, type NotifyCardProps, type NotifyQueuePosition } from './NotifyCard';
 import { shortcutLabel } from './notifyFormat';
 
@@ -32,7 +32,7 @@ export function NotifyStrip({ snapshot, narrow, menuPlacement, onFieldFocusReque
       item={item}
       view={strip.kind}
       form="strip"
-      onCommand={runNotify}
+      onCommand={sendNotify}
       queue={queuePosition(snapshot, item.id)}
       shortcutHint={snapshot.firstRun ? shortcutLabel(snapshot.settings.shortcut, isMac()) : undefined}
       hideAt={strip.kind === 'info' || strip.kind === 'updated' ? strip.hideAt : undefined}

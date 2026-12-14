@@ -193,7 +193,7 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('## Keep the Session tidy');
     expect(agents).toContain('Clean up as you go, without asking. In your next message, say in one line what you closed or archived.');
     expect(agents).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(agents).toContain("Pane shows it in the Session's Overview tab, so never open it as a tab.");
+    expect(agents).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
     expect(agents).toContain('Open a page beside the person only when they need to look at it now');
     expect(agents).toContain('runpane panels close --panel <id> --yes --json');
     expect(agents).toContain('A tab\'s age is a signal to close it; having been viewed recently is not a reason to keep it.');
@@ -369,6 +369,22 @@ describe('A Session\'s Agent Farm profile in its folder (T-63)', () => {
     else await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
     expect((await fs.lstat(path.join(folder, 'PROFILE.md'))).isSymbolicLink()).toBe(true);
     expect((await fs.readdir(folder)).filter(name => name.includes('.tmp'))).toEqual([]);
+  });
+
+  // A dangling link is the one existsSync cannot see: the write would create its target outside the folder.
+  it('refuses a WSL runtime file that is a dangling link and creates nothing outside the folder', async () => {
+    const record: OrchestrationSessionRecord = {
+      id: 'linked-wsl', name: 'WSL', agent: 'codex', internalSessionId: 'owner', runtime: 'wsl', wslDistribution: 'Ubuntu',
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-09-21', updatedAt: '2026-09-21',
+    };
+    const runtime = path.join(sessionWorkspacePath(record.id), '.pane-runtime');
+    await fs.mkdir(runtime, { recursive: true });
+    const target = path.join(root, 'outside-runpane');
+    await fs.symlink(target, path.join(runtime, 'runpane'));
+    expect(() => prepareSessionWorkspace(record.id, undefined, record)).toThrow('Session runtime file must not be a symbolic link');
+    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   // Review F-1: a PROFILE.md a person or agent wrote is theirs; Pane replaces and removes only its own.

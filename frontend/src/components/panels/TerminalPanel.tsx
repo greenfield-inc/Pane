@@ -297,6 +297,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // refocus in both power modes (effectiveVisible is hard-coded true in
   // performance mode, so it cannot serve this role).
   const activationVisible = panelVisible && windowFocused;
+  // What had focus when the terminal was last shown: its activation can end after the person moved on.
+  const focusWhenShownRef = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (activationVisible) focusWhenShownRef.current = document.activeElement;
+  }, [activationVisible]);
   // True when the next activation needs the full reset+replay path: initial
   // mount/remount, an ineligible panel hide/show, or battery saver gating PTY
   // output while inactive. Performance-mode app blur never arms this flag:
@@ -1166,13 +1171,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         if (!initialized && !isReadOnlyHost()) {
           // Initialize backend PTY process
           devLog.debug('[TerminalPanel] Initializing backend PTY process...');
-          // Use workingDirectory and sessionId if available, but don't require them
+          // Use workingDirectory and sessionId if available, but don't require them: main
+          // starts the shell in the Pane's folder when none is sent.
           // Use actual container dimensions for PTY spawn (falls back to 80x30 on backend)
           const containerRect = terminalRef.current?.getBoundingClientRect();
           const estimatedCols = containerRect ? Math.floor(containerRect.width / 8) : undefined; // rough char width estimate
           const estimatedRows = containerRect ? Math.floor(containerRect.height / 17) : undefined; // rough char height estimate
           await window.electronAPI.invoke('panels:initialize', panel.id, {
-            cwd: terminalRuntimeRef.current.workingDirectory || process.cwd(),
+            cwd: terminalRuntimeRef.current.workingDirectory || undefined,
             sessionId: terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId,
             cols: estimatedCols && estimatedCols >= 20 ? estimatedCols : undefined,
             rows: estimatedRows && estimatedRows >= 5 ? estimatedRows : undefined,
@@ -1947,7 +1953,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
     const focusAfterActivation = () => {
       if (!autoFocus || findBarHasFocus(panel.id)) return;
-      if (keepsFocusOnActivation(document.activeElement, isProfilesEnabled(useConfigStore.getState().config))) return;
+      const active = document.activeElement;
+      if (keepsFocusOnActivation(active, isProfilesEnabled(useConfigStore.getState().config), active !== focusWhenShownRef.current)) return;
       xtermRef.current?.focus();
     };
 
