@@ -16,8 +16,8 @@ export interface OpenTextFileOptions {
   draftKey: string;
   /** How long after the last key a save starts; null saves only when asked. */
   autosaveMs: number | null;
-  /** Said when the computer with the file runs a Pane that can't merge. */
-  olderPane: string;
+  /** Names the computer with the file, which can become known after the file is open. */
+  machine: () => string | null;
 }
 
 export interface OpenTextState {
@@ -194,13 +194,13 @@ export class OpenTextFile {
   }
 
   private async write(content: string, recreate: boolean): Promise<TextWriteResult> {
-    const { host, olderPane } = this.options;
+    const { host, machine } = this.options;
     if (this.savesSafely) return host.write({ content, base: this.base, writer: this.writer, ...(recreate && { recreate }) });
     // An older Pane writes without looking, so look first, and never write over a change.
     const read = await host.read(this.writer);
     this.savesSafely = read.savesSafely === true;
     if (this.savesSafely) return this.write(content, recreate);
-    if (read.success && toLf(read.content ?? '') !== this.base) return { success: false, error: olderPane };
+    if (read.success && toLf(read.content ?? '') !== this.base) return { success: false, error: `Another program changed this file. Update Pane on ${machine() ?? 'the computer with the file'} to merge the two.` };
     if (!read.success && !recreate) return { success: false, error: read.error };
     return host.write({ content: withEndingsOf(read.content ?? this.raw, content) });
   }

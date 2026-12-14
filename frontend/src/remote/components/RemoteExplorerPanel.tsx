@@ -90,7 +90,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
     const close = () => setOpenFile(null);
     return kind && MEDIA_KINDS.has(kind)
       ? <MediaFileView file={openFile} kind={kind} media={phoneMediaUrl(openFile.path, ports, sessionId)} onBack={close} onError={onError} />
-      : <TextFileView adapter={adapter} sessionId={sessionId} file={openFile} host={ports?.host ?? 'the computer with the file'} onBack={close} />;
+      : <TextFileView adapter={adapter} sessionId={sessionId} file={openFile} host={ports?.host ?? null} onBack={close} />;
   }
 
   const renderFolder = (path: string, depth: number) => {
@@ -159,7 +159,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
   sessionId: string;
   file: RemoteFileEntry;
   /** The computer with the file. */
-  host: string;
+  host: string | null;
   onBack(): void;
 }) {
   const draftKey = `${sessionId}:${file.path}`;
@@ -183,7 +183,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
     let cancelled = false;
     OpenTextFile.open({
       host: adapter.textFile(sessionId, file.path), draftKey, autosaveMs: null,
-      olderPane: `Another program changed this file. Update Pane on ${host} to merge the two.`,
+      machine: () => host,
     }).then(
       opened => {
         if (cancelled) return;

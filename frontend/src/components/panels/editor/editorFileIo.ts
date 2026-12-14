@@ -22,7 +22,7 @@ export type EditorFileContent =
 /** After this long without typing, the text is saved. */
 const AUTOSAVE_MS = 1000;
 
-export async function readEditorFile(sessionId: string, filePath: string, machine: string | null = null): Promise<EditorFileContent> {
+export async function readEditorFile(sessionId: string, filePath: string, machine: () => string | null = () => null): Promise<EditorFileContent> {
   const previewKind = filePreviewKind(filePath);
   if (previewKind === 'video' || previewKind === 'audio') return { kind: 'media', mediaKind: previewKind };
   if (previewKind) return { kind: 'preview', previewKind };
@@ -34,7 +34,7 @@ export async function readEditorFile(sessionId: string, filePath: string, machin
     },
     draftKey: `${sessionId}:${filePath}`,
     autosaveMs: AUTOSAVE_MS,
-    olderPane: `Another program changed this file. Update Pane on ${machine ?? 'the computer with the file'} to merge the two.`,
+    machine,
   });
   if (opened instanceof OpenTextFile) return { kind: 'text', text: opened };
   return opened.binary ? { kind: 'unsupported' } : { kind: 'error', message: opened.error ?? 'Could not read the file' };

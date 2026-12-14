@@ -12,6 +12,7 @@ import type { AppServices } from '../main/src/ipc/types';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { bundleFixture } from './fixtures/bundle';
 import { openConnectedRemotePwa } from './remotePwaMock';
+import { expectNoAxeViolations } from './axeTest';
 
 // The real editor tab and the real file commands, on a real file that a script also writes.
 
@@ -165,6 +166,7 @@ test('the phone\'s text box saves the same way', async ({ page }) => {
   await page.getByRole('button', { name: 'See theirs' }).click();
   await expect(page.getByRole('region', { name: 'The other version' })).toContainText('const line3 = "theirs";');
   expect(await onDisk()).toContain('const line3 = "mine";');
+  await expectNoAxeViolations(page);
   await page.getByRole('button', { name: 'Use theirs' }).click();
   await expect.poll(onDisk).toContain('const line3 = "theirs";');
 });

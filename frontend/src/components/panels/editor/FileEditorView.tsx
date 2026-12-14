@@ -75,6 +75,7 @@ export function FileEditorView({
   const hasUnsavedChanges = textState?.unsaved ?? false;
   const offline = machine?.offline ?? false;
   const machineName = machine?.name ?? null;
+  const machineNameRef = useCommittedRef(machineName);
 
   const ext = selectedFile ? fileExtension(selectedFile.path) : '';
   const isNotebookFile = ext === 'ipynb';
@@ -92,7 +93,7 @@ export function FileEditorView({
     const seq = ++loadSeqRef.current;
     dispatch({ type: 'load-start' });
     try {
-      const loaded = await readEditorFile(sessionId, file.path, machineName);
+      const loaded = await readEditorFile(sessionId, file.path, () => machineNameRef.current);
       if (seq !== loadSeqRef.current) {
         if (loaded.kind === 'text') void loaded.text.close();
         return;
@@ -120,7 +121,7 @@ export function FileEditorView({
         dispatch({ type: 'load-failed', message: err instanceof Error ? err.message : 'Failed to load file' });
       }
     }
-  }, [sessionId, machineName, onFileChange, onStateChange]);
+  }, [sessionId, machineNameRef, onFileChange, onStateChange]);
 
   // Git badge: on load, and again when git or the file system moves underneath
   useEffect(() => {
@@ -274,7 +275,7 @@ export function FileEditorView({
       <FileEditorHeader
         filePath={selectedFile.path}
         hasUnsavedChanges={hasUnsavedChanges}
-        notSaved={Boolean(textState?.problem)}
+        notSaved={Boolean(textState?.problem) || (offline && hasUnsavedChanges)}
         gitStatus={gitStatus}
         viewMode={canToggleMode ? viewMode : undefined}
         onViewModeChange={canToggleMode ? (mode) => dispatch({ type: 'view-mode', mode }) : undefined}

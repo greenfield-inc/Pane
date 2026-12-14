@@ -35,7 +35,7 @@ function computer(read: Partial<TextReadResult> = {}) {
 }
 
 async function open(host: TextFileHost, autosaveMs: number | null = 1000): Promise<OpenTextFile> {
-  const opened = await OpenTextFile.open({ host, draftKey: 'pane:a.txt', autosaveMs, olderPane: 'Update Pane on Studio.' });
+  const opened = await OpenTextFile.open({ host, draftKey: 'pane:a.txt', autosaveMs, machine: () => 'Studio' });
   if (!(opened instanceof OpenTextFile)) throw new Error(opened.error);
   return opened;
 }
@@ -181,6 +181,6 @@ describe('a file on a computer with an older Pane', () => {
     studio.read = { ...studio.read, content: FILE.replace('five', 'theirs') };
     await vi.advanceTimersByTimeAsync(1000);
     expect(studio.writes).toHaveLength(0);
-    expect(text.get()).toMatchObject({ unsaved: true, problem: { message: 'Update Pane on Studio.' } });
+    expect(text.get()).toMatchObject({ unsaved: true, problem: { message: 'Another program changed this file. Update Pane on Studio to merge the two.' } });
   });
 });

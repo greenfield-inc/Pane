@@ -7,6 +7,8 @@ import { cn } from '../../../utils/cn';
 
 const BAR = 'flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border-primary bg-surface-secondary px-4 py-2 text-sm text-text-primary';
 const ACTION = 'rounded-md px-2 py-1 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus hover:bg-surface-hover';
+/** Stays on one row, under the message when the tab is narrow. */
+const ACTIONS = 'ml-auto flex flex-shrink-0 items-center gap-2';
 const MAX_SHOWN_LINES = 200;
 
 const WORDS = {
@@ -27,12 +29,12 @@ export function TextFileNotices({ text, state, onHandled }: { text: OpenTextFile
           <span className="min-w-0 flex-1 basis-60">
             {problem.missing ? `${problem.message} Its text is still here.` : `Not saved. ${problem.message} Your text is kept here.`}
           </span>
-          {problem.missing
+          <div className={ACTIONS}>{problem.missing
             ? <button type="button" className={cn(ACTION, 'border border-border-primary')} onClick={act(() => text.save({ recreate: true }))}>Put the file back</button>
             : <>
                 <button type="button" className={cn(ACTION, 'text-text-secondary')} onClick={act(() => text.discard())}>Discard my changes</button>
                 <button type="button" className={cn(ACTION, 'border border-border-primary')} onClick={act(() => text.save())}>Try again</button>
-              </>}
+              </>}</div>
         </div>
       )}
       {kept && <KeptNotice key={kept.id} kept={kept} current={state.content} onUse={act(() => text.useKept())} onDismiss={act(() => text.dismissKept())} />}
@@ -48,9 +50,11 @@ function KeptNotice({ kept, current, onUse, onDismiss }: { kept: KeptVersion; cu
       <div className={BAR}>
         <AlertTriangle className="h-4 w-4 flex-shrink-0 text-status-warning" aria-hidden="true" />
         <span className="min-w-0 flex-1 basis-60">{words.message}</span>
-        <button type="button" aria-expanded={seeing} className={cn(ACTION, 'text-text-secondary')} onClick={() => setSeeing(value => !value)}>{words.see}</button>
-        <button type="button" className={cn(ACTION, 'border border-border-primary')} onClick={onUse}>{words.use}</button>
-        <button type="button" aria-label="Dismiss" title="Dismiss" className={cn(ACTION, 'text-text-tertiary')} onClick={onDismiss}><X className="h-4 w-4" aria-hidden="true" /></button>
+        <div className={ACTIONS}>
+          <button type="button" aria-expanded={seeing} className={cn(ACTION, 'text-text-secondary')} onClick={() => setSeeing(value => !value)}>{words.see}</button>
+          <button type="button" className={cn(ACTION, 'border border-border-primary')} onClick={onUse}>{words.use}</button>
+          <button type="button" aria-label="Dismiss" title="Dismiss" className={cn(ACTION, 'text-text-tertiary')} onClick={onDismiss}><X className="h-4 w-4" aria-hidden="true" /></button>
+        </div>
       </div>
       {seeing && <KeptChanges kept={kept} current={current} />}
     </>
