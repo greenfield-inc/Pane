@@ -810,7 +810,9 @@ describe('chat tab manager', () => {
       const { manager, store, directory } = harness();
       store.add('p1', newTab(directory));
       await manager.ensure('p1');
-      const stop = vi.spyOn(ChatTabRuntime.prototype, 'stop').mockRejectedValueOnce(new Error('will not stop'));
+      // The process really ends, so it doesn't outlive the test (Windows can't delete its folder while it runs).
+      const end = ChatTabRuntime.prototype.stop;
+      const stop = vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) { await end.call(this); throw new Error('will not stop'); });
       const remove = vi.fn(async () => undefined);
       await expect(manager.close('p1', remove)).rejects.toThrow('will not stop');
       stop.mockRestore();
