@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from '../database/database';
 import type { Project } from '../database/models';
 import { withLock } from '../utils/mutex';
@@ -18,6 +18,7 @@ import { panelManager } from './panelManager';
 import { terminalPanelManager } from './terminalPanelManager';
 import { worktreeFileSyncService } from './worktreeFileSyncService';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
+import { gitSteps } from '../test/gitBudget';
 
 const send = vi.fn();
 
@@ -37,8 +38,30 @@ let project: Project;
 let runner: CommandRunner;
 let queue: TaskQueue;
 let queueOptions: ConstructorParameters<typeof TaskQueue>[0];
+/** Every queue the current test made; cleanup waits for all of them. */
+let queues: TaskQueue[] = [];
+/** A repository with one commit, made once: each test copies it instead of starting Git twice. */
+let templateRepo: string;
+
+function newQueue(): TaskQueue {
+  const created = new TaskQueue(queueOptions);
+  queues.push(created);
+  return created;
+}
+
+beforeAll(async () => {
+  templateRepo = mkdtempSync(path.join(tmpdir(), 'pane-creation-template-'));
+  const git = new CommandRunner({ path: templateRepo });
+  await git.execFile('git', ['init', '-b', 'main'], templateRepo);
+  await git.execFile('git', ['-c', 'user.name=Pane Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial'], templateRepo);
+});
+
+afterAll(() => {
+  rmSync(templateRepo, { recursive: true, force: true });
+});
 
 beforeEach(async () => {
+  queues = [];
   send.mockClear();
   vi.spyOn(panelManager, 'ensureExplorerPanel').mockResolvedValue();
   vi.spyOn(panelManager, 'ensureDiffPanel').mockResolvedValue();
@@ -49,20 +72,22 @@ beforeEach(async () => {
   setPaneRuntime(partialMock({ eventSink: { send }, getConfigManager: () => partialMock({ getWorktreeFileSyncEntries: () => [] }) }));
   tempDir = mkdtempSync(path.join(tmpdir(), 'pane-creation-'));
   const repoPath = path.join(tempDir, 'repo');
-  mkdirSync(repoPath);
+  cpSync(templateRepo, repoPath, { recursive: true });
   database = new DatabaseService(path.join(tempDir, 'sessions.db'));
   database.initialize();
   project = database.createProject('Repo', repoPath);
   runner = new CommandRunner(project);
-  await runner.execFile('git', ['init', '-b', 'main'], repoPath);
-  await runner.execFile('git', ['-c', 'user.name=Pane Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial'], repoPath);
+  // This test's own state: work a timed-out test leaves running must not reach the next test's.
+  const ownDatabase = database;
+  const ownProject = project;
+  const ownRunner = runner;
   const sessionManager = partialMock<SessionManager>({
-    db: database,
-    getProjectById: () => project,
-    getProjectContextByProjectId: () => partialMock({ pathResolver: new PathResolver(project), commandRunner: runner }),
+    db: ownDatabase,
+    getProjectById: () => ownProject,
+    getProjectContextByProjectId: () => partialMock({ pathResolver: new PathResolver(ownProject), commandRunner: ownRunner }),
     createSession: async (name, worktreePath, prompt, worktreeName, _permissionMode, projectId) => {
       const id = randomUUID();
-      database.createSession({ id, name, initial_prompt: prompt, worktree_name: worktreeName, worktree_path: worktreePath, project_id: projectId });
+      ownDatabase.createSession({ id, name, initial_prompt: prompt, worktree_name: worktreeName, worktree_path: worktreePath, project_id: projectId });
       return partialMock<Session>({ id, name, worktreePath });
     },
     emitSessionCreated: vi.fn(),
@@ -76,20 +101,35 @@ beforeEach(async () => {
     executionTracker: partialMock({}),
     worktreeNameGenerator: partialMock({}),
   };
-  queue = new TaskQueue(queueOptions);
+  queue = newQueue();
 });
 
 afterEach(async () => {
-  await queue?.close();
-  // A test that timed out leaves its creation running: Git still holds the repository, which Windows then
-  // refuses to remove, and the creation would go on to write into the next test's database.
-  const jobs = queue && testAccess<{ sessionQueue: { activeJobs: number } }>(queue).sessionQueue;
-  await vi.waitFor(() => expect(jobs?.activeJobs ?? 0).toBe(0), { timeout: 60_000 });
+  await Promise.all(queues.map(created => created.close()));
+  // A test that timed out leaves its creations running, on every queue it made: Git still holds the
+  // repository, which Windows then refuses to remove.
+  const jobs = queues.map(created => testAccess<{ sessionQueue: { activeJobs: number } }>(created).sessionQueue);
+  await vi.waitFor(() => expect(jobs.map(job => job.activeJobs)).toEqual(jobs.map(() => 0)), { timeout: 60_000 });
   vi.restoreAllMocks();
   resetPaneRuntimeForTests();
   database?.close();
-  rmSync(tempDir, { recursive: true, force: true });
+  // A timed-out test body can still have its own Git command running in the repository; Windows
+  // refuses the delete until it exits.
+  rmSync(tempDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }, 70_000);
+
+/**
+ * For tests of what happens around a checkout, not of the checkout: each Pane gets an empty folder
+ * instead of a worktree, which saves the 16 Git processes of a real one (about 0.4 s on an idle
+ * Windows runner, 8 to 11 s on one with four busy processes).
+ */
+function withoutCheckout() {
+  vi.spyOn(queueOptions.worktreeManager, 'resolveWorkingDirectory').mockImplementation(async (_projectPath, worktreeName) => {
+    const worktreePath = path.join(tempDir, worktreeName);
+    mkdirSync(worktreePath);
+    return { worktreePath, baseCommit: undefined, baseBranch: 'main' };
+  });
+}
 
 async function createPane(name = 'Feature', isMainRepo = false, taskQueue = queue) {
   const result = await taskQueue.createSessionAndWait({
@@ -98,8 +138,10 @@ async function createPane(name = 'Feature', isMainRepo = false, taskQueue = queu
   return database.getSession(result.sessionId)!;
 }
 
+// A test that checks out for real takes its limit from the Git processes it starts (gitSteps), counted with
+// GIT_TRACE2_EVENT, hooks included. A creation starts 17: about 0.4 s on an idle Windows runner, and 8 to 11 s
+// beside four busy processes. Tests under 5 s by that count keep the default limit.
 describe('pane creation name reuse', () => {
-  // Real-Git history and identity checks use the integration budget, not a latency contract.
   it('reuses an archived display name without taking its worktree identity or commits', async () => {
     const original = await createPane();
     await runner.execFile('git', ['-c', 'user.name=Pane Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Archived work'], original.worktree_path);
@@ -115,9 +157,8 @@ describe('pane creation name reuse', () => {
     expect((await runner.execFile('git', ['rev-parse', 'HEAD'], created.worktree_path)).stdout)
       .toBe((await runner.execFile('git', ['rev-parse', 'main'], project.path)).stdout);
     expect(database.getSession(original.id)?.archived).toBeTruthy();
-  }, 15000);
+  }, gitSteps(41));
 
-  // Real-Git checkout and preservation checks use the integration budget, not a latency contract.
   it('creates a fresh pane when a deleted pane branch is checked out elsewhere', async () => {
     const original = await createPane();
     const externalPath = path.join(tempDir, 'kept-work');
@@ -131,7 +172,7 @@ describe('pane creation name reuse', () => {
     expect(created.name).toBe('Feature');
     expect(created.worktree_name).toBe('feature-1');
     expect(readFileSync(path.join(externalPath, 'keep.txt'), 'utf8')).toBe('Do not touch');
-  }, 15000);
+  }, gitSteps(34));
 
   it('does not reuse leftover branches after permanent deletion, including branch namespaces', async () => {
     await runner.execFile('git', ['branch', 'feature'], project.path);
@@ -140,7 +181,7 @@ describe('pane creation name reuse', () => {
     const created = await createPane();
     expect(created.name).toBe('Feature');
     expect(created.worktree_name).toBe('feature-2');
-  });
+  }, gitSteps(22));
 
   it('keeps a long name whole and cuts its worktree and branch at a word', async () => {
     const name = 'Investigate why the nightly release pipeline intermittently fails when the macOS notarization step times out '
@@ -154,13 +195,13 @@ describe('pane creation name reuse', () => {
     expect(created.worktree_name).toBe(worktreeName);
     expect(created.worktree_path).toBe(path.join(project.path, 'worktrees', worktreeName));
     expect((await runner.execFile('git', ['branch', '--show-current'], created.worktree_path)).stdout.trim()).toBe(worktreeName);
-  });
+  }, gitSteps(20));
 
   it('cuts a long name at 100 characters when its only word break is near the start', async () => {
     const created = await createPane(`A ${'b'.repeat(200)}`);
 
     expect(created.worktree_name).toBe(`a-${'b'.repeat(98)}`);
-  });
+  }, gitSteps(19));
 
   it('respects an absolute worktree folder and preserves existing files', async () => {
     project.worktree_folder = path.join(tempDir, 'custom-worktrees');
@@ -173,24 +214,18 @@ describe('pane creation name reuse', () => {
     expect(created.name).toBe('Feature');
     expect(created.worktree_path).toBe(path.join(project.worktree_folder, 'feature-1'));
     expect(readFileSync(path.join(existingPath, 'keep.txt'), 'utf8')).toBe('Do not touch');
-  });
+  }, gitSteps(19));
 
-  // Two real-Git creations use the integration budget, not a latency contract.
   it('suffixes active display names while preserving separate worktrees', async () => {
     // Two queues exercise overlapping creates even on Linux's single-worker queue.
-    const secondQueue = new TaskQueue(queueOptions);
-    try {
-      const [first, second] = await Promise.all([createPane(), createPane('Feature', false, secondQueue)]);
-      expect([first.name, second.name]).toEqual(['Feature', 'Feature 1']);
-      expect(first.worktree_path).not.toBe(second.worktree_path);
-    } finally {
-      await secondQueue.close();
-    }
-  }, 15000);
+    const secondQueue = newQueue();
+    const [first, second] = await Promise.all([createPane(), createPane('Feature', false, secondQueue)]);
+    expect([first.name, second.name]).toEqual(['Feature', 'Feature 1']);
+    expect(first.worktree_path).not.toBe(second.worktree_path);
+  }, gitSteps(33));
 
   it('waits beyond the default mutex timeout for a preceding checkout', async () => {
-    // The wait is under test, not this Pane's own checkout: that is 16 more Git processes, about 0.6 s on an
-    // idle Windows runner and 20 s on a busy one. The other tests here check out for real.
+    // The wait is under test, not this Pane's own checkout (see withoutCheckout); the path is never created.
     vi.spyOn(queueOptions.worktreeManager, 'resolveWorkingDirectory').mockImplementation(async (_projectPath, worktreeName) => (
       { worktreePath: path.join(tempDir, worktreeName), baseCommit: undefined, baseBranch: 'main' }
     ));
@@ -220,6 +255,7 @@ describe('pane creation name reuse', () => {
   });
 
   it('reports post-persistence failures on the existing pane as initialization errors', async () => {
+    withoutCheckout();
     vi.spyOn(panelManager, 'ensureExplorerPanel').mockRejectedValueOnce(new Error('Panel setup failed'));
     await expect(createPane()).rejects.toThrow('Panel setup failed');
     expect(database.checkActiveSessionNameExists('Feature', project.id)).toBe(true);
@@ -235,6 +271,7 @@ describe('pane creation name reuse', () => {
   });
 
   it('records a setup failure on the announced Pane without re-announcing it', async () => {
+    withoutCheckout();
     vi.spyOn(queueOptions.sessionManager, 'updateSession').mockImplementationOnce(() => { throw new Error('Status update failed'); });
     const created = await createPane();
     await expect(queue.waitForSetup(created.id)).rejects.toThrow('Status update failed');
@@ -272,11 +309,7 @@ describe('pane creation name reuse', () => {
   });
 
   it('runs two setups at once and starts a queued one when a slot frees, even after a failure', async () => {
-    vi.spyOn(queueOptions.worktreeManager, 'resolveWorkingDirectory').mockImplementation(async (_projectPath, worktreeName) => {
-      const worktreePath = path.join(tempDir, worktreeName);
-      mkdirSync(worktreePath);
-      return { worktreePath, baseCommit: undefined, baseBranch: 'main' };
-    });
+    withoutCheckout();
     const started: string[] = [];
     const settle: Array<(failure?: Error) => void> = [];
     let admitSecond = () => {};
@@ -358,6 +391,7 @@ describe('pane creation name reuse', () => {
   });
 
   it('reports the created session id while setup is still running', async () => {
+    withoutCheckout();
     let finishBuild: (result: { success: boolean }) => void = () => {};
     project.build_script = 'npm install';
     Object.assign(queueOptions.sessionManager, {
@@ -380,6 +414,7 @@ describe('pane creation name reuse', () => {
   });
 
   it('tells a whenSessionCreated listener about the Pane before its setup finishes', async () => {
+    withoutCheckout();
     let finishBuild: (result: { success: boolean }) => void = () => {};
     project.build_script = 'npm install';
     Object.assign(queueOptions.sessionManager, {
@@ -399,6 +434,7 @@ describe('pane creation name reuse', () => {
   });
 
   it('tells a whenSessionCreated listener about a Pane whose panel setup fails', async () => {
+    withoutCheckout();
     let failSetup: (error: Error) => void = () => {};
     const setupStarted = new Promise<void>(resolve => {
       vi.spyOn(panelManager, 'ensureExplorerPanel').mockImplementationOnce(() => {
@@ -426,7 +462,7 @@ describe('pane creation name reuse', () => {
     expect(created.name).toBe('Feature');
     expect(created.worktree_name).toBe('');
     expect(created.worktree_path).toBe(project.path);
-  });
+  }, gitSteps(11));
 
   it('creates the worktree on an exact requested branch name off a non-default base', async () => {
     await runner.execFile('git', ['branch', 'release/foo'], project.path);
@@ -449,7 +485,7 @@ describe('pane creation name reuse', () => {
       commit: (await runner.execFile('git', ['rev-parse', 'release/foo'], project.path)).stdout.trim(),
       refresh: 'skipped',
     });
-  });
+  }, gitSteps(27));
 
   it('refuses an existing requested branch instead of renaming it', async () => {
     await runner.execFile('git', ['branch', 'agents/taken'], project.path);
@@ -471,7 +507,7 @@ describe('pane creation name reuse', () => {
     expect(send).toHaveBeenCalledWith('session:creation-failed', {
       name: 'Feature', error: "Failed to create worktree: Base branch 'missing-branch' does not exist",
     });
-  });
+  }, gitSteps(14));
 });
 
 describe('setup line for a skipped node_modules copy', () => {
@@ -479,6 +515,7 @@ describe('setup line for a skipped node_modules copy', () => {
 
   /** Creates a Pane whose file sync reports `sync`, and returns the lines its terminal showed. */
   async function setupLinesAfter(sync: Awaited<ReturnType<typeof worktreeFileSyncService.syncWorktree>>, installFailure?: Error): Promise<string[]> {
+    withoutCheckout();
     vi.spyOn(worktreeFileSyncService, 'syncWorktree').mockResolvedValue(sync);
     const execAsync = runner.execAsync.bind(runner);
     // The install itself is not under test: a real one would fetch packages.
