@@ -108,6 +108,7 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:detach',
   'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:files',
   'orchestration-sessions:snapshots',
 ] as const;
 
@@ -408,6 +409,8 @@ describe('daemon registry IPC bindings', () => {
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
       moveTabs: true,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 

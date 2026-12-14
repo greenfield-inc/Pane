@@ -8,6 +8,7 @@ import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText } from './notify';
+import { questionsAnswer } from '../../../shared/approvalReply';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { ConfigManager } from '../services/configManager';
@@ -292,6 +293,55 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  it("says per card which saved machine takes words for each question, and sends each the answer it can read", async () => {
+    const pane = await startPane();
+    const questions = [{ title: 'Ship when?', choices: [{ label: 'Today' }] }, { title: 'Who tells customers?', choices: [{ label: 'Support' }] }];
+    const asks = (extra: Partial<NotifyItem>) => ({ ...question('q-1', 'Plan the release?', 1_000), ui: 'options' as const, questions, ...extra });
+    const saved = savedMachines({ current: stateOf('mac-studio', asks({ takesQuestionWords: true })), older: stateOf('parsa-devbox', asks({})) });
+    followSavedMachines(saved.machines);
+    await flush();
+
+    for (const id of ['current:q-1', 'older:q-1']) {
+      const item = pane.notify.snapshot().items.find(candidate => candidate.id === id)!;
+      await pane.notify.run({ type: 'answer', id, answer: questionsAnswer(item, ['Today', ''], ['', 'Sam'])! });
+    }
+    const [current, older] = saved.sent.map(([, sent]) => decodeBoundary(sent, boundary.object({ command: boundary.object({ answer: boundary.json }) })).command.answer);
+    expect(current).toEqual({ answers: [{ pick: 'Today' }, { words: 'Sam' }] });
+    expect(older).toEqual({ picks: ['Today', ''], text: 'Who tells customers? → Sam' });
+
+    // The answers a Pane from before this one reads (v2.4.282): a stale flag gets a refusal, never an answer without its words.
+    const v2_4_282 = boundary.union(
+      boundary.object({ picks: boundary.array(boundary.string), text: boundary.optional(boundary.string) }),
+      boundary.object({ choice: boundary.nonEmptyString, note: boundary.optional(boundary.string) }),
+      boundary.object({ approved: boundary.boolean, note: boundary.optional(boundary.string) }),
+      boundary.object({ text: boundary.string }),
+    );
+    expect(() => decodeBoundary(current, v2_4_282)).toThrow();
+    expect(decodeBoundary(older, v2_4_282)).toEqual(older);
+    pane.notify.dispose();
+  });
+
+  it('takes a pick and typed words from another device, and shows every device the same held answer', async () => {
+    const host = await startPane();
+    const call = host.registry.invoke<NotifyResult>('runpane:notify', [{
+      ui: 'options', title: 'Plan the release?', questions: [{ title: 'Ship when?', choices: [{ label: 'Today' }, { label: 'Monday' }] }, { title: 'Who tells customers?', choices: [{ label: 'Support' }, { label: 'Nobody' }] }], caller: { cwd: '/repo/api' },
+    }]);
+    await flush();
+    const [shared] = (await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items;
+    expect(shared.takesQuestionWords).toBe(true);
+    // An Override and Autopilot's answer name no version, so they can't carry words for each question.
+    for (const command of [{ type: 'override' }, { type: 'agent-answer', because: 'D-1' }]) {
+      await expect(host.registry.invoke('notify:remote-command', [{ ...command, id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] } }, { device: 'iPhone' }])).rejects.toThrow();
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] }, version: 1 }, { device: 'iPhone' }]);
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ state: 'sent', answeredOn: 'iPhone', answerSummary: 'Monday · "Sam"' });
+    await vi.advanceTimersByTimeAsync(3_000);
+    vi.useRealTimers();
+    expect(await call).toMatchObject({ answer: 'Monday · "Sam"', answers: ['Monday', 'Sam'] });
+    host.notify.dispose();
+  });
+
   it("shows the machine the app is on once, and this computer's own question once", async () => {
     vi.spyOn(remotePaneClientController, 'getConnectionState').mockReturnValue(connected);
     vi.spyOn(remotePaneClientController, 'isRemoteModeActive').mockReturnValue(true);
@@ -311,6 +361,15 @@ describe('Notify across machines, through the registered handlers', () => {
     expect(pane.notify.snapshot().items.filter(item => item.state === 'waiting').map(item => item.title)).toEqual(['Delete the old branch?', 'Ship the hotfix tonight?']);
     // The machine the app is on keeps Open in Pane.
     expect(pane.notify.snapshot().items.find(item => item.id === 'host-1:q-1')?.elsewhere).toBeUndefined();
+    pane.notify.dispose();
+  });
+
+  it('reads who added a link, and which machine holds its file, from another machine\'s card', async () => {
+    const pane = await startPane();
+    const links = [{ label: 'Plan', path: '/work/plan.html', machine: 'devbox', addedBy: 'Ship orchestrator', addedAt: 5 }, { label: 'PR', url: 'https://x.dev/pull/1', addedBy: 'Autopilot', addedAt: 6 }];
+    followSavedMachines(savedMachines({ studio: stateOf('mac-studio', { ...question('q-1', 'Ship it?', 1_000), links }) }).machines);
+    await flush();
+    expect(pane.notify.snapshot().items.find(item => item.id === 'studio:q-1')?.links).toEqual(links);
     pane.notify.dispose();
   });
 
@@ -925,6 +984,9 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
+  /** A link the relaying orchestrator adds says so, and when. */
+  const relayed = { addedBy: expect.stringMatching(/^(?!the ).+ orchestrator$/), addedAt: expect.any(Number) };
+
   it("shows the tab a blocked worker says to act in as its card's main action, and keeps it when the orchestrator relays with its own links (#1975)", async () => {
     const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };
     const item = blocked(Date.now());
@@ -936,7 +998,7 @@ describe('Approvals items, through the registered handlers', () => {
     const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
-    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, pr]);
+    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
     pane.notify.dispose();
   });
 
@@ -951,14 +1013,14 @@ describe('Approvals items, through the registered handlers', () => {
       const inherited = await startWithSessions(inboxOf([blocked(Date.now())]));
       void inherited.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, caller: orchestrator }]);
       await flush();
-      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan }]);
+      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan, ...relayed }]);
       inherited.notify.dispose();
 
       const replaced = await startWithSessions(inboxOf([blocked(Date.now())]));
       const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
       void replaced.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, links: [pr], caller: orchestrator }]);
       await flush();
-      expect(replaced.notify.snapshot().items[0].links).toEqual([pr, { label: 'plan.md', path: plan }]);
+      expect(replaced.notify.snapshot().items[0].links).toEqual([{ ...pr, ...relayed }, { label: 'plan.md', path: plan, ...relayed }]);
       replaced.notify.dispose();
     } finally {
       await fsPromises.rm(folder, { recursive: true, force: true });

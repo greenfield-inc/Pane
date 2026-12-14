@@ -364,6 +364,13 @@ describe('NotifyService: a remote member\'s --todo (T-51, D-1 C, D-4)', () => {
     expect(card?.source.name).toBe('Signup on tylers-macbook-pro');
   });
 
+  it('a file a worker on another machine links names that machine, so this one\'s file at the same path is never taken for it', async () => {
+    const session = await machineWithT28('Mine', 'install-a');
+    const summary = JSON.stringify({ needs_you: { question: 'Q-3: go?', files: ['/work/plan.html', 'https://x.dev/page'] } });
+    const card = sessionMachine(session, { state: 'blocked', question: 'Q-3: go?', summary, reportedAt: new Date().toISOString() });
+    expect(card?.links).toMatchObject([{ path: '/work/plan.html', machine: 'tylers-macbook-pro' }, { url: 'https://x.dev/page' }]);
+  });
+
   it('a number the Session\'s machine has no open to-do for leaves the card unlinked, and says why in the log', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const session = await machineWithT28('Mine', 'install-a');
