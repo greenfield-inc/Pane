@@ -758,8 +758,9 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
       return !!sessionId && !!services.loopManager?.list().some(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
     };
-    notify.queue.letGoForPanels(change.panelIds.filter(loopsRunning));
-    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !loopsRunning(panelId)));
+    const kept = new Set(change.panelIds.filter(loopsRunning));
+    notify.queue.letGoForPanels([...kept]);
+    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !kept.has(panelId)));
   });
   app.on('browser-window-created', (_event, window: BrowserWindow) => {
     window.on('closed', () => notify.closeFloatingWindowsIfAlone());

@@ -1941,7 +1941,7 @@ export class NotifyQueue extends EventEmitter {
   letGoForPanels(panelIds: readonly string[]): void {
     for (const entry of [...this.entries.values()]) {
       const panelId = entry.item.source.panelId;
-      if (panelId && panelIds.includes(panelId) && isOpen(entry.item) && entry.waiter) this.callEnded(entry);
+      if (panelId && panelIds.includes(panelId) && isOpen(entry.item) && entry.waiter && !this.heldForMove(entry)) this.callEnded(entry);
     }
   }
 

@@ -14,6 +14,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { tabLink, type NotifyCheckResult, type NotifyItem, type NotifyResult, type NotifySharedState, type NotifyTodoLink } from '../../../shared/types/notify';
 import { FIXTURES, withAgentText } from '../test/compactFixtures';
@@ -611,6 +612,34 @@ describe('Approvals items, through the registered handlers', () => {
     };
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
+
+  it('keeps the cards of a tab paused while its Session\'s loop runs, and withdraws the cards of any other paused tab', async () => {
+    const db = createLoopTestDb();
+    const loops = new LoopManager({
+      repo: new LoopRepository(() => db),
+      startRun: async () => ({ sessionId: null }),
+      archiveRun: async () => true,
+      projectExists: () => true,
+      prepareSession: async target => target,
+    });
+    await loops.save({ name: 'promises-watch', orchestrationSessionId: 'session-1', cron: '30 7 * * *', agent: 'claude', initialInput: 'Remind me of what is due.', enabled: true });
+    const pane = await startWithSessions(undefined, loops);
+    vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
+      id: panelId, sessionId: panelId.replace(/-tab$/u, ''), type: 'terminal', title: panelId,
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    }));
+    const ask = (paneId: string, title: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
+      ui: 'options', caller: { paneId, panelId: `${paneId}-tab` }, title, context: 'Due today.', choices: [{ label: 'Done' }, { label: 'Later' }], returnAfterMs: 1,
+    }]);
+    await ask('session-pane', 'Renew the passport?');
+    await ask('loose', 'Merge the docs fix?');
+
+    terminalPanelManager.emit('pause-changed', { panelIds: ['session-pane-tab', 'loose-tab'], paused: true });
+
+    expect(pane.notify.snapshot().items.map(item => item.title)).toEqual(['Renew the passport?']);
+    loops.stop();
+    pane.notify.dispose();
+  });
 
   it('lets a later run of a loop update the card an earlier run posted, and nobody else (#1446)', async () => {
     const db = createLoopTestDb();
