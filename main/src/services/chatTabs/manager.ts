@@ -176,6 +176,9 @@ export class ChatTabManager {
   private readonly tabs = new Map<string, Tab>();
   private lastGeneration = 0;
   private lastUpdateAt = 0;
+  /** Statuses not yet told to `onStatus`, oldest first, and whether one is being told now (see `announce`). */
+  private readonly statuses: PanelAgentStatusEvent[] = [];
+  private announcing = false;
   private readonly bodies: QueuedBodies;
   private readonly sentMessages: SentMessages;
   private readonly name: (agent: string) => string;
@@ -1501,7 +1504,25 @@ export class ChatTabManager {
     if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnEndedWithText ?? false;
     if (agentState === 'idle') tab.turnEndedWithText = undefined;
     this.options.send('panel:agentStatus', event);
-    this.options.onStatus?.(event);
+    this.announce(event);
+  }
+
+  /**
+   * Tells every listener about one status before the next. A listener may send the tab its next message
+   * at once (an answer that waited for it), which publishes `working` from inside the `idle` event:
+   * announced there, the listeners after it would hear `working` first and the older `idle` last.
+   */
+  private announce(event: PanelAgentStatusEvent): void {
+    this.statuses.push(event);
+    if (this.announcing) return;
+    this.announcing = true;
+    try {
+      for (let next = this.statuses.shift(); next; next = this.statuses.shift()) {
+        // One listener's error must not hold back the statuses after it.
+        try { this.options.onStatus?.(next); }
+        catch (error) { console.error(`[ChatTabs] A listener failed on ${next.panelId}'s ${next.state} status:`, error); }
+      }
+    } finally { this.announcing = false; }
   }
 
   private tab(panelId: string): Tab {

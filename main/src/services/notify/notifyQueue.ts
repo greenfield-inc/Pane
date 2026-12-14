@@ -5,6 +5,7 @@ import type {
   NotifyAgentAction,
   NotifyAnswer,
   NotifyAnswerCommand,
+  NotifyQuestionAnswer,
   NotifyCardsOnStatus,
   NotifyChoice,
   NotifySubQuestion,
@@ -38,7 +39,8 @@ import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine 
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { needsText } from '../../../../shared/approvalReply';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
-import { connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
+import { datedLinks, withOrigins } from './linkOrigin';
+import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
 /** Pane holds an answer this long so Undo can take it back. */
 const NOTIFY_UNDO_MS = 3_000;
@@ -434,7 +436,7 @@ export class NotifyQueue extends EventEmitter {
     if (request.resume) return this.resume(request.resume, request.returnAfterMs, signal);
     const question = request.question;
     if (!question) return Promise.resolve(unavailable('The call named no question.'));
-    if (request.relays) return this.relay(request.relays, question, request.returnAfterMs, signal, request.source);
+    if (request.relays) return this.relay(request.relays, question, request.returnAfterMs, signal, this.withSession(request.source));
 
     const source = this.withSession(request.source);
     const again = request.id ? undefined : this.sameQuestion(source, question);
@@ -526,12 +528,17 @@ export class NotifyQueue extends EventEmitter {
    * Refuses an answer given to an earlier version of a waiting item: its asker updated it
    * (`update`) after the screen that answers last read it, so the person may not have seen what
    * they would be answering. An answer that names no version comes from a sender that predates
-   * the check, and is taken as before.
+   * the check, and is taken as before, except typed words for each question: every sender of those
+   * names a version, and without one the words could land on another question than they were typed for.
    */
   private refuseEarlierVersion(command: NotifyAnswerCommand): void {
     const item = this.entries.get(command.id)?.item;
-    if (command.version === undefined || !item || item.state !== 'waiting') return;
+    if (!item || item.state !== 'waiting') return;
     const current = item.version ?? 1;
+    if (command.version === undefined) {
+      if (!('answers' in command.answer)) return;
+      throw new PaneError(current > 1 ? NOTIFY_CHANGED_CODE : 'ERR_NOTIFY_INVALID', `That answer has words for each question but doesn't say which version of the card it was typed on${current > 1 ? `, and the card is now version ${current}` : ''}. Nothing was sent.`, 'Review the card, then answer again.');
+    }
     if (command.version === current) return;
     throw new PaneError(NOTIFY_CHANGED_CODE, `This question changed: ${item.revision?.by ?? item.source.name} updated it after the version you answered (you saw version ${command.version}, it is now version ${current}). Nothing was sent.`, 'Review the new version, then answer again.');
   }
@@ -840,10 +847,11 @@ export class NotifyQueue extends EventEmitter {
     if (!improved.asSent) delete entry.item.asSent;
     // A headline or subhead the relay gives replaces that part; the worker's other part stays.
     if (improved.compact) improved.compact = { ...entry.item.compact, ...improved.compact };
-    if (improved.links) improved.links = keepingMainTab(entry.item.links, improved.links);
+    const relayer = by?.session ? `the ${by.session.name} orchestrator` : by?.name;
+    if (improved.links) improved.links = withOrigins(entry.item, keepingMainTab(entry.item.links, improved.links), relayer);
     Object.assign(entry.item, improved, title.trim() ? { title } : {});
     // It reads a reply when the worker's tab can't (D-258).
-    if (by?.panelId) entry.item.relayedBy = { panelId: by.panelId, name: by.session ? `the ${by.session.name} orchestrator` : by.name };
+    if (by?.panelId && relayer) entry.item.relayedBy = { panelId: by.panelId, name: relayer };
     this.ring(entry);
     this.save(entry);
     const result = this.wait(entry, returnAfterMs, signal);
@@ -956,6 +964,7 @@ export class NotifyQueue extends EventEmitter {
       restored: entry.restored,
       item: {
         ...question,
+        ...(question.links && { links: withOrigins({ links: datedLinks(old) }, question.links, 'Autopilot') }),
         id: newId ?? randomUUID(),
         source: old.source,
         state: 'waiting',
@@ -1195,7 +1204,7 @@ export class NotifyQueue extends EventEmitter {
       item.choices = update.choices;
       delete item.questions;
     }
-    if (update.links) item.links = keepingMainTab(item.links, update.links);
+    if (update.links) item.links = withOrigins(item, keepingMainTab(item.links, update.links), this.updaterOtherThanAsker(item, caller));
     if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
@@ -1226,6 +1235,17 @@ export class NotifyQueue extends EventEmitter {
     if (quoted === undefined) return result;
     const warning = quoted;
     return result.then(body => ({ ...body, warnings: [...body.warnings ?? [], warning] }));
+  }
+
+  /** Who is updating a card when it isn't its asker: the orchestrator that relayed it, or Autopilot. */
+  private updaterOtherThanAsker(item: NotifyItem, caller: NotifyReaderCaller): string | undefined {
+    if (caller.panelId) {
+      if (caller.panelId === item.source.panelId) return undefined;
+      if (caller.panelId === item.relayedBy?.panelId) return item.relayedBy.name;
+      if (caller.panelId === this.env.autopilotReader?.()?.panelId) return 'Autopilot';
+    }
+    const reader = item.reply?.reader;
+    return reader && reader.kind !== 'asker' ? reader.name : undefined;
   }
 
   /**
@@ -1647,7 +1667,8 @@ export class NotifyQueue extends EventEmitter {
 
   private localItems(): NotifyItem[] {
     const enabled = this.env.settings().enabled;
-    const items = [...this.entries.values()].map(entry => entry.item).filter(item => enabled || !isOpen(item));
+    const items = [...this.entries.values()].map(entry => entry.item).filter(item => enabled || !isOpen(item))
+      .map(item => takesQuestionWords(item) ? { ...item, takesQuestionWords: true } : item);
     if (!this.env.todosOff?.()) return items;
     return items.filter(item => !isTodosOwnCard(item)).map(item => item.todo ? { ...item, todo: undefined } : item);
   }
@@ -2094,6 +2115,17 @@ export class NotifyQueue extends EventEmitter {
       cardsOn: this.cardsOn(),
       thisMachine: this.env.machineId ? { id: this.env.machineId, name: this.machine() } : null,
     };
+  }
+
+  /**
+   * The snapshot's items, then this machine's ended ones the store still keeps (7 days). It is the one answer to
+   * whose linked files a screen may list (`orchestration-sessions:files`) and read (`autopilot:read-doc`).
+   */
+  keptItems(): NotifyItem[] {
+    const { items } = this.snapshot();
+    const ended = this.env.store?.recentItems(Date.now() - APPROVAL_RETENTION_MS) ?? [];
+    const todosOff = this.env.todosOff?.() === true;
+    return [...items, ...ended.filter(item => !this.entries.has(item.id) && !(todosOff && isTodosOwnCard(item)))];
   }
 
   /** The saved approvals couldn't be imported on this start; Approvals says so. */
@@ -2781,12 +2813,40 @@ function withButtonLabels(item: NotifyItem, answer: NotifyAnswer): NotifyAnswer 
 /** A released app, or an agent, can still answer with a bare pick where the option asks for words: it is refused and the card stays open. */
 function requireWords(item: NotifyItem, picks: readonly string[], words: string | undefined): void {
   const bare = words?.trim() ? undefined : picks.find((pick, at) => needsText(item, at, pick));
-  if (bare === undefined) return;
-  throw new PaneError('ERR_NOTIFY_NEEDS_WORDS', `“${bare}” needs your words, so nothing was sent and the question is still open.`, 'Type what you want in the reply box, then send it.');
+  if (bare !== undefined) throw needsWordsError(bare, 'Type what you want in the reply box, then send it.');
+}
+
+function needsWordsError(bare: string, next: string): PaneError {
+  return new PaneError('ERR_NOTIFY_NEEDS_WORDS', `“${bare}” needs your words, so nothing was sent and the question is still open.`, next);
+}
+
+/** Whether each of the card's questions can take typed words: several were asked, and not by a prompt that takes only its options. */
+function takesQuestionWords(item: NotifyItem): boolean {
+  return (item.questions?.length ?? 0) > 1 && !item.agentPrompt && !item.optionsOnly && !item.replyIsAnswer;
+}
+
+/** A pick or words for every question: one separate answer each, in order. Nothing typed is left out of either field. */
+function questionsResult(item: NotifyItem, given: readonly NotifyQuestionAnswer[]): NotifyResult {
+  const questions = item.questions ?? [];
+  if (!takesQuestionWords(item)) throw new Error("This question doesn't take typed words for each question.");
+  if (given.length !== questions.length) throw new Error(`That answers ${given.length} questions, but the approval asks ${questions.length}.`);
+  const each = given.map(({ pick, words }, at) => {
+    const typed = words?.trim();
+    if (pick && !questions[at].choices.some(choice => choice.label === pick)) throw new Error(`"${pick}" isn't one of the choices for "${questions[at].title}".`);
+    if (pick && !typed && needsText(item, at, pick)) throw needsWordsError(pick, 'Type your words on that question, then send it.');
+    if (pick) {
+      const answer = typed ? `${pick} — "${typed}"` : pick;
+      return { answer, shown: answer };
+    }
+    if (!typed) throw new Error(`"${questions[at].title}" has no answer: pick an option or type one.`);
+    return { answer: typed, shown: `"${typed}"` };
+  });
+  return { answer: each.map(one => one.shown).join(' · '), answers: each.map(one => one.answer) };
 }
 
 function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
   const answer = withButtonLabels(item, given);
+  if ('answers' in answer) return questionsResult(item, answer.answers);
   if ('picks' in answer) requireWords(item, answer.picks, answer.text);
   if ('choice' in answer) requireWords(item, [answer.choice], answer.note);
   if ('picks' in answer) {
