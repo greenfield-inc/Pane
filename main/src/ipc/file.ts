@@ -16,6 +16,7 @@ import { commitGitMessage } from '../utils/gitCommit';
 import { describeGitFailure, readGitIdentity, writeGitIdentity } from '../utils/gitIdentity';
 import { GIT_IDENTITY_MISSING, type GitIdentityScope } from '../../../shared/types/gitIdentity';
 import { revealInFileManager } from '../utils/revealInFileManager';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 interface FileReadRequest {
   sessionId: string;
@@ -288,6 +289,10 @@ export function registerFileHandlers(
       const basePath = pathResolver.toFileSystem(session.worktreePath);
       const fullPath = path.join(basePath, normalizedPath);
 
+      if (!await pathResolver.isWithin(basePath, fullPath)) {
+        return false;
+      }
+
       try {
         await fs.access(fullPath);
         return true;
@@ -421,6 +426,10 @@ export function registerFileHandlers(
           fullPath = path.join(targetDirPath, finalName);
           counter++;
         }
+      }
+
+      if (!await pathResolver.isWithin(basePath, fullPath)) {
+        throw new Error('File path is outside worktree');
       }
 
       // Write binary content
@@ -954,9 +963,14 @@ export function registerFileHandlers(
         throw new Error('Invalid file path');
       }
 
+      const basePath = pathResolver.toFileSystem(project.path);
       const storedPath = pathResolver.join(project.path, normalizedPath);
       const fullPath = pathResolver.toFileSystem(storedPath);
       console.log('[file:read-project] Full path:', fullPath);
+
+      if (!await pathResolver.isWithin(basePath, fullPath)) {
+        throw new Error('File path is outside project');
+      }
 
       // Check if file exists
       try {
@@ -1000,9 +1014,14 @@ export function registerFileHandlers(
         throw new Error('Invalid file path');
       }
 
+      const basePath = pathResolver.toFileSystem(project.path);
       const storedPath = pathResolver.join(project.path, normalizedPath);
       const fullPath = pathResolver.toFileSystem(storedPath);
       console.log('[file:write-project] Full path:', fullPath);
+
+      if (!await pathResolver.isWithin(basePath, fullPath)) {
+        throw new Error('File path is outside project');
+      }
 
       // Ensure directory exists
       const dir = path.dirname(fullPath);
@@ -1033,21 +1052,13 @@ export function registerFileHandlers(
       }
 
       const { project, commandRunner } = ctx;
+      const args = decodeBoundary(request.args, boundary.array(boundary.string));
 
       console.log('[git:execute-project] Project path:', project.path);
-      console.log('[git:execute-project] Git command:', 'git', request.args.join(' '));
+      console.log('[git:execute-project] Git command:', 'git', args.join(' '));
 
-      // Build the git command with properly escaped arguments
-      const command = `git ${request.args.map(arg => {
-        // Properly escape arguments for shell
-        if (arg.includes(' ') || arg.includes('\n') || arg.includes('"')) {
-          return `"${arg.replace(/"/g, '\\"')}"`;
-        }
-        return arg;
-      }).join(' ')}`;
-
-      // Execute git command using CommandRunner
-      const result = (await commandRunner.execAsync(command, project.path)).stdout;
+      // Execute git command directly without shell interpolation
+      const result = (await commandRunner.execFile('git', args, project.path)).stdout;
 
       console.log('[git:execute-project] Command successful');
       return { success: true, output: result };
@@ -1086,6 +1097,10 @@ export function registerFileHandlers(
       const basePath = ctx.pathResolver.toFileSystem(session.worktreePath);
       const absolutePath = relativePath ? path.join(basePath, relativePath) : basePath;
 
+      if (!await ctx.pathResolver.isWithin(basePath, absolutePath)) {
+        throw new Error('File path is outside worktree');
+      }
+
       return { success: true, path: absolutePath };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Failed to resolve path' };
@@ -1112,6 +1127,10 @@ export function registerFileHandlers(
 
       const basePath = ctx.pathResolver.toFileSystem(session.worktreePath);
       const targetPath = relativePath ? path.join(basePath, relativePath) : basePath;
+
+      if (!await ctx.pathResolver.isWithin(basePath, targetPath)) {
+        throw new Error('File path is outside worktree');
+      }
 
       await revealInFileManager(targetPath);
       return { success: true };

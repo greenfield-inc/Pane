@@ -157,13 +157,17 @@ export class PaneDaemonServer {
 
     if (this.endpoint.transport === 'unix') {
       this.createUnixSocketDirectory();
-      if (fs.existsSync(this.endpoint.path)) {
-        const unixSocketStatus = await probeUnixSocketPath(this.endpoint.path);
+      const existingSocket = verifyUnixSocketFile(this.endpoint.path);
+      if (existingSocket) {
+        const unixSocketStatus = await probeUnixSocketPath(this.endpoint.path, 'unix');
         if (unixSocketStatus === 'active') {
           throw new Error(`Pane daemon server is already listening on ${this.endpoint.path}`);
         }
 
-        fs.unlinkSync(this.endpoint.path);
+        // Re-verify before unlinking so a symlink placed at the socket path is never unlinked blindly.
+        if (verifyUnixSocketFile(this.endpoint.path)) {
+          fs.unlinkSync(this.endpoint.path);
+        }
       }
     }
 
@@ -203,8 +207,7 @@ export class PaneDaemonServer {
 
   private createUnixSocketDirectory(): void {
     const socketDirectory = path.dirname(this.endpoint.path);
-    fs.mkdirSync(socketDirectory, { recursive: true, mode: UNIX_SOCKET_DIRECTORY_MODE });
-    fs.chmodSync(socketDirectory, UNIX_SOCKET_DIRECTORY_MODE);
+    verifyUnixSocketDirectory(socketDirectory, { create: true });
   }
 
   async stop(): Promise<void> {
@@ -226,8 +229,14 @@ export class PaneDaemonServer {
       server.close(() => resolve());
     });
 
-    if (this.endpoint.transport === 'unix' && fs.existsSync(this.endpoint.path)) {
-      fs.unlinkSync(this.endpoint.path);
+    if (this.endpoint.transport === 'unix') {
+      try {
+        if (verifyUnixSocketFile(this.endpoint.path)) {
+          fs.unlinkSync(this.endpoint.path);
+        }
+      } catch {
+        // Leave unexpected files (e.g. symlink or foreign-owned file) untouched.
+      }
     }
   }
 
@@ -484,7 +493,98 @@ function daemonError(
   return { type: 'response', id, ok: false, error: { message, code } };
 }
 
-async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stale'> {
+const errnoSchema = boundary.object({ code: boundary.optional(boundary.string) });
+
+function verifyUnixSocketDirectory(socketDirectory: string, options: { create?: boolean } = {}): fs.Stats | null {
+  if (options.create) {
+    try {
+      fs.mkdirSync(socketDirectory, { mode: UNIX_SOCKET_DIRECTORY_MODE });
+    } catch (error: unknown) {
+      const code = decodeOptionalBoundary(error, errnoSchema)?.code;
+      if (code === 'ENOENT') {
+        fs.mkdirSync(path.dirname(socketDirectory), { recursive: true });
+        try {
+          fs.mkdirSync(socketDirectory, { mode: UNIX_SOCKET_DIRECTORY_MODE });
+        } catch (innerError: unknown) {
+          if (decodeOptionalBoundary(innerError, errnoSchema)?.code !== 'EEXIST') throw innerError;
+        }
+      } else if (code !== 'EEXIST') {
+        throw error;
+      }
+    }
+  }
+
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(socketDirectory);
+  } catch (error: unknown) {
+    if (!options.create && decodeOptionalBoundary(error, errnoSchema)?.code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+
+  if (stat.isSymbolicLink()) {
+    throw new Error(`Refusing to use symlinked Pane daemon socket directory: ${socketDirectory}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Pane daemon socket directory is not a directory: ${socketDirectory}`);
+  }
+  const currentUid = process.getuid?.();
+  if (currentUid !== undefined && stat.uid !== currentUid) {
+    throw new Error(`Refusing to use Pane daemon socket directory owned by uid ${stat.uid}: ${socketDirectory}`);
+  }
+
+  if (options.create) {
+    if ((stat.mode & 0o077) !== 0) {
+      fs.chmodSync(socketDirectory, UNIX_SOCKET_DIRECTORY_MODE);
+      stat = fs.lstatSync(socketDirectory);
+    }
+  }
+  if ((stat.mode & 0o077) !== 0) {
+    throw new Error(
+      `Refusing to use Pane daemon socket directory with non-private permissions (${(stat.mode & 0o777).toString(8)}): ${socketDirectory}`,
+    );
+  }
+  return stat;
+}
+
+function verifyUnixSocketFile(socketPath: string): fs.Stats | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(socketPath);
+  } catch (error: unknown) {
+    if (decodeOptionalBoundary(error, errnoSchema)?.code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+
+  if (stat.isSymbolicLink()) {
+    throw new Error(`Refusing to use symlinked Pane daemon socket: ${socketPath}`);
+  }
+  const currentUid = process.getuid?.();
+  if (currentUid !== undefined && stat.uid !== currentUid) {
+    throw new Error(`Refusing to use Pane daemon socket owned by uid ${stat.uid}: ${socketPath}`);
+  }
+  return stat;
+}
+
+async function probeUnixSocketPath(socketPath: string, transport: 'unix' | 'pipe' = 'unix'): Promise<'active' | 'stale'> {
+  if (transport === 'unix') {
+    const dirStat = verifyUnixSocketDirectory(path.dirname(socketPath));
+    if (!dirStat) {
+      return 'stale';
+    }
+    const sockStat = verifyUnixSocketFile(socketPath);
+    if (!sockStat) {
+      return 'stale';
+    }
+    if (!sockStat.isSocket()) {
+      return 'stale';
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
 
@@ -516,13 +616,13 @@ const DAEMON_PROBE_TIMEOUT_MS = 1_000;
  * a second) counts as yes, so callers skip destructive work when unsure.
  */
 export async function isPaneDaemonListening(appDirectory: string): Promise<boolean> {
-  const endpointPath = getPaneDaemonEndpoint(appDirectory).path;
+  const endpoint = getPaneDaemonEndpoint(appDirectory);
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<'active'>((resolve) => {
     timer = setTimeout(() => resolve('active'), DAEMON_PROBE_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([probeUnixSocketPath(endpointPath), timeout]) === 'active';
+    return await Promise.race([probeUnixSocketPath(endpoint.path, endpoint.transport), timeout]) === 'active';
   } catch {
     return true;
   } finally {

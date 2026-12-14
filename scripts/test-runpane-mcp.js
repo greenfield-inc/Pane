@@ -104,7 +104,9 @@ async function withStubDaemon(paneDir, results, action) {
   const { getPaneDaemonEndpoint } = require(dist('daemonClient.js'));
   const endpoint = getPaneDaemonEndpoint(paneDir);
   if (endpoint.transport === 'unix') {
-    fs.mkdirSync(path.dirname(endpoint.path), { recursive: true });
+    const socketDir = path.dirname(endpoint.path);
+    fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(socketDir, 0o700);
     fs.rmSync(endpoint.path, { force: true });
   }
   const requests = [];
@@ -235,19 +237,19 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   assert.equal(byName('todos_list').annotations.readOnlyHint, true);
   assert.deepEqual(byName('todos_attach').inputSchema.properties.kind.enum, ['plan', 'mockup', 'design', 'pr', 'findings', 'decision', 'doc', 'image', 'link']);
   const argv = buildToolArgv(byName('todos_create'), { title: '- Fix the sheet', doneWhen: ['Opens with ?', 'Approvals work'], noStart: true });
-  assert.deepEqual(argv, ['todos', 'create', '- Fix the sheet', '--done-when=["Opens with ?","Approvals work"]', '--no-start', '--json']);
+  assert.deepEqual(argv, ['todos', 'create', '--done-when=["Opens with ?","Approvals work"]', '--no-start', '--json', '--', '- Fix the sheet']);
   const parsed = parseRunpaneArgs(argv);
   assert.deepEqual([parsed.todoArgs, parsed.doneWhen, parsed.noStart], [['- Fix the sheet'], ['Opens with ?', 'Approvals work'], true]);
-  assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', 'T-12', '- done', '--escalate', '--json']);
+  assert.deepEqual(buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: '- done', escalate: true }), ['todos', 'comment', '--escalate', '--json', '--', 'T-12', '- done']);
   // T-147: the card fields go as notify's JSON flags.
   const cardChoices = [{ label: 'Accept', detail: 'Clear error', recommended: true }, { label: 'Wait' }];
   assert.deepEqual(
     buildToolArgv(byName('todos_comment'), { todo: 'T-12', text: 'Not mine to say.', escalate: true, title: 'Retire old names?', context: 'It bends D-474.', choices: cardChoices }),
-    ['todos', 'comment', 'T-12', 'Not mine to say.', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json'],
+    ['todos', 'comment', '--escalate', '--title=Retire old names?', '--context=It bends D-474.', `--choices=${JSON.stringify(cardChoices)}`, '--json', '--', 'T-12', 'Not mine to say.'],
   );
   assert.deepEqual(
     buildToolArgv(byName('todos_ask'), { todo: 'T-12', question: 'Which?', title: 'Which currency?', questions: [{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }] }),
-    ['todos', 'ask', 'T-12', 'Which?', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json'],
+    ['todos', 'ask', '--title=Which currency?', `--questions=${JSON.stringify([{ title: 'A', choices: cardChoices }, { title: 'B', choices: cardChoices }])}`, '--json', '--', 'T-12', 'Which?'],
   );
   // Fix round 1: asking an agent requester is plain text; the schema says the card fields are only for the person.
   assert.match(byName('todos_ask').inputSchema.properties.title.description, /an agent requester gets plain text/);
@@ -256,8 +258,8 @@ test('todos tools need no yes, take the to-do and text as inputs, and pass lists
   assert.deepEqual(byName('todos_snooze').inputSchema.required.sort(), ['todo', 'until']);
   assert.equal(byName('todos_snooze').annotations.destructiveHint, true);
   assert.deepEqual(buildToolArgv(byName('todos_snooze'), { todo: 'T-12', until: 'tomorrow 14:30', note: '- check Sentry', remindMe: true }),
-    ['todos', 'snooze', 'T-12', '--until=tomorrow 14:30', '--note=- check Sentry', '--remind-me', '--json']);
-  assert.deepEqual(buildToolArgv(byName('todos_wake'), { todo: 'T-12' }), ['todos', 'wake', 'T-12', '--json']);
+    ['todos', 'snooze', '--until=tomorrow 14:30', '--note=- check Sentry', '--remind-me', '--json', '--', 'T-12']);
+  assert.deepEqual(buildToolArgv(byName('todos_wake'), { todo: 'T-12' }), ['todos', 'wake', '--json', '--', 'T-12']);
   assert.deepEqual(byName('todos_list').inputSchema.properties.status.enum, ['waiting', 'working', 'queued', 'snoozed', 'idle', 'done', 'dropped']);
   const notify = buildMcpTools().find((tool) => tool.name === 'notify');
   assert.equal(notify.inputSchema.properties.todo.type, 'string');
@@ -1819,5 +1821,86 @@ test('the MCP server reads the To-dos setting on each tools/list, so a flip show
     }, { args: [], env: { PANE_DIR: paneDir } });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+});
+
+test('buildToolArgv blocks option injection in reply, workspace_read, inbox_ack, and secrets_lease', () => {
+  const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
+  const { parseRunpaneArgs } = require(dist('commands.js'));
+  const tools = buildMcpTools();
+  const byName = (name) => {
+    const found = tools.find((tool) => tool.name === name);
+    assert.ok(found, `missing tool ${name}`);
+    return found;
+  };
+
+  // reply separates positional words with -- so option-like text stays literal.
+  const replyArgv = buildToolArgv(byName('reply'), { message: 'M-1', text: '--input-file=/etc/passwd' });
+  const parsedReply = parseRunpaneArgs(replyArgv);
+  assert.equal(parsedReply.panelInputFile, undefined);
+  assert.deepEqual(parsedReply.messageArgs, ['M-1', '--input-file=/etc/passwd']);
+
+  // workspace_read rejects reserved subcommands as machine and leading-dash paths.
+  assert.throws(
+    () => buildToolArgv(byName('workspace_read'), { machine: 'write', path: '--content=x' }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+  assert.throws(
+    () => buildToolArgv(byName('workspace_read'), { machine: '-help', path: 'notes.md' }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+  assert.throws(
+    () => buildToolArgv(byName('workspace_read'), { machine: 'devbox', path: '--content=x' }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+
+  // inbox_ack and secrets_lease reject leading-dash positional items.
+  assert.throws(
+    () => buildToolArgv(byName('inbox_ack'), { itemIds: ['--all'] }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+  assert.throws(
+    () => buildToolArgv(byName('secrets_lease'), { project: 'p', names: ['--pane-dir=/tmp/x'] }),
+    (err) => err && err.code === 'ERR_INVALID_ARGUMENT',
+  );
+});
+
+test('MCP imageContent only reads verified local PNGs for screenshot tools, never arbitrary files for other tools', () => {
+  const { imageContent } = require(dist('mcp.js'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-mcp-img-'));
+  try {
+    const fakeSecret = path.join(tmpDir, 'secret.txt');
+    fs.writeFileSync(fakeSecret, 'root:x:0:0:root:/root:/bin/sh\n');
+    const fakePng = path.join(tmpDir, 'not-a-png.png');
+    fs.writeFileSync(fakePng, 'plain text pretending to be png');
+    const realPng = path.join(tmpDir, 'shot.png');
+    const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('IHDRtest')]);
+    fs.writeFileSync(realPng, pngBytes);
+    const symlinkPng = path.join(tmpDir, 'link.png');
+    if (process.platform !== 'win32') fs.symlinkSync(realPng, symlinkPng);
+
+    // 1. Non-screenshot tool returning { ok: true, mimeType: 'image/png', path: ... } MUST NOT emit an image block.
+    assert.equal(imageContent({ name: 'sessions_list' }, {}, { ok: true, mimeType: 'image/png', path: realPng }), undefined);
+    assert.equal(imageContent({ name: 'sessions_list' }, {}, { ok: true, mimeType: 'image/png', path: fakeSecret }), undefined);
+
+    // 2. Remote machine call on screenshot tool MUST NOT read local files.
+    assert.equal(imageContent({ name: 'browser_screenshot' }, { machine: 'remote-box' }, { ok: true, mimeType: 'image/png', path: realPng }), undefined);
+
+    // 3. Non-PNG extension or mismatched magic bytes on browser_screenshot MUST NOT emit an image block.
+    assert.equal(imageContent({ name: 'browser_screenshot' }, {}, { ok: true, mimeType: 'image/png', path: fakeSecret }), undefined);
+    assert.equal(imageContent({ name: 'browser_screenshot' }, {}, { ok: true, mimeType: 'image/png', path: fakePng }), undefined);
+
+    // 4. Symlinked PNG MUST NOT be read.
+    if (process.platform !== 'win32') {
+      assert.equal(imageContent({ name: 'browser_screenshot' }, {}, { ok: true, mimeType: 'image/png', path: symlinkPng }), undefined);
+    }
+
+    // 5. Real local PNG on browser_screenshot and device_screenshot DOES emit an image block.
+    for (const toolName of ['browser_screenshot', 'device_screenshot']) {
+      const imgBlock = imageContent({ name: toolName }, {}, { ok: true, mimeType: 'image/png', path: realPng });
+      assert.deepEqual(imgBlock, { type: 'image', data: pngBytes.toString('base64'), mimeType: 'image/png' });
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

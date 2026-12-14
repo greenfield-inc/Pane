@@ -2,6 +2,8 @@ import { getViteDevPort } from '../../utils/env';
 import { app, BrowserWindow, screen, type BrowserWindowConstructorOptions, type Rectangle } from 'electron';
 import path from 'path';
 import type { NotifyPosition, NotifyWindowSize } from '../../../../shared/types/notify';
+import { openExternalUrl } from '../../utils/openExternalUrl';
+import { installAppNavigationGuard, type AppOriginPolicy } from '../webviewPreferences';
 
 type NotifyView = 'strip' | 'round';
 
@@ -116,6 +118,7 @@ export class NotifyWindows {
       // Linux can't switch focusability at runtime, so it shows inactive and stays focusable.
       focusable: process.platform === 'linux',
     });
+    this.hardenWindowNavigation(window);
     // Over every Space, full-screen ones included (D-1: no automatic hiding in v1).
     window.setAlwaysOnTop(true, 'pop-up-menu');
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
@@ -130,6 +133,7 @@ export class NotifyWindows {
 
   private createRound(itemId?: string): BrowserWindow {
     const window = new BrowserWindow({ ...this.baseOptions(INITIAL_SIZE.round), focusable: true });
+    this.hardenWindowNavigation(window);
     window.setAlwaysOnTop(true, 'pop-up-menu');
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     // Like Spotlight: clicking elsewhere ends the round; the questions keep waiting.
@@ -139,6 +143,24 @@ export class NotifyWindows {
     this.load(window, 'round', itemId);
     this.round = window;
     return window;
+  }
+
+  private hardenWindowNavigation(window: BrowserWindow): void {
+    const isDevelopment = !(app.isPackaged || process.env.NODE_ENV === 'production');
+    const policy: AppOriginPolicy = {
+      isDevelopment,
+      devPort: getViteDevPort(),
+      allowedRoots: [path.join(app.getAppPath(), 'frontend/dist')],
+    };
+    installAppNavigationGuard(window.webContents, policy);
+    window.webContents.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        void openExternalUrl(url).catch((error) => {
+          console.error('[Notify] Failed to open external URL from window.open:', error);
+        });
+      }
+      return { action: 'deny' };
+    });
   }
 
   private baseOptions(size: NotifyWindowSize): BrowserWindowConstructorOptions {

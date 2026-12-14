@@ -148,6 +148,9 @@ export function routeWebviewPopups(
           webPreferences: {
             contextIsolation: true,
             sandbox: true,
+            nodeIntegration: false,
+            webviewTag: false,
+            webSecurity: true,
           },
         },
       };
@@ -168,6 +171,26 @@ export function routeWebviewPopups(
   // Track and manage auth popup windows created by { action: 'allow' }.
   // Clean up when the parent webview is destroyed so popups don't orphan.
   wvContents.on('did-create-window', (popupWindow: BrowserWindow) => {
+    // Never let an auth popup spawn unmanaged grandchild BrowserWindows; route safe links or deny.
+    popupWindow.webContents.setWindowOpenHandler(({ url }) => {
+      const appLink = appLinkOrNull(url);
+      if (appLink !== null) {
+        const panel = panelId();
+        if (panel) routing.offerApp({ url: appLink, panelId: panel });
+        return { action: 'deny' };
+      }
+      if (externalUrlOrNull(url) === null) {
+        return { action: 'deny' };
+      }
+      const ctx = routing.contextOf(wvContents.id);
+      if (ctx) {
+        routing.openBrowserTab({ url, sourceSessionId: ctx.sessionId, sourcePanelId: ctx.panelId });
+      } else {
+        routing.openExternal(url);
+      }
+      return { action: 'deny' };
+    });
+
     // A sign-in popup that reaches a refusal closes, and its opener's tab offers the opener's page
     // in the system browser: the popup's own page needs its opener.
     const leavePopup = (event: NavigationEvent, url: string) => {

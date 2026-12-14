@@ -8,6 +8,7 @@ from __future__ import annotations
 import errno
 import json
 import math
+import ntpath
 import os
 import re
 import shutil
@@ -15,7 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 from .daemon_actions import confirm_mutation
 from .daemon_client import PaneDaemonClientError, invoke_daemon
@@ -253,9 +254,10 @@ def run_child(command: List[str], env: Mapping[str, str]) -> int:
     # this CLI, so forwarding them would deliver them twice. Without a terminal the child gets its
     # own group and every signal is forwarded once.
     own_group = not WINDOWS and not sys.stdin.isatty()
-    args = windows_batch_command(command) or command
+    child_env = prepare_windows_child_env(env)
+    args = windows_batch_command(command, child_env) or command
     try:
-        child = subprocess.Popen(args, env=dict(env), start_new_session=own_group)
+        child = subprocess.Popen(args, env=child_env, start_new_session=own_group)
     except OSError as error:
         code = errno.errorcode.get(error.errno or 0, "unknown error")
         raise RunpaneError(
@@ -285,26 +287,120 @@ def run_child(command: List[str], env: Mapping[str, str]) -> int:
     return status
 
 
-def windows_batch_command(command: List[str]) -> Optional[str]:
-    """On Windows, npm, pnpm and npx are .cmd shims, which only cmd.exe can run.
+def _read_env_ci(env: Mapping[str, str], name: str) -> str:
+    upper = name.upper()
+    for key, value in env.items():
+        if key.upper() == upper:
+            return value
+    return ""
 
-    Finds the command the way cmd.exe does (the current directory, then PATH, with each PATHEXT
-    extension) and, for a .cmd or .bat file, returns a cmd.exe command line that passes every
-    argument literally. Keep the cmd quoting rules aligned with quoteShellWord(word, 'cmd') in
+
+def _windows_system_root(env: Mapping[str, str]) -> str:
+    root = _read_env_ci(env, "SystemRoot") or _read_env_ci(env, "windir")
+    if root and ntpath.isabs(root) and ntpath.splitdrive(root)[0]:
+        return ntpath.normpath(root)
+    return "C:\\Windows"
+
+
+def windows_command_shell(env: Mapping[str, str]) -> str:
+    return ntpath.join(_windows_system_root(env), "System32", "cmd.exe")
+
+
+def prepare_windows_child_env(env: Mapping[str, str], *, is_windows: bool = WINDOWS) -> Dict[str, str]:
+    child_env = dict(env)
+    if not is_windows:
+        return child_env
+    for key in [k for k in child_env if k.upper() == "NODEFAULTCURRENTDIRECTORYINEXEPATH"]:
+        del child_env[key]
+    child_env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return child_env
+
+
+def _is_absolute_search_folder(folder: str, host_windows: bool) -> bool:
+    if not folder:
+        return False
+    if host_windows:
+        return ntpath.isabs(folder) and bool(ntpath.splitdrive(folder)[0])
+    return os.path.isabs(folder)
+
+
+def _normalized_folder_key(folder: str) -> str:
+    return os.path.abspath(folder).rstrip("/\\").lower()
+
+
+def _is_same_or_inside(candidate: str, cwd_key: str) -> bool:
+    return candidate == cwd_key or candidate.startswith(cwd_key + "/") or candidate.startswith(cwd_key + "\\")
+
+
+def windows_batch_command(
+    command: List[str],
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    cwd: Optional[str] = None,
+    is_windows: bool = WINDOWS,
+) -> Optional[Union[str, List[str]]]:
+    """On Windows, resolve bare program names strictly from absolute PATH entries outside CWD
+    (falling back to System32/Windows), never searching CWD ahead of PATH, and invoke .cmd/.bat
+    shims via full `%SystemRoot%\\System32\\cmd.exe` with literal argument quoting.
+
+    Keep the cmd quoting rules aligned with quoteShellWord(word, 'cmd') in
     main/src/services/agentChat/hostCommand.ts.
     """
-    if not WINDOWS:
+    if not is_windows:
         return None
-    found = shutil.which(command[0])
-    if not found or not found.lower().endswith((".cmd", ".bat")):
+    active_env = os.environ if env is None else env
+    active_cwd = os.getcwd() if cwd is None else cwd
+    extensions = [ext.lower() for ext in (_read_env_ci(active_env, "PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if ext]
+    name = command[0]
+    has_ext = any(name.upper().endswith(ext.upper()) for ext in extensions)
+    names = [name] if has_ext else [name + ext for ext in extensions]
+
+    found: Optional[str] = None
+    is_bare = not re.search(r"[\\/:]", name)
+    if not is_bare:
+        for candidate_name in names:
+            candidate = os.path.abspath(os.path.join(active_cwd, candidate_name))
+            if os.path.isfile(candidate):
+                found = candidate
+                break
+    else:
+        cwd_key = _normalized_folder_key(active_cwd)
+        sys_root = _windows_system_root(active_env)
+        raw_path = _read_env_ci(active_env, "PATH")
+        directories: List[str] = []
+        for entry in raw_path.split(";"):
+            cleaned = entry.strip()
+            if len(cleaned) >= 2 and cleaned[0] == '"' and cleaned[-1] == '"':
+                cleaned = cleaned[1:-1]
+            if not _is_absolute_search_folder(cleaned, WINDOWS):
+                continue
+            if _is_same_or_inside(_normalized_folder_key(cleaned), cwd_key):
+                continue
+            directories.append(cleaned)
+        for fallback in (ntpath.join(sys_root, "System32"), sys_root):
+            if _is_absolute_search_folder(fallback, WINDOWS) and not _is_same_or_inside(_normalized_folder_key(fallback), cwd_key):
+                directories.append(fallback)
+        for directory in directories:
+            for candidate_name in names:
+                candidate = os.path.abspath(os.path.join(directory, candidate_name))
+                if os.path.isfile(candidate):
+                    found = candidate
+                    break
+            if found is not None:
+                break
+
+    if not found:
         return None
+    if not found.lower().endswith((".cmd", ".bat")):
+        return [found, *command[1:]] if is_bare else None
     words = [found, *command[1:]]
     if any(re.search(r'[%!"\x00-\x1f\x7f]', word) for word in words):
         raise invalid(
             f'{command[0]} is a Windows batch file, and cmd.exe cannot pass %, !, " or control characters in its arguments literally. Nothing was run.',
             "Remove those characters from the arguments, or run the program the batch file starts directly.",
         )
-    return 'cmd.exe /d /s /c "' + " ".join(f'"{word}"' for word in words) + '"'
+    shell_path = windows_command_shell(active_env)
+    return f'"{shell_path}" /d /s /c "' + " ".join(f'"{word}"' for word in words) + '"'
 
 
 def run_secrets_request(parsed: Any, env: Optional[Mapping[str, str]] = None) -> int:

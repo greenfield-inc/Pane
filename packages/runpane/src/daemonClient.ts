@@ -499,6 +499,80 @@ function errorDetail(error: Error): string {
   return 'code' in cause ? String(cause.code) : cause.name;
 }
 
+const errnoSchema = boundary.object({ code: boundary.optional(boundary.string) });
+
+/** @public Verifies Unix socket directory and file ownership, permissions, and non-symlink status. */
+export function assertSafeUnixSocketEndpoint(socketPath: string, paneDir?: string): void {
+  const socketDir = path.dirname(socketPath);
+  let dirStat: fs.Stats;
+  try {
+    dirStat = fs.lstatSync(socketDir);
+  } catch (error: unknown) {
+    try {
+      if (decodeBoundary(error, errnoSchema).code === 'ENOENT') return;
+    } catch {
+      // Fall through and rethrow original error.
+    }
+    throw error;
+  }
+
+  const next = `Open Pane on this machine, then check the connection with ${doctorCommand(paneDir)}.`;
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new PaneDaemonClientError(
+      `Refusing to connect through unsafe Pane daemon socket directory ${socketDir}: expected a private directory, not a symlink.`,
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      true,
+      next,
+    );
+  }
+  const currentUid = process.getuid?.();
+  if (currentUid !== undefined && dirStat.uid !== currentUid) {
+    throw new PaneDaemonClientError(
+      `Refusing to connect through Pane daemon socket directory ${socketDir} owned by uid ${dirStat.uid}.`,
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      true,
+      next,
+    );
+  }
+  if ((dirStat.mode & 0o077) !== 0) {
+    throw new PaneDaemonClientError(
+      `Refusing to connect through Pane daemon socket directory ${socketDir} with non-private permissions (${(dirStat.mode & 0o777).toString(8)}).`,
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      true,
+      next,
+    );
+  }
+
+  let sockStat: fs.Stats;
+  try {
+    sockStat = fs.lstatSync(socketPath);
+  } catch (error: unknown) {
+    try {
+      if (decodeBoundary(error, errnoSchema).code === 'ENOENT') return;
+    } catch {
+      // Fall through and rethrow original error.
+    }
+    throw error;
+  }
+
+  if (sockStat.isSymbolicLink() || !sockStat.isSocket()) {
+    throw new PaneDaemonClientError(
+      `Refusing to connect to unsafe Pane daemon socket ${socketPath}: expected a Unix domain socket, not a symlink.`,
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      true,
+      next,
+    );
+  }
+  if (currentUid !== undefined && sockStat.uid !== currentUid) {
+    throw new PaneDaemonClientError(
+      `Refusing to connect to Pane daemon socket ${socketPath} owned by uid ${sockStat.uid}.`,
+      'ERR_RUNPANE_DAEMON_UNSAFE_SOCKET',
+      true,
+      next,
+    );
+  }
+}
+
 export async function invokeDaemon<T>(
   channel: string,
   args: unknown[] = [],
@@ -511,6 +585,9 @@ export async function invokeDaemon<T>(
   }
   const appDirectory = resolvePaneDirectory(options.paneDir);
   const endpoint = getPaneDaemonEndpoint(appDirectory);
+  if (endpoint.transport === 'unix') {
+    assertSafeUnixSocketEndpoint(endpoint.path, options.paneDir);
+  }
   const caller = daemonCaller();
   const request: PaneDaemonRequestFrame = {
     type: 'request',

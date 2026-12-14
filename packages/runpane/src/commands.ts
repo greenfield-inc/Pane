@@ -626,7 +626,7 @@ function validateUntilEventArgs(parsed: ParsedArgs): void {
 const WORKSPACE_VERBS = new Set(['read', 'write', 'exec']);
 
 /** Machine names `runpane workspace <name>` cannot take: they are its own subcommands. */
-const WORKSPACE_SUBCOMMANDS = new Set(
+export const WORKSPACE_SUBCOMMANDS = new Set(
   RUNPANE_CONTRACT.commands.filter((command) => command.name.startsWith('workspace ')).map((command) => command.name.split(' ')[1]),
 );
 

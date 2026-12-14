@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { expandUserRepoPath } from './pathResolver';
+import { expandUserRepoPath, PathResolver } from './pathResolver';
 
 const homeDir = path.join(os.tmpdir(), 'pane-expand-home');
 const tempDirs: string[] = [];
@@ -67,5 +67,62 @@ describe('expandUserRepoPath', () => {
     fs.symlinkSync(realDir, linkPath);
 
     expect(expandUserRepoPath(linkPath, { homeDir })).toBe(path.resolve(linkPath));
+  });
+});
+
+describe('PathResolver.isWithin', () => {
+  it('allows existing and nested nonexistent paths inside basePath', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-base-'));
+    tempDirs.push(baseDir);
+    const resolver = new PathResolver({ path: baseDir });
+
+    expect(await resolver.isWithin(baseDir, baseDir)).toBe(true);
+    expect(await resolver.isWithin(baseDir, path.join(baseDir, 'newdir', 'sub', 'file.txt'))).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects dangling leaf symlink pointing outside basePath', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-base-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-out-'));
+    tempDirs.push(baseDir, outsideDir);
+    const resolver = new PathResolver({ path: baseDir });
+
+    const danglingLink = path.join(baseDir, 'escape-link');
+    fs.symlinkSync(path.join(outsideDir, 'nonexistent-target.txt'), danglingLink);
+
+    expect(await resolver.isWithin(baseDir, danglingLink)).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('allows dangling leaf symlink pointing inside basePath', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-base-'));
+    tempDirs.push(baseDir);
+    const resolver = new PathResolver({ path: baseDir });
+
+    const danglingLink = path.join(baseDir, 'inside-link');
+    fs.symlinkSync(path.join(baseDir, 'future-target.txt'), danglingLink);
+
+    expect(await resolver.isWithin(baseDir, danglingLink)).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects multi-level nonexistent path under symlinked ancestor pointing outside', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-base-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-out-'));
+    tempDirs.push(baseDir, outsideDir);
+    const resolver = new PathResolver({ path: baseDir });
+
+    const dirLink = path.join(baseDir, 'sym-out');
+    fs.symlinkSync(outsideDir, dirLink);
+
+    expect(await resolver.isWithin(baseDir, path.join(dirLink, 'newdir', 'nested', 'file.txt'))).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects symlink loops safely', async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-within-base-'));
+    tempDirs.push(baseDir);
+    const resolver = new PathResolver({ path: baseDir });
+
+    fs.symlinkSync(path.join(baseDir, 'b'), path.join(baseDir, 'a'));
+    fs.symlinkSync(path.join(baseDir, 'a'), path.join(baseDir, 'b'));
+
+    expect(await resolver.isWithin(baseDir, path.join(baseDir, 'a'))).toBe(false);
   });
 });

@@ -16,6 +16,7 @@ import { paneScratchDirectory } from '../paneScratch';
 import { panelManager } from '../panelManager';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { routeWebviewPopups, type PopupTabRequest } from '../webviewPopups';
+import { installWebviewSessionPermissions } from '../webviewPreferences';
 
 /** The renderer hears where an agent clicked, to draw its cursor on the tab. */
 const BROWSER_AGENT_CURSOR_EVENT = 'browser-panel:agent-cursor';
@@ -383,7 +384,7 @@ function hostOf(url: string): string {
   }
 }
 
-let headlessPartitionGuarded = false;
+const guardedHeadlessSessions = new WeakSet<Electron.Session>();
 
 /**
  * Nobody sits at a hidden page: its popups open as tabs (routeHiddenPage), and the OS hands it no
@@ -391,9 +392,11 @@ let headlessPartitionGuarded = false;
  */
 function guardHeadlessPage(contents: Electron.WebContents): void {
   routeHiddenPage(contents);
-  if (headlessPartitionGuarded || !hasHeadlessDaemonLaunchArg()) return;
-  headlessPartitionGuarded = true;
-  session.fromPartition(SHARED_BROWSER_PARTITION).setPermissionRequestHandler((_contents, permission, callback) => callback(permission !== 'openExternal'));
+  if (!hasHeadlessDaemonLaunchArg()) return;
+  const sharedSession = session.fromPartition(SHARED_BROWSER_PARTITION);
+  if (guardedHeadlessSessions.has(sharedSession)) return;
+  guardedHeadlessSessions.add(sharedSession);
+  installWebviewSessionPermissions(sharedSession);
 }
 
 /** Closes the hosted pages of tabs that are no longer held: the tab sleeps, and reloads from its URL on next use. */

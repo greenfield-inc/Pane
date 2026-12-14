@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from './boundaryDecoder';
 import { loadDocs } from './docs';
@@ -345,7 +346,7 @@ async function callTool(
   }
   const structuredContent = parseJsonObject(text);
   if (!structuredContent) return errorResult(`runpane ${tool.command} did not print JSON:\n${text}`);
-  const image = imageContent(structuredContent);
+  const image = imageContent(tool, input, structuredContent);
   return { content: image ? [{ type: 'text', text }, image] : [{ type: 'text', text }], structuredContent };
 }
 
@@ -428,13 +429,31 @@ export function runCliProcess(
   });
 }
 
+const SCREENSHOT_IMAGE_TOOLS = new Set(['device_screenshot', 'browser_screenshot']);
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MAX_MCP_IMAGE_BYTES = 25 * 1024 * 1024;
 const imageResultSchema = boundary.object({ mimeType: boundary.literal('image/png'), path: boundary.string });
 
-/** A result that names a PNG on this machine (device_screenshot, browser_screenshot) also carries the image, so the model sees it. */
-function imageContent(result: JsonObject): { type: 'image'; data: string; mimeType: string } | undefined {
+/** @public A local screenshot result (device_screenshot, browser_screenshot) that names a real PNG on this machine also carries the image, so the model sees it. */
+export function imageContent(
+  tool: Pick<McpTool, 'name'>,
+  input: JsonObject,
+  result: JsonObject,
+): { type: 'image'; data: string; mimeType: string } | undefined {
+  if (!SCREENSHOT_IMAGE_TOOLS.has(tool.name)) return undefined;
+  if (input.machine !== undefined && input.machine !== null) return undefined;
   try {
     const image = decodeBoundary(result, imageResultSchema);
-    return { type: 'image', data: readFileSync(image.path).toString('base64'), mimeType: image.mimeType };
+    if (path.extname(image.path).toLowerCase() !== '.png') return undefined;
+    const stat = lstatSync(image.path);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size < PNG_MAGIC.length || stat.size > MAX_MCP_IMAGE_BYTES) {
+      return undefined;
+    }
+    const bytes = readFileSync(image.path);
+    if (bytes.length < PNG_MAGIC.length || !bytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+      return undefined;
+    }
+    return { type: 'image', data: bytes.toString('base64'), mimeType: image.mimeType };
   } catch {
     return undefined;
   }

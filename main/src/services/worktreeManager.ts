@@ -1561,10 +1561,15 @@ export class WorktreeManager {
   }
 
   async getLastCommits(worktreePath: string, count: number, commandRunner: CommandRunner): Promise<RawCommitData[]> {
+    if (!Number.isInteger(count) || count < 1) {
+      throw new GitOperationError('Invalid commit count: must be a positive integer');
+    }
+    const safeCount = Math.min(count, 10000);
     try {
-      const { stdout } = await commandRunner.execAsync(
-        `git log -${count} --pretty=format:"%H|%s|%ai|%an" --shortstat`,
-        worktreePath
+      const { stdout } = await commandRunner.execFile(
+        'git',
+        ['log', '-n', String(safeCount), '--pretty=format:%H|%s|%ai|%an', '--shortstat'],
+        worktreePath,
       );
 
       const commits: RawCommitData[] = [];

@@ -8,6 +8,7 @@ import os
 import posixpath
 import re
 import socket
+import stat
 import sys
 import time
 from typing import Any, Dict, List, Optional
@@ -128,6 +129,56 @@ def invoke_daemon(
     return invoke_unix_socket(endpoint["path"], encoded, timeout_ms or DEFAULT_TIMEOUT_MS, connect_next(pane_dir), app_directory, pane_dir)
 
 
+def assert_safe_unix_socket_endpoint(socket_path: str, next_step: str) -> None:
+    socket_dir = os.path.dirname(socket_path)
+    try:
+        dir_stat = os.lstat(socket_dir)
+    except FileNotFoundError:
+        return
+
+    if stat.S_ISLNK(dir_stat.st_mode) or not stat.S_ISDIR(dir_stat.st_mode):
+        raise PaneDaemonClientError(
+            f"Refusing to connect through unsafe Pane daemon socket directory {socket_dir}: expected a private directory, not a symlink.",
+            "ERR_RUNPANE_DAEMON_UNSAFE_SOCKET",
+            next_step,
+            connection_failure=True,
+        )
+    if hasattr(os, "getuid") and dir_stat.st_uid != os.getuid():
+        raise PaneDaemonClientError(
+            f"Refusing to connect through Pane daemon socket directory {socket_dir} owned by uid {dir_stat.st_uid}.",
+            "ERR_RUNPANE_DAEMON_UNSAFE_SOCKET",
+            next_step,
+            connection_failure=True,
+        )
+    if (dir_stat.st_mode & 0o077) != 0:
+        raise PaneDaemonClientError(
+            f"Refusing to connect through Pane daemon socket directory {socket_dir} with non-private permissions ({oct(dir_stat.st_mode & 0o777)}).",
+            "ERR_RUNPANE_DAEMON_UNSAFE_SOCKET",
+            next_step,
+            connection_failure=True,
+        )
+
+    try:
+        sock_stat = os.lstat(socket_path)
+    except FileNotFoundError:
+        return
+
+    if stat.S_ISLNK(sock_stat.st_mode) or not stat.S_ISSOCK(sock_stat.st_mode):
+        raise PaneDaemonClientError(
+            f"Refusing to connect to unsafe Pane daemon socket {socket_path}: expected a Unix domain socket, not a symlink.",
+            "ERR_RUNPANE_DAEMON_UNSAFE_SOCKET",
+            next_step,
+            connection_failure=True,
+        )
+    if hasattr(os, "getuid") and sock_stat.st_uid != os.getuid():
+        raise PaneDaemonClientError(
+            f"Refusing to connect to Pane daemon socket {socket_path} owned by uid {sock_stat.st_uid}.",
+            "ERR_RUNPANE_DAEMON_UNSAFE_SOCKET",
+            next_step,
+            connection_failure=True,
+        )
+
+
 def invoke_unix_socket(
     socket_path: str,
     encoded_request: bytes,
@@ -136,6 +187,7 @@ def invoke_unix_socket(
     app_directory: Optional[str] = None,
     pane_dir: Optional[str] = None,
 ) -> Any:
+    assert_safe_unix_socket_endpoint(socket_path, next_step)
     decoder = PaneDaemonFrameDecoder()
     deadline = time.monotonic() + timeout_ms / 1000
     try:
