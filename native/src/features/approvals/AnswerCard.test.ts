@@ -5,7 +5,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { draw, textOf } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[] }));
+const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[] }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (message: string) => void phone.said.push(message) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
@@ -28,7 +28,7 @@ vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copyi
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unknown[]) => void phone.opened.push(opened) }));
 vi.mock('./undoInView', () => ({ UndoFrame: 'UndoFrame', useUndoInView: (id: string, offers: boolean) => { phone.offers.push([id, offers]); return { current: null }; } }));
-vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: false, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
+vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: phone.undoing, undoing: phone.undoing, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
 const { TapGuard } = await import('./tapGuard');
@@ -72,6 +72,10 @@ it('tells the toast its card offers Undo while the computer holds the answer and
   vi.advanceTimersByTime(2_600);
   expect(find(`answered-undo-${item.id}`)).toBeUndefined();
   expect(phone.offers.at(-1)).toEqual([item.id, false]);
+  // Tapped in time, and still on its way.
+  phone.undoing = true;
+  expect(find(`answered-undo-${item.id}`)?.props.disabled).toBe(true);
+  phone.undoing = false;
   vi.useRealTimers();
 });
 

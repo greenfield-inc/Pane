@@ -9,6 +9,9 @@ export const WORTH_OFFERING_MS = 500;
 /** A hold that ended this long ago was an earlier answer's. */
 const FORGET_MS = 30_000;
 
+/** The longest an Undo on its way keeps its place: 15 s for the computer's reply, 8 s to read its list again, and a little more. One that never answers is let go. */
+const UNDOING_MS = 25_000;
+
 /** When the hold of each answer this phone sent ends. */
 const holdEnds = new Map<string, number>();
 
@@ -22,8 +25,8 @@ export function undoLeft(itemId: string): number {
   return left > -FORGET_MS ? left : UNDO_MS;
 }
 
-/** Whether what shows an answer still offers its Undo. For a component that mounts once the approval is answered. */
-export function useUndoTime(itemId: string): boolean {
+/** Whether what shows an answer still shows its Undo: while it works, and while a tapped one is on its way (`undoing`). For a component that mounts once the approval is answered. */
+export function useUndoTime(itemId: string, undoing: boolean): boolean {
   const [left] = useState(() => undoLeft(itemId));
   const [open, setOpen] = useState(left >= WORTH_OFFERING_MS);
   useEffect(() => {
@@ -31,5 +34,11 @@ export function useUndoTime(itemId: string): boolean {
     const timer = setTimeout(() => setOpen(false), left);
     return () => clearTimeout(timer);
   }, [open, left]);
-  return open;
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    if (!undoing) return;
+    const timer = setTimeout(() => setGaveUp(true), UNDOING_MS);
+    return () => { clearTimeout(timer); setGaveUp(false); };
+  }, [undoing]);
+  return open || (undoing && !gaveUp);
 }

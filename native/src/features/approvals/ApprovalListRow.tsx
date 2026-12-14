@@ -96,7 +96,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
 function HeldAnswer({ itemId, undoPart, place, title, summary, undoing, onUndo, onEnd, testID }: { itemId: string; undoPart: RefObject<View | null>; place: string; title: string; summary?: string; undoing: boolean; onUndo?: () => void; onEnd: () => void; testID: string }) {
   const { colors } = useTheme();
   const end = useEffectEvent(onEnd);
-  const open = useUndoTime(itemId);
+  const open = useUndoTime(itemId, undoing);
   useEffect(() => { if (!open) end(); }, [open]);
   const undo = useGuardedPress(() => onUndo?.(), useTapGuard(place));
   return (

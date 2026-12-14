@@ -14,7 +14,7 @@ import { useUndoTime } from './undoTime';
 /** An approval that is dealt with: where the answer went, each question with its answer, and Undo while the computer holds it, wherever it was sent from. */
 export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing: boolean; onUndo: () => void }) {
   const { colors } = useTheme();
-  const open = useUndoTime(item.id);
+  const open = useUndoTime(item.id, undoing);
   const held = open && item.state === 'sent';
   const undoPart = useUndoInView(item.id, held);
   const answers = item.state === 'expired' ? [] : sentAnswers(item);
