@@ -42,7 +42,7 @@ export function BarButton({ testID, label, ios, android, disabled, onPress }: { 
 }
 
 /** The scrolling part above the dock, or a page of options: one readable column on a wide screen. */
-export function NewScroll({ children, testID, ref, onContentSizeChange }: { children: ReactNode; testID?: string; ref?: Ref<ScrollView>; onContentSizeChange?: () => void }) {
+function NewScroll({ children, testID, ref, onContentSizeChange }: { children: ReactNode; testID?: string; ref?: Ref<ScrollView>; onContentSizeChange?: () => void }) {
   const textSize = useTextSizeKey();
   return (
     <ScrollView ref={ref} onContentSizeChange={onContentSizeChange} testID={testID} style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
