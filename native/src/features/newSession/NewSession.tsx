@@ -200,7 +200,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           footer={(
             <View style={styles.sheetField}>
               <FieldCard testID="new-session-command" label="Custom command and arguments" value={draft.launch && !draft.launch.saved ? draft.launch.command : ''}
-                onChangeText={command => patch({ launch: command ? { command, saved: false } : null })} placeholder="claude --model sonnet" code returnKeyType="done"
+                onChangeText={command => patch({ launch: command ? { command, saved: false } : null })} placeholder="claude --model sonnet" code="command" returnKeyType="done"
                 onSubmitEditing={() => setSheet(null)} hint={`Runs on ${machine.name}. Pane resumes chat Sessions by itself.`} />
             </View>
           )} />

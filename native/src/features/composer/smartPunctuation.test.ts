@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { straightenKeyboardEdit, straightenSmartPunctuation } from './smartPunctuation';
+import { restoreTypedHyphens, straightenKeyboardEdit, straightenSmartPunctuation } from './smartPunctuation';
 
 describe('straightenSmartPunctuation', () => {
   it('turns curly quotes back into the straight ones a shell reads', () => {
@@ -46,5 +46,19 @@ describe('straightenKeyboardEdit', () => {
 
   it('handles a deletion without touching the rest', () => {
     expect(straightenKeyboardEdit('a—b c', 'a—b ')).toBe('a—b ');
+  });
+});
+
+describe('restoreTypedHyphens', () => {
+  it('puts back two hyphens iOS made a long dash of, at the end and in the middle of a word', () => {
+    expect(restoreTypedHyphens('fix-', 'fix—')).toBe('fix--');
+    expect(restoreTypedHyphens('fix-login', 'fix—login')).toBe('fix--login');
+    expect(restoreTypedHyphens('fix--', 'fix—-')).toBe('fix---');
+  });
+
+  it('keeps what was pasted or picked', () => {
+    for (const text of ['Login — phase 2', 'Fix the login…', '“登录”', 'a—']) expect(restoreTypedHyphens('', text)).toBe(text);
+    expect(restoreTypedHyphens('a', 'a—')).toBe('a—');
+    expect(restoreTypedHyphens('Login — phase', 'Login — phase 2')).toBe('Login — phase 2');
   });
 });

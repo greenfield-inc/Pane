@@ -303,11 +303,17 @@ it('keeps a command and a name as they are typed', async () => {
   expect(command().value).toBe('claude --model "sonnet"');
 });
 
-it('keeps a Pane\'s name as it is typed', async () => {
+it.each(['new-pane-name', 'new-pane-repo-sheet-search'])('keeps %s as it is typed, and what is pasted into it', async testID => {
   open('pane');
+  finger('new-pane-repo', tap);
   await settle();
-  const name = () => phone.inputs['new-pane-name'];
+  const name = () => phone.inputs[testID];
   expect(name()).toMatchObject({ autoCapitalize: 'none', autoCorrect: false, spellCheck: false });
+  name().onChangeText?.('Login — “phase 2”…');
+  await settle();
+  expect(name().value).toBe('Login — “phase 2”…');
+  name().onChangeText?.('fix-login');
+  await settle();
   name().onChangeText?.('fix—login');
   await settle();
   expect(name().value).toBe('fix--login');

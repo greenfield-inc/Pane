@@ -84,7 +84,7 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
           <View style={[styles.search, { backgroundColor: colors.surfaceRaised, borderRadius: theme.radius.lg }]}>
             <Icon ios="magnifyingglass" android="search" size={16} />
             <HintedField testID={`${testID}-search`} accessibilityLabel={search.placeholder} hint={search.placeholder} value={query} onChangeText={setQuery}
-              code frame={styles.searchField} style={styles.searchInput} />
+              code="name" frame={styles.searchField} style={styles.searchInput} />
           </View>
         ) : null}
         {rows.length > 0 ? (
