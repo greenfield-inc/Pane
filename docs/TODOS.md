@@ -142,7 +142,8 @@ an agent requester, they are ignored with a warning.
   comes to you as an approval linked to the to-do. Your answer, picked or
   typed, is typed into the tab that asked as `[From the person, via To-dos
   T-n] Answer to your question: …` (a pick with a note reads `<pick> (note:
-  <note>)`, and several questions' picks keep their order, joined by ` · `),
+  <note>)`, and several questions' answers keep their order, joined by ` · `, typed ones in
+  quotes),
   or into the to-do's orchestrator when the question came from outside a tab.
 
 The requester also gets one line when the to-do asks for review, is done, is
