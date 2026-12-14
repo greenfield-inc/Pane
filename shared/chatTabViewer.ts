@@ -518,6 +518,12 @@ export class ChatTabViewerRegistry {
     else viewer.rebind(client);
     return viewer;
   }
+
+  /** Drops a removed host's viewers, with their drafts and unconfirmed sends. */
+  forget(hostId: string): void {
+    for (const viewer of this.hosts.get(hostId)?.values() ?? []) viewer.onDraftChange = undefined;
+    this.hosts.delete(hostId);
+  }
 }
 
 /**
