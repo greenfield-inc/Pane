@@ -83,8 +83,8 @@ let heardSeq = 0;
 const heardAtSeq = new Map<string, number>();
 /** The count when each chat's newest run was first heard. */
 const runHeardAtSeq = new Map<string, number>();
-/** The newest run each chat's host said had no messages (a `/clear`): those of an older run are another conversation's. */
-const emptyRuns = new Map<string, number>();
+/** The newest run each chat's host said had no messages (a `/clear`), and the count when first heard: messages from before it are another conversation's. */
+const emptyRuns = new Map<string, { generation: number; seq: number }>();
 const readStartSeq = new Map<string, number>();
 
 function heardLive(key: string, generation: number, revision: number): void {
@@ -142,6 +142,20 @@ function overtaken(machineId: string, entry: RemoteSessionEntry | undefined): bo
   return live !== undefined && live.generation > chat.generation && !restartedSince(entry?.snapshot, live.generation);
 }
 
+/** Whether the messages of the copy held (`chat`) are from before the run its host said was empty. */
+function beforeEmptyRun(machineId: string, entry: RemoteSessionEntry | undefined, chat: ChatTabView): boolean {
+  const empty = emptyRuns.get(remoteSessionKey(machineId, chat.panelId));
+  const held = chat.transcript;
+  if (!empty || !held) return false;
+  const { read, readAfter, snapshot } = entry ?? {};
+  // The host couldn't read the chat, so the mirror kept the messages it had.
+  if (chat !== read?.chat && snapshot?.transcriptUnknown === true) return empty.generation > held.generation;
+  if (held.generation > 0) return empty.generation > held.generation && overtaken(machineId, entry);
+  // A window the host saved, shown until the chat has started there: in run 0 whatever run it is from.
+  // The host drops it at a clear, so one sent after the clear is the new conversation's.
+  return chat === read?.chat ? (readAfter?.seq ?? -1) < empty.seq : (snapshot?.revision ?? 0) <= empty.generation;
+}
+
 /**
  * The copy held of a chat, as a viewer may show it. One from before the run heard live (its host's read
  * failed) never brings the old state back: the live view stays. Nor does it bring back messages from
@@ -153,12 +167,9 @@ export function shownRemoteChat(machineId: string, entry: RemoteSessionEntry | u
   const key = remoteSessionKey(machineId, chat.panelId);
   const live = overtaken(machineId, entry) ? liveViews.get(key) : undefined;
   const view = live && live.generation > chat.generation ? live : chat;
-  const held = chat.transcript;
-  const emptyRun = emptyRuns.get(key) ?? 0;
-  // Messages of the copy's own run are its host's word, unless a newer run overtook it.
-  const older = held !== undefined && (view !== chat || held.generation !== chat.generation) && emptyRun > held.generation;
-  if (older) return { ...view, transcript: { panelId: chat.panelId, generation: emptyRun, revision: 0, start: 0, messages: [] } };
-  return view === chat ? chat : { ...view, transcript: held };
+  const emptyRun = emptyRuns.get(key)?.generation;
+  if (emptyRun !== undefined && beforeEmptyRun(machineId, entry, chat)) return { ...view, transcript: { panelId: chat.panelId, generation: emptyRun, revision: 0, start: 0, messages: [] } };
+  return view === chat ? chat : { ...view, transcript: chat.transcript };
 }
 
 /** Whether the live events heard for a chat are ahead of the copy held: a gap only the host can close. */
@@ -474,7 +485,8 @@ export function remoteChatClient(machineId: string, machineName: string, { held 
         const key = remoteSessionKey(machineId, decoded.panelId);
         heardLive(key, decoded.generation, 0);
         liveViews.set(key, decoded);
-        if (decoded.status !== 'starting' && decoded.messageCount === 0) emptyRuns.set(key, decoded.generation);
+        // Never a lower one: a restarted host can call run 0 empty, and the mirror still hold messages from before the clear.
+        if (decoded.status !== 'starting' && decoded.messageCount === 0 && decoded.generation > (emptyRuns.get(key)?.generation ?? 0)) emptyRuns.set(key, { generation: decoded.generation, seq: heardSeq });
         callback(decoded);
       }) ?? (() => undefined);
     },

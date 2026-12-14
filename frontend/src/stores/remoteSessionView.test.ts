@@ -289,11 +289,81 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(held(viewer)).toEqual({ run: 2, messages: ['m0'] });
 
     // The host restarts and can't read the chat: the mirror keeps the messages it had, from before the clear.
-    mirrorSession.mockResolvedValue({ ...snap('b', 'rp', 12, 3), chat: { ...chatAt(0, 3), status: 'stopped', transcript: chatAt(1, 3).transcript } });
+    mirrorSession.mockResolvedValue({ ...snap('b', 'rp', 12, 3), transcriptUnknown: true, chat: { ...chatAt(0, 3), status: 'stopped', transcript: chatAt(1, 3).transcript } });
     useMachineMirrorStore.setState({ listings: listing({ b: 12 }) });
     await tick(500);
     expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
     expect(held(viewer)).toEqual({ run: 2, messages: ['m0'] });
+  });
+
+  /** The mirror's copy changes to `chat`, as of host revision `revision`. */
+  const mirrorSends = async (store: Awaited<ReturnType<typeof shown>>['useMachineMirrorStore'], revision: number, chat: HostChat, transcriptUnknown?: true) => {
+    mirrorSession.mockResolvedValue({ ...snap('b', 'rp', revision, 0), chat, transcriptUnknown });
+    store.setState({ listings: listing({ b: revision }) });
+    await tick(500);
+  };
+  /** A chat in run `generation` whose agent hasn't loaded it yet: it shows the window its host saved, which is numbered run 0. */
+  const savedWindow = (generation: number, count: number, status: string) => ({ ...chatAt(generation, count), status, transcript: chatAt(0, count).transcript });
+
+  it.each(['online', 'offline'])('a chat starting after a restart shows the new conversation its host saved, not an empty chat (%s)', async link => {
+    const { remote, viewer, useMachineMirrorStore } = await shown(5, 3);
+    failAfter(20);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(500);
+    await mirrorSends(useMachineMirrorStore, 12, savedWindow(10, 2, 'starting'));
+    if (link === 'offline') {
+      const { useAllMachinesStore } = await import('./allMachinesStore');
+      useAllMachinesStore.setState(state => ({ machines: state.machines.map(machine => ({ ...machine, status: 'offline' as const })) }));
+    }
+    await viewer.refresh();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 10, status: 'starting' });
+    expect(held(viewer)).toEqual({ run: 0, messages: ['m0', 'm1'] });
+    // A view opened now paints the same.
+    expect(remote.shownRemoteChat('build', remote.cachedRemoteSession('build', 'b'))?.transcript?.messages).toHaveLength(2);
+  });
+
+  it('keeps the saved messages of a chat that stopped at a restart when it is started again and its read fails', async () => {
+    const { viewer, useMachineMirrorStore } = await shown(5, 3);
+    failAfter(20);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(500);
+    await mirrorSends(useMachineMirrorStore, 12, savedWindow(0, 2, 'stopped'));
+    expect(held(viewer).messages).toEqual(['m0', 'm1']);
+    hearView({ ...chatAt(20, 2), status: 'starting' });
+    hearView({ ...chatAt(20, 2), status: 'idle' });
+    await tick(500);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 20, status: 'idle' });
+    expect(held(viewer).messages).toEqual(['m0', 'm1']);
+  });
+
+  it.each([['the mirror', false], ['a host read', true]])('a saved window from before the clear, held from %s, is never shown after it', async (_case, fromRead) => {
+    const { remote, viewer, useMachineMirrorStore } = await shown(5, 3);
+    if (fromRead) {
+      machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: peekAnswer(savedWindow(0, 2, 'idle')) }));
+      remote.useRemoteSessionView.setState({ entries: {} });
+      remote.clearRemoteSession();
+      remote.showRemoteSession({ machineId: 'build', sessionId: 'b' });
+      await tick(1000);
+      expect(remote.heldRemoteChat(remote.cachedRemoteSession('build', 'b'))?.generation).toBe(0);
+    } else {
+      await mirrorSends(useMachineMirrorStore, 6, savedWindow(0, 2, 'idle'));
+    }
+    failAfter(20);
+    hearView({ ...chatAt(10, 0), status: 'idle' });
+    await tick(500);
+    await viewer.refresh();
+    expect(held(viewer)).toEqual({ run: 10, messages: [] });
+  });
+
+  it("a restarted host calling run 0 empty doesn't bring back messages from before the clear", async () => {
+    const { viewer, useMachineMirrorStore } = await shown(5, 3);
+    failAfter(20);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(500);
+    hearView({ ...chatAt(0, 0), status: 'stopped' });
+    await mirrorSends(useMachineMirrorStore, 12, { ...chatAt(0, 3), status: 'stopped', transcript: chatAt(1, 3).transcript }, true);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(held(viewer)).toEqual({ run: 2, messages: [] });
   });
 
   /** A 5 s reply of 50 events a second in run `generation`; how often the viewer changed meanwhile. */
