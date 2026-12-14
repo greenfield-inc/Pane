@@ -84,8 +84,8 @@ export async function createFile(target: string, content: string): Promise<void>
   }
 }
 
-/** Writes into the file read as `before`. Killed part way, it leaves what `isPartWritten` recognises. */
-export async function writeInPlace(target: string, content: string, before: fs.BigIntStats): Promise<void> {
+/** Writes into the file read as `before`. Killed part way, it leaves the start of the new text over the old. */
+async function writeInPlace(target: string, content: string, before: fs.BigIntStats): Promise<void> {
   const file = await fs.promises.open(target, 'r+');
   try {
     const original = await file.readFile();
@@ -102,14 +102,6 @@ export async function writeInPlace(target: string, content: string, before: fs.B
   } finally {
     await file.close();
   }
-}
-
-/** `bytes` start as `next` and go on as `old` from that same place, so writing `next` over `old` stopped there. */
-export function isPartWritten(bytes: Buffer, old: Buffer, next: Buffer): boolean {
-  if (bytes.equals(old) || bytes.equals(next)) return false;
-  let written = 0;
-  while (written < bytes.length && bytes[written] === next[written]) written += 1;
-  return written === bytes.length ? written >= old.length : bytes.length === old.length && bytes.subarray(written).equals(old.subarray(written));
 }
 
 function writeAll(file: number, bytes: Buffer): void {

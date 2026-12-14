@@ -81,7 +81,7 @@ describe('an open text file', () => {
     studio.read = { ...studio.read, content: 'clash\ntwo\nthree\nfour\ntheirs\n' };
     await text.refresh();
     expect(text.get().content).toBe('mine\ntwo\nthree\nfour\ntheirs\n');
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     expect(studio.writes[0].base).toBe(FILE.replace('five', 'theirs'));
   });
 
@@ -97,6 +97,7 @@ describe('an open text file', () => {
     expect(restarted.get()).toMatchObject({ content: 'typed\n', unsaved: true });
 
     studio.answer = async () => ({ success: true });
+    await restarted.save();
     await vi.advanceTimersByTimeAsync(5000);
     expect(text.get()).toMatchObject({ unsaved: false, problem: null });
     expect(storage.size).toBe(0);
@@ -106,8 +107,51 @@ describe('an open text file', () => {
     const studio = computer({ content: FILE.replace('five', 'FIVE'), kept: [{ id: 3, kind: 'unsaved', base: FILE, content: FILE.replace('one', 'typed') }] });
     const text = await open(studio.host);
     expect(text.get()).toMatchObject({ content: FILE.replace('one', 'typed'), unsaved: true, kept: null });
-    await vi.advanceTimersByTimeAsync(0);
+    await text.save();
     expect(studio.writes).toMatchObject([{ base: FILE, content: FILE.replace('one', 'typed') }]);
+  });
+
+  it('writes nothing for text left by an earlier editor until the person saves, discards or types', async () => {
+    const left = { id: 3, kind: 'unsaved' as const, base: FILE, content: FILE.replace('one', 'typed') };
+    const studio = computer({ content: FILE.replace('one', 'theirs'), kept: [left] });
+    const text = await open(studio.host);
+    const waiting = { content: left.content, unsaved: true, problem: { message: expect.stringContaining('earlier edit') } };
+    expect(text.get()).toMatchObject(waiting);
+    await text.refresh();
+    await text.reconnected();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(text.get()).toMatchObject(waiting);
+    await text.close();
+    expect(studio.writes).toEqual([]);
+
+    const again = await open(studio.host);
+    again.edit(`${left.content}more\n`);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(studio.writes).toMatchObject([{ base: FILE, content: `${left.content}more\n`, adopts: [3] }]);
+    expect(again.get()).toMatchObject({ unsaved: false, problem: null });
+  });
+
+  it('asks before it saves over a file that came back while its text waited here', async () => {
+    const studio = computer({ success: false, content: undefined, missing: true, kept: [{ id: 3, kind: 'unsaved', base: FILE, content: 'one\ntwo\nTHREE\n' }] });
+    const text = await open(studio.host);
+    studio.read = { success: true, savesSafely: true, content: 'one\nthree\n' };
+    await text.refresh();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(studio.writes).toEqual([]);
+    expect(text.get()).toMatchObject({ content: 'one\ntwo\nTHREE\n', unsaved: true, problem: { message: expect.stringContaining('earlier edit') } });
+    expect(text.get().problem?.missing).toBeUndefined();
+  });
+
+  it('opens a file that can\'t be read as text when the computer holds its unsaved text', async () => {
+    const studio = computer({ success: false, content: undefined, binary: true, kept: [{ id: 3, kind: 'unsaved', base: FILE, content: 'три\n' }] });
+    const text = await open(studio.host);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(studio.writes).toEqual([]);
+    expect(text.get()).toMatchObject({ content: 'три\n', unsaved: true, problem: { missing: true, message: expect.stringContaining('read as text') } });
+    await text.save({ recreate: true });
+    expect(studio.writes).toMatchObject([{ content: 'три\n', recreate: true, adopts: [3] }]);
+    studio.read = { success: false, binary: true };
+    expect(await OpenTextFile.open({ host: studio.host, draftKey: 'pane:b.png', autosaveMs: 1000, machine: () => null })).toMatchObject({ binary: true });
   });
 
   it('keeps the text of a deleted file, and puts the file back only when asked', async () => {
@@ -200,7 +244,7 @@ describe('an open text file', () => {
     const studio = computer({ kept: [left(3, 'early'), left(4, 'late')] });
     const text = await open(studio.host);
     expect(text.get().content).toBe(FILE.replace('one', 'late'));
-    await vi.advanceTimersByTimeAsync(0);
+    await text.save();
     expect(studio.writes).toMatchObject([{ adopts: [4] }]);
     text.edit(FILE);
     await vi.advanceTimersByTimeAsync(1000);

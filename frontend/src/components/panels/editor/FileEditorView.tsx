@@ -214,7 +214,7 @@ export function FileEditorView({
       dispatch({ type: 'load-cancelled' });
       return;
     }
-    void text?.save();
+    void text?.autosave();
     positionTrackerRef.current?.cancel();
     void loadFile({ name: filePath.split(/[\\/]/).pop() || '', path: filePath, isDirectory: false });
     // oxlint-disable-next-line react/exhaustive-deps -- loads only when the tab points at another file

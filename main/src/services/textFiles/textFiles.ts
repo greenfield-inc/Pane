@@ -1,3 +1,4 @@
+import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import path from 'path';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
@@ -6,7 +7,7 @@ import type { KeptVersion, TextReadResult, TextWriteRequest, TextWriteResult } f
 import type { FileVersions } from '../../database/fileVersions';
 import { isBinaryFile } from '../../utils/binaryFile';
 import { PathResolver } from '../../utils/pathResolver';
-import { codeOf, createFile, FileChangedError, isPartWritten, swapFile, writeInPlace } from './swapFile';
+import { codeOf, createFile, FileChangedError, swapFile } from './swapFile';
 import { withEndingsOf, toLf } from '../../../../shared/utils/lineEndings';
 
 /** A text file by its `/` path in a worktree (`root`), which is also the name its versions are kept under. */
@@ -70,10 +71,12 @@ export class TextFiles {
 
   read(ref: TextFileRef, writer?: string): Promise<TextReadResult> {
     return this.inTurn(ref, async target => {
-      await this.mend(ref, target);
       const file = await fs.promises.open(target, 'r').catch(error => { if (codeOf(error) === 'ENOENT') return null; throw error; });
       if (!file) return { success: false, missing: true, error: deleted(ref), savesSafely: true, kept: this.stored(ref).map(inLf) };
       try {
+        const kept = this.stored(ref).map(inLf);
+        // A save that broke off inside a character leaves this; its text can still be opened.
+        if (kept.some(({ kind }) => kind === 'unsaved') && !await isText(ref, target)) return { success: false, binary: true, error: NOT_AS_TEXT, savesSafely: true, kept };
         if (await isBinaryFile(path.join(ref.root, ref.filePath))) return { success: false, binary: true, error: NOT_AS_TEXT };
         const { raw, text } = await this.readSettled(ref, file);
         // This reader's next save starts from this text, whether or not it says so.
@@ -84,20 +87,6 @@ export class TextFiles {
         await file.close();
       }
     });
-  }
-
-  /**
-   * A save written in place that Pane died in the middle of leaves the start of the new text over the
-   * old one. Both were stored first, so the file gets its old text back, and the new one is offered.
-   */
-  private async mend(ref: TextFileRef, target: string): Promise<void> {
-    const unsaved = this.stored(ref).filter(({ kind }) => kind === 'unsaved');
-    if (!unsaved.length) return;
-    const before = await fs.promises.stat(target, { bigint: true }).catch(() => null);
-    if (!before?.isFile()) return;
-    const bytes = await fs.promises.readFile(target);
-    const cut = unsaved.find(({ base, content }) => isPartWritten(bytes, Buffer.from(base), Buffer.from(content)));
-    if (cut) await writeInPlace(target, cut.base, before).catch(error => { throw explain(error, ref.filePath); });
   }
 
   /** Takes in what another program left in the file: what Pane wrote that it lacks is kept now, while Pane still knows it. */
@@ -135,8 +124,6 @@ export class TextFiles {
 
   write(ref: TextFileRef, request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate' | 'adopts'>): Promise<TextWriteResult> {
     return this.inTurn(ref, async target => {
-      await this.mend(ref, target);
-      if (fs.existsSync(target) && await isBinaryFile(path.join(ref.root, ref.filePath))) throw new Error(NOT_AS_TEXT);
       const sent = toLf(request.content);
       const writer = request.writer ?? OLDER_PANE;
       const { writers } = this.memoryOf(ref);
@@ -149,14 +136,22 @@ export class TextFiles {
       // Text equal to its base is an edit the person took back: nothing is left to hold.
       if (said === sent) this.attempt(() => store(said, sent));
       else if (said !== undefined) this.storeFirst(ref, () => store(said, sent));
+      const there = await fs.promises.stat(target, { bigint: true }).catch(() => null);
+      if (there && request.recreate && !await isText(ref, target)) {
+        // The person chose this text over bytes nothing can be merged with.
+        const raw = withEndingsOf(await fs.promises.readFile(target, 'utf8'), sent);
+        await swapFile(target, raw, there).catch(error => { throw explain(error, ref.filePath); });
+      } else if (there && await isBinaryFile(path.join(ref.root, ref.filePath))) throw new Error(NOT_AS_TEXT);
       const kept: KeptVersion[] = [];
       const text = await this.change(ref, target, kept, disk => {
         if (disk === null) return request.recreate || request.base === undefined ? { text: sent, keep: [] } : null;
         if (base === undefined) return { text: sent, keep: disk === sent ? [] : [{ kind: 'theirs', base: sent, content: disk }] };
         const merged = mergeKeeping(base, sent, disk);
-        return { text: merged.text, keep: [...merged.keep, ...this.overwritten(ref, disk, merged.text)] };
+        // Damage from a save that broke off merges like another program's change, so text left by an earlier editor stays on offer whole.
+        const left: Kept[] = request.adopts?.length && said !== sent && merged.text !== sent ? [{ kind: 'mine', base: merged.text, content: sent }] : [];
+        return { text: merged.text, keep: [...merged.keep, ...this.overwritten(ref, disk, merged.text), ...left] };
       }, request.content, (from, to) => {
-        // Exactly what is in the file and what goes in, when that isn't what was stored above: `mend` needs both.
+        // Exactly what is in the file and what goes in, when that isn't what was stored above.
         if (said !== undefined && (from !== said || to !== sent)) this.storeFirst(ref, () => store(from, to));
       });
       if (text === null) return { success: false, missing: true, error: deleted(ref) };
@@ -386,6 +381,8 @@ export class TextFiles {
 }
 
 const NOT_AS_TEXT = 'Binary files cannot be edited as text';
+/** Text by its name and all its bytes. `target` is the file itself, whose own name can differ. */
+const isText = async (ref: TextFileRef, target: string) => !await isBinaryFile(path.join(ref.root, ref.filePath)) && isUtf8(await fs.promises.readFile(target));
 const inLf = (version: KeptVersion): KeptVersion => ({ ...version, base: toLf(version.base), content: toLf(version.content) });
 const deleted = ({ filePath }: TextFileRef) => `${filePath} was deleted or renamed.`;
 const keyOf = ({ sessionId, filePath }: TextFileRef) => `${sessionId}\0${filePath}`;

@@ -33,6 +33,9 @@ export interface OpenTextState {
 
 const RETRY_MS = 5000;
 const GONE = 'The file was deleted or renamed.';
+const UNREADABLE = { message: 'The file can\'t be read as text.', missing: true };
+/** Text an earlier editor left: shown, and not written until the person saves it or types on. */
+const LEFT = { message: 'The file does not have this text from an earlier edit.' };
 const DRAFT_PREFIX = 'pane:unsaved-text:';
 const unsavedTextSchema = boundary.object({ base: boundary.string, content: boundary.string, adopts: boundary.optional(boundary.array(boundary.number)) });
 let editors = 0;
@@ -73,7 +76,7 @@ export class OpenTextFile {
     }
     // One editor's text at a time: another's waits until the file opens again.
     const left = drafts.filter(draft => !takenBack.includes(draft)).at(-1) ?? waiting.filter(version => !over.includes(version)).at(-1);
-    if (!read.success && !(read.missing && left)) return read;
+    if (!read.success && !((read.missing || (read.binary && read.savesSafely)) && left)) return read;
     const opened = new OpenTextFile(read, left, left ? heldFor(left).map(({ id }) => id) : [], writer, options);
     // With no room for both, the earlier draft stays.
     if (left?.writer && opened.keepDraft()) dropDraft(options.draftKey, left.writer);
@@ -86,11 +89,10 @@ export class OpenTextFile {
     this.base = toLf(this.raw);
     this.savesSafely = read.savesSafely === true;
     this.state = { content: this.base, unsaved: false, saving: false, problem: null, kept: offered(read.kept) };
-    if (left && (read.missing || mergeText(left.base, left.content, this.base).text !== this.base)) {
+    if (left && (!read.success || lacks(this.base, left))) {
       // Saved from the text it was typed on, so the host merges it like any other save.
       this.base = left.base;
-      this.set({ content: left.content, problem: read.missing ? { message: read.error ?? GONE, missing: true } : null });
-      if (!read.missing) this.schedule(0);
+      this.set({ content: left.content, problem: read.missing ? { message: read.error ?? GONE, missing: true } : read.binary ? UNREADABLE : LEFT });
     }
     this.held = this.state.unsaved;
     globalThis.window?.addEventListener('pagehide', this.keepDraft);
@@ -111,6 +113,7 @@ export class OpenTextFile {
     if (text === this.state.content) return;
     this.set({ content: text });
     if (this.state.unsaved) {
+      if (this.state.problem === LEFT) this.set({ problem: null });
       this.schedule(this.options.autosaveMs);
       return;
     }
@@ -125,6 +128,11 @@ export class OpenTextFile {
     return this.inTurn(async () => {
       if (this.state.unsaved || this.held || recreate) await this.send(recreate);
     });
+  }
+
+  /** Saves now what would be saved soon: not text that waits for the person to decide. */
+  async autosave(): Promise<void> {
+    if (this.options.autosaveMs !== null && !this.state.problem?.missing && this.state.problem !== LEFT) await this.save();
   }
 
   /** The text is what the file had again, so a failed save of something else must not come back. */
@@ -168,13 +176,19 @@ export class OpenTextFile {
   private async reread(): Promise<void> {
     const read = await this.host.read(this.writer).catch(() => null);
     if (read?.missing) this.set({ problem: { message: read.error ?? GONE, missing: true } });
+    if (read?.binary && read.savesSafely && this.state.unsaved) this.set({ problem: UNREADABLE });
     if (!read?.success || read.content === undefined) return;
     this.raw = read.content;
     this.savesSafely = read.savesSafely === true;
-    const merged = this.follow(this.base, toLf(read.content));
-    if (this.state.problem?.missing) this.set({ problem: null });
     this.set({ kept: offered(read.kept) });
-    if (!merged) this.schedule(0);
+    const now = toLf(read.content);
+    const waits = this.state.problem === LEFT || this.state.problem?.missing;
+    if (waits && lacks(now, { base: this.base, content: this.state.content })) {
+      this.set({ problem: LEFT });
+      return;
+    }
+    this.follow(this.base, now);
+    if (waits) this.set({ problem: null });
   }
 
   /**
@@ -184,8 +198,8 @@ export class OpenTextFile {
   async reconnected(host = this.host): Promise<void> {
     this.host = host;
     await this.refresh();
-    if (this.options.autosaveMs !== null) await this.save();
-    else await this.inTurn(() => this.takeBack());
+    await this.autosave();
+    await this.inTurn(() => this.takeBack());
   }
 
   /** Brings the kept text into the file, around what was typed since. */
@@ -222,7 +236,7 @@ export class OpenTextFile {
 
   /** The editor closed: what is typed is saved now, and nothing is tried again after that. */
   async close(): Promise<void> {
-    if (this.options.autosaveMs !== null && !this.state.problem?.missing) await this.save();
+    await this.autosave();
     await this.turn;
     clearTimeout(this.timer);
     this.keepDraft();
@@ -300,6 +314,9 @@ function readDrafts(draftKey: string): UnsavedText[] {
     return names.map(name => ({ ...decodeBoundary(JSON.parse(localStorage.getItem(name) ?? ''), unsavedTextSchema), writer: name.slice(draftName(draftKey, '').length) }));
   } catch { return []; }
 }
+
+/** Whether a save of `text` would change a file that says `file`. */
+const lacks = (file: string, { base, content }: UnsavedText) => mergeText(base, content, file).text !== file;
 
 /** The newest text to offer; text that never reached the file goes back into the editor instead. */
 function offered(kept: readonly KeptVersion[] | undefined): KeptVersion | null {

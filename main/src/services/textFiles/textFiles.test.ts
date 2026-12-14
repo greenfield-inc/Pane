@@ -290,8 +290,8 @@ describe('a save that fails', () => {
     expect(kept).toMatchObject([{ kind: 'unsaved', content: BASE.replace('five', 'from other'), writer: 'other' }]);
     // The editor that shows it now answers for it, and takes over only that one.
     await save(BASE.replace('five', 'from other'), BASE, { writer: 'new', adopts: [kept![0].id] });
-    expect((await files.read(ref(), 'later')).kept).toEqual([]);
     expect(await disk()).toBe('from tab\ntwo\nthree\nfour\nfrom other\n');
+    expect((await files.read(ref(), 'later')).kept).toMatchObject([{ kind: 'mine', base: await disk(), content: BASE.replace('five', 'from other') }]);
   });
 
   it('forgets a failed save once the person took that edit back', async () => {
@@ -334,26 +334,63 @@ describe('a save that fails', () => {
     expect((await files.read(ref(), 'later')).kept).toMatchObject([{ content: BASE.replace('five', 'from other'), writer: 'other' }]);
   });
 
+  /** A save of `content` the disk refused, then Pane restarted. */
+  async function leftUnsaved(content: string, base: string) {
+    await fs.chmod(file, 0o444);
+    await expect(save(content, base)).rejects.toThrow('read-only');
+    await fs.chmod(file, 0o644);
+    files = new TextFiles(versions);
+  }
+
   it.each([
-    ['plain text', 'one\ntwo\nthree\nfour\nfive\n', 'typed first\none\ntwo\nthree\nfour\nfive\n', 15],
-    ['inside a character', 'één\nтри\n四\n五\n', '一二三\néén\nтри\n四\n五\n', 4],
-    ['Windows line endings', 'één\r\ntwee\r\ndrie\r\n', 'nul\r\néén\r\ntwee\r\ndrie\r\n', 6],
-    ['past the old end', 'один\n', 'один\nдва\nтри\n', 12],
-  ])('gives back both texts when Pane was killed part way through writing: %s', async (_name, old, next, at) => {
+    ['part of the same lines', 'theme = dark\nsize = 12\n', 'theme = blue\nsize = 14\n', 'theme = blue\nsize = 12\n'],
+    ['a new file that starts like the draft', 'one\n', 'one\ntwo\nthree\n', 'one\ntwo\n'],
+  ])('leaves a file another program wrote as it is, and offers the stored text: %s', async (_name, old, typed, theirs) => {
+    await fs.writeFile(file, old);
+    await files.read(ref(), 'tab');
+    await leftUnsaved(typed, old);
+    await fs.rm(file);
+    await fs.writeFile(file, theirs);
+    const before = await fs.stat(file, { bigint: true });
+    expect(await files.read(ref(), 'new')).toMatchObject({ success: true, content: theirs, kept: [{ kind: 'unsaved', base: old, content: typed }] });
+    await files.read(ref(), 'new');
+    const { ino, mtimeNs } = await fs.stat(file, { bigint: true });
+    expect({ ino, mtimeNs }).toEqual({ ino: before.ino, mtimeNs: before.mtimeNs });
+    expect(await disk()).toBe(theirs);
+  });
+
+  const cutOff = (old: string, next: string, at: number) => Buffer.concat([Buffer.from(next).subarray(0, at), Buffer.from(old).subarray(at)]);
+
+  it('gives back exactly the stored text of a save that broke off, when the person asks for it', async () => {
+    const next = `typed first\n${BASE}`;
+    await leftUnsaved(next, BASE);
+    const cut = cutOff(BASE, next, 15);
+    await fs.writeFile(file, cut);
+    const opened = await files.read(ref(), 'new');
+    expect(opened).toMatchObject({ success: true, content: cut.toString(), kept: [{ kind: 'unsaved', base: BASE, content: next }] });
+    expect(await fs.readFile(file)).toEqual(cut);
+    // Merged, the damage looks like another program's change, so the text itself stays on offer.
+    const saved = await save(next, BASE, { writer: 'new', adopts: [opened.kept![0].id] });
+    expect(saved.kept?.at(-1)).toMatchObject({ kind: 'mine', base: await disk(), content: next });
+  });
+
+  it.each([
+    ['a short file', 'één\r\nтри\r\n四\r\n五\r\n', '一二三\r\néén\r\nтри\r\n四\r\n五\r\n', 4],
+    ['far into a long file', `${'a\r\n'.repeat(5000)}四\r\n五\r\n`, `${'a\r\n'.repeat(5000)}b四\r\n五\r\n`, 15_002],
+  ])('offers the stored text of a file cut off inside a character, and leaves its bytes until asked: %s', async (_name, old, next, at) => {
     const lf = (text: string) => text.replaceAll('\r\n', '\n');
     await fs.writeFile(file, old);
     await files.read(ref(), 'tab');
-    // The save is stored; then Pane dies with the first `at` bytes of it in the file.
-    await fs.chmod(file, 0o444);
-    await expect(save(lf(next), lf(old))).rejects.toThrow('read-only');
-    await fs.chmod(file, 0o644);
-    await fs.writeFile(file, Buffer.concat([Buffer.from(next).subarray(0, at), Buffer.from(old).subarray(at)]));
-
-    files = new TextFiles(versions);
+    await leftUnsaved(lf(next), lf(old));
+    const cut = cutOff(old, next, at);
+    await fs.writeFile(file, cut);
     const opened = await files.read(ref(), 'new');
-    expect(opened).toMatchObject({ success: true, content: old, kept: [{ kind: 'unsaved', base: lf(old), content: lf(next) }] });
-    await save(`${lf(next)}more\n`, lf(old), { writer: 'new', adopts: [opened.kept![0].id] });
-    expect(lf(await disk())).toBe(`${lf(next)}more\n`);
+    expect(opened).toMatchObject({ success: false, binary: true, savesSafely: true, kept: [{ kind: 'unsaved', base: lf(old), content: lf(next) }] });
+    const adopts = [opened.kept![0].id];
+    await expect(save(lf(next), lf(old), { writer: 'new', adopts })).rejects.toThrow();
+    expect(await fs.readFile(file)).toEqual(cut);
+    expect(await save(lf(next), lf(old), { writer: 'new', adopts, recreate: true })).toEqual({ success: true });
+    expect(await disk()).toBe(next);
     expect((await files.read(ref(), 'later')).kept).toEqual([]);
   });
 });
