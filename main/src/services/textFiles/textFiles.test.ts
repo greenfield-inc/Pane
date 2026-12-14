@@ -251,8 +251,13 @@ it('loses no line while a program writes the same file every few milliseconds', 
   const program = (async () => {
     for (let count = 0; writing; count += 1) {
       const line = `program ${count}`;
-      await fs.writeFile(file, `${line}\n${await disk()}`);
-      theirs.push(line);
+      try {
+        await fs.writeFile(file, `${line}\n${await disk()}`);
+        theirs.push(line);
+      } catch (error) {
+        // Windows can refuse a program the file for the moment Pane swaps it: that program is told, and nothing is lost.
+        if (posix) throw error;
+      }
       await new Promise(resolve => { setTimeout(resolve, 4); });
     }
   })();

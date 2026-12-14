@@ -25,7 +25,10 @@ export interface SwapOptions {
  */
 export async function swapFile(target: string, content: string, { before, rename = fs.renameSync }: SwapOptions): Promise<boolean> {
   // Renaming over a read-only file works, so ask first.
-  await fs.promises.access(target, fs.constants.W_OK);
+  await fs.promises.access(target, fs.constants.W_OK).catch(error => {
+    // Windows answers EPERM, which it also gives for a file another program has open.
+    throw process.platform === 'win32' ? Object.assign(new Error('read-only', { cause: error }), { code: 'EROFS' }) : error;
+  });
   const inPlace = before.nlink > 1n || target.startsWith('\\\\') || (process.getuid !== undefined && before.uid !== BigInt(process.getuid()));
   const temporary = inPlace ? null : await writeBeside(target, content, Number(before.mode & 0o7777n));
   if (!temporary) {

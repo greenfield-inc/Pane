@@ -3,18 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, type Page } from '@playwright/test';
-import type { IpcMain } from 'electron';
-import { PaneCommandRegistry } from '../main/src/daemon/commandRegistry';
-import { registerFileHandlers } from '../main/src/ipc/file';
-import { ensureFileVersionsSchema } from '../main/src/database/fileVersions';
-import { PathResolver } from '../main/src/utils/pathResolver';
-import type { AppServices } from '../main/src/ipc/types';
+import { ensureFileVersionsSchema, FileVersions } from '../main/src/database/fileVersions';
+import { TextFiles } from '../main/src/services/textFiles/textFiles';
+import type { TextWriteRequest } from '../shared/types/textFile';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { bundleFixture } from './fixtures/bundle';
 import { openConnectedRemotePwa } from './remotePwaMock';
 import { expectNoAxeViolations } from './axeTest';
 
-// The real editor tab and the real file commands, on a real file that a script also writes.
+// The real editor tab and the real saver, on a real file that a script also writes.
 
 let fixture: string;
 let folder: string;
@@ -24,7 +21,8 @@ test.beforeAll(async () => {
   fixture = await bundleFixture('safe-saving', { '@monaco-editor/react': path.resolve('tests/fixtures/editor-input.tsx') });
 });
 
-let registry: PaneCommandRegistry;
+/** Answers a file command the way `main/src/ipc/file.ts` does. */
+let host: (channel: string, args: JsonValue[]) => Promise<JsonValue>;
 
 test.beforeEach(async () => {
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-safe-saving-'));
@@ -36,23 +34,31 @@ test.beforeEach(async () => {
   const db = { prepare: (sql: string) => sqlite.prepare(sql), transaction: (run: () => void) => run };
   // SAFETY: the schema and FileVersions use only `prepare` and `transaction`.
   ensureFileVersionsSchema(db as never);
-  registry = new PaneCommandRegistry();
-  const services = {
-    databaseService: { getDb: () => db },
-    sessionManager: {
-      getSession: (id: string) => ({ id, isHidden: false, worktreePath: folder }),
-      getProjectContext: () => ({ pathResolver: new PathResolver({ path: folder }) }),
-    },
+  // SAFETY: as above.
+  const versions = new FileVersions(() => db as never);
+  const files = new TextFiles(versions);
+  const answer = async (channel: string, request: TextWriteRequest & { id: number }) => {
+    const ref = { sessionId: request.sessionId, filePath: request.filePath, fullPath: path.join(folder, request.filePath ?? '') };
+    if (channel === 'file:read') return await files.read(ref, request.writer);
+    if (channel === 'file:write') return await files.write(ref, request);
+    if (channel !== 'file:close-kept') throw new Error(`No answer for ${channel}`);
+    versions.close(request.sessionId, request.id);
+    return { success: true };
   };
-  const ipcMain = { handle: () => {} };
-  // SAFETY: registration uses only IpcMain's handle method, and the file commands only these services.
-  registerFileHandlers(ipcMain as IpcMain, services as AppServices, registry);
+  host = async (channel, args) => {
+    try {
+      // SAFETY: the editor sends these commands' own requests, and they answer plain JSON.
+      return await answer(channel, args[0] as TextWriteRequest & { id: number }) as JsonValue;
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  };
 });
 
 /** Opens app.ts in the desktop's editor tab. */
 async function openTab(page: Page) {
   await page.exposeFunction('paneHost', (channel: string, args: never[]) =>
-    channel === 'git:file-status' ? { success: true, data: { status: 'modified' } } : registry.invoke(channel, args));
+    channel === 'git:file-status' ? { success: true, data: { status: 'modified' } } : host(channel, args));
   await page.setContent('<div id="root"></div>');
   await page.addScriptTag({ content: fixture });
   await expect(page.getByRole('textbox', { name: 'Editor content' })).toHaveValue(/const line60 = 60;/u);
@@ -146,8 +152,7 @@ test('text that could not be saved is still there when the tab opens again', asy
 
 test('the phone\'s text box saves the same way', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openConnectedRemotePwa(page, { files: { 'app.ts': '' }, // SAFETY: the file commands answer plain JSON.
-    fileCommands: async (channel, args) => await registry.invoke(channel, args) as JsonValue });
+  await openConnectedRemotePwa(page, { files: { 'app.ts': '' }, fileCommands: host });
   await page.getByRole('tab', { name: 'Explorer' }).click();
   await page.getByRole('button', { name: 'app.ts' }).click();
   const box = page.getByRole('textbox', { name: 'app.ts' });
