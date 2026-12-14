@@ -937,3 +937,52 @@ describe('chat tab viewer prompt suggestions', () => {
     detach2();
   });
 });
+
+describe('a chat whose run number goes back after Pane restarts', () => {
+  /** Run 5, seen live, on a connection that can drop and return. Counts the reads after that, and never answers a runaway. */
+  async function atRun5() {
+    const fake = host(3);
+    fake.state.generation = 5;
+    let reconnect: () => void = () => undefined;
+    fake.client.onReconnect = callback => { reconnect = callback; return () => undefined; };
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const shown: number[] = [];
+    viewer.subscribe(() => { const run = viewer.snapshot().view?.generation; if (run !== undefined) shown.push(run); });
+    await settle();
+    fake.emitState();
+    let reads = 0;
+    const { get } = fake.client;
+    fake.client.get = (...args) => ++reads > 20 ? new Promise(() => undefined) : get(...args);
+    return { fake, viewer, shown, reads: () => reads, reconnect: () => reconnect() };
+  }
+
+  it.each<[string, ChatTabView['status']]>([
+    ['a stopped chat', 'stopped'],
+    // Its reads never start the agent, so the chat stays as the host saved it.
+    ['any chat on a read-only device', 'idle'],
+  ])('reads %s once, and shows what the host says', async (_case, status) => {
+    const { fake, viewer, reads, reconnect } = await atRun5();
+    Object.assign(fake.state, { generation: 0, revision: 0, status });
+    reconnect();
+    await settle(); await settle();
+    expect(reads()).toBe(1);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status });
+    expect(viewer.snapshot().transcript?.generation).toBe(0);
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
+  });
+
+  it('never shows the older run when a newer one starts during the read', async () => {
+    const { fake, viewer, shown, reads, reconnect } = await atRun5();
+    const release = fake.deferGet();
+    reconnect();
+    fake.state.generation = 6;
+    fake.emitState();
+    shown.length = 0;
+    release();
+    await settle(); await settle();
+    expect(reads()).toBe(2);
+    expect(viewer.snapshot().view?.generation).toBe(6);
+    expect(viewer.snapshot().transcript?.generation).toBe(6);
+    expect(shown).not.toContain(5);
+  });
+});
