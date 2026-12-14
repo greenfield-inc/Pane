@@ -171,6 +171,21 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(remote.heldRemoteChat(remote.cachedRemoteSession('build', 'b'))?.generation).toBe(2);
   });
 
+  it.each(['the cursor left the Session', 'its machine went offline'])('a read due after the one under way never starts once %s', async why => {
+    machineRead.mockImplementation((machineId: string) => new Promise(resolve => setTimeout(() => resolve({ machineId, data: peekAnswer(chatAt(1, 3)) }), 300)));
+    // The cursor has rested 200 ms, so the host's read is under way when the chat is cleared there.
+    const { remote } = await shown(5, 3, 200);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    if (why.startsWith('the cursor')) {
+      remote.clearRemoteSession();
+    } else {
+      const { useAllMachinesStore } = await import('./allMachinesStore');
+      useAllMachinesStore.setState(state => ({ machines: state.machines.map(machine => ({ ...machine, status: 'offline' as const })) }));
+    }
+    await tick(5000);
+    expect(machineRead).not.toHaveBeenCalled();
+  });
+
   it('a chat whose host no longer answers shows what is held and reads no more (reread loop)', async () => {
     const { remote, viewer } = await shown(5, 3);
     machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));

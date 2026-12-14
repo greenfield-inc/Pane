@@ -87,8 +87,10 @@ function heardLive(panelId: string, generation: number, revision: number): void 
 /**
  * The host read for a gap in a shown chat's live events: the one under way, a new one, or none when
  * a read already started after the newest event was heard (it covers it). The viewer waits for it.
+ * None either once the cursor has left the Session or its machine went offline, checked again before each read.
  */
 function readForLive(machineId: string, sessionId: string, panelId: string): Promise<void> | undefined {
+  if (!isTarget(machineId, sessionId) || !machineOnline(machineId)) return undefined;
   const key = remoteSessionKey(machineId, sessionId);
   const pending = hostReads.get(key);
   // One begun before a new run was heard (a restart or clear there) answers the old run: read once more.
@@ -362,8 +364,7 @@ export function remoteChatClient(machineId: string, machineName: string, { held 
     // can't close it, so the host is read, unless a read started since the newest event was heard.
     resync(panelId) {
       const sessionId = sessionOfChat(machineId, panelId);
-      if (!sessionId || !isTarget(machineId, sessionId) || !machineOnline(machineId)) return undefined;
-      return readForLive(machineId, sessionId, panelId);
+      return sessionId ? readForLive(machineId, sessionId, panelId) : undefined;
     },
     // Only the shown Session's copy, and only one carrying more than its live events already did (a
     // copy behind them would draw nothing new: the viewer keeps the newer window anyway).
