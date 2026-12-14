@@ -6663,7 +6663,24 @@ export async function updateOrchestrationSession(
 ): Promise<{ session: OrchestrationSessionRecord; panes?: OrchestrationSessionArchivedPanes }> {
   const session = await requireOrchestrationSessionManager(services).update(selector, input);
   if (input.archived !== true) return { session };
+  await stopArchivedSessionAgent(commandRegistry, session);
   return { session, panes: await archiveSessionPanesWith(services, commandRegistry, session, selection) };
+}
+
+/**
+ * Stops an archived Session's own agent tabs, so an archived Session holds no memory. Waits for them to
+ * stop, so a restore right after (Undo) starts them again instead of racing the stop. A Session whose
+ * agent was not running gets no pause mark. A failure is logged: the Session is archived either way.
+ */
+async function stopArchivedSessionAgent(commandRegistry: PaneCommandRegistry, session: Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId'>): Promise<void> {
+  const paneId = session.internalSessionId;
+  if (!terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId))) return;
+  try {
+    const { failed } = await pausePanes(commandRegistry, [paneId], { at: new Date().toISOString(), by: 'manual' });
+    if (failed.length > 0) console.warn(`[Sessions] Archived Session ${session.id}, but ${failed.length} of its tabs did not stop: ${failed.map(item => item.error).join('; ')}`);
+  } catch (error) {
+    console.warn(`[Sessions] Archived Session ${session.id}, but its agent did not stop: ${reasonOf(error)}`);
+  }
 }
 
 /**
@@ -6740,7 +6757,7 @@ export async function archiveTodoSessionPanes(services: AppServices, commandRegi
     }
   }
   if (result.kept.length === 0) {
-    await manager.update({ sessionId }, { archived: true });
+    await stopArchivedSessionAgent(commandRegistry, await manager.update({ sessionId }, { archived: true }));
     result.sessionArchived = true;
   }
   return result;

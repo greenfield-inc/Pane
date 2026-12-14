@@ -115,7 +115,7 @@ import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeatu
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { AutoPauser } from '../services/autoPause';
-import { pausePanes, terminalPanelIdsOf } from '../services/panePause';
+import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
 import { LoopRepository } from '../services/loops/loopRepository';
 import { archiveLoopRun, prepareLoopSession, startLoopRun } from '../ipc/loops';
@@ -899,16 +899,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // A Session archived anywhere pauses the loops that send to it, so no run brings it back, and
-  // stops its own agent, so an archived Session holds no memory. Restoring it leaves the agent paused.
-  orchestrationSessionManager.on('archived', (sessionId: string) => {
-    loopManager.pauseForArchivedSession(sessionId);
-    const paneId = orchestrationSessionManager.approvalSessionRecord(sessionId)?.paneId;
-    if (!paneId || !terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId))) return;
-    void pausePanes(commandRegistry, [paneId], { at: new Date().toISOString(), by: 'manual' })
-      .then(({ failed }) => { if (failed.length > 0) logger.warn(`[Sessions] Archived Session ${sessionId}, but ${failed.length} of its tabs did not stop: ${failed.map(item => item.error).join('; ')}`); })
-      .catch(error => logger.warn(`[Sessions] Archived Session ${sessionId}, but its agent did not stop`, error instanceof Error ? error : undefined));
-  });
+  // A Session archived anywhere pauses the loops that send to it, so no run brings it back.
+  orchestrationSessionManager.on('archived', (sessionId: string) => { loopManager.pauseForArchivedSession(sessionId); });
   loopManager.start();
   autoPauser.sync();
   /** True only when the OS confirms the folder is not there; any other failure cannot tell. */
