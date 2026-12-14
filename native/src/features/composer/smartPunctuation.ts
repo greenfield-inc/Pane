@@ -24,13 +24,23 @@ export function straightenKeyboardEdit(previous: string, next: string): string {
   return before + straightenSmartPunctuation(typed) + after;
 }
 
+/** A one-line field's words as the phone has them, and what each of their characters was typed as. */
+export interface TypedText { text: string; meant: readonly string[] }
+
+export const plainText = (text: string): TypedText => ({ text, meant: text.split('') });
+
 /**
- * For names and searches, where a long dash, curly quotes and an ellipsis can be meant: only puts back
- * the hyphens iOS swapped for a long dash as the second one was typed. A pasted or picked dash stays.
+ * One more keyboard edit, with what it meant. A command gets its plain characters back. A name or a search
+ * can mean a long dash, curly quotes and an ellipsis: it only gets back the hyphens iOS swapped for a long
+ * dash as the second one was typed, and a pasted or picked dash stays.
+ * `bases` are the texts the phone may have had before; the one that takes the smallest edit is right.
  */
-export function restoreTypedHyphens(previous: string, next: string): string {
-  const { before, replaced, typed, after } = keyboardEdit(previous, next);
-  return /^-+$/.test(replaced) && typed.startsWith('—') ? `${before}--${typed.slice(1)}${after}` : next;
+export function typedEdit(kind: 'command' | 'name', bases: readonly TypedText[], next: string): TypedText {
+  const edits = bases.map(base => ({ base, ...keyboardEdit(base.text, next) }));
+  const { base, before, replaced, typed } = edits.reduce((best, edit) => (edit.replaced.length + edit.typed.length < best.replaced.length + best.typed.length ? edit : best));
+  const hyphens = /^-+$/.test(replaced) && typed.startsWith('—');
+  const meant = typed.split('').map((character, index) => (kind === 'command' ? straightenSmartPunctuation(character) : hyphens && index === 0 ? '--' : character));
+  return { text: next, meant: [...base.meant.slice(0, before.length), ...meant, ...base.meant.slice(before.length + replaced.length)] };
 }
 
 /** What one edit changed, found by trimming what both texts share at each end. */

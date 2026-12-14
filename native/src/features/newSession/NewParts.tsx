@@ -6,7 +6,7 @@ import { useTheme, type TypographyVariant } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
-import { restoreTypedHyphens, straightenKeyboardEdit } from '../composer/smartPunctuation';
+import { plainText, typedEdit, type TypedText } from '../composer/smartPunctuation';
 import { Focusable } from '../controller/Focusable';
 import { MachineMark } from '../machines/MachineMark';
 import type { Machine } from '../machines/machines';
@@ -106,6 +106,41 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   );
 }
 
+/** How long typing pauses before the field itself gets its hyphens back. */
+const TYPING_PAUSE_MS = 500;
+
+/**
+ * The words of a `code` field. `onChangeText` hears at once what was meant, but the field keeps what the phone
+ * put there until typing pauses: new text for a field in the middle of fast typing makes iOS lose the next letters.
+ */
+function useTypedWords(code: 'command' | 'name' | undefined, value: string | undefined, onChangeText: ((text: string) => void) | undefined) {
+  /**
+   * Several edits can come before the next draw, so each starts from the last one, not from what was drawn.
+   * `behind`: what can still be drawn from before it. Anything else drawn was not typed, such as a cleared field.
+   */
+  const last = useRef<{ typed: TypedText; meant: string; behind: string[] } | null>(null);
+  const [typing, setTyping] = useState<{ text: string; meant: string } | null>(null);
+  useEffect(() => {
+    if (!typing) return;
+    const paused = setTimeout(() => setTyping(null), TYPING_PAUSE_MS);
+    return () => clearTimeout(paused);
+  }, [typing]);
+  if (!code) return { value, onChangeText };
+  return {
+    value: typing && typing.meant === value ? typing.text : value,
+    onChangeText: (text: string) => {
+      const drawn = value ?? '';
+      const before = last.current;
+      const follows = before && (drawn === before.meant || before.behind.includes(drawn));
+      const typed = typedEdit(code, follows ? [before.typed, plainText(before.meant)] : [plainText(drawn)], text);
+      const meant = typed.meant.join('');
+      last.current = { typed, meant, behind: follows && drawn !== before.meant ? [...before.behind, before.meant] : [drawn] };
+      setTyping(meant === text ? null : { text, meant });
+      onChangeText?.(meant);
+    },
+  };
+}
+
 const AS_TYPED = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false, smartInsertDelete: false } as const;
 
 /**
@@ -118,13 +153,15 @@ const AS_TYPED = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false
 export function HintedField({ hint, frame, variant = 'body', style, code, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline'> & { hint: string | undefined; code?: 'command' | 'name'; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
   const theme = useTheme();
   const shown = input.value ? undefined : hint;
+  const words = useTypedWords(code, input.value, input.onChangeText);
   return (
     <View style={frame}>
       <TextInput
         accessibilityHint={shown === input.accessibilityLabel ? undefined : shown}
         selectionColor={theme.colors.accent}
         {...input}
-        {...(code ? { ...AS_TYPED, onChangeText: (next: string) => input.onChangeText?.((code === 'command' ? straightenKeyboardEdit : restoreTypedHyphens)(input.value ?? '', next)) } : null)}
+        {...(code ? AS_TYPED : null)}
+        {...words}
         // No lineHeight: iOS draws its text low with one, and cuts its bottom off.
         style={[theme.typography[variant], style, { lineHeight: undefined, color: theme.colors.text }]}
       />

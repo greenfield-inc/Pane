@@ -111,6 +111,7 @@ vi.mock('./PickerSheet', async original => {
 });
 
 const { default: NewRoute } = await import('@/app/new');
+const { HintedField } = await import('./NewParts');
 const { newSessionDraft, shownProblem, useNewDrafts } = await import('./newDrafts');
 
 const tap = { x: 100, y: 40 };
@@ -122,6 +123,8 @@ const projects = (active: number) => [1, 2].map(id => ({ id, name: `repo-${id}`,
 /** Whether New keeps Android's Back to itself; otherwise the stack closes it. */
 const backHeld = () => phone.backs.some(back => back());
 const settle = () => vi.advanceTimersByTimeAsync(50);
+/** Long enough after the last letter for a field to take its hyphens back. */
+const paused = () => vi.advanceTimersByTimeAsync(600);
 const sent = (channel: string) => phone.calls.filter(call => call.channel === channel);
 
 let client: QueryClient;
@@ -293,10 +296,10 @@ it('keeps a command and a name as they are typed', async () => {
   const command = () => phone.inputs['new-session-command'];
   expect(command()).toMatchObject(asTyped);
   command().onChangeText?.('claude -model “sonnet”');
-  await settle();
+  await paused();
   expect(command().value).toBe('claude -model "sonnet"');
   command().onChangeText?.('claude —model "sonnet"');
-  await settle();
+  await paused();
   expect(command().value).toBe('claude --model "sonnet"');
 });
 
@@ -312,8 +315,75 @@ it.each(['new-pane-name', 'new-pane-repo-sheet-search'])('keeps %s as it is type
   name().onChangeText?.('fix-login');
   await settle();
   name().onChangeText?.('fix—login');
-  await settle();
+  await paused();
   expect(name().value).toBe('fix--login');
+});
+
+// Text put in a field between two fast letters makes iOS lose the ones after it.
+it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])('leaves %s alone while letters still come fast, and loses none', async testID => {
+  open(testID === 'new-session-command' ? 'session' : 'pane');
+  for (const opens of testID === 'new-session-command' ? ['new-options', 'new-session-launch'] : ['new-pane-repo']) {
+    finger(opens, tap);
+    await settle();
+  }
+  const field = () => phone.inputs[testID];
+  const typed = 'fix -—login now'.split('');
+  let text = '';
+  // Two letters at a time reach the app before it draws again: both go to the same drawn field.
+  for (let index = 0; index < typed.length; index += 2) {
+    const drawnField = field();
+    for (const letter of typed.slice(index, index + 2)) {
+      // iOS swaps the first hyphen for the long dash.
+      text = letter === '—' ? `${text.slice(0, -1)}—` : text + letter;
+      drawnField.onChangeText?.(text);
+    }
+    await settle();
+    expect(field().value).toBe(text);
+  }
+  expect(text).toBe('fix —login now');
+  // A pause between two more hyphens: the field has its first two back by the second.
+  field().onChangeText?.('fix —login now-');
+  await paused();
+  expect(field().value).toBe('fix --login now-');
+  field().onChangeText?.('fix --login now—');
+  await paused();
+  expect(field().value).toBe('fix --login now--');
+});
+
+it('starts again from a field that something else emptied', async () => {
+  let empty = () => undefined as void;
+  function Field() {
+    const [value, setValue] = useState('');
+    empty = () => setValue('');
+    return createElement(HintedField, { testID: 'field', hint: undefined, code: 'name', value, onChangeText: setValue });
+  }
+  drawTouchable(createElement(Field));
+  const field = () => phone.inputs.field;
+  for (const text of ['-', '—']) {
+    field().onChangeText?.(text);
+    await settle();
+  }
+  await paused();
+  expect(field().value).toBe('--');
+  empty();
+  await settle();
+  expect(field().value).toBe('');
+  field().onChangeText?.('— pasted');
+  await paused();
+  expect(field().value).toBe('— pasted');
+});
+
+it('creates with what was typed, also before the field shows it', async () => {
+  open('pane');
+  await settle();
+  const name = () => phone.inputs['new-pane-name'];
+  name().onChangeText?.('fix-');
+  name().onChangeText?.('fix—');
+  name().onChangeText?.('fix—a');
+  await settle();
+  finger('new-pane-create', tap);
+  await settle();
+  expect(JSON.stringify(phone.calls.map(call => call.args))).toContain('fix--a');
 });
 
 it('shows all of what Use worktree explains', async () => {
