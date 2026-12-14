@@ -4,6 +4,7 @@
  * "N of M" from its found-in-page events.
  */
 import type { FindAdapter, FindMode, FindResult } from '../../find/findController';
+import { allowPageFocus } from '../../../services/pageFocusGuard';
 
 /** The parts of Electron's WebviewTag this adapter uses. */
 export interface FindableWebview {
@@ -91,6 +92,7 @@ export function createBrowserFindAdapter(deps: BrowserFindDeps): BrowserFindAdap
       }
     },
     restoreFocus() {
+      allowPageFocus();
       deps.getWebview()?.focus();
     },
     handleFoundInPage(result) {

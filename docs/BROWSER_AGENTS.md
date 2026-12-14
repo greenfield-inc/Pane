@@ -178,7 +178,10 @@ sign-ins; nothing is copied between computers.
 An agent's call never depends on what Pane's window is doing. The window can be minimized, covered,
 hidden, on a locked screen or a disconnected desktop session, showing another Pane or another
 computer, or closed: the call runs the same on Windows, macOS and Linux. The tab never comes
-forward and nothing takes focus.
+forward and nothing takes focus. Your typing stays where you are typing: when an agent's click
+(or the page focusing itself after it) would move keyboard focus into the page, Pane gives it back
+to your chat, terminal or reply box at once. Only your own click in the page, or your keys moving
+into it, puts focus there, and an agent's calls never take it out of a page you are in.
 
 - **A page that is already live** is the one the call uses: the tab's own view in the window, in
   view or kept in the background.

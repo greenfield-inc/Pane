@@ -6,7 +6,7 @@ import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
 import { getChatTabManager } from './services/chatTabs';
-import { syntheticInputInFlight } from './services/browser/pageDriver';
+import { pageMayKeepFocus, syntheticInputInFlight } from './services/browser/pageDriver';
 import { pageZoomer } from './services/browser/pageZoom';
 import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
@@ -883,6 +883,8 @@ async function createWindow() {
     else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
     return { success: true };
   });
+  // A page took the window's keyboard focus: the window gives it back unless the person put it there.
+  ipcMain.handle('browser-panel:page-took-focus', (_, wcId: number) => ({ success: true, keep: pageMayKeepFocus(wcId) }));
   ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
     try {
       if (!mainWindow) return { success: false, error: 'WebContents or window not found' };

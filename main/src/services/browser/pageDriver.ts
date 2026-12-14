@@ -192,6 +192,21 @@ export function agentInputInFlight(webContentsId: number): boolean {
   return drivers.get(webContentsId)?.isAgentInput() ?? false;
 }
 
+/** How long after the person's own click or key in a page it may take the window's keyboard focus. */
+const PERSON_FOCUS_MS = 1_000;
+
+/**
+ * Whether a page that just took the window's keyboard focus may keep it. Chromium moves the
+ * window's keyboard focus into a page when a click lands in it, or when the page focuses itself
+ * with the activation a click gave it: an agent's click too, which would take the person's typing
+ * from the chat or terminal beside it. So a page an agent drives keeps focus only right after the
+ * person's own click or key in it; a page no agent drives always does.
+ */
+export function pageMayKeepFocus(webContentsId: number, now = Date.now()): boolean {
+  const driver = drivers.get(webContentsId);
+  return !driver || driver.personDriving(PERSON_FOCUS_MS, now);
+}
+
 /**
  * Whether input arriving at this page now is synthetic: an agent's, or a person's sent from
  * another screen. Neither may raise the host's own menus or run Pane's shortcuts on the host.

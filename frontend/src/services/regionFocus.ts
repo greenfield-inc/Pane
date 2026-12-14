@@ -13,6 +13,7 @@
 import { create } from 'zustand';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useProfilesStore } from '../stores/profilesStore';
+import { allowPageFocus } from './pageFocusGuard';
 import { holdCursorThroughSwitch, machineSwitchInFlight, releaseSwitchCursorHold } from './switchCursorHold';
 import {
   SESSION_CURSOR_ATTRIBUTE,
@@ -180,6 +181,8 @@ function focusInside(container: HTMLElement): boolean {
   for (const selector of FOCUS_TARGETS) {
     const target = Array.from(scope.querySelectorAll<HTMLElement>(selector)).find(isShown);
     if (target) {
+      // The person moves into a page with these keys: it may keep the focus.
+      if (target.tagName === 'WEBVIEW') allowPageFocus();
       target.focus({ preventScroll: true });
       // A focused <webview> is the document's active element too.
       if (document.activeElement === target) return true;

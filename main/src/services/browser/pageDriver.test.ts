@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
-import { agentInputInFlight, ALLOWED_CDP_METHODS, PageDriver, type BrowserPageContents } from './pageDriver';
+import { agentInputInFlight, ALLOWED_CDP_METHODS, PageDriver, pageMayKeepFocus, type BrowserPageContents } from './pageDriver';
 
 /** What a capture or a cleared size waits for before it answers. */
 interface SlowAnswers { capture?: Promise<void>; clear?: Promise<void> }
@@ -295,5 +295,18 @@ describe('page driver', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('lets a page an agent drives keep the window\'s keyboard focus only right after the person\'s own click or key in it', () => {
+    const { page } = recordingPage();
+    Object.assign(page, { id: 77 });
+    // A page no agent drives is the person's to focus however they like.
+    expect(pageMayKeepFocus(page.id)).toBe(true);
+    const driver = new PageDriver(page);
+    // The agent's click (or the page's focus() after it) moved focus there: it goes back.
+    expect(pageMayKeepFocus(page.id)).toBe(false);
+    driver.notePersonInput(1_000_000);
+    expect(pageMayKeepFocus(page.id, 1_000_300)).toBe(true);
+    expect(pageMayKeepFocus(page.id, 1_002_000)).toBe(false);
   });
 });
