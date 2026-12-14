@@ -186,6 +186,58 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(machineRead).not.toHaveBeenCalled();
   });
 
+  // Runs and snapshot revisions are the host's clock, in ms, as a real host numbers them.
+  const RUN = 1_700_000_000_000;
+
+  /** Chat `rp` heard live and idle in run RUN; with `read`, a host read of it is held too. */
+  async function runningThere(read: boolean) {
+    const view = await shown(5, 3);
+    if (read) machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: peekAnswer({ ...chatAt(RUN, 3, 9), status: 'idle' }) }));
+    else machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));
+    hearView({ ...chatAt(RUN, 3), status: 'idle' });
+    await tick(2000);
+    expect(view.viewer.snapshot().view).toMatchObject({ generation: RUN, status: 'idle' });
+    machineRead.mockClear();
+    const mirrorSends = async (revision: number, chat: HostChat) => {
+      mirrorSession.mockResolvedValue({ ...snap('b', 'rp', revision, 0), chat });
+      view.useMachineMirrorStore.setState({ listings: listing({ b: revision }) });
+      await tick(2000);
+    };
+    return { ...view, mirrorSends };
+  }
+  const stopped = (count: number) => ({ ...chatAt(0, count, 4), status: 'stopped', problem: { code: 'exited', message: 'The agent exited with code 3.', next: 'Press Restart.' } });
+
+  it.each([['with', true], ['without', false]])('shows a chat that stopped when its host restarted, %s a host read held', async (_case, read) => {
+    const { viewer, mirrorSends } = await runningThere(read);
+    await mirrorSends(RUN + 60_000, stopped(3));
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped', problem: { code: 'exited' } });
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 0 });
+    expect(machineRead).not.toHaveBeenCalled();
+
+    // Started again there: a higher run, followed as any new one.
+    machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: peekAnswer({ ...chatAt(RUN + 90_000, 4), status: 'idle' }) }));
+    hearView({ ...chatAt(RUN + 90_000, 4), status: 'idle' });
+    await tick(2000);
+    expect(viewer.snapshot().view).toMatchObject({ generation: RUN + 90_000, status: 'idle' });
+    expect(viewer.snapshot().transcript?.messages).toHaveLength(4);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the stopped state when the restarted host can't read the chat's messages, keeping the ones held", async () => {
+    const { viewer, mirrorSends } = await runningThere(true);
+    // The mirror keeps the messages it had of the old run (`transcriptUnknown`).
+    await mirrorSends(RUN + 60_000, { ...stopped(3), transcript: chatAt(RUN, 3, 9).transcript });
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(viewer.snapshot().transcript?.messages).toHaveLength(3);
+  });
+
+  it.each([['with', true], ['without', false]])('a late copy from before the chat ran never replaces the run heard live, %s a host read held', async (_case, read) => {
+    const { viewer, mirrorSends } = await runningThere(read);
+    await mirrorSends(RUN - 1, stopped(2));
+    expect(viewer.snapshot().view).toMatchObject({ generation: RUN, status: 'idle' });
+    expect(viewer.snapshot().transcript?.messages).toHaveLength(3);
+  });
+
   it('a chat whose host no longer answers shows what is held and reads no more (reread loop)', async () => {
     const { remote, viewer } = await shown(5, 3);
     machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));
