@@ -1,6 +1,6 @@
-import { LegendList } from '@legendapp/list/react-native';
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useTheme } from '@/theme';
@@ -31,7 +31,7 @@ export interface PickerSheetProps {
   search?: { placeholder: string; match: (option: PickerOption, query: string) => boolean };
   /** Shown in place of the options when there are none. */
   empty?: string;
-  /** Under the options: why some are missing, or a field of the sheet's own. */
+  /** Under the options: why some are missing, or a field of the sheet's own. In large text it scrolls with them, or it would leave them no room. */
   footer?: ReactNode;
 }
 
@@ -45,7 +45,11 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
   const theme = useTheme();
   const { colors } = theme;
   const { height, fontScale } = useWindowDimensions();
+  const large = useLargeText();
   const textSize = useTextSizeKey();
+  const list = useRef<LegendListRef>(null);
+  const typingBelow = useRef(false);
+  const [belowHeight, setBelowHeight] = useState(0);
   const [query, setQuery] = useState('');
   const close = () => {
     setQuery('');
@@ -59,6 +63,8 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
   ]);
   const scale = Math.max(1, theme.uiScale * fontScale);
   const full = rows.reduce((sum, row) => sum + ('heading' in row ? HEADING : ROW) * scale, 0);
+  const below = typeof footer === 'string' ? <Text testID={`${testID}-note`} variant="footnote" tone="muted" style={styles.note}>{footer}</Text> : footer;
+  const scrollsBelow = large && rows.length > 0 && !!below;
   return (
     <ComposerSheet visible={visible} onClose={close} testID={testID}>
       <Fragment key={textSize}>
@@ -66,23 +72,30 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
         {search ? (
           <View style={[styles.search, { backgroundColor: colors.surfaceRaised, borderRadius: theme.radius.lg }]}>
             <Icon ios="magnifyingglass" android="search" size={16} />
-            <TextInput
-              testID={`${testID}-search`}
-              accessibilityLabel={search.placeholder}
-              value={query}
-              onChangeText={setQuery}
-              placeholder={search.placeholder}
-              placeholderTextColor={colors.textMuted}
-              selectionColor={colors.accent}
-              autoCapitalize="none"
-              autoCorrect={false}
-              // No lineHeight: iOS draws a field's text low with one, and cuts its bottom off.
-              style={[theme.typography.body, styles.searchInput, { lineHeight: undefined, color: colors.text }]}
-            />
+            <View style={styles.searchField}>
+              <TextInput
+                testID={`${testID}-search`}
+                accessibilityLabel={search.placeholder}
+                value={query}
+                onChangeText={setQuery}
+                selectionColor={colors.accent}
+                autoCapitalize="none"
+                autoCorrect={false}
+                // No lineHeight: iOS draws a field's text low with one, and cuts its bottom off.
+                style={[theme.typography.body, styles.searchInput, { lineHeight: undefined, color: colors.text }]}
+              />
+              {/* Not the field's own placeholder: iOS reuses a field with the hint at its old size after the text size changed. */}
+              {query ? null : (
+                <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.searchHint}>
+                  <Text testID={`${testID}-search-hint`} tone="muted" numberOfLines={1}>{search.placeholder}</Text>
+                </View>
+              )}
+            </View>
           </View>
         ) : null}
         {rows.length > 0 ? (
           <LegendList
+            ref={list}
             testID={`${testID}-list`}
             data={rows}
             extraData={selected}
@@ -90,7 +103,12 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
             estimatedItemSize={ROW}
             keyboardShouldPersistTaps="handled"
             // A list in a sheet needs a set height.
-            style={[styles.list, { height: Math.min(full, height * 0.5) }]}
+            style={[styles.list, { height: Math.min(full + (scrollsBelow ? belowHeight : 0), height * 0.5) }]}
+            // The keyboard makes the list shorter: the field being typed in stays in view.
+            onLayout={() => { if (typingBelow.current) void list.current?.scrollToEnd({ animated: false }); }}
+            ListFooterComponent={scrollsBelow ? (
+              <View testID={`${testID}-below`} onLayout={({ nativeEvent }) => setBelowHeight(nativeEvent.layout.height)} onFocus={() => { typingBelow.current = true; }} onBlur={() => { typingBelow.current = false; }}>{below}</View>
+            ) : undefined}
             renderItem={({ item }) => ('heading' in item
               ? <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
               : <Option testID={`${testID}-${item.option.key}`} option={item.option} selected={item.option.key === selected} onPress={() => {
@@ -102,7 +120,7 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
         ) : (
           <Text testID={`${testID}-empty`} variant="subhead" tone="secondary" style={styles.note}>{needle ? `Nothing matches “${query.trim()}”.` : empty ?? ''}</Text>
         )}
-        {typeof footer === 'string' ? <Text testID={`${testID}-note`} variant="footnote" tone="muted" style={styles.note}>{footer}</Text> : footer}
+        {scrollsBelow ? null : below}
       </Fragment>
     </ComposerSheet>
   );
@@ -138,7 +156,9 @@ function Option({ option, selected, onPress, testID }: { option: PickerOption; s
 const styles = StyleSheet.create({
   title: { textAlign: 'center', paddingHorizontal: 16, paddingBottom: 10 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 6, paddingHorizontal: 12, minHeight: 44 },
-  searchInput: { flex: 1, paddingVertical: 8 },
+  searchField: { flex: 1 },
+  searchInput: { paddingVertical: 8 },
+  searchHint: { ...StyleSheet.absoluteFill, justifyContent: 'center' },
   list: { flexGrow: 0, flexShrink: 1 },
   heading: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4 },
   option: { minHeight: ROW, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 8 },

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createContext, createElement, use, useImperativeHandle, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
-import type { TextInputProps } from 'react-native';
+import { createContext, createElement, use, useImperativeHandle, useState, useSyncExternalStore, type ReactElement, type ReactNode, type Ref } from 'react';
+import type { LayoutChangeEvent, TextInputProps, ViewProps } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError, type ConnectionNotice } from '@shared/remoteClient';
@@ -21,6 +21,8 @@ const phone = vi.hoisted(() => ({
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+  /** A sheet's list: its height, and what scrolls at its end. */
+  list: {} as { height?: number; laidOut?: () => void; below?: ViewProps },
   /** Every line of text New drew. */
   said: [] as unknown[], others: [] as Partial<Machine>[],
   send(_machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
@@ -48,7 +50,13 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({}) }));
 vi.mock('@legendapp/list/react-native', () => ({
-  LegendList: ({ data, renderItem }: { data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode }) => data.map(item => createElement('RCTView', { key: item.key }, renderItem({ item }))),
+  LegendList: ({ ref, data, renderItem, style, onLayout, ListFooterComponent }: {
+    ref?: Ref<object>; data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode; style: object[]; onLayout?: () => void; ListFooterComponent?: ReactElement<ViewProps>;
+  }) => {
+    useImperativeHandle(ref, () => ({ scrollToEnd: () => { phone.ends += 1; } }));
+    phone.list = { height: Object.assign({}, ...style).height, laidOut: onLayout, below: ListFooterComponent?.props };
+    return [...data.map(item => createElement('RCTView', { key: item.key }, renderItem({ item }))), ListFooterComponent ? createElement('RCTView', { key: 'below' }, ListFooterComponent) : null];
+  },
 }));
 vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => Promise.resolve(null), setItem: () => Promise.resolve() } }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, radius: {}, typography: { body: { lineHeight: 22 }, rowTitle: { lineHeight: 22 } }, uiScale: 1 }) }));
@@ -133,7 +141,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], said: [], others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -245,6 +253,22 @@ it('gives no one-line field a lineHeight', async () => {
   expect(lineHeight('new-pane-name')).toBeUndefined();
 });
 
+// iOS reuses a native field, and its own placeholder keeps the size it had before the text size changed.
+it('draws a search\'s hint as text of its own, gone once something is typed', async () => {
+  open('pane');
+  finger('new-pane-repo', tap);
+  await settle();
+  const search = () => phone.inputs['new-pane-repo-sheet-search'];
+  expect(search()).toMatchObject({ value: '', accessibilityLabel: 'Search repositories' });
+  expect(search().placeholder).toBeUndefined();
+  expect(phone.said).toContain('Search repositories');
+  phone.said = [];
+  search().onChangeText?.('repo');
+  await settle();
+  expect(search().value).toBe('repo');
+  expect(phone.said).not.toContain('Search repositories');
+});
+
 it('shows all of what Use worktree explains', async () => {
   open('pane');
   finger('new-options', tap);
@@ -321,6 +345,40 @@ describe('in the largest text', () => {
     expect(drawn('new-blocked')).toBe(true);
     phone.grew?.();
     expect(phone.ends).toBe(0);
+  });
+
+  it('scrolls a sheet\'s note with its list, so the note doesn\'t take the list\'s room', async () => {
+    phone.reads['chat-tab:profiles'] = { profiles: [], error: 'Profiles is off on this computer.' };
+    open('session');
+    finger('new-session-to', tap);
+    await settle();
+    // In normal text it stays in view under the list.
+    expect(phone.list.below).toBeUndefined();
+    expect(phone.said).toContain('MacBook: Profiles is off on this computer.');
+    phone.said = [];
+    await resize(LARGEST);
+    expect(phone.list.below).toBeDefined();
+    expect(phone.said).toContain('MacBook: Profiles is off on this computer.');
+  });
+
+  it('gives a short list room for what is below it, and keeps a field there in view above the keyboard', async () => {
+    open('session');
+    await resize(LARGEST);
+    finger('new-options', tap);
+    await settle();
+    finger('new-session-launch', tap);
+    await settle();
+    const before = phone.list.height ?? 0;
+    // SAFETY: all the sheet reads of it.
+    phone.list.below?.onLayout?.({ nativeEvent: { layout: { height: 150 } } } as LayoutChangeEvent);
+    await settle();
+    expect(phone.list.height).toBe(before + 150);
+    phone.list.laidOut?.();
+    expect(phone.ends).toBe(0);
+    // SAFETY: the sheet reads nothing of it.
+    phone.list.below?.onFocus?.({} as never);
+    phone.list.laidOut?.();
+    expect(phone.ends).toBe(1);
   });
 
   it('draws New again when the size changes, with everything written and picked kept', async () => {
