@@ -38,7 +38,7 @@ import * as wslUtils from '../utils/wslUtils';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { agentTerminalCommand } from '../../../shared/agents';
 import { sessionIsUnread } from '../../../shared/sessionUnread';
-import { createReplyProbe } from './sessionReply';
+import { createReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor, TranscriptLocator } from './agentTranscript';
 
 const liveStates = new Map<string, AgentState>();
@@ -542,8 +542,12 @@ describe('OrchestrationSessionManager', () => {
 
     it('moves a plain Session to the new agent\'s plain profile when its agent changes', async () => withChatTabs(async fixture => {
       const created = await fixture.manager.create({ name: 'Changes agent', agent: 'claude' });
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+      await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true, turnText: 'Old Claude message' });
+      expect((await fixture.manager.update({ sessionId: created.session.id }, { name: 'Renamed' })).latestMessage?.text).toBe('Old Claude message');
       const updated = await fixture.manager.update({ sessionId: created.session.id }, { agent: 'codex' });
       expect(updated.agentProfile).toEqual({ ref: 'pane/codex', hash: 'hash-pane' });
+      expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage).toBeUndefined();
     }));
 
     describe('Switch and Reload profile', () => {
@@ -565,7 +569,10 @@ describe('OrchestrationSessionManager', () => {
         const port = chatTabs();
         fixture.manager.attachChatTabs(port);
         const created = await fixture.manager.create({ name: 'Planner', agent: 'claude' });
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true, turnText: 'Old Claude message' });
         const switched = await switchTo(fixture, created.session.id, 'greenfield/orchestrator', 'kept');
+        expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage?.text).toBe('Old Claude message');
         expect(switched).toMatchObject({ effect: 'kept', previous: { agent: 'claude', ref: 'pane/claude' }, session: { agent: 'claude', agentProfile: { ref: 'greenfield/orchestrator', hash: 'hash-greenfield' } } });
         expect(port.relaunch).toHaveBeenCalledWith(created.panel.id, { launch: expect.objectContaining({ kind: 'profile', profile: 'greenfield/orchestrator' }), divider: 'Switched to Greenfield orchestrator · conversation kept' });
         expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.activity.at(-1)?.message).toBe('Switched to Greenfield orchestrator · conversation kept.');
@@ -581,12 +588,17 @@ describe('OrchestrationSessionManager', () => {
         const port = chatTabs();
         fixture.manager.attachChatTabs(port);
         const created = await fixture.manager.create({ name: 'Crosses agents', agent: 'claude' });
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
+        await fixture.manager.notifyLiveActivity(created.panel.id, 'idle', { turnEndedWithText: true, turnText: 'Old Claude message' });
+        expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage?.text).toBe('Old Claude message');
         // A reply in progress must end first: the other agent gets the transcript as it stands.
         port.replying.mockReturnValueOnce(true);
         await expect(switchTo(fixture, created.session.id, 'greenfield/product-researcher', 'new-conversation')).rejects.toMatchObject({ code: 'SESSION_PROFILE_BUSY' });
         expect(port.exportConversation).not.toHaveBeenCalled();
         const switched = await switchTo(fixture, created.session.id, 'greenfield/product-researcher', 'new-conversation');
         expect(switched).toMatchObject({ effect: 'new-conversation', session: { agent: 'codex', launchCommand: '', agentProfile: { ref: 'greenfield/product-researcher' } } });
+        // No Codex tab existed to say it left a conversation, so the switch itself drops the message.
+        expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage).toBeUndefined();
         expect(port.exportConversation).toHaveBeenCalledWith(created.panel.id);
         const codexPanel = panelManager.getPanel(switched.session.panelIds.codex);
         expect(codexPanel?.type).toBe('chat');
@@ -3307,7 +3319,7 @@ describe('OrchestrationSessionManager', () => {
       const worker = createPanel('unread-worker-terminal', pane.id);
       await seedPanel(worker);
       await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id, panelIds: [worker.id] });
-      const probe = vi.fn(async () => true);
+      const probe = vi.fn(async () => ({ replied: true }));
       fixture.manager.setReplyProbe({ turnEnded: probe });
 
       await fixture.manager.notifyLiveActivity(worker.id, 'working');
@@ -3338,7 +3350,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('takes a chat turn\'s own evidence from its end, without reading anything back', async () => {
       const { fixture, created, record } = await fixtureWithSession('Chat turns');
-      const probe = vi.fn(async () => true);
+      const probe = vi.fn(async () => ({ replied: true }));
       fixture.manager.setReplyProbe({ turnEnded: probe });
 
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
@@ -3351,10 +3363,93 @@ describe('OrchestrationSessionManager', () => {
       expect(probe).not.toHaveBeenCalled();
     });
 
+    describe('latest message', () => {
+      const turn = async (fixture: ReturnType<typeof createFixture>, panelId: string, evidence?: { turnEndedWithText: boolean; turnText?: string; turnCutOff?: boolean }) => {
+        await fixture.manager.notifyLiveActivity(panelId, 'working');
+        await fixture.manager.notifyLiveActivity(panelId, 'idle', evidence);
+      };
+      /** The Session as a summary list sends it, which is what a phone reads. */
+      const listed = async (manager: OrchestrationSessionManager, id: string) =>
+        (await manager.list(SESSION_LIST_SUMMARY)).sessions.find(session => session.id === id)!;
+
+      it('keeps a chat turn\'s reply as plain text, through later turns without one', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-26T10:00:00.000Z') });
+        const { fixture, created } = await fixtureWithSession('Chat lead');
+        const id = created.session.id;
+        expect(await listed(fixture.manager, id)).not.toHaveProperty('latestMessage');
+        const changed = vi.fn();
+        fixture.manager.on('changed', changed);
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: '## Done\n\n**PR [#12](https://example.com)** is green.' });
+        const expected = { text: 'Done PR #12 is green.', at: '2026-11-26T10:00:00.000Z' };
+        expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
+        expect(changed).toHaveBeenCalledWith({ sessionId: id, kind: 'idle' });
+
+        vi.setSystemTime(new Date('2026-11-26T10:05:00.000Z'));
+        await turn(fixture, created.panel.id, { turnEndedWithText: false });
+        expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
+      });
+
+      it('keeps a terminal turn\'s reply, also one the person saw arrive, which stays read', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Terminal lead');
+        let answer: ((value: TurnReply) => void) | undefined;
+        fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
+        const ended = turn(fixture, created.panel.id);
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        await fixture.manager.notifyViewed(created.internalSession.id);
+        const changed = vi.fn();
+        fixture.manager.on('changed', changed);
+        answer?.({ replied: true, text: 'The build is **green**.' });
+        await ended;
+
+        expect((await listed(fixture.manager, created.session.id)).latestMessage?.text).toBe('The build is green.');
+        expect(changed).toHaveBeenCalledWith({ sessionId: created.session.id, kind: 'replied' });
+        expect(sessionIsUnread(await record())).toBe(false);
+        expect((await record()).agentRepliedAt).toBeUndefined();
+      });
+
+      it('keeps the last finished message when a chat or terminal reply is cut off, which still counts as unread', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Stopped lead');
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'QA passed.' });
+        const finished = (await listed(fixture.manager, created.session.id)).latestMessage;
+        await fixture.manager.notifyViewed(created.internalSession.id);
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'Thinking', turnCutOff: true });
+        expect(sessionIsUnread(await record())).toBe(true);
+        expect((await record()).latestMessage).toEqual(finished);
+
+        await fixture.manager.notifyViewed(created.internalSession.id);
+        fixture.manager.setReplyProbe({ turnEnded: async () => ({ replied: true, cutOff: true }) });
+        await turn(fixture, created.panel.id);
+        expect(sessionIsUnread(await record())).toBe(true);
+        expect((await record()).latestMessage).toEqual(finished);
+      });
+
+      it('is dropped when the lead\'s chat moves to another conversation, leaving unread alone', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Cleared lead');
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'Old news.' });
+        const changed = vi.fn();
+        fixture.manager.on('changed', changed);
+        await fixture.manager.forgetLatestMessage('some-other-tab');
+        expect(changed).not.toHaveBeenCalled();
+        await fixture.manager.forgetLatestMessage(created.panel.id);
+        expect(await listed(fixture.manager, created.session.id)).not.toHaveProperty('latestMessage');
+        expect(changed.mock.calls).toEqual([[{ sessionId: created.session.id, kind: 'cleared' }]]);
+        expect(sessionIsUnread(await record())).toBe(true);
+      });
+
+      it('is absent once the newest reply is one Pane cannot read', async () => {
+        const { fixture, created, record } = await fixtureWithSession('Unreadable lead');
+        await turn(fixture, created.panel.id, { turnEndedWithText: true, turnText: 'Readable.' });
+        fixture.manager.setReplyProbe({ turnEnded: async () => ({ replied: true }) });
+        await turn(fixture, created.panel.id);
+        expect(sessionIsUnread(await record())).toBe(true);
+        expect(await listed(fixture.manager, created.session.id)).not.toHaveProperty('latestMessage');
+      });
+    });
+
     it('does not stamp a terminal turn that ended without a message, and does stamp the next one that ends with text', async () => {
       const { fixture, created, record } = await fixtureWithSession('Quiet turns');
       let visibleText = false;
-      fixture.manager.setReplyProbe({ turnEnded: async () => visibleText });
+      fixture.manager.setReplyProbe({ turnEnded: async () => ({ replied: visibleText }) });
 
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
       await fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
@@ -3389,14 +3484,14 @@ describe('OrchestrationSessionManager', () => {
 
     it('lets a view win over a reply still being checked: the person saw the turn end', async () => {
       const { fixture, created, record } = await fixtureWithSession('Seen while checking');
-      let answer: ((value: boolean) => void) | undefined;
-      fixture.manager.setReplyProbe({ turnEnded: () => new Promise<boolean>(resolve => { answer = resolve; }) });
+      let answer: ((value: TurnReply) => void) | undefined;
+      fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
 
       await fixture.manager.notifyLiveActivity(created.panel.id, 'working');
       const ended = fixture.manager.notifyLiveActivity(created.panel.id, 'idle');
       await vi.waitFor(() => expect(answer).toBeDefined());
       await fixture.manager.notifyViewed(created.internalSession.id);
-      answer?.(true);
+      answer?.({ replied: true });
       await ended;
       expect(sessionIsUnread(await record())).toBe(false);
     });

@@ -672,6 +672,18 @@ clock never decides: a reply in the same second as a view, or after the clock
 was set back, still reads right. The mark survives a restart and reads the same
 in This Mac and All machines.
 
+The same check gives each Session its latest message: `latestMessage` on the
+record, `{ text, at }`, in summary lists too. `text` is the start of the last
+message the Session's own agent finished, as one line of plain text with the
+Markdown removed, at most 160 characters; `at` is when that turn ended. Pane saves
+it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
+that ends without a message leaves it as it was, and so does one cut off partway
+(Stop, Esc, a crash or an error), even when it counts as unread. It is absent
+until the agent's first message, after a message from a terminal agent whose
+transcript Pane can't read, once a chat moves to another conversation (`/clear`,
+`/resume`, or a profile change that starts a new one), and once the Session
+changes to another agent.
+
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
 is saved on the computer you are looking from, not on any machine it shows: two

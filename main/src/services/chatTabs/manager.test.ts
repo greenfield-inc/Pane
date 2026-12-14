@@ -255,8 +255,9 @@ describe('chat tab manager', () => {
   });
 
   it('says, as the turn ends, whether it ended with text the person can read, whatever started it (T-117 D-1)', { timeout: 30_000 }, async () => {
-    const statuses: PanelAgentStatusEvent[] = [];
-    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    const statuses: Array<PanelAgentStatusEvent & { turnText?: string }> = [];
+    const send = vi.fn();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event), send });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     const endOf = async (operationId: string, text: string) => {
@@ -270,11 +271,40 @@ describe('chat tab manager', () => {
     // A Pane line starts the turn; the agent answers in words.
     expect((await endOf('op-1', '[From Pane, Workers] T-12 reported ready'))?.turnEndedWithText).toBe(true);
     // A watcher wake answered with tool calls only.
-    expect((await endOf('op-2', 'quiet'))?.turnEndedWithText).toBe(false);
+    const quiet = await endOf('op-2', 'quiet');
+    expect(quiet?.turnEndedWithText).toBe(false);
+    expect(quiet?.turnText).toBeUndefined();
     // Progress text before a tool call is not how the turn ended.
     expect((await endOf('op-3', 'progress'))?.turnEndedWithText).toBe(false);
     // The next reply in words counts again, though the turn marker rows sit between them.
-    expect((await endOf('op-4', 'hello'))?.turnEndedWithText).toBe(true);
+    const worded = await endOf('op-4', 'hello');
+    expect(worded?.turnEndedWithText).toBe(true);
+    // The host gets the text; the status every client gets does not carry it.
+    expect(worded?.turnText).toBe('You said: hello');
+    const sent = send.mock.calls.filter(([channel]) => channel === 'panel:agentStatus').map(([, event]) => event);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const event of sent) expect(event).not.toHaveProperty('turnText');
+  });
+
+  it('marks a reply that Stop or a crash cut off, and not the next whole one', { timeout: 30_000 }, async () => {
+    const statuses: Array<PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean }> = [];
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    // Starting the agent reads as working, then idle.
+    statuses.length = 0;
+    const ended = () => statuses.filter(event => event.turnEndedWithText !== undefined);
+    manager.send('p1', { operationId: 'op-1', text: 'slow' });
+    await expect.poll(() => replyText(manager.view('p1'))).toContain('.');
+    await manager.cancel('p1');
+    await expect.poll(() => ended().length).toBe(1);
+    expect(ended()[0]).toMatchObject({ turnEndedWithText: true, turnCutOff: true });
+    manager.send('p1', { operationId: 'op-2', text: 'hello' });
+    await expect.poll(() => ended().length).toBe(2);
+    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello' });
+    manager.send('p1', { operationId: 'op-3', text: 'crash' });
+    await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('failed');
+    expect(ended().slice(2).filter(event => event.turnEndedWithText && !event.turnCutOff)).toEqual([]);
   });
 
   it('passes a picked Session reference to the agent alongside the visible message', async () => {
@@ -1300,12 +1330,15 @@ describe('chat tab manager', () => {
   });
 
   it('shows nothing of the old conversation while /clear starts a fresh one', async () => {
-    const { manager, store, directory } = harness();
+    const onConversationChanged = vi.fn();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onConversationChanged });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     manager.send('p1', { operationId: 'a', text: 'hello' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+    expect(onConversationChanged).not.toHaveBeenCalled();
     const clearing = manager.clear('p1');
+    await expect.poll(() => onConversationChanged.mock.calls).toEqual([['p1']]);
     await expect.poll(() => manager.view('p1', 0, false).status).toBe('starting');
     expect(manager.view('p1', 200, false).transcript).toBeUndefined();
     await clearing;
