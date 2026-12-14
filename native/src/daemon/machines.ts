@@ -75,6 +75,16 @@ export function useMachineCommand() {
   };
 }
 
+/**
+ * For a create that has to be found again when its answer is lost (`createSurely`): `send` always
+ * carries the caller's own request id, on the machine the phone is on too, where the live
+ * connection would use one nobody else knows. `whenConnected` waits for that live connection.
+ */
+export function useRepeatableCommand(machine: RemotePaneConnectionProfile): { send: MachineCommand; whenConnected?: (timeoutMs: number) => Promise<void> } {
+  const { profile: current, client } = useDaemon();
+  return { send: sendToMachine, whenConnected: machine.id === current.id ? timeoutMs => client.whenConnected(timeoutMs) : undefined };
+}
+
 /** How `useMachineCommand` and `sendToMachine` are called. */
 export type MachineCommand = typeof sendToMachine;
 

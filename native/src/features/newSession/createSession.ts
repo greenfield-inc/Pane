@@ -10,6 +10,7 @@ import type { MachineCommand } from '@/daemon/machines';
 import type { ChatDraftAddition } from '../chatTab/chatDraftAdditions';
 import { chatSendRequest, type ChatDraftImage } from '../chatTab/chatComposer';
 import type { Attempt } from './attempt';
+import { createSurely } from './sureCreate';
 
 export type CreatedSession = OrchestrationSessionView<{ id: string; name: string }>;
 
@@ -54,15 +55,17 @@ export async function createSession({ input, name, defaultName, text, images, op
   }
 }
 
-/** The two requests `createSession` makes of a computer. */
-export function sessionRequests(command: MachineCommand, profile: RemotePaneConnectionProfile, name: string, attempt: Attempt, timeoutMs: number) {
+/** The two requests `createSession` makes of a computer: the create through `createSurely`, the message through `command`. */
+export function sessionRequests({ command, profile, name, attempt, timeoutMs, ...sure }: {
+  command: MachineCommand;
+  profile: RemotePaneConnectionProfile;
+  name: string;
+  attempt: Attempt;
+  timeoutMs: number;
+} & Pick<Parameters<typeof createSurely>[0], 'before' | 'send' | 'whenConnected'>) {
   return {
     operationId: attempt.id,
-    create: (input: OrchestrationSessionCreateInput) => command<CreatedSession>(
-      profile, 'orchestration-sessions:create', [input, { chatTabs: true, chatAgents: true }],
-      `The connection dropped before ${name} answered. Check its Sessions before trying again: the Session may already exist, and trying again can make a second one.`,
-      timeoutMs, `${attempt.id}-create`,
-    ),
+    create: (input: OrchestrationSessionCreateInput) => createSurely({ profile, name, input, attempt, timeoutMs, ...sure }),
     send: async (panelId: string, request: ChatTabSend) => {
       const receipt = await command<AgentChatReceipt>(profile, 'chat-tab:send', [panelId, request], `${name} didn’t confirm the message.`, timeoutMs, `${attempt.id}-message`);
       if (receipt?.state === 'failed') throw new Error(receipt.error ?? `${name} refused the message`);

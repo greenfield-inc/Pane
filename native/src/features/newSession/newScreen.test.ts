@@ -1,8 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, useState, type ReactNode } from 'react';
+import type { TextInputProps } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ConnectionNotice } from '@shared/remoteClient';
+
+import type { Machine } from '@/features/machines/machines';
 import { drawn, drawTouchable, finger } from '@/testing/touch';
+
+import type { ListRowProps } from '@/ui/ListRow';
 
 import type { NewComposerProps } from './NewComposer';
 import type { PickerSheetProps } from './PickerSheet';
@@ -11,11 +17,15 @@ type Call = { channel: string; args: unknown[]; answer: (value: unknown) => void
 /** The phone around New: what it read, what it sent, and where it went. */
 const phone = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session',
-  composer: undefined as unknown, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+  composer: undefined as unknown, inputs: {} as Record<string, TextInputProps>, rows: {} as Record<string, ListRowProps>,
+  machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+  send(_machine: unknown, channel: string, args: unknown[]): Promise<unknown> {
+    return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, args, answer }); });
+  },
 }));
 
 vi.mock('react-native', async () => ({
-  View: 'RCTView', ScrollView: 'RCTView', TextInput: () => null, Pressable: (await import('@/testing/touch')).Pressable,
+  View: 'RCTView', ScrollView: 'RCTView', TextInput: (props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, Pressable: (await import('@/testing/touch')).Pressable,
   Switch: ({ testID, value, onValueChange }: { testID: string; value: boolean; onValueChange: (value: boolean) => void }) => createElement('RCTView', { testID, onTouchEnd: () => onValueChange(!value) }),
   Alert: { alert: () => undefined }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
   useWindowDimensions: () => ({ height: 800, fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
@@ -31,13 +41,13 @@ vi.mock('@legendapp/list/react-native', () => ({
   LegendList: ({ data, renderItem }: { data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode }) => data.map(item => createElement('RCTView', { key: item.key }, renderItem({ item }))),
 }));
 vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => Promise.resolve(null), setItem: () => Promise.resolve() } }));
-vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, radius: {}, typography: {}, uiScale: 1 }) }));
+vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, radius: {}, typography: { body: { lineHeight: 22 }, rowTitle: { lineHeight: 22 } }, uiScale: 1 }) }));
 vi.mock('@/ui', async () => {
   const { Pressable } = await import('@/testing/touch');
   const Inside = ({ children }: { children?: ReactNode }) => children;
   const button = ({ testID, onPress, disabled, trailing }: { testID?: string; onPress?: () => void; disabled?: boolean; trailing?: ReactNode }) => createElement(Pressable, { testID, onPress, disabled }, typeof trailing === 'string' ? null : trailing);
   return {
-    Button: button, ListRow: button, Text: () => null, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
+    Button: button, ListRow: (props: ListRowProps) => { phone.rows[props.testID ?? props.title] = props; return button(props); }, Text: () => null, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
     ListSection: Inside, KeyboardAvoider: Inside, Segments: () => null, pageStyle: () => ({}), pressedOpacity: () => 1, failureHaptic: () => undefined, toastFailure: () => undefined,
   };
 });
@@ -46,16 +56,16 @@ vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/daemon/machines', () => ({
   CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 1,
   useMachineQuery: (_machine: unknown, channel: string) => ({ data: phone.reads[channel], error: null, isPending: false, isError: false, refetch: () => undefined }),
-  useMachineCommand: () => (_machine: unknown, channel: string, args: unknown[]) => (channel in phone.reads
-    ? Promise.resolve(phone.reads[channel])
-    : new Promise(answer => { phone.calls.push({ channel, args, answer }); })),
+  useMachineCommand: () => phone.send,
+  useRepeatableCommand: () => ({ send: phone.send }),
 }));
 vi.mock('@/features/controller/FocusScope', () => ({ FocusScope: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/machines/MachineMark', () => ({ MachineMark: () => null }));
 vi.mock('@/features/machines/useMachines', () => ({
-  useMachines: () => [{ key: 'mac', name: 'MacBook', os: 'macOS', slot: 0, state: 'solid', status: 'Connected', current: true, selectable: true, readOnly: false, profile: { id: 'mac', label: 'MacBook' } }],
+  useMachines: () => [{ key: 'mac', name: 'MacBook', os: 'macOS', slot: 0, state: 'solid', status: 'Connected', current: true, selectable: true, readOnly: false, profile: { id: 'mac', label: 'MacBook' }, ...phone.machine }],
 }));
+vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ notice: phone.notice, retry: () => { phone.retries += 1; } }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
 vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false, sessionViewArgs: (id: string) => [id] }));
 vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
@@ -108,7 +118,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], went: [], sheets: {}, composer: undefined,
+    calls: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -164,6 +174,69 @@ describe('New, on Pane', () => {
     finger('new-cancel', tap);
     expect(phone.went).toEqual(['back']);
   });
+});
+
+describe('a Pane\'s name', () => {
+  it('is suggested as a hint that typing replaces, and that an empty field uses', async () => {
+    open('pane');
+    await settle();
+    const field = () => phone.inputs['new-pane-name'];
+    const suggested = field().placeholder;
+    expect(field().value).toBe('');
+    expect(suggested).toMatch(/^main/);
+    field().onChangeText?.('summer-pictures');
+    await settle();
+    expect(field().value).toBe('summer-pictures');
+    field().onChangeText?.('');
+    await settle();
+    finger('new-pane-create', tap);
+    await settle();
+    expect(sent('runpane:panes:create')).toMatchObject([{ args: [{ panes: [{ name: suggested }] }] }]);
+  });
+});
+
+describe('once the phone stopped trying to reach the computer', () => {
+  it('says so and offers Retry, as Home does', async () => {
+    Object.assign(phone, { machine: { state: 'dimmed', status: 'Offline' }, notice: { message: "Can't reach MacBook.", canRetry: true } });
+    open('session');
+    await settle();
+    expect(composer().blocked).toBe(true);
+    finger('new-blocked-action', tap);
+    expect(phone.retries).toBe(1);
+  });
+});
+
+// iOS draws a one-line field's text low when it has a lineHeight, and cuts its bottom off.
+it('gives no one-line field a lineHeight', async () => {
+  const lineHeight = (testID: string) => Object.assign({}, ...[phone.inputs[testID].style].flat(5).filter(Boolean)).lineHeight;
+  open('pane');
+  finger('new-pane-repo', tap);
+  await settle();
+  expect(phone.inputs).toHaveProperty('new-pane-repo-sheet-search');
+  expect(lineHeight('new-pane-repo-sheet-search')).toBeUndefined();
+  expect(lineHeight('new-pane-name')).toBeUndefined();
+});
+
+it('shows all of what Use worktree explains', async () => {
+  open('pane');
+  finger('new-options', tap);
+  await settle();
+  expect(phone.rows['Use worktree'].subtitleLines).toBe(0);
+});
+
+it('shows a profile\'s own launch as a fact, not as something to pick', async () => {
+  phone.reads['chat-tab:profiles'] = { profiles: [{ ref: 'studio/planner', title: 'Planner', harness: 'claude', harnesses: ['claude'] }] };
+  open('session');
+  await settle();
+  const choice = sheet('new-session-to-sheet').options.find(option => option.key.startsWith('profile:'));
+  expect(choice).toBeDefined();
+  expect(phone.rows).not.toHaveProperty('new-session-launch');
+  sheet('new-session-to-sheet').onPick(choice?.key ?? '');
+  await settle();
+  finger('new-options', tap);
+  await settle();
+  expect(phone.rows['new-session-launch']).toMatchObject({ value: 'From the profile' });
+  expect(phone.rows['new-session-launch'].trailing).toBeUndefined();
 });
 
 describe('New, on Session', () => {

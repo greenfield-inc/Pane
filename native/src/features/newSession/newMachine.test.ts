@@ -29,10 +29,24 @@ describe('where New starts', () => {
   });
 });
 
-it('says why a machine can\'t take it now', () => {
-  expect(machineBlocked(here)).toBeUndefined();
-  expect(machineBlocked(machine('mini', { state: 'pulsing' }))).toBe('Reconnecting to mini…');
-  expect(machineBlocked(machine('mini', { state: 'dimmed' }))).toContain('mini is offline');
+describe('why a machine can\'t take it now', () => {
+  const gaveUp = { message: "Can't reach here.", canRetry: true };
+  const off = machine('here', { current: true, state: 'dimmed' });
+  it('says nothing while it can, and only waits while it reconnects', () => {
+    expect(machineBlocked(here, { notice: null, locked: false })).toBeUndefined();
+    expect(machineBlocked({ ...off, state: 'pulsing' }, { notice: null, locked: false })).toEqual({ message: 'Reconnecting to here…', canRetry: false });
+  });
+  it('offers Home\'s Retry once the phone stopped trying, and not for a computer that removed it', () => {
+    expect(machineBlocked(off, { notice: gaveUp, locked: false })).toEqual({ message: "Can't reach here. You can pick another computer.", canRetry: true });
+    expect(machineBlocked(off, { notice: { message: 'here removed this device.', canRetry: false }, locked: false })?.canRetry).toBe(false);
+  });
+  it('names no other computer while the picks are locked', () => {
+    expect(machineBlocked(off, { notice: gaveUp, locked: true })?.message).toBe("Can't reach here.");
+    expect(machineBlocked(machine('mini', { state: 'dimmed' }), { notice: gaveUp, locked: true })).toEqual({ message: 'mini is offline.', canRetry: false });
+  });
+});
+
+it('says how a machine is connected in Run on', () => {
   expect(machineDetail(machine('mini', { readOnly: true }), 'mini')).toContain('Read only');
   expect(machineDetail(last, 'last')).toBe('Ready · your last pick');
 });

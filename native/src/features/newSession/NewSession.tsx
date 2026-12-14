@@ -13,9 +13,9 @@ import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type
 import type { RemotePaneConnectionProfile, RemotePwaAffordances } from '@shared/types/remoteDaemon';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
-import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery } from '@/daemon/machines';
+import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery, useRepeatableCommand } from '@/daemon/machines';
 import { useTheme } from '@/theme';
-import { ListSection, Skeleton, Text } from '@/ui';
+import { ListRow, ListSection, Skeleton, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
@@ -32,8 +32,8 @@ import { withAttempt } from './attempt';
 import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
 import { createOnce, savedBehavior, shownProblem, useNewDrafts, type NewPage, type SessionDraft } from './newDrafts';
-import { machineBlocked } from './newMachine';
-import { Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
+import type { MachineBlock } from './newMachine';
+import { BlockedNote, Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 import { picturesMayCome, picturesRetryMs, profilePicture, type ProfilePictures } from './profilePictures';
@@ -43,6 +43,10 @@ export interface NewSessionProps {
   /** This New's own key in `useNewDrafts`. */
   newKey: string;
   machine: Machine & { profile: RemotePaneConnectionProfile };
+  /** Why nothing can be created on the machine now. */
+  block: MachineBlock | undefined;
+  /** Connects to the machine the phone is on again. */
+  onRetry: () => void;
   /** A create runs, from here or from the New before this one. */
   busy: boolean;
   /** A dictation runs: who, where and the pages hold until its words are in. */
@@ -57,15 +61,16 @@ export interface NewSessionProps {
 }
 
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ newKey, machine, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent }: NewSessionProps) {
+export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
+  const { profile } = machine;
+  const repeatable = useRepeatableCommand(profile);
   const { newTo, setNewTo } = useMachinePrefs();
   const drafts = useNewDrafts();
   const { session: draft, patchSession: patch, sendAsked, sendTaken, dictated, began, sent } = drafts;
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | null>(null);
   const [imageProblem, setImageProblem] = useState<string>();
-  const { profile } = machine;
 
   const sessions = useMachineQuery<OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], { retry: false });
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
@@ -90,7 +95,7 @@ export function NewSession({ newKey, machine, busy, dictating, onDictating, page
     machine: { name: machine.name, agents: affordances.data?.sessionAgents ?? ALL_AGENTS, profiles: machineRead(profiles), runtimes: machineRead(runtimes), pins: affordances.data?.pinnedProfiles },
     toKey: draft.toKey ?? newTo, wslDistribution, launchCommand, hasMessage: hasText || hasImages,
   });
-  const blocked = createBlockedReason({ machineUnavailable: machineBlocked(machine), readingImages: draft.readingImages, hasImages, hasText, to, launch, target });
+  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.readingImages, hasImages, hasText, to, launch, target });
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
   const profileModel = to && !to.profileRef ? agentConfig(to.agent)?.chat?.profileModel : undefined;
 
@@ -102,7 +107,7 @@ export function NewSession({ newKey, machine, busy, dictating, onDictating, page
       const result = await withAttempt(made, machine.key, attempt => createSession({
         input: sessionCreateInput({ to, startPinned: pinned, goal: made.goal, launch, profile: made.behavior, wslDistribution: wslDistribution || undefined }),
         name: made.name, defaultName, text, images: made.images, keepDraft: addToChatDraft,
-        ...sessionRequests(send, profile, machine.name, attempt, CREATE_TIMEOUT_MS),
+        ...sessionRequests({ command: send, ...repeatable, profile, name: machine.name, attempt, before: sessions.data?.sessions.map(session => session.id), timeoutMs: CREATE_TIMEOUT_MS }),
       }));
       // Until the chat has it, the new Session shows the message instead of an empty conversation.
       if (text.trim() && !result.notSent && result.view.panel.type === 'chat') noteFirstMessage(result.view.panel.id, text.trim());
@@ -184,7 +189,9 @@ export function NewSession({ newKey, machine, busy, dictating, onDictating, page
           </ListSection>
         </View>
         <ListSection title="Launch command and behavior" footer="For a Session that starts an agent on its own; a profile brings its own launch.">
-          <PickRow testID="new-session-launch" title="Launch command" value={to?.profileRef ? 'From the profile' : launchCommand === null ? 'Agent default' : savedName ?? launchCommand} disabled={!!to?.profileRef} onPress={() => setSheet('launch')} />
+          {/* A profile brings its own launch: nothing to pick, so no arrow. */}
+          {to?.profileRef ? <ListRow testID="new-session-launch" title="Launch command" value="From the profile" />
+            : <PickRow testID="new-session-launch" title="Launch command" value={launchCommand === null ? 'Agent default' : savedName ?? launchCommand} onPress={() => setSheet('launch')} />}
           <PickRow testID="new-session-behavior" title="Session behavior" value={draft.behavior === undefined ? 'Default' : 'Edited'} onPress={() => setPage('behavior')} />
         </ListSection>
         <PickerSheet testID="new-session-runtime-sheet" title="Run agent in" visible={sheet === 'runtime'} onClose={() => setSheet(null)}
@@ -229,8 +236,8 @@ export function NewSession({ newKey, machine, busy, dictating, onDictating, page
         </>
       )}>
         {problem ? <NewNote danger message={problem} /> : null}
-        {profilesFailed && !machineBlocked(machine) ? <NewNote info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null}
-        {blocked ? <NewNote message={blocked} /> : null}
+        {profilesFailed && !block ? <NewNote info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null}
+        {block ? <BlockedNote block={block} onRetry={onRetry} /> : blocked ? <NewNote message={blocked} /> : null}
         <NewComposer
           text={draft.text} onText={text => patch({ text })} onDictated={(insert, send) => dictated(newKey, insert, send)} onDictating={onDictating}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}

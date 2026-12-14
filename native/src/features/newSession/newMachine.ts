@@ -1,3 +1,5 @@
+import type { ConnectionNotice } from '@shared/remoteClient';
+
 import type { Machine } from '../machines/machines';
 
 /** A machine New can start on: not known to be offline. The current one counts while it reconnects. */
@@ -21,12 +23,22 @@ export function startMachine(machines: readonly Machine[], { named, last, here }
   return (find(named) ?? (here ? undefined : find(last)) ?? usable.find(machine => machine.current) ?? usable[0])?.key;
 }
 
-/** Why nothing can be created there now, or undefined. What was written stays. */
-export function machineBlocked(machine: Machine): string | undefined {
+/** Why nothing can be created on a machine now, and whether Retry can help. */
+export interface MachineBlock {
+  message: string;
+  canRetry: boolean;
+}
+
+/**
+ * Why nothing can be created there now, or undefined. What was written stays. For the machine the
+ * phone is on it says what Home's bar does (`notice`): after five minutes the phone stops trying by
+ * itself, and only Retry starts again. `locked`: the picks are held, so it names no other computer.
+ */
+export function machineBlocked(machine: Machine, { notice, locked }: { notice: ConnectionNotice | null; locked: boolean }): MachineBlock | undefined {
   if (machine.state === 'solid') return undefined;
-  return machine.state === 'pulsing'
-    ? `Reconnecting to ${machine.name}…`
-    : `${machine.name} is offline. Create waits for it, or pick another computer.`;
+  if (machine.state === 'pulsing') return { message: `Reconnecting to ${machine.name}…`, canRetry: false };
+  const why = machine.current ? notice?.message ?? `Can't reach ${machine.name}.` : `${machine.name} is offline.`;
+  return { message: locked ? why : `${why} You can pick another computer.`, canRetry: machine.current && (notice?.canRetry ?? true) };
 }
 
 /** A machine's second line in Run on: why it can't be picked, or how it is connected. */

@@ -73,7 +73,8 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
             selectionColor={colors.accent}
             autoCapitalize="none"
             autoCorrect={false}
-            style={[theme.typography.body, styles.searchInput, { color: colors.text }]}
+            // No lineHeight: iOS draws a field's text low with one, and cuts its bottom off.
+            style={[theme.typography.body, styles.searchInput, { lineHeight: undefined, color: colors.text }]}
           />
         </View>
       ) : null}

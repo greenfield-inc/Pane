@@ -12,6 +12,8 @@ export interface Attempt {
     /** The computer took it, but the Pane hadn't come in time: the next tap looks for it, then creates under a new id. */
     gaveUp?: boolean;
   };
+  /** A Session whose create was sent and not yet answered: the Sessions there before it, when they were known (`createSurely`). */
+  session?: { before?: ReadonlySet<string> };
 }
 
 export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

@@ -11,7 +11,7 @@ export interface ListRowProps {
   /** Lines the title may take before it ends in an ellipsis; 1 by default. */
   titleLines?: number;
   subtitle?: string;
-  /** Holds the subtitle at exactly this many lines, so swapping its text never resizes the row. */
+  /** Holds the subtitle at exactly this many lines, so swapping its text never resizes the row. 0 shows all of it. */
   subtitleLines?: number;
   /** Leading slot, e.g. a status dot or icon, centered in a 24-wide box. */
   leading?: ReactNode;

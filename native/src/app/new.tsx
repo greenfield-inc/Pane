@@ -7,11 +7,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CREATE_ON_MACHINE } from '@/daemon/machines';
 import { FocusScope } from '@/features/controller/FocusScope';
+import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useMachinePrefs, type NewKind } from '@/features/machines/machinePrefs';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { useMachines } from '@/features/machines/useMachines';
 import { newId } from '@/features/newSession/attempt';
-import { creatable, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
+import { creatable, machineBlocked, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
 import { newPaneDraft, NewPane } from '@/features/newSession/NewPane';
 import { BarButton } from '@/features/newSession/NewParts';
 import { newBack, useNewDrafts, type NewPage } from '@/features/newSession/newDrafts';
@@ -111,7 +112,11 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
     setNewKind(next);
   };
   const started = session.text.trim().length > 0 || session.images.length > 0;
-  const shared = machine?.profile ? { machine: { ...machine, profile: machine.profile }, onPickMachine: () => setPickingMachine(true) } : null;
+  const { notice, retry } = useConnectionPresence();
+  const shared = machine?.profile ? {
+    machine: { ...machine, profile: machine.profile }, onPickMachine: () => setPickingMachine(true),
+    block: machineBlocked(machine, { notice, locked: creating || dictating }), onRetry: retry,
+  } : null;
 
   return (
     <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>

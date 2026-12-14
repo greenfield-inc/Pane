@@ -55,13 +55,23 @@ name: Back goes to the full Home
           id: home-new
       - extendedWaitUntil:
           visible:
-            id: new-session-name
+            id: new-session-message
           timeout: 15000
       - waitForAnimationToEnd
+      - tapOn:
+          id: new-options
+      - extendedWaitUntil:
+          visible:
+            id: new-session-name
+          timeout: 10000
       - tapOn:
           id: new-session-name
       - inputText: ${'Back check ' + output.made}
       - pressKey: Enter
+      - tapOn:
+          id: new-options-back
+      - tapOn:
+          id: new-session-create
       - extendedWaitUntil:
           visible:
             id: pane-detail-screen

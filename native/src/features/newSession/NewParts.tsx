@@ -9,6 +9,7 @@ import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 import { Focusable } from '../controller/Focusable';
 import { MachineMark } from '../machines/MachineMark';
 import type { Machine } from '../machines/machines';
+import type { MachineBlock } from './newMachine';
 
 /** The pieces New's Session and Pane sides share. */
 
@@ -80,7 +81,7 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   const { colors } = useTheme();
   return (
     <Focusable onActivate={() => onChange(!value)}>
-      <ListRow title={title} subtitle={detail} trailing={(
+      <ListRow title={title} subtitle={detail} subtitleLines={0} trailing={(
         <Switch testID={testID} accessibilityLabel={title} value={value} onValueChange={onChange} trackColor={{ true: colors.accent, false: undefined }} />
       )} />
     </Focusable>
@@ -97,7 +98,8 @@ export function FieldCard({ label, hint, style, ...input }: TextInputProps & { l
         placeholderTextColor={theme.colors.textMuted}
         selectionColor={theme.colors.accent}
         {...input}
-        style={[theme.typography.body, styles.field, { color: theme.colors.text }, style]}
+        // One line has no lineHeight: iOS draws its text low with one, and cuts its bottom off.
+        style={[theme.typography.body, styles.field, input.multiline ? null : { lineHeight: undefined }, { color: theme.colors.text }, style]}
       />
     </ListSection>
   );
@@ -116,6 +118,11 @@ export function NewNote({ message, danger, info, testID, action }: { message: st
       {action ? <Button testID={testID ? `${testID}-action` : undefined} variant="secondary" title={action.title} onPress={action.onPress} /> : null}
     </View>
   );
+}
+
+/** Why the machine can't take it now, with Retry once the phone needs telling to try again. */
+export function BlockedNote({ block, onRetry }: { block: MachineBlock; onRetry: () => void }) {
+  return <NewNote testID="new-blocked" message={block.message} action={block.canRetry ? { title: 'Retry now', onPress: onRetry } : undefined} />;
 }
 
 /** One of the picks above the main action: what it is now, and a way to change it. */
