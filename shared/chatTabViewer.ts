@@ -299,7 +299,7 @@ export class ChatTabViewer {
    * old run, whose ids and places can differ. Without one of the agent's own messages in both, it counts as
    * another conversation, and only its newest window shows.
    */
-  private async withEarlier(view: ChatTabView): Promise<ChatTabView> {
+  private async withEarlier(view: ChatTabView, liveAtRead: number): Promise<ChatTabView> {
     const shown = this.state.transcript;
     const fresh = view.transcript;
     if (!shown || !fresh || fresh.generation === shown.generation || this.state.hasNewer || !this.detach) return view;
@@ -314,8 +314,8 @@ export class ChatTabViewer {
       new Promise<AgentChatMessage[]>(resolve => { waited = setTimeout(() => resolve([]), EARLIER_WAIT_MS); }),
     ]);
     clearTimeout(waited);
-    // Started yet again meanwhile: these can be another run's.
-    if ((this.state.view?.generation ?? 0) > view.generation) return view;
+    // Started yet again meanwhile: these can be another run's. With nothing heard since, a lower number is the host's own (Pane restarted).
+    if ((this.state.view?.generation ?? 0) > view.generation && this.liveViewSeq !== liveAtRead) return view;
     return { ...view, transcript: { ...fresh, start: fresh.start - older.length, messages: [...older, ...fresh.messages] } };
   }
 
@@ -330,7 +330,7 @@ export class ChatTabViewer {
       liveAtRead = this.liveViewSeq;
       return this.startOnRead ? this.chatClient.get(this.panelId, PAGE * 2) : this.chatClient.get(this.panelId, PAGE * 2, { start: false });
     };
-    const read = (fetching ? fetching.catch(() => undefined).then(get) : get()).then(view => this.withEarlier(view));
+    const read = (fetching ? fetching.catch(() => undefined).then(get) : get()).then(view => this.withEarlier(view, liveAtRead));
     const loading: Promise<void> = read.then(view => {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
       // Dropped for a newer read (`rebind`, a reopen, a reconnect).

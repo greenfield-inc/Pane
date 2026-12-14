@@ -803,6 +803,17 @@ describe('earlier messages when the agent starts again', () => {
     }
   });
 
+  it('keeps them when Pane restarts and the chat is not started again, so its run number goes back to 0', async () => {
+    const { fake, viewer } = await scrolled();
+    fake.get.mockClear();
+    Object.assign(fake.state, { generation: 0, revision: 0, status: 'stopped' });
+    await viewer.refresh();
+    await settle();
+    expect(fake.get).toHaveBeenCalledTimes(1);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+  });
+
   it('takes nothing from a run that ended while its earlier messages were read', async () => {
     const { fake, viewer, startAgain } = await scrolled();
     const history = fake.client.history;
