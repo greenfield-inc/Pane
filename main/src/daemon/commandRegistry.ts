@@ -15,9 +15,9 @@ export function paneCommandSignal(): AbortSignal | undefined {
 
 /**
  * A remote call: the Tailscale login of a caller who is not this computer's owner, whether its device
- * is paired Read only, and whether the transport proved it is one of the owner's own computers.
+ * is paired Read only or is a pair of glasses, and whether the transport proved it is one of the owner's own computers.
  */
-const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean; owner: CallerOwner }>();
+const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean; glasses: boolean; owner: CallerOwner }>();
 
 const callerInvocation = new AsyncLocalStorage<PaneDaemonCaller>();
 
@@ -50,6 +50,11 @@ export function teammatePaneCaller(): string | null {
 /** Whether the caller is a device paired Read only: a read it may run must also change nothing. */
 export function readOnlyPaneCaller(): boolean {
   return remoteInvocation.getStore()?.readOnly ?? false;
+}
+
+/** Whether the caller is a pair of glasses: an answer it shares with phones must leave out what only a phone needs. */
+export function glassesPaneCaller(): boolean {
+  return remoteInvocation.getStore()?.glasses ?? false;
 }
 
 /**
@@ -173,8 +178,8 @@ export class PaneCommandRegistry {
   }
 
   /** Provenance is set by the HTTP transport, never by caller-supplied arguments. */
-  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; owner?: CallerOwner; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
-    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false, owner: from.owner ?? 'unknown' }, () => this.invoke(channel, args));
+  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; glasses?: boolean; owner?: CallerOwner; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
+    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false, glasses: from.glasses ?? false, owner: from.owner ?? 'unknown' }, () => this.invoke(channel, args));
     return from.caller ? callerInvocation.run(from.caller, run) : run();
   }
 
