@@ -355,3 +355,75 @@ describe('the Approvals switch on a host', () => {
     expect(await readSwitch()).toMatchObject({ enabled: false, changedAt: 0 });
   });
 });
+
+describe('shared credentials on a computer kept separate', () => {
+  const SECRET_VALUE = 'sk-separate-fake-0123456789';
+  const fromAnother: SharedCredentials = {
+    deepgramApiKey: { value: 'dg-from-another-0123456789abcdef', updatedAt: '2099-01-01T00:00:00.000Z', source: 'Home' },
+    paneSecrets: { 'shop/API_KEY': { value: 'from-another-computer', updatedAt: '2099-01-01T00:00:00.000Z', source: 'Home' } },
+    paneSecretReferences: { 'shop/OP_KEY': { value: 'op://Private/Shop/credential', updatedAt: '2099-01-01T00:00:00.000Z', source: 'Home' } },
+    paneLogins: { 'shop/LOGIN': { value: JSON.stringify({ sites: ['https://shop.example'], value: 'pw' }), updatedAt: '2099-01-01T00:00:00.000Z', source: 'Home' } },
+    paneSecretSites: { 'shop/API_KEY': { value: 'https://shop.example', updatedAt: '2099-01-01T00:00:00.000Z', source: 'Home' } },
+  };
+
+  async function separateHost() {
+    const host = await registerHost();
+    await host.registry.invokeRemote('remote:settings:update', [{ deepgramApiKey: 'dg-fake-0123456789abcdef' }]);
+    await host.secrets.set('work', 'DEPLOY_KEY', SECRET_VALUE);
+    await host.secrets.setReference('work', 'OP_TOKEN', 'op://Work/Deploy/token');
+    // Both are shared while the switch is off.
+    expect(Object.keys(await host.read())).toEqual(expect.arrayContaining(['deepgramApiKey', 'paneSecrets', 'paneSecretReferences']));
+    await host.configManager.updateConfig({ keepSeparate: true });
+    return host;
+  }
+
+  it('gives a paired device nothing: no key, secret value, secret name or 1Password reference', async () => {
+    const { read } = await separateHost();
+
+    const answer = await read();
+
+    expect(answer).toEqual({});
+    expect(JSON.stringify(answer)).not.toMatch(/DEPLOY_KEY|OP_TOKEN|op:\/\/|dg-fake|sk-separate/u);
+  });
+
+  it('takes nothing it is sent, and says so with its own code', async () => {
+    const { apply, configManager, secrets } = await separateHost();
+    const before = JSON.stringify(configManager.getConfig());
+
+    await expect(apply(fromAnother)).rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE' });
+    // A malformed payload is refused the same way: nothing sent is read.
+    // SAFETY: the payload comes off the wire, so it can hold any JSON value.
+    const malformed: SharedCredentials = JSON.parse('{"deepgramApiKey":42}');
+    await expect(apply(malformed)).rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE' });
+
+    expect(JSON.stringify(configManager.getConfig())).toBe(before);
+    expect(secrets.list().map(secret => `${secret.project}/${secret.name}`)).toEqual(['work/DEPLOY_KEY']);
+    expect(secrets.listReferences().map(reference => `${reference.project}/${reference.name}`)).toEqual(['work/OP_TOKEN']);
+    expect(await secrets.read('work', 'DEPLOY_KEY')).toBe(SECRET_VALUE);
+  });
+
+  it('cannot be turned off through the settings a paired phone may write', async () => {
+    const { registry, configManager, read } = await separateHost();
+
+    await expect(registry.invokeRemote('remote:settings:update', [{ keepSeparate: false }])).rejects.toThrow('does not accept keepSeparate');
+
+    expect(configManager.getConfig().keepSeparate).toBe(true);
+    expect(await read()).toEqual({});
+  });
+
+  it('still answers a paired phone about the Approvals switch', async () => {
+    const { registry } = await separateHost();
+
+    await expect(registry.invokeRemote('notify:switch:get', [null, paired])).resolves.toMatchObject({ enabled: expect.any(Boolean) });
+  });
+
+  it('shares and takes again once the switch is turned off on the computer', async () => {
+    const { read, apply, configManager, secrets } = await separateHost();
+
+    await configManager.updateConfig({ keepSeparate: false });
+    await apply(fromAnother);
+
+    expect((await read()).paneSecrets).toHaveProperty(['work/DEPLOY_KEY']);
+    expect(secrets.list().map(secret => secret.name)).toContain('API_KEY');
+  });
+});

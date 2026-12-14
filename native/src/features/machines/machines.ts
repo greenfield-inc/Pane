@@ -1,4 +1,4 @@
-import { DEFAULT_RELAY_DOMAIN, isRelayProfile, type ConnectionPresence } from '@shared/remoteClient';
+import { DEFAULT_RELAY_DOMAIN, isRelayProfile, isSeparateProfile, type ConnectionPresence } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '@shared/types/remoteDaemon';
 import type { TailnetMachine, TailnetMachineList } from '@shared/types/workspaceAccess';
 import { isReadOnlyProfile } from '@/auth/access';
@@ -28,6 +28,8 @@ export interface Machine {
   selectable: boolean;
   /** This phone only watches it. */
   readOnly: boolean;
+  /** The computer last said it is kept separate: it links with no other computer and shares no keys. */
+  separate: boolean;
   /** Set for a saved machine. */
   profile?: RemotePaneConnectionProfile;
   /** Its entry in the Tailscale list, when there is one. */
@@ -106,6 +108,7 @@ export function listMachines({ profiles, current, connection, presence, tailnet 
       current: isCurrent,
       selectable: !isCurrent && live.state !== 'dimmed',
       readOnly: isReadOnlyProfile(profile),
+      separate: isSeparateProfile(profile),
       profile,
       tailnet: entry,
       domain,
@@ -123,6 +126,7 @@ export function listMachines({ profiles, current, connection, presence, tailnet 
       current: false,
       selectable: true,
       readOnly: false,
+      separate: false,
       tailnet: machine,
       domain,
     }));

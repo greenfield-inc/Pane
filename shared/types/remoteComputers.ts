@@ -81,6 +81,8 @@ export interface ComputerRoutesReport {
   tailnet?: { dnsName: string; machine: string; domain: string; port: number };
   /** The computer's own HTTPS address (Settings › Remote Access › Public URL). */
   publicUrl?: string;
+  /** Set while "Keep this computer separate" is on there: it links with no computer and shares no keys. Absent otherwise. */
+  separate?: boolean;
 }
 
 const routeSchema: BoundarySchema<ComputerRoute> = boundary.object({
@@ -143,6 +145,7 @@ const reportSchema: BoundarySchema<ComputerRoutesReport> = boundary.object({
     port: boundary.number,
   })),
   publicUrl: boundary.optional(boundary.nonEmptyString),
+  separate: boundary.optional(boundary.boolean),
 });
 
 /**

@@ -18,7 +18,7 @@ function computer(id: string): RelayComputer {
 }
 
 /** A computer that mints `<self>-for-<peer>` tokens and records the links it saves. */
-function fakeComputer(id: string, { offline = false, linkedWith = [] as string[] } = {}) {
+function fakeComputer(id: string, { offline = false, linkedWith = [] as string[], separate = false } = {}) {
   const saved: Array<{ peer: string; token: string }> = [];
   const peer: RelayLinkPeer = {
     computer: computer(id),
@@ -26,6 +26,7 @@ function fakeComputer(id: string, { offline = false, linkedWith = [] as string[]
       async invoke<T>(channel: string, args: unknown[] = []): Promise<T> {
         if (offline) throw new TypeError('Network request failed');
         const [arg] = args as [{ peer: RelayComputer; token?: string }];
+        if (separate) throw new RemoteRequestError('This computer is kept separate from your other computers, so it was not linked.', 409, 'ERR_COMPUTER_SEPARATE');
         if (channel === 'relay:client:mint-link' && linkedWith.includes(arg.peer.id)) throw new RemoteRequestError(`${arg.peer.id} is already linked`, 409, 'ERR_RELAY_ALREADY_LINKED');
         if (channel === 'relay:client:mint-link') return { token: `${id}-for-${arg.peer.id}` } as T;
         if (channel === 'relay:client:save-link') { saved.push({ peer: arg.peer.id, token: arg.token ?? '' }); return null as T; }
@@ -37,6 +38,19 @@ function fakeComputer(id: string, { offline = false, linkedWith = [] as string[]
 }
 
 describe('linking a newly paired computer with the phone’s others', () => {
+  it('counts a computer kept separate as settled, not as a link to try again, and saves no token on it', async () => {
+    const added = fakeComputer('new');
+    const work = fakeComputer('work', { separate: true });
+    const a = fakeComputer('a');
+
+    expect(await linkRelayComputers(added.peer, [work.peer, a.peer])).toEqual([]);
+    expect(await linkRelayComputers(work.peer, [added.peer])).toEqual([]);
+
+    expect(work.saved).toEqual([]);
+    expect(added.saved).toEqual([{ peer: 'a', token: 'a-for-new' }]);
+    expect(a.saved).toEqual([{ peer: 'new', token: 'new-for-a' }]);
+  });
+
   it('gives each side a token minted by the other', async () => {
     const added = fakeComputer('new');
     const a = fakeComputer('a');
