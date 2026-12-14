@@ -572,7 +572,7 @@ export class SkillCacheManager {
 
     return `---
 name: pane-orchestrator
-description: Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, liveness, and hard stops. Delegates authorized implementation to agents in Panes through RunPane.
+description: "Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, liveness, and hard stops. Delegates authorized implementation to agents in Panes through RunPane."
 ---
 
 # Pane Orchestrator (Sessions)

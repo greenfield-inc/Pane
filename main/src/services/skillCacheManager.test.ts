@@ -9,6 +9,8 @@ import { withTodosText } from '../../../shared/todosText';
 import { readAutoContinueFrom } from './autoContinue/autoContinueFeature';
 import { readProfilesSwitchFrom } from './agentFarm/profilesFeature';
 import { prepareSessionWorkspace } from './sessionWorkspace';
+import yaml from 'js-yaml';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 function normalizePathSeparators(value: string): string {
   return value.replace(/\\/g, '/');
@@ -328,6 +330,21 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     expect(malformedInterval.status).toBe(2);
     expect(malformedInterval.stdout).toContain('WATCH ERROR ValueError: invalid literal for int()');
     expect(malformedInterval.stderr).toBe('');
+  });
+
+  it('writes skill frontmatter that a YAML parser reads, descriptions intact', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+    const files = [manager.paneChatOrchestratorSkillPath];
+    for (const skill of await fs.readdir(manager.paneChatSkillsRoot)) files.push(path.join(manager.paneChatSkillsRoot, skill, 'SKILL.md'));
+
+    for (const file of files) {
+      const text = await fs.readFile(file, 'utf8');
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+      const line = /^description: (.*)$/m.exec(frontmatter)?.[1] ?? '';
+      const { description } = decodeBoundary(yaml.load(frontmatter), boundary.object({ description: boundary.string }));
+      expect(description, file).toBe(line.replace(/^"(.*)"$/, '$1'));
+    }
   });
 
   it('writes project-scoped pane-orchestrator skills for Codex and Claude', async () => {
