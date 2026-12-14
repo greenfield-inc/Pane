@@ -1,6 +1,6 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { isImeComposing } from '../../utils/ime';
-import { ArrowUp, FileText, LoaderCircle, Plus, X } from 'lucide-react';
+import { ArrowUp, FileText, Image as ImageIcon, LoaderCircle, Plus, X } from 'lucide-react';
 import { boxText, type ReplyBoxName } from '../../../../shared/approvalReply';
 import { addBoxWords, approvalDraft, setBoxText, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { registerControllerTarget } from '../../controller/controllerTargets';
@@ -38,6 +38,17 @@ export interface ReplyBoxProps {
   testId?: string;
   fieldTestId?: string;
   sendTestId?: string;
+}
+
+/** A small preview of an attached image, read from the file itself, as the chat composer shows one. */
+function ImagePreview({ file }: { file: File }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+  return url ? <img className="chat-attachment-preview" src={url} alt="" /> : <span className="chat-attachment-icon" aria-hidden><ImageIcon /></span>;
 }
 
 /** The box grows with what's typed up to 40% of the column (at least 192px), then scrolls. */
@@ -108,9 +119,10 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
           <div className="chat-shelf" data-testid="approval-attachments">
             {attach?.attachments.map((attachment) => {
               const copying = !attachment.path;
+              const image = attachment.file.type.startsWith('image/');
               return (
-                <span key={attachment.id} className="chat-attachment" data-kind="file" aria-busy={copying} data-testid="approval-attachment">
-                  <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>
+                <span key={attachment.id} className="chat-attachment" data-kind={image ? 'image' : 'file'} aria-busy={copying} data-testid="approval-attachment">
+                  {image ? <ImagePreview file={attachment.file} /> : <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>}
                   <ComposerTooltip content={attachment.path ?? attachment.name}>
                     <span className="chat-attachment-name">{attachment.name}</span>
                   </ComposerTooltip>
