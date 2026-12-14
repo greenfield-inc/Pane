@@ -106,6 +106,7 @@ export function registerFindTarget(panelId: string, target: FindTarget): () => v
   }
   return () => {
     if (targets.get(panelId) === target) targets.delete(panelId);
+    focusBefore.delete(panelId);
   };
 }
 
@@ -122,6 +123,7 @@ export function syncFindMode(panelId: string): void {
   const mode = target.adapter.mode();
   if (mode === 'native') {
     target.adapter.clear();
+    focusBefore.delete(panelId);
     updateBar(panelId, { open: false, result: EMPTY_RESULT, noText: false });
     return;
   }

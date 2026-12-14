@@ -62,9 +62,11 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
   const pane = isolatedPane('approvals-find');
   const docs = path.join(pane.root, 'docs');
   write(path.join(docs, 'page.html'), '<!doctype html><html><body><h1>Linked page</h1><p>A lighthouse stands in the linked page.</p><p>A second lighthouse.</p><p>A third lighthouse.</p></body></html>');
-  const server: Server = createServer((_request, response) => {
+  const server: Server = createServer((request, response) => {
     response.setHeader('content-type', 'text/html');
-    response.end('<!doctype html><html><body><h1>Web page</h1><p>A lighthouse on the web page.</p></body></html>');
+    // /own-find is a page with its own ⌘F: it notes the key in its title.
+    if (request.url === '/own-find') response.end('<!doctype html><html><body><p>Own find</p><script>addEventListener("keydown", (event) => { if ((event.metaKey || event.ctrlKey) && event.key === "f") document.title = "own find"; });</script></body></html>');
+    else response.end('<!doctype html><html><body><h1>Web page</h1><p>A lighthouse on the web page.</p></body></html>');
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   // SAFETY: a server listening on a TCP port reports an AddressInfo.
@@ -75,7 +77,11 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await dismissDialogs(page);
     await expect.poll(() => runpane(pane, ['sessions', 'list', '--json']).then(() => true, () => false), { timeout: 30_000 }).toBe(true);
     const post = (args: string[]) => {
-      const child = spawn(path.join(pane.paneDir, 'bin', 'runpane'), [...args, '--json'], { env: pane.env });
+      // As runpane() in isolatedPane.ts: Windows cannot execute the `bin/runpane` shell shim.
+      const win = process.platform === 'win32';
+      const child = win
+        ? spawn(process.execPath, [path.resolve('main/dist/runpane/runpane.cjs'), ...args, '--json'], { env: pane.env })
+        : spawn(path.join(pane.paneDir, 'bin', 'runpane'), [...args, '--json'], { env: pane.env });
       waiting.push(child);
     };
     post(['notify', '--ui', 'approve', '--title', 'Q-12: Approve the harbour plan', '--context', 'The harbour has no tower.']);
@@ -141,6 +147,15 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await expect(findInput(page)).toBeFocused();
     await escape(page);
     await expect(webview).toBeFocused();
+    // The bar owns Esc while it is open, whatever is typed in it: blank, or cleared.
+    for (const query of ['', 'light']) {
+      await press(app, 'f', [MOD], 'page.html');
+      await findInput(page).fill(query);
+      await findInput(page).fill('');
+      await webview.click({ position: { x: 4, y: 4 } });
+      await press(app, 'Escape', [], 'page.html');
+      await expect(findBar(page)).toHaveCount(0);
+    }
 
     // Inside a web page (a PR page, say).
     await page.getByRole('tab', { name: /^Web/ }).click();
@@ -151,6 +166,23 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await search(page, 'lighthouse', '1 of 1');
     await shot(page, 'web-page');
     await escape(page);
+
+    // A page outside every searchable surface (an attachment, say) keeps its own ⌘F.
+    await page.evaluate((src) => {
+      const guest = document.createElement('webview');
+      guest.setAttribute('src', src);
+      guest.setAttribute('data-find-webview', '');
+      guest.setAttribute('data-testid', 'outside-webview');
+      guest.style.cssText = 'position:fixed;left:0;bottom:0;width:300px;height:120px;z-index:9999';
+      document.body.appendChild(guest);
+    }, `${webUrl.replace('/pr', '/own-find')}`);
+    await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
+      .some(contents => contents.getType() === 'webview' && contents.getURL().includes('/own-find') && !contents.isLoading())), { timeout: 20_000 }).toBe(true);
+    await page.getByTestId('outside-webview').click();
+    await press(app, 'f', [MOD], '/own-find');
+    await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
+      .find(contents => contents.getURL().includes('/own-find'))?.executeJavaScript('document.title'))).toBe('own find');
+    await expect(findBar(page)).toHaveCount(0);
   } finally {
     for (const child of waiting) child.kill();
     server.close();

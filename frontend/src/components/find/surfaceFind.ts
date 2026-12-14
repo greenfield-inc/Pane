@@ -52,7 +52,7 @@ function frameBody(root: Element | null): HTMLElement | null {
 const readyWebviews = new WeakSet<Element>();
 
 /** The page's web contents id, or null before it has one. */
-function guestId(webview: Element | null): number | null {
+export function guestId(webview: Element | null): number | null {
   if (!webview || !readyWebviews.has(webview)) return null;
   try {
     // SAFETY: elements marked data-find-webview are Electron <webview> tags (AutopilotWebPage).
@@ -66,7 +66,7 @@ export function markWebviewReady(webview: Element): void {
   readyWebviews.add(webview);
 }
 
-function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | null): FindAdapter & { dispose(): void } {
+function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | null): FindAdapter & { dispose(): void; ownEscape(open: boolean): void } {
   const page = createPageTextAdapter(findId, getRoot);
   const frame = createPageTextAdapter(findId, () => frameBody(getRoot()));
   const webviewOf = () => {
@@ -96,30 +96,26 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     // SAFETY: only found-in-page events are listened for here.
     web.handleFoundInPage((event as FoundInPageEvent).result);
   };
-  // Main hands Escape pressed in the page back to Pane only while it knows this search is open there.
+  // Main hands Escape pressed in the page back to Pane only while it knows the bar searching it is
+  // open (useSurfaceFind, and each search for a page shown later): blank or cleared query alike.
   let marked: number | null = null;
-  const markActive = (webview: Element | null, active: boolean) => {
-    const id = active ? guestId(webview) : marked;
-    if (id === null) return;
-    marked = active ? id : null;
-    void window.electronAPI?.invoke('browser-panel:set-find-active', id, active);
-  };
   const onEscape = (event: Event) => {
     if (event instanceof CustomEvent && marked !== null && event.detail?.webContentsId === marked) closeFind(findId);
   };
+  const ownEscape = (open: boolean) => {
+    const id = open ? guestId(webviewOf()) : null;
+    if (id === marked) return;
+    if (marked !== null) void window.electronAPI?.invoke('browser-panel:set-find-active', marked, false);
+    marked = id;
+    if (marked !== null) void window.electronAPI?.invoke('browser-panel:set-find-active', marked, true);
+    if (marked !== null) window.addEventListener('browser-panel:find-escape', onEscape);
+    else window.removeEventListener('browser-panel:find-escape', onEscape);
+  };
   const listenTo = (webview: Element | null) => {
-    // A search before the page was ready marks it once it is.
-    if (listening === webview) {
-      if (webview && marked === null) markActive(webview, true);
-      return;
-    }
+    if (listening === webview) return;
     listening?.removeEventListener('found-in-page', onFound);
-    markActive(listening, false);
     listening = webview;
     listening?.addEventListener('found-in-page', onFound);
-    markActive(listening, true);
-    if (listening) window.addEventListener('browser-panel:find-escape', onEscape);
-    else window.removeEventListener('browser-panel:find-escape', onEscape);
   };
 
   const stopWatching = () => {
@@ -164,6 +160,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
       active = kind;
       if (kind === 'web') listenTo(webviewOf());
       else listenTo(null);
+      ownEscape(true);
       if (root) watch(root);
       return adapters[kind].search(query);
     },
@@ -177,7 +174,8 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     restoreFocus() {
       getRoot()?.focus({ preventScroll: true });
     },
-    dispose: clear,
+    ownEscape,
+    dispose: () => { clear(); ownEscape(false); },
   };
 }
 
@@ -200,6 +198,11 @@ export function useSurfaceFind(findId: string, rootRef: RefObject<HTMLElement | 
     if (!enabled || !open || !root) return;
     return watchFindMode(findId, root);
   }, [enabled, open, findId, searchRef]);
+  useEffect(() => {
+    if (!enabled || !open) return;
+    adapter.ownEscape(true);
+    return () => adapter.ownEscape(false);
+  }, [enabled, open, adapter]);
 }
 
 /** A theme token as a colour the frame can use (it can't resolve Pane's variables). */
@@ -218,7 +221,7 @@ function tokenColor(name: string, fallback: string): string {
  * Pane's keys (⌘F, ⌘G and the rest) pressed inside it on to Pane. The frame
  * runs no scripts of its own; Pane reads it as the same origin.
  */
-export function prepareFindFrame(frame: HTMLIFrameElement): void {
+export function prepareFindFrame(frame: HTMLIFrameElement, closeOpenBar: () => boolean): void {
   let doc: Document | null = null;
   try {
     doc = frame.contentDocument;
@@ -234,6 +237,11 @@ export function prepareFindFrame(frame: HTMLIFrameElement): void {
   style.textContent = `::highlight(pane-find-match){background-color:color-mix(in srgb, ${warning} 35%, transparent)}`
     + `::highlight(pane-find-current){background-color:${warning};color:${onWarning}}`;
   (doc.head ?? doc.documentElement).appendChild(style);
+  // Esc in the page closes an open bar first (before an expanded page collapses, F-4 in T-161).
+  doc.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
+    if (closeOpenBar()) event.preventDefault();
+  }, true);
   doc.addEventListener('keydown', (event) => {
     if (!event.metaKey && !event.ctrlKey) return;
     const forwarded = new KeyboardEvent('keydown', {

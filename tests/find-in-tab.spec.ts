@@ -325,6 +325,33 @@ test('another computer\'s linked page: Cmd+F finds text inside it, also with foc
   // Still no scripts in another computer's page.
   const sandbox = await page.getByTestId('approvals-machine-page').getAttribute('sandbox');
   expect(sandbox?.split(/\s+/)).not.toContain('allow-scripts');
+  // Esc with focus back in the page closes the bar, not Approvals.
+  await frame.getByText('The lighthouse is red.').click();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(page.getByTestId('approvals-queue')).toBeVisible();
+});
+
+test('Explainer expanded to fill the window: Cmd+F shows its bar over the page, and Esc in the page closes it', async ({ page }) => {
+  await openApprovals(page);
+  await page.getByRole('tab', { name: /Explainer/ }).click();
+  const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
+  await expect(frame.getByRole('heading', { name: 'What is decided' })).toBeVisible();
+  await page.getByTestId('expand-tab').first().click();
+  await expect(page.locator('[data-testid="expandable-region"][data-expanded="true"]')).toBeVisible();
+  await frame.getByText('The sheet opens with one key.').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  await input.fill('key');
+  await expect(findBar(page)).toContainText('1 of 2');
+  if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/find-expanded-explainer.png` });
+  // Esc in the page closes the bar first; the page stays expanded.
+  await frame.getByText('The sheet opens with one key.').click();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(page.locator('[data-testid="expandable-region"][data-expanded="true"]')).toBeVisible();
 });
 
 test('Approvals screen: Cmd+F from the reply box searches the approval and keeps the draft', async ({ page }) => {

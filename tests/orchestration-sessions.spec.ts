@@ -4839,4 +4839,13 @@ test('⌘F after Open on a chat\'s approval card searches the column that opened
   await page.keyboard.type('lighthouse');
   await expect(bar('approval:session:plans')).toContainText(/1 of [1-9]/);
   await expect(bar(chat.id)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // The card's Explainer button, from the keyboard: the button stays in the chat, ⌘F searches the column.
+  await page.getByTestId('session-approval-card-summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('approval-column').getByRole('tab', { name: /Explainer/ })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(columnInput).toBeFocused();
+  await expect(bar(chat.id)).toHaveCount(0);
 });

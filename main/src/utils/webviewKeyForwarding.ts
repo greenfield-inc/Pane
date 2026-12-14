@@ -42,8 +42,8 @@ export interface WebviewKeyContext {
   isBrowserTab: boolean;
   /**
    * Pane's Find keys are Pane's in this page: a browser tab, or a page Pane shows inside a
-   * searchable surface (an approval's linked HTML file or web page). Only the Docs dialog keeps
-   * them. Defaults to `isBrowserTab`.
+   * searchable surface (an approval's linked HTML file or web page). Any other page (the Docs
+   * dialog, a To-do attachment) keeps them. Defaults to `isBrowserTab`.
    */
   paneFind?: boolean;
   /** Pane's find bar searching this page is open (a browser tab's, or an approval surface's). */
@@ -170,7 +170,7 @@ export function webviewKeysToForward(
   const chord = chordFromElectronInput(input, platform);
   if (!chord) return [];
   const sets = interceptionSetsFor(context.config, platform);
-  // Find is Pane's in browser tabs and approval pages; the Docs dialog keeps every Find key.
+  // Find is Pane's in browser tabs and approval pages; every other page keeps every Find key.
   const find: FindKeys = (context.paneFind ?? context.isBrowserTab)
     ? findKeysFor(context.config, platform)
     : { single: new Set(), sequences: new Map() };

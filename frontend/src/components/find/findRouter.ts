@@ -7,9 +7,9 @@ import { useEffect } from 'react';
 import { useHotkey } from '../../hooks/useHotkey';
 import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
-import { getFindBar, getFindTarget, getFindTargets, openFind, refreshFind, stepFind } from './findController';
+import { closeFind, getFindBar, getFindTarget, getFindTargets, openFind, refreshFind, stepFind } from './findController';
 import { isTypingTarget } from '../../utils/typingTarget';
-import { FIND_FRAME_ATTRIBUTE, FIND_WEBVIEW_ATTRIBUTE, markWebviewReady, prepareFindFrame } from './surfaceFind';
+import { FIND_FRAME_ATTRIBUTE, FIND_WEBVIEW_ATTRIBUTE, guestId, markWebviewReady, prepareFindFrame } from './surfaceFind';
 
 export interface FindRouteInput<N> {
   /** The element with keyboard focus; null when focus is on the page body. */
@@ -165,12 +165,21 @@ export function useFindHotkeys(): void {
     const onLoad = (event: Event) => {
       const target = event.target;
       if (!(target instanceof HTMLIFrameElement) || !target.hasAttribute(FIND_FRAME_ATTRIBUTE)) return;
-      prepareFindFrame(target);
+      prepareFindFrame(target, () => {
+        const id = targetIdContaining(target);
+        if (!id || !getFindBar(id).open) return false;
+        closeFind(id);
+        return true;
+      });
       const id = targetIdContaining(target);
       if (id) refreshFind(id);
     };
     const onWebviewReady = (event: Event) => {
-      if (event.target instanceof Element && event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) markWebviewReady(event.target);
+      if (!(event.target instanceof Element) || !event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) return;
+      markWebviewReady(event.target);
+      // Only a page inside a searchable surface gives Pane its find keys; any other keeps its own.
+      const id = guestId(event.target);
+      if (id !== null && targetIdContaining(event.target)) void window.electronAPI?.invoke('browser-panel:set-pane-find', id);
     };
     const onWebviewLoaded = (event: Event) => {
       if (!(event.target instanceof Element) || !event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) return;
