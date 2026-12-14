@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentChatPermission } from '@shared/types/agentChat';
 import type { NotifyItem, NotifyRemoteCommand } from '@shared/types/notify';
 
-import { dragSideways, drawn, drawTouchable, slippedTap, tap } from '@/testing/touch';
+import { activate, dragSideways, drawn, drawTouchable, slippedTap, tap } from '@/testing/touch';
 
 /** What was sent, by its kind, and Approvals' commands whole. */
 const phone = vi.hoisted(() => ({ did: [] as string[], commands: [] as object[] }));
@@ -100,6 +100,14 @@ describe.each([
     expect(phone.did).toEqual([]);
     tap(button);
     slippedTap(button);
+    expect(phone.did).toEqual([does, does]);
+  });
+
+  it('works when a screen reader activates it, also after a drag', () => {
+    drawTouchable(show());
+    activate(button);
+    dragSideways(button);
+    activate(button);
     expect(phone.did).toEqual([does, does]);
   });
 });

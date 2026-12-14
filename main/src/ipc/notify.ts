@@ -66,11 +66,12 @@ const linkInputSchema = boundary.object({
   panel: boundary.optional(boundary.string),
   pane: boundary.optional(boundary.string),
 });
+const linkAddedFields = { addedBy: boundary.optional(boundary.string), addedAt: boundary.optional(boundary.number) };
 const linkSchema = boundary.union(
   // First: a tab link carries a url too, which is all an older Pane reads of it.
   boundary.object({ label: boundary.nonEmptyString, panel: boundary.nonEmptyString, pane: boundary.nonEmptyString, url: boundary.nonEmptyString, main: boundary.optional(boundary.boolean) }),
-  boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString }),
-  boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString }),
+  boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString, machine: boundary.optional(boundary.string), ...linkAddedFields }),
+  boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString, ...linkAddedFields }),
   boundary.object({ label: boundary.nonEmptyString, approval: boundary.nonEmptyString }),
 );
 const choiceSchema = boundary.object({

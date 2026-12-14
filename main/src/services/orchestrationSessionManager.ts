@@ -113,6 +113,7 @@ import {
   type OrchestrationSessionProfileSwitchRequest,
   type OrchestrationSessionProfileSwitchCommand,
   type OrchestrationSessionProfileReload,
+  type OrchestrationSessionProfileReloadRequest,
   type OrchestrationSessionRecord,
   type SessionReadState,
   type OrchestrationSessionSelector,
@@ -192,6 +193,8 @@ export class OrchestrationSessionManager extends EventEmitter {
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
+  /** The last tab status being recorded; the next one starts after it (`notifyLiveActivity`). */
+  private lastRecorded: Promise<void> = Promise.resolve();
   /** Whether a Session agent's finished turn ended with a message the person can read (sessionReply.ts). */
   private replyProbe: ReplyProbe = createReplyProbe(hostReplyProbeSources(
     paneId => this.sessionManager.getSession(paneId)?.worktreePath,
@@ -919,16 +922,21 @@ export class OrchestrationSessionManager extends EventEmitter {
    * waits for the current reply, and continues the conversation. A Session whose lead runs in a
    * terminal (D-9) takes a new snapshot only: its lead keeps running, and tabs opened afterwards get it.
    */
-  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionRecord> {
-    return (await this.reloadProfileByCommand(selector, source)).session;
+  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user', expect?: OrchestrationSessionProfileReloadRequest['expect']): Promise<OrchestrationSessionRecord> {
+    return (await this.reloadProfileByCommand(selector, source, expect)).session;
   }
 
-  /** Reload profile, saying when it applies (T-171, `runpane sessions reload-profile`). */
-  async reloadProfileByCommand(selector: OrchestrationSessionSelector, source: 'user' | 'agent'): Promise<OrchestrationSessionProfileReload> {
+  /** Reload profile, saying when it applies (T-171, `runpane sessions reload-profile`). `expect` is what the person saw. */
+  async reloadProfileByCommand(selector: OrchestrationSessionSelector, source: 'user' | 'agent', expect?: OrchestrationSessionProfileReloadRequest['expect']): Promise<OrchestrationSessionProfileReload> {
     const outcome = 'Nothing was reloaded.';
     this.refuseProfilesOff(outcome);
+    const refuseChanged = (record: OrchestrationSessionRecord) => {
+      if (!expect || (expect.agent === record.agent && expect.ref === record.agentProfile?.ref)) return;
+      throw new PaneError('SESSION_PROFILE_CHANGED', `${record.name} changed since you chose Reload profile. ${outcome}`, 'Open the Session\'s menu and choose Reload profile again.');
+    };
     // Review F-3: every refusal comes before the snapshot, which writes a folder.
     const before = await this.get(selector);
+    refuseChanged(before);
     const mode = this.reloadMode(before, outcome);
     let checked: { ref: string; hash: string } | undefined;
     if (mode !== 'snapshot' && before.agentProfile) {
@@ -945,6 +953,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const current = this.findSession(data, selector);
+      refuseChanged(current);
       if (this.reloadMode(current, outcome) !== mode) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed while it was reloading. ${outcome}`, 'Reload profile again.');
       if (mode === 'terminal') {
         const panel = panelManager.getPanel(current.panelIds[current.agent]);
@@ -1876,7 +1885,8 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean } = {}): Promise<void> {
     const endedTurns: Array<{ sessionId: string; turn: number; endedAt: string }> = [];
-    await withLock('orchestration-sessions', async () => {
+    // One after another, as they came: whoever waits for the lock may get it in any order.
+    const recorded = this.lastRecorded.then(() => withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const panel = panelManager.getPanel(panelId);
@@ -1924,7 +1934,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         for (const item of changed) this.emitChanged(item, item.activity.at(-1)?.kind ?? state);
       }
       for (const item of refreshed) this.emit('overview-updated', item);
-    });
+    }));
+    this.lastRecorded = recorded.catch(() => undefined);
+    await recorded;
     // A terminal tab's transcript is read outside the lock.
     for (const ended of endedTurns) {
       if (await this.replyProbe.turnEnded(panelId)) {

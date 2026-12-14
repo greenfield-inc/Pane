@@ -44,6 +44,7 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'chat-tab:history',
   // The names of the agents chats can run.
   'chat-tab:agents',
+  // Not `orchestration-sessions:files`: it lists what approvals link, and a read-only device reads neither approvals nor a file (`autopilot:read-doc`).
   // Sessions: their list, one Session (opening it changes nothing here for a read-only device), overview and activity.
   'orchestration-sessions:list',
   'orchestration-sessions:get',
@@ -57,8 +58,9 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'todos:snapshot',
   'todos:detail',
   'loops:list',
-  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands or voice (`remote:pwa-affordances`).
+  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands, voice, pinned profiles or Start pinned default (`remote:pwa-affordances`).
   'remote:pwa-affordances',
+  // Not `profiles:photos`: the pictures are for New Session, and a read-only device starts none.
   // The same reads for runpane and the pane MCP.
   'runpane:repos:list',
   'runpane:panes:list',

@@ -19,6 +19,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
+import { useSteadyRows } from '@/features/layout/steadyRows';
 import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
@@ -141,8 +142,9 @@ export function HomeScreen() {
 
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
+  const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);
   const place = `${all ? 'all' : currentKey}:${filter}`;
-  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused });
+  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
 
   // The rail's counts, Autopilot and recent rows are read only while it shows.
   const autopilot = useAutopilot();
@@ -218,9 +220,10 @@ export function HomeScreen() {
             key={`${place}:${rows.length === 0 ? 'empty' : 'rows'}`}
             testID="sessions-list"
             data={rows}
-            keyExtractor={row => row.key}
+            keyExtractor={keyOfRow}
             estimatedItemSize={83}
-            extraData={[now, openNow, chipMachines]}
+            getFixedItemSize={getFixedItemSize}
+            extraData={[now, openNow, chipMachines, steppedBack]}
             {...scroll.start}
             onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
             onScrollBeginDrag={scroll.onScrollBeginDrag}
@@ -266,6 +269,8 @@ export function HomeScreen() {
     </View>
   );
 }
+
+const keyOfRow = (row: SessionRow) => row.key;
 
 /** Home with no Session to list, and what to do about it. A failed read already says so above. */
 function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {
