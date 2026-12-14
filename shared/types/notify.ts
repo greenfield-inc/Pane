@@ -171,6 +171,11 @@ export interface NotifyTodoLink {
   moreAttachments?: number;
 }
 
+/** A card To-dos raised itself (a review, a stuck card, a requester question, a reminder), not a worker's linked question. */
+export function isTodosOwnCard(item: { todo?: NotifyTodoLink }): boolean {
+  return item.todo?.kind !== undefined;
+}
+
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
 export const NOTIFY_LINKS_MAX = 6;
 export const NOTIFY_LINK_LABEL_MAX = 80;

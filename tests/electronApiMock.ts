@@ -54,37 +54,6 @@ export interface TodosMockOptions {
   recordActivity?: boolean;
 }
 
-/** One `todos:act` the page sent, as getInvokeCalls('todos:act') returns it. */
-interface TodoActCall {
-  channel: 'todos:act';
-  args: [TodoAction];
-}
-
-/** One `todos:create` the New to-do dialog sent (round 9): the mock records it and still refuses it. */
-interface TodoCreateCall {
-  channel: 'todos:create';
-  args: [TodoCreateInput];
-}
-
-/** The to-do hooks on `window.__paneTestElectronMock`, for a spec's `declare global`. */
-export interface TodosMockHooks {
-  getInvokeCalls(channel: 'todos:act'): TodoActCall[];
-  getInvokeCalls(channel: 'todos:create'): TodoCreateCall[];
-  /** While on, a reply (a comment with `replyTo`) fails as main refuses a bad target; returns the words the page shows. */
-  setTodoReplyRefusal(on: boolean): string;
-  /** Stands in for main after a change elsewhere (an answer moves a to-do on): a new list, then todos:changed. */
-  setTodosSnapshot(snapshot: TodosSnapshot): void;
-  /**
-   * Stands in for main switching this window to saved computer `computerId` (All machines, T-37): config names
-   * it, its to-dos replace these without a todos:changed, then the host-change resync.
-   */
-  switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>): void;
-  /** The approvals' commands sent so far (an answer, a close). */
-  getNotifyCommands(): NotifyCommand[];
-  /** Stands in for main: a new approvals snapshot. */
-  emitNotifySnapshot(snapshot: NotifySnapshot): void;
-}
-
 /** What the mock keeps in sessionStorage, so a reload keeps what attach and detach changed. */
 interface TodosMockState {
   snapshot: TodosSnapshot;

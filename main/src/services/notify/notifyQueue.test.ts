@@ -66,6 +66,18 @@ describe('NotifyQueue', () => {
     expect(back.find(item => item.title === sessionStore.title)?.todo).toEqual({ number: 1, title: 'Invoice PDFs' });
   });
 
+  it('still shows a card To-dos raised on a linked computer with an older Pane, which still runs To-dos, and sends the answer there', async () => {
+    const env = { settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] };
+    const older = new NotifyQueue(env);
+    const here = new NotifyQueue({ ...env, todosOff: () => true });
+    void ask(older, { ui: 'options', title: 'Review it', choices: [{ label: 'Accept' }, { label: 'Ask for changes' }], todo: { number: 1, title: 'Invoice PDFs', kind: 'review' } }, { name: 'T-1', agent: 'Pane' });
+    here.setRemote('studio', { machine: 'mac-studio', online: true, state: older.sharedState() });
+    const [card] = here.snapshot().items;
+    expect(card).toMatchObject({ title: 'Review it', state: 'waiting', machineId: 'studio' });
+    expect(here.snapshot().queue).toEqual([card.id]);
+    expect(here.remoteTarget(card.id)).toMatchObject({ machineId: 'studio', online: true });
+  });
+
   it('withdraws the cards of paused tabs, leaving nothing in Notify and telling their agents', async () => {
     const { queue } = makeQueue();
     const paused = ask(queue, sessionStore, claude);
