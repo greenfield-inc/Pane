@@ -351,7 +351,6 @@ export class SkillCacheManager {
   readonly paneIdleWatchScriptPath: string;
   private codexSubagentArgs = '';
   private installation: Promise<void> | null = null;
-  /** The To-dos switch the bundle was last installed for (T-39): a flip installs it again. */
   private installedWithTodos: boolean | null = null;
   private installedWithProfiles: boolean | null = null;
   private installedWithAutoContinue: boolean | null = null;
@@ -384,7 +383,7 @@ export class SkillCacheManager {
    * the user's home skill folders. Best effort: a failure never blocks startup.
    */
   async syncHomeSkill(
-    config: Pick<AppConfig, 'agentContext' | 'todosEnabled'>,
+    config: Pick<AppConfig, 'agentContext'>,
     projects: Pick<Project, 'wsl_enabled' | 'wsl_distribution'>[] = [],
   ): Promise<void> {
     try {
@@ -438,7 +437,7 @@ export class SkillCacheManager {
   private async install(todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
     const manifestPath = path.join(this.paneChatRoot, 'installed.json');
     const previous = await readInstalledManifest(manifestPath);
-    // T-39: the copies drop their To-dos parts while To-dos is off, and (T-63) keep only the text
+    // To-dos is removed, so the copies drop their To-dos parts, and (T-63) keep only the text
     // for the Profiles switch's side, so both switches are part of what was installed.
     const bundleHash = `${await hashDirectory(PANE_CHAT_BUNDLE_ROOT)}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}${autoContinue ? ':auto-continue-on' : ''}`;
     const subagents = await readSubagentDefinitions(path.join(PANE_CHAT_BUNDLE_ROOT, 'agents'));
@@ -1485,7 +1484,7 @@ export async function hashDirectory(root: string): Promise<string> {
 }
 
 // Plain reads and writes, which also work inside Electron's asar archive.
-// A Markdown file loses its To-dos parts while To-dos is off (T-39) and keeps only the text for the
+// A Markdown file loses its To-dos parts (To-dos is removed) and keeps only the text for the
 // Profiles switch's side (T-63); everything else is copied byte for byte.
 async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
   const stat = await fs.stat(source);

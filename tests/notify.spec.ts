@@ -289,21 +289,19 @@ test.describe('Approvals in the main window', () => {
     return { snapshot: { ...fixture, items }, machines };
   };
 
-  for (const todosEnabled of [true, false]) {
-    test(`a Q-1 link opens the linking card's own Q-1, not another Session's or machine's (To-dos ${todosEnabled ? 'on' : 'off'})`, async ({ page }) => {
-      const { snapshot, machines } = sharedQ1(true);
-      await boot(page, snapshot, { todosEnabled }, undefined, [], null, { machines, reads: {} });
-      await page.getByTestId('approvals-nav').click();
-      const column = page.getByTestId('approval-column');
-      await page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Q-2: Ship the refactor' }).click();
-      await expect(column.getByTestId('approval-title')).toHaveText('Q-2: Ship the refactor after the store change?');
-      await column.getByTestId('approval-tab').filter({ hasText: /^Q-1$/ }).click();
-      await column.getByRole('button', { name: 'Open it here' }).click();
-      await expect(column.getByTestId('approval-back')).toBeVisible();
-      await expect(column.getByTestId('approval-title')).toHaveText('Q-1: Which database for the session store?');
-      if (process.env.PANE_VERIFY_DIR) await column.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/qn-link-own-${todosEnabled ? 'on' : 'off'}.png` });
-    });
-  }
+  test("a Q-1 link opens the linking card's own Q-1, not another Session's or machine's", async ({ page }) => {
+    const { snapshot, machines } = sharedQ1(true);
+    await boot(page, snapshot, {}, undefined, [], null, { machines, reads: {} });
+    await page.getByTestId('approvals-nav').click();
+    const column = page.getByTestId('approval-column');
+    await page.getByTestId('approvals-queue').getByTestId('approvals-row').filter({ hasText: 'Q-2: Ship the refactor' }).click();
+    await expect(column.getByTestId('approval-title')).toHaveText('Q-2: Ship the refactor after the store change?');
+    await column.getByTestId('approval-tab').filter({ hasText: /^Q-1$/ }).click();
+    await column.getByRole('button', { name: 'Open it here' }).click();
+    await expect(column.getByTestId('approval-back')).toBeVisible();
+    await expect(column.getByTestId('approval-title')).toHaveText('Q-1: Which database for the session store?');
+    if (process.env.PANE_VERIFY_DIR) await column.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/qn-link-own.png` });
+  });
 
   test("a Q-1 link says so when only another Session and another machine have a Q-1", async ({ page }) => {
     const { snapshot, machines } = sharedQ1(false);
