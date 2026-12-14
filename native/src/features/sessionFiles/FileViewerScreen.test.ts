@@ -92,6 +92,13 @@ it('shows no folder, Share or Ask for a file that is gone', () => {
   expect(byId(drawn, 'viewer-full')).toBeDefined();
 });
 
+it('still asks about a file that is only too large to send, with no Share', () => {
+  phone.doc = { kind: 'missing', path: file().path, message: 'plan.html is larger than 16 MiB; open it in Pane instead.' };
+  const drawn = viewer(file());
+  expect(byId(drawn, 'viewer-ask')).toBeDefined();
+  expect(byId(drawn, 'viewer-share')).toBeUndefined();
+});
+
 it('cuts nothing off a link’s tile at the largest text', () => {
   const link = file({ path: undefined, url: 'https://example.com/a', label: 'A long name for a page', addedBy: 'reviewer', addedAt: 1 });
   const tile = () => draw(createElement(FileTile, { file: link, now: 1, onPress: () => undefined, testID: 't' })).filter(element => element.type === 'Text').map(element => [textOf(element), element.props.numberOfLines]);

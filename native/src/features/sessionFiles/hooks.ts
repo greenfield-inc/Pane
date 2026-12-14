@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { focusManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent } from 'react';
 
 import { SESSION_FILE_PREVIEW_CHANNEL, SESSION_FILES_CHANNEL, type SessionFile, type SessionFilePreview, type SessionFilesResult } from '@shared/types/sessionFiles';
@@ -73,15 +73,29 @@ export function useReadFilesAgain(sessionId: string | undefined): () => Promise<
   };
 }
 
+/** How often a list that never came is asked for again. */
+const NO_LIST_AGAIN_MS = 30_000;
+
 /** Changes to a Session that leave its files as they are. */
 const NO_NEW_FILES = new Set(['viewed', 'selected', 'reordered']);
 
 /**
  * Keeps a Session's list current while its screen is open. Use it once per Session screen. A change to another
  * Session counts: this one's files include those of to-dos it asked for, which have Sessions of their own.
+ * While there is no list and the screen is in view, it is asked for again every so often: without one there is
+ * no Files tab, and nothing to retry on.
  */
-export function useSessionFilesLive(sessionId: string | undefined): void {
+export function useSessionFilesLive(sessionId: string | undefined, onScreen: boolean): void {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(SESSION_FILES_CHANNEL, argsOf(sessionId));
   const read = useReadFilesAgain(sessionId);
+  // null is an answer: the computer has no such list.
+  const readIfNone = useEffectEvent(() => { if (focusManager.isFocused() && queryClient.getQueryData(queryKey) === undefined) void read(); });
+  useEffect(() => {
+    if (sessionId === undefined || !onScreen) return undefined;
+    const timer = setInterval(readIfNone, NO_LIST_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [sessionId, onScreen]);
   const changed = () => { if (sessionId !== undefined) void read(); };
   useDaemonEvent('notify:shared-changed', changed);
   useDaemonEvent('orchestration-sessions:changed', event => {

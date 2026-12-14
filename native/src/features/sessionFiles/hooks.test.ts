@@ -84,7 +84,7 @@ it('shows no Files tab before the first answer, and then keeps it', async () => 
 it('hides Files on a computer too old for the list, and asks again only on a new connection', async () => {
   phone.invoke.mockRejectedValue(new Error('No Pane daemon command registered for "orchestration-sessions:files"'));
   const seen = watch(() => useSessionFiles('s1'));
-  draw(() => useSessionFilesLive('s1'));
+  draw(() => useSessionFilesLive('s1', true));
   await tick(5_000);
   for (let change = 0; change < 3; change++) {
     emit('orchestration-sessions:changed', { kind: 'working' });
@@ -131,7 +131,7 @@ it('reads a slow list one at a time whoever asks, once more after changes that c
 it('reads again on changes that can bring files, in any Session, and on no others', async () => {
   phone.invoke.mockResolvedValue({ files: [] });
   watch(() => useSessionFiles('s1'));
-  draw(() => useSessionFilesLive('s1'));
+  draw(() => useSessionFilesLive('s1', true));
   await tick();
   phone.invoke.mockClear();
   for (const kind of ['viewed', 'selected', 'reordered']) emit('orchestration-sessions:changed', { sessionId: 's1', kind });
@@ -143,6 +143,32 @@ it('reads again on changes that can bring files, in any Session, and on no other
   emit('notify:shared-changed');
   await tick();
   expect(phone.invoke).toHaveBeenCalledTimes(2);
+});
+
+it('asks every 30 seconds for a list that never came, while the Session is on screen and until it comes', async () => {
+  phone.invoke.mockRejectedValue(new Error('It took too long'));
+  const seen = watch(() => useSessionFiles('s1'));
+  const screen = miniReact.create();
+  const show = (onScreen: boolean) => miniReact.render(screen, () => useSessionFilesLive('s1', onScreen));
+  show(true);
+  await tick(10_000);
+  const before = phone.invoke.mock.calls.length;
+  await tick(25_000);
+  expect(phone.invoke.mock.calls.length).toBeGreaterThan(before);
+  // Another screen over it.
+  show(false);
+  await tick(10_000);
+  phone.invoke.mockClear();
+  await tick(120_000);
+  expect(phone.invoke).not.toHaveBeenCalled();
+  show(true);
+  phone.invoke.mockResolvedValue({ files: [] });
+  await tick(31_000);
+  expect(seen.at(-1)?.hidden).toBe(false);
+  expect(phone.invoke).toHaveBeenCalledTimes(1);
+  await tick(120_000);
+  expect(phone.invoke).toHaveBeenCalledTimes(1);
+  miniReact.unmount(screen);
 });
 
 const page: SessionFile = { label: 'Plan', kind: 'page', path: '/w/plan.html', machine: 'studio' };

@@ -29,7 +29,7 @@ import { useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { useHandOver } from '../pages/FileCard';
-import { handOverTitle } from '../pages/fileDoc';
+import { handOverTitle, isTooLargeToSend } from '../pages/fileDoc';
 import { FileDoc, PageSkeleton, UrlDoc } from '../pages/StaticPage';
 import { useDoc, type DocSource } from '../pages/useDoc';
 import { useSessionView } from '../sessions/hooks';
@@ -149,14 +149,15 @@ function docSource(file: SessionFile, machine: RemotePaneConnectionProfile | nul
 function Actions({ file, sessionId, onFull }: { file: SessionFile; sessionId: string | undefined; onFull: () => void }) {
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
-  // The page's own read. A file the computer can't give has nothing to share or ask about.
-  const missing = useDoc(docSource(file, machine, profile), file.path !== undefined && machine !== null).data?.kind === 'missing';
+  // The page's own read. The phone can't share a file it can't have; an agent can still read one that is only too large.
+  const { data: read } = useDoc(docSource(file, machine, profile), file.path !== undefined && machine !== null);
+  const missing = read?.kind === 'missing';
   return (
     <View style={styles.actions}>
       {missing ? null : <ShareAction file={file} />}
       <OpenOnComputer file={file} />
       <OpenInBrowser url={file.url} />
-      {sessionId && !missing ? <AskAction sessionId={sessionId} file={file} /> : null}
+      {sessionId && (!missing || isTooLargeToSend(read)) ? <AskAction sessionId={sessionId} file={file} /> : null}
       <Action testID="viewer-full" label="Full size" icon={{ ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' }} onPress={onFull} />
     </View>
   );

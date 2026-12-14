@@ -194,7 +194,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
   const phoneSession = leading || wide ? undefined : session;
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
-  useSessionFilesLive(session?.session.id);
+  useSessionFilesLive(session?.session.id, focused);
   const files = useSessionFiles(session?.session.id);
   const filesTab = session && !leading && !files.hidden ? sessionFilesPanel(session) : undefined;
   const workspace = session ? sessionWorkspacePanels(session, strip) : strip;

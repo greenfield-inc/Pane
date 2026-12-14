@@ -15,6 +15,14 @@ export function isPdfSentAsText(doc: AutopilotDocument): boolean {
   return doc.kind === 'text' && doc.text.startsWith('%PDF-');
 }
 
+/**
+ * A page, text or picture over the computer's limit. It answers "missing" for one in these words, though the file is
+ * still there (`readDocument`; the desktop's machineDoc.ts tells them apart the same way).
+ */
+export function isTooLargeToSend(doc: AutopilotDocument | undefined): boolean {
+  return doc?.kind === 'missing' && /is larger than \d+ MiB; open it in Pane instead\.$/u.test(doc.message);
+}
+
 /** Why a file over the limit didn't come, and where it opens. */
 export function tooBigMessage(size: number, computer: string): string {
   return `At ${documentFileSize(size)} it is more than a computer sends to the phone (8 MB). Open it in Pane on ${computer}.`;
