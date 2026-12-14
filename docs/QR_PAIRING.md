@@ -114,6 +114,20 @@ A link works once. It expires after the time chosen when it was copied:
 | **Add a device › Phone** (QR code) | 10 minutes |
 | **Add a device › Computer** (copied link) | 10 minutes, 1 hour (the default) or 24 hours |
 
+## Keep a computer separate
+
+**Keep this computer separate** (Settings › Remote Access › Computers › Keeping separate) stops that computer from linking with any other. Turn it on in the app, or for a computer with no screen set `"keepSeparate": true` in its `config.json` and restart Pane there. It is off by default and can be changed only on that computer.
+
+While it is on, that computer:
+
+- makes no **Copy link** for a computer, and redeems no link from one, and a link another computer made for it is refused. It hands out and saves no link token.
+- shares no computer with a phone, and asks no linked computer for tokens.
+- still pairs with a phone. The preview and the pairing answer tell the phone it is kept separate, so the phone leaves it out of the computers it links and of key sync, and shows it as **Separate**.
+
+It also gives and takes no keys, Pane secrets, 1Password references or leases: see [Keep one computer separate](SHARED_CREDENTIALS.md#keep-one-computer-separate).
+
+Computers linked before you turned it on stay linked until you unlink them (**Unlink from all your computers**, below). A phone app from before this change is refused by the separate computer, but it still tells the other computer the separate computer's name and address when it tries to link them. A device with full access can still run commands on the computer.
+
 ## Your computers
 
 A full-access link joins two groups of computers. Every computer in either group can
@@ -290,6 +304,9 @@ any computer it already paired.
 
 ## When something goes wrong
 
+- **"This computer is kept separate from your other computers":** Keep this
+  computer separate is on there. To link it, turn it off on that computer
+  ([Keep a computer separate](#keep-a-computer-separate)).
 - **"This code was already used" or "This code expired":** scan the new code
   the computer shows, or copy a new link.
 - **"Phone access is off on this computer":** on the computer that opens the

@@ -46,6 +46,25 @@ Only your own devices, with full access. Over Tailscale, a host answers a reques
 
 Keys are never written to logs or events. They are stored in each host's `config.json` in the Pane data directory, as before.
 
+## Keep one computer separate
+
+Someone with a work computer and a personal one can use one phone app with both, and keep the two computers from sharing keys. Turn on **Keep this computer separate** on the computer that should stay apart: Settings › Remote Access › Computers › Keeping separate. On a computer with no screen, set `"keepSeparate": true` in that computer's `config.json` in its Pane data directory and restart Pane there. It is off by default, and only an explicit `true` turns it on.
+
+While it is on, that computer neither gives nor takes keys, Pane secrets, 1Password references or secret leases:
+
+- It answers a request for its shared keys with none, and refuses to apply keys another computer sends. Other computers, and your phone, skip it when they sync.
+- It gets no keys from your other computers, the shared APNs push key included. Set what it needs on that computer itself. Until it has an APNs key (Settings → Integrations, or its environment), it reports "No Apple push key" to the phone, as any computer without one does.
+- It links with no other computer ([Add a device](QR_PAIRING.md#keep-a-computer-separate)). Pairing a phone with it still works.
+
+You can change it only on the computer itself. A remote caller, a linked computer or your phone cannot turn it on or off there, and an agent's tab there can turn it on but not off.
+
+What it does not do:
+
+- Computers linked with it before you turned it on stay linked until you unlink them. Nothing more is shared or handed out over those links, but the link is still there.
+- It does not cover Tailscale Workspaces (`runpane workspace`), profile sync or the Approvals switch, which sync as before.
+- A device with full access can still run commands on that computer, so it can still read what the computer has.
+- A phone app from before this change is refused by the separate computer. It still tells the other computer the separate computer's name and address when it tries to link them.
+
 ## Stop sharing
 
 Remove the host from the device, or unpair it. On a host, revoke it under Settings › Remote Access › Tailscale › Set Up Host (the Set Up This Machine page) › Host status. On a desktop, expand the computer's row in Settings › Remote Access › Computers and choose Unlink from all your computers, or Forget. On the phone, remove the host. The keys already copied to each host stay there until you remove them, and removing a key on one host removes it from the others on the next sync.

@@ -184,3 +184,32 @@ describe('runpane secrets channels', () => {
     leases.dispose();
   });
 });
+
+describe('secret leases on a computer kept separate', () => {
+  it('takes no lease from another computer, and lists it none of its own', async () => {
+    const { registry, leases, config } = setup();
+    await leases.grant({ project: 'work', secrets: [{ name: 'DEPLOY_KEY', reference: 'op://Work/Deploy/key', value: CANARY }], expiresInMs: 60_000, requestedBy: 'test', grantedOn: 'this-mac' });
+    await config.updateConfigWith(() => ({ keepSeparate: true }));
+
+    await expect(registry.invokeRemote('secrets:lease:push', [push(), { clientId: 'desktop-1' }]))
+      .rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE', message: expect.not.stringContaining(CANARY) });
+    const listed = await registry.invokeRemote('secrets:lease:list', [null, { clientId: 'desktop-1' }]);
+
+    expect(listed).toEqual({ leases: [], memoryOnly: false, refusal: 'it is kept separate from your other computers', loginUses: [] });
+    expect(JSON.stringify(listed)).not.toMatch(/DEPLOY_KEY|op:\/\//u);
+    // Its own lease is untouched, and nothing arrived.
+    expect(leases.list().map(lease => lease.project)).toEqual(['work']);
+    leases.dispose();
+  });
+
+  it('takes a lease again once the switch is off', async () => {
+    const { registry, leases, config } = setup();
+    await config.updateConfigWith(() => ({ keepSeparate: true }));
+    await expect(registry.invokeRemote('secrets:lease:push', [push(), { clientId: 'desktop-1' }])).rejects.toMatchObject({ code: 'ERR_COMPUTER_SEPARATE' });
+
+    await config.updateConfigWith(() => ({ keepSeparate: false }));
+
+    await expect(registry.invokeRemote('secrets:lease:push', [push(), { clientId: 'desktop-1' }])).resolves.toMatchObject({ ok: true });
+    leases.dispose();
+  });
+});

@@ -28,6 +28,7 @@ export {
   exchangeRelayPairing,
   fetchNewRelayProfiles,
   isRelayProfile,
+  isSeparateProfile,
   linkRelayComputers,
   linkWithSavedRelayComputers,
   parseRelayPairingLink,

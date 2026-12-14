@@ -51,7 +51,7 @@ export default function SettingsScreen() {
             key={machine.key}
             testID={`settings-machine-${machine.name}`}
             title={machine.name}
-            subtitle={connecting === machine.tailnet?.name ? 'Connecting…' : machine.status}
+            subtitle={connecting === machine.tailnet?.name ? 'Connecting…' : machine.separate ? `${machine.status} · Separate` : machine.status}
             leading={<MachineMark os={machine.os} slot={machine.slot} state={machine.state} variant="tile" size={30} />}
             onPress={machine.selectable ? () => select(machine) : undefined}
             onLongPress={() => openDetails(machine)}
@@ -115,7 +115,7 @@ function HeroCard({ machine }: { machine: Machine }) {
       <Pressable
         testID="settings-current-host"
         accessibilityRole="button"
-        accessibilityLabel={[machine.name, machine.os ?? 'Computer', machine.status, machine.readOnly ? DEVICE_ACCESS_LABELS.read : undefined].filter(Boolean).join(', ')}
+        accessibilityLabel={[machine.name, machine.os ?? 'Computer', machine.status, machine.readOnly ? DEVICE_ACCESS_LABELS.read : undefined, machine.separate ? 'Kept separate' : undefined].filter(Boolean).join(', ')}
         accessibilityHint="Opens machine details"
         onPress={() => openDetails(machine)}
         style={({ pressed }) => [styles.hero, {
@@ -128,7 +128,7 @@ function HeroCard({ machine }: { machine: Machine }) {
         <View style={styles.heroText}>
           <Text variant="title" numberOfLines={1} style={styles.heroName}>{machine.name}</Text>
           <Text testID={`connection-status-${presence}`} variant="subhead" tone="muted" numberOfLines={1}>
-            {`${machine.os ?? 'Computer'} · ${machine.status}`}
+            {`${machine.os ?? 'Computer'} · ${machine.status}${machine.separate ? ' · Separate' : ''}`}
           </Text>
         </View>
         {machine.readOnly ? <ReadOnlyChip /> : null}

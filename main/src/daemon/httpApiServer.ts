@@ -281,11 +281,11 @@ type PairingRefusal = { ok: false; status: number; code: string; message: string
 
 /** The new token, what the caller stores about this computer, and the computers it may now reach. */
 type PairingRouteResult =
-  | { ok: true; token: string; client: { id: string }; computer?: RelayComputer; linked?: RelayComputerGrant[]; routes?: ComputerRoutesReport }
+  | { ok: true; token: string; client: { id: string }; computer?: RelayComputer; linked?: RelayComputerGrant[]; routes?: ComputerRoutesReport; separate?: boolean }
   | PairingRefusal;
 
 /** Whose code it is, without spending it: this computer, then every computer linked with it. */
-type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string }>; expiresAt: string; access?: ReadOnlyMark } | PairingRefusal;
+type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string }>; expiresAt: string; access?: ReadOnlyMark; separate?: boolean } | PairingRefusal;
 
 export interface PairingRoute {
   exchange(request: PairingRequest): Promise<PairingRouteResult>;

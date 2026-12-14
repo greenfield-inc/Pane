@@ -3,6 +3,7 @@ import { ChevronDown, ExternalLink, Monitor, Plus, RefreshCw, Server, Smartphone
 import { Button, IconButton } from '../../ui/Button';
 import { Input, Textarea } from '../../ui/Input';
 import { SettingRow } from '../SettingRow';
+import { ImmediateToggle } from '../SettingsControls';
 import { settingDomId } from '../catalog';
 import { RemoteGroup } from '../RemoteGroup';
 import { CARD_ROW, CodelessAccessRows } from '../CodelessRemoteSettings';
@@ -40,6 +41,7 @@ function tabHolding(setting: SettingsSettingId): RemoteAccessTab | undefined {
   switch (setting) {
     case 'remote-machines':
     case 'remote-linked-computers':
+    case 'remote-keep-separate':
       return 'computers';
     case 'remote-glasses':
     case 'remote-relay-address':
@@ -302,6 +304,10 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
                 </div>
               </RemoteGroup>
             )}
+
+            <RemoteGroup title="Keeping separate">
+              <KeepSeparateRow />
+            </RemoteGroup>
           </>
         )}
 
@@ -701,6 +707,44 @@ function WatchingComputerRow({ computer, controller, onOutcome }: { computer: Re
         Remove
       </Button>
     </div>
+  );
+}
+
+/** "Keep this computer separate": links with no other computer, and gives and takes no keys. Only this computer can change it. */
+function KeepSeparateRow() {
+  const [separate, setSeparate] = useState(false);
+  const [saveState, setSaveState] = useState<SettingSaveState>({ state: 'idle' });
+  useEffect(() => {
+    let current = true;
+    window.electronAPI.invoke('computers:separate').then(
+      (answer: { separate: boolean }) => { if (current) setSeparate(answer.separate); },
+      () => undefined,
+    );
+    return () => { current = false; };
+  }, []);
+  const save = async (value: boolean): Promise<boolean> => {
+    setSaveState({ state: 'saving' });
+    try {
+      const answer: { separate: boolean } = await window.electronAPI.invoke('computers:set-separate', { separate: value });
+      setSeparate(answer.separate);
+      setSaveState({ state: 'saved' });
+      return true;
+    } catch (cause) {
+      setSaveState({ state: 'error', message: `Not saved: ${ipcErrorMessage(cause, "Pane couldn't write its settings")}` });
+      return false;
+    }
+  };
+  return (
+    <SettingRow
+      settingId="remote-keep-separate"
+      label="Keep this computer separate"
+      description="Pane here links with no other computer and neither gives nor takes keys, Pane secrets, 1Password references or secret leases. Your phone can still pair with it. Computers already linked stay linked until you unlink them. This computer then does not get keys you set on your other computers, the push key included."
+      saveState={saveState}
+      align="start"
+      className={CARD_ROW}
+    >
+      <ImmediateToggle value={separate} onSave={save} label="Keep this computer separate" />
+    </SettingRow>
   );
 }
 

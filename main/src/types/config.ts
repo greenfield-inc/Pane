@@ -30,6 +30,11 @@ export interface AppConfig extends SharedAppConfig {
   retention?: Partial<SessionRetention>;
   // Set once Notify has shown the one-time note about Claude prompts.
   claudePromptsNoteShown?: boolean;
+  /**
+   * "Keep this computer separate" (Settings › Remote Access): this computer links with no other computer and neither
+   * gives nor takes keys or secrets. Changed only on this computer: see `services/computerSeparation.ts`.
+   */
+  keepSeparate?: boolean;
   // Codeless remote access over Tailscale (runpane workspace and desktop remote mode)
   workspaces?: WorkspaceAccessConfig;
   // Leaderboard opt-in and cached state

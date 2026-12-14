@@ -9,7 +9,7 @@ import { boundary, decodeBoundary, type JsonObject } from '../../../../shared/va
 import type { AppConfig } from '../../types/config';
 import { PaneCommandRegistry, type PaneCommandValue } from '../commandRegistry';
 import { applyRoutesReport, isWatchedComputer } from '../../../../shared/types/remoteComputers';
-import { exchangeRelayPairing, fetchNewRelayProfiles, relayProfile, withNewProfiles, type RelayCommandClient, type RelayConnectionProfile } from '../../../../shared/remoteClient/relay';
+import { exchangeRelayPairing, fetchNewRelayProfiles, linkRelayComputers, linkWithSavedRelayComputers, relayComputerOf, relayProfile, withNewProfiles, type RelayCommandClient, type RelayConnectionProfile } from '../../../../shared/remoteClient/relay';
 import { mayInvoke } from '../accessLevel';
 import { authenticateRemoteDaemonBearerToken } from '../auth';
 import type { PairingRoute } from '../httpApiServer';
@@ -45,6 +45,8 @@ interface Computer {
   pairPhone(link: string, phoneId: string): ReturnType<PairingRoute['exchange']>;
   preview(link: string): Promise<PaneCommandValue>;
   redeem(link: string, access?: 'read' | 'full'): Promise<PaneCommandValue>;
+  /** Turns "Keep this computer separate" on or off, as its own config holds it. */
+  keepSeparate(on: boolean): void;
 }
 
 /**
@@ -114,11 +116,12 @@ function network() {
     const { id, fingerprint } = relayIdentity(seed);
     const info: RelayComputer = { id, name, domain: DOMAIN, address: `https://${id}.${DOMAIN}`, local: [], fingerprint };
     let config = createDefaultRemoteDaemonConfig();
+    let separate = false;
     const configManager = {
-      getConfig: () => ({ remoteDaemon: config }),
+      getConfig: () => ({ remoteDaemon: config, keepSeparate: separate }),
       updateConfigWith: async (update: (current: AppConfig) => Partial<AppConfig>) => {
         // SAFETY: the relay code reads and writes only remoteDaemon.
-        const current = { remoteDaemon: config } as AppConfig;
+        const current = { remoteDaemon: config, keepSeparate: separate } as AppConfig;
         const patch = update(current);
         if (patch.remoteDaemon) config = patch.remoteDaemon;
         return { ...current, remoteDaemon: config };
@@ -171,6 +174,7 @@ function network() {
       link: async (lifetime = '10m', access = 'full') => decodeBoundary(await registry.invoke('relay:pairing-code', [{ expiresIn: lifetime, access }]), boundary.object({ url: boundary.string })).url,
       pairPhone: (link, phoneId) => route.exchange({ secret: new URLSearchParams(new URL(link).hash.slice(1)).get('s') ?? '', label: 'Phone', phoneId, source: '192.168.1.30' }),
       preview: (link) => registry.invoke('relay:link-preview', [{ link }]),
+      keepSeparate: (on) => { separate = on; },
       redeem: async (link, access) => registry.invoke('relay:redeem-link', [{ link, access: access ?? (decodeBoundary(await registry.invoke('relay:link-preview', [{ link }]), boundary.object({ access: boundary.optional(boundary.enumeration('read', 'full')) })).access ?? 'full') }]),
     };
     computers.set(id, computer);
@@ -727,5 +731,181 @@ describe('a read-only link', () => {
     await parsa.redeem(await mallory.link('10m', 'read'));
     expect(await net.reaches(parsa, a2)).toBe(true);
     expect(parsa.listed()).toContain('A2');
+  });
+});
+
+describe('a computer kept separate', () => {
+  const SEPARATE = { code: 'ERR_COMPUTER_SEPARATE' };
+  const secretOf = (link: string) => new URLSearchParams(new URL(link).hash.slice(1)).get('s') ?? '';
+  const computerClients = (computer: Computer) => computer.config().host.clients.filter((client) => client.kind === 'computer');
+
+  /** Home and Work, with one phone paired with both, as a phone build from before the switch sees them. */
+  async function twoComputers() {
+    const net = network();
+    const home = net.add('Home', 'homehomehomehom0');
+    const work = net.add('Work', 'workworkworkwor0');
+    work.keepSeparate(true);
+    const pair = async (computer: Computer): Promise<RelayConnectionProfile> => {
+      const paired = await computer.pairPhone(await computer.link(), 'my-phone');
+      if (!paired.ok) throw new Error(paired.message);
+      return relayProfile({ computer: computer.info, token: paired.token });
+    };
+    return { net, home, work, onHome: await pair(home), onWork: await pair(work), client: net.phone() };
+  }
+
+  it('still pairs a phone, hands it this computer alone, and says it is separate', async () => {
+    const net = network();
+    const home = net.add('Home', 'homehomehomehom0');
+    const work = net.add('Work', 'workworkworkwor0');
+    await work.redeem(await home.link());
+    work.keepSeparate(true);
+    const link = await work.link();
+
+    expect(await work.route.preview({ secret: secretOf(link), source: '192.168.1.30' })).toMatchObject({ ok: true, group: [{ name: 'Work' }], separate: true });
+    const paired = await work.pairPhone(link, 'my-phone');
+
+    expect(paired).toMatchObject({ ok: true, token: expect.any(String), linked: [], separate: true });
+    // It asked Home for nothing: Home has never heard of this phone.
+    expect(home.config().host.clients.filter((client) => client.phoneId === 'my-phone')).toEqual([]);
+    const onWork = work.config().host.clients.find((client) => client.phoneId === 'my-phone');
+    await expect(work.registry.invokeRemote('relay:client:computers', [{ known: [] }, { clientId: onWork?.id }])).resolves.toEqual([]);
+  });
+
+  it('refuses a phone that asks it to mint or save a link, and changes nothing', async () => {
+    const { home, work, onWork, client } = await twoComputers();
+
+    await expect(client(onWork).invoke('relay:client:mint-link', [{ peer: home.info }])).rejects.toMatchObject(SEPARATE);
+    await expect(client(onWork).invoke('relay:client:save-link', [{ peer: home.info, token: 'pane_token_from_home' }])).rejects.toMatchObject(SEPARATE);
+
+    expect(computerClients(work)).toEqual([]);
+    expect(work.listed()).toEqual([]);
+  });
+
+  it('is linked with nothing by a phone build from before the switch, whichever computer it paired last', async () => {
+    const { net, home, work, onHome, onWork, client } = await twoComputers();
+    const peer = (profile: RelayConnectionProfile) => ({ computer: relayComputerOf({ ...profile, relay: { ...profile.relay, domain: DOMAIN, local: [] } }), client: client(profile) });
+
+    // Refused for good, so neither order reports a link to try again later.
+    expect(await linkRelayComputers(peer(onWork), [peer(onHome)])).toEqual([]);
+    expect(await linkRelayComputers(peer(onHome), [peer(onWork)])).toEqual([]);
+
+    expect(computerClients(work)).toEqual([]);
+    expect(work.listed()).toEqual([]);
+    expect(home.listed()).toEqual([]);
+    expect(await net.reaches(home, work)).toBe(false);
+    expect(await net.reaches(work, home)).toBe(false);
+  });
+
+  it('is not asked at all by a phone that knows it is separate, as the new computer or a saved one', async () => {
+    const { home, work, onHome, onWork } = await twoComputers();
+    const stored = (profile: RelayConnectionProfile, separate: boolean): RelayConnectionProfile => ({ ...profile, relay: { ...profile.relay, domain: DOMAIN, local: [] }, ...(separate && { separate: true }) });
+    const asked: string[] = [];
+    const recording = (profile: RelayConnectionProfile): RelayCommandClient => ({
+      invoke: async () => { asked.push(profile.label); throw new Error('a separate computer was asked to link'); },
+    });
+
+    expect(await linkWithSavedRelayComputers(stored(onWork, true), [], [stored(onHome, false)], recording)).toEqual([]);
+    expect(await linkWithSavedRelayComputers(stored(onHome, false), [], [stored(onWork, true)], recording)).toEqual([]);
+
+    expect(asked).toEqual([]);
+    expect([computerClients(home), computerClients(work)]).toEqual([[], []]);
+  });
+
+  it('marks the profile a phone saves, from the pairing answer', async () => {
+    const net = network();
+    const work = net.add('Work', 'workworkworkwor0');
+    work.keepSeparate(true);
+    const link = await work.link();
+    const fetch = async (_url: string, init?: { body?: unknown }) => {
+      const body = decodeBoundary(JSON.parse(String(init?.body)), boundary.jsonObject);
+      const result = await work.route.exchange({ secret: String(body.secret), label: String(body.label), phoneId: 'my-phone', source: '192.168.1.30' });
+      if (!result.ok) return { ok: false, status: result.status, json: async () => ({ ok: false, error: { code: result.code, message: result.message } }) };
+      const { client, ...rest } = result;
+      return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ ...rest, clientId: client.id })) };
+    };
+
+    // SAFETY: the exchange reads only ok, status and json() of the response.
+    const [profile, ...others] = await exchangeRelayPairing(fetch as Parameters<typeof exchangeRelayPairing>[0], { computerId: work.info.id, domain: DOMAIN, name: 'Work' }, { secret: secretOf(link), label: 'Phone' });
+
+    expect(profile).toMatchObject({ label: 'Work', separate: true });
+    expect(others).toEqual([]);
+  });
+
+  it('refuses a computer that opens its link, before the link is spent or anything is minted', async () => {
+    const net = network();
+    const home = net.add('Home', 'homehomehomehom0');
+    const work = net.add('Work', 'workworkworkwor0');
+    work.keepSeparate(true);
+    const link = await work.link('1h');
+
+    await expect(home.preview(link)).rejects.toMatchObject(SEPARATE);
+    await expect(home.redeem(link, 'full')).rejects.toMatchObject(SEPARATE);
+    // A computer that skips the preview and trades anyway is refused at the trade, at either level.
+    const offer = { computer: home.info, token: 'pane_token_from_home' };
+    expect(await work.route.exchange({ secret: secretOf(link), label: 'Home', computer: offer, source: '192.168.1.20' })).toMatchObject({ ok: false, ...SEPARATE });
+    expect(await work.route.exchange({ secret: secretOf(link), label: 'Home', computer: { computer: home.info }, source: '192.168.1.20' })).toMatchObject({ ok: false, ...SEPARATE });
+
+    expect([work.listed(), home.listed()]).toEqual([[], []]);
+    expect([computerClients(work), computerClients(home)]).toEqual([[], []]);
+    expect(work.paired).toEqual([]);
+    // The code is still good for a phone.
+    expect(await work.pairPhone(link, 'my-phone')).toMatchObject({ ok: true });
+  });
+
+  it('refuses to open another computer\'s link, and leaves that link unused', async () => {
+    const net = network();
+    const home = net.add('Home', 'homehomehomehom0');
+    const work = net.add('Work', 'workworkworkwor0');
+    const other = net.add('Other', 'otherotherother0');
+    work.keepSeparate(true);
+    const link = await home.link('1h');
+    const watch = await home.link('1h', 'read');
+
+    await expect(work.preview(link)).rejects.toMatchObject(SEPARATE);
+    await expect(work.redeem(link, 'full')).rejects.toMatchObject(SEPARATE);
+    await expect(work.redeem(watch, 'read')).rejects.toMatchObject(SEPARATE);
+
+    expect([work.listed(), computerClients(work), home.config().host.clients]).toEqual([[], [], []]);
+    expect(await other.redeem(link)).toEqual({ linked: ['Home'] });
+  });
+
+  it('turned on after it was linked: hands out and takes nothing more, and can still be unlinked', async () => {
+    const net = network();
+    const home = net.add('Home', 'homehomehomehom0');
+    const work = net.add('Work', 'workworkworkwor0');
+    const other = net.add('Other', 'otherotherother0');
+    await work.redeem(await home.link());
+    work.keepSeparate(true);
+
+    // A phone that pairs with Home gets no token for Work, at either level.
+    expect(await home.pairPhone(await home.link(), 'my-phone')).toMatchObject({ ok: true, linked: [] });
+    expect(await home.pairPhone(await home.link('10m', 'read'), 'reader-phone')).toMatchObject({ ok: true, linked: [] });
+    expect(work.config().host.clients.filter((client) => client.kind === undefined)).toEqual([]);
+    // A computer that joins Home's group is not linked with Work.
+    await other.redeem(await home.link());
+    expect(other.listed()).toEqual(['Home']);
+    expect(await net.reaches(other, work)).toBe(false);
+    expect(work.listed()).toEqual(['Home']);
+    await expect(net.callAs(home, work, 'relay:client:grant-computer', { peer: other.info })).rejects.toMatchObject(SEPARATE);
+    await expect(net.callAs(home, work, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'my-phone' })).rejects.toMatchObject(SEPARATE);
+    await expect(net.callAs(home, work, 'relay:client:grant-read', { label: 'Phone', phoneId: 'reader-phone' })).rejects.toMatchObject(SEPARATE);
+
+    const { computerId } = work.config().client.computers.map((computer) => ({ computerId: computer.id }))[0];
+    await work.registry.invoke('relay:unlink-computer-everywhere', [{ computerId }]);
+    expect([work.listed(), computerClients(work)]).toEqual([[], []]);
+    expect(await net.reaches(home, work)).toBe(false);
+  });
+
+  it('links again once the switch is turned off', async () => {
+    const net = network();
+    const home = net.add('Home', 'homehomehomehom0');
+    const work = net.add('Work', 'workworkworkwor0');
+    work.keepSeparate(true);
+    await expect(home.redeem(await work.link(), 'full')).rejects.toMatchObject(SEPARATE);
+
+    work.keepSeparate(false);
+
+    expect(await home.redeem(await work.link())).toEqual({ linked: ['Work'] });
+    expect(await net.reaches(work, home)).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { tokenAccess } from '../types/accessLevel';
 import {
+  COMPUTER_SEPARATE_CODE,
   RELAY_CLIENT_COMMANDS,
   type RelayComputer,
   type RelayComputerGrant,
@@ -62,13 +63,19 @@ export function isRelayProfile(profile: RemotePaneConnectionProfile): profile is
   return profile.relay !== undefined;
 }
 
+/** Whether the computer last said it is kept separate: this device links it with nothing and shares no keys with it. */
+export function isSeparateProfile(profile: Pick<RemotePaneConnectionProfile, 'separate'>): boolean {
+  return profile.separate === true;
+}
+
 /** A saved profile for a computer reached through a relay. Its id follows the computer, so pairing again replaces it. */
-export function relayProfile(grant: RelayComputerGrant, via?: { name: string; id: string }): RelayConnectionProfile {
+export function relayProfile(grant: RelayComputerGrant, via?: { name: string; id: string }, separate = false): RelayConnectionProfile {
   const { computer, token } = grant;
   const relay: StoredRelayProfile = { computerId: computer.id, fingerprint: computer.fingerprint, domain: computer.domain, local: computer.local };
   if (via) relay.linkedBy = via.name;
   if (via && tokenAccess(token) === 'read') relay.sharedBy = via.id;
   const profile: RelayConnectionProfile = { id: `relay:${computer.id}`, label: computer.name, baseUrl: computer.address.replace(/\/+$/u, ''), token, transport: 'http+sse', relay };
+  if (separate) profile.separate = true;
   return profile;
 }
 
@@ -104,6 +111,8 @@ const exchangeSchema = boundary.object({
   clientId: boundary.nonEmptyString,
   computer: computerSchema,
   linked: boundary.array(grantSchema),
+  /** The computer is kept separate: it handed out no other computer, and it will refuse to be linked. */
+  separate: boundary.optional(boundary.boolean),
 });
 const failureSchema = boundary.object({
   ok: boundary.literal(false),
@@ -179,6 +188,8 @@ export async function exchangeRelayPairing(
   }
   // Linked computers come at the scanned computer's own level, never another.
   const linked = result.linked.filter(grant => grant.computer.id !== scanned.computerId && tokenAccess(grant.token) === level && isRelayComputerUnder(grant.computer, scanned.domain));
+  // A separate computer names no other; one that did anyway is not believed.
+  if (result.separate === true) return [relayProfile({ computer: result.computer, token: result.token }, undefined, true)];
   return [relayProfile({ computer: result.computer, token: result.token }), ...linked.map(grant => relayProfile(grant, { name: result.computer.name, id: result.computer.id }))];
 }
 
@@ -256,8 +267,10 @@ export async function linkRelayComputers(added: RelayLinkPeer, others: readonly 
   return peers.flatMap((peer, index) => {
     const result = results[index];
     // A computer that is already linked with the peer keeps its link, and the pair counts as linked.
-    const alreadyLinked = result?.status === 'rejected' && result.reason instanceof RemoteRequestError && result.reason.code === 'ERR_RELAY_ALREADY_LINKED';
-    return result?.status === 'rejected' && !alreadyLinked ? [peer.computer.id] : [];
+    // One kept separate refused, as it always will: trying again later would not link it either.
+    const settled = result?.status === 'rejected' && result.reason instanceof RemoteRequestError
+      && (result.reason.code === 'ERR_RELAY_ALREADY_LINKED' || result.reason.code === COMPUTER_SEPARATE_CODE);
+    return result?.status === 'rejected' && !settled ? [peer.computer.id] : [];
   });
 }
 
@@ -272,9 +285,11 @@ export function linkWithSavedRelayComputers(
   saved: readonly RemotePaneConnectionProfile[],
   clientFor: (profile: RelayConnectionProfile) => RelayCommandClient,
 ): Promise<string[]> {
-  if (tokenAccess(added.token) === 'read') return Promise.resolve([]);
+  // A computer kept separate is linked with nothing, whether it is the new one or a saved one. It would
+  // refuse; not asking also keeps its name and address from the other computers.
+  if (tokenAccess(added.token) === 'read' || isSeparateProfile(added)) return Promise.resolve([]);
   const skip = new Set([added.relay.computerId, ...alreadyLinked.map(profile => profile.relay.computerId)]);
-  const others = saved.filter(isRelayProfile).filter(profile => tokenAccess(profile.token) !== 'read' && !skip.has(profile.relay.computerId));
+  const others = saved.filter(isRelayProfile).filter(profile => tokenAccess(profile.token) !== 'read' && !isSeparateProfile(profile) && !skip.has(profile.relay.computerId));
   const peer = (profile: RelayConnectionProfile): RelayLinkPeer => ({ computer: relayComputerOf(profile), client: clientFor(profile) });
   return others.length ? linkRelayComputers(peer(added), others.map(peer)) : Promise.resolve([]);
 }
