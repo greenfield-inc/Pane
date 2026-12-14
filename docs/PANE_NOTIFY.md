@@ -573,7 +573,9 @@ each item it clears whose answer Pane could not type into the worker's tab, it p
 the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not
 listed: Pane types it at the tab's next prompt, and passing it on too would
-deliver it twice. An
+deliver it twice. A chat tab counts as closing from the moment you close it or
+archive its Pane: nothing is typed into it and no agent starts in it. If the
+close fails, it takes messages again. An
 asker that posts the same question again from the same tab (same Q-n or title)
 joins the waiting card instead of adding one.
 

@@ -12,6 +12,7 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
+import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { submitOnlyToAgent } from './runpane';
@@ -430,6 +431,8 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   const panel = panelManager.getPanel(panelId);
   if (!panel) return 'gone';
   if (panel.type === 'chat') {
+    // An archived Pane keeps its tabs' records for Restore, where a chat reads as idle: sending would start its agent there.
+    if (databaseService.getSession(panel.sessionId)?.archived) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
