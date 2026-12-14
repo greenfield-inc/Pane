@@ -112,7 +112,8 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
  */
 function useTypedWords(code: 'command' | 'name' | undefined, value: string | undefined, onChangeText: ((text: string) => void) | undefined) {
   /**
-   * Several edits can come before the next draw, so each starts from the last one, not from what was drawn.
+   * Several edits can come before the next draw, so each starts from the last one, not from what was drawn:
+   * from the phone's own text, or from the one it was given back.
    * `behind`: what can still be drawn from before it. Anything else drawn was not typed, such as a cleared field.
    */
   const last = useRef<{ typed: TypedText; meant: string; behind: string[] } | null>(null);
@@ -121,7 +122,7 @@ function useTypedWords(code: 'command' | 'name' | undefined, value: string | und
     const drawn = value ?? '';
     const before = last.current;
     const follows = before && (drawn === before.meant || before.behind.includes(drawn));
-    const typed = typedEdit(code, follows ? before.typed : plainText(drawn), text);
+    const typed = typedEdit(code, follows ? [before.typed, plainText(before.meant)] : [plainText(drawn)], text);
     const meant = typed.meant.join('');
     last.current = { typed, meant, behind: follows && drawn !== before.meant ? [...before.behind, before.meant] : [drawn] };
     onChangeText?.(meant);

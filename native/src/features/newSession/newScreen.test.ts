@@ -348,6 +348,22 @@ it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])(
   expect(field().value).toBe('fix --login now--');
 });
 
+it.each(['new-pane-name', 'new-pane-repo-sheet-search'])('puts the hyphens back in %s when the next edit is at another hyphen', async testID => {
+  open('pane');
+  finger('new-pane-repo', tap);
+  await settle();
+  const field = () => phone.inputs[testID];
+  for (const text of ['a-b c', 'a-b c-', 'a-b c—']) {
+    field().onChangeText?.(text);
+    await settle();
+  }
+  expect(field().value).toBe('a-b c--');
+  // The phone took those two. Then the cursor goes after the first hyphen, for one more.
+  field().onChangeText?.('a—b c--');
+  await settle();
+  expect(field().value).toBe('a--b c--');
+});
+
 it('starts again from a field that something else emptied', async () => {
   let empty = () => undefined as void;
   function Field() {

@@ -33,12 +33,14 @@ export const plainText = (text: string): TypedText => ({ text, meant: text.split
  * One more keyboard edit, with what it meant. A command gets its plain characters back. A name or a search
  * can mean a long dash, curly quotes and an ellipsis: it only gets back the hyphens iOS swapped for a long
  * dash as the second one was typed, and a pasted or picked dash stays.
+ * `bases` are the texts the phone may have had before; the one that takes the smallest edit is right.
  */
-export function typedEdit(kind: 'command' | 'name', previous: TypedText, next: string): TypedText {
-  const { before, replaced, typed } = keyboardEdit(previous.text, next);
+export function typedEdit(kind: 'command' | 'name', bases: readonly TypedText[], next: string): TypedText {
+  const edits = bases.map(base => ({ base, ...keyboardEdit(base.text, next) }));
+  const { base, before, replaced, typed } = edits.reduce((best, edit) => (edit.replaced.length + edit.typed.length < best.replaced.length + best.typed.length ? edit : best));
   const hyphens = /^-+$/.test(replaced) && typed.startsWith('—');
   const meant = typed.split('').map((character, index) => (kind === 'command' ? straightenSmartPunctuation(character) : hyphens && index === 0 ? '--' : character));
-  return { text: next, meant: [...previous.meant.slice(0, before.length), ...meant, ...previous.meant.slice(before.length + replaced.length)] };
+  return { text: next, meant: [...base.meant.slice(0, before.length), ...meant, ...base.meant.slice(before.length + replaced.length)] };
 }
 
 /** What one edit changed, found by trimming what both texts share at each end. */
