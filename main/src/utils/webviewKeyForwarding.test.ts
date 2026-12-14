@@ -48,8 +48,9 @@ describe('shouldForwardWebviewKey: find keys', () => {
     for (const input of [cmdF, cmdG, shiftCmdG]) {
       expect(shouldForwardWebviewKey(input, approvalPage)).toBe(true);
     }
-    // Escape stays with the page there: it collapses an expanded page (useGuestEscape).
-    expect(shouldForwardWebviewKey(escape, { ...approvalPage, findActive: true })).toBe(false);
+    // Escape closes the open bar first; with the bar shut it stays with the page (it collapses an expanded page).
+    expect(shouldForwardWebviewKey(escape, { ...approvalPage, findActive: true })).toBe(true);
+    expect(shouldForwardWebviewKey(escape, approvalPage)).toBe(false);
   });
 
   it('leaves them to the page when keyboard shortcuts are off', () => {

@@ -244,7 +244,7 @@ const DOM_EVENT_CHANNELS = [
   'browser-panel:agent-cursor',
   // A browser tab's page took keyboard focus (a click inside it never reaches this DOM).
   'browser-panel:page-focused',
-  // Escape pressed in a browser tab's page while its Pane find bar is open.
+  // Escape pressed in a page (a browser tab's, an approval's) while the Pane find bar searching it is open.
   'browser-panel:find-escape',
   'browser-panel:file-refused',
   // A line under a browser tab's address bar: an app link to confirm, a sign-in sent out, a download.

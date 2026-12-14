@@ -87,8 +87,13 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     });
 
     // Right after opening Approvals: focus is still on its sidebar button.
-    await dismissDialogs(page);
-    await page.getByTestId('approvals-nav').click();
+    // First-run dialogs can open late on a busy machine: dismiss them until Approvals takes the click.
+    await expect(async () => {
+      await dismissDialogs(page);
+      // A second click would close Approvals again.
+      if (await page.getByTestId('approvals-nav').getAttribute('aria-pressed') !== 'true') await page.getByTestId('approvals-nav').click({ timeout: 3_000 });
+      await expect(page.getByText('Q-11: Pick the lighthouse colour').first()).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 90_000 });
     await page.getByText('Q-11: Pick the lighthouse colour').first().click();
     await page.getByTestId('approvals-nav').focus();
     await expect(page.getByTestId('approval-title')).toHaveText('Q-11: Pick the lighthouse colour');
@@ -96,6 +101,11 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     // The list row, the title and the subtitle.
     await search(page, 'lighthouse', '1 of 3');
     await shot(page, 'after-opening');
+    // Esc gives focus back to the sidebar button ⌘F came from.
+    await escape(page);
+    await expect(page.getByTestId('approvals-nav')).toBeFocused();
+    await press(app, 'f', [MOD]);
+    await expect(findInput(page)).toBeFocused();
     // Another card with the bar open: searched again.
     await page.getByText('Q-12: Approve the harbour plan').first().click();
     await expect(page.getByTestId('approval-title')).toHaveText('Q-12: Approve the harbour plan');
@@ -122,7 +132,15 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await expect(findBar(page)).toContainText('2 of 3');
     await press(app, 'g', [MOD, 'shift'], 'page.html');
     await expect(findBar(page)).toContainText('1 of 3');
+    // Esc in the page closes the bar first (an expanded page would otherwise collapse).
+    await press(app, 'Escape', [], 'page.html');
+    await expect(findBar(page)).toHaveCount(0);
+    await expect(webview).toBeFocused();
+    // Esc from the bar gives focus back to the page ⌘F came from.
+    await press(app, 'f', [MOD], 'page.html');
+    await expect(findInput(page)).toBeFocused();
     await escape(page);
+    await expect(webview).toBeFocused();
 
     // Inside a web page (a PR page, say).
     await page.getByRole('tab', { name: /^Web/ }).click();

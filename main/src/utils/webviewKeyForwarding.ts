@@ -46,7 +46,7 @@ export interface WebviewKeyContext {
    * them. Defaults to `isBrowserTab`.
    */
   paneFind?: boolean;
-  /** That browser tab's Pane find bar is open. */
+  /** Pane's find bar searching this page is open (a browser tab's, or an approval surface's). */
   findActive: boolean;
   /** Defaults to this computer's platform. */
   platform?: KeyPlatform;
@@ -157,7 +157,7 @@ export function webviewKeysToForward(
   // the page keeps it (dialogs, full-screen video).
   if (input.key === 'Escape' && !input.control && !input.meta && !input.alt) {
     sequence.pending = null;
-    return shortcutsOn && context.isBrowserTab && context.findActive ? [input] : [];
+    return shortcutsOn && (context.paneFind ?? context.isBrowserTab) && context.findActive ? [input] : [];
   }
   if (isModifierOnlyKey(input.key)) return [];
 

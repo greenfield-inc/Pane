@@ -9,7 +9,7 @@
  */
 import { useEffect, useState, type RefObject } from 'react';
 import { createBrowserFindAdapter, type FindableWebview } from '../panels/browser/browserFind';
-import { refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
+import { closeFind, refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
 import { createPageTextAdapter, watchFindMode } from './pageTextFinder';
 import { usePanelFind } from './usePanelFind';
 
@@ -51,6 +51,17 @@ function frameBody(root: Element | null): HTMLElement | null {
 // Webviews whose dom-ready has fired: find-in-page throws before it.
 const readyWebviews = new WeakSet<Element>();
 
+/** The page's web contents id, or null before it has one. */
+function guestId(webview: Element | null): number | null {
+  if (!webview || !readyWebviews.has(webview)) return null;
+  try {
+    // SAFETY: elements marked data-find-webview are Electron <webview> tags (AutopilotWebPage).
+    return (webview as Electron.WebviewTag).getWebContentsId();
+  } catch {
+    return null;
+  }
+}
+
 export function markWebviewReady(webview: Element): void {
   readyWebviews.add(webview);
 }
@@ -85,11 +96,30 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     // SAFETY: only found-in-page events are listened for here.
     web.handleFoundInPage((event as FoundInPageEvent).result);
   };
+  // Main hands Escape pressed in the page back to Pane only while it knows this search is open there.
+  let marked: number | null = null;
+  const markActive = (webview: Element | null, active: boolean) => {
+    const id = active ? guestId(webview) : marked;
+    if (id === null) return;
+    marked = active ? id : null;
+    void window.electronAPI?.invoke('browser-panel:set-find-active', id, active);
+  };
+  const onEscape = (event: Event) => {
+    if (event instanceof CustomEvent && marked !== null && event.detail?.webContentsId === marked) closeFind(findId);
+  };
   const listenTo = (webview: Element | null) => {
-    if (listening === webview) return;
+    // A search before the page was ready marks it once it is.
+    if (listening === webview) {
+      if (webview && marked === null) markActive(webview, true);
+      return;
+    }
     listening?.removeEventListener('found-in-page', onFound);
+    markActive(listening, false);
     listening = webview;
     listening?.addEventListener('found-in-page', onFound);
+    markActive(listening, true);
+    if (listening) window.addEventListener('browser-panel:find-escape', onEscape);
+    else window.removeEventListener('browser-panel:find-escape', onEscape);
   };
 
   const stopWatching = () => {

@@ -730,8 +730,8 @@ async function createWindow() {
     // the renderer's window listener where the hotkey system lives. Pane's find
     // keys (Cmd/Ctrl+F, Cmd/Ctrl+G, Shift+Cmd/Ctrl+G) are taken from every
     // page but the Docs dialog's (browser tabs, an approval's pages), and Escape
-    // only while a browser tab's find bar is open; every other key stays with
-    // the page.
+    // only while the find bar searching that page is open; every other key
+    // stays with the page.
     // A page keeps the first step of a two-step key (⌘K is many sites' search);
     // this remembers it so ⌘K ⌘M still reaches Pane (D-250).
     // Clicks inside a page never reach Pane's DOM, so the split it sits in
@@ -762,7 +762,7 @@ async function createWindow() {
         isBrowserTab,
         // An approval's linked page or web page has no find of its own: Pane's find searches it.
         paneFind: isBrowserTab || !isDocsGuest,
-        findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
+        findActive: findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
         // ⌘= / ⌘- / ⌘⇧0 zoom a browser tab's page, and from any other page (the docs dialog's) Pane's window.
@@ -784,7 +784,8 @@ async function createWindow() {
       if (input.key === 'Escape') {
         // Names the tab, since focus in Pane's window may be anywhere while the page has it.
         const context = webviewContextMap.get(wvContents.id);
-        if (context) mainWindow?.webContents.send('browser-panel:find-escape', { panelId: context.panelId });
+        // A browser tab is named by its tab; an approval's page by its guest, which its surface searches.
+        mainWindow?.webContents.send('browser-panel:find-escape', context ? { panelId: context.panelId } : { webContentsId: wvContents.id });
         return;
       }
       for (const press of forwarded) {
