@@ -111,6 +111,7 @@ export function getChatTabManager(): ChatTabManager {
     // The same agent-status stream terminal agent tabs feed: Session live activity,
     // update holds and keep-awake follow chat tabs too.
     onStatus: event => terminalPanelManager.emit('agent-status', event),
+    paneArchived: paneId => !!databaseService.getSession(paneId)?.archived,
     onConversationChanged: panelId => { terminalPanelManager.emit('conversation-changed', panelId); },
     onView: view => notifyBridge?.observe(view),
     onClosed: panelId => { notifyBridge?.forget(panelId); forgetTab(panelId); },
