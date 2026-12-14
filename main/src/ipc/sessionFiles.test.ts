@@ -7,7 +7,7 @@ import type { IpcMain } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyLink } from '../../../shared/types/notify';
-import type { SessionFile, SessionFilesResult } from '../../../shared/types/sessionFiles';
+import { SESSION_FILE_PREVIEW_CHANNEL, type SessionFile, type SessionFilesResult } from '../../../shared/types/sessionFiles';
 import { mayInvoke } from '../daemon/accessLevel';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { APPROVAL_RETENTION_MS, ApprovalStore, thisMachineName } from '../services/approvals/approvalStore';
@@ -16,6 +16,7 @@ import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { FakeHost } from '../services/todos/todoTestHost';
+import { createFilePreviews } from '../services/filePreviews/filePreviews';
 import { PathResolver } from '../utils/pathResolver';
 import { registerReadDoc } from './autopilot';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
@@ -39,6 +40,7 @@ describe('orchestration-sessions:files', () => {
   let archived: Set<string>;
   let todoWorktree: string;
   let get: Mock;
+  const draw = vi.fn(async (html: string) => Buffer.from(html));
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'session-files-')));
@@ -78,7 +80,7 @@ describe('orchestration-sessions:files', () => {
     // SAFETY: The handlers only call ipcMain.handle, and the files channel reads only the services above.
     registerOrchestrationSessionHandlers({ handle: () => undefined } as IpcMain, services as never, registry);
     // SAFETY: the read asks the queue only for its items.
-    registerReadDoc(registry, { manager: { snapshot: () => ({ stack: { entries: [] }, run: null }) as never }, queue: queue as never, attachedFiles: () => todos.attachedFiles(), scopes: { paneWorktree: () => undefined } });
+    registerReadDoc(registry, { manager: { snapshot: () => ({ stack: { entries: [] }, run: null }) as never }, queue: queue as never, attachedFiles: () => todos.attachedFiles(), scopes: { paneWorktree: () => undefined }, previews: createFilePreviews({ draw }) });
   });
 
   afterEach(() => {
@@ -306,8 +308,37 @@ describe('orchestration-sessions:files', () => {
     expect((await list()).map(file => [file.label, file.paneId])).toEqual([['Outside', undefined], ['Inside', undefined]]);
   });
 
+  it('previews a listed page, and nothing the read refuses', async () => {
+    const preview = (file: string, options: { approval?: string } = {}) => registry.invokeRemote(SESSION_FILE_PREVIEW_CHANNEL, [file, options]);
+    const none = { kind: 'none' };
+    const [plan, far, old, unlisted, attached] = ['plan', 'far', 'old', 'unlisted', 'attached'].map(name => write(worktree, `${name}.html`));
+    const queue = realQueue();
+    const store = new ApprovalStore(db, 'mini');
+    store.saveItem(approval('here', [{ label: 'Plan', path: plan }, { label: 'Far', path: far, machine: 'Mac mini' }], { state: 'answered', createdAt: Date.now() - 2000, resolvedAt: Date.now() - 1000 }));
+    store.saveItem(approval('old', [{ label: 'Old', path: old }], { state: 'answered', createdAt: 1, resolvedAt: Date.now() - APPROVAL_RETENTION_MS - 60_000 }));
+    store.saveItem(approval('there', [{ label: 'Attached', path: attached }], { state: 'answered', createdAt: Date.now() - 2000, resolvedAt: Date.now() - 1000 }));
+    draw.mockClear();
+    for (const [file, options] of [
+      [unlisted, {}], [unlisted, { approval: 'here' }], [attached, { approval: 'here' }], [plan, { approval: 'no-such-approval' }],
+      [far, {}], [far, { approval: 'here' }], [old, {}], [old, { approval: 'old' }], [`${worktree}/../worktree/plan.html`, {}], [worktree, {}],
+    ] as const) {
+      expect(await registry.invokeRemote('autopilot:read-doc', [file, { inline: true, ...options }]), file).toMatchObject({ kind: 'missing' });
+      expect(await preview(file, options), file).toEqual(none);
+    }
+    expect(draw).not.toHaveBeenCalled();
+
+    const picture = { kind: 'image', dataUrl: `data:image/jpeg;base64,${Buffer.from('<h1>Hi</h1>').toString('base64')}` };
+    expect(await preview(plan)).toEqual(picture);
+    expect(await preview(plan, { approval: 'here' })).toEqual(picture);
+    expect(await preview(attached)).toEqual(picture);
+    // A kept picture isn't served once the file can't be read.
+    fs.rmSync(plan);
+    expect(await preview(plan)).toEqual(none);
+    queue.dispose();
+  });
+
   it('is refused to a device paired Read only, as reading the files is', () => {
-    expect(['orchestration-sessions:files', 'autopilot:read-doc'].map(channel => mayInvoke('read', channel))).toEqual([false, false]);
+    expect(['orchestration-sessions:files', 'autopilot:read-doc', SESSION_FILE_PREVIEW_CHANNEL].map(channel => mayInvoke('read', channel))).toEqual([false, false, false]);
     expect(mayInvoke('full', 'orchestration-sessions:files')).toBe(true);
   });
 });

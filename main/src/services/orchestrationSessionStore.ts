@@ -122,6 +122,7 @@ const sessionSchema = boundary.object({
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
   agentRepliedAt: boundary.optional(boundary.string),
+  latestMessage: boundary.optional(boundary.object({ text: boundary.string, at: boundary.string })),
   readState: boundary.optional(boundary.object({ clock: boundary.number, viewed: boundary.number, replied: boundary.number })),
   replyCursors: boundary.optional(boundary.object({
     panelId: boundary.nonEmptyString,

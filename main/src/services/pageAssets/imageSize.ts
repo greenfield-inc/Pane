@@ -35,3 +35,25 @@ export function imageSize(bytes: Buffer): { width: number; height: number } | un
   }
   return undefined;
 }
+
+/** Whether a JPEG's EXIF tag turns it on its side to be shown, so its shown width is its stored height: a phone's portrait photo. */
+export function isTurned(bytes: Buffer): boolean {
+  let index = 2;
+  while (bytes.length >= index + 18 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[index] === 0xff) {
+    const length = bytes.readUInt16BE(index + 2);
+    if (bytes[index + 1] === 0xda || length < 2) return false;
+    if (bytes[index + 1] === 0xe1 && bytes.toString('latin1', index + 4, index + 10) === 'Exif\0\0') {
+      const tiff = bytes.subarray(index + 10, index + 2 + length);
+      const little = tiff.toString('latin1', 0, 2) === 'II';
+      const short = (at: number) => (at + 2 > tiff.length ? 0 : little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at));
+      const tags = tiff.length < 8 ? 0 : little ? tiff.readUInt32LE(4) : tiff.readUInt32BE(4);
+      for (let entry = 0; entry < short(tags); entry++) {
+        const at = tags + 2 + entry * 12;
+        if (short(at) === 0x0112) return short(at + 8) >= 5 && short(at + 8) <= 8;
+      }
+      return false;
+    }
+    index += 2 + length;
+  }
+  return false;
+}

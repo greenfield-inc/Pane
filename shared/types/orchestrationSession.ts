@@ -152,6 +152,12 @@ export interface OrchestrationSessionRecord {
    */
   agentRepliedAt?: string;
   /**
+   * The start of the last message the Session's own agent finished, as one line of plain text, and
+   * when its turn ended. Stored; absent when Pane can't read that message, when the Session moved
+   * to another conversation or agent since, and on older records.
+   */
+  latestMessage?: { text: string; at: string };
+  /**
    * The host's order of the Session's last reply and last view, so no clock decides unread
    * (sessionIsUnread). `clock` counts every finished turn of the Session's agent and every view
    * that cleared something; `replied` and `viewed` are the clock values of the last of each.

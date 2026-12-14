@@ -672,6 +672,18 @@ clock never decides: a reply in the same second as a view, or after the clock
 was set back, still reads right. The mark survives a restart and reads the same
 in This Mac and All machines.
 
+The same check gives each Session its latest message: `latestMessage` on the
+record, `{ text, at }`, in summary lists too. `text` is the start of the last
+message the Session's own agent finished, as one line of plain text with the
+Markdown removed, at most 160 characters; `at` is when that turn ended. Pane saves
+it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
+that ends without a message leaves it as it was, and so does one cut off partway
+(Stop, Esc, a crash or an error), even when it counts as unread. It is absent
+until the agent's first message, after a message from a terminal agent whose
+transcript Pane can't read, once a chat moves to another conversation (`/clear`,
+`/resume`, or a profile change that starts a new one), and once the Session
+changes to another agent.
+
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
 is saved on the computer you are looking from, not on any machine it shows: two
@@ -1472,8 +1484,33 @@ nobody linked isn't listed.
 - A link whose path isn't absolute, or ends in `#section`, is left out:
   `autopilot:read-doc` can't read it.
 
-A device paired Read only is refused: it can read neither approvals nor the
-files themselves. Clients read the list again on `notify:shared-changed`
+`autopilot:doc-preview` takes a listed file's `path` and `{ approval?, dark? }`
+and answers with a small picture of it for the phone's grid:
+`{ kind: 'image', dataUrl }`, or `{ kind: 'none' }` for a file that gets an icon
+(`main/src/services/filePreviews/`).
+
+- It is made from what `autopilot:read-doc` answers for the same file, so it is
+  refused wherever that is. An `elsewhere` file has none here; ask its own machine.
+- Images and HTML pages have one. A picture covers the design's 171 × 128 point
+  tile at 3x (513 × 384 pixels, at most 200 KB): the top of an image, or of a page
+  as a phone 390 wide shows it. A page with no viewport tag is therefore laid out
+  wider and shrunk, so its text is small. `dark` draws a page for a dark screen.
+- A page is untrusted. It is drawn with scripts and network off, in a browser
+  session of its own and no window, one at a time, in at most 4 seconds. A page that only
+  scripts fill in comes out blank, so it has no preview.
+- An image over 50 megapixels has none, nor does a page or SVG with one inline as
+  a base64 PNG, JPEG, GIF or WebP. Other inline images aren't measured, nor is one
+  whose size comes after its first 750 KB.
+- Pictures are kept in memory, up to 16 MB, by the content they were made from: a
+  changed file, or a changed stylesheet or image in a page, gets a new one. A
+  file that gave none is tried again after 10 minutes.
+- It answers within 7 seconds. `busy` on a `none` means time ran out or the disk
+  didn't answer, and asking again may give a picture.
+- A headless host draws them too. One that can't (no graphics at all) answers
+  `none` for pages. A computer older than this doesn't know the channel; show icons.
+
+A device paired Read only is refused all three: it can read neither approvals nor
+the files themselves. Clients read the list again on `notify:shared-changed`
 and `orchestration-sessions:changed`. Nothing announces an edit
 to the status file or a deleted file, so they also read it when the tab opens.
 
