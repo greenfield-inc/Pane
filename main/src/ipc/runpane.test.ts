@@ -479,7 +479,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('starts a created Session\'s agent so a first prompt can follow without opening it', async () => {
-    const panel = { id: 'coordinator-panel' };
+    const panel = { id: 'coordinator-panel', type: 'terminal' };
     const create = vi.fn(async () => ({ session: { id: 'coordinator' }, panel, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
     // SAFETY: This command only reaches create; the stub reports a Session result.
     const registry = createRegistry(createServices({ orchestrationSessionManager: { create } as never }));
@@ -488,7 +488,7 @@ describe('runpane IPC handlers', () => {
   });
 
   it('keeps a created Session and names the resume command when its agent cannot start', async () => {
-    const create = vi.fn(async () => ({ session: { id: 'coordinator', name: 'Coordinator' }, panel: { id: 'coordinator-panel' }, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
+    const create = vi.fn(async () => ({ session: { id: 'coordinator', name: 'Coordinator' }, panel: { id: 'coordinator-panel', type: 'terminal' }, internalSession: { id: 'coordinator-owner', worktreePath: '/sessions/coordinator' } }));
     vi.mocked(terminalPanelManager.initializeTerminal).mockRejectedValueOnce(new Error('spawn claude ENOENT.'));
     // SAFETY: This command only reaches create; the stub reports a Session result.
     const registry = createRegistry(createServices({ orchestrationSessionManager: { create } as never }));

@@ -1,9 +1,8 @@
-import { router } from 'expo-router';
 import { useState } from 'react';
 
 import { parseRelayPairingLink } from '@shared/remoteClient';
 
-import { goHome } from '@/features/app/goBack';
+import { goBack, goHome } from '@/features/app/goBack';
 import { takePendingPairingCode } from '@/features/pairing/deepLink';
 import { ConnectForm } from '@/features/pairing/ConnectForm';
 import { RelayPairPrompt } from '@/features/pairing/RelayPairPrompt';
@@ -25,5 +24,5 @@ function PairFromLinkScreen() {
 
 /** A controller stays inside this screen while it is open; B closes it. */
 export default function PairFromLinkScreenRoute() {
-  return <FocusScope onBack={() => router.back()}><PairFromLinkScreen /></FocusScope>;
+  return <FocusScope onBack={goBack}><PairFromLinkScreen /></FocusScope>;
 }

@@ -19,6 +19,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
+import { useSteadyRows } from '@/features/layout/steadyRows';
 import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
@@ -29,7 +30,7 @@ import { Button, Icon, SkeletonSwap, Text } from '@/ui';
 
 import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
 import { filterSessions, homeSessions, noSessions, offlineWords, sessionsMissed, type SessionRow } from './homeSessions';
-import { homeScroll, useHomeView } from './homeView';
+import { useHomeView } from './homeView';
 import { SearchField } from './SearchField';
 import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
@@ -37,6 +38,7 @@ import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
 import { boardCounts, terminalWaiting } from './statusBoard';
 import { useBoard } from './useBoard';
 import { useHomeFeeds } from './useHomeData';
+import { useHomePlace } from './useHomePlace';
 import { useOpenedOnPhone } from './useOpenedOnPhone';
 
 /**
@@ -139,6 +141,9 @@ export function HomeScreen() {
 
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
+  const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);
+  const place = `${all ? 'all' : currentKey}:${filter}`;
+  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
 
   // The rail's counts, Autopilot and recent rows are read only while it shows.
   const autopilot = useAutopilot();
@@ -180,8 +185,6 @@ export function HomeScreen() {
   const problems = feeds.filter(feed => feed.error || sessionsMissed(feed));
   // The bar speaks for a connection that is coming back or needs pairing again; the note for one that is gone.
   const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
-  const place = `${all ? 'all' : currentKey}:${filter}`;
-  const scroll = searching ? undefined : homeScroll(`${place}:${rows.length}`);
 
   return (
     <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
@@ -216,11 +219,15 @@ export function HomeScreen() {
             key={`${place}:${rows.length === 0 ? 'empty' : 'rows'}`}
             testID="sessions-list"
             data={rows}
-            keyExtractor={row => row.key}
+            keyExtractor={keyOfRow}
             estimatedItemSize={83}
-            extraData={[now, openNow, chipMachines]}
-            initialScrollOffset={scroll?.offset ?? 0}
-            onScroll={event => { if (scroll) scroll.offset = Math.max(0, event.nativeEvent.contentOffset.y); }}
+            getFixedItemSize={getFixedItemSize}
+            extraData={[now, openNow, chipMachines, steppedBack]}
+            {...scroll.start}
+            onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
+            onScrollBeginDrag={scroll.onScrollBeginDrag}
+            onScrollToTop={scroll.onScrollToTop}
+            onContentSizeChange={(_width, height) => scroll.onContentSizeChange(height)}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
@@ -261,6 +268,8 @@ export function HomeScreen() {
     </View>
   );
 }
+
+const keyOfRow = (row: SessionRow) => row.key;
 
 /** The time rows are measured from, moved on every half minute so "now" doesn't stay "now". */
 function useClock(): number {

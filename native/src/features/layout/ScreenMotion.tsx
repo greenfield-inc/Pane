@@ -5,6 +5,7 @@ import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, use
 import { useReducedTransparency, useTheme } from '@/theme';
 import { GLASS_MOTION } from '@/ui';
 
+import { SteppedBack, useSteppedBack } from './steadyRows';
 import { useWideLayout } from './wideLayout';
 
 /**
@@ -16,6 +17,7 @@ import { useWideLayout } from './wideLayout';
  */
 export function ScreenMotion({ routeKey, children }: { routeKey: string; children: ReactNode }) {
   const behind = useWideLayout(state => state.underSheet === routeKey);
+  const steppedBack = useSteppedBack(behind);
   const reduced = useReducedMotion();
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
@@ -51,7 +53,7 @@ export function ScreenMotion({ routeKey, children }: { routeKey: string; childre
   const scrimStyle = useAnimatedStyle(() => ({ opacity: scrim.value }));
   return (
     <Animated.View style={[styles.fill, style]}>
-      {children}
+      <SteppedBack value={steppedBack}>{children}</SteppedBack>
       {solid ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrimSolid }, scrimStyle]} /> : null}
     </Animated.View>
   );

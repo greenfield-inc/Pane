@@ -13,6 +13,7 @@ import { machineDetailName, machineRowWash } from '@/features/machines/machineTi
 import { Notice } from '@/features/panes/PaneKit';
 import { describePermission } from '@/features/panes/permissions';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
@@ -297,7 +298,7 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
   const rowId = testID.replace(/^all-(pane|session)-row-/, '');
   return (
     <Focusable onActivate={onPress}>
-      {swipe ? <SwipeRow testIDPrefix={testID.startsWith('all-pane') ? 'pane' : 'session'} id={rowId} {...swipe}>{row}</SwipeRow> : row}
+      {swipe ? <SwipeRow testIDPrefix={testID.startsWith('all-pane') ? 'pane' : 'session'} id={rowId} {...swipe}>{row}</SwipeRow> : <RowTouch>{row}</RowTouch>}
     </Focusable>
   );
 }

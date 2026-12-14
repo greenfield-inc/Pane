@@ -6,6 +6,45 @@ name: Back goes to the full Home
 ---
 - runFlow: subflows/demo.yaml
 
+# A Pane opened from Recent goes back to Home too. This comes first: Recent keeps the last 10
+# opened, so the Sessions made below would push every Pane out of it. (pane-link.yaml covers a
+# Pane opened by a link.)
+- openLink: pane://recent
+# iOS asks before opening a link in the app.
+- extendedWaitUntil:
+    visible: "Open"
+    timeout: 5000
+    optional: true
+- runFlow:
+    when:
+      visible: "Open"
+    commands:
+      - tapOn: "Open"
+- extendedWaitUntil:
+    visible:
+      id: recent-sheet
+    timeout: 15000
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element:
+      id: "recent-sheet-pane-row-.*"
+    timeout: 10000
+- tapOn:
+    id: "recent-sheet-pane-row-.*"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: pane-detail-screen
+    timeout: 20000
+- waitForAnimationToEnd
+- tapOn:
+    id: terminal-back
+- waitForAnimationToEnd
+- assertNotVisible:
+    id: pane-detail-screen
+- assertVisible:
+    id: sessions-list
+
 # Enough Sessions that the list scrolls. Each opens its chat; its back arrow returns to Home.
 - evalScript: ${output.made = 0}
 - repeat:
@@ -71,40 +110,3 @@ name: Back goes to the full Home
     id: pane-detail-screen
 - assertVisible: ".*Spring sale.*"
 - assertNotVisible: "Back check 10, .*"
-
-# The same for a Pane opened from Home's Recent list. (pane-link.yaml covers one opened by a link.)
-- openLink: pane://recent
-# iOS asks before opening a link in the app.
-- extendedWaitUntil:
-    visible: "Open"
-    timeout: 5000
-    optional: true
-- runFlow:
-    when:
-      visible: "Open"
-    commands:
-      - tapOn: "Open"
-- extendedWaitUntil:
-    visible:
-      id: recent-sheet
-    timeout: 15000
-- waitForAnimationToEnd
-- scrollUntilVisible:
-    element:
-      id: "recent-sheet-pane-row-.*"
-    timeout: 10000
-- tapOn:
-    id: "recent-sheet-pane-row-.*"
-    index: 0
-- extendedWaitUntil:
-    visible:
-      id: pane-detail-screen
-    timeout: 20000
-- waitForAnimationToEnd
-- tapOn:
-    id: terminal-back
-- waitForAnimationToEnd
-- assertNotVisible:
-    id: pane-detail-screen
-- assertVisible:
-    id: sessions-list

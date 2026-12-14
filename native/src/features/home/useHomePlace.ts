@@ -1,0 +1,123 @@
+import type { LegendListRef } from '@legendapp/list/react-native';
+import { useEffect, useRef, type RefObject } from 'react';
+
+import { placeAt, rowToHold, showsPlace, type HomePlace } from './homePlace';
+
+/** Once Home is in view, how long rows may still arrive from other machines before it stops holding its place. */
+const ARRIVING_MS = 10_000;
+
+/** After rows arrive, how long the list takes to grow and move: what it reports meanwhile is its own doing. */
+const SETTLE_MS = 500;
+
+/** By list: the machine (or All) and the filter. Kept while the app runs. */
+const places = new Map<string, HomePlace>();
+
+/**
+ * Keeps Home's list where it was when Home mounts again, as it does when a Session on another
+ * machine opens. The list starts at its saved place and is put back there as rows arrive, until it
+ * has been in view for a moment or the person scrolls it. A drag says so itself; once the list has
+ * settled, so does any report from somewhere else (a controller, a mouse, a screen reader). That is
+ * the place from then on. While Home is stepped back behind a sheet, rows that arrive measure short
+ * and the list corrects itself once Home is full size, so then only a drag counts. `list` names the list; undefined while searching, whose results have no
+ * place to keep. Legend List's own `maintainVisibleContentPosition` isn't enough: it keeps the rows
+ * on screen, which aren't the ones the person left while some are still missing.
+ */
+export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys, inView, steppedBack }: { list: string | undefined; keys: readonly string[]; inView: boolean; steppedBack: boolean }) {
+  // React Compiler can't see `places` change, so it would start a list drawn again (Home back from
+  // its rail) at the place it read the first time.
+  'use no memo';
+
+  const held = useRef<HomePlace | undefined>(undefined);
+  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** `offset` is undefined until the list reports one: it may start in place without saying so. */
+  const latest = useRef<{ list: string | undefined; keys: readonly string[]; offset: number | undefined }>({ list, keys, offset: undefined });
+  /** The content's height on screen, which the list's own count is ahead of when rows arrive. 0 until a list reports it, so a jump before that is made again. */
+  const height = useRef(0);
+  const stoppedShort = useRef(false);
+  const placed = useRef('');
+  const searched = useRef(false);
+  const small = useRef(false);
+  const order = JSON.stringify(keys);
+
+  /** Takes the list's position as the person's, unless it is where holding the place puts it. */
+  const read = () => {
+    const { list: name, keys: shown, offset } = latest.current;
+    const state = ref.current?.getState();
+    if (name === undefined || offset === undefined || !state || showsPlace(held.current, shown, offset, state)) return;
+    held.current = undefined;
+    const place = placeAt(shown, offset, state.scrollLength, state.positionAtIndex);
+    if (place) places.set(name, place);
+    else places.delete(name);
+  };
+  const settle = () => {
+    clearTimeout(settling.current);
+    settling.current = setTimeout(() => {
+      settling.current = undefined;
+      if (held.current && !small.current) read();
+    }, SETTLE_MS);
+  };
+  const putBack = () => {
+    const row = rowToHold(held.current, latest.current.keys);
+    const state = ref.current?.getState();
+    if (!row || !state) return;
+    stoppedShort.current = (state.positionAtIndex(row.index) ?? 0) - row.viewOffset > height.current - state.scrollLength;
+    settle();
+    void ref.current?.scrollToIndex({ ...row, viewPosition: 0, animated: false });
+  };
+
+  useEffect(() => {
+    latest.current.list = list;
+    latest.current.keys = keys;
+  });
+  useEffect(() => () => clearTimeout(settling.current), []);
+  useEffect(() => {
+    // Clearing a search keeps the same list on screen, where the person is already looking.
+    held.current = list === undefined || searched.current ? undefined : places.get(list);
+    searched.current = list === undefined;
+    latest.current.offset = undefined;
+    placed.current = '';
+  }, [list]);
+  useEffect(() => {
+    if (!inView) return undefined;
+    const timer = setTimeout(() => { held.current = undefined; }, ARRIVING_MS);
+    return () => clearTimeout(timer);
+  }, [list, inView]);
+  useEffect(() => {
+    const before = placed.current;
+    placed.current = order;
+    if (before === order) return;
+    // A list that just got its first rows is a new one, which starts at `start`.
+    if (before === '' || before === '[]') {
+      height.current = 0;
+      stoppedShort.current = false;
+      settle();
+    } else putBack();
+  }, [list, order]);
+  // After the rows' effect, which forgets the height of a list just replaced.
+  useEffect(() => {
+    const landed = small.current && !steppedBack;
+    small.current = steppedBack;
+    if (landed && held.current) putBack();
+  }, [steppedBack]);
+
+  // With none of its rows listed, the list starts at the top.
+  const row = rowToHold(list === undefined ? undefined : places.get(list), keys);
+  return {
+    start: row ? { initialScrollIndex: { ...row, viewPosition: 0 } } : { initialScrollOffset: 0 },
+    onScrollBeginDrag: () => { held.current = undefined; },
+    /** A tap on the iPhone's status bar, reported once the list is at its top. */
+    onScrollToTop: () => {
+      held.current = undefined;
+      read();
+    },
+    /** A jump made before the list grew stops at its old end, so it is made again. */
+    onContentSizeChange: (size: number) => {
+      height.current = size;
+      if (stoppedShort.current) putBack();
+    },
+    onScroll: (offset: number) => {
+      latest.current.offset = offset;
+      if (!held.current || (settling.current === undefined && !small.current)) read();
+    },
+  };
+}

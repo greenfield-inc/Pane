@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+const saved = vi.hoisted(() => ({ load: (_marks: string | null): void => undefined }));
 vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
-vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => Promise.resolve(null), setItem: () => Promise.resolve() } }));
+vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: () => new Promise<string | null>(resolve => { saved.load = resolve; }), setItem: () => Promise.resolve() } }));
 
 import { useSeenWaiting } from './seenStore';
 import type { WaitingThing } from './seenWaiting';
@@ -32,6 +33,19 @@ function mountHome(id: string, read: () => { things: WaitingThing[]; complete: s
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 afterEach(() => cleanups.splice(0).forEach(cleanup => cleanup()));
+
+// First in this file: the store reads the saved marks once, when it is created.
+it('one Home settles before the saved marks load, and its things are reconciled when they do', async () => {
+  const home = mountHome('only', () => ({ things: [thing], complete: ['mac'] }));
+  await settle();
+  expect(useSeenWaiting.getState().seen).toBeUndefined();
+  expect(home.draws()).toBeLessThan(10);
+
+  saved.load(null);
+  await settle();
+  // A first launch: what already waits counts as seen.
+  expect(useSeenWaiting.getState().seen).toEqual({ 'mac:q1': { machine: 'mac' } });
+});
 
 describe('two Homes mounted at once', () => {
   it('settles while they disagree on whether a machine is offline', async () => {

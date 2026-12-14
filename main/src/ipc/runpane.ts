@@ -8,7 +8,7 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, ownerDevicePaneCaller, ownerLoginOffPaneCaller, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
 import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
@@ -32,6 +32,7 @@ import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
+import { checkUnlessHung } from '../utils/hungPath';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
@@ -838,7 +839,8 @@ export function registerRunpaneHandlers(
       const view = await manager.create(input);
       // Start the agent now, as opening the Session in the app would, so a caller can wait for it and send a first prompt.
       try {
-        await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
+        // Creating the Session already started a chat tab's agent. A terminal would share the tab's id, and its idle would be recorded as the chat's.
+        if (view.panel.type === 'terminal') await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
       } catch (error) {
         throw new PaneError('ERR_SESSION_START_FAILED', `Session “${view.session.name}” was created, but its agent did not start: ${reasonOf(error)}.`, `Start it with \`runpane panels resume --panel ${view.panel.id}\`, or open the Session in Pane.`);
       }
@@ -6089,8 +6091,8 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
  * hidden internal Pane whose worktree is the Session folder and which has no
  * project context, mirroring file.ts getFileContext.
  */
-async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPath: string): Promise<PanelOpenTarget> {
-  const { pathResolver, toFileSystem } = await browserFileContext(services, pane);
+async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPath: string, context = browserFileContext(services, pane)): Promise<PanelOpenTarget> {
+  const { pathResolver, toFileSystem } = await context;
 
   const basePath = toFileSystem(pane.worktreePath);
   let requested = path.isAbsolute(rawPath)
@@ -6118,6 +6120,25 @@ async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPat
   const filePath = relativePath.split(path.sep).join('/');
   const title = path.basename(relativePath);
   return { type: 'editor', title, filePath, customState: { filePath, isPreview: false, isDirty: false } };
+}
+
+/**
+ * Finds the first of these Panes `runpane:panels:open` opens a file in: it asks the same check, so the two
+ * can't disagree. A Pane's context is read once for all files: a Session's own Pane copies the whole store to give it.
+ */
+export function paneFileOpener(services: AppServices, panes: readonly Session[]): (file: string, signal: AbortSignal) => Promise<string | undefined> {
+  const contexts = new Map<string, ReturnType<typeof browserFileContext>>();
+  return async (file, signal) => {
+    for (const pane of panes) {
+      if (signal.aborted) return undefined;
+      const context = contexts.get(pane.id) ?? browserFileContext(services, pane);
+      contexts.set(pane.id, context);
+      if (!await context.then(() => true, () => false)) continue;
+      // A worktree on a hung disk opens nothing, and must not hold up the other Panes.
+      if (await checkUnlessHung(pane.worktreePath, () => resolvePanelOpenFile(services, pane, file, context).then(() => true)) === true) return pane.id;
+    }
+    return undefined;
+  };
 }
 
 function panelShowsOpenTarget(panel: ToolPanel, target: PanelOpenTarget): boolean {
@@ -6598,12 +6619,29 @@ function resolvePane(sessionManager: AppServices['sessionManager'], paneId: stri
 }
 
 /**
- * A Session's profile changes only from the computer it runs on (T-63 review F-1): the desktop menu
- * and, since T-171, `runpane sessions switch-profile` and `reload-profile` there. A remote caller is refused.
+ * `runpane sessions switch-profile` and `reload-profile` (T-171) change a profile only on the computer
+ * the command runs on (T-63 review F-1). Every remote caller is refused, the owner's own devices too.
  */
-export function refuseRemoteProfileChange(outcome: string): void {
+function refuseRemoteProfileChange(outcome: string): void {
   if (!isRemotePaneCommand()) return;
   throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer, or run runpane sessions switch-profile there.');
+}
+
+/**
+ * The Session menu's Switch and Reload profile: from this computer, or from another computer proved to
+ * be its owner's (T-220). Any other remote caller is refused, and so is a request that names the agent
+ * tab it came from. A request from the owner's computer that names none can't be told from a click.
+ */
+export function refuseProfileChangeUnlessOwner(outcome: string): void {
+  if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
+  if (ownerLoginOffPaneCaller()) {
+    throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+      `This is my computer is turned off for a computer saved on the one this Session runs on, so a Tailscale login alone can't change its profile. ${outcome}`,
+      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and choose This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
+  }
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+    `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
 }
 
 /**

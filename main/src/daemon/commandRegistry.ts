@@ -4,6 +4,7 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { AsyncLocalStorage } from 'async_hooks';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
+import type { CallerOwner } from '../../../shared/types/remoteComputers';
 import { runpaneWaits } from '../services/agentStatus/midTurn';
 
 const invocationSignal = new AsyncLocalStorage<AbortSignal>();
@@ -12,8 +13,11 @@ export function paneCommandSignal(): AbortSignal | undefined {
   return invocationSignal.getStore();
 }
 
-/** A remote call: the Tailscale login of a caller who is not this computer's owner, and whether its device is paired Read only. */
-const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean }>();
+/**
+ * A remote call: the Tailscale login of a caller who is not this computer's owner, whether its device
+ * is paired Read only or is a pair of glasses, and whether the transport proved it is one of the owner's own computers.
+ */
+const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean; glasses: boolean; owner: CallerOwner }>();
 
 const callerInvocation = new AsyncLocalStorage<PaneDaemonCaller>();
 
@@ -46,6 +50,25 @@ export function teammatePaneCaller(): string | null {
 /** Whether the caller is a device paired Read only: a read it may run must also change nothing. */
 export function readOnlyPaneCaller(): boolean {
   return remoteInvocation.getStore()?.readOnly ?? false;
+}
+
+/** Whether the caller is a pair of glasses: an answer it shares with phones must leave out what only a phone needs. */
+export function glassesPaneCaller(): boolean {
+  return remoteInvocation.getStore()?.glasses ?? false;
+}
+
+/**
+ * Whether the transport proved a remote caller is the owner's own full-access device
+ * (`PaneRemoteHttpApiServer.ownerOf`). False for local callers and for every caller it can't
+ * identify, which `teammatePaneCaller` reports as null like the owner.
+ */
+export function ownerDevicePaneCaller(): boolean {
+  return remoteInvocation.getStore()?.owner === 'own';
+}
+
+/** Whether a remote caller has the owner's Tailscale login, which proves nothing while a saved computer is turned off. */
+export function ownerLoginOffPaneCaller(): boolean {
+  return remoteInvocation.getStore()?.owner === 'login-off';
 }
 
 type PaneCommandObject = object;
@@ -155,8 +178,8 @@ export class PaneCommandRegistry {
   }
 
   /** Provenance is set by the HTTP transport, never by caller-supplied arguments. */
-  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
-    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false }, () => this.invoke(channel, args));
+  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; glasses?: boolean; owner?: CallerOwner; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
+    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false, glasses: from.glasses ?? false, owner: from.owner ?? 'unknown' }, () => this.invoke(channel, args));
     return from.caller ? callerInvocation.run(from.caller, run) : run();
   }
 
