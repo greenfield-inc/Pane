@@ -90,6 +90,74 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(viewer.snapshot().transcript?.messages.map(message => message.id)).toEqual(['m0', 'm1']);
   });
 
+  it('a host read begun before a clear never replaces the new conversation its live view showed', async () => {
+    const chatAt = (generation: number, count: number) => {
+      const { chat } = snap('b', 'rp', 5, count);
+      return { ...chat, generation, transcript: { ...chat.transcript, generation } };
+    };
+    let hostChat = chatAt(1, 3);
+    // The host answers with what it had when asked, 300 ms later.
+    machineRead.mockImplementation((machineId: string) => {
+      const chat = hostChat;
+      return new Promise(resolve => setTimeout(() => resolve({ machineId, data: { success: true, data: { view: null, panels: [], layout: null, chat } } }), 300));
+    });
+    // The cursor has rested 200 ms, so the host's read is under way when the chat is cleared there.
+    const { viewer } = await shown(5, 3, 200);
+    hostChat = chatAt(2, 0);
+    chatListeners.forEach(listener => listener({ machineId: 'build', channel: 'chat-tab:view', payload: { ...hostChat, transcript: undefined } }));
+    await tick(2000);
+
+    expect(viewer.snapshot().view?.generation).toBe(2);
+    expect(viewer.snapshot().transcript).toMatchObject({ generation: 2, messages: [] });
+    expect(machineRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('a chat whose host no longer answers shows what is held and reads no more (reread loop)', async () => {
+    const { remote, viewer } = await shown(5, 3);
+    machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));
+    const client = remote.remoteChatClient('build', 'Build');
+    const answer = client.get;
+    // Reads past the tenth stay unanswered, so a loop fails here instead of hanging.
+    const get = vi.spyOn(client, 'get').mockImplementation((...args) => get.mock.calls.length > 10 ? new Promise(() => undefined) : answer(...args));
+    // A newer run is heard, but the host's read fails, so only the older held copy can answer.
+    chatListeners.forEach(listener => listener({ machineId: 'build', channel: 'chat-tab:view', payload: { ...snap('b', 'rp', 0, 0).chat, generation: 2, transcript: undefined } }));
+    await tick(2000);
+
+    expect(get.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+    expect(viewer.snapshot().transcript?.messages).toHaveLength(3);
+  });
+
+  it.each([
+    ['keeps answering with an older run', { success: true, data: { view: null, panels: [], layout: null, chat: snap('b', 'rp', 5, 3).chat } }],
+    ['keeps failing', { success: false, error: 'nope' }],
+  ])('a host that %s is read once more for a newer run heard during a read, then not again', async (_case, data) => {
+    machineRead.mockImplementation((machineId: string) => new Promise(resolve => setTimeout(() => resolve({ machineId, data }), 300)));
+    // The cursor has rested 200 ms, so the host's read is under way.
+    await shown(5, 3, 200);
+    const hear = (generation: number) => chatListeners.forEach(listener => listener({ machineId: 'build', channel: 'chat-tab:view', payload: { ...snap('b', 'rp', 0, 0).chat, generation, transcript: undefined } }));
+    hear(2);
+    await tick(10_000);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+
+    // Two runs heard one after the other: one read for the first, one more for the second heard during it.
+    machineRead.mockClear();
+    hear(3);
+    await tick(100);
+    hear(4);
+    await tick(10_000);
+    expect(machineRead).toHaveBeenCalledTimes(2);
+
+    // The same run heard again and again (20 views in 2 s): one 300 ms read at a time, and none once it goes quiet.
+    machineRead.mockClear();
+    for (let view = 0; view < 20; view++) { hear(5); await tick(100); }
+    await tick(1000);
+    const during = machineRead.mock.calls.length;
+    expect(during).toBeLessThanOrEqual(8);
+    await tick(10_000);
+    expect(machineRead).toHaveBeenCalledTimes(during);
+  });
+
   it('a mirror copy that lags the live events never replaces them (review follow-up SF)', async () => {
     const { viewer, mirrorTo } = await shown(5, 3);
     // Live events: messages 3..6 arrive in order (revisions 6..9), no gap.
