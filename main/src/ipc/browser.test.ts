@@ -29,7 +29,7 @@ function pngOf(width: number, height: number): Buffer {
 interface PageBox { width: number; height: number }
 
 /** A page that answers the page script and the debugger the way a simple form page would. */
-function fakePage(id: number, url: string): BrowserPageContents & EventEmitter & { sent: string[]; files: string[]; params: Map<string, unknown>; throttled: boolean; muted: boolean; laidOut: PageBox; window: PageBox; held: boolean; capturing: number; painted?: Promise<void> } {
+function fakePage(id: number, url: string): BrowserPageContents & EventEmitter & { sent: string[]; files: string[]; params: Map<string, unknown>; throttled: boolean; muted: boolean; laidOut: PageBox; window: PageBox; held: boolean; capturing: number; reads: number; answers?: Promise<void>; painted?: Promise<void> } {
   const events = new EventEmitter();
   const sent: string[] = [];
   const files: string[] = [];
@@ -51,6 +51,8 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
     window: { width: 800, height: 600 },
     held: false,
     capturing: 0,
+    /** Reads of the page's size so far; each waits for `answers`, as on a page that is loading or busy. */
+    reads: 0,
     setBackgroundThrottling: (allowed: boolean) => { page.throttled = allowed; },
     setAudioMuted: (muted: boolean) => { page.muted = muted; },
     isDestroyed: () => false,
@@ -71,7 +73,7 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
       if (method === 'snapshot') return { snapshot: '- textbox "Email" [ref=e1]\n- button "Sign up" [ref=e2]', truncated: false, url, title: 'Sign up' };
       if (method === 'point') return { x: 40, y: 80 };
       if (method === 'check') return { met: true };
-      if (code.includes('innerWidth')) return { ...page.laidOut };
+      if (code.includes('innerWidth')) { page.reads += 1; await page.answers; return { ...page.laidOut }; }
       if (code.includes('visualViewport; return')) return { scale, left: 0, top: 0, width: 800 / scale, height: 600 / scale };
       return true;
     },
@@ -875,6 +877,77 @@ describe('browser tabs: the size of a page main hosts', () => {
     await vi.waitFor(() => expect(page.laidOut).toEqual({ width: 1280, height: 800 }));
     await fill(394);
     await vi.waitFor(() => expect(page.laidOut).toEqual({ width: 394, height: 799 }));
+  });
+
+  it('stops asking after three tries when the page answers with another size, until a new size or a load', async () => {
+    const { page, sized, fill } = await hosted();
+    // As a window the system keeps smaller: the page never gets there.
+    page.held = true;
+    const report = async (width: number, times: number) => {
+      for (let sent = 0; sent < times; sent += 1) {
+        const before = sized.length;
+        await fill(width);
+        await new Promise(resolve => setTimeout(resolve, 20));
+        if (sized.length > before) await new Promise(resolve => setTimeout(resolve, 2_200));
+      }
+    };
+    await report(394, 5);
+    expect(sized).toEqual(['394x799', '394x799', '394x799']);
+    await report(500, 1);
+    expect(sized.slice(3)).toEqual(['500x799']);
+    await report(500, 4);
+    expect(sized).toHaveLength(6);
+    // The page finished loading: it may take the size now.
+    page.held = false;
+    page.emit('did-stop-loading');
+    await fill(500);
+    await vi.waitFor(() => expect(page.laidOut.width).toBe(500));
+  }, 25_000);
+
+  it('asks a page that does not answer once, with one read, however many sizes and reports come', async () => {
+    const { page, sized, fill } = await hosted();
+    let answer = () => {};
+    page.answers = new Promise(resolve => { answer = resolve; });
+    for (let width = 500; width >= 400; width -= 20) { await fill(width); await new Promise(resolve => setTimeout(resolve, 10)); }
+    const asked = sized.length;
+    for (let sent = 0; sent < 3; sent += 1) { await new Promise(resolve => setTimeout(resolve, 800)); await fill(400); }
+    expect(sized).toHaveLength(asked);
+    expect(page.reads).toBe(1);
+    page.answers = undefined;
+    answer();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await fill(400);
+    expect(sized).toHaveLength(asked);
+    expect(page.laidOut.width).toBe(400);
+  });
+
+  it('takes one picture for a drag, of its last size, for the screens that stream the page', async () => {
+    const { fixture, page, fill } = await hosted();
+    const frame = (after: number) => fixture.registry.invoke('browser:frame', ['mine', 'host-window', after]);
+    await frame(0);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const captures = () => page.sent.filter(method => method === 'Page.captureScreenshot').length;
+    const before = captures();
+    for (let width = 900; width >= 400; width -= 20) { await fill(width); await new Promise(resolve => setTimeout(resolve, 10)); }
+    await vi.waitFor(() => expect(captures()).toBe(before + 1));
+    expect(page.laidOut.width).toBe(400);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    expect(captures()).toBe(before + 1);
+  });
+
+  it('does nothing for a page that closed while its resize waited, though its tab is still there', async () => {
+    const { page, sized, fill, shoot } = await hosted();
+    const { picture, paint } = await shoot();
+    await fill(394);
+    Object.assign(page, { isDestroyed: () => true });
+    page.emit('destroyed');
+    const listeners = page.listenerCount('input-event');
+    paint();
+    await picture;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(sized).toEqual([]);
+    // No new driver listens to the closed page.
+    expect(page.listenerCount('input-event')).toBe(listeners);
   });
 
   it('drops a resize whose tab closed while it waited', async () => {

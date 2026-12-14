@@ -152,7 +152,7 @@ const EVALUATE_TIMEOUT_MS = 30_000;
 const EVALUATE_RESULT_LIMIT = 64 * 1024;
 /** How long a screenshot may wait for the page to paint. */
 const CAPTURE_MS = 15_000;
-/** How long a page may take to be laid out at a size its window took. */
+/** How long a page that answers may take to be laid out at a size its window took. */
 const SIZE_SHOWN_MS = 2_000;
 export const WAIT_DEFAULT_MS = 10_000;
 export const WAIT_MAX_MS = 120_000;
@@ -225,6 +225,9 @@ export class PageDriver {
   private resize: (() => void) | undefined;
   private resizes = 0;
   private resizing: Promise<void> | undefined;
+  /** The read of the page's size it has not answered yet, and what ends it without an answer. */
+  private sizeRead: Promise<{ width: number; height: number } | 'retry' | undefined> | undefined;
+  private dropSizeRead: (() => void) | undefined;
   private actions: Promise<void> = Promise.resolve();
   private readonly dialogWaiters = new Set<() => void>();
   /** Hear each debugger event the page sends (a dialog or file picker opening), for viewers' state. */
@@ -257,7 +260,10 @@ export class PageDriver {
   constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS) {
     this.zoomer = pageZoomer(contents);
     drivers.set(contents.id, this);
+    // A new document never answers what the one before it was asked.
+    contents.on('did-stop-loading', () => this.dropSizeRead?.());
     contents.once('destroyed', () => {
+      this.dropSizeRead?.();
       clearTimeout(this.unfocusTimer);
       this.unfocusTimer = undefined;
       if (drivers.get(contents.id) === this) drivers.delete(contents.id);
@@ -603,17 +609,33 @@ export class PageDriver {
     return applied;
   }
 
-  /** Whether the page is laid out at `size`, within a pixel of its display's rounding, or soon is. */
+  /**
+   * Whether the page is laid out at `size`, within a pixel of its display's rounding. A page that is
+   * loading, busy or showing a dialog has not answered, so this waits for it; once it answers, the
+   * page has SIZE_SHOWN_MS to get there.
+   */
   async showsSize(size: { width: number; height: number }): Promise<boolean> {
-    const deadline = Date.now() + SIZE_SHOWN_MS;
-    while (Date.now() < deadline && !this.contents.isDestroyed()) {
-      const reading = this.contents.executeJavaScriptInIsolatedWorld(PANE_WORLD_ID, [{ code: '({ width: innerWidth, height: innerHeight })' }], false);
-      // A page that is loading, busy or showing a dialog answers late or never.
-      const now = decodeOptionalBoundary(await Promise.race([reading, sleep(deadline - Date.now())]).catch(() => undefined), sizeSchema);
+    let deadline: number | undefined;
+    while (!this.contents.isDestroyed()) {
+      const now = await this.readSize();
+      if (now === 'retry') continue;
       if (now && Math.abs(now.width - size.width) <= 1 && Math.abs(now.height - size.height) <= 1) return true;
+      deadline ??= Date.now() + SIZE_SHOWN_MS;
+      if (Date.now() >= deadline) return false;
       await sleep(50);
     }
     return false;
+  }
+
+  /** The page's size, from one read at a time; `retry` when the page loaded or closed before it answered. */
+  private readSize(): Promise<{ width: number; height: number } | 'retry' | undefined> {
+    if (this.sizeRead) return this.sizeRead;
+    const answer = this.contents.executeJavaScriptInIsolatedWorld(PANE_WORLD_ID, [{ code: '({ width: innerWidth, height: innerHeight })' }], false)
+      .then(value => decodeOptionalBoundary(value, sizeSchema), () => undefined);
+    const gone = new Promise<'retry'>(resolve => { this.dropSizeRead = () => resolve('retry'); });
+    const read = Promise.race([answer, gone]).finally(() => { this.sizeRead = undefined; });
+    this.sizeRead = read;
+    return read;
   }
 
   /**
