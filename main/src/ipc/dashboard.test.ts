@@ -67,7 +67,8 @@ it('reports main and remote counts after one completed fetch per remote', async 
 it('passes a branch name with shell syntax to git and gh as one literal argument', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-dashboard-'));
   directories.push(directory);
-  const branch = 'feat;>semicolon-ran;$(>substitution-ran)';
+  // Runs as commands when unescaped: `;` and `$( )` in sh, `&` and `,` in cmd.exe. Valid on every file system.
+  const branch = 'feat;touch${IFS}semicolon-ran&mkdir,amp-ran;$(touch${IFS}substitution-ran)';
   const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
@@ -81,8 +82,9 @@ it('passes a branch name with shell syntax to git and gh as one literal argument
   const ghArgs: string[] = [];
   vi.spyOn(runner, 'execAsync').mockImplementation(async (command, cwd, options) => {
     if (!command.startsWith('gh ')) return realExec(command, cwd, options);
-    // Stand-in for gh: the shell prints each argument gh would receive on its own line.
-    ghArgs.push(...(await realExec(`printf '%s\\n' ${command.slice(3)}`, cwd, options)).stdout.split('\n'));
+    // Stand-in for gh: node prints the arguments gh would receive.
+    const echo = `${JSON.stringify(process.execPath)} -e "console.log(JSON.stringify(process.argv.slice(1)))" --`;
+    ghArgs.push(...decodeBoundary(JSON.parse((await realExec(`${echo} ${command.slice(3)}`, cwd, options)).stdout), boundary.array(boundary.string)));
     return { stdout: '', stderr: '' };
   });
   const session = { id: 's1', name: 'Work', worktree_path: directory, base_branch: 'main', archived: false };
