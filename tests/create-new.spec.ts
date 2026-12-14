@@ -48,6 +48,13 @@ const upload = (page: Page) => page.getByRole('menuitem', { name: 'Upload images
 const to = (page: Page) => dialog(page).getByRole('combobox', { name: 'To', exact: true });
 // To's list floats in the dialog's portal layer, outside the dialog's own box (round 6).
 const toList = (page: Page) => page.getByRole('listbox', { name: 'Agents and profiles' });
+const runOnButton = (page: Page) => dialog(page).getByRole('button', { name: 'Run on', exact: true });
+// Run on's menu floats in the page's portal layer.
+const runOnMenu = (page: Page) => page.getByRole('menu', { name: 'Run on' });
+const pickRunOn = async (page: Page, name: string) => {
+  await runOnButton(page).click();
+  await runOnMenu(page).getByRole('menuitemradio', { name, exact: true }).click();
+};
 
 test('with Profiles off, New and the + beside Sessions open the dialogs they always did', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('s1', 'Before', '', '', '2026-09-16T12:00:00.000Z')], [], { agentFarmProfiles: PROFILES });
@@ -171,11 +178,26 @@ test('Run on has a default, lists the other machines, and Create names no machin
     machines: { machineRunAnswers: { build: { 'create-session': { success: true, data: { session: { id: 'remote-session' } } } } } },
   });
   await page.getByTestId('new-orchestration-session').click();
-  const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
-  await expect(runOn.locator('option')).toHaveText([/\(this computer\)$/, 'build-box', 'travel-laptop (offline)']);
-  await expect(runOn.locator('option', { hasText: 'travel-laptop' })).toHaveJSProperty('disabled', true);
-  await expect(runOn).toHaveValue('local');
-  await runOn.selectOption({ label: 'build-box' });
+  const runOn = runOnButton(page);
+  await expect(runOn).toHaveText(/\(this computer\)$/);
+  await runOn.click();
+  const rows = runOnMenu(page).getByRole('menuitemradio');
+  await expect(rows).toHaveText([/\(this computer\)$/, 'build-box', 'travel-laptop (offline)']);
+  await expect(rows.first()).toHaveAttribute('aria-checked', 'true');
+  await expect(rows.last()).toBeDisabled();
+  // Esc closes the menu and leaves the page open.
+  await page.keyboard.press('Escape');
+  await expect(runOnMenu(page)).toHaveCount(0);
+  await expect(runOn).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  // Arrow keys move past the offline row; Enter picks.
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(runOnMenu(page)).toHaveCount(0);
+  await expect(runOn).toBeFocused();
+  await expect(runOn).toHaveText('build-box');
   // Send says what it makes, never where; no "Runs on" line.
   await expect(dialog(page).getByTestId('create-new-submit')).toHaveAccessibleName('Create session');
   await expect(dialog(page)).not.toContainText('Runs on');
@@ -485,8 +507,8 @@ test('Run on stays on the machine the draft was shown with: one that drops offli
     machines: { machineRunAnswers: { build: { 'create-session': { success: true, data: { session: { id: 'remote-session' } } } } } },
   });
   await page.getByTestId('new-orchestration-session').click();
-  const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
-  await runOn.selectOption({ label: 'build-box' });
+  const runOn = runOnButton(page);
+  await pickRunOn(page, 'build-box');
   await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).fill('Rebuild the cache.');
   const setBuild = (status: 'online' | 'offline') => page.evaluate(state => {
     // SAFETY: installElectronApiMock installs this controller before the app loads.
@@ -498,7 +520,7 @@ test('Run on stays on the machine the draft was shown with: one that drops offli
   }, status);
   await setBuild('offline');
   // Run on doesn't fall back to this computer, and Return sends nothing anywhere.
-  await expect(runOn).toHaveValue('build');
+  await expect(runOn).toHaveText('build-box (offline)');
   await expect(dialog(page).getByTestId('create-new-submit')).toBeDisabled();
   await expect(dialog(page).getByTestId('create-new-blocked')).toHaveText('build-box is offline. Create waits for it, or pick another machine in Run on.');
   await dialog(page).getByRole('textbox', { name: 'Message', exact: true }).press('Enter');
@@ -628,7 +650,7 @@ test('a Windows machine\'s WSL distributions are offered in More options and rea
     machines: { machineRunAnswers: { build: { 'create-session': { success: true, data: { session: { id: 'remote-session' } } } } } },
   });
   await page.getByTestId('new-orchestration-session').click();
-  await dialog(page).getByRole('combobox', { name: 'Run on', exact: true }).selectOption({ label: 'build-box' });
+  await pickRunOn(page, 'build-box');
   await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
   await dialog(page).getByLabel('Run agent in').selectOption('Ubuntu-22.04');
   await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
@@ -789,8 +811,8 @@ test('the New Session page places actions and send inside the composer, To above
   // The To picker is a quiet, borderless chip above; Run on is a quiet text chip below, at the left.
   expect(await border(page.getByTestId('to-chip'))).toBe('0px');
   expect((await layoutBox(page.getByTestId('to-chip'))).y).toBeLessThan(composerBox.y);
-  const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
-  await expect(composer.getByRole('combobox', { name: 'Run on' })).toHaveCount(0);
+  const runOn = runOnButton(page);
+  await expect(composer.getByRole('button', { name: 'Run on' })).toHaveCount(0);
   expect(await border(runOn)).toBe('0px');
   const runOnBox = await layoutBox(runOn);
   expect(runOnBox.y).toBeGreaterThanOrEqual(composerBox.y + composerBox.height);
@@ -998,7 +1020,7 @@ test('the New Session page by keyboard alone: To → message → send → pin fr
   await page.keyboard.press('Enter');
   await expect(to(page)).toHaveValue('Codex');
   const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
-  const runOn = dialog(page).getByRole('combobox', { name: 'Run on', exact: true });
+  const runOn = runOnButton(page);
   await expect(message).toBeFocused();
   // Shift+Tab goes straight back to To: there are no chips beside it, and no name between.
   await page.keyboard.press('Shift+Tab');
