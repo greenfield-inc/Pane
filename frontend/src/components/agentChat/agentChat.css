@@ -223,7 +223,7 @@ span.chat-model { color:var(--color-text-secondary,var(--chat-foreground)); back
   }
 }
 /* Let short reveals finish in a background window. A paused first frame is invisible. */
-html.window-blurred :is(.composer-menu,.chat-commands,.chat-attachment,.chat-chip-icon,.chat-chip-label,.chat-risk,[role=tooltip]:has(> .chat-tip)) { animation-play-state:running !important; }
+html.window-blurred :is(.composer-menu,.chat-commands,.chat-attachment,.chat-chip-icon,.chat-chip-label,.chat-risk,.chat-prompt-suggestion,[role=tooltip]:has(> .chat-tip)) { animation-play-state:running !important; }
 @media (prefers-reduced-motion:reduce) { .composer-menu.pane-glass[data-state] { animation:none; } }
 @media (max-width:480px) { .chat-composer-footer { padding-bottom:12px; } .chat-header { gap:4px; } }
 @media (max-height:400px) {

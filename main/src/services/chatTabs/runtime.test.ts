@@ -71,6 +71,64 @@ describe('chat tab runtime against a scripted ACP agent', () => {
     expect(runtime.promptSuggestion()).toBeUndefined();
   });
 
+  it('discards delayed predictions superseded by turn 2, preserves post-response predictions, and clears on cancel or failure (F-2)', async () => {
+    const store = scratch();
+    const ownOutcomes: string[] = [];
+    const runtime = new ChatTabRuntime({
+      command: { executable: process.execPath, args: [AGENT], cwd: store, env: { ...process.env, SCRIPTED_AGENT_STORE: store } },
+      generation: 1,
+      onUpdate: () => {},
+      onState: () => {},
+      onOwnTurn: outcome => { ownOutcomes.push(outcome); },
+      onExit: () => {},
+    });
+    cleanup.push(() => runtime.stop());
+    await runtime.start();
+    await runtime.create({ cwd: store, mcpServers: [] });
+    const prompt = (value: string) => runtime.prompt([{ type: 'text', text: value }]);
+
+    // Delayed turn-1 prediction arrives after turn 2 starts, before turn 2's reply chunks.
+    await prompt('suggest delayed');
+    await prompt('second turn');
+    expect(runtime.promptSuggestion()).toBeUndefined();
+
+    // Valid prediction arriving right after a successful prompt response is preserved.
+    await prompt('suggest after');
+    await expect.poll(() => runtime.promptSuggestion()).toBe('After response.');
+
+    // Cancelled turn clears held and late predictions.
+    const cancelling = prompt('suggest cancel');
+    await expect.poll(() => runtime.promptSuggestion()).toBe('Cancelled suggestion');
+    await runtime.cancel();
+    expect((await cancelling).stopReason).toBe('cancelled');
+    expect(runtime.promptSuggestion()).toBeUndefined();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(runtime.promptSuggestion()).toBeUndefined();
+
+    // Failed turn clears any held prediction.
+    await expect(prompt('suggest fail')).rejects.toBeDefined();
+    expect(runtime.promptSuggestion()).toBeUndefined();
+
+    // Cancelled agent-initiated own turn clears any held prediction.
+    await prompt('suggest own-cancel');
+    await expect.poll(() => runtime.isWorkingAlone()).toBe(true);
+    await expect.poll(() => runtime.promptSuggestion()).toBe('Own turn suggestion');
+    await runtime.cancel();
+    await expect.poll(() => ownOutcomes).toEqual(['started', 'cancelled']);
+    expect(runtime.promptSuggestion()).toBeUndefined();
+  });
+
+  it('keeps the ACP stream readable across malformed and deeply nested draft suggestion metadata (F-3)', async () => {
+    const store = scratch();
+    const { runtime, updates, exits } = await start(store);
+    await runtime.create({ cwd: store, mcpServers: [] });
+    const result = await runtime.prompt([{ type: 'text', text: 'suggest malformed' }]);
+    expect(result.stopReason).toBe('end_turn');
+    expect(text(updates)).toBe('Still readable.');
+    expect(runtime.promptSuggestion()).toBe('Valid after deep metadata');
+    expect(exits).toEqual([]);
+  });
+
   it('streams a reply and reports how the turn ended', async () => {
     const store = scratch();
     const { runtime, updates } = await start(store);

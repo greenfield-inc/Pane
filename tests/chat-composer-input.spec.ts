@@ -78,6 +78,7 @@ test('a long prediction keeps its keycap inside the empty input without growing 
   const width = test.info().project.name === 'phone' ? 320 : 390;
   await page.setViewportSize({ width, height: 844 });
   await open(page, `width=${width}`);
+  await expect(page.locator('.chat-composer-actions[data-layout=phone]')).toBeVisible();
   const before = await input(page).boundingBox();
   const long = 'Check the build, then ' + 'look at the slowest test. '.repeat(40).trim();
   await page.evaluate(text => window.qaPrediction('idle', text), long);
@@ -88,6 +89,16 @@ test('a long prediction keeps its keycap inside the empty input without growing 
   await accept(page).click();
   await expect(input(page)).toHaveValue(long);
   expect(await sent(page)).toEqual([]);
+});
+
+test('a prediction arriving in a blurred window finishes revealing instead of pausing invisible', async ({ page }) => {
+  await open(page, `width=${width()}`);
+  await page.evaluate(() => document.documentElement.classList.add('window-blurred'));
+  await page.evaluate(text => window.qaPrediction('idle', text), prediction);
+  await expect(accept(page)).toBeVisible();
+  const suggestion = page.locator('.chat-prompt-suggestion');
+  await expect(suggestion).toHaveCSS('animation-play-state', 'running');
+  await expect(suggestion).toHaveCSS('opacity', '1');
 });
 
 test('Enter continues a bullet list, Tab indents it, and Enter on an empty bullet ends it', async ({ page }) => {

@@ -8,7 +8,7 @@ import {
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { CHAT_CONVERSATION_LIMIT, type ChatTabCommand, type ChatTabContextUsage, type ChatTabTask } from '../../../../shared/types/chatTab';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
-import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 import { AgentProcess, type AgentCommand } from './agentProcess';
 
 /** The agent's terminal sign-in: arguments for its own command, and variables to set. */
@@ -85,25 +85,40 @@ const steerResult = boundary.object({ outcome: boundary.string });
 const suggestionMeta = boundary.object({
   promptSuggestions: boundary.object({ suggestions: boundary.array(boundary.object({ text: boundary.string })) }),
 });
+const ignoredValue: BoundarySchema<undefined> = { decode: () => undefined };
+const textSuggestion = boundary.object({ prompt: boundary.array(boundary.object({ type: boundary.literal('text'), text: boundary.string })) });
 /** ACP's draft format. Never offer part of a prompt that also needs a file, image or other block. */
 const suggestionUpdate = boundary.object({
-  sessionUpdate: boundary.literal('prompt_suggestions_update'), suggestions: boundary.array(boundary.json),
+  sessionUpdate: boundary.literal('prompt_suggestions_update'),
+  suggestions: boundary.array(boundary.union(textSuggestion, ignoredValue)),
 });
-const textSuggestion = boundary.object({ prompt: boundary.array(boundary.object({ type: boundary.literal('text'), text: boundary.string })) });
+/** Live conversation updates that supersede any earlier prediction candidate. */
+const TURN_PROGRESS_UPDATES = new Set<SessionUpdate['sessionUpdate']>([
+  'user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan',
+]);
 /**
  * The pinned SDK rejects async tasks and draft prompt suggestions. Route them under
- * a method of Pane's own, in order with the updates around them.
+ * a method of Pane's own, in order with the updates around them, checking only shallow
+ * discriminators so deeply nested or malformed metadata never breaks the stream.
  */
 const EXTENSION_NOTIFICATION = '_pane/session_extension';
+const extensionHeader = boundary.object({
+  method: boundary.literal('session/update'),
+  params: boundary.object({
+    sessionId: boundary.string,
+    update: boundary.object({
+      sessionUpdate: boundary.enumeration('async_task_spawned', 'async_task_progress', 'async_task_state_update', 'prompt_suggestions_update'),
+    }),
+  }),
+});
 const extensionParams = boundary.object({ sessionId: boundary.string, update: boundary.union(asyncTaskUpdate, suggestionUpdate) });
-const extensionMessage = boundary.object({ method: boundary.literal('session/update'), params: extensionParams });
 function withSessionExtensions(stream: Stream): Stream {
   return {
     writable: stream.writable,
     readable: stream.readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
       transform(message, controller) {
         // SAFETY: only the method changes, on a message just checked to be a notification.
-        controller.enqueue(decodeOptionalBoundary(message, extensionMessage) ? { ...message, method: EXTENSION_NOTIFICATION } as AnyMessage : message);
+        controller.enqueue(decodeOptionalBoundary(message, extensionHeader) ? { ...message, method: EXTENSION_NOTIFICATION } as AnyMessage : message);
       },
     })),
   };
@@ -130,6 +145,8 @@ export class ChatTabRuntime {
   /** The adapter's last `usage_update`; a new conversation has none until it reports. */
   private contextUsage?: ChatTabContextUsage;
   private suggestion?: string;
+  /** False after a turn ends cancelled or failed so late predictions never surface until the next turn. */
+  private acceptSuggestions = true;
   /** Background work beside the turns (claude-agent-acp's async tasks other than a turn of its own). */
   private readonly backgroundTasks = new Map<string, ChatTabTask>();
   private readonly permissionRequests = new Map<string, { permission: PendingPermission; resolve: (response: RequestPermissionResponse) => void }>();
@@ -216,13 +233,12 @@ export class ChatTabRuntime {
           this.options.onState();
         });
       })
-      .onNotification(EXTENSION_NOTIFICATION, { parse: value => decodeBoundary(value, extensionParams) }, ({ params }) => {
-        if (params.sessionId !== this.sessionId || this.stopping) return;
+      .onNotification(EXTENSION_NOTIFICATION, { parse: value => decodeOptionalBoundary(value, extensionParams) }, ({ params }) => {
+        if (!params || params.sessionId !== this.sessionId || this.stopping) return;
         const { update } = params;
         if (update.sessionUpdate !== 'prompt_suggestions_update') return this.asyncTask(update);
         for (const entry of update.suggestions) {
-          const suggestion = decodeOptionalBoundary(entry, textSuggestion);
-          const text = suggestion?.prompt.map(block => block.text).join('\n').trim();
+          const text = entry?.prompt.map(block => block.text).join('\n').trim();
           if (text) return this.setSuggestion(text);
         }
         this.setSuggestion(undefined);
@@ -277,6 +293,7 @@ export class ChatTabRuntime {
   }
 
   async create(request: NewSessionRequest): Promise<NewSessionResponse> {
+    this.acceptSuggestions = true;
     this.setSuggestion(undefined);
     this.opening = true;
     let response: NewSessionResponse;
@@ -293,6 +310,7 @@ export class ChatTabRuntime {
   /** Loads a saved conversation; the agent replays its history as updates before this resolves. */
   async load(request: LoadSessionRequest): Promise<LoadSessionResponse> {
     if (!this.canLoad()) throw new PaneError('CHAT_LOAD_UNSUPPORTED', 'This agent adapter cannot reopen a saved conversation.', 'Start a new chat tab, or update the adapter.');
+    this.acceptSuggestions = true;
     this.setSuggestion(undefined);
     this.sessionId = request.sessionId;
     this.opening = true;
@@ -310,11 +328,19 @@ export class ChatTabRuntime {
     if (this.running) throw new PaneError('CHAT_TURN_RUNNING', 'The agent is already working. Nothing was sent.', 'Wait for the turn to end, or press Stop.');
     this.running = true;
     this.suggestion = undefined;
+    this.acceptSuggestions = true;
     this.options.onState();
+    let succeeded = false;
     try {
-      return await this.agent().request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: content }).catch(error => { throw chatFailure(error, { code: 'CHAT_TURN_FAILED', next: 'Send the message again, or press Restart if the agent stopped.' }); });
+      const response = await this.agent().request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: content }).catch(error => { throw chatFailure(error, { code: 'CHAT_TURN_FAILED', next: 'Send the message again, or press Restart if the agent stopped.' }); });
+      succeeded = response.stopReason !== 'cancelled';
+      return response;
     } finally {
       this.running = false;
+      if (!succeeded) {
+        this.suggestion = undefined;
+        this.acceptSuggestions = false;
+      }
       this.options.onState();
     }
   }
@@ -334,6 +360,7 @@ export class ChatTabRuntime {
 
   async cancel(): Promise<void> {
     this.withdraw();
+    this.setSuggestion(undefined);
     if (!this.sessionId || !this.process.running) return;
     if (this.ownTurn && !this.running) { await this.bounded(this.agent().request(ASYNC_TASK_STOP, { sessionId: this.sessionId, asyncTaskId: this.ownTurn })).catch(error => { throw chatFailure(error); }); return; }
     await this.agent().notify(methods.agent.session.cancel, { sessionId: this.sessionId });
@@ -433,8 +460,8 @@ export class ChatTabRuntime {
   }
 
   private setSuggestion(text: string | undefined): void {
-    // A prediction belongs to the live turn, never to a replay during session/load.
-    if (this.opening || this.suggestion === text) return;
+    // A prediction belongs to the live turn, never to a replay during session/load or after a cancelled/failed turn.
+    if (this.opening || (text !== undefined && !this.acceptSuggestions) || this.suggestion === text) return;
     this.suggestion = text;
     this.options.onState();
   }
@@ -447,6 +474,7 @@ export class ChatTabRuntime {
       if (meta) this.setSuggestion(meta.promptSuggestions.suggestions[0]?.text.trim() || undefined);
       return;
     }
+    if (TURN_PROGRESS_UPDATES.has(update.sessionUpdate)) this.setSuggestion(undefined);
     if (update.sessionUpdate === 'config_option_update') { this.configOptions = update.configOptions; this.options.onState(); }
     if (update.sessionUpdate === 'usage_update') { this.contextUsage = { used: update.used, size: update.size }; this.options.onState(); }
     if (update.sessionUpdate === 'available_commands_update') {
@@ -473,10 +501,16 @@ export class ChatTabRuntime {
     if (task.sessionUpdate === 'async_task_spawned' && task.taskType === 'turn') {
       this.ownTurn = task.asyncTaskId;
       this.suggestion = undefined;
+      this.acceptSuggestions = true;
       this.options.onOwnTurn?.('started');
     } else if (task.sessionUpdate === 'async_task_state_update' && task.asyncTaskId === this.ownTurn && OWN_TURN_ENDS.has(task.state ?? '')) {
       this.ownTurn = undefined;
-      this.options.onOwnTurn?.(task.state === 'completed' ? 'end_turn' : task.state === 'stopped' ? 'cancelled' : 'error');
+      const outcome = task.state === 'completed' ? 'end_turn' : task.state === 'stopped' ? 'cancelled' : 'error';
+      if (outcome !== 'end_turn') {
+        this.suggestion = undefined;
+        this.acceptSuggestions = false;
+      }
+      this.options.onOwnTurn?.(outcome);
     } else if (task.sessionUpdate === 'async_task_spawned' && !OWN_TURN_ENDS.has(task.state ?? '')) {
       const entry: ChatTabTask = { id: task.asyncTaskId, kind: task.taskType ?? 'task', startedAt: new Date().toISOString() };
       const title = task.description ?? task.name;

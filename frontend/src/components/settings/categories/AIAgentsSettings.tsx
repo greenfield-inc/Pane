@@ -80,7 +80,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="chat-prompt-suggestions"
           label="Suggest next prompt"
-          description="After a reply, show a follow-up in the empty chat box. Tab fills it in without sending."
+          description="After a reply, show a follow-up in the empty chat box; Tab fills it in without sending. Predictions may use an extra request. Turning this off hides hints immediately and stops generation on the next agent launch."
           saveState={persistence.saveStates['chat-prompt-suggestions']}
         >
           <ImmediateToggle
