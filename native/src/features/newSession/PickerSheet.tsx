@@ -1,13 +1,13 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
-import { Fragment, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
-import { useLargeText, useTextSizeKey } from './NewParts';
+import { HintedField, useLargeText, useTextSizeKey } from './NewParts';
 
 interface PickerOption {
   key: string;
@@ -49,6 +49,8 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
   const textSize = useTextSizeKey();
   const list = useRef<LegendListRef>(null);
   const typingBelow = useRef(false);
+  // A sheet closed while its field is typed in never hears the field's blur.
+  useEffect(() => { if (!visible) typingBelow.current = false; }, [visible]);
   const [belowHeight, setBelowHeight] = useState(0);
   const [query, setQuery] = useState('');
   const close = () => {
@@ -72,25 +74,8 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
         {search ? (
           <View style={[styles.search, { backgroundColor: colors.surfaceRaised, borderRadius: theme.radius.lg }]}>
             <Icon ios="magnifyingglass" android="search" size={16} />
-            <View style={styles.searchField}>
-              <TextInput
-                testID={`${testID}-search`}
-                accessibilityLabel={search.placeholder}
-                value={query}
-                onChangeText={setQuery}
-                selectionColor={colors.accent}
-                autoCapitalize="none"
-                autoCorrect={false}
-                // No lineHeight: iOS draws a field's text low with one, and cuts its bottom off.
-                style={[theme.typography.body, styles.searchInput, { lineHeight: undefined, color: colors.text }]}
-              />
-              {/* Not the field's own placeholder: iOS reuses a field with the hint at its old size after the text size changed. */}
-              {query ? null : (
-                <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.searchHint}>
-                  <Text testID={`${testID}-search-hint`} tone="muted" numberOfLines={1}>{search.placeholder}</Text>
-                </View>
-              )}
-            </View>
+            <HintedField testID={`${testID}-search`} accessibilityLabel={search.placeholder} hint={search.placeholder} value={query} onChangeText={setQuery}
+              autoCapitalize="none" autoCorrect={false} frame={styles.searchField} style={styles.searchInput} />
           </View>
         ) : null}
         {rows.length > 0 ? (
@@ -158,7 +143,6 @@ const styles = StyleSheet.create({
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 6, paddingHorizontal: 12, minHeight: 44 },
   searchField: { flex: 1 },
   searchInput: { paddingVertical: 8 },
-  searchHint: { ...StyleSheet.absoluteFill, justifyContent: 'center' },
   list: { flexGrow: 0, flexShrink: 1 },
   heading: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 4 },
   option: { minHeight: ROW, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 8 },

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { Alert, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { DEFAULT_AGENT_ID } from '@shared/agents';
 import { AGENT_LAUNCH_PRESETS, type AgentLaunchPresetId } from '@shared/constants/agentLaunchPresets';
@@ -18,7 +18,7 @@ import type { ProjectWithPanes } from '../panes/paneList';
 import { withAttempt } from './attempt';
 import { createOnce, useNewDrafts } from './newDrafts';
 import { blockAlert, type MachineBlock } from './newMachine';
-import { BlockedNote, Greeting, MachineChip, NewLayout, NewNote, OptionsPage, PickRow, SwitchRow, useLargeText } from './NewParts';
+import { BlockedNote, Greeting, HintedField, MachineChip, NewLayout, NewNote, OptionsPage, PickRow, SwitchRow, useLargeText } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -153,9 +153,9 @@ export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setSh
         <PickRow testID="new-pane-agent" title="Agent" value={agent?.title ?? ''} disabled={busy} onPress={() => setSheet('agent')} leading={<Icon ios="sparkles" android="auto_awesome" size={18} />} />
         <View style={[styles.nameRow, large && styles.nameRowLarge]}>
           <Text variant="rowTitle">Name</Text>
-          <TextInput testID="new-pane-name" accessibilityLabel="Pane name" value={draft.name} editable={!busy} placeholder={suggested || 'pane-name'} placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
+          <HintedField testID="new-pane-name" accessibilityLabel="Pane name" value={draft.name} editable={!busy} hint={suggested || 'pane-name'} variant="rowTitle"
             autoCapitalize="none" autoCorrect={false} returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
-            style={[theme.typography.rowTitle, large ? styles.nameInputLarge : styles.nameInput, { lineHeight: undefined, color: colors.text }]} />
+            frame={large ? null : styles.fill} style={large ? styles.nameInputLarge : styles.nameInput} />
         </View>
       </ListSection>
       {branches.isError ? <Text testID="new-pane-branch-error" variant="footnote" tone="danger" style={styles.error}>{branches.error.message}</Text> : null}
@@ -204,11 +204,11 @@ const styles = StyleSheet.create({
   bones: { gap: 8 },
   error: { paddingHorizontal: 4, paddingTop: 6 },
   nameRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16 },
-  nameInput: { flex: 1, minHeight: 44, paddingVertical: 8, textAlign: 'right' },
+  nameInput: { paddingVertical: 11, textAlign: 'right' },
   count: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
   ownLine: { width: '100%' },
   countLarge: { flexWrap: 'wrap' },
   nameRowLarge: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingVertical: 8 },
-  nameInputLarge: { minHeight: 44, paddingVertical: 8 },
+  nameInputLarge: { paddingVertical: 11 },
   number: { minWidth: 24, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

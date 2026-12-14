@@ -1,8 +1,8 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type TextInputProps } from 'react-native';
+import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
-import { useTheme } from '@/theme';
+import { useTheme, type TypographyVariant } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
@@ -105,19 +105,47 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   );
 }
 
+/**
+ * A one-line field that draws its own hint. iOS reuses its fields, and their own placeholder keeps the
+ * size it had before the text size changed. `style` is the words' own place, the hint's too. A screen reader still hears the hint of an empty field.
+ */
+export function HintedField({ hint, frame, variant = 'body', style, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline'> & { hint: string | undefined; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
+  const theme = useTheme();
+  const shown = input.value ? undefined : hint;
+  return (
+    <View style={frame}>
+      <TextInput
+        accessibilityHint={shown === input.accessibilityLabel ? undefined : shown}
+        selectionColor={theme.colors.accent}
+        {...input}
+        // No lineHeight: iOS draws its text low with one, and cuts its bottom off.
+        style={[theme.typography[variant], style, { lineHeight: undefined, color: theme.colors.text }]}
+      />
+      {shown ? (
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.fieldHint}>
+          <Text variant={variant} tone="muted" numberOfLines={1} style={style}>{shown}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** A text field in a card of its own, under its label. */
-export function FieldCard({ label, hint, style, ...input }: TextInputProps & { label: string; hint?: string }) {
+export function FieldCard({ label, hint, style, placeholder, multiline, ...input }: TextInputProps & { label: string; hint?: string }) {
   const theme = useTheme();
   return (
     <ListSection title={label} footer={hint}>
-      <TextInput
-        accessibilityLabel={label}
-        placeholderTextColor={theme.colors.textMuted}
-        selectionColor={theme.colors.accent}
-        {...input}
-        // One line has no lineHeight: iOS draws its text low with one, and cuts its bottom off.
-        style={[theme.typography.body, styles.field, input.multiline ? null : { lineHeight: undefined }, { color: theme.colors.text }, style]}
-      />
+      {multiline ? (
+        <TextInput
+          accessibilityLabel={label}
+          placeholder={placeholder}
+          placeholderTextColor={theme.colors.textMuted}
+          selectionColor={theme.colors.accent}
+          multiline
+          {...input}
+          style={[theme.typography.body, styles.multiline, { color: theme.colors.text }, style]}
+        />
+      ) : <HintedField accessibilityLabel={label} hint={placeholder} {...input} style={[styles.field, style]} />}
     </ListSection>
   );
 }
@@ -210,7 +238,9 @@ const styles = StyleSheet.create({
   barTitle: { flex: 1, textAlign: 'center' },
   barAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   barButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  field: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, textAlignVertical: 'top' },
+  field: { paddingHorizontal: 16, paddingVertical: 16 },
+  multiline: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, textAlignVertical: 'top' },
+  fieldHint: { ...StyleSheet.absoluteFill, justifyContent: 'center' },
   note: { gap: 8, paddingHorizontal: 4 },
   noteText: { flexDirection: 'row', gap: 8 },
   noteIcon: { paddingTop: 2 },

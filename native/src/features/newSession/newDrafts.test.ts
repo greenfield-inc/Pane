@@ -37,6 +37,15 @@ describe('the Session being written', () => {
     expect(shownProblem(drafts(), 'mac')).toBe('may already be there');
   });
 
+  it('drops the warning with a cleared message, as Create can\'t look for that Session any more', () => {
+    write({ text: 'fix' });
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: drafts().session, message: 'may already be there', unconfirmed: true });
+    write({ text: '' });
+    drafts().left('a');
+    expect(shownProblem(drafts(), 'mac')).toBeUndefined();
+  });
+
   it('is done once sent, unless another was begun meanwhile', () => {
     write({ text: 'first' });
     const first = drafts().session;

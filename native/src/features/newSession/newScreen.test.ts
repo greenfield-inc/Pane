@@ -93,7 +93,7 @@ vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsU
 vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
 vi.mock('../chatTab/pickChatImages', () => ({}));
 vi.mock('../receive/received', () => ({}));
-vi.mock('../composer/ComposerSheet', () => ({ ComposerSheet: ({ children }: { children: ReactNode }) => children }));
+vi.mock('../composer/ComposerSheet', () => ({ ComposerSheet: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null) }));
 vi.mock('../home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./ProfileAvatar', () => ({ ProfileAvatar: () => null }));
 vi.mock('./NewComposer', async () => {
@@ -108,7 +108,7 @@ vi.mock('./NewComposer', async () => {
 });
 vi.mock('./PickerSheet', async original => {
   const real = await original<typeof import('./PickerSheet')>();
-  return { PickerSheet: (props: PickerSheetProps) => { phone.sheets[props.testID] = props; return props.visible ? createElement(real.PickerSheet, props) : null; } };
+  return { PickerSheet: (props: PickerSheetProps) => { phone.sheets[props.testID] = props; return createElement(real.PickerSheet, props); } };
 });
 
 const { default: NewRoute } = await import('@/app/new');
@@ -204,12 +204,15 @@ describe('a Pane\'s name', () => {
     open('pane');
     await settle();
     const field = () => phone.inputs['new-pane-name'];
-    const suggested = field().placeholder;
+    const suggested = String(field().accessibilityHint);
+    expect(field().placeholder).toBeUndefined();
+    expect(phone.said).toContain(suggested);
     expect(field().value).toBe('');
     expect(suggested).toMatch(/^main/);
     field().onChangeText?.('summer-pictures');
     await settle();
     expect(field().value).toBe('summer-pictures');
+    expect(field().accessibilityHint).toBeUndefined();
     field().onChangeText?.('');
     await settle();
     finger('new-pane-create', tap);
@@ -267,6 +270,15 @@ it('draws a search\'s hint as text of its own, gone once something is typed', as
   await settle();
   expect(search().value).toBe('repo');
   expect(phone.said).not.toContain('Search repositories');
+});
+
+it('draws the hints of one-line options the same way, and a screen reader hears them', async () => {
+  open('session');
+  finger('new-options', tap);
+  await settle();
+  expect(phone.inputs['new-session-name'].placeholder).toBeUndefined();
+  expect(phone.inputs['new-session-name'].accessibilityHint).toBe('Named from your first message');
+  expect(phone.said).toContain('Named from your first message');
 });
 
 it('shows all of what Use worktree explains', async () => {
@@ -377,6 +389,13 @@ describe('in the largest text', () => {
     expect(phone.ends).toBe(0);
     // SAFETY: the sheet reads nothing of it.
     phone.list.below?.onFocus?.({} as never);
+    phone.list.laidOut?.();
+    expect(phone.ends).toBe(1);
+    // Closed while typing, with no blur: it opens at its top again.
+    sheet('new-session-launch-sheet').onClose();
+    await settle();
+    finger('new-session-launch', tap);
+    await settle();
     phone.list.laidOut?.();
     expect(phone.ends).toBe(1);
   });
