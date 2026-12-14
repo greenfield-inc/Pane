@@ -23,7 +23,10 @@ for (const theme of ['light', 'night-owl']) {
       await gotoApp(page);
       await dismissStartupDialogs(page);
       await expect(page.getByTestId('sessions-section-header')).toBeVisible();
-      if (compact) await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+      if (compact) {
+        await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+      }
       const sidebar = page.getByTestId('sidebar');
       const creation = compact
         ? page.getByTestId('compact-new-orchestration-session')
@@ -2900,6 +2903,7 @@ test('New explains the missing repository and remains available from the compact
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
   const newButton = page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true });
   await newButton.click();
   await page.getByRole('radio', { name: 'Pane', exact: true }).click();
