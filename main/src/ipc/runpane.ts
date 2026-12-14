@@ -1863,7 +1863,6 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'panels:submit', {}, async () => {
       const normalized = parsePanelSubmitRequest(request);
       const panel = resolveAgentPanel(normalized.panelId);
-      if (panel.type === 'chat') refuseArchivedChat(panel, 'nothing was sent to it');
       // T-104: one agent's tab writing to another gets an id (M-n) and a reply line; the person's text goes as typed.
       const messages = services.agentMessageService;
       const callerPanelId = paneCommandCaller()?.panelId;
@@ -4259,22 +4258,8 @@ function resolveAgentPanel(panelId: string): ToolPanel {
   return panel;
 }
 
-/**
- * Archiving saves the Pane as archived, then ends its tabs. A chat tab would still take a message in
- * between and lose it, and afterwards would start an agent in the archived Pane.
- */
-function refuseArchivedChat(panel: ToolPanel, outcome: string): void {
-  if (!panelDatabase.getSession(panel.sessionId)?.archived) return;
-  throw new PaneError(
-    'ERR_RUNPANE_PANE_ARCHIVED',
-    `Pane ${panel.sessionId} is archived, so chat tab ${panel.id} takes no messages: ${outcome}.`,
-    'Restore the Pane from the Archived list in Pane first, or use a tab in another Pane.',
-  );
-}
-
 /** A chat tab restarts its agent and loads the same conversation; there is no terminal to relaunch. */
 async function resumeChatTab(panel: ToolPanel): Promise<RunpanePanelResumeResult> {
-  refuseArchivedChat(panel, 'its agent was not started');
   // A Session move holds its tabs; only the move starts them again. Refused before anything changes, so the tab keeps saying so.
   const held = decodeChatPanelState(panel.state.customState)?.paused;
   if (held?.by === 'move') throw sessionMovingError(held);

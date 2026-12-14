@@ -9,6 +9,8 @@ import { setupEventListeners } from '../events';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
 import { AgentMessageService, type AgentMessageHost } from '../services/agentMessages/agentMessageService';
 import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
+import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
+import { ArchiveProgressManager } from '../services/archiveProgressManager';
 import { ApprovalStore } from '../services/approvals/approvalStore';
 import type { SessionWakerHost } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
@@ -55,7 +57,7 @@ function silent<Service>(): Service {
  * A Session whose own agent is a chat tab, wired as the app wires it: Notify types owed answers when the tab
  * goes idle, and it listens before the recorder that keeps the Session's activity (daemon/bootstrap.ts).
  */
-async function startPane() {
+async function startPane({ archiveCleanup = false } = {}) {
   const panes = new Map<string, Session>();
   const sessionManager = stub<SessionManager>(Object.assign(new EventEmitter(), {
     getSession: (id: string) => panes.get(id),
@@ -80,6 +82,9 @@ async function startPane() {
       sessionManager.emit('session-deleted', { id });
     },
     getProjectContext: () => null,
+    getProjectContextByProjectId: () => null,
+    getArchiveProcessPids: () => [],
+    runArchiveScript: async () => undefined,
     markSessionAsViewed: () => undefined,
   }));
   const configManager = new ConfigManager();
@@ -89,6 +94,9 @@ async function startPane() {
   const skillCacheManager = stub<SkillCacheManager>({ ensurePaneChatGuide: async () => '/tmp/guide.md', launchCommand: () => 'claude' });
   const orchestrationSessionManager = new OrchestrationSessionManager(configManager, sessionManager, skillCacheManager);
   orchestrationSessionManager.attachChatTabs(getChatTabManager());
+
+  // How every Pane outside WSL is archived; without it, `sessions:delete` takes the WSL route.
+  const archiveCleanupManager = archiveCleanup ? new ArchiveCleanupManager(databaseService, sessionManager, new ArchiveProgressManager()) : undefined;
 
   const db = new Database(':memory:');
   const approvalStore = new ApprovalStore(db, 'mini');
@@ -108,9 +116,9 @@ async function startPane() {
       return { ok: true };
     });
     const services = stub<AppServices>({
-      configManager, sessionManager, databaseService, orchestrationSessionManager, archiveProgressManager: undefined,
+      configManager, sessionManager, databaseService, orchestrationSessionManager, archiveProgressManager: undefined, archiveCleanupManager,
       gitStatusManager: stub<AppServices['gitStatusManager']>({ clearSessionCache: () => undefined }),
-      runCommandManager: stub<AppServices['runCommandManager']>({ stopRunCommands: async () => undefined }),
+      runCommandManager: stub<AppServices['runCommandManager']>({ stopRunCommands: async () => undefined, getArchiveProcessPids: () => [], retireRunCommandsForArchive: async () => undefined }),
     });
     registerPanelHandlers(ipcMain, services, registry);
     registerSessionHandlers(ipcMain, services, registry);
@@ -153,6 +161,13 @@ async function startPane() {
     /** The app's own commands for closing the tab and archiving its Pane. */
     closeTab: () => commands.invoke('panels:delete', [panelId]),
     archivePane: () => commands.invoke('sessions:delete', [created.internalSession.id]),
+    /** The tabs end after `archivePane` returns, on the archive route that has an archiveCleanupManager. */
+    archived: () => archiveCleanupManager?.stop(),
+    /** The tab's agent asks with a `notify` call that is still open; `resume` is its next `--resume`. */
+    call: (id: string) => notify.queue.ask({ question: { ui: 'ask', title: `${id}: go on?` }, source, id }),
+    resume: (id: string) => notify.queue.ask({ resume: id, source }),
+    /** The person types words on the card, which go to its reader rather than straight back as the answer. */
+    reply: (id: string, text: string) => notify.queue.run({ type: 'answer', id, answer: { picks: [], text } }),
     /** Both answers as the person sees them: what the card says, and whether it offers Copy answer. */
     receipts: () => notify.queue.snapshot().items.map(item => `${receiptLine(item)}${canCopyAnswer(item) ? ' [Copy answer]' : ''}`), record, texts, sessions: orchestrationSessionManager, sessionPaneId: created.internalSession.id,
     say: (text: string) => chat.send(panelId, { operationId: `say-${text}`, text }),
@@ -314,6 +329,65 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect(pane.receipts()).toEqual([LOST, LOST]);
     });
 
+    it('its Pane is archived the usual way: its tab is held from before its agent ends until its panel is released, and each answer says so', { timeout: 60_000 }, async () => {
+      const pane = await startPane({ archiveCleanup: true });
+      pane.ask('Q-1', 'Q-2');
+      pane.say('hold 30');
+      pane.answer('Q-1', 'Q-2');
+      const started = vi.spyOn(pane.chat, 'ensure');
+      const steps: string[] = [];
+      const step = (name: string) => { steps.push(`${name}: ${pane.chat.isClosing(pane.panelId) ? 'held' : 'not held'}, agent ${pane.chat.isRunning(pane.panelId) ? 'running' : 'gone'}`); pane.queue().sweep(); };
+      const stop = ChatTabRuntime.prototype.stop;
+      vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) { step('ending the agent'); await stop.call(this); steps.push('agent ended'); });
+      const release = panelManager.cleanupSessionPanelsInMemory.bind(panelManager);
+      vi.spyOn(panelManager, 'cleanupSessionPanelsInMemory').mockImplementation(async id => { step('releasing the panel'); await release(id); });
+      expect(await pane.archivePane()).toEqual({ success: true });
+      await pane.archived();
+      expect(steps).toEqual(['ending the agent: held, agent gone', 'agent ended', 'releasing the panel: held, agent gone']);
+      expect(pane.chat.isClosing(pane.panelId)).toBe(false);
+      await expect.poll(() => pane.receipts(), POLL).toEqual([LOST, LOST]);
+      expect(started).not.toHaveBeenCalled();
+    });
+
+    const MINE = LOST.replace('Autopilot · because D-1', 'you');
+
+    it.each([
+      { what: 'an answer', end: 'closeTab' as const, receipt: LOST },
+      { what: 'an answer', end: 'archivePane' as const, receipt: LOST },
+      { what: 'a typed reply', end: 'closeTab' as const, receipt: MINE },
+      { what: 'a typed reply', end: 'archivePane' as const, receipt: MINE },
+    ])('$what arrives during $end while the agent\'s notify call is still open: the call does not take it, and the card says so', { timeout: 60_000 }, async ({ what, end, receipt }) => {
+      const pane = await startPane();
+      await pane.closable();
+      const call = pane.call('Q-1');
+      let resumed: unknown;
+      const stop = ChatTabRuntime.prototype.stop;
+      vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) {
+        if (what === 'an answer') pane.answer('Q-1');
+        else pane.reply('Q-1', 'Yes, but only today');
+        // The ending agent may call again before it goes.
+        if (what === 'an answer') resumed = await pane.resume('Q-1');
+        await stop.call(this);
+      });
+      expect(await pane[end]()).toMatchObject({ success: true });
+      await expect.poll(() => { pane.queue().sweep(); return pane.receipts(); }, POLL).toEqual([receipt]);
+      expect(await call).not.toHaveProperty('answer', 'Yes');
+      expect(resumed ?? {}).not.toHaveProperty('answer');
+      if (what === 'a typed reply') expect(pane.queue().snapshot().items[0].answerSummary).toBe('Yes, but only today');
+    });
+
+    it('an answer arrives while the call is open and the tab closes, and the close fails: it is typed into the tab, once', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      await pane.closable();
+      const call = pane.call('Q-1');
+      vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => { pane.answer('Q-1'); throw new Error('disk full'); });
+      expect(await pane.closeTab()).toEqual({ success: false, error: 'disk full' });
+      expect(await call).not.toHaveProperty('answer');
+      await pane.quiet(1);
+      expect(pane.answered()).toEqual(['Q-1']);
+      expect(pane.queue().snapshot().items[0].delivered?.via).toBe('tab');
+    });
+
     it('its Pane was archived before Pane restarted: no agent starts there, and the answer says so', { timeout: 60_000 }, async () => {
       const pane = await startPane();
       pane.ask('Q-1');
@@ -374,10 +448,11 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       ].map(attempt => attempt.then(() => 'accepted', error => error)));
       const ARCHIVED = expect.objectContaining({ code: 'ERR_RUNPANE_PANE_ARCHIVED', next: expect.any(String) });
       const send = vi.spyOn(pane.chat, 'send');
-      expect(await write()).toEqual([ARCHIVED, ARCHIVED]);
+      // Its agent still runs, so `resume` starts nothing and only says so.
+      expect(await write()).toEqual([ARCHIVED, 'accepted']);
       await pane.chat.stopSession(pane.sessionPaneId, async () => undefined);
       expect(await write()).toEqual([ARCHIVED, ARCHIVED]);
-      expect(send).not.toHaveBeenCalled();
+      expect(send.mock.results.map(result => result.type)).toEqual(['throw', 'throw']);
       expect(pane.chat.isRunning(pane.panelId)).toBe(false);
     });
 

@@ -240,6 +240,8 @@ export interface NotifyQueueEnvironment {
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
   typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
+  askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
   tabAlive?: (panelId: string) => boolean;
   /** Autopilot's chat tab, while Autopilot is on; it reads replies no one else can (D-258). */
@@ -754,6 +756,13 @@ export class NotifyQueue extends EventEmitter {
       const reason = this.env.askerGone?.(item);
       // Only its tab closed, and another reader can still take a reply for it (D-258): it waits on.
       if (reason && !(reason === ASKING_TAB_CLOSED && this.fallbackReader(item, new Set()))) {
+        if (outlivesCall(item) && item.reply && (item.reply.state === 'unread' || (item.reply.state === 'reading' && item.reply.deliveredAt === undefined))) {
+          // The person had typed a reply that nobody read: it ends as an answer that never arrived, so their words can be copied.
+          item.reply = { ...item.reply, reader: undefined };
+          item.undelivered = { reason: UNDELIVERED_REASONS.gone, at: now };
+          this.takeAsAnswer(entry, 'answer');
+          continue;
+        }
         this.closeOpen(entry, { by: 'pane', reason }, closedResult(`Closed: ${reason}.`));
         continue;
       }
@@ -1046,7 +1055,7 @@ export class NotifyQueue extends EventEmitter {
   private firstReader(entry: Entry, tried: Set<string>): NotifyReplyReader | undefined {
     const { item } = entry;
     // Between resume rounds a tab's asker may never call again (F-1), so its tab reads the reply instead.
-    const openCall = (entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(item))) && !tried.has('call');
+    const openCall = (entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(item))) && !tried.has('call') && !this.callIsEnding(item);
     // A worker's open call is its orchestrator's relay: the worker's own tab reads first.
     if (openCall && item.originKind !== 'worker') return { kind: 'asker', name: askerName(item) };
     const asker = item.source.panelId;
@@ -1474,20 +1483,28 @@ export class NotifyQueue extends EventEmitter {
    * none waiting it is kept for a later `--resume`, and a card asked from a Pane tab is also typed into
    * that tab, since its asker may never call again (between resume rounds, or its call ended). A
    * worker's goes to its tab, since the call open on it is its orchestrator's relay. Delivery by call
-   * is recorded only when a call takes the answer (here, or in `resume`).
+   * is recorded only when a call takes the answer (here, or in `resume`). While the asking tab closes,
+   * its call is let go without the answer, which goes the tab's way: "its tab closed", or typed if the close fails.
    */
   private handOverAnswer(entry: Entry, result: NotifyResult): void {
     const { item } = entry;
     if (item.summaryOf) {
       this.applySummary(item, result);
     }
-    const waiting = entry.waiter !== undefined;
+    const ending = this.callIsEnding(item);
+    const waiting = entry.waiter !== undefined && !ending;
+    if (ending) entry.waiter?.resolve(unavailable('This tab is closing. If it stays open, the answer is typed into it.'));
     if (entry.waiter) entry.waiter.resolve(result);
     else entry.pending = result;
     if (outlivesCall(item) && (item.originKind === 'worker' || !waiting)) this.enqueueTabMessage(item, answerLine(item), true);
     else if (waiting) item.delivered = { via: 'call', at: Date.now() };
     this.correctRelay(item);
     this.save(entry);
+  }
+
+  /** The call on a tab's own question, while that tab closes. A worker's is its orchestrator's relay, in another tab. */
+  private callIsEnding(item: NotifyItem): boolean {
+    return outlivesCall(item) && item.originKind !== 'worker' && this.env.askerClosing?.(item) === true;
   }
 
   /**
@@ -2139,7 +2156,7 @@ export class NotifyQueue extends EventEmitter {
 
   private resume(id: string, returnAfterMs: number | undefined, signal?: AbortSignal): Promise<NotifyResult> {
     const entry = this.entries.get(id);
-    if (entry?.pending) {
+    if (entry?.pending && !this.callIsEnding(entry.item)) {
       const result = entry.pending;
       entry.pending = undefined;
       clearTimeout(entry.graceTimer);

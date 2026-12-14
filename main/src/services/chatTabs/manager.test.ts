@@ -846,6 +846,38 @@ describe('chat tab manager', () => {
       await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
     });
 
+    it('an archived Pane\'s tab refuses each send and each start but can be read, and takes messages again once restored', async () => {
+      let archived = false;
+      const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { paneArchived: paneId => archived && paneId === 'pane-1' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'op-1', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
+      const ARCHIVED = expect.objectContaining({ code: 'ERR_RUNPANE_PANE_ARCHIVED', next: expect.any(String) });
+      const tryAll = async () => {
+        const refusals: unknown[] = [];
+        for (const act of [
+          async () => { manager.send('p1', { operationId: 'op-2', text: 'again' }); },
+          () => manager.ensure('p1'), () => manager.restart('p1'), () => manager.clear('p1'),
+        ]) refusals.push(await act().then(() => 'accepted', error => error));
+        return refusals;
+      };
+      // Saved as archived while its agent still runs, then with its agent ended.
+      archived = true;
+      expect(await tryAll()).toEqual([ARCHIVED, ARCHIVED, ARCHIVED, ARCHIVED]);
+      expect(userTexts(manager.view('p1'))).toEqual(['hello']);
+      await manager.stopSession('pane-1', async () => undefined);
+      expect(await tryAll()).toEqual([ARCHIVED, ARCHIVED, ARCHIVED, ARCHIVED]);
+      // A screen that opens it still gets the tab, and starts nothing.
+      expect(manager.view('p1')).toMatchObject({ panelId: 'p1', status: 'idle' });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(manager.isRunning('p1')).toBe(false);
+      archived = false;
+      manager.send('p1', { operationId: 'op-3', text: 'back' });
+      await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('completed');
+      expect(userTexts(manager.view('p1'))).toEqual(['hello', 'back']);
+    });
+
     it('a restored Pane\'s tab takes messages again after its archive', async () => {
       const { manager, closing } = await closeWith('Pane', async () => undefined);
       await closing;

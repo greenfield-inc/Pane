@@ -574,8 +574,10 @@ the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not
 listed: Pane types it at the tab's next prompt, and passing it on too would
 deliver it twice. A chat tab counts as closing from the moment you close it or
-archive its Pane: nothing is typed into it and no agent starts in it. If the
-close fails, it takes messages again. An
+archive its Pane: nothing is typed into it and no agent starts in it. An answer
+or a typed reply given in that time also skips a call the tab's agent still has
+open, and ends as "its tab closed". If the close fails, the tab takes messages
+again and the answer is typed into it. An
 asker that posts the same question again from the same tab (same Q-n or title)
 joins the waiting card instead of adding one.
 

@@ -81,6 +81,8 @@ export interface ChatTabManagerOptions {
   onView?: (view: ChatTabView) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
   onClosed?: (panelId: string) => void;
+  /** Whether a Pane is archived: its tabs keep their records for Restore, but take no message and start no agent. */
+  paneArchived?: (paneId: string) => boolean;
   /** A tab's paused mark was set or cleared (a pause, a move, a resume): its Pane and Session may read as paused or not. */
   onPausedChange?: (panelId: string, paused: boolean) => void;
   windowMessages?: number;
@@ -413,7 +415,8 @@ export class ChatTabManager {
     const moving = this.options.store.state(panelId)?.paused;
     // Only the move itself starts a tab it stopped (`releaseMove`).
     if (moving?.by === 'move') return Promise.reject(sessionMovingError(moving));
-    if (this.isClosing(panelId)) return Promise.reject(closingError());
+    const refusal = this.refusal(panelId);
+    if (refusal) return Promise.reject(refusal);
     const tab = this.tab(panelId);
     if (tab.runtime?.isAlive()) return Promise.resolve();
     // A send or open during a pause starts the agent once the pause has stopped it.
@@ -475,7 +478,7 @@ export class ChatTabManager {
   }
 
   async restart(panelId: string): Promise<void> {
-    this.refuseClosing(panelId);
+    this.refuseClosed(panelId);
     const tab = this.tab(panelId);
     await tab.starting?.catch(() => undefined);
     await this.release(tab);
@@ -536,8 +539,8 @@ export class ChatTabManager {
   private relaunchWhenFree(panelId: string): void {
     const state = this.options.store.state(panelId);
     const tab = this.tab(panelId);
-    // Kept while the tab closes: if the close fails, its next start applies it.
-    if (!state?.relaunch || tab.relaunching || tab.starting || this.isClosing(panelId)) return;
+    // Kept while the tab closes or its Pane is archived: its next start applies it, if it has one.
+    if (!state?.relaunch || tab.relaunching || tab.starting || this.refusal(panelId)) return;
     // Profiles turned off while it waited: the tab stays on its launch, as main (review F-5).
     if (!(this.options.profilesOn ?? profilesOn)()) {
       console.log(`[ChatTabs] ${panelId} drops its waiting profile change: Profiles is off.`);
@@ -638,7 +641,7 @@ export class ChatTabManager {
   /** Accepts a prompt. A prompt sent while the agent works is queued and delivered after the turn. */
   send(panelId: string, request: ChatTabSend): AgentChatReceipt {
     const state = this.required(panelId);
-    this.refuseClosing(panelId);
+    this.refuseClosed(panelId);
     const tab = this.tab(panelId);
     const fingerprint = createHash('sha256').update(JSON.stringify({ text: request.text, images: request.images ?? [] })).digest('hex');
     const previous = state.receipts?.find(receipt => receipt.operationId === request.operationId);
@@ -763,7 +766,7 @@ export class ChatTabManager {
 
   private refuseStopped(panelId: string, what: string): void {
     const state = this.required(panelId);
-    this.refuseClosing(panelId);
+    this.refuseClosed(panelId);
     if (state.status !== 'stopped') return;
     throw new PaneError('CHAT_STOPPED', `This chat is stopped${state.problem ? `: ${state.problem.message}` : '.'} It was not ${what}.`, state.problem?.next ?? 'Press Restart to start it again.');
   }
@@ -1020,14 +1023,26 @@ export class ChatTabManager {
     }
   }
 
-  private isClosing(panelId: string): boolean {
+  /** Whether the tab is being closed, or its Pane archived, right now. */
+  isClosing(panelId: string): boolean {
     if (!this.closing.size) return false;
     const paneId = this.options.store.panel(panelId)?.sessionId;
     return this.closing.has(panelId) || (paneId !== undefined && this.closing.has(paneId));
   }
 
-  private refuseClosing(panelId: string): void {
-    if (this.isClosing(panelId)) throw closingError();
+  /**
+   * Why the tab takes no message and starts no agent. Archiving saves the Pane as archived before it
+   * ends its tabs, and their records stay afterwards, so that counts as well as the close itself.
+   */
+  private refusal(panelId: string): PaneError | undefined {
+    if (this.isClosing(panelId)) return closingError();
+    const paneId = this.options.store.panel(panelId)?.sessionId;
+    return paneId !== undefined && this.options.paneArchived?.(paneId) ? archivedError() : undefined;
+  }
+
+  private refuseClosed(panelId: string): void {
+    const refusal = this.refusal(panelId);
+    if (refusal) throw refusal;
   }
 
   /** A tab whose close failed has no agent: it reads as idle, and its next message starts one. */
@@ -1674,6 +1689,10 @@ function withAfter(after: string | undefined): Pick<ChatDivider, 'after'> {
 
 function closingError(): PaneError {
   return new PaneError('CHAT_TAB_CLOSING', 'This chat tab is closing, so nothing was sent to it and its agent was not started.', 'Use another tab, or open a new one.');
+}
+
+function archivedError(): PaneError {
+  return new PaneError('ERR_RUNPANE_PANE_ARCHIVED', "This chat tab's Pane is archived, so nothing was sent to it and its agent was not started.", 'Restore the Pane from the Archived list in Pane first, or use a tab in another Pane.');
 }
 
 /** How a turn ends when it was stopped or failed partway (TurnMarker.stopReason). */
