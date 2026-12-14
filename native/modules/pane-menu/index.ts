@@ -11,6 +11,8 @@ export interface SheetControl {
   /** The values that mean on and off, for a switch. */
   on?: string;
   off?: string;
+  /** The person may choose which choices the sheet lists; the phone remembers it. */
+  hideable?: boolean;
 }
 
 export interface SettingsSheetConfig {

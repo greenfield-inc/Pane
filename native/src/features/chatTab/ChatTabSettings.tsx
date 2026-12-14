@@ -71,6 +71,7 @@ export function settingsSheetGroups(arranged: ComposerControls): SheetControl[][
       value: control.currentValue,
       options: control.options.map(option => ({ value: option.value, title: option.name })),
       ...(toggle ? { on: toggle.on, off: toggle.off } : {}),
+      ...(control === arranged.model ? { hideable: true } : {}),
     };
   }));
 }

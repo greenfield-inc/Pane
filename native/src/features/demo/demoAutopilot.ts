@@ -91,7 +91,7 @@ export class DemoAutopilot {
   private readonly receipts = new Map<string, AgentChatReceipt>();
   /** The sample agent's model and effort, so Model and options has something to show and change. */
   private readonly controls: AgentChatConfigOption[] = [
-    { id: 'model', name: 'Model', category: 'model', currentValue: 'sonnet', options: [{ value: 'opus', name: 'Opus 5.5' }, { value: 'sonnet', name: 'Sonnet 5.5 (recommended)' }, { value: 'haiku', name: 'Haiku 5.5' }] },
+    { id: 'model', name: 'Model', category: 'model', currentValue: 'sonnet', options: [{ value: 'opus', name: 'Opus 5.5' }, { value: 'sonnet', name: 'Sonnet 5.5 (recommended)' }, { value: 'haiku', name: 'Haiku 5.5' }, { value: 'fable', name: 'Fable 5.2' }, { value: 'opus-1m', name: 'Opus 5.5 (1M context)' }, { value: 'sonnet-1m', name: 'Sonnet 5.5 (1M context)' }, { value: 'opus-5', name: 'Opus 5' }, { value: 'sonnet-5', name: 'Sonnet 5' }] },
     { id: 'effort', name: 'Effort', category: 'effort', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
   ];
 

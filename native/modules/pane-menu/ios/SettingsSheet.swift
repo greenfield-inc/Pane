@@ -18,6 +18,8 @@ struct SettingsSheet {
     let off: String?
     var value: String
     let options: [Option]
+    /// The person may choose which of its choices the sheet lists (the models).
+    let hideable: Bool
     var isSwitch: Bool { on != nil && off != nil }
   }
 
@@ -44,7 +46,8 @@ struct SettingsSheet {
           value: control["value"] as? String ?? "",
           options: (control["options"] as? [[String: Any]] ?? []).map {
             Option(value: $0["value"] as? String ?? "", title: $0["title"] as? String ?? "")
-          }
+          },
+          hideable: control["hideable"] as? Bool ?? false
         )
       }
       return Group(id: controls.map(\.id).joined(separator: "+"), controls: controls)
@@ -56,6 +59,10 @@ final class SettingsSheetModel: ObservableObject {
   @Published var settings: SettingsSheet
   /// The sheet stands below the iPhone Duo's status column (its half height), so it can run the window's full width.
   @Published var belowColumn = true
+  /// The choices the person took off a list, by setting. Kept on this phone.
+  @Published private(set) var hidden: [String: Set<String>] = [:]
+  /// The setting whose list is being edited.
+  @Published var editing: String?
   var onChange: (String, String) -> Void = { _, _ in }
   var onDone: () -> Void = {}
 
@@ -68,6 +75,39 @@ final class SettingsSheetModel: ObservableObject {
     let id = settings.groups[group].controls[control].id
     settings.groups[group].controls[control].value = value
     onChange(id, value)
+  }
+
+  private static func key(_ id: String) -> String { "PaneMenu.hidden.\(id)" }
+
+  private func hiddenValues(_ id: String) -> Set<String> {
+    if let known = hidden[id] { return known }
+    return Set(UserDefaults.standard.stringArray(forKey: Self.key(id)) ?? [])
+  }
+
+  /// A choice is listed unless the person hid it. The current one is always listed.
+  func shows(_ control: SettingsSheet.Control, _ option: SettingsSheet.Option) -> Bool {
+    !control.hideable || option.value == control.value || !hiddenValues(control.id).contains(option.value)
+  }
+
+  /// Whether the person hid this choice, whatever is current.
+  func isHidden(_ control: SettingsSheet.Control, _ option: SettingsSheet.Option) -> Bool {
+    hiddenValues(control.id).contains(option.value)
+  }
+
+  /// Hides a choice or shows it again. The one in use stays, and so does the last one listed.
+  func toggleHidden(_ control: SettingsSheet.Control, _ option: SettingsSheet.Option) {
+    var values = hiddenValues(control.id)
+    if values.contains(option.value) {
+      values.remove(option.value)
+    } else {
+      // The one in use always stays.
+      if option.value == control.value { return }
+      let left = control.options.filter { $0.value != option.value && !values.contains($0.value) }
+      if left.isEmpty { return }
+      values.insert(option.value)
+    }
+    hidden[control.id] = values
+    UserDefaults.standard.set(Array(values).sorted(), forKey: Self.key(control.id))
   }
 }
 
@@ -87,35 +127,73 @@ struct SettingsSheetView: View {
                   get: { control.value == control.on },
                   set: { model.pick(groupIndex, controlIndex, ($0 ? control.on : control.off) ?? "") }
                 ))
+                .disabled(model.settings.disabled)
                 .accessibilityIdentifier("chat-config-\(control.id)")
               }
             }
           } else {
             ForEach(Array(group.controls.enumerated()), id: \.element.id) { controlIndex, control in
-              Section(control.title) {
-                ForEach(control.options) { option in
+              let editing = model.editing == control.id
+              Section {
+                ForEach(control.options.filter { editing || model.shows(control, $0) }) { option in
                   let checked = option.value == control.value
-                  Button {
-                    if !checked { model.pick(groupIndex, controlIndex, option.value) }
-                  } label: {
-                    HStack {
-                      Text(option.title).foregroundStyle(Color.primary)
-                      Spacer()
-                      if checked {
-                        Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
+                  if editing {
+                    let listed = !model.isHidden(control, option)
+                    Button {
+                      model.toggleHidden(control, option)
+                    } label: {
+                      HStack(spacing: 12) {
+                        Image(systemName: listed ? "checkmark.circle.fill" : "circle")
+                          .foregroundStyle(listed ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        Text(option.title).foregroundStyle(Color.primary)
+                        Spacer()
+                        if checked { Text("In use").foregroundStyle(.secondary) }
                       }
+                      .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .accessibilityLabel(option.title)
+                    .accessibilityValue(listed ? "Shown" : "Hidden")
+                    .accessibilityIdentifier("chat-config-\(control.id)-show-\(option.value)")
+                  } else {
+                    Button {
+                      if !checked { model.pick(groupIndex, controlIndex, option.value) }
+                    } label: {
+                      HStack {
+                        Text(option.title).foregroundStyle(Color.primary)
+                        Spacer()
+                        if checked {
+                          Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint)
+                        }
+                      }
+                      .contentShape(Rectangle())
+                    }
+                    .disabled(model.settings.disabled)
+                    .accessibilityAddTraits(checked ? .isSelected : [])
+                    .accessibilityIdentifier("chat-config-\(control.id)-\(option.value)")
                   }
-                  .accessibilityAddTraits(checked ? .isSelected : [])
-                  .accessibilityIdentifier("chat-config-\(control.id)-\(option.value)")
                 }
+              } header: {
+                HStack {
+                  Text(control.title)
+                  Spacer()
+                  // Worth offering once there is a list to shorten.
+                  if control.hideable && control.options.count > 2 {
+                    Button(editing ? "Done" : "Edit") {
+                      withAnimation { model.editing = editing ? nil : control.id }
+                    }
+                    .font(.subheadline)
+                    .textCase(nil)
+                    .accessibilityLabel(editing ? "Done choosing \(control.title)" : "Choose which to show: \(control.title)")
+                    .accessibilityIdentifier("chat-config-\(control.id)-edit")
+                  }
+                }
+              } footer: {
+                if editing { Text("Choose what this list shows. The one in use always stays.") }
               }
             }
           }
         }
       }
-      .disabled(model.settings.disabled)
       .navigationTitle(model.settings.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -129,8 +207,8 @@ struct SettingsSheetView: View {
   }
 }
 
-/// The sheet itself: half height first, full height on a pull or when its list is scrolled,
-/// and a drag down anywhere on it closes it, as on every system sheet.
+/// The sheet itself: half height first and full height on a pull of its grabber, with a list
+/// that scrolls at either height. A drag down on its bar closes it.
 final class SettingsSheetController: UIHostingController<SettingsSheetView>, UISheetPresentationControllerDelegate {
   let model: SettingsSheetModel
   var onDismiss: () -> Void = {}
@@ -138,17 +216,19 @@ final class SettingsSheetController: UIHostingController<SettingsSheetView>, UIS
   init(model: SettingsSheetModel) {
     self.model = model
     super.init(rootView: SettingsSheetView(model: model))
-    modalPresentationStyle = .pageSheet
+    // A form sheet keeps its own width on a wide display; a page sheet takes the window's.
+    modalPresentationStyle = .formSheet
     if let sheet = sheetPresentationController {
       sheet.detents = [.medium(), .large()]
       sheet.prefersGrabberVisible = true
-      sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+      // The list scrolls where it is; the grabber makes the sheet taller.
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = false
       sheet.prefersEdgeAttachedInCompactHeight = true
       sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
       sheet.delegate = self
     }
     // On a wide display (the unfolded Duo, landscape) the sheet is a form's width in the middle, not the window's.
-    preferredContentSize = CGSize(width: 540, height: 620)
+    preferredContentSize = CGSize(width: 440, height: 620)
     model.onDone = { [weak self] in self?.dismiss(animated: true) }
   }
 
