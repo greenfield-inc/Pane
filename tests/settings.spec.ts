@@ -168,6 +168,18 @@ test.describe('Settings', () => {
     expect(updates.at(-1)).toEqual({ terminalFontFamily: 'Menlo' });
   });
 
+  test('suggestions start on and can be turned off independently of Chat tabs', async ({ page }) => {
+    await bootSettings(page);
+    await page.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Suggest next prompt' });
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    // SAFETY: installElectronApiMock defines the settings bridge before the page loads.
+    const updates = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getConfigUpdates());
+    expect(updates.at(-1)).toEqual({ chatPromptSuggestions: false });
+  });
+
   test('hides unsupported Cursor as a default Pane Chat agent on Windows', async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'Win32' });

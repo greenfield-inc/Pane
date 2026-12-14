@@ -290,6 +290,8 @@ export interface ChatTabView {
   transcript?: ChatTabTranscript;
   /** Total messages in this generation, including those before the window. */
   messageCount: number;
+  /** A live follow-up offered by the idle agent. It is neither a draft nor a message. */
+  promptSuggestion?: string;
   /** What Switch to chat did (D-282), until closed or another conversation is picked. */
   banner?: ChatTabSwitchBanner;
   /**

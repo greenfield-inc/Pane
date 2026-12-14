@@ -174,6 +174,7 @@ const DIVIDERS_LIMIT = 50;
  */
 export class ChatTabManager {
   private readonly tabs = new Map<string, Tab>();
+  private promptSuggestionsEnabled = true;
   private lastGeneration = 0;
   private lastUpdateAt = 0;
   /** Statuses not yet told to `onStatus`, oldest first, and whether one is being told now (see `announce`). */
@@ -192,6 +193,15 @@ export class ChatTabManager {
   /** When any chat agent last sent an update, in ms since the epoch; 0 when none has. */
   latestOutputAt(): number {
     return this.lastUpdateAt;
+  }
+
+  /** Already running agents keep their environment. Update their viewers immediately. */
+  setPromptSuggestionsEnabled(enabled: boolean): void {
+    if (this.promptSuggestionsEnabled === enabled) return;
+    this.promptSuggestionsEnabled = enabled;
+    for (const [panelId, tab] of this.tabs) {
+      if (tab.runtime?.promptSuggestion()) this.publish(panelId);
+    }
   }
 
   /**
@@ -695,6 +705,7 @@ export class ChatTabManager {
     const tab = this.tab(panelId);
     tab.clearing = true;
     try {
+      if (tab.runtime?.promptSuggestion()) this.publish(panelId);
       await tab.starting?.catch(() => undefined);
       this.refuseStopped(panelId, 'cleared');
       // The release clears the runtime at once; the state below is saved before anything can start again,
@@ -994,8 +1005,14 @@ export class ChatTabManager {
     // Closed or restarted while the launch resolved: start nothing.
     if (tab.run !== generation) return;
     tab.launch = launch;
+    // Apply this after profile and project variables, including for agents launched through Agent Farm.
+    const promptSuggestions = this.promptSuggestionsEnabled && !this.required(panelId).autopilotRunId;
     const runtime = new ChatTabRuntime({
-      command: launch.command,
+      command: promptSuggestions ? launch.command : {
+        ...launch.command,
+        env: { ...launch.command.env, CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'false', CODEX_ACP_PROMPT_SUGGESTIONS: 'false' },
+      },
+      promptSuggestions,
       generation,
       onUpdate: update => {
         this.lastUpdateAt = tab.activeAt = Date.now();
@@ -1465,6 +1482,10 @@ export class ChatTabManager {
       messageCount: ready || !shownHeld ? tab.transcript?.count() ?? 0 : shownHeld.start + shownHeld.messages.length,
       ...extras(state, runtime),
     };
+    const suggestion = runtime?.promptSuggestion();
+    if (suggestion && this.promptSuggestionsEnabled && view.status === 'idle' && !view.queue.length && !state.paused && !state.autopilotRunId && !tab.clearing) {
+      view.promptSuggestion = suggestion;
+    }
     if (state.banner) view.banner = state.banner;
     // Autopilot's folder holds its run files, so its chat lists none.
     view.mentions = {};
