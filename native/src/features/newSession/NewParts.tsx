@@ -1,6 +1,6 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type StyleProp, type TextInputChangeEvent, type TextInputProps, type TextInputSelectionChangeEvent, type ViewStyle } from 'react-native';
+import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
 import { useTheme, type TypographyVariant } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
@@ -106,15 +106,9 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   );
 }
 
-type Selection = TextInputSelectionChangeEvent['nativeEvent']['selection'];
-
-/** How long typing pauses before the field itself gets its hyphens back. */
-const TYPING_PAUSE_MS = 500;
-
 /**
- * The words of a `code` field. `onChangeText` hears at once what was meant, but the field keeps what the phone
- * put there until typing pauses, so its text isn't replaced between two letters. Replacing it can also move the
- * cursor and drops a selection, so once either has changed the field waits for the next letter, or to be left.
+ * Hears a `code` field's edits and passes on what was meant. The field gets that back with the letter itself,
+ * while the cursor is still where the letter left it. A field that has moved on refuses it, and the next edit brings it again.
  */
 function useTypedWords(code: 'command' | 'name' | undefined, value: string | undefined, onChangeText: ((text: string) => void) | undefined) {
   /**
@@ -122,37 +116,15 @@ function useTypedWords(code: 'command' | 'name' | undefined, value: string | und
    * `behind`: what can still be drawn from before it. Anything else drawn was not typed, such as a cleared field.
    */
   const last = useRef<{ typed: TypedText; meant: string; behind: string[] } | null>(null);
-  const [typing, setTyping] = useState<{ text: string; meant: string } | null>(null);
-  /** Where the last letter left the cursor, and where it is now. */
-  const cursor = useRef<{ left?: Selection; now?: Selection }>({});
-  useEffect(() => {
-    if (!typing) return;
-    const paused = setTimeout(() => {
-      const { left, now } = cursor.current;
-      if (left?.start === now?.start && left?.end === now?.end) setTyping(null);
-    }, TYPING_PAUSE_MS);
-    return () => clearTimeout(paused);
-  }, [typing]);
-  if (!code) return { value, onChangeText };
-  return {
-    value: typing && typing.meant === value ? typing.text : value,
-    onChange: (event: TextInputChangeEvent) => {
-      // SAFETY: iOS sends the cursor with each change; React Native's types leave it out. Android doesn't, nor does it swap hyphens.
-      const { selection } = event.nativeEvent as typeof event.nativeEvent & { selection?: Selection };
-      cursor.current = { left: selection, now: selection };
-    },
-    onSelectionChange: (event: TextInputSelectionChangeEvent) => { cursor.current.now = event.nativeEvent.selection; },
-    onBlur: () => setTyping(null),
-    onChangeText: (text: string) => {
-      const drawn = value ?? '';
-      const before = last.current;
-      const follows = before && (drawn === before.meant || before.behind.includes(drawn));
-      const typed = typedEdit(code, follows ? [before.typed, plainText(before.meant)] : [plainText(drawn)], text);
-      const meant = typed.meant.join('');
-      last.current = { typed, meant, behind: follows && drawn !== before.meant ? [...before.behind, before.meant] : [drawn] };
-      setTyping(meant === text ? null : { text, meant });
-      onChangeText?.(meant);
-    },
+  if (!code) return onChangeText;
+  return (text: string) => {
+    const drawn = value ?? '';
+    const before = last.current;
+    const follows = before && (drawn === before.meant || before.behind.includes(drawn));
+    const typed = typedEdit(code, follows ? before.typed : plainText(drawn), text);
+    const meant = typed.meant.join('');
+    last.current = { typed, meant, behind: follows && drawn !== before.meant ? [...before.behind, before.meant] : [drawn] };
+    onChangeText?.(meant);
   };
 }
 
@@ -165,10 +137,10 @@ const AS_TYPED = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false
  * typed. React Native can't turn iOS's smart dashes and quotes off, so a command gets its plain ones back,
  * and a name or a search only typed hyphens, as it can mean the others.
  */
-export function HintedField({ hint, frame, variant = 'body', style, code, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline' | 'onChange' | 'onSelectionChange' | 'onBlur'> & { hint: string | undefined; code?: 'command' | 'name'; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
+export function HintedField({ hint, frame, variant = 'body', style, code, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline'> & { hint: string | undefined; code?: 'command' | 'name'; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
   const theme = useTheme();
   const shown = input.value ? undefined : hint;
-  const words = useTypedWords(code, input.value, input.onChangeText);
+  const onChangeText = useTypedWords(code, input.value, input.onChangeText);
   return (
     <View style={frame}>
       <TextInput
@@ -176,7 +148,7 @@ export function HintedField({ hint, frame, variant = 'body', style, code, ...inp
         selectionColor={theme.colors.accent}
         {...input}
         {...(code ? AS_TYPED : null)}
-        {...words}
+        onChangeText={onChangeText}
         // No lineHeight: iOS draws its text low with one, and cuts its bottom off.
         style={[theme.typography[variant], style, { lineHeight: undefined, color: theme.colors.text }]}
       />

@@ -50,9 +50,9 @@ describe('straightenKeyboardEdit', () => {
 });
 
 describe('typedEdit', () => {
-  const name = (previous: string, next: string) => typedEdit('name', [plainText(previous)], next).meant.join('');
+  const name = (previous: string, next: string) => typedEdit('name', plainText(previous), next).meant.join('');
   /** What a field's words meant after each of these texts in turn, each compared with the one before it. */
-  const after = (kind: 'command' | 'name', texts: string[]) => texts.reduce((typed, next) => typedEdit(kind, [typed], next), plainText('')).meant.join('');
+  const after = (kind: 'command' | 'name', texts: string[]) => texts.reduce((typed, next) => typedEdit(kind, typed, next), plainText('')).meant.join('');
 
   it('puts back two hyphens iOS made a long dash of, at the end and in the middle of a word', () => {
     expect(name('fix-', 'fix—')).toBe('fix--');
@@ -72,11 +72,8 @@ describe('typedEdit', () => {
     expect(after('command', ['c —', 'c —m', 'c —m “', 'c —m “x”'])).toBe('c --m "x"');
   });
 
-  it('follows the text the phone really had', () => {
-    const typed = typedEdit('name', [plainText('a-')], 'a—');
-    const bases = [typed, plainText('a--')];
-    // It still had the long dash, or had taken the two hyphens.
-    expect(typedEdit('name', bases, 'a—b').meant.join('')).toBe('a--b');
-    expect(typedEdit('name', bases, 'a--b').meant.join('')).toBe('a--b');
+  it('gets the same whether the phone kept its long dash or took the hyphens', () => {
+    for (const next of ['a—b', 'a--b']) expect(after('name', ['a-', 'a—', next])).toBe('a--b');
+    expect(after('name', ['a-', 'a—', 'a--b', 'a--b-', 'a--b—'])).toBe('a--b--');
   });
 });

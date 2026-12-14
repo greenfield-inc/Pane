@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createContext, createElement, use, useImperativeHandle, useState, useSyncExternalStore, type ReactElement, type ReactNode, type Ref } from 'react';
-import type { BlurEvent, LayoutChangeEvent, TextInputChangeEvent, TextInputProps, TextInputSelectionChangeEvent, ViewProps } from 'react-native';
+import type { LayoutChangeEvent, TextInputProps, ViewProps } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError, type ConnectionNotice } from '@shared/remoteClient';
@@ -123,8 +123,6 @@ const projects = (active: number) => [1, 2].map(id => ({ id, name: `repo-${id}`,
 /** Whether New keeps Android's Back to itself; otherwise the stack closes it. */
 const backHeld = () => phone.backs.some(back => back());
 const settle = () => vi.advanceTimersByTimeAsync(50);
-/** Long enough after the last letter for a field to take its hyphens back. */
-const paused = () => vi.advanceTimersByTimeAsync(600);
 const sent = (channel: string) => phone.calls.filter(call => call.channel === channel);
 
 let client: QueryClient;
@@ -296,10 +294,10 @@ it('keeps a command and a name as they are typed', async () => {
   const command = () => phone.inputs['new-session-command'];
   expect(command()).toMatchObject(asTyped);
   command().onChangeText?.('claude -model “sonnet”');
-  await paused();
+  await settle();
   expect(command().value).toBe('claude -model "sonnet"');
   command().onChangeText?.('claude —model "sonnet"');
-  await paused();
+  await settle();
   expect(command().value).toBe('claude --model "sonnet"');
 });
 
@@ -315,12 +313,11 @@ it.each(['new-pane-name', 'new-pane-repo-sheet-search'])('keeps %s as it is type
   name().onChangeText?.('fix-login');
   await settle();
   name().onChangeText?.('fix—login');
-  await paused();
+  await settle();
   expect(name().value).toBe('fix--login');
 });
 
-// Its text is replaced only in a pause, never between two letters.
-it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])('leaves %s alone while letters still come fast, and loses none', async testID => {
+it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])('keeps every letter and hyphen in %s when letters come faster than it is drawn', async testID => {
   open(testID === 'new-session-command' ? 'session' : 'pane');
   for (const opens of testID === 'new-session-command' ? ['new-options', 'new-session-launch'] : ['new-pane-repo']) {
     finger(opens, tap);
@@ -338,15 +335,16 @@ it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])(
       drawnField.onChangeText?.(text);
     }
     await settle();
-    expect(field().value).toBe(text);
+    // The phone keeps its long dash here: it refuses a text that comes after its next letter.
+    expect(field().value).toBe(text.replace('—', '--'));
   }
-  expect(text).toBe('fix —login now');
-  // A pause between two more hyphens: the field has its first two back by the second.
-  field().onChangeText?.('fix —login now-');
-  await paused();
+  expect(field().value).toBe('fix --login now');
+  // Then it takes the hyphens, and two more are typed.
+  field().onChangeText?.('fix --login now-');
+  await settle();
   expect(field().value).toBe('fix --login now-');
   field().onChangeText?.('fix --login now—');
-  await paused();
+  await settle();
   expect(field().value).toBe('fix --login now--');
 });
 
@@ -363,69 +361,35 @@ it('starts again from a field that something else emptied', async () => {
     field().onChangeText?.(text);
     await settle();
   }
-  await paused();
+  await settle();
   expect(field().value).toBe('--');
   empty();
   await settle();
   expect(field().value).toBe('');
   field().onChangeText?.('— pasted');
-  await paused();
+  await settle();
   expect(field().value).toBe('— pasted');
 });
 
-describe('a field that still shows a long dash', () => {
-  type Cursor = { start: number; end: number };
-  const field = () => phone.inputs['new-pane-name'];
-  // SAFETY: the field reads only the cursor from these.
-  const moveTo = (selection: Cursor) => field().onSelectionChange?.({ nativeEvent: { selection } } as TextInputSelectionChangeEvent);
-  const type = (text: string, at: number) => {
-    const selection = { start: at, end: at };
-    field().onChange?.({ nativeEvent: { text, eventCount: 0, selection } } as unknown as TextInputChangeEvent);
+// New text for a field moves a cursor that has moved since, and drops a selection.
+it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])('gives %s its hyphens back with the letter, and changes nothing later, under a cursor that has moved', async testID => {
+  open(testID === 'new-session-command' ? 'session' : 'pane');
+  for (const opens of testID === 'new-session-command' ? ['new-options', 'new-session-launch'] : ['new-pane-repo']) {
+    finger(opens, tap);
+    await settle();
+  }
+  const field = () => phone.inputs[testID];
+  for (const text of ['ab-', 'ab—']) {
     field().onChangeText?.(text);
-  };
-  beforeEach(async () => {
-    open('pane');
-    await settle();
-    type('ab-', 3);
-    moveTo({ start: 3, end: 3 });
-    // The cursor stays where it was as the hyphen becomes a long dash, so iOS doesn't say it moved.
-    type('ab—', 3);
-    type('ab—cd', 5);
-    moveTo({ start: 5, end: 5 });
-    await settle();
-  });
-
-  it.each([['the cursor moved', { start: 1, end: 1 }], ['something is selected', { start: 0, end: 5 }], ['a selection ends at the last letter', { start: 2, end: 5 }]])('keeps it while %s, until the next letter', async (_why, selection) => {
-    moveTo(selection);
-    await paused();
-    expect(field().value).toBe('ab—cd');
-    type('ab—cde', 6);
-    await paused();
-    expect(field().value).toBe('ab--cde');
-  });
-
-  it('keeps it while what follows the cursor is selected', async () => {
-    type('ab—cxd', 5);
-    moveTo({ start: 5, end: 6 });
-    await paused();
-    expect(field().value).toBe('ab—cxd');
-  });
-
-  it('shows the hyphens once it is left', async () => {
-    moveTo({ start: 1, end: 1 });
-    await paused();
-    field().onBlur?.({} as BlurEvent);
-    await settle();
-    expect(field().value).toBe('ab--cd');
-  });
-
-  it('shows the hyphens after a pause when the cursor has not moved', async () => {
-    await paused();
-    expect(field().value).toBe('ab--cd');
-  });
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  expect(field().value).toBe('ab--');
+  const drawnWith = field();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(field()).toBe(drawnWith);
 });
 
-it('creates with what was typed, also before the field shows it', async () => {
+it('creates with what was typed, also before it is drawn again', async () => {
   open('pane');
   await settle();
   const name = () => phone.inputs['new-pane-name'];
