@@ -297,6 +297,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // refocus in both power modes (effectiveVisible is hard-coded true in
   // performance mode, so it cannot serve this role).
   const activationVisible = panelVisible && windowFocused;
+  // What had focus when the terminal was last shown: its activation can end after the person moved on.
+  const focusWhenShownRef = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (activationVisible) focusWhenShownRef.current = document.activeElement;
+  }, [activationVisible]);
   // True when the next activation needs the full reset+replay path: initial
   // mount/remount, an ineligible panel hide/show, or battery saver gating PTY
   // output while inactive. Performance-mode app blur never arms this flag:
@@ -1948,7 +1953,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
     const focusAfterActivation = () => {
       if (!autoFocus || findBarHasFocus(panel.id)) return;
-      if (keepsFocusOnActivation(document.activeElement, isProfilesEnabled(useConfigStore.getState().config))) return;
+      const active = document.activeElement;
+      if (keepsFocusOnActivation(active, isProfilesEnabled(useConfigStore.getState().config), active !== focusWhenShownRef.current)) return;
       xtermRef.current?.focus();
     };
 
