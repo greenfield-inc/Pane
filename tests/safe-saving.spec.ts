@@ -8,7 +8,7 @@ import { TextFiles } from '../main/src/services/textFiles/textFiles';
 import type { TextWriteRequest } from '../shared/types/textFile';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { bundleFixture } from './fixtures/bundle';
-import { openConnectedRemotePwa } from './remotePwaMock';
+import { emitRemoteHostEvent, openConnectedRemotePwa } from './remotePwaMock';
 import { expectNoAxeViolations } from './axeTest';
 
 // The real editor tab and the real saver, on a real file that a script also writes.
@@ -38,7 +38,7 @@ test.beforeEach(async () => {
   const versions = new FileVersions(() => db as never);
   const files = new TextFiles(versions);
   const answer = async (channel: string, request: TextWriteRequest & { id: number }) => {
-    const ref = { sessionId: request.sessionId, filePath: request.filePath, fullPath: path.join(folder, request.filePath ?? '') };
+    const ref = { sessionId: request.sessionId, filePath: request.filePath, root: folder };
     if (channel === 'file:read') return await files.read(ref, request.writer);
     if (channel === 'file:write') return await files.write(ref, request);
     if (channel !== 'file:close-kept') throw new Error(`No answer for ${channel}`);
@@ -148,6 +148,58 @@ test('text that could not be saved is still there when the tab opens again', asy
   await fs.chmod(file, 0o644);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect.poll(onDisk).toContain('typed in Pane');
+});
+
+test('an undone edit that could not be saved stays undone when the tab opens again', async ({ page }) => {
+  test.skip(process.platform === 'win32' || process.getuid?.() === 0, 'needs a file this user can\'t write');
+  await openTab(page);
+  await fs.chmod(file, 0o444);
+  const before = await onDisk();
+  await typeOnLine(page, 2, 'const line2 = "typed in Pane";');
+  await expect(page.getByText(/Not saved\. app\.ts is read-only\./u)).toBeVisible();
+  await typeOnLine(page, 2, 'const line2 = 2;');
+  await expect(page.getByText('All changes saved')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Toggle tab' }).click();
+  await fs.chmod(file, 0o644);
+  await page.getByRole('button', { name: 'Toggle tab' }).click();
+  await expect(page.getByRole('textbox', { name: 'Editor content' })).toHaveValue(before);
+  // Longer than a save waits after the last key.
+  await page.waitForTimeout(1500);
+  expect(await onDisk()).toBe(before);
+});
+
+test('the phone saves unsaved text over a new connection to the same computer', async ({ page }) => {
+  await openConnectedRemotePwa(page, { files: { 'app.ts': '' }, fileCommands: host });
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await page.getByRole('button', { name: 'app.ts' }).click();
+  const box = page.getByRole('textbox', { name: 'app.ts' });
+  await expect(box).toHaveValue(/const line60 = 60;/u);
+  await box.fill((await box.inputValue()).replace('const line2 = 2;', 'const line2 = "typed on the phone";'));
+
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await expect(box).toHaveValue(/typed on the phone/u);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(onDisk).toContain('typed on the phone');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+});
+
+test('the phone takes in a change to a nested file on a Windows computer, which names it with backslashes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openConnectedRemotePwa(page, { files: { 'src\\app.ts': '' }, fileCommands: async (channel, args) => {
+    // SAFETY: the phone sends its file commands' own requests.
+    const request = args[0] as { filePath?: string };
+    return host(channel, [{ ...request, filePath: path.basename((request.filePath ?? '').replace(/\\/gu, '/')) }]);
+  } });
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await page.getByRole('button', { name: 'src\\app.ts' }).click();
+  const box = page.getByRole('textbox', { name: 'src\\app.ts' });
+  await expect(box).toHaveValue(/const line60 = 60;/u);
+  await script('const line40 = 40;', 'const line40 = "from the script";');
+  await emitRemoteHostEvent(page, 'session:files-changed', { sessionId: 'anim-remote-0', paths: ['src/app.ts'] });
+  await expect(box).toHaveValue(/line40 = "from the script"/u);
 });
 
 test('the phone\'s text box saves the same way', async ({ page }) => {

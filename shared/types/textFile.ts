@@ -14,6 +14,8 @@ export interface KeptVersion {
   kind: 'theirs' | 'mine' | 'unsaved';
   base: string;
   content: string;
+  /** The editor (`TextWriteRequest.writer`) whose unsaved text this is. */
+  writer?: string;
 }
 
 export interface TextReadRequest {
@@ -45,6 +47,8 @@ export interface TextWriteRequest {
   writer?: string;
   /** Put a deleted file back. Otherwise saving over one answers `missing`. */
   recreate?: boolean;
+  /** Unsaved texts (`KeptVersion.id`) an earlier editor left, which this one shows and now answers for. */
+  adopts?: number[];
 }
 
 export interface TextWriteResult {

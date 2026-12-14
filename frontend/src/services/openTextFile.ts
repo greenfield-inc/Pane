@@ -6,13 +6,13 @@ import type { KeptVersion, TextReadResult, TextWriteRequest, TextWriteResult } f
 /** How this window reaches one file on the computer that has it. */
 export interface TextFileHost {
   read(writer: string): Promise<TextReadResult>;
-  write(request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate'>): Promise<TextWriteResult>;
+  write(request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate' | 'adopts'>): Promise<TextWriteResult>;
   closeKept(id: number): Promise<void>;
 }
 
 export interface OpenTextFileOptions {
   host: TextFileHost;
-  /** Names this file's unsaved text in this browser's storage. */
+  /** Names this file, and the computer it is on, in this browser's storage of unsaved text. */
   draftKey: string;
   /** How long after the last key a save starts; null saves only when asked. */
   autosaveMs: number | null;
@@ -32,6 +32,7 @@ export interface OpenTextState {
 }
 
 const RETRY_MS = 5000;
+const GONE = 'The file was deleted or renamed.';
 const DRAFT_PREFIX = 'pane:unsaved-text:';
 const unsavedTextSchema = boundary.object({ base: boundary.string, content: boundary.string });
 let opened = 0;
@@ -47,38 +48,47 @@ export class OpenTextFile {
   private base: string;
   private raw: string;
   private savesSafely: boolean;
+  /** The computer with the file may hold unsaved text of this editor, to offer when the file opens again. */
+  private held = false;
+  /** Unsaved text an earlier editor left there, which this one took over. */
+  private adopted: number[] = [];
   private readonly listeners = new Set<() => void>();
   private turn: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private host: TextFileHost;
 
   /** Reads the file and opens it. Answers the read itself when there is no text to edit. */
   static async open(options: OpenTextFileOptions): Promise<OpenTextFile | TextReadResult> {
     const writer = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${opened += 1}`;
     const read = await options.host.read(writer);
-    const left = readDraft(options.draftKey) ?? read.kept?.find(version => version.kind === 'unsaved');
+    // One editor's text at a time: another's waits until the file opens again.
+    const left = readDrafts(options.draftKey).at(-1) ?? read.kept?.filter(version => version.kind === 'unsaved').at(-1);
     return read.success || (read.missing && left) ? new OpenTextFile(read, left, writer, options) : read;
   }
 
   private constructor(read: TextReadResult, left: UnsavedText | undefined, private readonly writer: string, private readonly options: OpenTextFileOptions) {
+    this.host = options.host;
     this.raw = read.content ?? '';
     this.base = toLf(this.raw);
     this.savesSafely = read.savesSafely === true;
     this.state = { content: this.base, unsaved: false, saving: false, problem: null, kept: offered(read.kept) };
-    if (left && read.missing) {
-      this.base = left.base;
-      this.set({ content: left.content, problem: { message: read.error ?? 'The file was deleted or renamed.', missing: true } });
-    } else if (left && mergeText(left.base, left.content, this.base).text !== this.base) {
+    if (left && (read.missing || mergeText(left.base, left.content, this.base).text !== this.base)) {
       // Saved from the text it was typed on, so the host merges it like any other save.
       this.base = left.base;
-      this.set({ content: left.content });
-      this.schedule(0);
-    } else {
-      this.dropDraft();
+      this.held = true;
+      this.adopted = (read.kept ?? []).filter(version => version === left || (left.writer && version.writer === left.writer)).map(({ id }) => id);
+      this.set({ content: left.content, problem: read.missing ? { message: read.error ?? GONE, missing: true } : null });
+      this.keepDraft();
+      if (!read.missing) this.schedule(0);
     }
+    if (left?.writer) dropDraft(options.draftKey, left.writer);
     globalThis.window?.addEventListener('pagehide', this.keepDraft);
   }
 
   get = (): OpenTextState => this.state;
+
+  /** Nothing typed here waits anywhere, so this can be dropped. */
+  get settled(): boolean { return !this.state.unsaved && !this.state.saving && !this.held; }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -89,93 +99,120 @@ export class OpenTextFile {
     const text = toLf(content);
     if (text === this.state.content) return;
     this.set({ content: text });
-    if (this.state.unsaved) this.schedule(this.options.autosaveMs);
-    else if (!this.state.problem) clearTimeout(this.timer);
+    if (this.state.unsaved) {
+      this.schedule(this.options.autosaveMs);
+      return;
+    }
+    clearTimeout(this.timer);
+    this.dropDraft();
+    void this.inTurn(() => this.takeBack());
   }
 
   /** Saves what is typed now. `recreate` puts a deleted file back. */
   save({ recreate = false } = {}): Promise<void> {
     clearTimeout(this.timer);
     return this.inTurn(async () => {
-      const { content: sent, problem } = this.state;
-      if (sent === this.base && !problem) return;
-      this.set({ saving: true });
-      // A linked computer can take minutes to answer, and this window may close before it does.
-      const waiting = setInterval(this.keepDraft, 1000);
-      const result = await this.write(sent, recreate)
-        .catch((error: Error): TextWriteResult => ({ success: false, error: error.message }))
-        .finally(() => clearInterval(waiting));
-      this.set({ saving: false });
-      if (!result.success) {
-        this.set({ problem: { message: result.error ?? 'Could not save the file.', missing: result.missing } });
-        this.keepDraft();
-        if (!result.missing && this.options.autosaveMs !== null) this.schedule(RETRY_MS);
-        return;
-      }
-      this.dropDraft();
-      const merged = this.follow(sent, toLf(result.content ?? sent));
-      this.set({ problem: null, ...(result.kept && { kept: offered(result.kept) }) });
-      if (!merged || this.state.unsaved) this.schedule(merged ? this.options.autosaveMs : 0);
+      if (this.state.unsaved || this.held || recreate) await this.send(recreate);
     });
+  }
+
+  /** The text is what the file had again, so a failed save of something else must not come back. */
+  private async takeBack(): Promise<void> {
+    if (this.held && !this.state.unsaved) await this.send(false);
+  }
+
+  private async send(recreate: boolean): Promise<void> {
+    const sent = this.state.content;
+    const typed = sent !== this.base;
+    if (typed) this.held = true;
+    this.set({ saving: true });
+    // A linked computer can take minutes to answer, and this window may close before it does.
+    const waiting = setInterval(this.keepDraft, 1000);
+    const result = await this.write(sent, recreate)
+      .catch((error: Error): TextWriteResult => ({ success: false, error: error.message }))
+      .finally(() => clearInterval(waiting));
+    // A deleted file's computer has let go of what was taken back, too.
+    if (result.success || (result.missing && !typed)) {
+      this.held = false;
+      this.adopted = [];
+    }
+    if (!result.success) {
+      this.set({ saving: false, problem: typed || result.missing ? { message: result.error ?? 'Could not save the file.', missing: result.missing } : null });
+      this.keepDraft();
+      if (!result.missing) this.schedule(RETRY_MS);
+      return;
+    }
+    const merged = this.follow(sent, toLf(result.content ?? sent));
+    this.set({ saving: false, problem: null, ...(result.kept && { kept: offered(result.kept) }) });
+    // What was typed during the save is only here until the next one.
+    if (this.state.unsaved) this.keepDraft();
+    else this.dropDraft();
+    if (!merged || this.state.unsaved) this.schedule(merged ? this.options.autosaveMs : 0);
   }
 
   /** Reads the file again, after another program changed it. */
   refresh(): Promise<void> {
-    return this.inTurn(async () => {
-      const read = await this.options.host.read(this.writer).catch(() => null);
-      if (read?.missing) this.set({ problem: { message: read.error ?? 'The file was deleted or renamed.', missing: true } });
-      if (!read?.success || read.content === undefined) return;
-      this.raw = read.content;
-      this.savesSafely = read.savesSafely === true;
-      const merged = this.follow(this.base, toLf(read.content));
-      if (this.state.problem?.missing) this.set({ problem: null });
-      this.set({ kept: offered(read.kept) });
-      if (!merged) this.schedule(0);
-    });
+    return this.inTurn(() => this.reread());
   }
 
-  /** The computer with the file can be reached again: takes in what changed there, then saves what could not be. */
-  async reconnected(): Promise<void> {
+  private async reread(): Promise<void> {
+    const read = await this.host.read(this.writer).catch(() => null);
+    if (read?.missing) this.set({ problem: { message: read.error ?? GONE, missing: true } });
+    if (!read?.success || read.content === undefined) return;
+    this.raw = read.content;
+    this.savesSafely = read.savesSafely === true;
+    const merged = this.follow(this.base, toLf(read.content));
+    if (this.state.problem?.missing) this.set({ problem: null });
+    this.set({ kept: offered(read.kept) });
+    if (!merged) this.schedule(0);
+  }
+
+  /**
+   * The computer with the file can be reached again, over `host` when the connection is a new one:
+   * takes in what changed there, then saves what could not be.
+   */
+  async reconnected(host = this.host): Promise<void> {
+    this.host = host;
     await this.refresh();
-    if (this.state.unsaved && this.options.autosaveMs !== null) await this.save();
+    if (this.options.autosaveMs !== null) await this.save();
+    else await this.inTurn(() => this.takeBack());
   }
 
   /** Brings the kept text into the file, around what was typed since. */
-  useKept(): Promise<void> {
-    const { kept } = this.state;
-    if (!kept) return Promise.resolve();
-    this.edit(mergeText(kept.base, this.state.content, kept.content, { prefer: 'theirs' }).text);
-    this.dismissKept();
-    return this.save();
-  }
-
-  dismissKept(): void {
+  async useKept(): Promise<void> {
     const { kept } = this.state;
     if (!kept) return;
-    this.set({ kept: null });
-    void this.options.host.closeKept(kept.id).catch(() => undefined);
+    this.edit(mergeText(kept.base, this.state.content, kept.content, { prefer: 'theirs' }).text);
+    await this.save();
+    // Until it is in the file, it stays on offer, on every device.
+    if (!this.state.problem) this.dismissKept(kept);
+  }
+
+  dismissKept(kept = this.state.kept): void {
+    if (!kept) return;
+    if (this.state.kept?.id === kept.id) this.set({ kept: null });
+    void this.host.closeKept(kept.id).catch(() => undefined);
   }
 
   /** Gives up what could not be saved, and shows the file as it is. */
   discard(): Promise<void> {
-    clearTimeout(this.timer);
-    return this.inTurn(async () => {
+    const giveUp = () => {
+      clearTimeout(this.timer);
       this.dropDraft();
-      const read = await this.options.host.read(this.writer).catch((error: Error): TextReadResult => ({ success: false, error: error.message }));
-      if (!read.success || read.content === undefined) {
-        this.set({ problem: { message: read.error ?? 'Could not read the file.', missing: read.missing } });
-        return;
-      }
-      for (const version of read.kept ?? []) if (version.kind === 'unsaved') await this.options.host.closeKept(version.id).catch(() => undefined);
-      this.raw = read.content;
-      this.base = toLf(read.content);
-      this.set({ content: this.base, problem: null, kept: offered(read.kept) });
+      this.set({ content: this.base, problem: null });
+    };
+    giveUp();
+    return this.inTurn(async () => {
+      // Again, after a save that was still running.
+      giveUp();
+      await this.takeBack();
+      await this.reread();
     });
   }
 
   /** The editor closed: what is typed is saved now, and nothing is tried again after that. */
   async close(): Promise<void> {
-    if (this.options.autosaveMs !== null && this.state.unsaved && !this.state.problem?.missing) await this.save();
+    if (this.options.autosaveMs !== null && !this.state.problem?.missing) await this.save();
     await this.turn;
     clearTimeout(this.timer);
     if (this.state.unsaved) this.keepDraft();
@@ -194,13 +231,15 @@ export class OpenTextFile {
   }
 
   private async write(content: string, recreate: boolean): Promise<TextWriteResult> {
-    const { host, machine } = this.options;
-    if (this.savesSafely) return host.write({ content, base: this.base, writer: this.writer, ...(recreate && { recreate }) });
+    const { host } = this;
+    if (this.savesSafely) return host.write({ content, base: this.base, writer: this.writer, ...(recreate && { recreate }), ...(this.adopted.length && { adopts: this.adopted }) });
+    // An older Pane holds nothing to take back.
+    if (content === this.base && !recreate) return { success: true };
     // An older Pane writes without looking, so look first, and never write over a change.
     const read = await host.read(this.writer);
     this.savesSafely = read.savesSafely === true;
     if (this.savesSafely) return this.write(content, recreate);
-    if (read.success && toLf(read.content ?? '') !== this.base) return { success: false, error: `Another program changed this file. Update Pane on ${machine() ?? 'the computer with the file'} to merge the two.` };
+    if (read.success && toLf(read.content ?? '') !== this.base) return { success: false, error: `Another program changed this file. Update Pane on ${this.options.machine() ?? 'the computer with the file'} to merge the two.` };
     if (!read.success && !recreate) return { success: false, error: read.error };
     return host.write({ content: withEndingsOf(read.content ?? this.raw, content) });
   }
@@ -225,20 +264,27 @@ export class OpenTextFile {
   keepDraft = (): void => {
     if (!this.state.unsaved) return;
     // Storage can be full or off; the text is still in the editor, and on the host when it was reached.
-    try { localStorage.setItem(DRAFT_PREFIX + this.options.draftKey, JSON.stringify({ base: this.base, content: this.state.content })); } catch { /* as above */ }
+    try { localStorage.setItem(draftName(this.options.draftKey, this.writer), JSON.stringify({ base: this.base, content: this.state.content })); } catch { /* as above */ }
   };
 
-  private dropDraft(): void {
-    try { localStorage.removeItem(DRAFT_PREFIX + this.options.draftKey); } catch { /* nothing was kept */ }
-  }
+  private dropDraft(): void { dropDraft(this.options.draftKey, this.writer); }
 }
 
-interface UnsavedText { base: string; content: string }
+interface UnsavedText { base: string; content: string; writer?: string }
 
-function readDraft(draftKey: string): UnsavedText | undefined {
+/** Each editor has its own draft of a file, so two windows don't clear each other's. */
+const draftName = (draftKey: string, writer: string) => `${DRAFT_PREFIX}${draftKey}\n${writer}`;
+
+function dropDraft(draftKey: string, writer: string): void {
+  try { localStorage.removeItem(draftName(draftKey, writer)); } catch { /* nothing was kept */ }
+}
+
+/** The drafts editors of this file left, the newest editor's last. */
+function readDrafts(draftKey: string): UnsavedText[] {
   try {
-    return decodeBoundary(JSON.parse(localStorage.getItem(DRAFT_PREFIX + draftKey) ?? ''), unsavedTextSchema);
-  } catch { return undefined; }
+    const names = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '').filter(name => name.startsWith(draftName(draftKey, ''))).sort();
+    return names.map(name => ({ ...decodeBoundary(JSON.parse(localStorage.getItem(name) ?? ''), unsavedTextSchema), writer: name.slice(draftName(draftKey, '').length) }));
+  } catch { return []; }
 }
 
 /** The newest text to offer; text that never reached the file goes back into the editor instead. */

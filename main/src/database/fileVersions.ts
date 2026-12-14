@@ -15,7 +15,8 @@ export function ensureFileVersionsSchema(db: Database.Database): void {
     base TEXT NOT NULL,
     content TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    closed_at INTEGER
+    closed_at INTEGER,
+    writer TEXT
   )`).run();
   db.prepare('CREATE INDEX IF NOT EXISTS idx_file_versions_file ON file_versions(session_id, file_path, id)').run();
 }
@@ -24,7 +25,7 @@ const MAX_VERSIONS_PER_FILE = 200;
 const MAX_CHARACTERS_PER_FILE = 50_000_000;
 
 /** A kept version as it travels with a moved Session. */
-export type MovedFileVersion = Omit<KeptVersion, 'id'> & { filePath: string; createdAt: number; closedAt: number | null };
+export type MovedFileVersion = Omit<KeptVersion, 'id' | 'writer'> & { filePath: string; createdAt: number; closedAt: number | null };
 
 export class FileVersions {
   constructor(private readonly db: () => Database.Database) {}
@@ -46,23 +47,31 @@ export class FileVersions {
     this.db().prepare('DELETE FROM file_versions WHERE id = ?').run(id);
   }
 
-  /** Records the text a save is about to write, so it outlives Pane quitting or the save failing. */
-  holdUnsaved(sessionId: string, filePath: string, base: string, content: string): void {
+  /**
+   * Records the text an editor is about to save, so it outlives Pane quitting or the save failing. It
+   * takes the place of what that editor held before, and of texts it took over (`adopts`); another
+   * editor's stays. Text equal to its base leaves nothing held.
+   */
+  holdUnsaved(sessionId: string, filePath: string, held: { base: string; content: string; writer: string }, adopts: readonly number[] = []): void {
     this.db().transaction(() => {
-      this.clearUnsaved(sessionId, filePath);
-      this.insert(sessionId, { filePath, kind: 'unsaved', base, content, createdAt: Date.now(), closedAt: null });
+      this.clearUnsaved(sessionId, filePath, held.writer);
+      const adopt = this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved' AND id = ?");
+      for (const id of adopts) adopt.run(sessionId, filePath, id);
+      if (held.content !== held.base) this.insert(sessionId, { filePath, kind: 'unsaved', base: held.base, content: held.content, createdAt: Date.now(), closedAt: null }, held.writer);
     })();
   }
 
-  clearUnsaved(sessionId: string, filePath: string): void {
-    this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved'").run(sessionId, filePath);
+  clearUnsaved(sessionId: string, filePath: string, writer: string): void {
+    this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved' AND writer = ?").run(sessionId, filePath, writer);
   }
 
-  /** The newest version of each kind still offered for a file. */
+  /** What is still offered for a file, oldest first: the newest version of each kind, and every editor's unsaved text. */
   open(sessionId: string, filePath: string): KeptVersion[] {
     // SAFETY: the projection names KeptVersion's columns, and only `insert` writes `kind`.
-    return this.db().prepare(`SELECT id, kind, base, content FROM file_versions WHERE id IN (
-      SELECT MAX(id) FROM file_versions WHERE session_id = ? AND file_path = ? AND closed_at IS NULL GROUP BY kind) ORDER BY id`).all(sessionId, filePath) as KeptVersion[];
+    const rows = this.db().prepare(`SELECT id, kind, base, content, writer FROM file_versions WHERE id IN (
+      SELECT MAX(id) FROM file_versions WHERE session_id = ? AND file_path = ? AND closed_at IS NULL
+      GROUP BY kind, CASE kind WHEN 'unsaved' THEN id END) ORDER BY id`).all(sessionId, filePath) as Array<KeptVersion & { writer: string | null }>;
+    return rows.map(({ writer, ...version }) => ({ ...version, ...(writer !== null && { writer }) }));
   }
 
   /** Stops offering a version and the older ones of its kind. Text that was never saved is dropped; the rest stays as a record. */
@@ -91,8 +100,8 @@ export class FileVersions {
     })();
   }
 
-  private insert(sessionId: string, version: MovedFileVersion): Database.RunResult {
-    return this.db().prepare('INSERT INTO file_versions (session_id, file_path, kind, base, content, created_at, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(sessionId, version.filePath, version.kind, version.base, version.content, version.createdAt, version.closedAt);
+  private insert(sessionId: string, version: MovedFileVersion, writer: string | null = null): Database.RunResult {
+    return this.db().prepare('INSERT INTO file_versions (session_id, file_path, kind, base, content, created_at, closed_at, writer) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(sessionId, version.filePath, version.kind, version.base, version.content, version.createdAt, version.closedAt, writer);
   }
 }

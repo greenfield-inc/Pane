@@ -164,11 +164,22 @@ text box) sends the text its edit started from. On the computer with the file,
 they differ (`shared/utils/mergeText.ts`), and answers with the resulting text,
 which the editor takes in around whatever was typed meanwhile.
 
-- The new text is written beside the file (`.pane-save-*`) and renamed over it.
-  Links are followed, and permissions, line endings and the byte mark stay. A
-  file with several names, another owner, a folder Pane can't write to, or a
-  `\\` path (WSL) is written in place instead.
-- The replaced file is read again after the rename, and 250 ms later, for a
+- On macOS the new text is written beside the file (`.pane-save-*`) and renamed
+  over it, so the file is always whole, old or new. `/bin/cp -p` makes the new
+  file, which keeps the group, access list and attributes; Node's own copy drops
+  them.
+- Everywhere else the text is written into the file itself, because nothing copies
+  those for certain on every Linux or on Windows. So is, on macOS, a file with
+  several names, another owner or a folder Pane can't write to. If Pane dies in the
+  middle of such a write the file can be cut off; its whole text is in
+  `file_versions`.
+- A file that isn't there is always created whole, by the same rename.
+- Links are followed, and where one leads is checked again at every read and
+  write: never outside the worktree. Permissions, line endings and the byte mark
+  stay.
+- If Pane dies between writing the new file and the rename, a `.pane-save-*` file
+  stays behind. Pane never deletes a file for its name alone, so it is yours to delete.
+- On macOS the replaced file is read again after the rename, and 250 ms later, for a
   program that had it open and wrote late. A program that keeps the old file open
   longer writes where nobody looks.
 - Where both changed the same words, the file gets the person's and the other
@@ -178,7 +189,8 @@ which the editor takes in around whatever was typed meanwhile.
   up to 200 versions per file) and the editor offers it above the text.
 - The text of a save is held in that table until it is in the file, so a failed
   save, or Pane quitting during one, loses nothing. A save that can't reach its
-  computer is held in the window's own storage.
+  computer is held in the window's own storage, under that computer. Each open
+  editor holds its own text: one editor's save or undo never clears another's.
 - Like the plain write it replaced, a save does not wait for the disk to flush, so
   a power cut can lose the last one.
 
@@ -189,7 +201,8 @@ last 50 files an editor opened, for phones and linked computers. What Pane wrote
 is remembered only while it runs, so an older copy saved while Pane is closed
 isn't noticed. A
 computer whose Pane predates this answers `file:read` without `savesSafely`; the
-editor then reads the file just before it writes, and refuses when it changed.
+editor then reads the file just before it writes, and refuses when it changed. An
+older Pane saving here names no base, so the last text any older Pane read is used.
 
 ## Data
 

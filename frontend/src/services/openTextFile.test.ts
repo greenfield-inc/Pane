@@ -7,7 +7,7 @@ const storage = new Map<string, string>();
 beforeEach(() => {
   vi.useFakeTimers();
   storage.clear();
-  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) });
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key), key: (index: number) => [...storage.keys()][index] ?? null, get length() { return storage.size; } });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -129,6 +129,110 @@ describe('an open text file', () => {
     expect(restarted.get()).toMatchObject({ unsaved: false, problem: null });
   });
 
+  it('leaves nothing to come back once a failed edit is undone, here or on the other computer', async () => {
+    const studio = computer();
+    const text = await open(studio.host);
+    studio.answer = async () => ({ success: false, error: 'The disk is full.' });
+    text.edit('typed\n');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(storage.size).toBe(1);
+
+    studio.answer = async () => ({ success: true });
+    text.edit(FILE);
+    await text.close();
+    // The host takes a save of the text the edit started from as taking the edit back.
+    expect(studio.writes.at(-1)).toMatchObject({ content: FILE, base: FILE });
+    expect(storage.size).toBe(0);
+    expect(text.get()).toMatchObject({ unsaved: false, problem: null });
+    expect((await open(studio.host)).get().content).toBe(FILE);
+  });
+
+  it('takes back an edit undone while its save was failing', async () => {
+    const studio = computer();
+    const text = await open(studio.host, null);
+    let fail = (_: TextWriteResult) => {};
+    studio.answer = () => new Promise(resolve => { fail = resolve; });
+    text.edit('typed\n');
+    const saving = text.save();
+    await vi.advanceTimersByTimeAsync(1500);
+    text.edit(FILE);
+    studio.answer = async () => ({ success: true });
+    fail({ success: false, error: 'The disk is full.' });
+    await saving;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(studio.writes.map(({ content }) => content)).toEqual(['typed\n', FILE]);
+    expect(storage.size).toBe(0);
+    expect(text.get()).toMatchObject({ unsaved: false, problem: null });
+  });
+
+  it('keeps what is typed during a save as soon as that save ends', async () => {
+    const studio = computer();
+    const text = await open(studio.host);
+    let finish = (_: TextWriteResult) => {};
+    studio.answer = () => new Promise(resolve => { finish = resolve; });
+    text.edit('typed\n');
+    const saving = text.save();
+    await vi.advanceTimersByTimeAsync(0);
+    text.edit('typed more\n');
+    finish({ success: true });
+    await saving;
+    // The window is lost here: no pagehide, no next save.
+    studio.read = { ...studio.read, content: 'typed\n' };
+    expect((await open(studio.host)).get()).toMatchObject({ content: 'typed more\n', unsaved: true });
+  });
+
+  it('keeps each editor\'s unsaved text, and takes over one at a time', async () => {
+    const studio = computer();
+    const [first, second] = [await open(studio.host), await open(studio.host)];
+    studio.answer = async () => ({ success: false, missing: true, error: 'a.txt was deleted or renamed.' });
+    first.edit('first\n');
+    second.edit('second\n');
+    await vi.advanceTimersByTimeAsync(1000);
+    studio.answer = async () => ({ success: true });
+    await first.save({ recreate: true });
+    studio.read = { ...studio.read, content: 'first\n' };
+    const restarted = await open(studio.host);
+    expect(restarted.get().content).toBe('second\n');
+  });
+
+  it('answers for the unsaved text it took over, and for no other', async () => {
+    const left = (id: number, writer: string) => ({ id, kind: 'unsaved' as const, base: FILE, content: FILE.replace('one', writer), writer });
+    const studio = computer({ kept: [left(3, 'early'), left(4, 'late')] });
+    const text = await open(studio.host);
+    expect(text.get().content).toBe(FILE.replace('one', 'late'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(studio.writes).toMatchObject([{ adopts: [4] }]);
+    text.edit(FILE);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(studio.writes[1].adopts ?? []).toEqual([]);
+  });
+
+  it('goes on over a new connection to the same computer', async () => {
+    const before = computer();
+    const text = await open(before.host, null);
+    before.answer = async () => { throw new Error('disconnected'); };
+    text.edit('typed\n');
+    await text.save();
+    const after = computer();
+    await text.reconnected(after.host);
+    await text.save();
+    expect(after.writes).toMatchObject([{ content: 'typed\n' }]);
+    expect(text.get()).toMatchObject({ unsaved: false, problem: null });
+  });
+
+  it('keeps offering the kept version until using it reached the file', async () => {
+    const studio = computer({ kept: [{ id: 7, kind: 'theirs', base: FILE, content: FILE.replace('one', 'theirs') }] });
+    const text = await open(studio.host);
+    studio.answer = async () => ({ success: false, error: 'a.txt is read-only.' });
+    await text.useKept();
+    expect(studio.closed).toEqual([]);
+    expect(text.get().kept?.id).toBe(7);
+    studio.answer = async () => ({ success: true });
+    await text.useKept();
+    expect(studio.closed).toEqual([7]);
+    expect(text.get().kept).toBeNull();
+  });
+
   it('uses the kept version around what was typed since, and stops offering it', async () => {
     const studio = computer({ content: 'mine\ntwo\nthree\nfour\nfive\n', kept: [{ id: 7, kind: 'theirs', base: 'mine\ntwo\nthree\nfour\nfive\n', content: 'theirs\ntwo\nthree\nfour\nfive\n' }] });
     const text = await open(studio.host);
@@ -146,10 +250,24 @@ describe('an open text file', () => {
     studio.answer = async () => ({ success: false, error: 'a.txt is read-only.' });
     text.edit('typed\n');
     await vi.advanceTimersByTimeAsync(1000);
-    studio.read = { ...studio.read, kept: [{ id: 4, kind: 'unsaved', base: FILE, content: 'typed\n' }] };
+    studio.answer = async () => ({ success: true });
     await text.discard();
     expect(text.get()).toMatchObject({ content: FILE, unsaved: false, problem: null });
-    expect(studio.closed).toEqual([4]);
+    expect(studio.writes.at(-1)).toMatchObject({ content: FILE, base: FILE });
+    expect(storage.size).toBe(0);
+  });
+
+  it('discards even when the file can\'t be read', async () => {
+    const studio = computer();
+    const text = await open(studio.host, null);
+    studio.answer = async () => { throw new Error('disconnected'); };
+    studio.host.read = async () => { throw new Error('disconnected'); };
+    text.edit('typed\n');
+    await text.save();
+    const discarding = text.discard();
+    expect(text.get()).toMatchObject({ content: FILE, unsaved: false });
+    await discarding;
+    expect(text.get()).toMatchObject({ content: FILE, unsaved: false, problem: null });
     expect(storage.size).toBe(0);
   });
 
@@ -172,6 +290,16 @@ describe('a file on a computer with an older Pane', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(studio.writes).toEqual([{ content: 'one\r\ntwo\r\nthree\r\n' }]);
     expect(text.get()).toMatchObject({ unsaved: false, problem: null });
+  });
+
+  it('writes what it always did when the file changes right after it looked', async () => {
+    const studio = older(FILE);
+    const text = await open(studio.host);
+    text.edit(FILE.replace('one', 'mine'));
+    studio.answer = async () => ({ success: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    // The same request an unchecked save sends: that computer writes it whatever the file says by then.
+    expect(studio.writes).toEqual([{ content: FILE.replace('one', 'mine') }]);
   });
 
   it('never writes over a change it can\'t merge, and says so', async () => {

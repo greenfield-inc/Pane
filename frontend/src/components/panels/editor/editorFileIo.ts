@@ -2,6 +2,8 @@
  * IPC reads for a center editor tab: text bodies, streamed read-only previews, or a binary notice and the git status badge.
  */
 import { OpenTextFile } from '../../../services/openTextFile';
+import { useConfigStore } from '../../../stores/configStore';
+import { getActiveRemoteHostId } from '../../../../../shared/types/remoteDaemon';
 import { filePreviewKind, type FilePreviewKind } from '../../../../../shared/utils/filePreview';
 
 export interface FileItem {
@@ -26,13 +28,15 @@ export async function readEditorFile(sessionId: string, filePath: string, machin
   const previewKind = filePreviewKind(filePath);
   if (previewKind === 'video' || previewKind === 'audio') return { kind: 'media', mediaKind: previewKind };
   if (previewKind) return { kind: 'preview', previewKind };
+  const config = useConfigStore.getState().config;
+  const computer = (config && getActiveRemoteHostId(config.remoteDaemon)) ?? '';
   const opened = await OpenTextFile.open({
     host: {
       read: writer => window.electronAPI.invoke('file:read', { sessionId, filePath, writer }),
       write: request => window.electronAPI.invoke('file:write', { sessionId, filePath, ...request }),
       closeKept: async id => { await window.electronAPI.invoke('file:close-kept', { sessionId, id }); },
     },
-    draftKey: `${sessionId}:${filePath}`,
+    draftKey: `${computer}:${sessionId}:${filePath}`,
     autosaveMs: AUTOSAVE_MS,
     machine,
   });

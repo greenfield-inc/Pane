@@ -85,6 +85,8 @@ const targetStatusSchema = boundary.object({
   durable: boundary.optional(boundary.boolean),
 });
 const doctorSchema = boundary.object({ daemon: boundary.optional(boundary.object({ features: boundary.optional(boundary.array(boundary.string)) })) });
+/** What Pane on the target says it can do. */
+const featuresOf = async (peer: MovePeer): Promise<string[]> => (await peer.invoke('runpane:doctor', [{}], doctorSchema, CALL_TIMEOUT_MS)).daemon?.features ?? [];
 
 export const moveRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, target: boundary.nonEmptyString });
 export const statusRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, recheck: boundary.optional(boundary.boolean) });
@@ -200,7 +202,7 @@ export class MoveCoordinator {
   // ── The manifest ───────────────────────────────────────────────────────
 
   /** The manifest without package files (preflight), or with them (`pack`). */
-  private async manifest(record: OrchestrationSessionRecord, moveId: string, pack?: { outDir: string; tabs: MovedTab[]; snapshotRefs: SourceJob['snapshotRefs']; approvals: MovedApproval[] }): Promise<{ manifest: MoveManifest; sources: Map<string, string> }> {
+  private async manifest(record: OrchestrationSessionRecord, moveId: string, pack?: { outDir: string; tabs: MovedTab[]; snapshotRefs: SourceJob['snapshotRefs']; approvals: MovedApproval[]; keptText: boolean }): Promise<{ manifest: MoveManifest; sources: Map<string, string> }> {
     const sources = new Map<string, string>();
     const panes: MovePane[] = [];
     const agentVersions: Record<string, string | null> = {};
@@ -286,7 +288,7 @@ export class MoveCoordinator {
         }
         tabs.push(tab);
       }
-      const kept = pack ? new FileVersions(() => databaseService.getDb()).forMove(paneId) : [];
+      const kept = pack?.keptText ? new FileVersions(() => databaseService.getDb()).forMove(paneId) : [];
       const fileVersions = kept.length ? `file-versions/${paneId}.json` : undefined;
       if (pack && fileVersions) {
         const out = path.join(pack.outDir, 'file-versions', `${paneId}.json`);
@@ -372,13 +374,13 @@ export class MoveCoordinator {
     const checks: SessionMoveCheck[] = [];
     // An older Pane on the target says so before anything else is asked of it.
     try {
-      const doctor = await peer.invoke('runpane:doctor', [{}], doctorSchema, CALL_TIMEOUT_MS);
-      if (!doctor.daemon?.features?.includes(SESSION_MOVE_FEATURE)) {
+      const features = await featuresOf(peer);
+      if (!features.includes(SESSION_MOVE_FEATURE)) {
         return { target, ready: false, checks: [{ id: 'version', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to receive a whole Session. Update it there, then check again.` }], paneCount: 0, tabCount: 0, bytes: 0 };
       }
       const db = new FileVersions(() => databaseService.getDb());
       const kept = [record.internalSessionId, ...this.memberPaneIds(record)].reduce((count, paneId) => count + db.countOpen(paneId), 0);
-      if (kept && !doctor.daemon.features.includes(FILE_VERSIONS_FEATURE)) {
+      if (kept && !features.includes(FILE_VERSIONS_FEATURE)) {
         checks.push({ id: 'file-versions', level: 'warning', title: `Unsaved or replaced text in ${kept} place${kept === 1 ? '' : 's'} stays here`, detail: `Pane on ${target} is too old to hold it. Update it there first, or open those files here and use or dismiss the text Pane kept.` });
       }
     } catch (error) {
@@ -566,7 +568,9 @@ export class MoveCoordinator {
     job.carriedApprovals = taken.carried;
     if (notify && moving.length) await this.saveHandoff(job, taken.carried);
     job.approvalsStayed = taken.stayed.map(card => `“${card.title}” was answered while the move stopped the Session's tabs${card.answer ? ` (${card.answer})` : ''}. The answer stays on ${thisMachineName()}; its tab moved before it heard it, so tell the agent on ${job.progress.target}.`);
-    const { manifest, sources } = await this.manifest(record, job.progress.moveId, { outDir: job.outDir, tabs: job.tabs, snapshotRefs: job.snapshotRefs, approvals: taken.carried });
+    // An older target would drop this text, so it stays here, as the check said.
+    const keptText = (await featuresOf(job.peer)).includes(FILE_VERSIONS_FEATURE);
+    const { manifest, sources } = await this.manifest(record, job.progress.moveId, { outDir: job.outDir, tabs: job.tabs, snapshotRefs: job.snapshotRefs, approvals: taken.carried, keptText });
     this.setStep(job, 'pack', 'done', `${manifest.panes.filter(pane => pane.role === 'member').length} Panes, ${manifest.panes.reduce((sum, pane) => sum + pane.tabs.filter(tab => tab.conversation).length, 0)} conversations, the Session folder`);
     this.checkCancelled(job);
 

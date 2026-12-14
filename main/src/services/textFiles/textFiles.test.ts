@@ -1,4 +1,4 @@
-import { renameSync } from 'fs';
+import { execFileSync } from 'child_process';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -15,9 +15,9 @@ let file: string;
 let db: Database.Database;
 let versions: FileVersions;
 let files: TextFiles;
-const ref = () => ({ sessionId: 'pane-1', filePath: path.basename(file), fullPath: file });
+const ref = () => ({ sessionId: 'pane-1', filePath: path.relative(folder, file).split(path.sep).join('/'), root: folder });
 const disk = () => fs.readFile(file, 'utf8');
-const save = (content: string, base?: string, more: { writer?: string; recreate?: boolean } = { writer: 'tab' }) => files.write(ref(), { content, base, ...more });
+const save = (content: string, base?: string, more: { writer?: string; recreate?: boolean; adopts?: number[] } = { writer: 'tab' }) => files.write(ref(), { content, base, ...more });
 
 beforeEach(async () => {
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-text-files-'));
@@ -89,7 +89,7 @@ describe('saving after another program changed the file', () => {
     expect(await disk()).toBe('typed\ntwo\nthree\nfour\nFIVE\n');
   });
 
-  it.runIf(posix)('merges what a program wrote into the file after it was replaced', async () => {
+  it.runIf(process.platform === 'darwin')('merges what a program wrote into the file after it was replaced', async () => {
     const writer = await fs.open(file, 'r+');
     await save(BASE.replace('one', 'typed'), BASE);
     await writer.write('four\nFIVE\n', BASE.indexOf('four'));
@@ -129,6 +129,44 @@ describe('an old copy saved over the person\'s words', () => {
   });
 });
 
+describe.runIf(posix)('a link that leads out of the worktree by now', () => {
+  let outside: string;
+  const retarget = async () => { await fs.rm(file); await fs.symlink(outside, file); };
+  beforeEach(async () => {
+    const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-outside-'));
+    outside = path.join(elsewhere, 'private.txt');
+    await fs.writeFile(outside, BASE);
+    await fs.rename(file, path.join(folder, 'real.txt'));
+    await fs.symlink('real.txt', file);
+    await files.read(ref(), 'tab');
+  });
+  afterEach(async () => {
+    expect(await fs.readFile(outside, 'utf8').catch(() => BASE)).toBe(BASE);
+    await fs.rm(path.dirname(outside), { recursive: true, force: true });
+  });
+
+  it('is neither read nor written, also by a save that was waiting its turn', async () => {
+    const saves = [save(`${BASE}six\n`, BASE), save(`${BASE}seven\n`, `${BASE}six\n`)];
+    await retarget();
+    await Promise.allSettled(saves);
+    await expect(files.read(ref(), 'tab')).rejects.toThrow('outside');
+    await expect(save('out\n', BASE)).rejects.toThrow('outside');
+    await fs.rm(outside);
+    await expect(save('out\n', BASE, { writer: 'tab', recreate: true })).rejects.toThrow('outside');
+    await expect(fs.stat(outside)).rejects.toThrow('ENOENT');
+  });
+
+  it('gets no late write', async () => {
+    const writer = await fs.open(path.join(folder, 'real.txt'), 'r+');
+    await save(BASE.replace('one', 'typed'), BASE);
+    await retarget();
+    await writer.write('four\nFIVE\n', BASE.indexOf('four'));
+    await writer.close();
+    await new Promise(resolve => { setTimeout(resolve, 600); });
+    expect(await fs.readFile(outside, 'utf8')).toBe(BASE);
+  });
+});
+
 describe('what a save leaves as it was', () => {
   it.runIf(posix)('follows a link, and keeps the link', async () => {
     const real = path.join(folder, 'real.txt');
@@ -149,6 +187,37 @@ describe('what a save leaves as it was', () => {
     expect(await fs.readFile(second, 'utf8')).toBe(`${BASE}seven\n`);
   });
 
+  it.runIf(posix)('keeps the file\'s group', async () => {
+    const groupOf = await fs.stat(file);
+    const other = process.getgroups!().find(group => group !== groupOf.gid);
+    if (other === undefined) return;
+    await fs.chown(file, groupOf.uid, other);
+    await save(`${BASE}six\n`, BASE);
+    expect((await fs.stat(file)).gid).toBe(other);
+  });
+
+  it.runIf(process.platform === 'darwin')('keeps its access list and attributes', async () => {
+    execFileSync('/bin/chmod', ['+a', 'everyone allow read', file]);
+    execFileSync('/usr/bin/xattr', ['-w', 'com.example.note', 'kept', file]);
+    await save(`${BASE}six\n`, BASE);
+    expect(await disk()).toBe(`${BASE}six\n`);
+    expect(execFileSync('/bin/ls', ['-le', file]).toString()).toContain('everyone allow read');
+    expect(execFileSync('/usr/bin/xattr', ['-p', 'com.example.note', file]).toString()).toBe('kept\n');
+
+    // One that forbids deleting the file forbids replacing it, not writing it.
+    execFileSync('/bin/chmod', ['+a', 'everyone deny delete', file]);
+    await save(`${BASE}seven\n`, `${BASE}six\n`);
+    expect(await disk()).toBe(`${BASE}seven\n`);
+    execFileSync('/bin/chmod', ['-N', file]);
+  });
+
+  // Nothing in Node copies a file's access list on these, so the file itself stays.
+  it.runIf(process.platform !== 'darwin')('writes into the same file on Linux and Windows', async () => {
+    const before = await fs.stat(file, { bigint: true });
+    await save(`${BASE}six\n`, BASE);
+    expect((await fs.stat(file, { bigint: true })).ino).toBe(before.ino);
+  });
+
   it('keeps the byte mark and each line\'s own ending, mixed ones too', async () => {
     const raw = '﻿one\r\ntwo\nthree\r\nfour\r\n';
     await fs.writeFile(file, raw);
@@ -166,28 +235,13 @@ describe('what a save leaves as it was', () => {
 });
 
 describe('a save that fails', () => {
-  it.runIf(!posix)('waits while another program refuses the swap, and says so when it never ends', async () => {
-    let refusals = 2;
-    files = new TextFiles(versions, { rename: (from, to) => {
-      if (refusals > 0) { refusals -= 1; throw Object.assign(new Error('refused'), { code: 'EPERM' }); }
-      renameSync(from, to);
-    } });
-    expect(await save(`${BASE}six\n`, BASE)).toEqual({ success: true });
-    expect(await disk()).toBe(`${BASE}six\n`);
-
-    refusals = Infinity;
-    await expect(save('never\n', `${BASE}six\n`)).rejects.toMatchObject({ code: 'ERR_FILE_BUSY' });
-    expect(await disk()).toBe(`${BASE}six\n`);
-    expect((await files.read(ref())).kept).toMatchObject([{ kind: 'unsaved', content: 'never\n' }]);
-  });
-
   it('leaves a read-only file whole and offers the text next time', async () => {
     await fs.chmod(file, 0o444);
     await expect(save(`${BASE}six\n`, BASE)).rejects.toThrow('read-only');
     expect(await disk()).toBe(BASE);
     await fs.chmod(file, 0o644);
     const restarted = new TextFiles(versions);
-    expect((await restarted.read(ref(), 'tab')).kept).toEqual([{ id: expect.any(Number), kind: 'unsaved', base: BASE, content: `${BASE}six\n` }]);
+    expect((await restarted.read(ref(), 'tab')).kept).toEqual([{ id: expect.any(Number), kind: 'unsaved', base: BASE, content: `${BASE}six\n`, writer: 'tab' }]);
     await restarted.write(ref(), { base: BASE, content: `${BASE}six\n`, writer: 'tab' });
     expect((await restarted.read(ref(), 'tab')).kept).toEqual([]);
   });
@@ -202,12 +256,50 @@ describe('a save that fails', () => {
     expect(await disk()).toBe('a\r\nb!\r\n');
   });
 
-  it('does not offer text that reached the file before Pane quit, and clears what that save left', async () => {
-    versions.holdUnsaved('pane-1', 'notes.txt', BASE, `${BASE}six\n`);
+  it('puts a deleted file back whole: nobody sees part of it', async () => {
+    await fs.rm(file);
+    const content = BASE.repeat(400_000);
+    const sizes = new Set<number>();
+    let saving = true;
+    const looking = (async () => {
+      while (saving) sizes.add((await fs.stat(file).catch(() => null))?.size ?? 0);
+    })();
+    await save(content, BASE, { writer: 'tab', recreate: true });
+    saving = false;
+    await looking;
+    expect([...sizes].filter(size => size !== 0 && size !== content.length)).toEqual([]);
+    expect((await fs.stat(file)).size).toBe(content.length);
+  });
+
+  it('keeps each editor\'s text: one that puts the file back leaves the other\'s alone', async () => {
+    await files.read(ref(), 'other');
+    await fs.rm(file);
+    await save(BASE.replace('one', 'from tab'), BASE);
+    await save(BASE.replace('five', 'from other'), BASE, { writer: 'other' });
+    await save(BASE.replace('one', 'from tab'), BASE, { writer: 'tab', recreate: true });
+    // Pane restarts before the other editor saves again.
+    const { kept } = await new TextFiles(versions).read(ref(), 'new');
+    expect(kept).toMatchObject([{ kind: 'unsaved', content: BASE.replace('five', 'from other'), writer: 'other' }]);
+    // The editor that shows it now answers for it, and takes over only that one.
+    await save(BASE.replace('five', 'from other'), BASE, { writer: 'new', adopts: [kept![0].id] });
+    expect((await files.read(ref(), 'later')).kept).toEqual([]);
+    expect(await disk()).toBe('from tab\ntwo\nthree\nfour\nfrom other\n');
+  });
+
+  it('forgets a failed save once the person took that edit back', async () => {
+    await fs.rm(file);
+    await save(`${BASE}six\n`, BASE);
+    expect(await save(BASE, BASE)).toMatchObject({ missing: true });
+    expect((await files.read(ref(), 'later')).kept).toEqual([]);
+  });
+
+  it('does not offer text that reached the file before Pane quit, and deletes nothing by its name', async () => {
+    versions.holdUnsaved('pane-1', 'notes.txt', { base: BASE, content: `${BASE}six\n`, writer: 'tab' });
     await fs.writeFile(file, `${BASE}six\n`);
     await fs.writeFile(path.join(folder, '.pane-save-999999-1'), 'half');
     expect((await new TextFiles(versions).read(ref(), 'tab')).kept).toEqual([]);
-    expect(await fs.readdir(folder)).toEqual(['notes.txt']);
+    expect(await fs.readFile(path.join(folder, '.pane-save-999999-1'), 'utf8')).toBe('half');
+    await fs.rm(path.join(folder, '.pane-save-999999-1'));
   });
 
   it('still saves when nothing can be kept', async () => {
@@ -231,6 +323,15 @@ describe('a save from an older Pane, which names no text it started from', () =>
     const result = await files.write(ref(), { content: 'typed\n' });
     expect(await disk()).toBe('typed\n');
     expect(result.kept).toMatchObject([{ kind: 'theirs', content: BASE }]);
+  });
+
+  it('writes what the older Pane sent, as a plain write would, when two of them read different texts', async () => {
+    await files.read(ref());
+    await fs.writeFile(file, BASE.replace('five', 'FIVE'));
+    await files.read(ref());
+    const sent = BASE.replace('one', 'typed');
+    await files.write(ref(), { content: sent });
+    expect(await disk()).toBe(sent);
   });
 });
 
@@ -264,7 +365,7 @@ it('leaves the file alone when the other program\'s words can\'t be kept', async
   expect(await disk()).toBe(BASE.replace('two', 'mine'));
 });
 
-// Windows can't look at a file after it is replaced, so there a save waits for a pause and may say the file is busy.
+// Written in place (Linux, Windows), a save waits for a pause and may say the file is busy.
 it('loses no line while a program keeps writing the same file', async () => {
   const theirs: string[] = [];
   let writing = true;

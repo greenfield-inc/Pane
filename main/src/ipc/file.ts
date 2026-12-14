@@ -208,11 +208,11 @@ export function registerFileHandlers(
   // Read file contents from a session's worktree
   commandRegistry.register('file:read', async (request: TextReadRequest): Promise<TextReadResult> => {
     try {
-      const { fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
+      const { basePath, fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
       if (await fileExists(fullPath) && await isBinaryFile(fullPath)) {
         return { success: false, binary: true, error: 'Binary files cannot be edited as text' };
       }
-      return await textFiles.read({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), fullPath }, request.writer);
+      return await textFiles.read({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), root: basePath }, request.writer);
     } catch (error) {
       console.error('Error reading file:', error);
       return { success: false, error: describeFailure(error) };
@@ -288,11 +288,11 @@ export function registerFileHandlers(
       if (!request.filePath) {
         throw new Error('File path is required');
       }
-      const { fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
+      const { basePath, fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
       if (await fileExists(fullPath) && await isBinaryFile(fullPath)) {
         throw new Error('Binary files cannot be edited as text');
       }
-      return await textFiles.write({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), fullPath }, request);
+      return await textFiles.write({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), root: basePath }, request);
     } catch (error) {
       console.error('Error writing file:', error);
       return { success: false, error: describeFailure(error) };

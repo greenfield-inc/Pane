@@ -30,7 +30,7 @@ const noText = () => null;
 const neverChanges = () => () => undefined;
 
 // Switching tabs or panes unmounts the Explorer. These keep its open file, by panel, and the text
-// files with unsaved or still saving text, by pane and path, until the app closes.
+// files with unsaved or still saving text, by computer, pane and path, until the app closes.
 const openFiles = new Map<string, RemoteFileEntry>();
 /** Shows `file` in an Explorer tab the next time it opens. */
 export function showInExplorer(panelId: string, file: RemoteFileEntry): void { openFiles.set(panelId, file); }
@@ -173,7 +173,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
   host: string | null;
   onBack(): void;
 }) {
-  const draftKey = `${sessionId}:${file.path}`;
+  const draftKey = `${adapter.profile.baseUrl}:${sessionId}:${file.path}`;
   const [text, setText] = useState<OpenTextFile | null>(() => unsavedTexts.get(draftKey) ?? null);
   const [notice, setNotice] = useState<string | null>(null);
   const state = useSyncExternalStore(text?.subscribe ?? neverChanges, text?.get ?? noText);
@@ -183,9 +183,9 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
   const saving = state?.saving ?? false;
 
   useEffect(() => {
-    // Unsaved text from an earlier visit stays, with what changed on the host since.
+    // Unsaved text from an earlier visit stays, with what changed on the host since. The connection may be a new one.
     if (text) {
-      void text.refresh();
+      void text.reconnected(adapter.textFile(sessionId, file.path));
       return;
     }
     if ((file.size ?? 0) > MAX_EDIT_BYTES) {
@@ -217,14 +217,13 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
     const stopEvents = adapter.onEvent(event => {
       if (event.channel !== 'session:files-changed') return;
       const change = decodeOptionalBoundary(event.args[0], filesChangedSchema);
-      if (change?.sessionId === sessionId && (!change.paths || change.paths.includes(file.path))) refresh();
+      if (change?.sessionId === sessionId && (!change.paths || change.paths.includes(file.path.replace(/\\/gu, '/')))) refresh();
     });
     return () => {
       document.removeEventListener('visibilitychange', refresh);
       stopEvents();
       stopText();
-      const { unsaved, saving: stillSaving } = text.get();
-      if (unsaved || stillSaving) return;
+      if (!text.settled) return;
       unsavedTexts.delete(draftKey);
       void text.close();
     };

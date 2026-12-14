@@ -4,11 +4,12 @@ import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { mergeText } from '../../../../shared/utils/mergeText';
 import type { KeptVersion, TextReadResult, TextWriteRequest, TextWriteResult } from '../../../../shared/types/textFile';
 import type { FileVersions } from '../../database/fileVersions';
-import { clearAbandonedSaves, codeOf, FileChangedError, swapFile } from './swapFile';
+import { PathResolver } from '../../utils/pathResolver';
+import { codeOf, createFile, FileChangedError, swapFile } from './swapFile';
 import { withEndingsOf, toLf } from '../../../../shared/utils/lineEndings';
 
-/** Where a text file is, and the names Pane keeps its versions under. */
-export interface TextFileRef { sessionId: string; filePath: string; fullPath: string }
+/** A text file by its `/` path in a worktree (`root`), which is also the name its versions are kept under. */
+export interface TextFileRef { sessionId: string; filePath: string; root: string }
 
 /**
  * What the file said after one change, and whether Pane made that change: the person's typing, or
@@ -19,7 +20,7 @@ interface KnownText { text: string; byPane: boolean }
 interface FileMemory {
   /** Oldest first, so an old copy saved over the person's words is recognised. */
   history: KnownText[];
-  /** Per open editor: the text its last save started from, and what it sent. */
+  /** Per open editor, the last used at the end: the text its last save started from, and what it sent. */
   writers: Map<string, { base: string; sent: string }>;
   /** The file as last read, for putting a deleted file back as it was written. */
   raw?: string;
@@ -31,6 +32,7 @@ type Kept = Omit<KeptVersion, 'id'>;
 interface Change { text: string; keep: Kept[] }
 
 const MAX_FILES = 50;
+const MAX_WRITERS_PER_FILE = 20;
 const MAX_HISTORY = 200;
 const MAX_HISTORY_CHARACTERS = 8_000_000;
 const MAX_ATTEMPTS = 20;
@@ -47,7 +49,6 @@ const LOOK_MS = 2000;
 const OLDER_PANE = '';
 
 interface TextFilesOptions {
-  rename?: typeof fs.renameSync;
   /** Another program changed, deleted or put back a file an editor opened. */
   changed?: (ref: TextFileRef) => void;
 }
@@ -68,7 +69,6 @@ export class TextFiles {
 
   read(ref: TextFileRef, writer?: string): Promise<TextReadResult> {
     return this.inTurn(ref, async target => {
-      await clearAbandonedSaves(path.dirname(target)).catch(() => undefined);
       const file = await fs.promises.open(target, 'r').catch(error => { if (codeOf(error) === 'ENOENT') return null; throw error; });
       if (!file) {
         const kept = this.attempt(() => this.versions.open(ref.sessionId, ref.filePath)) ?? [];
@@ -116,11 +116,12 @@ export class TextFiles {
 
   private watch(ref: TextFileRef): () => void {
     const look = () => { void this.look(ref).catch(error => console.error(`Could not look at ${ref.filePath}:`, error)); };
-    fs.watchFile(ref.fullPath, { persistent: false, interval: LOOK_MS }, look);
-    return () => fs.unwatchFile(ref.fullPath, look);
+    const file = path.join(ref.root, ref.filePath);
+    fs.watchFile(file, { persistent: false, interval: LOOK_MS }, look);
+    return () => fs.unwatchFile(file, look);
   }
 
-  write(ref: TextFileRef, request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate'>): Promise<TextWriteResult> {
+  write(ref: TextFileRef, request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate' | 'adopts'>): Promise<TextWriteResult> {
     return this.inTurn(ref, async target => {
       const sent = toLf(request.content);
       const writer = request.writer ?? OLDER_PANE;
@@ -130,7 +131,8 @@ export class TextFiles {
       // The same base as last time: that save's answer was lost, and the file already has what it sent.
       const base = said !== undefined && said === last?.base ? last.sent : said;
 
-      if (said !== undefined) this.attempt(() => this.versions.holdUnsaved(ref.sessionId, ref.filePath, said, sent));
+      // Text equal to its base is an edit the person took back: nothing is left to hold.
+      if (said !== undefined) this.attempt(() => this.versions.holdUnsaved(ref.sessionId, ref.filePath, { base: said, content: sent, writer }, request.adopts));
       const kept: KeptVersion[] = [];
       const text = await this.change(ref, target, kept, disk => {
         if (disk === null) return request.recreate || request.base === undefined ? { text: sent, keep: [] } : null;
@@ -140,8 +142,10 @@ export class TextFiles {
       }, request.content);
       if (text === null) return { success: false, missing: true, error: deleted(ref) };
 
-      this.attempt(() => this.versions.clearUnsaved(ref.sessionId, ref.filePath));
+      this.attempt(() => this.versions.clearUnsaved(ref.sessionId, ref.filePath, writer));
+      writers.delete(writer);
       writers.set(writer, { base: said ?? sent, sent });
+      if (writers.size > MAX_WRITERS_PER_FILE) writers.delete([...writers.keys()][0]);
       return { success: true, ...(text !== sent && { content: text }), ...(kept.length && { kept }) };
     });
   }
@@ -162,7 +166,7 @@ export class TextFiles {
           const memory = this.memoryOf(ref);
           const raw = memory.raw === undefined ? created : withEndingsOf(memory.raw, change.text);
           await fs.promises.mkdir(path.dirname(target), { recursive: true });
-          await fs.promises.writeFile(target, raw, { encoding: 'utf8', flag: 'wx' });
+          await createFile(target, raw);
           memory.raw = raw;
           this.remember(ref, change.text, true);
           return change.text;
@@ -174,9 +178,8 @@ export class TextFiles {
         let replaced = false;
         if (change.text !== disk.text) {
           try {
-            if (process.platform === 'win32') { await file.close(); file = null; }
             const raw = withEndingsOf(disk.raw, change.text);
-            replaced = await swapFile(target, raw, { before: disk.stat, rename: this.options.rename });
+            replaced = await swapFile(target, raw, disk.stat);
             this.memoryOf(ref).raw = raw;
           } catch (error) {
             for (const { id } of keeping) this.attempt(() => this.versions.forget(id));
@@ -186,12 +189,12 @@ export class TextFiles {
         this.remember(ref, disk.text, false);
         this.remember(ref, change.text, true);
         kept.push(...keeping);
-        if (!replaced || !file) return change.text;
+        if (!replaced) return change.text;
         const old = file;
         file = null;
         return await this.takeLateWrites(ref, target, old, disk.text, change.text, kept);
       } catch (error) {
-        // Windows refuses to replace a file while another program has it open, usually for a moment.
+        // Windows refuses a file another program is using, usually for a moment.
         const busy = process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(error) ?? '');
         if (attempt === MAX_ATTEMPTS || !(busy || error instanceof FileChangedError || codeOf(error) === 'EEXIST')) throw explain(error, ref.filePath);
         if (attempt > 3) await pause(Math.min(attempt * 10, 100));
@@ -223,7 +226,8 @@ export class TextFiles {
       throw error;
     }
     setTimeout(() => {
-      this.inTurn(ref, () => take(first.late, []))
+      // The path may lead to another file by now, which that program never wrote.
+      this.inTurn(ref, async now => { if (now === target) await take(first.late, []); })
         .catch(error => console.error(`Could not merge a late write to ${ref.filePath}:`, error))
         .finally(() => old.close());
     }, LATE_WRITE_CHECK_MS).unref();
@@ -316,7 +320,7 @@ export class TextFiles {
     return (this.attempt(() => this.versions.open(ref.sessionId, ref.filePath)) ?? []).filter(version => {
       if (version.kind !== 'unsaved' || mergeText(version.base, version.content, text).text !== text) return true;
       // That save did reach the file; Pane quit before it could say so.
-      this.attempt(() => this.versions.clearUnsaved(ref.sessionId, ref.filePath));
+      this.attempt(() => this.versions.close(ref.sessionId, version.id));
       return false;
     });
   }
@@ -326,19 +330,40 @@ export class TextFiles {
     try { return run(); } catch (error) { console.error('Could not keep a version of a file:', error); return undefined; }
   }
 
-  /** Runs `work` on the file itself (links followed) once everything before it on that file is done. */
+  /**
+   * Runs `work` on the file itself (links followed) once everything before it on that file is done.
+   * Where the path leads is looked up again then: a link can change while a save or a look waits.
+   */
   private async inTurn<Result>(ref: TextFileRef, work: (target: string) => Promise<Result>): Promise<Result> {
-    const target = await fs.promises.realpath(ref.fullPath).catch(() => ref.fullPath);
-    const turn = (this.turns.get(target) ?? Promise.resolve()).then(() => work(target));
-    const done = turn.then(() => undefined, () => undefined);
-    this.turns.set(target, done);
-    void done.then(() => { if (this.turns.get(target) === done) this.turns.delete(target); });
-    return turn;
+    const target = await locate(ref);
+    const turn = (this.turns.get(target) ?? Promise.resolve()).then(async () => (await locate(ref) === target ? { result: await work(target) } : null));
+    const over = turn.then(() => undefined, () => undefined);
+    this.turns.set(target, over);
+    void over.then(() => { if (this.turns.get(target) === over) this.turns.delete(target); });
+    const done = await turn;
+    return done ? done.result : this.inTurn(ref, work);
   }
 }
 
 const deleted = ({ filePath }: TextFileRef) => `${filePath} was deleted or renamed.`;
 const keyOf = ({ sessionId, filePath }: TextFileRef) => `${sessionId}\0${filePath}`;
+
+/** The file a path in a worktree leads to, there or not; never one outside the worktree. */
+async function locate({ root, filePath }: TextFileRef): Promise<string> {
+  const target = await follow(path.join(root, filePath));
+  if (!await new PathResolver({ path: root }).isWithin(await follow(root), target)) throw new PaneError('ERR_FILE_OUTSIDE_WORKTREE', `${filePath} leads outside the worktree.`);
+  return target;
+}
+
+/** `realpath`, also for a file or folder that isn't there yet. */
+async function follow(name: string, links = 40): Promise<string> {
+  const real = await fs.promises.realpath(name).catch(() => null);
+  const folder = path.dirname(name);
+  if (real !== null || folder === name) return real ?? name;
+  const link = links > 0 ? await fs.promises.readlink(name).catch(() => null) : null;
+  const parent = await follow(folder, links);
+  return link === null ? path.join(parent, path.basename(name)) : follow(path.resolve(parent, link), links - 1);
+}
 
 /** Merges another program's change into the person's. Where both changed the same words, the file gets the person's. */
 function mergeKeeping(base: string, person: string, other: string): Change {
