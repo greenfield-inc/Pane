@@ -54,3 +54,30 @@ export function showsPlace(place: HomePlace | undefined, keys: readonly string[]
   const end = Math.max(0, list.contentLength - list.scrollLength);
   return Math.abs(offset - target) <= SAME || (target > end && Math.abs(offset - end) <= SAME);
 }
+
+/**
+ * The rows that didn't move by themselves when the list went from `before` to `after`. The rest
+ * changed order with them: the Session just written to goes to the top. The most rows that kept
+ * their order are the ones that stayed.
+ */
+export function rowsThatStayed(before: readonly string[], after: readonly string[]): ReadonlySet<string> {
+  const indexes = new Map(after.map((key, index) => [key, index]));
+  const left = before.flatMap(key => {
+    const now = indexes.get(key);
+    return now === undefined ? [] : [{ key, now }];
+  });
+  // The longest run in order that ends at each row. Of two that only changed places, the one that rose moved.
+  const runs: { length: number; from: number }[] = [];
+  let last = -1;
+  for (const [at, row] of left.entries()) {
+    let from = -1;
+    for (let above = 0; above < at; above++) {
+      if (left[above].now < row.now && runs[above].length > (runs[from]?.length ?? 0)) from = above;
+    }
+    runs.push({ length: (runs[from]?.length ?? 0) + 1, from });
+    if (runs[at].length > (runs[last]?.length ?? 0)) last = at;
+  }
+  const stayed = new Set<string>();
+  for (let at = last; at >= 0; at = runs[at].from) stayed.add(left[at].key);
+  return stayed;
+}
