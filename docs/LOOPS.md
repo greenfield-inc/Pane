@@ -123,8 +123,9 @@ Archiving a Session a loop sends to asks first, naming each loop, such as
 - **Keep the loop running** (the default) pauses the Session instead of
   archiving it. Its agent stops, it leaves the Sessions list, and the loop
   keeps its schedule, its conversation and the files in the Session's folder.
-  Each run starts the agent again in the same conversation. Open the Session
-  from the Loops page. The toast's Undo resumes it.
+  Each run starts the agent again in the same conversation. A card its agent
+  posted keeps waiting, and your answer waits in `runpane inbox` for the next
+  run. Open the Session from the Loops page. The toast's Undo resumes it.
 - **Archive and pause the loop** archives the Session and pauses the loop, so
   no scheduled run brings it back. Undo restores the Session and resumes the
   loop. Resume the loop later and its next run restores the Session.

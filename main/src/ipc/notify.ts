@@ -751,7 +751,16 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (change.state === 'idle') notify.queue.flushTabMessages();
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
-    if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
+    if (!change.paused) return;
+    // A Session put away with its loops running keeps its cards: the next run reads the answers.
+    const loopsRunning = (panelId: string) => {
+      const paneId = panelManager.getPanel(panelId)?.sessionId;
+      const sessionId = paneId ? services.orchestrationSessionManager?.approvalSession(paneId)?.id : undefined;
+      const loop = sessionId ? services.loopManager?.loopFor({ paneId: paneId ?? '', sessionId }) : null;
+      return loop?.orchestrationSessionId === sessionId && loop?.enabled === true;
+    };
+    notify.queue.letGoForPanels(change.panelIds.filter(loopsRunning));
+    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !loopsRunning(panelId)));
   });
   app.on('browser-window-created', (_event, window: BrowserWindow) => {
     window.on('closed', () => notify.closeFloatingWindowsIfAlone());

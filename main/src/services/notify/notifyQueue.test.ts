@@ -92,6 +92,21 @@ describe('NotifyQueue', () => {
     expect(queue.snapshot().items.map(item => item.source.panelId)).toEqual(['panel-2']);
   });
 
+  it("lets go of a put-away loop tab's call and keeps its card waiting for the answer", async () => {
+    const { queue } = makeQueue();
+    const call = ask(queue, sessionStore, claude);
+    const id = onlyId(queue);
+
+    queue.letGoForPanels(['panel-1']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.result).toMatchObject({ waiting: true, id });
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queue.snapshot().items.find(item => item.id === id)).toMatchObject({ state: 'answered', answerSummary: 'Keep Redis' });
+  });
+
   it('a dismissed card passes the move check, then ends like any other when the move pauses its tab', async () => {
     const { queue } = makeQueue();
     const dismissed = ask(queue, sessionStore, claude);
