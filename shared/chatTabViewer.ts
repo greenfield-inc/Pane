@@ -358,7 +358,8 @@ export class ChatTabViewer {
       // A window scrolled back from the newest is never kept as the newest: the older copy is taken,
       // and read again for what it lacks.
       const shown = this.state.transcript;
-      if (transcript && shown && transcript.generation === shown.generation && transcript.revision < shown.revision) {
+      // Run 0 is every chat not started since Pane did: two of them can be different conversations.
+      if (transcript && shown && shown.generation !== 0 && transcript.generation === shown.generation && transcript.revision < shown.revision) {
         if (this.state.hasNewer) this.resyncNeeded = true;
         else transcript = shown;
       }

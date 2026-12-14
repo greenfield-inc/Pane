@@ -1038,6 +1038,19 @@ describe('a chat whose run number goes back after Pane restarts', () => {
     expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
   });
 
+  it('shows the new conversation of a chat replaced between two restarts, though both runs are 0', async () => {
+    const fake = host(300);
+    Object.assign(fake.state, { generation: 0, revision: 300, status: 'stopped' });
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    expect(ids(viewer)).toHaveLength(200);
+    // Cleared or switched while the phone was away, and Pane restarted again: still run 0, with fewer changes.
+    Object.assign(fake.state, { revision: 20, messages: Array.from({ length: 20 }, (_, index) => ({ ...message(index), id: `new${index}` })) });
+    await viewer.refresh();
+    expect(ids(viewer)).toEqual(fake.state.messages.map(entry => entry.id));
+  });
+
   it('never shows the older run when a newer one starts during the read', async () => {
     const { fake, viewer, shown, reads, reconnect } = await atRun5();
     const release = fake.deferGet();
