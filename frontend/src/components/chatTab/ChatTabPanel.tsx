@@ -4,7 +4,7 @@ import {
   AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
-import { ArrowDown, ArrowUp, Eraser, ListPlus, Paperclip, Square } from 'lucide-react';
+import { ArrowDown, ArrowRightToLine, ArrowUp, Eraser, ListPlus, Paperclip, Square } from 'lucide-react';
 import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
@@ -786,6 +786,23 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const menuOpen = !!composerMenu.menu;
+  const composer = runtime.thread.composer;
+  // The composer owns attachments. The viewer also keeps draft text while delivery is pending.
+  const isEmpty = () => composer.getState().isEmpty;
+  const composerEmpty = useSyncExternalStore(composer.subscribe, isEmpty, isEmpty);
+  const suggestion = view?.status === 'idle' && !sendDisabled && !busy && !snapshot.draft && !snapshot.suggestionDismissed
+    && composerEmpty && !keptDraft.filesDue && !upload.dragging && dictation.phase === 'idle' && !menuOpen && !confirmClear && !picking
+    ? view.promptSuggestion?.trim() : undefined;
+  const acceptSuggestion = () => {
+    const input = inputRef.current;
+    // A kept draft or a pasted attachment can arrive between painting the button and pressing it.
+    if (!suggestion || !input || input.value || viewer.snapshot().draft || !composer.getState().isEmpty) return;
+    viewer.setDraft(suggestion);
+    composer.setText(suggestion);
+    input.value = suggestion;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(suggestion.length, suggestion.length);
+  };
 
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
@@ -883,6 +900,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           {dictatedWords && <ChatDictationPreview draft={snapshot.draft} dictation={dictation} />}
           {!dictatedWords && <ComposerHighlight input={inputRef} text={snapshot.draft} marks={composerMenu.marks} className="chat-input" />}
           <ComposerPrimitive.Input ref={inputRef} {...composerMenu.inputProps} data-chat-composer={panelId} readOnly={!!snapshot.pendingDelivery || dictatedWords || dictation.sending || watchOnly !== undefined} aria-label={`Message ${agentName}`}
+            aria-description={suggestion ? `Press Tab or Right Arrow to use this suggestion, or Escape to dismiss it. ${suggestion}` : undefined}
             placeholder={dictationPlaceholder(dictation.phase) ?? (watchOnly && 'placeholder' in watchOnly ? watchOnly.placeholder : undefined) ?? placeholder ?? composerPlaceholder(view?.mentions, { session, phone })} rows={1}
             addAttachmentOnPaste={false} onPaste={upload.onPaste}
             onChange={event => { composerMenu.changed(event.target, PASTE_INPUTS.has('inputType' in event.nativeEvent ? String(event.nativeEvent.inputType) : '')); viewer.setDraft(event.target.value); }}
@@ -923,6 +941,14 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 return;
               }
               if (composerMenu.keyDown(event)) return;
+              if (suggestion && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+                && (event.key === 'Tab' || event.key === 'ArrowRight' || event.key === 'Escape')) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === 'Escape') viewer.dismissPromptSuggestion();
+                else acceptSuggestion();
+                return;
+              }
               // Bullet lists: Enter continues one and Tab indents it; off a bullet, both keep their usual meaning.
               const box = event.currentTarget;
               const bullet = !event.altKey && !event.metaKey && !event.ctrlKey && !box.readOnly
@@ -933,6 +959,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
               }
             }}
             className="chat-input" />
+          {suggestion && <div className="chat-input chat-prompt-suggestion">
+            <span aria-hidden>{suggestion}</span>
+            <button type="button" aria-label="Accept suggested prompt" title={suggestion} aria-keyshortcuts="Tab ArrowRight"
+              onMouseDown={event => event.preventDefault()} onClick={acceptSuggestion}>
+              <ArrowRightToLine aria-hidden />Tab
+            </button>
+          </div>}
           </div>
           <div className="chat-composer-actions" data-layout={phone ? 'phone' : 'desktop'} data-working={working || undefined} data-dictating={dictation.phase !== 'idle' || undefined}>
             <AgentChatActions upload={upload.open} files={!!saveFile} refresh={disabled ? undefined : () => void viewer.refresh()} />

@@ -15,6 +15,81 @@ const width = () => test.info().project.name === 'phone' ? 360 : 960;
 const input = (page: Page) => page.locator('textarea.chat-input');
 const sent = (page: Page) => page.evaluate(() => window.qaSent.map(({ text }) => text));
 
+const prediction = 'Run the tests.';
+const accept = (page: Page) => page.getByRole('button', { name: 'Accept suggested prompt' });
+
+test('an idle prediction fills the draft with Tab, Right Arrow or a tap, but never sends', async ({ page }) => {
+  const phone = test.info().project.name === 'phone';
+  await open(page, `working=1&conversation=1&width=${phone ? 390 : 960}`);
+  const box = page.getByRole('textbox', { name: 'Message Claude' });
+  const placeholder = await box.getAttribute('placeholder');
+  await page.evaluate(text => window.qaPrediction('working', text), prediction);
+  await expect(accept(page)).toBeHidden();
+  await page.evaluate(text => window.qaPrediction('idle', text), prediction);
+  await expect(accept(page)).toBeVisible();
+  await expect(box).toHaveValue('');
+  await expect(box).toHaveAttribute('placeholder', placeholder!);
+  await expect(box).toHaveAccessibleDescription(/Run the tests/);
+  // Pressing on the ghost words focuses the text box normally.
+  await box.click({ position: { x: 14, y: 14 } });
+  await expect(box).toBeFocused();
+  for (const key of ['Tab', 'ArrowRight', 'chip']) {
+    if (key === 'chip') {
+      if (phone) await accept(page).tap();
+      else await accept(page).click();
+    } else await box.press(key);
+    await expect(box).toHaveValue(prediction);
+    await expect(box).toBeFocused();
+    await expect(accept(page)).toBeHidden();
+    expect(await box.evaluate((input: HTMLTextAreaElement) => [input.selectionStart, input.selectionEnd])).toEqual([14, 14]);
+    await box.fill('');
+  }
+  expect(await sent(page)).toEqual([]);
+});
+
+test('drafts and dictation take precedence, and Escape dismisses only the current prediction', async ({ page }) => {
+  await open(page, `dictation=key&width=${width()}`);
+  const box = input(page);
+  await page.evaluate(text => window.qaPrediction('idle', text), prediction);
+  await expect(accept(page)).toBeVisible();
+  await page.evaluate(() => window.qaDictation('starting'));
+  await expect(accept(page)).toBeHidden();
+  await page.evaluate(() => window.qaDictation('key'));
+  await expect(accept(page)).toBeVisible();
+  await box.press('a');
+  await expect(accept(page)).toBeHidden();
+  await page.evaluate(() => window.qaSwitchAway());
+  await expect(box).toHaveValue('a');
+  await expect(accept(page)).toBeHidden();
+  await box.fill('');
+  await box.press('Escape');
+  await expect(box).toBeFocused();
+  await expect(accept(page)).toBeHidden();
+  await page.evaluate(() => window.qaSwitchAway());
+  await expect(box).toBeVisible();
+  await expect(accept(page)).toBeHidden();
+  await page.evaluate(() => window.qaPrediction('working'));
+  await page.evaluate(text => window.qaPrediction('idle', text), prediction);
+  await expect(accept(page)).toBeVisible();
+  expect(await sent(page)).toEqual([]);
+});
+
+test('a long prediction keeps its keycap inside the empty input without growing it', async ({ page }) => {
+  const width = test.info().project.name === 'phone' ? 320 : 390;
+  await page.setViewportSize({ width, height: 844 });
+  await open(page, `width=${width}`);
+  const before = await input(page).boundingBox();
+  const long = 'Check the build, then ' + 'look at the slowest test. '.repeat(40).trim();
+  await page.evaluate(text => window.qaPrediction('idle', text), long);
+  await expect(accept(page)).toBeVisible();
+  const badge = await accept(page).boundingBox();
+  expect(badge!.x + badge!.width).toBeLessThanOrEqual(before!.x + before!.width);
+  expect(await input(page).boundingBox()).toEqual(before);
+  await accept(page).click();
+  await expect(input(page)).toHaveValue(long);
+  expect(await sent(page)).toEqual([]);
+});
+
 test('Enter continues a bullet list, Tab indents it, and Enter on an empty bullet ends it', async ({ page }) => {
   await open(page, `status=1&width=${width()}`);
   await input(page).click();

@@ -15,14 +15,14 @@ function scratch(): string {
   return directory;
 }
 
-async function start(store: string, env: NodeJS.ProcessEnv = {}) {
+async function start(store: string, env: NodeJS.ProcessEnv = {}, onState = () => {}) {
   const updates: SessionUpdate[] = [];
   const exits: string[] = [];
   const runtime = new ChatTabRuntime({
     command: { executable: process.execPath, args: [AGENT], cwd: store, env: { ...process.env, SCRIPTED_AGENT_STORE: store, ...env } },
     generation: 1,
     onUpdate: update => { updates.push(update); },
-    onState: () => undefined,
+    onState,
     onExit: exit => { if (!exit.expected) exits.push(exit.message); },
   });
   cleanup.push(() => runtime.stop());
@@ -33,6 +33,44 @@ async function start(store: string, env: NodeJS.ProcessEnv = {}) {
 const text = (updates: SessionUpdate[]) => updates.flatMap(update => update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text' ? [update.content.text] : []).join('');
 
 describe('chat tab runtime against a scripted ACP agent', () => {
+  it('keeps the first predicted text, ignores duplicate and malformed metadata, and honors an empty list', async () => {
+    const store = scratch();
+    const changes: Array<string | undefined> = [];
+    const { runtime } = await start(store, {}, () => { changes.push(runtime.promptSuggestion()); });
+    await runtime.create({ cwd: store, mcpServers: [] });
+    await expect.poll(() => runtime.commands().length).toBe(2);
+    changes.length = 0;
+    await runtime.prompt([{ type: 'text', text: 'suggest' }]);
+    // Prompt start, one distinct prediction, prompt end.
+    expect(changes).toEqual([undefined, 'Run the tests.', 'Run the tests.']);
+    changes.length = 0;
+    const next = runtime.prompt([{ type: 'text', text: 'suggest clear' }]);
+    expect(runtime.promptSuggestion()).toBeUndefined();
+    await next;
+    expect(changes).toEqual([undefined, 'Run the tests.', undefined, undefined]);
+  });
+
+  it('never offers a partial draft ACP prompt and forgets a prediction on steering, a new session or stop', async () => {
+    const store = scratch();
+    const { runtime } = await start(store);
+    const { sessionId } = await runtime.create({ cwd: store, mcpServers: [] });
+    const prompt = (text: string) => runtime.prompt([{ type: 'text', text }]);
+    const waiting = prompt('suggest wait');
+    await expect.poll(() => runtime.promptSuggestion()).toBe('Run the tests.');
+    expect(await runtime.steer([{ type: 'text', text: 'I already ran them.' }])).toBe('injected');
+    expect(runtime.promptSuggestion()).toBeUndefined();
+    await waiting;
+    await prompt('suggest draft');
+    expect(runtime.promptSuggestion()).toBe('Check the build');
+    await runtime.create({ cwd: store, mcpServers: [] });
+    expect(runtime.promptSuggestion()).toBeUndefined();
+    await runtime.load({ sessionId, cwd: store, mcpServers: [] });
+    expect(runtime.promptSuggestion()).toBeUndefined();
+    await prompt('suggest');
+    await runtime.stop();
+    expect(runtime.promptSuggestion()).toBeUndefined();
+  });
+
   it('streams a reply and reports how the turn ended', async () => {
     const store = scratch();
     const { runtime, updates } = await start(store);

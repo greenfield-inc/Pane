@@ -25,6 +25,7 @@
 //                       autopilot-items block (the real CLI, through the daemon)
 //   approve it          Autopilot told to approve: says where the buttons are, as the skill says
 //   usage               reports context usage (usage_update 1234 of 200000), then replies
+//   suggest [clear|wait|draft]  offers a follow-up, optionally withdrawing it, waiting for steering, or using draft ACP
 //   task [quick]        starts a background shell (an async task) and replies; it runs until stopped
 //                       with _session/async_task/stop, or with "quick" ends by itself shortly after
 //   call COMMAND        a tool call for COMMAND (not run) that stays in progress until cancelled
@@ -309,6 +310,25 @@ async function prompt({ params, client }) {
       await send({ sessionUpdate: 'tool_call', toolCallId, title: 'Edit notes.txt', kind: 'edit', status: 'in_progress', locations: [{ path: path.join(session.cwd, 'notes.txt') }] });
       await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'diff', path: path.join(session.cwd, 'notes.txt'), oldText: 'a\n', newText: 'b\n' }] });
       await say('Edited.');
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'suggest') {
+      // Replay these too on load, so the client has to distinguish history from a live prediction.
+      const offer = suggestions => send({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions } } });
+      await say('The import is fixed.');
+      if (rest[0] === 'draft') {
+        await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [
+          { prompt: [{ type: 'text', text: 'Look at this' }, { type: 'image', data: 'AA==', mimeType: 'image/png' }] },
+          { prompt: [{ type: 'text', text: 'Check the build' }] },
+        ] });
+      } else {
+        await offer([{ text: '  Run the tests.  ' }, { text: 'Second choice' }]);
+        await offer([{ text: 'Run the tests.' }]);
+        await offer([{ text: 42 }]);
+        await send({ sessionUpdate: 'session_info_update', _meta: { unrelated: true } });
+        if (rest[0] === 'clear') await offer([]);
+        if (rest[0] === 'wait') while (!session.steered?.length && !session.cancelled) await new Promise(resolve => setTimeout(resolve, 20));
+      }
       return { stopReason: 'end_turn' };
     }
     if (word === 'usage') {

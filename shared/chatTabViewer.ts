@@ -8,6 +8,8 @@ export interface ChatTabViewerState {
   transcript?: ChatTabTranscript;
   error?: string;
   draft: string;
+  /** Local to this viewer, even when the tab is unmounted and reopened. */
+  suggestionDismissed?: boolean;
   /** A send whose receipt has not come back; kept so it can be checked or retried with the same ID. */
   pendingDelivery?: ChatTabSend;
   /**
@@ -80,6 +82,12 @@ export class ChatTabViewer {
   snapshot = (): ChatTabViewerState => this.state;
 
   private publish(patch: Partial<ChatTabViewerState>): void {
+    const { view } = this.state;
+    // A refresh can repeat the same suggestion. A later turn can also predict the same words.
+    if (patch.view && this.state.suggestionDismissed && (patch.view.generation !== view?.generation
+      || patch.view.messageCount !== view.messageCount || patch.view.promptSuggestion !== view.promptSuggestion)) {
+      patch.suggestionDismissed = false;
+    }
     this.state = { ...this.state, ...patch };
     this.notify();
   }
@@ -132,6 +140,7 @@ export class ChatTabViewer {
   setKeepOnClose(keep: boolean): void { this.keepOnClose = keep; }
 
   setDraft(draft: string): void { this.publish({ draft }); this.onDraftChange?.(); }
+  dismissPromptSuggestion(): void { this.publish({ suggestionDismissed: true }); }
   setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); this.onDraftChange?.(); }
   setError(error?: string): void { this.publish({ error }); }
 
