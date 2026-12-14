@@ -36,7 +36,8 @@ export function SessionArchiveConfirmDialog() {
   if (confirm.kind === 'loops') {
     const one = confirm.loops.length === 1;
     return (
-      <Modal isOpen onClose={() => confirm.choose(null)} size="md" ariaLabel={title} initialFocusRef={focusRef}>
+      // Wide enough for its three buttons on one row.
+      <Modal isOpen onClose={() => confirm.choose(null)} size="lg" ariaLabel={title} initialFocusRef={focusRef}>
         <div className="p-6 pt-2">
           <div className="mb-4 flex items-start gap-3 pr-6">
             <Archive className="h-6 w-6 flex-shrink-0 text-status-warning" />
