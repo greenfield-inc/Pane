@@ -51,6 +51,7 @@ import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
 import { openPaneTarget } from '../terminal/openPaneLink';
 import { Button } from '../ui/Button';
+import { Dropdown } from '../ui/Dropdown';
 import { Input, Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
 import { ComposerTooltip } from '../agentChat/ComposerTooltip';
@@ -589,26 +590,26 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   );
 
   // Run on, as a quiet text chip under the composer (like Claude's "Project or folder"); Enter on it creates the Session.
+  const machineNote = (candidate: NewMachine) => candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
   const runOn = (
-    <label className="composer-picker relative inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-interactive">
-      <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
-      <select
-        aria-label="Run on"
-        title="Run on"
-        data-testid="create-new-run-on"
-        value={machine?.id ?? ''}
-        disabled={busy}
-        onChange={event => { setPickedId(event.target.value); setError(null); }}
-        onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
-        className="h-full min-w-0 max-w-[18rem] cursor-pointer appearance-none truncate rounded-lg border-0 bg-transparent pl-7 pr-7 text-[13px] text-inherit focus:outline-none"
-      >
-        {orderedMachines.map(candidate => {
-          const note = candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
-          return <option key={candidate.id} value={candidate.id} disabled={!candidate.current && candidate.status !== 'online'}>{candidate.name}{note}</option>;
-        })}
-      </select>
-      <ChevronDown className="composer-chevron pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
-    </label>
+    <Dropdown className="composer-picker min-w-0" position="bottom-left" width="auto" menuLabel="Run on" selectedMark="check"
+      menuClassName="min-w-[14rem] max-w-[24rem]"
+      selectedId={machine?.id}
+      items={orderedMachines.map(candidate => ({
+        id: candidate.id,
+        label: `${candidate.name}${machineNote(candidate)}`,
+        disabled: !candidate.current && candidate.status !== 'online',
+        onClick: () => { setPickedId(candidate.id); setError(null); },
+      }))}
+      trigger={
+        <button type="button" aria-label="Run on" title="Run on" data-testid="create-new-run-on" disabled={busy}
+          onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
+          className="relative inline-flex h-8 min-w-0 max-w-[18rem] items-center rounded-lg pl-7 pr-7 text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive aria-expanded:bg-surface-hover aria-expanded:text-text-primary">
+          <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
+          <span className="truncate">{machine ? `${machine.name}${machineNote(machine)}` : ''}</span>
+          <ChevronDown className="composer-chevron pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      } />
   );
 
   // A Pane uses the primary button. A Session sends from the composer.
