@@ -23,6 +23,7 @@ import {
   MACHINE_EVENT_CHANNELS,
   MACHINE_HEALTH_ACTIONS,
   MACHINE_READ_CHANNELS,
+  MACHINE_UPLOAD_CHANNELS,
   OWNER_ONLY_MACHINE_READS,
   type MachineHealthAction,
   type MachineConnectionsEvent,
@@ -125,7 +126,7 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload'),
 });
 const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
@@ -146,6 +147,7 @@ const commandSchemas = {
   'todo-act': boundary.object({ action: boundary.jsonObject }),
   'todo-create': boundary.object({ input: boundary.jsonObject }),
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
+  upload: boundary.object({ channel: boundary.enumeration(...MACHINE_UPLOAD_CHANNELS), args: boundary.array(boundary.json) }),
 };
 
 /** Sent to another machine only when it said it takes them from this computer (`MachineState.profileChanges`); an older Pane refuses them. */
@@ -630,7 +632,7 @@ function toInvocation(command: PaneCommandValue): Invocation {
   if (!type) {
     const named = decodeOptionalBoundary(command, boundary.object({ type: boundary.string }))?.type;
     throw new PaneError('ERR_MACHINE_COMMAND_REFUSED',
-      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions and moving a Session are allowed. Nothing was sent.`,
+      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session and copying a file for a reply are allowed. Nothing was sent.`,
       'Switch to that machine to do this there.');
   }
   try {
@@ -707,6 +709,11 @@ function toInvocation(command: PaneCommandValue): Invocation {
         return { channel: 'todos:act', args: [decodeBoundary(command, commandSchemas['todo-act']).action] };
       case 'todo-create':
         return { channel: 'todos:create', args: [decodeBoundary(command, commandSchemas['todo-create']).input] };
+      case 'upload': {
+        // A file for a reply to one of that machine's approvals, copied as a chat's paste is; the host checks each call.
+        const { channel, args } = decodeBoundary(command, commandSchemas.upload);
+        return { channel, args };
+      }
     }
   } catch (error) {
     throw new PaneError('ERR_MACHINE_COMMAND_INVALID',

@@ -128,6 +128,8 @@ export interface NotifyServiceDependencies {
   importOutcome?: JsonStoreImportOutcome;
   /** Why this item's Pane or tab can no longer take an answer. */
   askerPaneGone?: (item: NotifyItem) => string | undefined;
+  /** See NotifyQueueEnvironment. */
+  askerClosing?: NotifyQueueEnvironment['askerClosing'];
   /** Hears Panes and tabs closing, which can end their items. */
   onAskersChanged?: (listener: () => void) => () => void;
   /** Types into an asker's tab once an agent is at its prompt; outcomes as NotifyQueueEnvironment's. */
@@ -213,6 +215,7 @@ export class NotifyService {
       projectOf: deps.projectOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
+      askerClosing: deps.askerClosing,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       cardsOn: deps.cardsOn,
@@ -251,12 +254,7 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    let todosOn = todosEnabled(deps.configManager.getConfig());
     deps.configManager.on('config-updated', (config: AppConfig) => {
-      if (todosEnabled(config) !== todosOn) {
-        todosOn = todosEnabled(config);
-        this.queue.todosSwitched();
-      }
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;

@@ -566,8 +566,8 @@ def dispatch_parsed_command(parsed: ParsedArgs, telemetry_context: WrapperTeleme
     handler = COMMAND_HANDLERS.get(parsed.command)
     if handler is None:
         raise ValueError(f"Unsupported command: {parsed.command}")
-    # To-dos off (T-39): `todos ...` refuses here.
-    if not todos_on(parsed.pane_dir):
+    # To-dos is removed: `todos ...` refuses here.
+    if not todos_on():
         if is_todo_command(parsed.command):
             raise todos_disabled_error()
         # An older prompt's `--todo` still lets the report, card or agent through, unlinked.
@@ -2008,14 +2008,14 @@ def print_help(parsed: ParsedArgs) -> int:
         reconfigure(encoding="utf-8")
     if not parsed.help_topic:
         print(render_pane_intro(pane_intro(resolve_pane_directory(parsed.pane_dir))) + "\n")
-    print(help_text(parsed.help_topic, todos_on(parsed.pane_dir)))
+    print(help_text(parsed.help_topic, todos_on()))
     if not parsed.help_topic or parsed.help_topic == "workspace":
         print("\n".join(["", *read_workspace_summary(parsed.pane_dir)["lines"]]))
     return 0
 
 
 def run_unsupported_contract(parsed: ParsedArgs, context: WrapperTelemetryContext) -> int:
-    print(help_text(parsed.command, todos_on(parsed.pane_dir)), file=sys.stderr)
+    print(help_text(parsed.command, todos_on()), file=sys.stderr)
     return 2
 
 COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]] = {
