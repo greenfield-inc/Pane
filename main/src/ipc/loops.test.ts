@@ -11,8 +11,8 @@ vi.stubEnv('TZ', 'America/New_York');
 
 const slotAtMs = Date.parse('2026-10-24T07:00:00Z');
 
-/** A run context in which Pane launched nothing it remembers. */
-const noLaunches = { launchedCommand: () => undefined };
+/** A run context in which Pane launched nothing it remembers, and every agent tab is a terminal. */
+const noLaunches = { launchedCommand: () => undefined, isChatTab: () => false };
 
 const nightly: StoredLoop = {
   id: 'loop-1',
@@ -171,11 +171,11 @@ function sessionRegistry(options: {
   /** `panels resume` fails, as when Pane cannot run the agent at all. */
   resumeError?: string;
 } = {}) {
-  const calls: Array<{ channel: string; request: PaneCommandValue }> = [];
+  const calls: Array<{ channel: string; request: PaneCommandValue; options?: PaneCommandValue }> = [];
   const registry = new PaneCommandRegistry();
   const session = { id: SESSION_ID, name: 'Standups', agent: 'claude', launchCommand: '', panelIds, ...options.session };
-  const answer = (channel: string, result: (request: PaneCommandValue) => PaneCommandValue) => registry.register(channel, (request: PaneCommandValue) => {
-    calls.push({ channel, request });
+  const answer = (channel: string, result: (request: PaneCommandValue) => PaneCommandValue) => registry.register(channel, (request: PaneCommandValue, options?: PaneCommandValue) => {
+    calls.push({ channel, request, ...(options !== undefined && { options }) });
     return result(request);
   });
   answer('runpane:sessions:get', () => {
@@ -262,7 +262,7 @@ describe('startLoopRun for a Session loop', () => {
 
   it('holds runs while the agent still runs from a launch without the unattended flags', async () => {
     const stale = sessionRegistry();
-    await expect(startLoopRun(stale.registry, standup, slotAtMs, { launchedCommand: () => 'claude --append-system-prompt "Never use --dangerously-skip-permissions"' })).resolves.toEqual({
+    await expect(startLoopRun(stale.registry, standup, slotAtMs, { ...noLaunches, launchedCommand: () => 'claude --append-system-prompt "Never use --dangerously-skip-permissions"' })).resolves.toEqual({
       sessionId: null,
       warning: 'When this run started, the Session\'s agent was still running from before it was set to skip permission prompts. The loop\'s prompt was not sent. '
         + 'Exit the agent in the Session\'s tab and start it again (it resumes the same conversation); the next run sends the prompt.',
@@ -270,10 +270,20 @@ describe('startLoopRun for a Session loop', () => {
     expect(stale.calls.map(call => call.channel)).not.toContain('runpane:panels:submit');
 
     const restarted = sessionRegistry();
-    await expect(startLoopRun(restarted.registry, standup, slotAtMs, { launchedCommand: () => 'claude --dangerously-skip-permissions --resume 5f0c' })).resolves.toEqual({ sessionId: null });
+    await expect(startLoopRun(restarted.registry, standup, slotAtMs, { ...noLaunches, launchedCommand: () => 'claude --dangerously-skip-permissions --resume 5f0c' })).resolves.toEqual({ sessionId: null });
 
     const agentFarm = sessionRegistry();
-    await expect(startLoopRun(agentFarm.registry, standup, slotAtMs, { launchedCommand: () => 'agent-farm run --native-arg=--dangerously-skip-permissions greenfield/seo' })).resolves.toEqual({ sessionId: null });
+    await expect(startLoopRun(agentFarm.registry, standup, slotAtMs, { ...noLaunches, launchedCommand: () => 'agent-farm run --native-arg=--dangerously-skip-permissions greenfield/seo' })).resolves.toEqual({ sessionId: null });
+  });
+
+  it('holds a run to a chat-tab Session without starting or typing into it', async () => {
+    const { registry, calls } = sessionRegistry();
+    await expect(startLoopRun(registry, standup, slotAtMs, { ...noLaunches, isChatTab: panelId => panelId === 'claude-panel' })).resolves.toEqual({
+      sessionId: null,
+      warning: 'When this run started, Session Standups runs its agent in a chat tab, which loops cannot send prompts to yet. The loop\'s prompt was not sent. '
+        + 'Point the loop at a new Session, which runs its agent in a terminal tab.',
+    });
+    expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get']);
   });
 
   it('warns when the prompt was not confirmed', async () => {
@@ -320,7 +330,8 @@ describe('prepareLoopSession', () => {
   it('creates a new Session named after the loop, already unattended by its default command', async () => {
     const { registry, calls } = sessionRegistry();
     await expect(prepareLoopSession(registry, 'new', { name: 'Morning standup', agent: 'claude' })).resolves.toBe('__orchestration_session_2222__');
-    expect(calls).toEqual([{ channel: 'runpane:sessions:create', request: { name: 'Morning standup', agent: 'claude', launchCommand: '' } }]);
+    // A terminal tab even with chat tabs on: loops send prompts only to terminals.
+    expect(calls).toEqual([{ channel: 'runpane:sessions:create', request: { name: 'Morning standup', agent: 'claude', launchCommand: '' }, options: { terminal: true } }]);
   });
 
   it('unpins the Session it targets: a loop\'s Session lives under Loops', async () => {
@@ -365,13 +376,16 @@ describe('prepareLoopSession', () => {
     }
   });
 
-  it('refuses an Agent Farm Session whose agent already runs in a chat tab, and changes nothing', async () => {
-    const { registry, calls } = sessionRegistry({ session: { isPinned: true, launchCommand: 'agent-farm run greenfield/seo-orchestrator' } });
-    await expect(prepareLoopSession(registry, SESSION_ID, { name: 'SEO', agent: 'claude' }, { isChatTab: () => true })).rejects.toMatchObject({
-      code: 'ERR_LOOP_INVALID',
-      message: 'Session Standups runs its Agent Farm agent in a chat tab, which loops cannot send prompts to yet. Nothing was saved.',
-    });
-    expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get']);
+  it('refuses a Session whose agent runs in a chat tab, plain or Agent Farm, and changes nothing', async () => {
+    for (const launchCommand of ['', 'agent-farm run greenfield/seo-orchestrator']) {
+      const { registry, calls } = sessionRegistry({ session: { isPinned: true, launchCommand } });
+      await expect(prepareLoopSession(registry, SESSION_ID, { name: 'SEO', agent: 'claude' }, { isChatTab: () => true })).rejects.toMatchObject({
+        code: 'ERR_LOOP_INVALID',
+        message: 'Session Standups runs its agent in a chat tab, which loops cannot send prompts to yet. Nothing was saved.',
+        next: 'Pick New Session for this loop: Pane makes one whose agent runs in a terminal tab.',
+      });
+      expect(calls.map(call => call.channel)).toEqual(['runpane:sessions:get']);
+    }
   });
 
   it('leaves an Agent Farm launch that already passes the flag, in either form, alone', async () => {

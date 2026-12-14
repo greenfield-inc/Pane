@@ -832,11 +832,14 @@ export function registerRunpaneHandlers(
     }, result => ({ resultCount: result.sessions.length }));
   });
 
-  commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue): Promise<RunpaneSessionResult> => {
+  commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue, options?: PaneCommandValue): Promise<RunpaneSessionResult> => {
     return withRunpaneAction(services, 'sessions:create', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const input = parseOrchestrationSessionCreateRequest(request);
-      const view = await manager.create(input);
+      // A loop's new Session asks for a terminal tab, the only kind a loop sends prompts to.
+      const view = decodeOptionalBoundary(options, createSessionOptions)?.terminal === true
+        ? await manager.create(input, undefined, { terminal: () => true })
+        : await manager.create(input);
       // Start the agent now, as opening the Session in the app would, so a caller can wait for it and send a first prompt.
       try {
         // Creating the Session already started a chat tab's agent. A terminal would share the tab's id, and its idle would be recorded as the chat's.
@@ -6632,6 +6635,9 @@ function refuseRemoteProfileChange(outcome: string): void {
  * be its owner's (T-220). Any other remote caller is refused, and so is a request that names the agent
  * tab it came from. A request from the owner's computer that names none can't be told from a click.
  */
+/** Options a Pane caller adds to `runpane:sessions:create`: `terminal` keeps the agent out of a chat tab. */
+const createSessionOptions = boundary.object({ terminal: boundary.optional(boundary.boolean) });
+
 export function refuseProfileChangeUnlessOwner(outcome: string): void {
   if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
   if (ownerLoginOffPaneCaller()) {

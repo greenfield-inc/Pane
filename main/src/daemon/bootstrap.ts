@@ -115,7 +115,7 @@ import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeatu
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { AutoPauser } from '../services/autoPause';
-import { pausePanes } from '../services/panePause';
+import { pausePanes, terminalPanelIdsOf } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
 import { LoopRepository } from '../services/loops/loopRepository';
 import { archiveLoopRun, prepareLoopSession, startLoopRun } from '../ipc/loops';
@@ -499,12 +499,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   });
   orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));
   // Loop runs go through the registry's `runpane panes create`, which exists once handlers are registered.
+  const isChatTab = (panelId: string) => panelManager.getPanel(panelId)?.type === 'chat';
   const loopManager = new LoopManager({
     repo: new LoopRepository(() => databaseService.getDb()),
-    startRun: (loop, slotAtMs) => startLoopRun(commandRegistry, loop, slotAtMs, { launchedCommand: panelId => terminalPanelManager.launchedCommand(panelId) }),
+    startRun: (loop, slotAtMs) => startLoopRun(commandRegistry, loop, slotAtMs, { launchedCommand: panelId => terminalPanelManager.launchedCommand(panelId), isChatTab }),
     archiveRun: sessionId => archiveLoopRun(commandRegistry, sessionId),
     projectExists: projectId => Boolean(databaseService.getProject(projectId)),
-    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop, { isChatTab: panelId => panelManager.getPanel(panelId)?.type === 'chat' }),
+    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop, { isChatTab }),
     ask: async (card, signal) => {
       const queue = services.notifyService?.queue;
       if (!queue) return null;
@@ -898,8 +899,16 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // A Session archived anywhere pauses the loops that send to it, so no run brings it back.
-  orchestrationSessionManager.on('archived', (sessionId: string) => { loopManager.pauseForArchivedSession(sessionId); });
+  // A Session archived anywhere pauses the loops that send to it, so no run brings it back, and
+  // stops its own agent, so an archived Session holds no memory. Restoring it leaves the agent paused.
+  orchestrationSessionManager.on('archived', (sessionId: string) => {
+    loopManager.pauseForArchivedSession(sessionId);
+    const paneId = orchestrationSessionManager.approvalSessionRecord(sessionId)?.paneId;
+    if (!paneId || !terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId))) return;
+    void pausePanes(commandRegistry, [paneId], { at: new Date().toISOString(), by: 'manual' })
+      .then(({ failed }) => { if (failed.length > 0) logger.warn(`[Sessions] Archived Session ${sessionId}, but ${failed.length} of its tabs did not stop: ${failed.map(item => item.error).join('; ')}`); })
+      .catch(error => logger.warn(`[Sessions] Archived Session ${sessionId}, but its agent did not stop`, error instanceof Error ? error : undefined));
+  });
   loopManager.start();
   autoPauser.sync();
   /** True only when the OS confirms the folder is not there; any other failure cannot tell. */
