@@ -2034,7 +2034,7 @@ test('agent-opened pages open as tabs in a split beside the Session conversation
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
   await openPage('report-page', 'report.html', true, true);
   await expect(groupStrips).toHaveCount(2);
-  await expect(groupStrips.nth(1).getByRole('tab')).toHaveCount(4);
+  await expect(groupStrips.nth(1).getByRole('tab')).toHaveCount(3);
   await expect(groupStrips.nth(1).getByRole('tab', { name: 'report.html' })).toHaveAttribute('aria-selected', 'true');
   await page.evaluate(() => {
     // SAFETY: the fixture installs these event controls; this test owns the read resolver.

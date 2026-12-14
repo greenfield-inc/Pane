@@ -381,6 +381,8 @@ export class NotifyQueue extends EventEmitter {
     store.prune(now);
     for (const item of store.recentItems(now - HISTORY_MS)) this.entries.set(item.id, { item, resumeLoop: false, restored: true });
     for (const item of store.openItems()) {
+      // To-dos is removed: its own cards stay in the table as they were, so nothing here ends or prunes them.
+      if (this.env.todosOff?.() && isTodosOwnCard(item)) continue;
       const entry: Entry = { item, resumeLoop: false, restored: true };
       this.entries.set(item.id, entry);
       // A prompt's hook and a call from outside Pane can't come back, and nothing could tell them the answer.
