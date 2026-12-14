@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
+import type { PanelActivationRequest } from '../shared/types/panels';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, paneFixture, sessionFixture, type UiOverviewFacts, type UiPaneOverviewFixture } from './orchestrationSessionsFixture';
 
@@ -50,14 +51,14 @@ const snapshot = (items: NotifyItem[]): NotifySnapshot => ({
   pausedUntil: null, shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [],
 });
 
-async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[]; facts?: UiOverviewFacts; items?: NotifyItem[] } = {}) {
+async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[]; facts?: UiOverviewFacts; items?: NotifyItem[]; todos?: boolean } = {}) {
   const panes = options.panes ?? SHOP_PANES;
   await page.emulateMedia({ colorScheme: 'dark' });
   await installSessionsFixture(page, [
     sessionFixture(SHOP, 'Shop · Order page launch', 'Launch the new order page.', '', ago(600), panes.map(pane => ({ paneId: pane.paneId, panelIds: [], attachedAt: ago(500) }))),
   ], panes.map(pane => paneFixture(pane.paneId, pane.name)), {
     overviewPanes: { [SHOP]: panes }, overviewFacts: { [SHOP]: options.facts ?? SHOP_FACTS },
-    notifySnapshot: snapshot(options.items ?? []),
+    notifySnapshot: snapshot(options.items ?? []), initialConfig: { todosEnabled: options.todos ?? true },
   });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -151,5 +152,94 @@ test.describe('the live board in a Session Overview', () => {
     await expect.poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0)).toBeGreaterThan(600);
     await expect(board.getByRole('columnheader', { name: 'Merge' })).toBeVisible();
     expect(await spills()).toEqual([]);
+  });
+
+  const giftCard = question('gift-q', 'Can one gift card pay for two orders?', 'gift', 42);
+  const openGiftCard = (page: Page) => page.getByTestId('session-board').getByRole('button', { name: `Open: ${giftCard.title}` }).click();
+  const widthOf = async (target: ReturnType<Page['getByTestId']>) => Math.round((await target.boundingBox())?.width ?? 0);
+
+  test('an approval beside a wide sidebar leaves the chat its room and the sidebar whole', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openBoard(page, { items: [giftCard], todos: false });
+    const sidebar = page.getByRole('complementary', { name: 'Session overview' });
+    await sidebar.getByRole('separator', { name: 'Resize Session sidebar' }).focus();
+    await page.keyboard.press('End');
+    await expect.poll(() => widthOf(sidebar)).toBeGreaterThan(500);
+    const wide = await widthOf(sidebar);
+    const stage = page.locator('[data-expand-stage]');
+    const chat = stage.locator('[data-focus-region="main"]');
+    const inside = async () => {
+      const [outer, inner] = [await stage.boundingBox(), await sidebar.boundingBox()];
+      return Boolean(outer && inner && inner.x + inner.width <= outer.x + outer.width + 1);
+    };
+
+    await openGiftCard(page);
+    const approval = page.getByTestId('session-approval-split');
+    await expect(approval.getByTestId('approval-title')).toHaveText(giftCard.title);
+    await expect.poll(() => widthOf(chat)).toBeGreaterThanOrEqual(319);
+    expect(await widthOf(approval)).toBeGreaterThanOrEqual(360);
+    expect(await widthOf(sidebar)).toBeGreaterThanOrEqual(240);
+    expect(await inside()).toBe(true);
+
+    // Too narrow for all three: the sidebar waits, and asking for it closes the approval.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await expect(sidebar).toBeHidden();
+    await expect.poll(() => widthOf(chat)).toBeGreaterThanOrEqual(319);
+    await page.getByRole('button', { name: 'Show details', exact: true }).click();
+    await expect(approval).toHaveCount(0);
+    await expect(sidebar).toBeVisible();
+    expect(await inside()).toBe(true);
+
+    // The width the person chose comes back.
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await expect.poll(() => widthOf(sidebar)).toBe(wide);
+  });
+
+  test('opening an approval or a tab from a maximized Overview shows it', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openBoard(page, { items: [giftCard], todos: false });
+    const maximize = async () => {
+      await page.getByRole('tab', { name: 'Overview', exact: true }).focus();
+      await page.keyboard.down('ControlOrMeta');
+      await page.keyboard.press('k');
+      await page.keyboard.press('m');
+      await page.keyboard.up('ControlOrMeta');
+      await expect(page.getByTestId('restore-region')).toBeVisible();
+    };
+    await maximize();
+    await openGiftCard(page);
+    await expect(page.getByTestId('restore-region')).toHaveCount(0);
+    await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toBeVisible();
+    // Again, with the same approval already open underneath.
+    await maximize();
+    await openGiftCard(page);
+    await expect(page.getByTestId('restore-region')).toHaveCount(0);
+    // A page opened beside the chat asks for its tab the same way as any other.
+    await maximize();
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock adds this control before the app loads.
+      const mock = (window as typeof window & { __paneTestElectronMock: { emitPanelActivation(request: PanelActivationRequest): void } }).__paneTestElectronMock;
+      mock.emitPanelActivation({ sessionId: '__orchestration_session_shopterminal__', panelId: '__orchestration_panel_shop_claude' });
+    });
+    await expect(page.getByTestId('restore-region')).toHaveCount(0);
+  });
+
+  test('the Overview reads again when it is shown, not a minute later', async ({ page }) => {
+    const board = await openBoard(page);
+    // The agent rewrites its status file: no event reaches the window.
+    const rewrite = (panes: UiPaneOverviewFixture[]) => page.evaluate(([id, next]) => {
+      // SAFETY: installSessionsFixture adds this control before the app loads.
+      const mock = (window as typeof window & { __paneTestElectronMock: { setOrchestrationOverviewPanes(id: string, panes: UiPaneOverviewFixture[]): void } }).__paneTestElectronMock;
+      mock.setOrchestrationOverviewPanes(id, next);
+    }, [SHOP, panes] as const);
+    await expect(board).toContainText('Gift cards');
+    await page.getByRole('button', { name: 'Hide details', exact: true }).click();
+    await rewrite([member('gift', 'Loyalty points', 'working')]);
+    await page.getByRole('button', { name: 'Show details', exact: true }).click();
+    await expect(board).toContainText('Loyalty points');
+    await page.getByRole('tab', { name: 'Changes', exact: true }).click();
+    await rewrite([member('gift', 'Store credit', 'working')]);
+    await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+    await expect(board).toContainText('Store credit');
   });
 });

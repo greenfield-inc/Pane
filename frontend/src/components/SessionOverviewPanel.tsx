@@ -226,6 +226,14 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
     }, BOARD_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [onRefresh]);
+  // Shown again (the sidebar opened, its tab picked, the page put away), it reads at once: a minute is too long to wait.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) void onRefresh(); });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [onRefresh, showPage]);
   const actions: SessionBoardActions = {
     openApproval: onOpenApproval ?? (id => openSessionApproval(record.id, id)),
     openLink: url => {

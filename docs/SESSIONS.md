@@ -806,7 +806,12 @@ with the `orchestrate-sessions` skill, adds names, an item's `step`, finished
 work, decisions and pages. Pane treats that file as untrusted text: it drops
 what it can't read and opens only `http`, `https`, `file` and `pane` links. The
 board updates when an agent, an approval or a pull request changes, and reads
-the file again every minute while it is shown.
+the file again when you show it, then every minute while it stays shown.
+An approval it opens beside the chat takes its room from the sidebar, which
+comes back to its width afterwards. In a window too narrow for the chat, the
+approval and the sidebar, the sidebar waits until the approval closes; opening
+the sidebar there closes the approval. Opening an approval or a tab from a
+maximized sidebar restores it first.
 
 When the Session folder holds a status page at `session/index.html` (the same
 skill renders it from that file), the header also has **Show status page**,

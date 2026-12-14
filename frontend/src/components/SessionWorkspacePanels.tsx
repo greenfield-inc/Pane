@@ -98,6 +98,9 @@ function launchesCommand(panel: ToolPanel): boolean {
   return !!commandOf(panel) || !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
 }
 
+/** The narrowest an approval gets in a split of its own beside the chat. */
+const APPROVAL_SPLIT_MIN_PX = 360;
+
 /** Every group in a layout subtree, in order. */
 function groupsIn(node: PanelLayoutNode): Array<Extract<PanelLayoutNode, { type: 'group' }>> {
   return node.type === 'group' ? [node] : node.children.flatMap(groupsIn);
@@ -161,8 +164,11 @@ export function SessionWorkspacePanels({
   onToggleTileMaximize,
 }: {
   agentPanel: ToolPanel; agentPanelIds: string[];
-  /** The sidebar's Overview: the Session's live board. */
-  overviewContent: ReactNode; changesContent: ReactNode; toolbarActions?: ReactNode;
+  /**
+   * The sidebar's Overview: the Session's live board. Given the call that brings the stage back from
+   * under a maximized sidebar, for what the board opens there without a tab request (an approval).
+   */
+  overviewContent: (showStage: () => void) => ReactNode; changesContent: ReactNode; toolbarActions?: ReactNode;
   /**
    * The sidebar's To-dos (T-37): the to-dos the Session requested. Given the opener that shows the
    * split's To-dos tab, which the Session calls after pointing that tab at the to-do.
@@ -202,10 +208,17 @@ export function SessionWorkspacePanels({
   const [showTerminal, setShowTerminal] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SessionInspectorTab>('overview');
-  const showSidebar = sidebarVisible;
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(960);
-  const filesResize = useOuterPanelResize({ config: OUTER_PANEL_CONFIGS.worktreeInspector, containerPx: width, enabled: showSidebar });
+  const [asideMaximized, setAsideMaximized] = useState(false);
+  const showStage = useCallback(() => setAsideMaximized(false), []);
+  // Too narrow for the chat, an approval and the sidebar, the one opened last shows: asking for the
+  // sidebar closes the approval it gave way to. Set once the approval's place is known, below.
+  const closeForSidebar = useRef<(() => void) | null>(null);
+  const openSidebar = useCallback(() => {
+    closeForSidebar.current?.();
+    setSidebarVisible(true);
+  }, []);
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -438,9 +451,11 @@ export function SessionWorkspacePanels({
     // A Session link asks for the Overview, which is in the sidebar.
     if (activationRequest.panelId === sessionOverviewTabId(sessionId)) {
       setSidebarTab('overview');
-      setSidebarVisible(true);
+      openSidebar();
       return;
     }
+    // What was asked for is on the stage, which a maximized sidebar covers.
+    showStage();
     // To-dos has no panel record.
     if (current && activationRequest.panelId === todosId) {
       applyLayout(activatePanelInLayout(withTodosTab(current, todosId, agentPanelId), todosId));
@@ -455,7 +470,7 @@ export function SessionWorkspacePanels({
       ? showPanelInSplit(current.root, panel.id)
       : addPanelToGroup(current.root, focused.id, panel.id);
     applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
-  }, [activationRequest, loaded, sessionId, agentPanelId, todosId, applyLayout]);
+  }, [activationRequest, loaded, sessionId, agentPanelId, todosId, applyLayout, openSidebar, showStage]);
 
   async function toggleTool(type: 'terminal' | 'explorer') {
     if (!loaded || creating.current) return;
@@ -469,7 +484,7 @@ export function SessionWorkspacePanels({
         usePanelStore.getState().addPanel(panel);
       }
       if (type === 'terminal') setShowTerminal(value => !value);
-      else { setSidebarTab('files'); setSidebarVisible(true); }
+      else { setSidebarTab('files'); openSidebar(); }
     } catch {
       setError('Could not open Session tool. Please try again.');
     } finally {
@@ -539,12 +554,39 @@ export function SessionWorkspacePanels({
     }
   }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout]);
 
+  const approvalOpen = approval?.open ?? false;
+  const right = rightSplit(layout);
+  // Decided when it opens: over the split there was, or in a split of its own that ✕ collapses.
+  const [approvalMode, setApprovalMode] = useState<'over' | 'split' | null>(null);
+  // Only once this visit's saved layout has loaded: opened from the sidebar count, the approval can
+  // arrive before the Session's split does, and deciding then would open a third column (F-8).
+  useLayoutEffect(() => {
+    setApprovalMode(mode => (!approvalOpen ? null : !loaded ? mode : mode ?? (right ? 'over' : 'split')));
+  }, [approvalOpen, right, loaded]);
+  // The person closed the split under it: the column keeps its own.
+  const placement = approvalMode === 'over' && !right ? 'split' : approvalMode;
+  // An approval in a split of its own comes out of the sidebar's room first, so the chat keeps its width.
+  // When even the narrowest sidebar doesn't fit beside both, it waits, mounted, until the approval closes.
+  const sidebarRoom = placement === 'split' ? width - APPROVAL_SPLIT_MIN_PX : width;
+  const sidebarWaits = placement === 'split' && !asideMaximized
+    && OUTER_PANEL_CONFIGS.worktreeInspector.bounds(sidebarRoom).cap < OUTER_PANEL_CONFIGS.worktreeInspector.legacyMin;
+  const showSidebar = sidebarVisible && !sidebarWaits;
+  const filesResize = useOuterPanelResize({ config: OUTER_PANEL_CONFIGS.worktreeInspector, containerPx: sidebarRoom, enabled: showSidebar });
+  const closeApproval = approval?.onClose;
+  useEffect(() => {
+    closeForSidebar.current = sidebarWaits && closeApproval ? closeApproval : null;
+  }, [sidebarWaits, closeApproval]);
+  const toggleSidebar = () => {
+    if (showSidebar) setSidebarVisible(false);
+    else openSidebar();
+  };
+
   const sidebarToggle = (
       <button type="button" className="inline-flex h-8 w-8 items-center justify-center rounded text-text-secondary hover:bg-surface-hover" disabled={!loaded}
-        aria-label={sidebarVisible ? 'Hide details' : 'Show details'}
-        title={sidebarVisible ? 'Hide details' : 'Show details'}
-        aria-expanded={sidebarVisible}
-        onClick={() => setSidebarVisible(value => !value)}><PanelRight className="h-4 w-4" aria-hidden="true" /></button>
+        aria-label={showSidebar ? 'Hide details' : 'Show details'}
+        title={showSidebar ? 'Hide details' : 'Show details'}
+        aria-expanded={showSidebar}
+        onClick={toggleSidebar}><PanelRight className="h-4 w-4" aria-hidden="true" /></button>
   );
   const selectPanel = useCallback((groupId: string, panel: ToolPanel) => {
     const current = usePanelStore.getState().layouts[sessionId];
@@ -595,7 +637,6 @@ export function SessionWorkspacePanels({
   const canMaximize = layout?.root.type === 'split' || Boolean(onToggleTileMaximize) || maximized;
   const stageRef = useRef<HTMLDivElement>(null);
   useRegionActions(stageRef, { toggleMaximize: canMaximize ? () => toggleMaximize() : undefined });
-  const [asideMaximized, setAsideMaximized] = useState(false);
   // Maximized, the Session's sidebar spreads over the splits: an expanded tab collapses (K-1).
   useCollapseWhenMaximized(asideMaximized);
   const asideRef = useRef<HTMLElement>(null);
@@ -608,8 +649,8 @@ export function SessionWorkspacePanels({
 
   // The focused tile answers the window's tab, split, terminal and right-panel
   // keys (SessionView routes them here while a Session is shown, P3).
-  const latestTools = useRef({ toggleTool, addTool, tabs });
-  useEffect(() => { latestTools.current = { toggleTool, addTool, tabs }; });
+  const latestTools = useRef({ toggleTool, addTool, tabs, toggleSidebar });
+  useEffect(() => { latestTools.current = { toggleTool, addTool, tabs, toggleSidebar }; });
   useEffect(() => {
     if (!focusWithin || !loaded) return;
     const owner = Symbol(`session-${sessionId}`);
@@ -631,7 +672,7 @@ export function SessionWorkspacePanels({
     // While the approval column has focus, the tab keys walk its tabs instead of a split's (D-336).
     const column = () => focusedApprovalColumn(containerRef.current);
     const actions: ProjectViewActions = {
-      toggleDetail: () => setSidebarVisible(value => !value),
+      toggleDetail: () => latestTools.current.toggleSidebar(),
       showInspector: () => { void latestTools.current.toggleTool('explorer'); },
       addTerminal: () => { void latestTools.current.addTool({ type: 'terminal', title: 'Terminal' }); },
       tabCount: () => {
@@ -735,17 +776,6 @@ export function SessionWorkspacePanels({
     </>
   );
 
-  const approvalOpen = approval?.open ?? false;
-  const right = rightSplit(layout);
-  // Decided when it opens: over the split there was, or in a split of its own that ✕ collapses.
-  const [approvalMode, setApprovalMode] = useState<'over' | 'split' | null>(null);
-  // Only once this visit's saved layout has loaded: opened from the sidebar count, the approval can
-  // arrive before the Session's split does, and deciding then would open a third column (F-8).
-  useLayoutEffect(() => {
-    setApprovalMode(mode => (!approvalOpen ? null : !loaded ? mode : mode ?? (right ? 'over' : 'split')));
-  }, [approvalOpen, right, loaded]);
-  // The person closed the split under it: the column keeps its own.
-  const placement = approvalMode === 'over' && !right ? 'split' : approvalMode;
   // The column is a focus stop of its own (data-focus-region="approvals"); while it has focus, its
   // active tab carries the accent and the chat's dims, as a split's would (D-249, D-335).
   const approvalFocused = useFocusRegionStore(state => state.region === 'approvals') && focusWithin;
@@ -824,15 +854,17 @@ export function SessionWorkspacePanels({
           </div>
         </div>
         {approval && placement === 'split' && (
-          <div className="flex min-h-0 w-1/2 min-w-[360px] flex-shrink-0 flex-col border-l border-border-primary" data-testid="session-approval-split" data-focus-region="approvals" onKeyDown={event => escapeApprovalColumn(event)}>
+          <div className="flex min-h-0 flex-shrink-0 flex-col border-l border-border-primary" data-testid="session-approval-split"
+            // Half of what the sidebar leaves, so the chat keeps the other half.
+            style={{ width: `calc((100% - ${filesResize.renderedPx}px) / 2)`, minWidth: APPROVAL_SPLIT_MIN_PX }} data-focus-region="approvals" onKeyDown={event => escapeApprovalColumn(event)}>
             {approval.render('Close split', approval.onClose, approvalFocused)}
           </div>
         )}
-        {showSidebar && <aside ref={asideRef} data-focus-region="right-panel" data-expand-keep aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
+        {sidebarVisible && <aside ref={asideRef} data-focus-region="right-panel" data-expand-keep aria-label={`Session ${SESSION_INSPECTOR_LABELS[shownSidebarTab].toLowerCase()}`}
           // Maximized, it covers the stage and terminal, which keep their size underneath (P4).
           className={asideMaximized
             ? 'absolute inset-0 z-20 flex min-w-0 flex-col bg-column'
-            : 'relative flex min-w-0 flex-shrink-0 flex-col border-l border-border-primary bg-column'}
+            : cn('relative min-w-0 flex-shrink-0 flex-col border-l border-border-primary bg-column', sidebarWaits ? 'hidden' : 'flex')}
           style={asideMaximized ? undefined : { width: filesResize.renderedPx }}>
           {!asideMaximized && <OuterResizeSeparator label="Resize Session sidebar" orientation="vertical" value={filesResize.effectivePx}
             minimum={filesResize.floor} maximum={filesResize.cap} {...filesResize.separatorHandlers} />}
@@ -863,7 +895,7 @@ export function SessionWorkspacePanels({
           </div>
           <div className="relative min-h-0 flex-1 overflow-y-auto">
             {/* Mounted while the sidebar is open, so another tab keeps a half-typed name and the status page as they were. */}
-            <div data-testid="session-overview" className="h-full" hidden={shownSidebarTab !== 'overview'}>{overviewContent}</div>
+            <div data-testid="session-overview" className="h-full" hidden={shownSidebarTab !== 'overview'}>{overviewContent(showStage)}</div>
             {shownSidebarTab === 'files' && explorer && <PanelContainer panel={explorer} isActive />}
             {shownSidebarTab === 'changes' && changesContent}
             {shownSidebarTab === 'todos' && sidebarTodosContent?.(showTodosTab)}

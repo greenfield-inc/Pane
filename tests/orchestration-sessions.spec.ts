@@ -1925,6 +1925,7 @@ test('a saved layout whose split held only the Overview opens with the conversat
   await expect(page.getByRole('button', { name: 'Show details', exact: true })).toBeVisible();
   // What this desktop saves from here has no Overview either.
   await expect.poll(() => rememberedFocusedGroup(page, '__orchestration_session_plansterminal__')).toEqual(['__orchestration_panel_plans_claude']);
+  expect(await page.evaluate(() => window.localStorage.getItem('__pane_test_pane_layouts__'))).not.toContain(overviewId);
 });
 
 test('a saved split drops only the Overview: its other tabs, the one shown and its width stay', async ({ page }) => {
