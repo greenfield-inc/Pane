@@ -49,20 +49,21 @@ export class FileVersions {
 
   /**
    * Records the text an editor is about to save, so it outlives Pane quitting or the save failing. It
-   * takes the place of what that editor held before, and of texts it took over (`adopts`); another
-   * editor's stays. Text equal to its base leaves nothing held.
+   * takes the place of what that editor held before, and of texts it took over (`adopts`) from editors
+   * that are gone; one that may be `open` still keeps its own. Text equal to its base leaves nothing held.
    */
-  holdUnsaved(sessionId: string, filePath: string, held: { base: string; content: string; writer: string }, adopts: readonly number[] = []): void {
+  holdUnsaved(sessionId: string, filePath: string, held: { base: string; content: string; writer: string }, adopts: readonly number[] = [], open: readonly string[] = []): void {
     this.db().transaction(() => {
       this.clearUnsaved(sessionId, filePath, held.writer);
-      const adopt = this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved' AND id = ?");
-      for (const id of adopts) adopt.run(sessionId, filePath, id);
+      const gone = this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved' AND id = ? AND IFNULL(writer, '') NOT IN (SELECT value FROM json_each(?))");
+      for (const id of adopts) gone.run(sessionId, filePath, id, JSON.stringify(open));
       if (held.content !== held.base) this.insert(sessionId, { filePath, kind: 'unsaved', base: held.base, content: held.content, createdAt: Date.now(), closedAt: null }, held.writer);
     })();
   }
 
-  clearUnsaved(sessionId: string, filePath: string, writer: string): void {
-    this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved' AND writer = ?").run(sessionId, filePath, writer);
+  /** Lets go of what an editor held, and of the texts in `saved`, which are in the file now. */
+  clearUnsaved(sessionId: string, filePath: string, writer: string, saved: readonly number[] = []): void {
+    this.db().prepare("DELETE FROM file_versions WHERE session_id = ? AND file_path = ? AND kind = 'unsaved' AND (writer = ? OR id IN (SELECT value FROM json_each(?)))").run(sessionId, filePath, writer, JSON.stringify(saved));
   }
 
   /** What is still offered for a file, oldest first: the newest version of each kind, and every editor's unsaved text. */

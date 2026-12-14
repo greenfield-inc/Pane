@@ -287,7 +287,22 @@ describe('an open text file', () => {
     expect((await open(studio.host, null)).get()).toMatchObject({ content: FILE, unsaved: false });
     await vi.advanceTimersByTimeAsync(0);
     expect(studio.writes.at(-1)).toMatchObject({ content: FILE, base: FILE, adopts: [7] });
+    // In the name of the editor it was discarded in: that computer may still count it as open.
+    expect(studio.writes.at(-1)!.writer).toBe(studio.writes[0].writer);
     expect(storage.size).toBe(0);
+  });
+
+  it('keeps an earlier editor\'s draft when this browser has no room for its own', async () => {
+    const studio = computer();
+    studio.answer = async () => { throw new Error('offline'); };
+    const first = await open(studio.host);
+    first.edit('typed\n');
+    await first.save();
+    const { setItem } = localStorage;
+    localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+    expect((await open(studio.host)).get().content).toBe('typed\n');
+    expect([...storage.values()].join()).toContain('typed');
+    localStorage.setItem = setItem;
   });
 
   it('saves what is typed when the editor closes', async () => {

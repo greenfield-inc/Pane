@@ -1,4 +1,3 @@
-import { isBinaryFile } from '../utils/binaryFile';
 import { PathResolver } from '../utils/pathResolver';
 import { CommandRunner } from '../utils/commandRunner';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
@@ -208,10 +207,7 @@ export function registerFileHandlers(
   // Read file contents from a session's worktree
   commandRegistry.register('file:read', async (request: TextReadRequest): Promise<TextReadResult> => {
     try {
-      const { basePath, fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
-      if (await fileExists(fullPath) && await isBinaryFile(fullPath)) {
-        return { success: false, binary: true, error: 'Binary files cannot be edited as text' };
-      }
+      const { basePath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
       return await textFiles.read({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), root: basePath }, request.writer);
     } catch (error) {
       console.error('Error reading file:', error);
@@ -288,10 +284,7 @@ export function registerFileHandlers(
       if (!request.filePath) {
         throw new Error('File path is required');
       }
-      const { basePath, fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
-      if (await fileExists(fullPath) && await isBinaryFile(fullPath)) {
-        throw new Error('Binary files cannot be edited as text');
-      }
+      const { basePath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
       return await textFiles.write({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), root: basePath }, request);
     } catch (error) {
       console.error('Error writing file:', error);

@@ -211,6 +211,14 @@ describe('what a save leaves as it was', () => {
     execFileSync('/bin/chmod', ['-N', file]);
   });
 
+  it.runIf(process.platform === 'darwin')('gives a private file no access its folder hands to new files', async () => {
+    await fs.chmod(file, 0o600);
+    execFileSync('/bin/chmod', ['+a', 'everyone allow read,file_inherit', folder]);
+    await save(`${BASE}six\n`, BASE);
+    expect(await disk()).toBe(`${BASE}six\n`);
+    expect(execFileSync('/bin/ls', ['-le', file]).toString()).not.toContain('everyone');
+  });
+
   // Nothing in Node copies a file's access list on these, so the file itself stays.
   it.runIf(process.platform !== 'darwin')('writes into the same file on Linux and Windows', async () => {
     const before = await fs.stat(file, { bigint: true });
@@ -302,10 +310,51 @@ describe('a save that fails', () => {
     await fs.rm(path.join(folder, '.pane-save-999999-1'));
   });
 
-  it('still saves when nothing can be kept', async () => {
-    db.close();
-    expect(await save(`${BASE}six\n`, BASE)).toEqual({ success: true });
-    expect(await disk()).toBe(`${BASE}six\n`);
+  it('leaves the file alone when the text can\'t be stored first, and saves it once it can', async () => {
+    const before = await fs.stat(file, { bigint: true });
+    const pages = db.pragma('page_count', { simple: true });
+    db.pragma(`max_page_count = ${pages}`);
+    const long = BASE.repeat(5000);
+    await expect(save(long, BASE)).rejects.toThrow('could not store');
+    const { ino, mtimeNs } = await fs.stat(file, { bigint: true });
+    expect({ ino, mtimeNs }).toEqual({ ino: before.ino, mtimeNs: before.mtimeNs });
+    expect(await disk()).toBe(BASE);
+    db.pragma('max_page_count = 1000000');
+    expect(await save(long, BASE)).toEqual({ success: true });
+    expect(await disk()).toBe(long);
+  });
+
+  it('leaves another open editor\'s text alone when one that took it over discards it, also after failing to save it', async () => {
+    await files.read(ref(), 'other');
+    await fs.rm(file);
+    await save(BASE.replace('five', 'from other'), BASE, { writer: 'other' });
+    const adopts = (await files.read(ref(), 'new')).kept!.map(({ id }) => id);
+    await save(BASE.replace('five', 'from other'), BASE, { writer: 'new', adopts });
+    await save(BASE, BASE, { writer: 'new', adopts });
+    expect((await files.read(ref(), 'later')).kept).toMatchObject([{ content: BASE.replace('five', 'from other'), writer: 'other' }]);
+  });
+
+  it.each([
+    ['plain text', 'one\ntwo\nthree\nfour\nfive\n', 'typed first\none\ntwo\nthree\nfour\nfive\n', 15],
+    ['inside a character', 'één\nтри\n四\n五\n', '一二三\néén\nтри\n四\n五\n', 4],
+    ['Windows line endings', 'één\r\ntwee\r\ndrie\r\n', 'nul\r\néén\r\ntwee\r\ndrie\r\n', 6],
+    ['past the old end', 'один\n', 'один\nдва\nтри\n', 12],
+  ])('gives back both texts when Pane was killed part way through writing: %s', async (_name, old, next, at) => {
+    const lf = (text: string) => text.replaceAll('\r\n', '\n');
+    await fs.writeFile(file, old);
+    await files.read(ref(), 'tab');
+    // The save is stored; then Pane dies with the first `at` bytes of it in the file.
+    await fs.chmod(file, 0o444);
+    await expect(save(lf(next), lf(old))).rejects.toThrow('read-only');
+    await fs.chmod(file, 0o644);
+    await fs.writeFile(file, Buffer.concat([Buffer.from(next).subarray(0, at), Buffer.from(old).subarray(at)]));
+
+    files = new TextFiles(versions);
+    const opened = await files.read(ref(), 'new');
+    expect(opened).toMatchObject({ success: true, content: old, kept: [{ kind: 'unsaved', base: lf(old), content: lf(next) }] });
+    await save(`${lf(next)}more\n`, lf(old), { writer: 'new', adopts: [opened.kept![0].id] });
+    expect(lf(await disk())).toBe(`${lf(next)}more\n`);
+    expect((await files.read(ref(), 'later')).kept).toEqual([]);
   });
 });
 
@@ -356,11 +405,11 @@ it('does not put an empty file back under its old name', async () => {
 
 it('leaves the file alone when the other program\'s words can\'t be kept', async () => {
   await fs.writeFile(file, BASE.replace('two', 'THEIRS'));
-  db.exec('ALTER TABLE file_versions RENAME TO away');
+  db.exec("CREATE TRIGGER full BEFORE INSERT ON file_versions WHEN NEW.kind = 'theirs' BEGIN SELECT RAISE(ABORT, 'full'); END");
   await expect(save(BASE.replace('two', 'mine'), BASE)).rejects.toThrow('could not keep');
   expect(await disk()).toBe(BASE.replace('two', 'THEIRS'));
 
-  db.exec('ALTER TABLE away RENAME TO file_versions');
+  db.exec('DROP TRIGGER full');
   expect((await save(BASE.replace('two', 'mine'), BASE)).kept).toMatchObject([{ kind: 'theirs', content: BASE.replace('two', 'THEIRS') }]);
   expect(await disk()).toBe(BASE.replace('two', 'mine'));
 });

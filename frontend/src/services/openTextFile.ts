@@ -35,7 +35,7 @@ const RETRY_MS = 5000;
 const GONE = 'The file was deleted or renamed.';
 const DRAFT_PREFIX = 'pane:unsaved-text:';
 const unsavedTextSchema = boundary.object({ base: boundary.string, content: boundary.string, adopts: boundary.optional(boundary.array(boundary.number)) });
-let opened = 0;
+let editors = 0;
 
 /**
  * One text file open in an editor, which other programs may be changing. Its saves and reads run one
@@ -57,7 +57,7 @@ export class OpenTextFile {
 
   /** Reads the file and opens it. Answers the read itself when there is no text to edit. */
   static async open(options: OpenTextFileOptions): Promise<OpenTextFile | TextReadResult> {
-    const writer = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${opened += 1}`;
+    const writer = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${editors += 1}`;
     const read = await options.host.read(writer);
     const drafts = readDrafts(options.draftKey);
     const waiting = (read.kept ?? []).filter(version => version.kind === 'unsaved');
@@ -65,13 +65,19 @@ export class OpenTextFile {
     const takenBack = drafts.filter(draft => draft.content === draft.base);
     const heldFor = (draft: UnsavedText) => waiting.filter(version => version === draft || (draft.writer && version.writer === draft.writer) || draft.adopts?.includes(version.id));
     const over = takenBack.flatMap(heldFor);
+    const text = toLf(read.content ?? '');
+    // Said as the editor it was taken back in, whose text it is; another editor's stays there.
+    if (read.savesSafely) for (const { writer: from, adopts } of takenBack) {
+      options.host.write({ content: text, base: text, writer: from, adopts })
+        .then(({ success, missing }) => { if (from && (success || missing)) dropDraft(options.draftKey, from); }, () => undefined);
+    }
     // One editor's text at a time: another's waits until the file opens again.
     const left = drafts.filter(draft => !takenBack.includes(draft)).at(-1) ?? waiting.filter(version => !over.includes(version)).at(-1);
     if (!read.success && !(read.missing && left)) return read;
-    const text = new OpenTextFile(read, left, [...over, ...(left ? heldFor(left) : [])].map(({ id }) => id), writer, options);
-    for (const draft of [...takenBack, ...(left ? [left] : [])]) if (draft.writer) dropDraft(options.draftKey, draft.writer);
-    void text.inTurn(() => text.takeBack());
-    return text;
+    const opened = new OpenTextFile(read, left, left ? heldFor(left).map(({ id }) => id) : [], writer, options);
+    // With no room for both, the earlier draft stays.
+    if (left?.writer && opened.keepDraft()) dropDraft(options.draftKey, left.writer);
+    return opened;
   }
 
   private constructor(read: TextReadResult, left: UnsavedText | undefined, private adopted: number[], private readonly writer: string, private readonly options: OpenTextFileOptions) {
@@ -86,8 +92,7 @@ export class OpenTextFile {
       this.set({ content: left.content, problem: read.missing ? { message: read.error ?? GONE, missing: true } : null });
       if (!read.missing) this.schedule(0);
     }
-    this.held = this.state.unsaved || adopted.length > 0;
-    this.keepDraft();
+    this.held = this.state.unsaved;
     globalThis.window?.addEventListener('pagehide', this.keepDraft);
   }
 
@@ -268,13 +273,14 @@ export class OpenTextFile {
   /**
    * Keeps unsaved text in this browser until it is in the file. Text taken back leaves an empty draft
    * until the computer with the file has let go of it, or it would come back when the file opens again.
+   * False when there is no room for it.
    */
-  keepDraft = (): void => {
+  keepDraft = (): boolean => {
     const { draftKey } = this.options;
-    if (!this.state.unsaved && !this.held) { dropDraft(draftKey, this.writer); return; }
+    if (!this.state.unsaved && !this.held) { dropDraft(draftKey, this.writer); return true; }
     const text = this.state.unsaved ? { base: this.base, content: this.state.content } : { base: '', content: '' };
     // Storage can be full or off; the text is still in the editor, and on the host when it was reached.
-    try { localStorage.setItem(draftName(draftKey, this.writer), JSON.stringify({ ...text, adopts: this.adopted })); } catch { /* as above */ }
+    try { localStorage.setItem(draftName(draftKey, this.writer), JSON.stringify({ ...text, adopts: this.adopted })); return true; } catch { return false; }
   };
 }
 

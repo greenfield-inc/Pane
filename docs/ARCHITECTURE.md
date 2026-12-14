@@ -170,9 +170,11 @@ which the editor takes in around whatever was typed meanwhile.
   them.
 - Everywhere else the text is written into the file itself, because nothing copies
   those for certain on every Linux or on Windows. So is, on macOS, a file with
-  several names, another owner or a folder Pane can't write to. If Pane dies in the
-  middle of such a write the file can be cut off; its whole text is in
-  `file_versions`.
+  several names, another owner, or a folder Pane can't write to or that gives new
+  files an access list. If Pane dies in the middle of such a write, the file holds
+  the start of the new text over the old one until it is opened in Pane again. Both
+  texts are in `file_versions`, so Pane recognises that file byte for byte, puts
+  the old text back and offers the new one.
 - A file that isn't there is always created whole, by the same rename.
 - Links are followed, and where one leads is checked again at every read and
   write: never outside the worktree. Permissions, line endings and the byte mark
@@ -187,10 +189,16 @@ which the editor takes in around whatever was typed meanwhile.
   older copy over. A version is recorded before the file is replaced; when it can't
   be, the save is refused and the file left alone. Kept text is in the `file_versions` table (by Pane and path,
   up to 200 versions per file) and the editor offers it above the text.
-- The text of a save is held in that table until it is in the file, so a failed
-  save, or Pane quitting during one, loses nothing. A save that can't reach its
+- The text of a save is stored in that table before the file is touched, and held
+  until it is in the file, so a failed save, or Pane quitting during one, loses
+  nothing. When it can't be stored, the save fails and the file is left alone. The
+  one exception is an older Pane's save after this one restarted: nobody knows the
+  text it started from, so it is written without being stored. A save that can't reach its
   computer is held in the window's own storage, under that computer. Each open
-  editor holds its own text: one editor's save or undo never clears another's.
+  editor holds its own text. An editor that opens a file takes over the newest text
+  left for it, and clears the earlier copy once its own save is in the file. If it
+  discards that text instead, the copy of an editor this computer still remembers
+  (the last 20 of a file, until Pane restarts) stays, and can be offered again.
   Text discarded while that computer can't be reached leaves a note in the browser,
   so it is cleared there when the file next opens instead of coming back.
 - Like the plain write it replaced, a save does not wait for the disk to flush, so

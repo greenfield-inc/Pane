@@ -21,8 +21,8 @@ const besideOf = (target: string) => path.join(path.dirname(target), `.pane-save
  * On macOS a new file is written beside it and renamed over it, so it always reads as whole, old or
  * new. Its group, access list and attributes come along. Nothing copies those for certain on every
  * Linux and Windows, so there the file is written in place, as is one that can't be replaced keeping
- * what it is: hard links, another owner, a folder Pane can't write, an access list that forbids
- * deleting it.
+ * what it is: hard links, another owner, a folder Pane can't write or that gives new files an access
+ * list, an access list that forbids deleting it.
  */
 export async function swapFile(target: string, content: string, before: fs.BigIntStats): Promise<boolean> {
   // Renaming over a read-only file works, so ask first.
@@ -40,6 +40,9 @@ export async function swapFile(target: string, content: string, before: fs.BigIn
 async function replaceFile(target: string, content: string, before: fs.BigIntStats): Promise<boolean> {
   const temporary = besideOf(target);
   try {
+    // A folder can hand an access list to every new file in it, also one its owner kept private.
+    const folder = await run('/bin/ls', ['-lde', path.dirname(target)]).catch(() => null);
+    if (!folder || folder.stdout.includes('file_inherit')) return false;
     // Node's own copy leaves the access list and attributes behind; this one fails when it can't bring them.
     await run('/bin/cp', ['-p', target, temporary]).catch(() => { throw new CopyError(); });
     const file = await fs.promises.open(temporary, 'r+');
@@ -81,7 +84,8 @@ export async function createFile(target: string, content: string): Promise<void>
   }
 }
 
-async function writeInPlace(target: string, content: string, before: fs.BigIntStats): Promise<void> {
+/** Writes into the file read as `before`. Killed part way, it leaves what `isPartWritten` recognises. */
+export async function writeInPlace(target: string, content: string, before: fs.BigIntStats): Promise<void> {
   const file = await fs.promises.open(target, 'r+');
   try {
     const original = await file.readFile();
@@ -98,6 +102,14 @@ async function writeInPlace(target: string, content: string, before: fs.BigIntSt
   } finally {
     await file.close();
   }
+}
+
+/** `bytes` start as `next` and go on as `old` from that same place, so writing `next` over `old` stopped there. */
+export function isPartWritten(bytes: Buffer, old: Buffer, next: Buffer): boolean {
+  if (bytes.equals(old) || bytes.equals(next)) return false;
+  let written = 0;
+  while (written < bytes.length && bytes[written] === next[written]) written += 1;
+  return written === bytes.length ? written >= old.length : bytes.length === old.length && bytes.subarray(written).equals(old.subarray(written));
 }
 
 function writeAll(file: number, bytes: Buffer): void {
