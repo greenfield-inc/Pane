@@ -58,7 +58,8 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
     if (!below) return;
     // The search isn't inside what is below: its measure fails and nothing moves.
     TextInput.State.currentlyFocusedInput()?.measureLayout(below, (_x, top, _width, fieldHeight) => {
-      void list.current?.scrollToEnd({ animated: false, viewOffset: Math.max(0, belowHeight - top - fieldHeight - FIELD_GAP) });
+      // Not scrollToEnd: given an offset, it counts what is below the list twice and stops at the very end.
+      void list.current?.scrollToIndex({ index: rows.length - 1, viewPosition: 1, animated: false, viewOffset: Math.max(0, belowHeight - top - fieldHeight - FIELD_GAP) });
     }, () => undefined);
   };
   const [query, setQuery] = useState('');

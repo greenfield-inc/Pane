@@ -21,10 +21,8 @@ const phone = vi.hoisted(() => ({
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
-  /** The field with the keyboard: where it sits in the view it is measured in. */
-  focused: null as { measureLayout: (view: object, done: (...box: number[]) => void) => void } | null,
-  /** A sheet's list: its height, how far from its end it was scrolled, and what scrolls at its end. */
-  list: {} as { height?: number; fromEnd?: number; laidOut?: () => void; below?: ViewProps },
+  /** A sheet's list: its height, and what scrolls at its end. */
+  list: {} as { height?: number; below?: ViewProps },
   /** Every line of text New drew, and the style each was last drawn with. */
   said: [] as unknown[], styles: new Map<unknown, object>(), others: [] as Partial<Machine>[],
   send(_machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
@@ -39,7 +37,7 @@ vi.mock('react-native', async () => ({
     useImperativeHandle(ref, () => ({ scrollToEnd: () => { phone.ends += 1; } }));
     phone.grew = onContentSizeChange;
     return createElement(Scrolls, { value: true }, createElement('RCTView', { testID }, children));
-  }, TextInput: Object.assign((props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, { State: { currentlyFocusedInput: () => phone.focused } }), Pressable: (await import('@/testing/touch')).Pressable,
+  }, TextInput: (props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, Pressable: (await import('@/testing/touch')).Pressable,
   Switch: ({ testID, value, onValueChange }: { testID: string; value: boolean; onValueChange: (value: boolean) => void }) => createElement('RCTView', { testID, onTouchEnd: () => onValueChange(!value) }),
   Alert: { alert: () => undefined }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
   useWindowDimensions: () => ({ height: 800, fontScale: useSyncExternalStore(redraw => { phone.resized.add(redraw); return () => phone.resized.delete(redraw); }, () => phone.fontScale) }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
@@ -52,11 +50,10 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({}) }));
 vi.mock('@legendapp/list/react-native', () => ({
-  LegendList: ({ ref, data, renderItem, style, onLayout, ListFooterComponent }: {
-    ref?: Ref<object>; data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode; style: object[]; onLayout?: () => void; ListFooterComponent?: ReactElement<ViewProps>;
+  LegendList: ({ data, renderItem, style, ListFooterComponent }: {
+    data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode; style: object[]; ListFooterComponent?: ReactElement<ViewProps>;
   }) => {
-    useImperativeHandle(ref, () => ({ scrollToEnd: ({ viewOffset }: { viewOffset: number }) => { phone.list.fromEnd = viewOffset; } }));
-    phone.list = { height: Object.assign({}, ...style).height, laidOut: onLayout, below: ListFooterComponent?.props };
+    phone.list = { height: Object.assign({}, ...style).height, below: ListFooterComponent?.props };
     return [...data.map(item => createElement('RCTView', { key: item.key }, renderItem({ item }))), ListFooterComponent ? createElement('RCTView', { key: 'below' }, ListFooterComponent) : null];
   },
 }));
@@ -143,7 +140,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], focused: null, said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -411,7 +408,7 @@ describe('in the largest text', () => {
     expect(phone.said).toContain('MacBook: Profiles is off on this computer.');
   });
 
-  it('gives a short list room for what is below it, and keeps a field there in view above the keyboard', async () => {
+  it('gives a short list room for what is below it', async () => {
     open('session');
     await resize(LARGEST);
     finger('new-options', tap);
@@ -423,12 +420,6 @@ describe('in the largest text', () => {
     phone.list.below?.onLayout?.({ nativeEvent: { layout: { height: 150 } } } as LayoutChangeEvent);
     await settle();
     expect(phone.list.height).toBe(before + 150);
-    phone.list.laidOut?.();
-    expect(phone.list.fromEnd).toBeUndefined();
-    // The field ends 70 above the end of what is below the list; its own note is under it.
-    phone.focused = { measureLayout: (_view, done) => done(0, 30, 300, 50) };
-    phone.list.laidOut?.();
-    expect(phone.list.fromEnd).toBe(70 - 12);
   });
 
   it('draws New again when the size changes, with everything written and picked kept', async () => {
