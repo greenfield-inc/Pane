@@ -363,6 +363,24 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       db.close();
     });
 
+    it('another agent writes to a chat tab whose Pane is archived, before and after its agent ends: refused and told why', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      const { commands } = pane.agents();
+      // Archiving saves the Pane as archived first, and ends its tabs a moment later.
+      databaseService.archiveSession(pane.sessionPaneId);
+      const write = () => Promise.all([
+        commands.invoke('runpane:panels:submit', [{ panelId: pane.panelId, input: 'hello', source: 'agent', expectReport: false }]),
+        commands.invoke('runpane:panels:resume', [{ panelId: pane.panelId }]),
+      ].map(attempt => attempt.then(() => 'accepted', error => error)));
+      const ARCHIVED = expect.objectContaining({ code: 'ERR_RUNPANE_PANE_ARCHIVED', next: expect.any(String) });
+      const send = vi.spyOn(pane.chat, 'send');
+      expect(await write()).toEqual([ARCHIVED, ARCHIVED]);
+      await pane.chat.stopSession(pane.sessionPaneId, async () => undefined);
+      expect(await write()).toEqual([ARCHIVED, ARCHIVED]);
+      expect(send).not.toHaveBeenCalled();
+      expect(pane.chat.isRunning(pane.panelId)).toBe(false);
+    });
+
     it('closing the tab fails: the answers are typed into it after all', { timeout: 60_000 }, async () => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
