@@ -212,6 +212,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   // Outside edits to config.json (by hand, a script, an agent) reload at once.
   configManager.startWatching();
   installPaneRuntime(rendererEventSink, configManager, options.getPtyHostRuntime, getWebviewContextMap);
+  const syncPromptSuggestions = (config: AppConfig) => getChatTabManager().setPromptSuggestionsEnabled(config.chatPromptSuggestions !== false);
+  syncPromptSuggestions(configManager.getConfig());
+  configManager.on('config-updated', syncPromptSuggestions);
 
   const logger = new Logger(configManager);
   console.log('[Main] Logger initialized with file logging to ~/.pane/logs');

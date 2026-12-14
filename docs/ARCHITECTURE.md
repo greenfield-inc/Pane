@@ -33,7 +33,8 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   renderer is sandboxed (`scripts/verify-sandboxed-preload.js` checks it). It
   sends each invoke either to the main process or to the daemon, decided by
   `isDaemonOwnedChannel` in `shared/types/daemon.ts`. Keep ownership lists in
-  that module, and run `pnpm build:main` to check the bundle still loads.
+  that module (a command only other devices send to the daemon goes in
+  `main/src/daemon/daemonChannels.ts`), and run `pnpm build:main` to check the bundle still loads.
 - **Renderer** (`frontend/src`) is React with Zustand stores
   (`frontend/src/stores`). `frontend/index.html` is the desktop app;
   `frontend/remote.html` is the Remote PWA. The
