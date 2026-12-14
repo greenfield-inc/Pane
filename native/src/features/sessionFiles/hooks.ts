@@ -90,7 +90,9 @@ export function useSessionFilesLive(sessionId: string | undefined, onScreen: boo
   const queryKey = useDaemonQueryKey(SESSION_FILES_CHANNEL, argsOf(sessionId));
   const read = useReadFilesAgain(sessionId);
   // null is an answer: the computer has no such list.
-  const readIfNone = useEffectEvent(() => { if (focusManager.isFocused() && queryClient.getQueryData(queryKey) === undefined) void read(); });
+  const readIfNone = useEffectEvent(() => {
+    if (focusManager.isFocused() && queryClient.getQueryData(queryKey) === undefined && queryClient.isFetching({ queryKey }) === 0) void read();
+  });
   useEffect(() => {
     if (sessionId === undefined || !onScreen) return undefined;
     const timer = setInterval(readIfNone, NO_LIST_AGAIN_MS);

@@ -171,6 +171,17 @@ it('asks every 30 seconds for a list that never came, while the Session is on sc
   miniReact.unmount(screen);
 });
 
+it('lets a list that is still being read finish, however slow it is', async () => {
+  phone.invoke.mockImplementation(slow({ files: [] }, 70_000));
+  const seen = watch(() => useSessionFiles('s1'));
+  const screen = miniReact.create();
+  miniReact.render(screen, () => useSessionFilesLive('s1', true));
+  await tick(71_000);
+  expect(seen.at(-1)?.hidden).toBe(false);
+  expect(phone.invoke).toHaveBeenCalledTimes(1);
+  miniReact.unmount(screen);
+});
+
 const page: SessionFile = { label: 'Plan', kind: 'page', path: '/w/plan.html', machine: 'studio' };
 
 it('asks for a busy picture six times at most, answered or not', async () => {
