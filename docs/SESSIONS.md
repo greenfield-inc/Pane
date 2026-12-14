@@ -2,7 +2,7 @@
 
 A Session is a chat with a lead agent that runs your other agents. Each Session
 opens one chat, and its sidebar row can expand to show associated Panes. The
-**Overview** tab beside the chat keeps the Session name, associated Panes, and
+**Overview** in the right sidebar keeps the Session name, associated Panes, and
 recent activity together while the chat remains the focused work surface. A tab
 shares its parent Pane's worktree.
 
@@ -672,6 +672,18 @@ clock never decides: a reply in the same second as a view, or after the clock
 was set back, still reads right. The mark survives a restart and reads the same
 in This Mac and All machines.
 
+The same check gives each Session its latest message: `latestMessage` on the
+record, `{ text, at }`, in summary lists too. `text` is the start of the last
+message the Session's own agent finished, as one line of plain text with the
+Markdown removed, at most 160 characters; `at` is when that turn ended. Pane saves
+it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
+that ends without a message leaves it as it was, and so does one cut off partway
+(Stop, Esc, a crash or an error), even when it counts as unread. It is absent
+until the agent's first message, after a message from a terminal agent whose
+transcript Pane can't read, once a chat moves to another conversation (`/clear`,
+`/resume`, or a profile change that starts a new one), and once the Session
+changes to another agent.
+
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
 is saved on the computer you are looking from, not on any machine it shows: two
@@ -768,16 +780,19 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 ("3 running · 1 idle") and **Show all** lists every Pane. Pinned rows are
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
-Every Session opens with a split view: the conversation on the left and, on
-the right, the **Overview** tab first, before any page, file or browser tab
-opened beside the chat. A Session with no split yet gets one; an existing
-right split gains Overview as its leftmost tab and keeps the tab that was
-selected there. Overview can be dragged like any tab and stays where you put
-it on this computer, but it has no close button. **To-dos** comes right after
-it, the same kind of permanent tab: the to-dos this Session asked for, with an
-amber count while one of their approvals waits on you (see
-[In a Session](TODOS.md#in-a-session)). A `pane://open?session=` link
-opens the Session with Overview selected.
+A Session opens on its conversation. A page, file or browser tab opened beside
+the chat makes a split to its right, and closing the last one closes the split.
+The panel button at the top right (or **Toggle Right Panel**) opens the right
+sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
+**Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`
+link opens the Session with the sidebar on Overview. A layout saved when
+Overview was a tab in the split opens without it: a split that held nothing
+else closes, and every other tab stays where it was.
+
+With [To-dos](TODOS.md) on, the sidebar also has a **To-dos** tab, and the right
+split always has a permanent **To-dos** tab, first unless you move it: the to-dos
+this Session asked for, with an amber count while one of their approvals waits on
+you (see [In a Session](TODOS.md#in-a-session)).
 
 Overview is a live board that Pane draws, the same on every machine and on the
 phone (`shared/sessionBoard.ts` holds its rules). From top to bottom:
@@ -806,7 +821,12 @@ with the `orchestrate-sessions` skill, adds names, an item's `step`, finished
 work, decisions and pages. Pane treats that file as untrusted text: it drops
 what it can't read and opens only `http`, `https`, `file` and `pane` links. The
 board updates when an agent, an approval or a pull request changes, and reads
-the file again every minute while it is shown.
+the file again when you show it, then every minute while it stays shown.
+An approval it opens beside the chat takes its room from the sidebar, which
+comes back to its width afterwards. In a window too narrow for the chat, the
+approval and the sidebar, the sidebar waits until the approval closes; opening
+the sidebar there closes the approval. Opening an approval or a tab from a
+maximized sidebar restores it first.
 
 When the Session folder holds a status page at `session/index.html` (the same
 skill renders it from that file), the header also has **Show status page**,
@@ -1290,7 +1310,7 @@ In a to-do's own Session, `runpane todos archive T-n` after the person's
 Accept archives its Panes with the same checks:
 
 - It keeps one status document at `session/index.html` in the Session folder,
-  updated in place, which the Session's Overview tab shows (it never opens it
+  updated in place, which the Session's Overview shows (it never opens it
   as a tab), and links plans, PRs, mock-ups and reports from it. It opens a page beside the
   person only when they need to look at it now, and closes it once that's
   done.
@@ -1517,8 +1537,33 @@ attached isn't listed.
 - A link whose path isn't absolute, or ends in `#section`, is left out:
   `autopilot:read-doc` can't read it.
 
-A device paired Read only is refused: it can read neither approvals nor the
-files themselves. Clients read the list again on `notify:shared-changed`,
+`autopilot:doc-preview` takes a listed file's `path` and `{ approval?, dark? }`
+and answers with a small picture of it for the phone's grid:
+`{ kind: 'image', dataUrl }`, or `{ kind: 'none' }` for a file that gets an icon
+(`main/src/services/filePreviews/`).
+
+- It is made from what `autopilot:read-doc` answers for the same file, so it is
+  refused wherever that is. An `elsewhere` file has none here; ask its own machine.
+- Images and HTML pages have one. A picture covers the design's 171 × 128 point
+  tile at 3x (513 × 384 pixels, at most 200 KB): the top of an image, or of a page
+  as a phone 390 wide shows it. A page with no viewport tag is therefore laid out
+  wider and shrunk, so its text is small. `dark` draws a page for a dark screen.
+- A page is untrusted. It is drawn with scripts and network off, in a browser
+  session of its own and no window, one at a time, in at most 4 seconds. A page that only
+  scripts fill in comes out blank, so it has no preview.
+- An image over 50 megapixels has none, nor does a page or SVG with one inline as
+  a base64 PNG, JPEG, GIF or WebP. Other inline images aren't measured, nor is one
+  whose size comes after its first 750 KB.
+- Pictures are kept in memory, up to 16 MB, by the content they were made from: a
+  changed file, or a changed stylesheet or image in a page, gets a new one. A
+  file that gave none is tried again after 10 minutes.
+- It answers within 7 seconds. `busy` on a `none` means time ran out or the disk
+  didn't answer, and asking again may give a picture.
+- A headless host draws them too. One that can't (no graphics at all) answers
+  `none` for pages. A computer older than this doesn't know the channel; show icons.
+
+A device paired Read only is refused all three: it can read neither approvals nor
+the files themselves. Clients read the list again on `notify:shared-changed`,
 `todos:changed` and `orchestration-sessions:changed`. Nothing announces an edit
 to the status file or a deleted file, so they also read it when the tab opens.
 

@@ -337,7 +337,7 @@ test('⌘W in a Session’s To-dos tab closes the to-do’s selected tab while f
   await expect(strip(page)).toHaveText([/^To-do$/, /^Plan/, /^p5-p8\.html/]);
   // A file selected but focus in the Session's chat: the key is the Session's and the tab stays.
   await stripTab(page, /^p5-p8/).click();
-  await page.getByRole('tab', { name: 'Overview', exact: true }).first().focus();
+  await page.locator('.panel-group-tab-bar').first().getByRole('tab').first().focus();
   await page.keyboard.press('ControlOrMeta+KeyW');
   expect(await lastKeyPrevented()).toBe(false);
   await expect(stripTab(page, /^p5-p8/)).toHaveCount(1);
