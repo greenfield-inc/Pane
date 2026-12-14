@@ -6635,9 +6635,6 @@ function refuseRemoteProfileChange(outcome: string): void {
  * be its owner's (T-220). Any other remote caller is refused, and so is a request that names the agent
  * tab it came from. A request from the owner's computer that names none can't be told from a click.
  */
-/** Options a Pane caller adds to `runpane:sessions:create`: `terminal` keeps the agent out of a chat tab. */
-const createSessionOptions = boundary.object({ terminal: boundary.optional(boundary.boolean) });
-
 export function refuseProfileChangeUnlessOwner(outcome: string): void {
   if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
   if (ownerLoginOffPaneCaller()) {
@@ -6649,6 +6646,9 @@ export function refuseProfileChangeUnlessOwner(outcome: string): void {
     `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
     'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
 }
+
+/** Options a Pane caller adds to `runpane:sessions:create`: `terminal` keeps the agent out of a chat tab. */
+const createSessionOptions = boundary.object({ terminal: boundary.optional(boundary.boolean) });
 
 /**
  * Updates a Session; `archived: true` also archives the Panes associated with it (see

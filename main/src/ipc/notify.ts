@@ -377,7 +377,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
   /** Names the loop a caller runs for, to warn a loop off info cards. */
-  loopManager?: Pick<LoopManager, 'loopFor'>;
+  loopManager?: Pick<LoopManager, 'loopFor' | 'list'>;
 };
 
 /** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
@@ -755,9 +755,8 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A Session put away with its loops running keeps its cards: the next run reads the answers.
     const loopsRunning = (panelId: string) => {
       const paneId = panelManager.getPanel(panelId)?.sessionId;
-      const sessionId = paneId ? services.orchestrationSessionManager?.approvalSession(paneId)?.id : undefined;
-      const loop = sessionId ? services.loopManager?.loopFor({ paneId: paneId ?? '', sessionId }) : null;
-      return loop?.orchestrationSessionId === sessionId && loop?.enabled === true;
+      const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
+      return !!sessionId && !!services.loopManager?.list().some(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
     };
     notify.queue.letGoForPanels(change.panelIds.filter(loopsRunning));
     notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !loopsRunning(panelId)));
