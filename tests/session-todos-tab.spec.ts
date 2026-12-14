@@ -177,6 +177,14 @@ const group = (page: Page, key: string) => page.locator(`[data-testid="session-t
 const shownRows = (page: Page) => page.getByTestId('session-todo-row').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('data-todo'))));
 const selectedRow = (page: Page) => page.locator('[data-testid="session-todo-row"][data-selected]');
 
+/** Puts another tab in front of To-dos in its split. */
+async function coverTodos(page: Page) {
+  const split = page.locator('[data-panel-group-id]').filter({ has: todosTab(page) });
+  await split.getByRole('button', { name: 'Add tool', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Browser' }).click();
+  await expect(split.getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
+}
+
 async function showTodos(page: Page) {
   await todosTab(page).click();
   await expect(page.getByTestId('session-todos-tab')).toBeVisible();
@@ -192,10 +200,10 @@ async function still(page: Page, name: string) {
 for (const dark of [false, true]) {
   const theme = dark ? 'dark' : 'light';
 
-  test(`the To-dos tab sits after Overview and lists the Session's to-dos in groups, Snoozed and Done this week folded (${theme})`, async ({ page }) => {
+  test(`the To-dos tab leads the split and lists the Session's to-dos in groups, Snoozed and Done this week folded (${theme})`, async ({ page }) => {
     await open(page, { dark });
-    const tabs = page.locator('[data-panel-group-id]').filter({ has: page.getByRole('tab', { name: 'Overview' }) }).getByRole('tab');
-    await expect.poll(() => tabs.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['Overview', 'To-dos, 1 waiting on you']);
+    const tabs = page.locator('[data-panel-group-id]').filter({ has: todosTab(page) }).getByRole('tab');
+    await expect.poll(() => tabs.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['To-dos, 1 waiting on you']);
     // T-15's question waits on you: the tab's amber count, counted once.
     await expect(todosTab(page)).toHaveAccessibleName('To-dos, 1 waiting on you');
     await expect(todosTab(page).locator('xpath=..').getByTestId('panel-tab-badge')).toHaveText('1');
@@ -260,7 +268,7 @@ for (const dark of [false, true]) {
     // The tab keeps where it was while another tab shows.
     await rowOf(page, 18).click();
     await expect(pageView).toHaveAttribute('data-todo', '18');
-    await page.getByRole('tab', { name: 'Overview' }).click();
+    await coverTodos(page);
     await showTodos(page);
     await expect(pageView).toHaveAttribute('data-todo', '18');
   });
@@ -349,7 +357,7 @@ for (const dark of [false, true]) {
   test(`the sidebar's To-dos lists requested to-dos with status, sub-to-do progress and approvals (${theme})`, async ({ page }) => {
     await open(page, { dark });
     await page.getByRole('button', { name: 'Show details' }).click();
-    await expect(sidebar(page).getByRole('tab')).toHaveText(['Files', 'Changes', /^To-dos/]);
+    await expect(sidebar(page).getByRole('tab')).toHaveText(['Overview', 'Files', 'Changes', /^To-dos/]);
     await expect(sidebarTodosTab(page)).toHaveAccessibleName('To-dos, 1 waiting on you');
     await sidebarTodosTab(page).click();
     // Open ones in the To-dos screen's status order, then the ones done this week; the one closed ten days ago is not here.
@@ -392,8 +400,8 @@ for (const dark of [false, true]) {
 
 test('a to-do clicked in the sidebar opens in the split\'s To-dos tab', async ({ page }) => {
   await open(page);
-  // The split shows Overview, so the click has to bring To-dos forward.
-  await page.getByRole('tab', { name: 'Overview' }).click();
+  // The split shows another tab, so the click has to bring To-dos forward.
+  await coverTodos(page);
   await showSidebarTodos(page);
   await sidebarRow(page, 14).click();
   await expect(page.getByTestId('todo-page')).toHaveAttribute('data-todo', '14');
@@ -476,20 +484,20 @@ for (const [change, patch] of [['dismissed', { dismissedAt: NOW }], ['sent', { s
   });
 }
 
-test('← → move focus with the selection across Files, Changes and To-dos', async ({ page }) => {
+test('← → move focus with the selection across Overview, Files, Changes and To-dos', async ({ page }) => {
   await open(page);
   // The conversation's terminal takes focus once it has started; wait for that before the keys.
   await expect(page.locator('.xterm-helper-textarea').first()).toBeFocused({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Show details' }).click();
   await inspectorTab(page, 'Files').click();
   await expect(inspectorTab(page, 'Files')).toBeFocused();
-  for (const name of ['Changes', 'To-dos', 'Files']) {
+  for (const name of ['Changes', 'To-dos', 'Overview', 'Files']) {
     await page.keyboard.press('ArrowRight');
     await expect(inspectorTab(page, name)).toBeFocused();
     await expect(inspectorTab(page, name)).toHaveAttribute('aria-selected', 'true');
   }
   await page.keyboard.press('ArrowLeft');
-  await expect(inspectorTab(page, 'To-dos')).toBeFocused();
+  await expect(inspectorTab(page, 'Overview')).toBeFocused();
 });
 
 test('⌘-click on a row opens the to-do on the To-dos screen, and ↗ opens To-dos grouped by Requested by', async ({ page }) => {

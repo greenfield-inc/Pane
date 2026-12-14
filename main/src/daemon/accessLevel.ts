@@ -239,10 +239,12 @@ export function isReadableTabType(type: string): boolean {
   return READABLE_TAB_TYPES.has(type);
 }
 
-/** A chat without what waits on its owner: approvals, questions and prompts not sent yet. */
+/** A read-only device sees no approvals, questions, unsent prompts or composer suggestions. */
 function readableChat(view: JsonValue | undefined): JsonValue {
   const chat = decodeOptionalBoundary(view, boundary.jsonObject);
-  return chat ? { ...chat, permissions: [], questions: [], queue: [] } : null;
+  if (!chat) return null;
+  delete chat.promptSuggestion;
+  return { ...chat, permissions: [], questions: [], queue: [] };
 }
 
 const listAnswerSchema = boundary.object({ data: boundary.array(boundary.json) });

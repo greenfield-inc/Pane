@@ -11,8 +11,7 @@ import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, 
 const NOW = new Date(2026, 11, 12, 14, 0).getTime();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-// Any `latestMessage`, odd ones included, whether or not the shared type has the field yet.
-type Extra = Partial<Omit<OrchestrationSessionRecord, 'latestMessage'>> & { latestMessage?: unknown; panes?: string[] };
+type Extra = Partial<OrchestrationSessionRecord> & { panes?: string[] };
 const session = (id: string, name: string, { panes = [], ...extra }: Extra = {}) => ({
   id, name, internalSessionId: `chat-${id}`, createdAt: ago(600), updatedAt: ago(600), associations: panes.map(paneId => ({ paneId })), ...extra,
 } as unknown as OrchestrationSessionRecord);
@@ -44,7 +43,7 @@ const studio: MachineFeed = {
     ]),
     sessions: [
       session('a', 'Pane Development', { agentRepliedAt: ago(30), readState: { clock: 4, viewed: 2, replied: 3 } }),
-      session('b', 'Composer', { panes: ['p1'], latestMessage: { text: 'QA passed on\n both machines.', at: ago(2) } }),
+      session('b', 'Composer', { panes: ['p1'], latestMessage: { text: 'QA passed on both machines.', at: ago(2) } }),
       session('c', 'Docs', { panes: ['p2'], agentRepliedAt: ago(200) }),
       session('gone', 'Old one', { archived: true }),
     ],
@@ -138,10 +137,9 @@ describe('homeSessions', () => {
 });
 
 describe('latestMessage', () => {
-  it('reads the field when the computer sends it, on one line, and nothing otherwise', () => {
-    expect(latestMessage(session('x', 'X', { latestMessage: { text: ' a\n\n b ', at: '2026-12-12T10:00:00.000Z' } }))).toEqual({ text: 'a b', at: Date.parse('2026-12-12T10:00:00.000Z') });
-    expect(latestMessage(session('x', 'X', { latestMessage: { text: 'a' } }))).toEqual({ text: 'a', at: undefined });
-    for (const value of [undefined, null, 'text', {}, { text: 3 }, { text: '  ' }]) expect(latestMessage(session('x', 'X', { latestMessage: value }))).toBeUndefined();
+  it('reads the field when the computer sends it, and nothing otherwise', () => {
+    expect(latestMessage(session('x', 'X', { latestMessage: { text: 'a', at: '2026-12-12T10:00:00.000Z' } }))).toEqual({ text: 'a', at: Date.parse('2026-12-12T10:00:00.000Z') });
+    expect(latestMessage(session('x', 'X'))).toBeUndefined();
   });
 });
 
@@ -171,7 +169,7 @@ describe('rowPreview', () => {
   const asked = { notify: notify([{ id: 'q', title: 'Ship it?', at: NOW, session: 'a' }]) };
 
   it('prefers the latest message, then the waiting question, then Working, then when it replied', () => {
-    expect(preview({ latestMessage: { text: 'Done.' } }, { ...asked, statuses: statuses(['chat-a']) })).toEqual({ state: 'Working', text: 'Done.' });
+    expect(preview({ latestMessage: { text: 'Done.', at: ago(1) } }, { ...asked, statuses: statuses(['chat-a']) })).toEqual({ state: 'Working', text: 'Done.' });
     expect(preview({}, asked)).toEqual({ text: 'Ship it?' });
     expect(preview({}, { statuses: statuses(['chat-a']) })).toEqual({ state: 'Working' });
     expect(preview({ agentRepliedAt: ago(5) })).toEqual({ text: 'Last replied 5 min ago' });

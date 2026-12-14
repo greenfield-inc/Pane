@@ -224,6 +224,7 @@ export function HomeScreen() {
             getFixedItemSize={getFixedItemSize}
             extraData={[now, openNow, chipMachines, steppedBack]}
             {...scroll.start}
+            maintainVisibleContentPosition={{ data: true, shouldRestorePosition: row => scroll.staysInPlace(row.key) }}
             onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
             onScrollBeginDrag={scroll.onScrollBeginDrag}
             onScrollToTop={scroll.onScrollToTop}

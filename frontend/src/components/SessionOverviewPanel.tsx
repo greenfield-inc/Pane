@@ -210,7 +210,7 @@ const BOARD_REFRESH_MS = 60_000;
 const OVERVIEW_ACTION = 'rounded p-1 text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive';
 
 /**
- * The Overview tab, first in the Session's right split: the live board, with the Session's own record folded
+ * The Overview tab, first in the Session's right sidebar: the live board, with the Session's own record folded
  * at its end. With a status page in the Session folder, the header opens that page here or as a browser tab.
  */
 export function SessionOverviewPanel({ record, folderSessionId, overview, error, onRefresh, onUpdate, onRetry, onOpenApproval }: SessionOverviewPanelProps) {
@@ -226,6 +226,14 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
     }, BOARD_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [onRefresh]);
+  // Shown again (the sidebar opened, its tab picked, the page put away), it reads at once: a minute is too long to wait.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) void onRefresh(); });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [onRefresh, showPage]);
   const actions: SessionBoardActions = {
     openApproval: onOpenApproval ?? (id => openSessionApproval(record.id, id)),
     openLink: url => {
@@ -271,11 +279,12 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-surface-primary">
-      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-border-primary px-3 py-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold text-text-primary">{record.name}</h2>
+      {/* In a narrow sidebar the controls go under the name, so it stays readable. */}
+      <div className="flex flex-shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border-primary px-3 py-2" data-testid="session-overview-header">
+        <div className="min-w-0 flex-[1_1_8rem]">
+          <h2 className="truncate text-sm font-semibold text-text-primary" title={record.name}>{record.name}</h2>
         </div>
-        <div className="flex flex-shrink-0 items-center gap-1">
+        <div className="ml-auto flex flex-shrink-0 items-center gap-1">
           {progress && <span className="mr-1 whitespace-nowrap text-xs tabular-nums text-text-tertiary">{progress}</span>}
           <button type="button" aria-label="Refresh Session overview" title="Refresh" onClick={() => void onRefresh()} className={OVERVIEW_ACTION}><RefreshCw className="h-3.5 w-3.5" /></button>
           <button type="button" aria-label={editing ? 'Cancel renaming Session' : 'Rename Session'} title={editing ? 'Cancel renaming' : 'Rename Session'} onClick={() => setEditing(value => !value)} className={cn('needs-full-access', OVERVIEW_ACTION)}>{editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}</button>

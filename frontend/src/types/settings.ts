@@ -141,6 +141,7 @@ export type SettingsSettingId =
   | 'additional-paths'
   | 'mission-control'
   | 'chat-tabs'
+  | 'chat-prompt-suggestions'
   | 'autopilot'
   | 'autopilot-instructions'
   | 'notes'

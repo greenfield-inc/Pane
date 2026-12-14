@@ -9,7 +9,7 @@ node <this skill's directory>/assets/status-page/render.mjs <Session folder>/.ag
 ```
 
 - When `node` is not on PATH, run the same command with `pane-node` in place of `node`: Pane's own runtime, on PATH beside `runpane` (the runtime context file says where).
-- Write the page to `<Session folder>/session/index.html`. In Pane, the Session's Overview tab is a live board that reads `.agent/status.json` itself, and **Show status page** there shows this page, so never open it with `runpane panels open`. Outside a Pane Session, open it once with `runpane panels open --url file://<absolute path>` and reopen the same URL after each rewrite.
+- Write the page to `<Session folder>/session/index.html`. In Pane, the Session's Overview in the right sidebar is a live board that reads `.agent/status.json` itself, and **Show status page** there shows this page, so never open it with `runpane panels open`. Outside a Pane Session, open it once with `runpane panels open --url file://<absolute path>` and reopen the same URL after each rewrite.
 - Write it at the first dispatch, again at each material change (a worker report, a decision, a PR opened, reviewed or merged) and when the person asks. Each rewrite replaces the same file.
 - The page carries `<meta http-equiv="refresh" content="60">`, so an open page reloads every minute. The live board reads the JSON again every minute too.
 - The page is self-contained: no script, no network, diagrams drawn at render time, and Inter embedded as a font subset, the one exception to `page`'s system fonts. One item in flight renders at about 90 KB and each further one adds about 12 KB, so the page passes `page`'s 200 KB at about 10 items in flight. Keep finished items in `done`, where each takes one line.
