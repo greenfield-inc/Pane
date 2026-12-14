@@ -24,13 +24,13 @@ export function withEndingsOf(original: string, text: string): string {
   let line = 0;
   let originalLine = 0;
   const copyUntil = (end: number) => {
-    for (; line < end; line += 1, originalLine += 1) written.push(lines[line].replace('\n', endings[originalLine] ?? first));
+    for (; line < end; line += 1, originalLine += 1) written.push(lines[line].replace(/\n$/u, endings[originalLine] ?? first));
   };
   for (const hunk of diffTokens(splitLines(toLf(original)), lines)) {
     copyUntil(hunk.b0);
     for (; line < hunk.b1; line += 1) {
       const replaced = Math.min(hunk.a0 + line - hunk.b0, hunk.a1 - 1);
-      written.push(lines[line].replace('\n', endings[Math.max(0, replaced)] ?? first));
+      written.push(lines[line].replace(/\n$/u, endings[Math.max(0, replaced)] ?? first));
     }
     originalLine = hunk.a1;
   }
