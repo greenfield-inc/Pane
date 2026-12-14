@@ -851,9 +851,16 @@ test('New covers a Session\'s open approval column too, so it never paints over 
     source: { paneId: session.paneId, panelId: '__orchestration_panel_plans_claude', name: 'Plan demo', agent: 'Claude', session: { ...session, orchestrator: true } },
     state: 'waiting' as const, createdAt: Date.now() - 60_000, originKind: 'orchestrator' as const,
   }] };
-  await openApp(page, { notifySnapshot, sessions: [sessionFixture('plans', 'Plan demo', '', '', '2026-11-30T12:00:00.000Z')] });
+  const chat = '__orchestration_panel_plans_claude'; const at = new Date(0).toISOString();
+  await openApp(page, {
+    notifySnapshot, sessions: [sessionFixture('plans', 'Plan demo', '', '', '2026-11-30T12:00:00.000Z')],
+    initialPanels: [{ id: 'plan-page', sessionId: session.paneId, type: 'browser', title: 'plan.html', state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: 'about:blank' } }, metadata: { createdAt: at, lastActiveAt: at, position: 5 } }],
+    initialLayout: { version: 1, focusedGroupId: 'g1', root: { type: 'split', id: 's1', direction: 'row', sizes: [60, 40], children: [
+      { type: 'group', id: 'g1', panelIds: [chat], activePanelId: chat }, { type: 'group', id: 'g2', panelIds: ['plan-page'], activePanelId: 'plan-page' },
+    ] } },
+  });
   await page.getByTestId('orchestration-session-plans').click();
-  // The Session opens with its Overview in a right split; the approval lays over it (as in QA).
+  // The Session opens with a page in a right split; the approval lays over it (as in QA).
   await page.getByTestId('session-approvals-button').click();
   await expect(page.getByTestId('session-approval-overlay')).toBeVisible();
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();

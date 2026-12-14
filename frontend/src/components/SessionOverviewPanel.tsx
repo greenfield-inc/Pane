@@ -175,7 +175,7 @@ export function SessionOverviewOf({ sessionId }: { sessionId: string }) {
   const update = useCallback(async (input: OrchestrationSessionUpdateInput) => {
     const store = useOrchestrationSessionStore.getState();
     const current = store.sessions.find(session => session.id === sessionId);
-    if (!current) throw new Error('This Session is no longer on this machine, so its name was not saved. Reopen the to-do to see its Session again.');
+    if (!current) throw new Error('This Session is no longer on this machine, so its name was not saved. Pick the Session in the sidebar again.');
     const next = await store.update({ sessionId }, { ...input, expectedRevision: current.revision });
     await refresh();
     return next;

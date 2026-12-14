@@ -4,9 +4,8 @@ import type { MachineState } from '../../../shared/types/machineConnections';
 import type { NotifyItem } from '../../../shared/types/notify';
 import type { TodoListRow, TodoRecord, TodosSnapshot } from '../../../shared/types/todos';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import { todoKey } from '../../../shared/todoKey';
 import { useConfigStore } from './configStore';
-import { forgetTodos, resetTodos, sessionTodoEntriesNow, sessionTodoScope, useTodosStore } from './todosStore';
+import { forgetTodos, resetTodos, sessionTodoScope, useTodosStore } from './todosStore';
 import { sessionApprovals } from '../components/approvals/approvalCard';
 
 /** T-51: a Session's approval scope reads the rows of the machine its Session is on, and none once To-dos is off. */
@@ -24,7 +23,6 @@ const row = (todo: TodoRecord): TodoListRow => ({ todo, status: { status: 'worki
 const snapshotOf = (machine: string, rows: TodoListRow[]): TodosSnapshot => ({ rows, gate: { state: 'normal', enabled: true, since: 0 }, machine, ownSessionIds: [] });
 
 /** The desktop's Firecracker Grain owns T-27 (hidden Session) → T-28; the MacBook's Workspaces owns its own T-28. */
-const desktopTodos = snapshotOf('tylers-mac-mini', [row(record(27, { sessionId: 'hidden-27', requestedBy: 'firecracker' })), row(record(28, { parent: 27, requestedBy: 'firecracker' }))]);
 const macbookTodos = snapshotOf('Tylers-MacBook-Pro', [row(record(28, { sessionId: 'hidden-28', requestedBy: 'workspaces' }))]);
 const macbook: MachineState = { id: 'macbook', label: 'tylers-macbook-pro', kind: 'remote', status: 'online', offlineSince: null, installId: 'mbp' };
 const local: MachineState = { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null, installId: 'mini' };
@@ -65,29 +63,6 @@ afterEach(() => {
   useConfigStore.setState({ config: null });
 });
 
-describe('All machines while the window shows the MacBook (review F-1)', () => {
-  it('a desktop Session\'s scope reads the desktop\'s own to-dos, and the MacBook\'s reads the MacBook\'s', async () => {
-    const { pending } = stubReads();
-    configure('macbook');
-    useTodosStore.setState({ snapshot: macbookTodos, snapshotMachine: 'macbook' });
-    useTodosStore.getState().setMachines([local, macbook]);
-    const reading = useTodosStore.getState().refreshRemote();
-    for (const read of pending) read.answer({ success: true, data: read.machineId === 'local' ? desktopTodos : macbookTodos });
-    await reading;
-    await vi.waitFor(() => expect(useTodosStore.getState().desktop).not.toBeNull());
-
-    const desktop = sessionTodoScope('firecracker', 'local');
-    expect(desktop.machineId).toBe('local');
-    expect([...desktop.todoKeys]).toEqual([todoKey('local', 27), todoKey('local', 28)]);
-    // A permission prompt from T-27's hidden Session counts on Firecracker Grain's row.
-    expect(sessionApprovals([card('perm', { machineId: 'local', source: { name: 'T-27', agent: 'Claude', session: { id: 'hidden-27', name: 'T-27', paneId: 'h' } } })], 'firecracker', desktop).map(item => item.id)).toEqual(['perm']);
-
-    const shown = sessionTodoScope('workspaces');
-    expect(shown.machineId).toBe('macbook');
-    expect([...shown.todoKeys]).toEqual([todoKey('macbook', 28)]);
-  });
-});
-
 describe('To-dos turned off while a saved machine\'s read is in flight (review F-4)', () => {
   it('the late read lands nowhere, and no to-do brings the MacBook\'s hidden-Session card into its Session', async () => {
     const { pending } = stubReads();
@@ -112,15 +87,5 @@ describe('To-dos turned off while a saved machine\'s read is in flight (review F
     configure(null, false);
     useTodosStore.setState({ remote: { macbook: { machineId: 'macbook', label: 'tylers-macbook-pro', snapshot: macbookTodos, offline: false } } });
     expect(sessionTodoScope('workspaces', 'macbook').sessionIds.size).toBe(0);
-  });
-});
-
-describe('a Session\'s rows and its approvals name the same machine (review F-6)', () => {
-  it('with the window on the MacBook, its Session\'s rows key as the MacBook\'s, as its scope does', () => {
-    configure('macbook');
-    useTodosStore.setState({ snapshot: macbookTodos, snapshotMachine: 'macbook' });
-    const keys = (sessionTodoEntriesNow('workspaces') ?? []).map(entry => entry.key);
-    expect(keys).toEqual([todoKey('macbook', 28)]);
-    expect(new Set(keys)).toEqual(sessionTodoScope('workspaces').todoKeys);
   });
 });

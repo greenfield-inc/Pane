@@ -101,20 +101,12 @@ describe('restoreHostNavigation', () => {
     expect(useSessionStore.getState().activeSessionId).toBeNull();
   });
 
-  it('opens the to-do a row on another machine asked for (T-18)', async () => {
+  it('opens Sessions for a window last left on To-dos, though the saved setting is still on', async () => {
     storedMemories.set(REMOTE_HOST_ID, { view: 'todos', projectId: null, paneId: null, todoNumber: 12 });
     const { restoreHostNavigation, useNavigationStore, useConfigStore } = await loadHostNavigationMemory();
     useConfigStore.setState(state => ({ config: state.config && { ...state.config, todosEnabled: true } }));
     await restoreHostNavigation();
-    expect(useNavigationStore.getState().activeView).toBe('todos');
-    expect(useNavigationStore.getState().selectedTodo?.number).toBe(12);
-  });
-
-  it('keeps To-dos closed while it is turned off (T-39)', async () => {
-    storedMemories.set(REMOTE_HOST_ID, { view: 'todos', projectId: null, paneId: null, todoNumber: 12 });
-    const { restoreHostNavigation, useNavigationStore } = await loadHostNavigationMemory();
-    await restoreHostNavigation();
-    expect(useNavigationStore.getState().activeView).not.toBe('todos');
+    expect(useNavigationStore.getState().activeView).toBe('sessions');
     expect(useNavigationStore.getState().selectedTodo).toBeNull();
   });
 

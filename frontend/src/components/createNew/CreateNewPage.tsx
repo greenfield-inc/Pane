@@ -386,10 +386,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         : null;
   // Model: a profile decides its own, so only plain Claude or Codex shows one (T-63 build 17, item 2).
   const shownModel = to && !to.profileRef ? agentConfig(to.agent)?.chat?.profileModel : undefined;
-  // The last few Sessions, under the composer; one that belongs to a to-do is shown with it, not here.
+  // The last few Sessions, under the composer.
   const sessionList = useOrchestrationSessionStore(state => state.sessions);
   const recentSessions = useMemo(() => sessionList
-    .filter(session => !session.archived && session.todoNumber === undefined)
+    .filter(session => !session.archived)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, RECENT_SESSIONS), [sessionList]);
   const [name, setName] = useState('');
