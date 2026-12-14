@@ -308,7 +308,7 @@ export class ChatTabViewer {
       if (this.loading !== loading) return;
       const live = this.state.view;
       // A read from an older generation must not overwrite a newer live conversation; fetch the new one instead.
-      if (live && view.generation < live.generation) {
+      if (live && view.generation < live.generation && this.liveViewSeq !== liveAtRead) {
         this.pending = [];
         this.resyncNeeded = true;
         return;
