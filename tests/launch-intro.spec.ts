@@ -86,8 +86,16 @@ test.describe('launch animation', () => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
     await page.goto('/');
     await expect(intro(page)).toBeVisible();
+    // Read as the press reaches the window, after the launch's own handler: a lost click would leave 'auto'.
+    // 'gone' is a slow page whose launch played out before the press.
+    await page.evaluate(() => window.addEventListener('pointerdown', () => {
+      const ground = document.getElementById('pane-launch-intro');
+      document.documentElement.dataset.launchAfterPress = ground ? getComputedStyle(ground).pointerEvents : 'gone';
+    }, { once: true }));
     await page.mouse.click(400, 400);
-    await expect(intro(page)).toHaveCount(0, { timeout: 1_000 });
+    await expect(page.locator('html')).toHaveAttribute('data-launch-after-press', /^(none|gone)$/);
+    // Removal follows the 0.18 s fade; the room is for a CI runner still busy loading the app.
+    await expect(intro(page)).toHaveCount(0, { timeout: 3_000 });
   });
 
   test('does not play when main did not choose this launch', async ({ page }) => {

@@ -6,8 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { setupEventListeners } from '../events';
+import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
+import { AgentMessageService, type AgentMessageHost } from '../services/agentMessages/agentMessageService';
+import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
+import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
+import { ArchiveProgressManager } from '../services/archiveProgressManager';
 import { ApprovalStore } from '../services/approvals/approvalStore';
+import type { SessionWakerHost } from '../services/autoContinue/sessionWaker';
+import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { getChatTabManager } from '../services/chatTabs';
+import { ChatTabRuntime } from '../services/chatTabs/runtime';
 import { ConfigManager } from '../services/configManager';
 import { databaseService } from '../services/database';
 import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
@@ -19,9 +27,13 @@ import type { AppServices } from './types';
 import type { Session } from '../types/session';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { NotifySource } from '../../../shared/types/notify';
+import { canCopyAnswer, receiptLine } from '../../../shared/approvalReceipts';
 import { sessionIsUnread } from '../../../shared/sessionUnread';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { registerNotifyHandlers } from './notify';
+import { registerPanelHandlers } from './panels';
+import { registerRunpaneHandlers } from './runpane';
+import { registerSessionHandlers } from './session';
 import { submitChatTab } from './runpaneChatTabs';
 
 const AGENT = path.join(__dirname, '..', 'services', 'chatTabs', 'testing', 'scriptedAgent.mjs');
@@ -45,10 +57,12 @@ function silent<Service>(): Service {
  * A Session whose own agent is a chat tab, wired as the app wires it: Notify types owed answers when the tab
  * goes idle, and it listens before the recorder that keeps the Session's activity (daemon/bootstrap.ts).
  */
-async function startPane() {
+async function startPane({ archiveCleanup = false } = {}) {
   const panes = new Map<string, Session>();
   const sessionManager = stub<SessionManager>(Object.assign(new EventEmitter(), {
     getSession: (id: string) => panes.get(id),
+    getAllSessions: () => [...panes.values()],
+    getProjectForSession: () => undefined,
     createSessionWithId: (id: string, name: string, worktreePath: string, prompt: string) => {
       const pane: Session = {
         id, name, worktreePath, prompt, status: 'stopped', createdAt: new Date(), lastActivity: new Date(), output: [], jsonMessages: [],
@@ -62,7 +76,15 @@ async function startPane() {
       return pane;
     },
     updateSession: () => undefined,
+    addSessionOutput: () => undefined,
+    archiveSession: async (id: string) => {
+      databaseService.archiveSession(id);
+      sessionManager.emit('session-deleted', { id });
+    },
     getProjectContext: () => null,
+    getProjectContextByProjectId: () => null,
+    getArchiveProcessPids: () => [],
+    runArchiveScript: async () => undefined,
     markSessionAsViewed: () => undefined,
   }));
   const configManager = new ConfigManager();
@@ -73,9 +95,16 @@ async function startPane() {
   const orchestrationSessionManager = new OrchestrationSessionManager(configManager, sessionManager, skillCacheManager);
   orchestrationSessionManager.attachChatTabs(getChatTabManager());
 
+  // How every Pane outside WSL is archived; without it, `sessions:delete` takes the WSL route.
+  const archiveCleanupManager = archiveCleanup ? new ArchiveCleanupManager(databaseService, sessionManager, new ArchiveProgressManager()) : undefined;
+
   const db = new Database(':memory:');
   const approvalStore = new ApprovalStore(db, 'mini');
   /** Notify and then the recorder, as each launch of Pane starts them. */
+  let commands: PaneCommandRegistry;
+  let agentCommands: PaneCommandRegistry;
+  let agentHost: AgentMessageHost;
+  let waker: SessionWakerHost;
   const launch = () => {
     const registry = new PaneCommandRegistry();
     registry.register('runpane:panels:submit', async (request) => {
@@ -86,6 +115,19 @@ async function startPane() {
       terminalPanelManager.emit('agent-status', { panelId: id, sessionId: panel.sessionId, state: 'working', reason: null });
       return { ok: true };
     });
+    const services = stub<AppServices>({
+      configManager, sessionManager, databaseService, orchestrationSessionManager, archiveProgressManager: undefined, archiveCleanupManager,
+      gitStatusManager: stub<AppServices['gitStatusManager']>({ clearSessionCache: () => undefined }),
+      runCommandManager: stub<AppServices['runCommandManager']>({ stopRunCommands: async () => undefined, getArchiveProcessPids: () => [], retireRunCommandsForArchive: async () => undefined }),
+    });
+    registerPanelHandlers(ipcMain, services, registry);
+    registerSessionHandlers(ipcMain, services, registry);
+    commands = registry;
+    // What agents use (`runpane panels submit` and `resume`), as the app registers it.
+    agentCommands = new PaneCommandRegistry();
+    registerRunpaneHandlers(ipcMain, services, agentCommands);
+    agentHost = createAgentMessageHost(services, agentCommands);
+    waker = createSessionWakerHost(services, agentCommands, orchestrationSessionManager);
     const started = registerNotifyHandlers(ipcMain, { configManager, sessionManager, getMainWindow: () => null, databaseService, approvalStore, orchestrationSessionManager }, registry);
     setupEventListeners(stub<AppServices>({
       sessionManager, orchestrationSessionManager, claudeCodeManager: silent(), runCommandManager: silent(), gitStatusManager: silent(),
@@ -111,7 +153,23 @@ async function startPane() {
     db.close();
   });
   return {
-    chat, panelId, queue: () => notify.queue, record, texts, sessions: orchestrationSessionManager, sessionPaneId: created.internalSession.id,
+    chat, panelId, agents: () => ({ commands: agentCommands, host: agentHost, waker }), queue: () => notify.queue, relaunch: () => { notify = launch(); },
+    /** Notify stops before the chats do, as when Pane quits. */
+    quit: async () => { notify.dispose(); terminalPanelManager.removeAllListeners(); await chat.stopAll(); },
+    /** Only a worker's chat can be closed; a Session's own tab is permanent. */
+    closable: () => panelManager.updatePanel(panelId, { metadata: { ...panelManager.getPanel(panelId)!.metadata, permanent: false } }),
+    /** The app's own commands for closing the tab and archiving its Pane. */
+    closeTab: () => commands.invoke('panels:delete', [panelId]),
+    archivePane: () => commands.invoke('sessions:delete', [created.internalSession.id]),
+    /** The tabs end after `archivePane` returns, on the archive route that has an archiveCleanupManager. */
+    archived: () => archiveCleanupManager?.stop(),
+    /** The tab's agent asks with a `notify` call that is still open; `resume` is its next `--resume`. */
+    call: (id: string) => notify.queue.ask({ question: { ui: 'ask', title: `${id}: go on?` }, source, id }),
+    resume: (id: string) => notify.queue.ask({ resume: id, source }),
+    /** The person types words on the card, which go to its reader rather than straight back as the answer. */
+    reply: (id: string, text: string) => notify.queue.run({ type: 'answer', id, answer: { picks: [], text } }),
+    /** Both answers as the person sees them: what the card says, and whether it offers Copy answer. */
+    receipts: () => notify.queue.snapshot().items.map(item => `${receiptLine(item)}${canCopyAnswer(item) ? ' [Copy answer]' : ''}`), record, texts, sessions: orchestrationSessionManager, sessionPaneId: created.internalSession.id,
     say: (text: string) => chat.send(panelId, { operationId: `say-${text}`, text }),
     /** Cards the tab asked and nobody waits on any more, so their answers are typed into it. */
     ask: (...ids: string[]) => { for (const id of ids) notify.queue.addWorkerQuestion({ id, question: `${id}: go on?`, source, at: Date.now() }); },
@@ -226,32 +284,212 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       pane.say('hold 30');
       const send = vi.spyOn(pane.chat, 'send');
       pane.answer('Q-1', 'Q-2');
-      await pane.chat.close(pane.panelId);
-      // Only a worker's chat can be closed; a Session's own tab is permanent.
-      await panelManager.updatePanel(pane.panelId, { metadata: { ...panelManager.getPanel(pane.panelId)!.metadata, permanent: false } });
-      await panelManager.deletePanel(pane.panelId);
+      await pane.closable();
+      expect(await pane.closeTab()).toEqual({ success: true });
       terminalPanelManager.emit('agent-status', { panelId: pane.panelId, sessionId: pane.sessionPaneId, state: 'idle', reason: null });
       await expect.poll(() => pane.queue().snapshot().items.map(item => item.undelivered?.reason), POLL).toEqual(['its tab closed', 'its tab closed']);
       pane.queue().sweep();
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('the tab\'s close starts inside the idle event: no answer is sent twice, and none is left owed', { timeout: 60_000 }, async () => {
+    const LOST = 'Answered by Autopilot · because D-1 · not delivered to the orchestrator: its tab closed [Copy answer]';
+
+    it.each([
+      { what: 'the tab closes', when: 'while its agent ends', end: 'closeTab' as const },
+      { what: 'the tab closes', when: 'after its agent ended, before the tab is removed', end: 'closeTab' as const },
+      { what: 'its Pane is archived', when: 'while its agent ends', end: 'archivePane' as const },
+      { what: 'its Pane is archived', when: 'after its agent ended, before the tab is removed', end: 'archivePane' as const },
+    ])('$what, and Notify tries its answers $when: each says so, also after a restart', { timeout: 60_000 }, async ({ when, end }) => {
+      const pane = await startPane();
+      pane.ask('Q-1', 'Q-2');
+      pane.say('hold 30');
+      pane.answer('Q-1', 'Q-2');
+      await pane.closable();
+      const started = vi.spyOn(pane.chat, 'ensure');
+      // Tried from inside the close itself, so no timer decides whether it lands there.
+      let tried = 0;
+      const tryNow = async () => { tried += 1; pane.queue().sweep(); await new Promise(resolve => setTimeout(resolve, 20)); };
+      if (when === 'while its agent ends') {
+        const stop = ChatTabRuntime.prototype.stop;
+        vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) { await tryNow(); await stop.call(this); });
+      } else {
+        const remove = end === 'closeTab' ? 'deletePanel' as const : 'cleanupSessionPanelsInMemory' as const;
+        const removing = panelManager[remove].bind(panelManager);
+        vi.spyOn(panelManager, remove).mockImplementationOnce(async id => { await tryNow(); await removing(id); });
+      }
+      expect(await pane[end]()).toMatchObject({ success: true });
+      expect(tried).toBe(1);
+      // The app's own sweep after a tab or Pane goes: nothing here asks for one.
+      await expect.poll(() => pane.receipts(), POLL).toEqual([LOST, LOST]);
+      expect(started).not.toHaveBeenCalled();
+      await pane.quit();
+      pane.relaunch();
+      pane.queue().sweep();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(pane.receipts()).toEqual([LOST, LOST]);
+    });
+
+    it('its Pane is archived the usual way: its tab is held from before its agent ends until its panel is released, and each answer says so', { timeout: 60_000 }, async () => {
+      const pane = await startPane({ archiveCleanup: true });
+      pane.ask('Q-1', 'Q-2');
+      pane.say('hold 30');
+      pane.answer('Q-1', 'Q-2');
+      const started = vi.spyOn(pane.chat, 'ensure');
+      const steps: string[] = [];
+      const step = (name: string) => { steps.push(`${name}: ${pane.chat.isClosing(pane.panelId) ? 'held' : 'not held'}, agent ${pane.chat.isRunning(pane.panelId) ? 'running' : 'gone'}`); pane.queue().sweep(); };
+      const stop = ChatTabRuntime.prototype.stop;
+      vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) { step('ending the agent'); await stop.call(this); steps.push('agent ended'); });
+      const release = panelManager.cleanupSessionPanelsInMemory.bind(panelManager);
+      vi.spyOn(panelManager, 'cleanupSessionPanelsInMemory').mockImplementation(async id => { step('releasing the panel'); await release(id); });
+      expect(await pane.archivePane()).toEqual({ success: true });
+      await pane.archived();
+      expect(steps).toEqual(['ending the agent: held, agent gone', 'agent ended', 'releasing the panel: held, agent gone']);
+      expect(pane.chat.isClosing(pane.panelId)).toBe(false);
+      await expect.poll(() => pane.receipts(), POLL).toEqual([LOST, LOST]);
+      expect(started).not.toHaveBeenCalled();
+    });
+
+    const MINE = LOST.replace('Autopilot · because D-1', 'you');
+    /** All a call gets from a closing tab: no answer and no reply, and nothing that has the agent ask again. */
+    const ENDED = { unavailable: expect.stringContaining('This tab is closing'), next: expect.stringContaining("don't ask again") };
+
+    it.each([
+      { what: 'an answer', end: 'closeTab' as const, receipt: LOST },
+      { what: 'an answer', end: 'archivePane' as const, receipt: LOST },
+      { what: 'a typed reply', end: 'closeTab' as const, receipt: MINE },
+      { what: 'a typed reply', end: 'archivePane' as const, receipt: MINE },
+    ])('$what arrives during $end while the agent\'s notify call is still open: the call does not take it, and the card says so', { timeout: 60_000 }, async ({ what, end, receipt }) => {
+      const pane = await startPane();
+      await pane.closable();
+      const call = pane.call('Q-1');
+      let resumed: unknown;
+      const stop = ChatTabRuntime.prototype.stop;
+      vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) {
+        if (what === 'an answer') pane.answer('Q-1');
+        else pane.reply('Q-1', 'Yes, but only today');
+        // The ending agent may call again before it goes.
+        resumed = await pane.resume('Q-1');
+        await stop.call(this);
+      });
+      expect(await pane[end]()).toMatchObject({ success: true });
+      await expect.poll(() => { pane.queue().sweep(); return pane.receipts(); }, POLL).toEqual([receipt]);
+      expect(await call).toEqual(ENDED);
+      expect(resumed).toEqual(ENDED);
+      if (what === 'a typed reply') expect(pane.queue().snapshot().items[0].answerSummary).toBe('Yes, but only today');
+    });
+
+    it.each(['an answer', 'a typed reply'])('%s arrives while the call is open and the tab closes, and the close fails: it is typed into the tab, once, and no call gets it', { timeout: 60_000 }, async (what) => {
+      const pane = await startPane();
+      await pane.closable();
+      const call = pane.call('Q-1');
+      let resumed: unknown;
+      vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => {
+        if (what === 'an answer') pane.answer('Q-1');
+        else pane.reply('Q-1', 'Yes, but only today');
+        resumed = await pane.resume('Q-1');
+        throw new Error('disk full');
+      });
+      expect(await pane.closeTab()).toEqual({ success: false, error: 'disk full' });
+      expect(await call).toEqual(ENDED);
+      expect(resumed).toEqual(ENDED);
+      await pane.quiet(1);
+      expect(pane.typed()).toEqual(['Q-1']);
+      expect(pane.queue().snapshot().items[0].delivered?.via).toBe('tab');
+    });
+
+    it('its Pane was archived before Pane restarted: no agent starts there, and the answer says so', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      pane.ask('Q-1');
+      pane.say('hold 30');
+      pane.answer('Q-1');
+      // Pane quit right after the archive was saved: the answer is still owed at the next start.
+      await pane.quit();
+      databaseService.archiveSession(pane.sessionPaneId);
+      const send = vi.spyOn(pane.chat, 'send');
+      pane.relaunch();
+      pane.queue().sweep();
+      await expect.poll(() => pane.receipts(), POLL).toEqual([LOST]);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('another agent and Auto-continue write to the tab while it closes: each is refused and told why', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      await pane.closable();
+      const { commands, host, waker } = pane.agents();
+      const db = new Database(':memory:');
+      const store = new AgentMessageStore(db);
+      const messages = new AgentMessageService(store, host);
+      // The tab asked another agent something, and the reply comes back to it.
+      const nobody = { panelId: null, paneId: null, sessionId: null, name: 'another agent', orchestrator: false };
+      const asked = store.create({ kind: 'message', sender: { ...nobody, name: 'worker', panelId: pane.panelId, paneId: pane.sessionPaneId }, receiver: nobody, body: 'Ready?', state: 'sending', now: Date.now() });
+      const CLOSING = expect.objectContaining({ code: 'CHAT_TAB_CLOSING', next: expect.any(String) });
+      const refusals: unknown[] = [];
+      let replied: Awaited<ReturnType<AgentMessageService['reply']>> | undefined;
+      let typed: string | undefined;
+      const removing = panelManager.deletePanel.bind(panelManager);
+      vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async id => {
+        for (const act of [
+          () => commands.invoke('runpane:panels:submit', [{ panelId: id, input: 'hello', source: 'agent', expectReport: false }]),
+          () => commands.invoke('runpane:panels:resume', [{ panelId: id }]),
+          () => waker.resumePanel(id),
+        ]) refusals.push(await act().then(() => 'accepted', error => error));
+        typed = await waker.typeIntoTab(id, 'Workers have news', () => true);
+        replied = await messages.reply({ to: asked.number, body: 'Yes', callerPanelId: undefined });
+        await removing(id);
+      });
+      expect(await pane.closeTab()).toEqual({ success: true });
+      expect(refusals).toEqual([CLOSING, CLOSING, CLOSING]);
+      expect(typed).toBe('busy');
+      expect(replied?.delivery).toBe('queued');
+      await messages.flush();
+      expect(messages.show(asked.number).replies).toEqual([expect.objectContaining({ state: 'undelivered', undeliveredReason: 'its tab closed' })]);
+      db.close();
+    });
+
+    it('another agent writes to a chat tab whose Pane is archived, before and after its agent ends: refused and told why', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      const { commands } = pane.agents();
+      // Archiving saves the Pane as archived first, and ends its tabs a moment later.
+      databaseService.archiveSession(pane.sessionPaneId);
+      const write = () => Promise.all([
+        commands.invoke('runpane:panels:submit', [{ panelId: pane.panelId, input: 'hello', source: 'agent', expectReport: false }]),
+        commands.invoke('runpane:panels:resume', [{ panelId: pane.panelId }]),
+      ].map(attempt => attempt.then(() => 'accepted', error => error)));
+      const ARCHIVED = expect.objectContaining({ code: 'ERR_RUNPANE_PANE_ARCHIVED', next: expect.any(String) });
+      const send = vi.spyOn(pane.chat, 'send');
+      // Its agent still runs, so `resume` starts nothing and only says so.
+      expect(await write()).toEqual([ARCHIVED, 'accepted']);
+      await pane.chat.stopSession(pane.sessionPaneId, async () => undefined);
+      expect(await write()).toEqual([ARCHIVED, ARCHIVED]);
+      expect(send.mock.results.map(result => result.type)).toEqual(['throw', 'throw']);
+      expect(pane.chat.isRunning(pane.panelId)).toBe(false);
+    });
+
+    it('closing the tab fails: the answers are typed into it after all', { timeout: 60_000 }, async () => {
+      const pane = await startPane();
+      pane.ask('Q-1', 'Q-2');
+      pane.say('hold 30');
+      pane.answer('Q-1', 'Q-2');
+      await pane.closable();
+      vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => { pane.queue().sweep(); throw new Error('disk full'); });
+      expect(await pane.closeTab()).toEqual({ success: false, error: 'disk full' });
+      // No sweep is asked for: the tab says it is idle again.
+      await expect.poll(() => `${pane.answered().join()} ${pane.chat.view(pane.panelId).status}`, POLL).toBe('Q-1,Q-2 idle');
+    });
+
+    it('the tab\'s close starts inside the idle event: nothing is sent, and each answer says so', { timeout: 60_000 }, async () => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
       pane.say('hold 1');
-      await panelManager.updatePanel(pane.panelId, { metadata: { ...panelManager.getPanel(pane.panelId)!.metadata, permanent: false } });
+      await pane.closable();
       const send = vi.spyOn(pane.chat, 'send');
       pane.answer('Q-1', 'Q-2');
-      let closing: Promise<void> | undefined;
-      pane.betweenIdleAndSend(() => { closing = pane.chat.close(pane.panelId).then(() => panelManager.deletePanel(pane.panelId)); });
+      let closing: Promise<unknown> | undefined;
+      pane.betweenIdleAndSend(() => { closing = pane.closeTab(); });
       await expect.poll(() => closing !== undefined, POLL).toBe(true);
-      await closing;
-      const owed = () => pane.queue().snapshot().items.filter(item => !item.delivered && !item.undelivered).map(item => item.id);
-      await expect.poll(() => { pane.queue().sweep(); return owed(); }, POLL).toEqual([]);
-      await new Promise(resolve => setTimeout(resolve, 300));
-      const sent = send.mock.calls.map(([, message]) => /Q-\d/u.exec(message.text)?.[0]);
-      expect(sent).toEqual([...new Set(sent)]);
+      expect(await closing).toEqual({ success: true });
+      await expect.poll(() => { pane.queue().sweep(); return pane.receipts(); }, POLL).toEqual([LOST, LOST]);
+      expect(send).not.toHaveBeenCalled();
     });
 
     it('the tab is already gone when Notify hears its idle: nothing is sent, and each answer says so', { timeout: 60_000 }, async () => {

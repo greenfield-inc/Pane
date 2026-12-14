@@ -8,6 +8,7 @@ import { describeUpload } from '../../utils/hostUpload';
 import { bulletKey, typeBulletEdit } from '../chatTab/composerBullets';
 import { ChatDictationNote, ChatDictationPreview, DictationControls, DictationRecording, dictationPlaceholder, hasDictationWords, usePanelDictation } from '../dictation/DictationMic';
 import { ComposerTooltip } from '../agentChat/ComposerTooltip';
+import { ImagePreview } from '../agentChat/ComposerAttachments';
 import { APPROVAL_COLUMN } from './approvalDom';
 import type { ReplyAttachments } from './replyAttachments';
 import { replyBoxId } from './useApprovalReply';
@@ -108,9 +109,10 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
           <div className="chat-shelf" data-testid="approval-attachments">
             {attach?.attachments.map((attachment) => {
               const copying = !attachment.path;
+              const image = attachment.file.type.startsWith('image/');
               return (
-                <span key={attachment.id} className="chat-attachment" data-kind="file" aria-busy={copying} data-testid="approval-attachment">
-                  <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>
+                <span key={attachment.id} className="chat-attachment" data-kind={image ? 'image' : 'file'} aria-busy={copying} data-testid="approval-attachment">
+                  {image ? <ImagePreview file={attachment.file} /> : <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>}
                   <ComposerTooltip content={attachment.path ?? attachment.name}>
                     <span className="chat-attachment-name">{attachment.name}</span>
                   </ComposerTooltip>

@@ -12,6 +12,7 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
+import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { submitOnlyToAgent } from './runpane';
@@ -428,7 +429,8 @@ const CHAT_POLL_MS = 100;
  */
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { withBackgroundWork = false, wanted }: { withBackgroundWork?: boolean; wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
-  if (!panel) return 'gone';
+  // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
+  if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
   if (panel.type === 'chat') {
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
@@ -603,6 +605,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     askerPaneGone: (item) => (item.source.paneId && services.orchestrationSessionManager?.remoteMember?.(item.source.paneId)
       ? undefined
       : askerPaneGone(services.databaseService, item)),
+    askerClosing: ({ source }) => {
+      const panel = source.panelId ? panelManager.getPanel(source.panelId) : undefined;
+      if (!panel) return false;
+      return (panel.type === 'chat' && getChatTabManager().isClosing(panel.id)) || !!databaseService.getSession(panel.sessionId)?.archived;
+    },
     onAskersChanged: (listener) => {
       const stopPanels = panelManager.onPanelDeleted?.(listener);
       const manager = services.sessionManager;

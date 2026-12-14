@@ -831,3 +831,80 @@ describe('a chat whose run number goes back after Pane restarts', () => {
     expect(shown).not.toContain(5);
   });
 });
+
+describe('chat tab viewer after its host restarts or clears', () => {
+  /** Answers at most `most` reads and leaves later ones unanswered, so a viewer that reads without end fails instead of hanging. */
+  const capReads = (fake: ReturnType<typeof host>, most = 10) => {
+    const answer = fake.get.getMockImplementation()!;
+    fake.get.mockClear();
+    fake.get.mockImplementation((panelId, limit) => fake.get.mock.calls.length > most ? new Promise<ChatTabView>(() => undefined) : answer(panelId, limit));
+  };
+  /** A chat that showed live generation 5, whose host then restarted without starting its agent. */
+  const restarted = async () => {
+    const fake = host(2);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const close = viewer.subscribe(() => undefined);
+    await settle();
+    fake.state.generation = 5;
+    fake.emitState();
+    await settle();
+    expect(viewer.snapshot().view?.generation).toBe(5);
+    Object.assign(fake.state, { generation: 0, status: 'stopped' });
+    capReads(fake);
+    return { fake, viewer, close };
+  };
+
+  it('shows what a restarted host answers at generation 0 and stops reading', async () => {
+    const { fake, viewer } = await restarted();
+    await viewer.refresh();
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(viewer.snapshot().transcript?.generation).toBe(0);
+    expect(fake.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('does the same when a read-only device opens the chat again', async () => {
+    const { fake, viewer, close } = await restarted();
+    close();
+    viewer.setStartOnRead(false);
+    viewer.subscribe(() => undefined);
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(fake.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a chat that starts again at a generation lower than the old one', async () => {
+    const { fake, viewer } = await restarted();
+    await viewer.refresh();
+    await settle();
+    fake.get.mockClear();
+    Object.assign(fake.state, { generation: 3, status: 'idle' });
+    fake.emitState();
+    await settle();
+    fake.append();
+    expect(viewer.snapshot().view).toMatchObject({ generation: 3, status: 'idle' });
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
+    expect(fake.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('never replaces a newer live conversation with a read from before a restart or clear', async () => {
+    const fake = host(3);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    capReads(fake);
+    const release = fake.deferGet();
+    const reading = viewer.refresh();
+    Object.assign(fake.state, { generation: 2, revision: 0, messages: [] });
+    fake.emitState();
+    const shown: Array<number | undefined> = [];
+    viewer.subscribe(() => { shown.push(viewer.snapshot().view?.generation); });
+    release();
+    await reading;
+    await settle();
+    expect(shown).not.toContain(1);
+    expect(viewer.snapshot().view?.generation).toBe(2);
+    expect(ids(viewer)).toEqual([]);
+    expect(fake.get).toHaveBeenCalledTimes(2);
+  });
+});

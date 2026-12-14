@@ -12,6 +12,9 @@ const SETTLE_MS = 500;
 /** Scrolled less than this, about half a row, the list looks to be at its top, so a new row shows. */
 const AT_TOP = 40;
 
+/** How far a list can scroll. */
+const endOf = ({ contentLength, scrollLength }: LegendListState) => Math.max(0, contentLength - scrollLength);
+
 /** By list: the machine (or All) and the filter. Kept while the app runs. */
 const places = new Map<string, HomePlace>();
 
@@ -46,6 +49,8 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
   const order = JSON.stringify(keys);
 
   const save = (name: string, shown: readonly string[], offset: number, state: LegendListState) => {
+    // Emptied, it keeps its place for when its rows are back.
+    if (shown.length === 0) return;
     const place = placeAt(shown, offset, state.scrollLength, state.positionAtIndex);
     if (place) places.set(name, place);
     else places.delete(name);
@@ -124,13 +129,14 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     const atTop = (ref.current?.getState().scroll ?? 0) < AT_TOP;
     return held.current || list === undefined || before.list !== list || atTop ? new Set() : rowsThatStayed(before.keys, keys);
   };
-  /** Whether going by this row would scroll the list past its end, where an iPhone leaves it. */
+  /** Whether going by this row would scroll the list past its end, where an iPhone leaves it, or further past than a finger has pulled it. */
   const passesEnd = (key: string): boolean => {
     const state = ref.current?.getState();
     const was = positions.get(key);
     const now = state?.positionByKey(key);
-    if (!state || was === undefined || now === undefined || now <= was) return false;
-    return state.scroll + now - was > Math.max(0, state.contentLength - state.scrollLength) + 1;
+    if (!drawn || !state || was === undefined || now === undefined || now <= was) return false;
+    const pulled = Math.max(0, state.scroll - endOf(drawn));
+    return state.scroll + now - was > endOf(state) + pulled + 1;
   };
 
   // With none of its rows listed, the list starts at the top.
