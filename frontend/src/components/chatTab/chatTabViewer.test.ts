@@ -782,6 +782,27 @@ describe('earlier messages when the agent starts again', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('keeps what the agent suggests, and what the person does with it, while the earlier messages are read', async () => {
+    for (const then of ['kept', 'dismissed', 'withdrawn']) {
+      const { fake, viewer, say, startAgain } = await scrolled();
+      const history = fake.client.history;
+      let release: () => void = () => undefined;
+      fake.client.history = async (...args) => { const page = await history(...args); await new Promise<void>(resolve => { release = resolve; }); return page; };
+      await startAgain();
+      fake.state.promptSuggestion = 'Run the tests.';
+      say({ ...fake.view(0), transcript: undefined });
+      expect(viewer.snapshot().view?.promptSuggestion).toBe('Run the tests.');
+      if (then === 'dismissed') viewer.dismissPromptSuggestion();
+      if (then === 'withdrawn') { fake.state.promptSuggestion = undefined; say({ ...fake.view(0), transcript: undefined }); }
+      release();
+      await settle(); await settle(); await settle();
+      expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
+      expect(viewer.snapshot().transcript?.generation).toBe(2);
+      expect(viewer.snapshot().view?.promptSuggestion).toBe(then === 'withdrawn' ? undefined : 'Run the tests.');
+      expect(!!viewer.snapshot().suggestionDismissed).toBe(then === 'dismissed');
+    }
+  });
+
   it('takes nothing from a run that ended while its earlier messages were read', async () => {
     const { fake, viewer, startAgain } = await scrolled();
     const history = fake.client.history;
