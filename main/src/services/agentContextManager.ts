@@ -83,17 +83,22 @@ async function applyManagedAgentsMdSettingNow<P extends Pick<Project, 'path' | '
 /**
  * To-dos is removed: takes its paragraph out of the section Pane already published in each saved
  * repository. Nothing is published where there is none, and a section without the paragraph isn't touched.
+ * It takes its turn with the setting, so a section the setting takes out stays out.
  */
-export async function dropTodosFromManagedAgentsMd(
+export function dropTodosFromManagedAgentsMd(
   config: Pick<AppConfig, 'agentContext'>,
   projects: ReadonlyArray<Pick<Project, 'path' | 'wsl_enabled' | 'wsl_distribution'>>,
 ): Promise<void> {
+  settingQueue = settingQueue.then(() => dropTodosFromManagedAgentsMdNow(config, projects));
+  return settingQueue;
+}
+
+async function dropTodosFromManagedAgentsMdNow(...[config, projects]: Parameters<typeof dropTodosFromManagedAgentsMd>): Promise<void> {
   if (config.agentContext?.managedAgentsMd !== true) return;
   for (const project of projects) {
     try {
       const { filePath } = await findExistingAgentsFile(resolveProjectRoot(project));
-      const published = filePath ? (await fs.readFile(filePath, 'utf8')).split(PANE_AGENT_CONTEXT_START)[1]?.split(PANE_AGENT_CONTEXT_END)[0] : undefined;
-      if (published && /^To-dos:/m.test(published)) await ensureProjectAgentContext(project, config);
+      if (filePath) writeLeavingAlone(filePath, renderManagedAgentContextBlock(), owned => /^To-dos:/m.test(owned));
     } catch (error) {
       console.warn('[AgentContext] Could not take To-dos out of the Pane section for project; Pane tries again at the next start:', project.path, error);
     }
@@ -128,9 +133,9 @@ async function removeProjectAgentContext(root: string): Promise<AgentContextWrit
  * Writes or removes Pane's section; undefined when the file changed. A file Pane must leave alone
  * (a stray marker, not UTF-8) is a settled outcome, not a failure to retry at every launch.
  */
-function writeLeavingAlone(filePath: string, block: string[] | undefined): AgentContextWriteResult | undefined {
+function writeLeavingAlone(filePath: string, block: string[] | undefined, onlyOver?: (owned: string) => boolean): AgentContextWriteResult | undefined {
   try {
-    if (writeOwnedBlock(filePath, MARKERS, block)) return undefined;
+    if (writeOwnedBlock(filePath, MARKERS, block, { onlyOver })) return undefined;
     return block ? { changed: false, filePath } : { changed: false, filePath, skipped: 'disabled' };
   } catch (error) {
     if (!(error instanceof LeftAlone)) throw error;

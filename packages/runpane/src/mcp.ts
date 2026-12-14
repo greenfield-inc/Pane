@@ -170,6 +170,8 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
   // A toolset name that is unknown throws here.
   const allTools = buildMcpTools();
   const { toolsByName, rewrite, allTools: servedTools, listResult } = toolView(buildMcpTools(mcpContractWithoutTodos()), options, allTools);
+  // The tools that took a `todo` input before To-dos was removed: an agent that read the old list may still send it.
+  const tookTodo = new Set(allTools.filter((tool) => !isTodoCommand(tool.command) && tool.parameters.some((parameter) => parameter.flag === '--todo')).map((tool) => tool.name));
   // The docs ship with this build, so one read serves every request (Pane's endpoint serves many agents).
   let docs: ReturnType<typeof loadDocs> | undefined;
   const bundledDocs = () => (docs ??= loadDocs(undefined));
@@ -205,6 +207,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       } catch (error) {
         return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
+      if (tookTodo.has(tool.name)) delete input.todo;
       const named = decodeBoundary(ctx.mcpReq.envelope, clientInfoEnvelope)?.['io.modelcontextprotocol/clientInfo']?.name
         ?? server.getClientVersion()?.name;
       const client = named ? { name: named, waitsLong: LONG_WAIT_CLIENTS.test(named) } : options.clientFor?.(context?.authInfo) ?? { name: '', waitsLong: false };

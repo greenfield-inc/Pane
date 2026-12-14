@@ -28,7 +28,7 @@ import type {
   NotifyStripView,
   NotifyVersion,
 } from '../../../../shared/types/notify';
-import { mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
+import { isTodosOwnCard, mainTabLink, NOTIFY_CHANGED_CODE, NOTIFY_LINKS_MAX, NOTIFY_VERSIONS_MAX } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
 import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
@@ -2912,7 +2912,3 @@ function leaseLengthText(lengthMs: number): string {
   return hours >= 1 ? `${Math.round(hours * 10) / 10} hours` : `${Math.round(lengthMs / 60_000)} minutes`;
 }
 
-/** A card To-dos raised itself (a review, a stuck card, a requester question, a reminder), not a worker's linked question. */
-function isTodosOwnCard(item: NotifyItem): boolean {
-  return item.todo?.kind !== undefined;
-}

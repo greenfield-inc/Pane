@@ -15,8 +15,16 @@ search entry or web app page opens it, whatever a saved setting says.
 - **Agents are told so.** `runpane todos` and the `todos_*` MCP tools refuse with
   `TODOS_DISABLED` and change nothing. `--todo` on `report`, `notify` and `agents start` is
   accepted and ignored, so an agent that started earlier still gets its report, card or agent
-  through. The first start after the update takes the To-dos text out of Session folders, the
+  through. So is the `todo` input on the matching MCP tools. The first start after the update takes the To-dos text out of Session folders, the
   managed `AGENTS.md` section and Pane's skills.
+
+**`agents start --todo` from an older `runpane`.** The agent starts and gets its task, and the
+flag doesn't change the result or the exit code. That version also prints "Warning: the agent
+started, but T-n was not assigned to its tab" and suggests a `runpane todos assign` command;
+ignore it, since `todos` commands are refused. Don't run `agents start` again because of the
+warning, or because it exits 1: exit 1 with a `panelId` in the JSON output means the tab opened
+but the agent wasn't ready or may not have its task. Check that tab with
+`runpane agents status --panel <panelId>`.
 
 Start work in its own [Session](SESSIONS.md), and answer questions in
 [Approvals](PANE_NOTIFY.md).

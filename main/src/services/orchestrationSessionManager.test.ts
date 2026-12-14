@@ -1555,6 +1555,23 @@ describe('OrchestrationSessionManager', () => {
     expect(fs.statSync(fileOf(told.session.id)).mtimeMs).toBe(writtenAt);
   });
 
+  it('decides from Pane\'s own section: not the person\'s lines, nor a file reached through a link', async () => {
+    const fixture = createFixture();
+    const mine = await fixture.manager.create({ name: 'My own notes' });
+    const linked = await fixture.manager.create({ name: 'Linked' });
+    const fileOf = (id: string) => path.join(sessionWorkspacePath(id), 'AGENTS.md');
+    fs.appendFileSync(fileOf(mine.session.id), '\nI used to run runpane todos list.\n');
+    const elsewhere = path.join(sessionWorkspacePath(linked.session.id), 'elsewhere.md');
+    fs.renameSync(fileOf(linked.session.id), elsewhere);
+    fs.appendFileSync(elsewhere, '\nrunpane todos list\n');
+    fs.symlinkSync(elsewhere, fileOf(linked.session.id));
+
+    const seen: string[] = [];
+    await fixture.manager.refreshSessionInstructions(text => { seen.push(text); return false; });
+    expect(seen.some(text => text.includes('## Session behavior'))).toBe(true);
+    expect(seen.filter(text => text.includes('runpane todos'))).toEqual([]);
+  });
+
   it('saves the resumed conversation with the Session, so a tab created after an interrupted create still resumes it', async () => {
     const fixture = createFixture();
     const id = '0e5c1b2a-7d3f-4a69-9b84-3c2d1e0f9a87';

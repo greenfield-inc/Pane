@@ -8,7 +8,7 @@ import type { OrchestrationSessionRecord } from '../../../shared/types/orchestra
 import { keepSessionTidySection, todosSection } from './sessionTidyRules';
 import { APPROVALS_RULES } from './approvalsRules';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
-import { LeftAlone, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
+import { LeftAlone, readOwnedBlock, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
 import { withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
 import { autoContinuesTab } from './autoContinue/autoContinueFeature';
@@ -92,10 +92,12 @@ export function prepareSessionWorkspace(
   return cwd;
 }
 
-/** What the Session folder's AGENTS.md says now; empty when there is none to read. */
+/** Pane's own section of the Session folder's AGENTS.md; empty when there is none Pane may read. */
 export function sessionInstructionsNow(sessionId: string): string {
+  const cwd = sessionWorkspacePath(sessionId);
   try {
-    return fs.readFileSync(path.join(sessionWorkspacePath(sessionId), 'AGENTS.md'), 'utf8');
+    if (!fs.lstatSync(cwd).isDirectory()) return '';
+    return readOwnedBlock(path.join(cwd, 'AGENTS.md'), MARKERS) ?? '';
   } catch {
     return '';
   }

@@ -1002,6 +1002,20 @@ test('serves the core toolset by default, and named toolsets or read-only on req
   assert.ok(!readOnly.some((tool) => tool.name === 'panes_archive'));
 });
 
+test('an agent that still sends the retired todo input gets through, and only on the tools that had it', async () => {
+  const paneDir = todosOnPaneDir();
+  after(() => fs.rmSync(paneDir, { recursive: true, force: true }));
+  await withMcpClient(async (client) => {
+    const textOf = async (name, args) => JSON.stringify((await client.callTool({ name, arguments: args })).content);
+    // No Pane runs here, so a call that gets past its arguments stops at the connection.
+    for (const [name, args] of [['report', { state: 'ready' }], ['notify', { ui: 'info', title: 'Done' }], ['agents_start', { pane: 'p1', agent: 'claude', yes: true }]]) {
+      assert.doesNotMatch(await textOf(name, { ...args, todo: 'T-2' }), /Unknown argument|Invalid arguments/, name);
+      assert.match(await textOf(name, { ...args, todo: 'T-2', color: 'red' }), /Unknown argument\(s\) for \w+: color/, name);
+    }
+    assert.match(await textOf('panes_list', { todo: 'T-2' }), /Unknown argument\(s\) for panes_list: todo/);
+  }, { args: ['--toolsets', 'all'], env: { PANE_DIR: paneDir } });
+});
+
 // The Claude plugin serves `--toolsets plugin`, and a pinned plugin hands calls to whichever Pane
 // release is installed, so these hold on every release (Anthropic directory policy §2 and §5).
 test('the plugin toolset is core without the tools that reach other machines', async () => {

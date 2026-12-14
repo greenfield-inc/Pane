@@ -103,6 +103,15 @@ describe('agentContextManager', () => {
       expect(await fs.readFile(last.agentsFile, 'utf8')).toBe(last.without);
     });
 
+    it('never puts back a section taken out by turning publishing off at the same time', async () => {
+      const published = await Promise.all(Array.from({ length: 12 }, () => publishedWithTodos()));
+      await Promise.all([
+        dropTodosFromManagedAgentsMd(enabledConfig(), published),
+        applyManagedAgentsMdSetting(disabledConfig(), { all: () => published, active: () => null }),
+      ]);
+      for (const { agentsFile } of published) expect(await fs.readFile(agentsFile, 'utf8')).not.toContain(PANE_AGENT_CONTEXT_START);
+    });
+
     it('leaves the section alone while publishing is off', async () => {
       const { path: projectPath, agentsFile } = await publishedWithTodos();
       await dropTodosFromManagedAgentsMd(disabledConfig(), [{ path: projectPath }]);
