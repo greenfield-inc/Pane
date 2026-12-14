@@ -264,6 +264,27 @@ and file pickers open on that screen, and downloads save on this computer with a
 When this computer can't be reached, the last frame stays dimmed until it is back. A screen showing
 a computer on an older Pane keeps its own copy and says so.
 
+### Zoom
+
+The toolbar of a browser tab has zoom out, the page's zoom (click it for 100%) and zoom in, from
+100% to 800%. While the tab has focus, in its page or its toolbar, `⌘=`, `⌘-` and `⌘⇧0` (`Ctrl` on
+Windows and Linux) do the same, and a trackpad pinch over the page zooms about the pointer. Scroll
+to move around a zoomed page.
+
+Pane takes those keys before the page does, so on Windows and Linux a page never receives `Ctrl+=`,
+`Ctrl+-` or `Ctrl+Shift+0`. An editor or design tool that zooms with them has its own buttons, and a
+page that handles a pinch itself keeps it.
+
+The zoom enlarges what the page shows, as a pinch on a phone does, so it also enlarges a picture the
+page fits to the window's height. Each tab has its own; a new page starts at 100% and a reload keeps
+the zoom. `browser_click` lands on its ref at any zoom, and `browser_screenshot` shows the zoomed part
+unless it takes the full page.
+
+A streamed tab zooms on the computer that owns it, so every screen watching the page sees the zoom,
+and zooming from another screen takes over like any other input. With a phone in control the phone's
+layout sets the scale. When the owning computer runs a Pane from before zoom, the buttons are off and
+say so, and a pinch scrolls as before.
+
 ### Streaming to other screens
 
 The host serves each tab's page to other screens on its existing `/invoke` route (the device
@@ -282,11 +303,11 @@ tab's route), with no new port:
   window minimized) sends no frame or state reads until it shows again. Its last watch report
   says it is off screen, and the host keeps it, and the page size it set, for 15 seconds of
   silence, so a short switch to another app leaves the page as it was.
-- **Input** (`browser:input`). Mouse, wheel, touch, keys, text, navigation, dialog answers and
+- **Input** (`browser:input`). Mouse, wheel, touch, zoom, keys, text, navigation, dialog answers and
   files for the page's file picker, applied in order. It counts as yours: it takes over from an
   agent by the 750 ms rule and revokes its refs, and the page takes that screen's size. A click
   that opens a file picker sends it to that screen's own picker, never a dialog on the host.
-- **State** (`browser:view`). The address, title, loading, back and forward, who drives, the
+- **State** (`browser:view`). The address, title, loading, back and forward, the zoom, who drives, the
   agent's last click, the pointer shape, an open dialog or file picker, downloads and whether the
   tab is asleep. A read waits until something changes.
 

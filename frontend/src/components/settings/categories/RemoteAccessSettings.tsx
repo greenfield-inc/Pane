@@ -20,7 +20,7 @@ import { cn } from '../../../utils/cn';
 import { ipcErrorCode, ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { Dropdown } from '../../ui/Dropdown';
 import { Bone, Skeleton, LoadingStatus, useSkeletonHold } from '../../ui/Skeleton';
-import { computerRelayId } from '../../../../../shared/types/remoteComputers';
+import { computerRelayId, linkMark } from '../../../../../shared/types/remoteComputers';
 import { relayCarrier } from '../../../utils/relayCarrier';
 import type { RemoteDaemonClientRecord } from '../../../../../shared/types/remoteDaemon';
 import { RELAY_DEVICE_COMMANDS, type RelayStatus } from '../../../../../shared/types/relay';
@@ -256,6 +256,8 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
                     onReorder={(routeIds) => (machine.computer ? reorder(machine.computer.id, routeIds) : Promise.resolve(null))}
                     onSetMine={(mine) => (machine.computer ? setMine(machine.computer.id, mine) : Promise.resolve(null))}
                     tailscaleSignedOut={tailscaleSignedOut}
+                    loginAllowed={!machines.some((other) => other.computer?.mineOverride === false)}
+                    linkMark={machine.computer ? linkMark(machine.computer, controller.config.host.clients) : 'none'}
                     onUnlink={() => unlink(machine)}
                     onDetails={() => onOpenMachine(machine.id)}
                     localDetail={machine.kind === 'local'

@@ -5,6 +5,7 @@ import Animated, { cancelAnimation, Easing, makeMutable, useAnimatedStyle, useRe
 import { Focusable } from '@/features/controller/Focusable';
 import { initials } from '@/features/layout/railRecent';
 import type { Machine } from '@/features/machines/machines';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import type { SwipeRowActions } from '@/features/panes/rowGestures';
 import { useTheme, withAlpha } from '@/theme';
@@ -122,7 +123,7 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
   );
   return (
     <Focusable onActivate={onOpen}>
-      {swipe ? <RowShape value={SQUARE}><SwipeRow testIDPrefix="session" id={row.session.id} {...swipe}>{content}</SwipeRow></RowShape> : content}
+      {swipe ? <RowShape value={SQUARE}><SwipeRow testIDPrefix="session" id={row.session.id} {...swipe}>{content}</SwipeRow></RowShape> : <RowTouch>{content}</RowTouch>}
     </Focusable>
   );
 }

@@ -11,7 +11,8 @@ import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, 
 const NOW = new Date(2026, 11, 12, 14, 0).getTime();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-type Extra = Partial<OrchestrationSessionRecord> & { latestMessage?: unknown; panes?: string[] };
+// Any `latestMessage`, odd ones included, whether or not the shared type has the field yet.
+type Extra = Partial<Omit<OrchestrationSessionRecord, 'latestMessage'>> & { latestMessage?: unknown; panes?: string[] };
 const session = (id: string, name: string, { panes = [], ...extra }: Extra = {}) => ({
   id, name, internalSessionId: `chat-${id}`, createdAt: ago(600), updatedAt: ago(600), associations: panes.map(paneId => ({ paneId })), ...extra,
 } as unknown as OrchestrationSessionRecord);
