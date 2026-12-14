@@ -131,6 +131,18 @@ describe('an open text file', () => {
     expect(again.get()).toMatchObject({ unsaved: false, problem: null });
   });
 
+  it('offers text left by an earlier editor when the file has its words but more was changed or damaged', async () => {
+    const left = { id: 3, kind: 'unsaved' as const, base: FILE, content: FILE.replace('one', 'typed') };
+    const studio = computer({ content: 'typed\ntwo\nur\nfive\n', kept: [left] });
+    const text = await open(studio.host);
+    await text.refresh();
+    expect(text.get()).toMatchObject({ content: left.content, unsaved: true, problem: { message: expect.stringContaining('earlier edit') } });
+    studio.read = { ...studio.read, content: left.content };
+    await text.refresh();
+    expect(text.get()).toMatchObject({ content: left.content, unsaved: false, problem: null });
+    expect(studio.writes).toEqual([]);
+  });
+
   it('asks before it saves over a file that came back while its text waited here', async () => {
     const studio = computer({ success: false, content: undefined, missing: true, kept: [{ id: 3, kind: 'unsaved', base: FILE, content: 'one\ntwo\nTHREE\n' }] });
     const text = await open(studio.host);

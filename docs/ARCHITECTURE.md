@@ -198,7 +198,8 @@ which the editor takes in around whatever was typed meanwhile.
   computer is held in the window's own storage, under that computer. Each open
   editor holds its own text.
 - Opening or refreshing a file never writes it. An editor that opens a file shows the
-  newest text left for it, under a "Not saved" notice, and the file stays as it is
+  newest text left for it that the file doesn't match exactly, under a "Not saved"
+  notice, and the file stays as it is
   until the person saves, discards or types on. That save merges like any other. A
   broken-off save can't be told from another program's change, so when the result
   isn't exactly the text that was left, that text stays on offer ("Put mine back").

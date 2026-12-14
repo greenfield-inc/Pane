@@ -353,7 +353,8 @@ export class TextFiles {
 
   private offered(ref: TextFileRef, text: string): KeptVersion[] {
     return this.stored(ref).map(inLf).filter(version => {
-      if (version.kind !== 'unsaved' || mergeText(version.base, version.content, text).text !== text) return true;
+      // Exactly that text: a save that broke off can leave all its words in a file it damaged further on.
+      if (version.kind !== 'unsaved' || version.content !== text) return true;
       // That save did reach the file; Pane quit before it could say so.
       this.attempt(() => this.versions.close(ref.sessionId, version.id));
       return false;

@@ -361,10 +361,12 @@ describe('a save that fails', () => {
 
   const cutOff = (old: string, next: string, at: number) => Buffer.concat([Buffer.from(next).subarray(0, at), Buffer.from(old).subarray(at)]);
 
-  it('gives back exactly the stored text of a save that broke off, when the person asks for it', async () => {
-    const next = `typed first\n${BASE}`;
+  it.each([
+    ['in the typed words', `typed first\n${BASE}`, 15],
+    ['after all the typed words', BASE.replace('one', 'one typed'), 18],
+  ])('gives back exactly the stored text of a save that broke off %s, when the person asks for it', async (_name, next, at) => {
     await leftUnsaved(next, BASE);
-    const cut = cutOff(BASE, next, 15);
+    const cut = cutOff(BASE, next, at);
     await fs.writeFile(file, cut);
     const opened = await files.read(ref(), 'new');
     expect(opened).toMatchObject({ success: true, content: cut.toString(), kept: [{ kind: 'unsaved', base: BASE, content: next }] });

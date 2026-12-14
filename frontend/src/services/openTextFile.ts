@@ -89,7 +89,7 @@ export class OpenTextFile {
     this.base = toLf(this.raw);
     this.savesSafely = read.savesSafely === true;
     this.state = { content: this.base, unsaved: false, saving: false, problem: null, kept: offered(read.kept) };
-    if (left && (!read.success || lacks(this.base, left))) {
+    if (left && (!read.success || left.content !== this.base)) {
       // Saved from the text it was typed on, so the host merges it like any other save.
       this.base = left.base;
       this.set({ content: left.content, problem: read.missing ? { message: read.error ?? GONE, missing: true } : read.binary ? UNREADABLE : LEFT });
@@ -183,7 +183,7 @@ export class OpenTextFile {
     this.set({ kept: offered(read.kept) });
     const now = toLf(read.content);
     const waits = this.state.problem === LEFT || this.state.problem?.missing;
-    if (waits && lacks(now, { base: this.base, content: this.state.content })) {
+    if (waits && this.state.unsaved && this.state.content !== now) {
       this.set({ problem: LEFT });
       return;
     }
@@ -314,9 +314,6 @@ function readDrafts(draftKey: string): UnsavedText[] {
     return names.map(name => ({ ...decodeBoundary(JSON.parse(localStorage.getItem(name) ?? ''), unsavedTextSchema), writer: name.slice(draftName(draftKey, '').length) }));
   } catch { return []; }
 }
-
-/** Whether a save of `text` would change a file that says `file`. */
-const lacks = (file: string, { base, content }: UnsavedText) => mergeText(base, content, file).text !== file;
 
 /** The newest text to offer; text that never reached the file goes back into the editor instead. */
 function offered(kept: readonly KeptVersion[] | undefined): KeptVersion | null {
