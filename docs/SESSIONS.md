@@ -55,7 +55,10 @@ start their agent directly, as before; so does a new Session when Pane's own
 plugin isn't installed yet. Changing a Session's agent or launch command keeps it
 on Agent Farm. `chat-tab:profiles` lists the profiles a Session can start with on a
 computer (another machine reads it through `machines:read`); Pane's plain profiles
-are marked `hidden`.
+are marked `hidden`. A paired phone's New Session reads the profiles' pictures with
+`profiles:photos` (`plugin/profile` to an SVG data URL, at most 64 KB a picture), and the
+pinned profiles and the Start pinned default from `remote:pwa-affordances`
+(`pinnedProfiles`, `defaultSessionPinned`). Read only devices and glasses get none of these.
 
 With Profiles off, new Sessions start as on main: no new Session gets an
 `agentProfile`, `runpane sessions create` refuses one (`SESSION_PROFILE_UNSUPPORTED`),
