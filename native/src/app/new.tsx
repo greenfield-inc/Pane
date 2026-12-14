@@ -14,7 +14,7 @@ import { useMachines } from '@/features/machines/useMachines';
 import { newId } from '@/features/newSession/attempt';
 import { creatable, machineBlocked, machineDetail, reachable, startMachine } from '@/features/newSession/newMachine';
 import { newPaneDraft, NewPane } from '@/features/newSession/NewPane';
-import { BarButton } from '@/features/newSession/NewParts';
+import { BarButton, useTextSizeKey } from '@/features/newSession/NewParts';
 import { newBack, useNewDrafts, type NewPage } from '@/features/newSession/newDrafts';
 import { NewSession } from '@/features/newSession/NewSession';
 import { PickerSheet } from '@/features/newSession/PickerSheet';
@@ -112,6 +112,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
     setNewKind(next);
   };
   const started = session.text.trim().length > 0 || session.images.length > 0;
+  const textSize = useTextSizeKey();
   const { notice, retry } = useConnectionPresence();
   const shared = machine?.profile ? {
     machine: { ...machine, profile: machine.profile }, onPickMachine: () => setPickingMachine(true),
@@ -123,7 +124,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
       {/* A swipe back closes New: not while it creates, nor from a page of options, which Back leaves first. */}
       <Stack.Screen options={{ gestureEnabled: newBack(page, held) === 'close' }} />
       {page === 'main' ? (
-        <View style={styles.bar}>
+        <View key={textSize} style={styles.bar}>
           <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={held} onPress={() => router.back()} />
           <View style={styles.fill}>
             <Segments<NewKind> testIDPrefix="new-kind" selected={kind} onSelect={creating || dictating ? undefined : switchKind} items={[{ id: 'session', title: 'Session' }, { id: 'pane', title: 'Pane' }]} />

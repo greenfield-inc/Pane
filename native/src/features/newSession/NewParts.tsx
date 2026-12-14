@@ -1,6 +1,6 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
-import { useEffect, type ReactNode } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps } from 'react-native';
+import { Children, Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type TextInputProps } from 'react-native';
 
 import { useTheme } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
@@ -12,6 +12,20 @@ import type { Machine } from '../machines/machines';
 import type { MachineBlock } from './newMachine';
 
 /** The pieces New's Session and Pane sides share. */
+
+/** Text so large that a label and its value no longer fit side by side. */
+export const useLargeText = () => useTheme().uiScale * useWindowDimensions().fontScale > 1.4;
+
+/**
+ * A key that changes with the phone's text size, to draw text again: text already on screen keeps
+ * the height of its old size, and is cut to slivers. `held` waits, for what a redraw would end.
+ */
+export function useTextSizeKey(held = false): number {
+  const { fontScale } = useWindowDimensions();
+  const [drawnAt, setDrawnAt] = useState(fontScale);
+  if (!held && drawnAt !== fontScale) setDrawnAt(fontScale);
+  return drawnAt;
+}
 
 /** A round 44 pt button of a bar. */
 export function BarButton({ testID, label, ios, android, disabled, onPress }: { testID: string; label: string; ios: SFSymbol; android: AndroidSymbol; disabled?: boolean; onPress: () => void }) {
@@ -28,10 +42,11 @@ export function BarButton({ testID, label, ios, android, disabled, onPress }: { 
 }
 
 /** The scrolling part above the dock, or a page of options: one readable column on a wide screen. */
-export function NewScroll({ children, testID }: { children: ReactNode; testID?: string }) {
+export function NewScroll({ children, testID, ref, onContentSizeChange }: { children: ReactNode; testID?: string; ref?: Ref<ScrollView>; onContentSizeChange?: () => void }) {
+  const textSize = useTextSizeKey();
   return (
-    <ScrollView testID={testID} style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-      {children}
+    <ScrollView ref={ref} onContentSizeChange={onContentSizeChange} testID={testID} style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      <Fragment key={textSize}>{children}</Fragment>
     </ScrollView>
   );
 }
@@ -44,13 +59,14 @@ export function OptionsPage({ title, testID, onBack, action, children }: {
   action?: { title: string; onPress: () => void };
   children: ReactNode;
 }) {
+  const textSize = useTextSizeKey();
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => { onBack(); return true; });
     return () => back.remove();
   }, [onBack]);
   return (
     <View testID={testID} style={styles.fill}>
-      <View style={styles.bar}>
+      <View key={textSize} style={styles.bar}>
         <View style={styles.barSide}><BarButton testID="new-options-back" label="Back" ios="chevron.left" android="arrow_back" onPress={onBack} /></View>
         <Text variant="headline" accessibilityRole="header" numberOfLines={1} maxScale={1.3} style={styles.barTitle}>{title}</Text>
         <View style={[styles.barSide, styles.barEnd]}>
@@ -68,11 +84,12 @@ export function OptionsPage({ title, testID, onBack, action, children }: {
   );
 }
 
-/** A row that opens a picker, with what is picked. */
-export function PickRow({ testID, title, value, leading, disabled, onPress }: { testID: string; title: string; value: string; leading?: ReactNode; disabled?: boolean; onPress: () => void }) {
+/** A row that opens a picker, with what is picked. Without `onPress` it only says it: no arrow. */
+export function PickRow({ testID, title, value, leading, disabled, onPress }: { testID: string; title: string; value: string; leading?: ReactNode; disabled?: boolean; onPress?: () => void }) {
+  const stacked = useLargeText();
   return (
-    <Focusable enabled={!disabled} onActivate={onPress}>
-      <ListRow testID={testID} title={title} value={value} leading={leading} trailing="chevron" onPress={disabled ? undefined : onPress} />
+    <Focusable enabled={!disabled && !!onPress} onActivate={() => onPress?.()}>
+      <ListRow testID={testID} title={title} value={value} stacked={stacked} leading={leading} trailing={onPress ? 'chevron' : undefined} onPress={disabled ? undefined : onPress} />
     </Focusable>
   );
 }
@@ -81,7 +98,7 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   const { colors } = useTheme();
   return (
     <Focusable onActivate={() => onChange(!value)}>
-      <ListRow title={title} subtitle={detail} subtitleLines={0} trailing={(
+      <ListRow title={title} titleLines={0} subtitle={detail} subtitleLines={0} trailing={(
         <Switch testID={testID} accessibilityLabel={title} value={value} onValueChange={onChange} trackColor={{ true: colors.accent, false: undefined }} />
       )} />
     </Focusable>
@@ -128,12 +145,13 @@ export function BlockedNote({ block, onRetry }: { block: MachineBlock; onRetry: 
 /** One of the picks above the main action: what it is now, and a way to change it. */
 export function PickChip({ testID, label, name, leading, disabled, onPress }: { testID: string; label: string; name: string; leading: ReactNode; disabled: boolean; onPress: () => void }) {
   const { colors } = useTheme();
+  const large = useLargeText();
   return (
     <Focusable enabled={!disabled} onActivate={onPress} style={styles.chipFrame}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${label}, ${name}`} accessibilityState={{ disabled }} disabled={disabled} hitSlop={4} onPress={onPress}
         style={({ pressed }) => [styles.chip, { backgroundColor: pressed ? colors.surfacePressed : colors.surfaceRaised, opacity: disabled ? 0.5 : 1 }]}>
         {leading}
-        <Text variant="callout" numberOfLines={1} style={styles.chipText}>{name}</Text>
+        <Text variant="callout" numberOfLines={large ? 0 : 1} style={styles.chipText}>{name}</Text>
         <Icon ios="chevron.down" android="expand_more" size={13} />
       </Pressable>
     </Focusable>
@@ -147,13 +165,30 @@ export function MachineChip({ machine, disabled, onPress }: { machine: Machine; 
   );
 }
 
-/** The bottom of New: the picks, why it can't go yet, and the main action. It rides above the keyboard. */
-export function Dock({ picks, children }: { picks: ReactNode; children: ReactNode }) {
+/**
+ * New's main page: what scrolls, and under it the picks, why it can't go yet (`notes`) and the main
+ * action, which ride above the keyboard. In large text the picks and notes would leave the page no
+ * room, so they scroll at its end; a note is scrolled to, so it is seen. `held`: the action is busy
+ * with something a redraw would end.
+ */
+export function NewLayout({ testID, children, picks, notes, held, action }: { testID?: string; children: ReactNode; picks: ReactNode; notes?: ReactNode; held?: boolean; action?: ReactNode }) {
+  const large = useLargeText();
+  const textSize = useTextSizeKey();
+  const actionTextSize = useTextSizeKey(held);
+  const scroll = useRef<ScrollView>(null);
+  const hasNotes = Children.toArray(notes).length > 0;
+  const above = <View key={textSize} style={styles.above}><View style={styles.picks}>{picks}</View>{notes}</View>;
   return (
-    <View style={styles.dock}>
-      <View style={styles.picks}>{picks}</View>
-      {children}
-    </View>
+    <>
+      <NewScroll testID={testID} ref={scroll} onContentSizeChange={() => { if (large && hasNotes) scroll.current?.scrollToEnd(); }}>
+        {children}
+        {large ? above : null}
+      </NewScroll>
+      <View style={styles.dock}>
+        {large ? null : above}
+        <Fragment key={`action-${actionTextSize}`}>{action}</Fragment>
+      </View>
+    </>
   );
 }
 
@@ -175,6 +210,7 @@ const styles = StyleSheet.create({
   noteText: { flexDirection: 'row', gap: 8 },
   noteIcon: { paddingTop: 2 },
   dock: { width: '100%', maxWidth: SHEET_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6, gap: 8 },
+  above: { gap: 8 },
   // Picks that no longer fit side by side stack.
   picks: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chipFrame: { flexShrink: 1, maxWidth: '100%' },

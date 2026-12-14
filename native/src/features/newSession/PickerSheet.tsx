@@ -1,12 +1,13 @@
 import { LegendList } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
+import { useLargeText, useTextSizeKey } from './NewParts';
 
 interface PickerOption {
   key: string;
@@ -44,6 +45,7 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
   const theme = useTheme();
   const { colors } = theme;
   const { height, fontScale } = useWindowDimensions();
+  const textSize = useTextSizeKey();
   const [query, setQuery] = useState('');
   const close = () => {
     setQuery('');
@@ -59,53 +61,56 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
   const full = rows.reduce((sum, row) => sum + ('heading' in row ? HEADING : ROW) * scale, 0);
   return (
     <ComposerSheet visible={visible} onClose={close} testID={testID}>
-      <Text variant="headline" accessibilityRole="header" style={styles.title}>{title}</Text>
-      {search ? (
-        <View style={[styles.search, { backgroundColor: colors.surfaceRaised, borderRadius: theme.radius.lg }]}>
-          <Icon ios="magnifyingglass" android="search" size={16} />
-          <TextInput
-            testID={`${testID}-search`}
-            accessibilityLabel={search.placeholder}
-            value={query}
-            onChangeText={setQuery}
-            placeholder={search.placeholder}
-            placeholderTextColor={colors.textMuted}
-            selectionColor={colors.accent}
-            autoCapitalize="none"
-            autoCorrect={false}
-            // No lineHeight: iOS draws a field's text low with one, and cuts its bottom off.
-            style={[theme.typography.body, styles.searchInput, { lineHeight: undefined, color: colors.text }]}
+      <Fragment key={textSize}>
+        <Text variant="headline" accessibilityRole="header" style={styles.title}>{title}</Text>
+        {search ? (
+          <View style={[styles.search, { backgroundColor: colors.surfaceRaised, borderRadius: theme.radius.lg }]}>
+            <Icon ios="magnifyingglass" android="search" size={16} />
+            <TextInput
+              testID={`${testID}-search`}
+              accessibilityLabel={search.placeholder}
+              value={query}
+              onChangeText={setQuery}
+              placeholder={search.placeholder}
+              placeholderTextColor={colors.textMuted}
+              selectionColor={colors.accent}
+              autoCapitalize="none"
+              autoCorrect={false}
+              // No lineHeight: iOS draws a field's text low with one, and cuts its bottom off.
+              style={[theme.typography.body, styles.searchInput, { lineHeight: undefined, color: colors.text }]}
+            />
+          </View>
+        ) : null}
+        {rows.length > 0 ? (
+          <LegendList
+            testID={`${testID}-list`}
+            data={rows}
+            extraData={selected}
+            keyExtractor={row => row.key}
+            estimatedItemSize={ROW}
+            keyboardShouldPersistTaps="handled"
+            // A list in a sheet needs a set height.
+            style={[styles.list, { height: Math.min(full, height * 0.5) }]}
+            renderItem={({ item }) => ('heading' in item
+              ? <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
+              : <Option testID={`${testID}-${item.option.key}`} option={item.option} selected={item.option.key === selected} onPress={() => {
+                void Haptics.selectionAsync();
+                onPick(item.option.key);
+                close();
+              }} />)}
           />
-        </View>
-      ) : null}
-      {rows.length > 0 ? (
-        <LegendList
-          testID={`${testID}-list`}
-          data={rows}
-          extraData={selected}
-          keyExtractor={row => row.key}
-          estimatedItemSize={ROW}
-          keyboardShouldPersistTaps="handled"
-          // A list in a sheet needs a set height.
-          style={[styles.list, { height: Math.min(full, height * 0.5) }]}
-          renderItem={({ item }) => ('heading' in item
-            ? <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
-            : <Option testID={`${testID}-${item.option.key}`} option={item.option} selected={item.option.key === selected} onPress={() => {
-              void Haptics.selectionAsync();
-              onPick(item.option.key);
-              close();
-            }} />)}
-        />
-      ) : (
-        <Text testID={`${testID}-empty`} variant="subhead" tone="secondary" style={styles.note}>{needle ? `Nothing matches “${query.trim()}”.` : empty ?? ''}</Text>
-      )}
-      {typeof footer === 'string' ? <Text testID={`${testID}-note`} variant="footnote" tone="muted" style={styles.note}>{footer}</Text> : footer}
+        ) : (
+          <Text testID={`${testID}-empty`} variant="subhead" tone="secondary" style={styles.note}>{needle ? `Nothing matches “${query.trim()}”.` : empty ?? ''}</Text>
+        )}
+        {typeof footer === 'string' ? <Text testID={`${testID}-note`} variant="footnote" tone="muted" style={styles.note}>{footer}</Text> : footer}
+      </Fragment>
     </ComposerSheet>
   );
 }
 
 function Option({ option, selected, onPress, testID }: { option: PickerOption; selected: boolean; onPress: () => void; testID: string }) {
   const { colors } = useTheme();
+  const large = useLargeText();
   const { title, detail, leading, disabled } = option;
   return (
     <Pressable
@@ -120,9 +125,9 @@ function Option({ option, selected, onPress, testID }: { option: PickerOption; s
     >
       {leading}
       <View style={styles.body}>
-        <Text variant="rowTitle" numberOfLines={1}>{title}</Text>
+        <Text variant="rowTitle" numberOfLines={large ? 0 : 1}>{title}</Text>
         {/* Why it can't be picked is read in full. */}
-        {detail ? <Text variant="rowDetail" tone="muted" numberOfLines={disabled ? undefined : 1}>{detail}</Text> : null}
+        {detail ? <Text variant="rowDetail" tone="muted" numberOfLines={disabled || large ? 0 : 1}>{detail}</Text> : null}
       </View>
       {/* One fixed box, so picking never moves the text. */}
       <View style={styles.check}>{selected ? <Icon ios="checkmark" android="check" size={18} color={colors.accentText} /> : null}</View>

@@ -15,7 +15,7 @@ import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
 import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery, useRepeatableCommand } from '@/daemon/machines';
 import { useTheme } from '@/theme';
-import { ListRow, ListSection, Skeleton, Text } from '@/ui';
+import { ListSection, Skeleton, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
@@ -33,7 +33,7 @@ import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
 import { createOnce, savedBehavior, shownProblem, useNewDrafts, type NewPage, type SessionDraft } from './newDrafts';
 import type { MachineBlock } from './newMachine';
-import { BlockedNote, Dock, FieldCard, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickChip, PickRow, SwitchRow } from './NewParts';
+import { BlockedNote, FieldCard, Greeting, MachineChip, NewLayout, NewNote, OptionsPage, PickChip, PickRow, SwitchRow, useLargeText } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 import { picturesMayCome, picturesRetryMs, profilePicture, type ProfilePictures } from './profilePictures';
@@ -162,13 +162,10 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
 
   if (sessionsUnavailable(sessions.error)) {
     return (
-      <>
-        <NewScroll>
-          <Greeting>What should we work on?</Greeting>
-          <Notice testID="new-session-unavailable" message={`${machine.name} runs an older Pane without Sessions. Update Pane there, or start a Pane instead.`} />
-        </NewScroll>
-        <Dock picks={<MachineChip machine={machine} disabled={false} onPress={onPickMachine} />}>{null}</Dock>
-      </>
+      <NewLayout picks={<MachineChip machine={machine} disabled={false} onPress={onPickMachine} />}>
+        <Greeting>What should we work on?</Greeting>
+        <Notice testID="new-session-unavailable" message={`${machine.name} runs an older Pane without Sessions. Update Pane there, or start a Pane instead.`} />
+      </NewLayout>
     );
   }
 
@@ -190,8 +187,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
         </View>
         <ListSection title="Launch command and behavior" footer="For a Session that starts an agent on its own; a profile brings its own launch.">
           {/* A profile brings its own launch: nothing to pick, so no arrow. */}
-          {to?.profileRef ? <ListRow testID="new-session-launch" title="Launch command" value="From the profile" />
-            : <PickRow testID="new-session-launch" title="Launch command" value={launchCommand === null ? 'Agent default' : savedName ?? launchCommand} onPress={() => setSheet('launch')} />}
+          <PickRow testID="new-session-launch" title="Launch command" value={to?.profileRef ? 'From the profile' : launchCommand === null ? 'Agent default' : savedName ?? launchCommand} onPress={to?.profileRef ? undefined : () => setSheet('launch')} />
           <PickRow testID="new-session-behavior" title="Session behavior" value={draft.behavior === undefined ? 'Default' : 'Edited'} onPress={() => setPage('behavior')} />
         </ListSection>
         <PickerSheet testID="new-session-runtime-sheet" title="Run agent in" visible={sheet === 'runtime'} onClose={() => setSheet(null)}
@@ -217,27 +213,17 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const holding = busy || dictating;
   return (
     <>
-      <NewScroll testID="new-session-sheet">
-        <Greeting>What should we work on?</Greeting>
-        {recents.length > 0 ? (
-          <>
-            <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.recentLabel}>Recent Sessions</Text>
-            {recents.map(session => <RecentRow key={session.id} session={session} picture={profilePicture(pictures, session.agentProfile?.ref)} disabled={holding} onPress={() => onOpenRecent(session.id)} />)}
-          </>
-        ) : sessions.isPending ? (
-          <View accessible accessibilityLabel="Reading recent Sessions" style={styles.bones}><Skeleton height={44} /><Skeleton height={44} /><Skeleton height={44} /></View>
-        ) : null}
-      </NewScroll>
-      <Dock picks={(
+      <NewLayout testID="new-session-sheet" held={dictating} picks={(
         <>
           <PickChip testID="new-session-to" label="Start with" name={to?.label ?? 'Pick an agent'} disabled={holding} onPress={() => setSheet('to')}
             leading={<ProfileAvatar profileRef={to?.profileRef} agent={to?.agent} title={to?.profileRef ? to.label : undefined} picture={profilePicture(pictures, to?.profileRef)} size={24} />} />
           <MachineChip machine={machine} disabled={holding} onPress={onPickMachine} />
         </>
-      )}>
-        {problem ? <NewNote danger message={problem} /> : null}
-        {profilesFailed && !block ? <NewNote info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null}
-        {block ? <BlockedNote block={block} onRetry={onRetry} /> : blocked ? <NewNote message={blocked} /> : null}
+      )} notes={[
+        problem ? <NewNote key="problem" danger message={problem} /> : null,
+        profilesFailed && !block ? <NewNote key="profiles" info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null,
+        block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : blocked ? <NewNote key="waiting" message={blocked} /> : null,
+      ]} action={(
         <NewComposer
           text={draft.text} onText={text => patch({ text })} onDictated={(insert, send) => dictated(newKey, insert, send)} onDictating={onDictating}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
@@ -248,7 +234,17 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           model={profileModel ? modelDisplayName(profileModel) : undefined}
           onModel={() => showToast({ message: `${agentLabel(to?.agent ?? '')} starts with ${modelDisplayName(profileModel ?? '')}. Change it in the Session’s chat once it opens.` })}
           busy={busy} blocked={!!blocked || !to} onSubmit={submit} />
-      </Dock>
+      )}>
+        <Greeting>What should we work on?</Greeting>
+        {recents.length > 0 ? (
+          <>
+            <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.recentLabel}>Recent Sessions</Text>
+            {recents.map(session => <RecentRow key={session.id} session={session} picture={profilePicture(pictures, session.agentProfile?.ref)} disabled={holding} onPress={() => onOpenRecent(session.id)} />)}
+          </>
+        ) : sessions.isPending ? (
+          <View accessible accessibilityLabel="Reading recent Sessions" style={styles.bones}><Skeleton height={44} /><Skeleton height={44} /><Skeleton height={44} /></View>
+        ) : null}
+      </NewLayout>
       <PickerSheet testID="new-session-to-sheet" title="Start with" visible={sheet === 'to'} onClose={() => setSheet(null)}
         options={choices.map(choice => ({
           key: choice.key, title: choice.label, detail: choice.disabledReason ?? choice.detail, disabled: !!choice.disabledReason, group: GROUPS[choice.group],
@@ -268,6 +264,7 @@ const GROUPS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' }
 
 function RecentRow({ session, picture, disabled, onPress }: { session: OrchestrationSessionRecord; picture?: string; disabled: boolean; onPress: () => void }) {
   const { colors } = useTheme();
+  const large = useLargeText();
   const [now] = useState(Date.now);
   const ref = session.agentProfile?.ref;
   const who = ref && !plainProfileAgent(ref) ? profileDisplayName(ref) : agentLabel(session.agent);
@@ -279,11 +276,11 @@ function RecentRow({ session, picture, disabled, onPress }: { session: Orchestra
         android_ripple={{ color: colors.surfacePressed }} style={({ pressed }) => [styles.recent, { backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}>
         <ProfileAvatar profileRef={ref} agent={session.agent} picture={picture} size={40} />
         <View style={styles.recentBody}>
-          <View style={styles.recentTop}>
-            <Text variant="headline" numberOfLines={1} style={styles.fill}>{session.name}</Text>
+          <View style={large ? null : styles.recentTop}>
+            <Text variant="headline" numberOfLines={large ? 0 : 1} style={large ? null : styles.fill}>{session.name}</Text>
             <Text variant="rowDetail" tone="muted">{time}</Text>
           </View>
-          <Text variant="subhead" tone="secondary" numberOfLines={1}>{detail}</Text>
+          <Text variant="subhead" tone="secondary" numberOfLines={large ? 2 : 1}>{detail}</Text>
         </View>
       </Pressable>
     </Focusable>

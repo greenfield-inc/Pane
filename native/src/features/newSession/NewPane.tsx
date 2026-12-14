@@ -18,7 +18,7 @@ import type { ProjectWithPanes } from '../panes/paneList';
 import { withAttempt } from './attempt';
 import { createOnce, useNewDrafts } from './newDrafts';
 import type { MachineBlock } from './newMachine';
-import { BlockedNote, Dock, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickRow, SwitchRow } from './NewParts';
+import { BlockedNote, Greeting, MachineChip, NewLayout, NewNote, OptionsPage, PickRow, SwitchRow, useLargeText } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -65,6 +65,7 @@ export interface NewPaneProps {
 /** New's Pane side: a repository, a branch, an agent and a name, with the rest behind Options. */
 export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setShown, busy, session, options, onCloseOptions, onPickMachine, onCreated, onFailed }: NewPaneProps) {
   const theme = useTheme();
+  const large = useLargeText();
   const { colors } = theme;
   const queryClient = useQueryClient();
   const send = useMachineCommand();
@@ -123,10 +124,10 @@ export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setSh
             {joining ? null : <SwitchRow testID="new-pane-pinned" title="Start pinned" detail="Show this Pane in the pinned section immediately." value={draft.pinned} onChange={pinned => patch({ pinned })} />}
             <SwitchRow testID="new-pane-worktree" title="Use worktree" detail="Run in an isolated git worktree. Turn off to run directly in the project folder, which switches to the base branch." value={draft.worktree} onChange={worktree => patch({ worktree, count: worktree ? draft.count : 1 })} />
             {draft.worktree ? (
-              <View style={styles.count} accessible accessibilityRole="adjustable" accessibilityLabel="Panes" accessibilityValue={{ text: String(draft.count) }}
+              <View style={[styles.count, large && styles.countLarge]} accessible accessibilityRole="adjustable" accessibilityLabel="Panes" accessibilityValue={{ text: String(draft.count) }}
                 accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
                 onAccessibilityAction={event => patch({ count: stepped(draft.count, event.nativeEvent.actionName === 'increment' ? 1 : -1) })}>
-                <Text variant="rowTitle" style={styles.fill}>Panes</Text>
+                <Text variant="rowTitle" style={large ? styles.ownLine : styles.fill}>Panes</Text>
                 <Button testID="new-pane-fewer" variant="secondary" title="−" accessibilityLabel="One fewer" disabled={draft.count <= 1} onPress={() => patch({ count: stepped(draft.count, -1) })} />
                 <Text testID="new-pane-count" variant="headline" style={styles.number}>{draft.count}</Text>
                 <Button testID="new-pane-more" variant="secondary" title="+" accessibilityLabel="One more" disabled={draft.count >= MAX_PANES} onPress={() => patch({ count: stepped(draft.count, 1) })} />
@@ -150,11 +151,11 @@ export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setSh
         <PickRow testID="new-pane-repo" title="Repository" value={project?.name ?? ''} disabled={busy} onPress={() => setSheet('repo')} leading={<Icon ios="folder" android="folder" size={18} />} />
         <PickRow testID="new-pane-branch" title="Base branch" value={baseBranch ?? (branches.isPending ? 'Reading…' : 'None')} disabled={busy || branchList.length === 0} onPress={() => setSheet('branch')} leading={<Icon ios="arrow.triangle.branch" android="call_split" size={18} />} />
         <PickRow testID="new-pane-agent" title="Agent" value={agent?.title ?? ''} disabled={busy} onPress={() => setSheet('agent')} leading={<Icon ios="sparkles" android="auto_awesome" size={18} />} />
-        <View style={styles.nameRow}>
+        <View style={[styles.nameRow, large && styles.nameRowLarge]}>
           <Text variant="rowTitle">Name</Text>
           <TextInput testID="new-pane-name" accessibilityLabel="Pane name" value={draft.name} editable={!busy} placeholder={suggested || 'pane-name'} placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
             autoCapitalize="none" autoCorrect={false} returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
-            style={[theme.typography.rowTitle, styles.nameInput, { lineHeight: undefined, color: colors.text }]} />
+            style={[theme.typography.rowTitle, large ? styles.nameInputLarge : styles.nameInput, { lineHeight: undefined, color: colors.text }]} />
         </View>
       </ListSection>
       {branches.isError ? <Text testID="new-pane-branch-error" variant="footnote" tone="danger" style={styles.error}>{branches.error.message}</Text> : null}
@@ -168,17 +169,17 @@ export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setSh
 
   return (
     <>
-      <NewScroll testID="new-pane-sheet">
+      <NewLayout testID="new-pane-sheet" picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />} notes={[
+        project && baseBranch && !draft.worktree ? <NewNote key="folder" info testID="new-pane-folder-note" message={folderNote(project.name, baseBranch, branchList)} /> : null,
+        // A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view.
+        create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? <NewNote key="error" danger message={create.error.message} /> : null,
+        block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : 'error' in request && project && baseBranch ? <NewNote key="request" message={request.error} /> : null,
+      ]} action={
+        <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />
+      }>
         <Greeting>Start a new Pane</Greeting>
         <View style={styles.gap}>{form}</View>
-      </NewScroll>
-      <Dock picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />}>
-        {project && baseBranch && !draft.worktree ? <NewNote info testID="new-pane-folder-note" message={folderNote(project.name, baseBranch, branchList)} /> : null}
-        {/* A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view. */}
-        {create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? <NewNote danger message={create.error.message} /> : null}
-        {block ? <BlockedNote block={block} onRetry={onRetry} /> : 'error' in request && project && baseBranch ? <NewNote message={request.error} /> : null}
-        <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />
-      </Dock>
+      </NewLayout>
       <PickerSheet testID="new-pane-repo-sheet" title="Repository" visible={sheet === 'repo'} onClose={() => setSheet(null)} selected={String(project?.id)}
         options={projectList.map(candidate => ({ key: String(candidate.id), title: candidate.name }))}
         search={{ placeholder: 'Search repositories', match: (option, query) => option.title.toLowerCase().includes(query) }}
@@ -204,5 +205,9 @@ const styles = StyleSheet.create({
   nameRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16 },
   nameInput: { flex: 1, minHeight: 44, paddingVertical: 8, textAlign: 'right' },
   count: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
+  ownLine: { width: '100%' },
+  countLarge: { flexWrap: 'wrap' },
+  nameRowLarge: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingVertical: 8 },
+  nameInputLarge: { minHeight: 44, paddingVertical: 8 },
   number: { minWidth: 24, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createElement, useState, type ReactNode } from 'react';
+import { createContext, createElement, use, useImperativeHandle, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { TextInputProps } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,17 +18,25 @@ type Call = { channel: string; args: unknown[]; answer: (value: unknown) => void
 const phone = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session',
   composer: undefined as unknown, inputs: {} as Record<string, TextInputProps>, rows: {} as Record<string, ListRowProps>,
-  machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+  machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
+  /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
+  fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
   send(_machine: unknown, channel: string, args: unknown[]): Promise<unknown> {
     return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, args, answer }); });
   },
 }));
 
+const Scrolls = createContext(false);
 vi.mock('react-native', async () => ({
-  View: 'RCTView', ScrollView: 'RCTView', TextInput: (props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, Pressable: (await import('@/testing/touch')).Pressable,
+  View: 'RCTView',
+  ScrollView: ({ ref, children, testID, onContentSizeChange }: { ref?: Ref<object>; children: ReactNode; testID?: string; onContentSizeChange?: () => void }) => {
+    useImperativeHandle(ref, () => ({ scrollToEnd: () => { phone.ends += 1; } }));
+    phone.grew = onContentSizeChange;
+    return createElement(Scrolls, { value: true }, createElement('RCTView', { testID }, children));
+  }, TextInput: (props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, Pressable: (await import('@/testing/touch')).Pressable,
   Switch: ({ testID, value, onValueChange }: { testID: string; value: boolean; onValueChange: (value: boolean) => void }) => createElement('RCTView', { testID, onTouchEnd: () => onValueChange(!value) }),
   Alert: { alert: () => undefined }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
-  useWindowDimensions: () => ({ height: 800, fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
+  useWindowDimensions: () => ({ height: 800, fontScale: useSyncExternalStore(redraw => { phone.resized.add(redraw); return () => phone.resized.delete(redraw); }, () => phone.fontScale) }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
 }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAsync: () => undefined, NotificationFeedbackType: {} }));
 vi.mock('expo-file-system', () => ({}));
@@ -61,7 +69,11 @@ vi.mock('@/daemon/machines', () => ({
 }));
 vi.mock('@/features/controller/FocusScope', () => ({ FocusScope: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
-vi.mock('@/features/machines/MachineMark', () => ({ MachineMark: () => null }));
+vi.mock('@/features/machines/MachineMark', () => ({ MachineMark: () => {
+  useState(() => { phone.marks += 1; });
+  phone.markScrolls = use(Scrolls);
+  return null;
+} }));
 vi.mock('@/features/machines/useMachines', () => ({
   useMachines: () => [{ key: 'mac', name: 'MacBook', os: 'macOS', slot: 0, state: 'solid', status: 'Connected', current: true, selectable: true, readOnly: false, profile: { id: 'mac', label: 'MacBook' }, ...phone.machine }],
 }));
@@ -78,6 +90,7 @@ vi.mock('./NewComposer', async () => {
   const { Pressable } = await import('@/testing/touch');
   return {
     NewComposer: (props: NewComposerProps) => {
+      useState(() => { phone.boxes += 1; });
       phone.composer = props;
       return createElement(Pressable, { testID: 'new-session-create', onPress: props.onSubmit, disabled: props.busy || props.blocked });
     },
@@ -118,7 +131,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, composer: undefined,
+    calls: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -237,6 +250,64 @@ it('shows a profile\'s own launch as a fact, not as something to pick', async ()
   await settle();
   expect(phone.rows['new-session-launch']).toMatchObject({ value: 'From the profile' });
   expect(phone.rows['new-session-launch'].trailing).toBeUndefined();
+});
+
+describe('in the largest text', () => {
+  const LARGEST = 3;
+  const resize = async (fontScale: number) => {
+    phone.fontScale = fontScale;
+    for (const redraw of phone.resized) redraw();
+    await settle();
+  };
+
+  it('puts a row\'s value under its label, and wraps what a switch says', async () => {
+    open('pane');
+    await settle();
+    expect(phone.rows['new-pane-repo'].stacked).toBe(false);
+    await resize(LARGEST);
+    expect(phone.rows['new-pane-repo'].stacked).toBe(true);
+    finger('new-options', tap);
+    await settle();
+    expect(phone.rows['Use worktree']).toMatchObject({ titleLines: 0, subtitleLines: 0 });
+  });
+
+  it('lets the picks scroll with the title, so they don\'t squeeze it, and scrolls to what is wrong', async () => {
+    open('session');
+    await settle();
+    expect(phone.markScrolls).toBe(false);
+    await resize(LARGEST);
+    expect(phone.markScrolls).toBe(true);
+    phone.grew?.();
+    expect(phone.ends).toBe(0);
+    Object.assign(phone, { machine: { state: 'dimmed' }, notice: { message: "Can't reach MacBook.", canRetry: true } });
+    composer().onText('again');
+    await settle();
+    phone.grew?.();
+    expect(phone.ends).toBe(1);
+  });
+
+  it('draws New again when the size changes, with everything written and picked kept', async () => {
+    open('session');
+    composer().onText('fix the login');
+    await settle();
+    const { marks, boxes } = phone;
+    await resize(1.2);
+    expect(phone.marks).toBe(marks + 1);
+    expect(phone.boxes).toBe(boxes + 1);
+    expect(composer().text).toBe('fix the login');
+  });
+
+  it('never ends a dictation by drawing again: the box waits for its words', async () => {
+    open('session');
+    composer().onDictating(true);
+    await settle();
+    const { boxes } = phone;
+    await resize(LARGEST);
+    expect(phone.boxes).toBe(boxes);
+    composer().onDictating(false);
+    await settle();
+    expect(phone.boxes).toBe(boxes + 1);
+  });
 });
 
 describe('New, on Session', () => {
