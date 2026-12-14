@@ -297,6 +297,12 @@ The adapters ship inside Pane as exact dependencies in `package.json`:
 adapter starts and answers ACP `initialize`. A build missing its
 adapter says to reinstall Pane.
 
+Both bundled adapters send predictions in
+`session_info_update._meta.promptSuggestions.suggestions`. Pane takes the
+first entry's text. It also accepts complete text-only prompts from ACP's
+draft `prompt_suggestions_update`. An empty list clears the suggestion.
+Predictions are live only. Reopening a conversation never replays one.
+
 Before a chat tab starts, `checkAgentCli`
 (`main/src/services/agentChat/adapterSetup.ts`) checks that the installed CLI
 it will run, in the tab's folder and environment, is at least the agent's
@@ -436,6 +442,13 @@ composer marks it in amber like a mode that never asks.
   **Conversation configuration** at the current mode. A mode that never asks (Bypass, Codex's Full
   access) shows an amber open shield. Pane's own **Full access** setting
   also shows an amber shield when on, even for an agent without a mode.
+- **Suggest next prompt** is on by default in Settings › AI & Agents. After a
+  reply, an agent can suggest a follow-up in the empty message box on desktop
+  and the remote web app. Press **Tab** or **→**, or tap the **⇥ Tab** button,
+  to fill in the draft. Edit it or send it when ready. **Esc** dismisses the
+  suggestion for this turn. Typing, attaching a file or dictating hides it.
+  Pane saves a suggestion as a draft only after you accept it, and adds it to
+  the conversation only when you send it. Autopilot offers none.
 - The context ring, the model and effort, dictation and the send button sit
   on the right. **Send** becomes **Stop** during a turn, then **Queue** as
   soon as you type or attach something. The Queue tooltip shows the keys to
@@ -659,6 +672,13 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 
 ## Cost
 
+- A prediction can cost an extra request on the agent's account. Pane uses
+  the agent's own predictions, when available. Turning off **Suggest next
+  prompt** on the host hides suggestions in open tabs immediately. The next
+  time an agent starts, Pane omits the ACP `session.promptSuggestions`
+  capability and sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` and
+  `CODEX_ACP_PROMPT_SUGGESTIONS=false` for that process. An already running
+  agent keeps its launch settings until it restarts.
 - No process polling: Pane learns about the adapter's exit from its own events,
   and stops the adapter's whole process group when the tab closes.
 - No cap stops a conversation: the newest messages stay in memory (up to 1,000
