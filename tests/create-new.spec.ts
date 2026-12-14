@@ -185,6 +185,11 @@ test('Run on has a default, lists the other machines, and Create names no machin
   await expect(rows).toHaveText([/\(this computer\)$/, 'build-box', 'travel-laptop (offline)']);
   await expect(rows.first()).toHaveAttribute('aria-checked', 'true');
   await expect(rows.last()).toBeDisabled();
+  // Esc closes the menu and leaves the page open.
+  await page.keyboard.press('Escape');
+  await expect(runOnMenu(page)).toHaveCount(0);
+  await expect(runOn).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   // Arrow keys move past the offline row; Enter picks.
   await expect(rows.first()).toBeFocused();
   await page.keyboard.press('ArrowDown');

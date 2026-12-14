@@ -237,6 +237,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
+  const [runOnOpen, setRunOnOpen] = useState(false);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   // Already open, the + beside Sessions switches the page to a Session and keeps the draft.
   useEffect(() => {
@@ -266,7 +267,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const creating = useRef(false);
   // Read by the window's Esc, which outlives a render.
   const escapeBlocked = useRef(false);
-  useEffect(() => { escapeBlocked.current = busy || branchDropdownOpen; }, [busy, branchDropdownOpen]);
+  useEffect(() => { escapeBlocked.current = busy || branchDropdownOpen || runOnOpen; }, [busy, branchDropdownOpen, runOnOpen]);
 
   // The page covers whatever the main area showed; going anywhere else from the sidebar leaves it.
   useEffect(() => {
@@ -593,7 +594,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const machineNote = (candidate: NewMachine) => candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
   const runOn = (
     <Dropdown className="composer-picker min-w-0" position="bottom-left" width="auto" menuLabel="Run on" selectedMark="check"
-      menuClassName="min-w-[14rem] max-w-[24rem]"
+      menuClassName="min-w-[14rem] max-w-[24rem]" onOpenChange={setRunOnOpen}
       selectedId={machine?.id}
       items={orderedMachines.map(candidate => ({
         id: candidate.id,
@@ -851,7 +852,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Esc leaves the page, unless an open list or menu takes it first, or a create is under way.
   const onPageKeyDown = (event: ReactKeyboardEvent) => {
     // To stops the Esc that closes its list, so a quick second Esc reaches here at once.
-    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || runOnOpen) return;
     event.preventDefault();
     onClose();
   };
