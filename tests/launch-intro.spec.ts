@@ -58,7 +58,7 @@ declare global {
  */
 async function recordLaunchTimes(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    const times = { first: null as number | null, press: null as number | null, removed: null as number | null };
+    const times: NonNullable<Window['__launchTimes']> = { first: null, press: null, removed: null };
     window.__launchTimes = times;
     let seen = false;
     new MutationObserver(() => {
