@@ -805,11 +805,14 @@ describe('earlier messages when the agent starts again', () => {
 
   it('keeps them when Pane restarts and the chat is not started again, so its run number goes back to 0', async () => {
     const { fake, viewer } = await scrolled();
-    fake.get.mockClear();
+    let reads = 0;
+    const { get } = fake.client;
+    // A runaway is never answered, so it fails here instead of filling the memory.
+    fake.client.get = (...args) => ++reads > 20 ? new Promise(() => undefined) : get(...args);
     Object.assign(fake.state, { generation: 0, revision: 0, status: 'stopped' });
     await viewer.refresh();
     await settle();
-    expect(fake.get).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(1);
     expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
     expect(ids(viewer)).toEqual(fake.state.messages.slice(700).map(entry => entry.id));
   });
