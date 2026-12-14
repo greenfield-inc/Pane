@@ -1,7 +1,6 @@
 import * as Linking from 'expo-linking';
 import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { WebView } from 'react-native-webview';
 import type { DataDetectorTypes } from 'react-native-webview/lib/WebViewTypes';
 
 import { documentFileName } from '@shared/utils/documentFile';
@@ -16,6 +15,7 @@ import { ZoomableImage } from '@/features/files/ZoomableImage';
 import { StateScreen } from '@/features/tabs/StateScreen';
 import { monoFontFamily, useTheme } from '@/theme';
 import { Button, ErrorState, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { WebView } from '@/ui/WebView';
 
 import { FileCard } from './FileCard';
 import { isPdfSentAsText, tooBigMessage } from './fileDoc';

@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
 
 import { useTheme } from '@/theme';
 import { Text } from '@/ui';
+import { WebView } from '@/ui/WebView';
 
 import { FileCard, HandOverButton } from './FileCard';
 import { base64Chunks, parsePdfEvent, pdfCommandScript } from './pdfBridge';

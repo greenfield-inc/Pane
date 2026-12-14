@@ -17,7 +17,7 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('expo-linking', () => ({}));
 vi.mock('expo-router', () => ({ router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
-vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar', setStatusBarStyle: (style: string) => phone.steps.push(style) }));
+vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('react-native-webview', () => ({ WebView: 'WebView' }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: here }), useReadOnlyHost: () => phone.readOnly, useInvokeMutation: () => ({ isPending: false }) }));
@@ -63,10 +63,10 @@ const viewer = (shown: SessionFile) => {
 
 beforeEach(() => Object.assign(phone, { doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [] }));
 
-it('gives the clock its colour back before Ask about it opens the message box', () => {
+it('puts the file in the message box and goes to it', () => {
   // SAFETY: the button's onPress takes nothing here.
   (byId(viewer(file()), 'viewer-ask')?.props.onPress as () => void)();
-  expect(phone.steps).toEqual(['dark', expect.objectContaining({ focus: true }), 'leave']);
+  expect(phone.steps).toEqual([expect.objectContaining({ focus: true }), 'leave']);
 });
 
 it('says an unread file needs the computer while it is away, under a dark strip', () => {

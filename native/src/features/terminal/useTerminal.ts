@@ -1,7 +1,7 @@
 import { useIsFocused } from 'expo-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import type { WebView, WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
 
 import { CONNECTION_GRACE_MS } from '@shared/remoteClient';
 import type { MissionControlSnapshotResult } from '@shared/types/missionControl';
@@ -9,6 +9,7 @@ import type { MissionControlSnapshotResult } from '@shared/types/missionControl'
 import { isReadOnlyProfile } from '@/auth/access';
 import { invokeChannel, useDaemon, useDaemonEvent, useReadOnlyHost } from '@/daemon';
 import { useDisplayPreferences, useTheme } from '@/theme';
+import type { WebView } from '@/ui/WebView';
 
 import { connectionMark, perfMark } from '../perf/perfMarks';
 

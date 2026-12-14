@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking';
 import { router, Stack, useIsFocused } from 'expo-router';
-import { setStatusBarStyle, StatusBar } from 'expo-status-bar';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -235,14 +235,11 @@ function OpenInBrowser({ url }: { url: string | undefined }) {
 function AskAction({ sessionId, file }: { sessionId: string; file: SessionFile }) {
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
-  const { scheme } = useTheme();
   const { data } = useSessionView(sessionId);
   if (readOnly || !data) return null;
   const { panel } = data;
   const ask = () => {
     const text = askAbout(file);
-    // Now, not as the viewer closes: iOS drops the change once the message box's keyboard is coming up.
-    setStatusBarStyle(scheme === 'dark' ? 'light' : 'dark');
     if (tabView(panel) === 'chat') addToChatDraft(panel.id, { text, images: [], focus: true });
     else composerDraftStore.update(draftKey(profile.id, panel.sessionId, panel.id), draft => insertAtSelection(draft, null, text).text);
     router.dismissTo({ pathname: '/session/[sessionId]', params: { sessionId, panelId: panel.id } });
