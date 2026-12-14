@@ -6,6 +6,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { PathResolver } from '../utils/pathResolver';
 import { noteFetch, recordProjectFetch } from '../services/worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { BRANCH_PR_LIST_LIMIT, selectBranchPullRequest } from '../services/branchPullRequest';
 
 interface MainBranchStatus {
   status: 'up-to-date' | 'behind' | 'ahead' | 'diverged';
@@ -550,7 +551,7 @@ async function getSessionBranchInfoAsync(
     let pullRequest: SessionBranchInfo['pullRequest'];
     try {
       const prResult = await ctx.commandRunner.execFile(
-        'gh', ['pr', 'list', '--head', branchName, '--state', 'all', '--json', 'number,title,state,url', '--limit', '1'],
+        'gh', ['pr', 'list', '--head', branchName, '--state', 'all', '--json', 'number,title,state,url,headRefOid', '--limit', String(BRANCH_PR_LIST_LIMIT)],
         projectPath,
         { timeout: 10000 }
       );
@@ -562,9 +563,10 @@ async function getSessionBranchInfoAsync(
           title: boundary.string,
           state: boundary.enumeration('OPEN', 'CLOSED', 'MERGED'),
           url: boundary.string,
+          headRefOid: boundary.optional(boundary.string),
         })));
-        if (prs.length > 0) {
-          const pr = prs[0];
+        const pr = await selectBranchPullRequest(prs, branchName, projectPath, ctx.commandRunner);
+        if (pr) {
           pullRequest = {
             number: pr.number,
             title: pr.title,

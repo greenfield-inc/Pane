@@ -89,6 +89,7 @@ const BROWSER_SPECS = [
   'remote-runtime-state.spec.ts',
   'resume-selection.spec.ts',
   'review-availability.spec.ts',
+  'safe-saving.spec.ts',
   'session-board.spec.ts',
   'session-import-card.spec.ts',
   'session-logs.spec.ts',

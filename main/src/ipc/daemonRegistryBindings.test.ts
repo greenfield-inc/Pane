@@ -122,6 +122,7 @@ const FILE_CHANNELS = [
   'file:read-binary',
   'file:exists',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:getPath',
   'git:commit',

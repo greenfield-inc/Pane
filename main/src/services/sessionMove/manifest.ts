@@ -86,6 +86,8 @@ export interface MovePane {
   tabs: MoveTab[];
   /** Ignored entries that stay behind (rebuilt by setup on the target). */
   ignored: string[];
+  /** Package path of the text Pane kept for this Pane's files, as JSON MovedFileVersion[]. An older Pane ignores it. */
+  fileVersions?: string;
 }
 
 export interface MoveManifest {
@@ -133,6 +135,15 @@ export const panelBuffersSchema = boundary.object({
   alternate: boundary.nullable(boundary.string),
 });
 
+export const movedFileVersionsSchema = boundary.array(boundary.object({
+  filePath: boundary.nonEmptyString,
+  kind: boundary.enumeration('theirs', 'mine', 'unsaved'),
+  base: boundary.string,
+  content: boundary.string,
+  createdAt: boundary.number,
+  closedAt: boundary.nullable(boundary.number),
+}));
+
 const packageFileSchema = boundary.object({ path: boundary.nonEmptyString, bytes: boundary.number, sha256: boundary.string, executable: boundary.optional(boundary.literal(true)) });
 const tabSchema = boundary.object({
   id: boundary.nonEmptyString,
@@ -174,6 +185,7 @@ const paneSchema = boundary.object({
   record: paneRecordSchema,
   tabs: boundary.array(tabSchema),
   ignored: boundary.array(boundary.string),
+  fileVersions: boundary.optional(boundary.nonEmptyString),
 });
 const nullableStringRecord = boundary.record(boundary.nullable(boundary.string));
 

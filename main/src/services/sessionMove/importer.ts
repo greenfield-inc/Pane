@@ -25,7 +25,8 @@ import { thisMachineName } from '../approvals/approvalStore';
 import { isBinaryFile } from '../../utils/binaryFile';
 import { placeConversation, undoConversationPlacement, type PlacedConversation } from './conversations';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
-import { moveManifestSchema, movedApprovals, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { FileVersions } from '../../database/fileVersions';
+import { moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
 import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
@@ -777,6 +778,10 @@ export class MoveImporter {
       const paneId = pane.role === 'owner' ? arriving.internalSessionId : pane.id;
       const cwd = pane.role === 'owner' ? targetFolder : placements.get(pane.id)?.worktreePath;
       if (!cwd) continue;
+      if (pane.fileVersions) {
+        const versions = decodeBoundary(JSON.parse(await fs.promises.readFile(this.receiver.filePath(moveId, pane.fileVersions), 'utf8')), movedFileVersionsSchema);
+        new FileVersions(() => sessionsDb.getDb()).arrive(paneId, versions);
+      }
       for (const tab of pane.tabs) {
         const state = decodeBoundary(rewriteJson(map, tab.state), boundary.jsonObject);
         // A file preview is never left to the remote-edit guard: the build checks and grants it here, or leaves it behind.

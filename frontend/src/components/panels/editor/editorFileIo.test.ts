@@ -34,6 +34,7 @@ it.each([
 });
 
 it.each(['app.ts', 'notes.txt', 'Dockerfile', 'source.py', 'page.html', 'legacy.HTM'])('keeps %s in the text editor', async filePath => {
-  vi.stubGlobal('window', { electronAPI: { invoke: vi.fn().mockResolvedValue({ success: true, content: 'plain text' }) } });
-  expect(await readEditorFile('session', filePath)).toEqual({ kind: 'text', content: 'plain text' });
+  vi.stubGlobal('window', { electronAPI: { invoke: vi.fn().mockResolvedValue({ success: true, content: 'plain text' }) }, addEventListener: () => {} });
+  const opened = await readEditorFile('session', filePath);
+  expect(opened.kind === 'text' && opened.text.get().content).toBe('plain text');
 });

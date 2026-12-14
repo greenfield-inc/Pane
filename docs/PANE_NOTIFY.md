@@ -445,9 +445,12 @@ asker stopped waiting").
   fires in a text field or while the Close form is open, and a held ↩ acts
   once: the next step needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
-  while Pane is in front. ⌘F finds text in Decide, the Explainer (the frame
-  shares Pane's origin so it can be searched, with scripts still off) and
-  each reference. ⌘/ lists every key. The right
+  while Pane is in front. ⌘F finds text in Decide, the Explainer and each
+  reference, a linked page or web page included (the Explainer and another
+  computer's page share Pane's origin so they can be searched, with scripts
+  still off), wherever focus is: the sidebar just after opening Approvals,
+  the reply box, or inside a page. A card opened from a chat takes ⌘F in its
+  column. ⌘/ lists every key. The right
   sidebar (Files, Changes) is never covered. The Session's title
   bar shows **Approvals n · n ready**, and a Session row's count in the
   sidebar opens the newest ready-again approval, or the first waiting one. A

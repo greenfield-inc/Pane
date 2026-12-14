@@ -197,6 +197,8 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
+/** Pages shown inside one of Pane's find surfaces (an approval's linked page): Pane's find keys are Pane's there. */
+const paneFindWebviews = new Set<number>();
 /** The browser tab with focus in Pane's window but not in its page (its toolbar, find bar or streamed page): the zoom keys are its. */
 let focusedBrowserTab: string | undefined;
 
@@ -723,14 +725,16 @@ async function createWindow() {
     wvContents.setBackgroundThrottling(true);
     // One cleanup per guest, however many times its find bar opens and closes.
     const guestId = wvContents.id;
-    wvContents.once('destroyed', () => findActiveWebviews.delete(guestId));
+    wvContents.once('destroyed', () => { findActiveWebviews.delete(guestId); paneFindWebviews.delete(guestId); });
 
     // Forward Pane's hotkeys from webview to renderer (see webviewKeyForwarding.ts).
     // Webviews are separate processes — keyboard events inside them never reach
     // the renderer's window listener where the hotkey system lives. Pane's find
     // keys (Cmd/Ctrl+F, Cmd/Ctrl+G, Shift+Cmd/Ctrl+G) are taken from browser
-    // tabs only, and Escape only while that tab's find bar is open; the Docs
-    // dialog webview and every other key stay with the page.
+    // tabs and from pages inside a Pane find surface (an approval's pages, which
+    // the renderer names with browser-panel:set-pane-find), and Escape
+    // only while the find bar searching that page is open; every other key
+    // stays with the page.
     // A page keeps the first step of a two-step key (⌘K is many sites' search);
     // this remembers it so ⌘K ⌘M still reaches Pane (D-250).
     // Clicks inside a page never reach Pane's DOM, so the split it sits in
@@ -758,7 +762,9 @@ async function createWindow() {
       const forwarded = webviewKeysToForward(input, {
         config: configManager.getConfig(),
         isBrowserTab,
-        findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
+        // An approval's linked page or web page: Pane's find searches it. Any other page keeps its keys.
+        paneFind: isBrowserTab || paneFindWebviews.has(wvContents.id),
+        findActive: findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
         // ⌘= / ⌘- / ⌘⇧0 zoom a browser tab's page, and from any other page (the docs dialog's) Pane's window.
@@ -780,7 +786,8 @@ async function createWindow() {
       if (input.key === 'Escape') {
         // Names the tab, since focus in Pane's window may be anywhere while the page has it.
         const context = webviewContextMap.get(wvContents.id);
-        if (context) mainWindow?.webContents.send('browser-panel:find-escape', { panelId: context.panelId });
+        // A browser tab is named by its tab; an approval's page by its guest, which its surface searches.
+        mainWindow?.webContents.send('browser-panel:find-escape', context ? { panelId: context.panelId } : { webContentsId: wvContents.id });
         return;
       }
       for (const press of forwarded) {
@@ -846,6 +853,12 @@ async function createWindow() {
     } catch (error) {
       return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : 'Pane could not open the app' };
     }
+  });
+  ipcMain.handle('browser-panel:set-pane-find', (_, wcId: number) => {
+    // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
+    const guest = webContents.fromId(wcId);
+    if (guest && !guest.isDestroyed()) paneFindWebviews.add(wcId);
+    return { success: true };
   });
   ipcMain.handle('browser-panel:set-find-active', (_, wcId: number, active: boolean) => {
     // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
