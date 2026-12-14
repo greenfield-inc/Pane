@@ -159,6 +159,27 @@ describe('runpane sessions create, then a first message straight away', () => {
     expect(panelManager.getPanel(made[0].panelIds.claude)?.type).toBe('terminal');
   });
 
+  it('makes one Session in place of a loop\'s missing one, not one per run, even when each run fails', { timeout: 60_000 }, async () => {
+    startTerminal.mockRejectedValue(new Error('claude: command not found'));
+    const { registry, sessions } = await startPane(true);
+    const repo = new LoopRepository(() => databaseService.getDb());
+    const loops = new LoopManager({
+      repo,
+      startRun: (loop, slotAtMs) => startLoopRun(registry, loop, slotAtMs, { launchedCommand: () => undefined, isChatTab: () => false }),
+      archiveRun: async () => true,
+      projectExists: () => false,
+      prepareSession: (target, loop) => prepareLoopSession(registry, target, loop),
+    });
+    const name = `Standup ${++sessionCount}`;
+    repo.upsert({ id: name, name, orchestrationSessionId: 'gone', cron: '0 9 * * 1', agent: 'claude', initialInput: 'Say hello', enabled: true, scheduleFromMs: Date.now(), createdAtMs: Date.now() });
+
+    for (let run = 1; run <= 3; run += 1) await loops.runNow(name);
+
+    const made = (await sessions()).filter(session => session.name.startsWith(name));
+    expect(made.map(session => session.id)).toEqual([repo.get(name)?.orchestrationSessionId]);
+    expect(repo.runs(name).map(run => run.error)).toEqual(Array(3).fill(expect.stringMatching(/command not found/)));
+  });
+
   it('starts a terminal agent\'s terminal before it returns, so the first message is typed into it', { timeout: 60_000 }, async () => {
     // Claude's input box: it holds what is typed until Enter sends it.
     let composer = '';

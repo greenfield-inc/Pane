@@ -307,9 +307,11 @@ describe('startLoopRun for a Session loop', () => {
 
   it('says the Session was restored when the run then fails to reach its agent', async () => {
     const { registry } = sessionRegistry({ session: { archived: true }, resumeError: 'Pane could not run Claude Code to read its version.' });
-    await expect(startLoopRun(registry, standup, slotAtMs, noLaunches)).rejects.toThrow(
-      'Pane restored the archived Session Standups for this run, but the prompt was not sent: Pane could not run Claude Code to read its version.',
-    );
+    await expect(startLoopRun(registry, standup, slotAtMs, noLaunches)).resolves.toEqual({
+      sessionId: null,
+      recovered: { kind: 'restored', sessionId: SESSION_ID, sessionName: 'Standups' },
+      warning: 'When this run started, the prompt was not sent: Pane could not run Claude Code to read its version.',
+    });
   });
 
   it('recreates a missing Session from the loop\'s name and agent, numbered when an archived one keeps the name', async () => {

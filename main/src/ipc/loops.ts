@@ -184,6 +184,8 @@ async function createLoopSession(commandRegistry: PaneCommandRegistry, name: str
       // A terminal tab, even with chat tabs on: loops send prompts only to terminals.
       return decodeBoundary(await commandRegistry.invoke('runpane:sessions:create', [{ name: candidate, agent, launchCommand: '' }, { terminal: true }]), loopSessionSchema).session;
     } catch (error) {
+      // The Session exists though its agent did not start: use it, and the run starts the agent or says why not.
+      if (error instanceof PaneError && error.code === 'ERR_SESSION_START_FAILED') return getLoopSession(commandRegistry, candidate);
       if (attempt >= 9 || !/already exists/i.test(error instanceof Error ? error.message : String(error))) throw error;
     }
   }
@@ -241,8 +243,8 @@ async function sendSessionLoopRun(commandRegistry: PaneCommandRegistry, context:
   try {
     return { ...await sendToLoopSession(commandRegistry, context, session, loop.initialInput ?? ''), recovered };
   } catch (error) {
-    const done = recovered.kind === 'restored' ? `restored the archived Session ${session.name}` : `made a new Session, ${session.name}`;
-    throw new Error(`Pane ${done} for this run, but the prompt was not sent: ${error instanceof Error ? error.message : String(error)}`);
+    // Returned, not thrown, so the loop still points at a Session it made: the next run reuses it.
+    return { sessionId: null, recovered, warning: `When this run started, the prompt was not sent: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
