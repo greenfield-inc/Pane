@@ -191,9 +191,10 @@ which the editor takes in around whatever was typed meanwhile.
   up to 200 versions per file) and the editor offers it above the text.
 - The text of a save is stored in that table before the file is touched, and held
   until it is in the file, so a failed save, or Pane quitting during one, loses
-  nothing. When it can't be stored, the save fails and the file is left alone. The
-  one exception is an older Pane's save after this one restarted: nobody knows the
-  text it started from, so it is written without being stored. A save that can't reach its
+  nothing. When it can't be stored, the save fails and the file is left alone. Two
+  writes are not stored first: an older Pane's save when nobody knows the text it
+  started from (this Pane restarted, or 50 other files were opened since), and
+  another program's late write that Pane merges in. A save that can't reach its
   computer is held in the window's own storage, under that computer. Each open
   editor holds its own text.
 - Opening or refreshing a file never writes it. An editor that opens a file shows the
