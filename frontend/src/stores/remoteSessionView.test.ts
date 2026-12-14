@@ -238,6 +238,154 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(viewer.snapshot().transcript?.messages).toHaveLength(3);
   });
 
+  /** A live message of run `generation`: message `index`, at `revision`. */
+  const hearMessage = (generation: number, index: number, revision = index + 1) => chatListeners.forEach(listener => {
+    const sent = event(index, revision);
+    listener({ ...sent, payload: { ...sent.payload, generation } });
+  });
+  const failAfter = (ms: number) => machineRead.mockImplementation((machineId: string) => new Promise(resolve => setTimeout(() => resolve({ machineId, data: { success: false, error: 'nope' } }), ms)));
+  type Viewer = Awaited<ReturnType<typeof shown>>['viewer'];
+  const held = (viewer: Viewer) => ({ run: viewer.snapshot().transcript?.generation, messages: viewer.snapshot().transcript?.messages.map(message => message.id) });
+
+  it.each(['a missed event', 'a refresh'])('keeps the new conversation once it has messages, when %s finds only the old copy', async trigger => {
+    const { viewer } = await shown(5, 3);
+    failAfter(20);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(500);
+    hearMessage(2, 0);
+    hearMessage(2, 1);
+    await tick(50);
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0', 'm1'] });
+    if (trigger === 'a refresh') void viewer.refresh();
+    else hearMessage(2, 3);
+    await tick(500);
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0', 'm1'] });
+  });
+
+  it('shows the new conversation when its first message comes while the first read is failing', async () => {
+    const { viewer } = await shown(5, 3);
+    failAfter(300);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(100);
+    hearMessage(2, 0);
+    await tick(2000);
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0'] });
+    hearMessage(2, 1);
+    await tick(2000);
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0', 'm1'] });
+    expect(machineRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("never shows messages from before a clear in a run after the cleared one, or after a restart that can't read them", async () => {
+    const { viewer, useMachineMirrorStore } = await shown(5, 3);
+    failAfter(20);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await tick(500);
+    hearMessage(2, 0);
+    // The agent is started again there, in the same conversation.
+    hearView({ ...chatAt(3, 1), status: 'idle' });
+    await tick(500);
+    expect(viewer.snapshot().view?.generation).toBe(3);
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0'] });
+
+    // The host restarts and can't read the chat: the mirror keeps the messages it had, from before the clear.
+    mirrorSession.mockResolvedValue({ ...snap('b', 'rp', 12, 3), chat: { ...chatAt(0, 3), status: 'stopped', transcript: chatAt(1, 3).transcript } });
+    useMachineMirrorStore.setState({ listings: listing({ b: 12 }) });
+    await tick(500);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0'] });
+  });
+
+  /** A 5 s reply of 50 events a second in run `generation`; how often the viewer changed meanwhile. */
+  async function reply(viewer: Viewer, generation: number, from: number) {
+    let changes = 0;
+    const stop = viewer.subscribe(() => { changes += 1; });
+    for (let sent = 0; sent < 250; sent++) { hearMessage(generation, from + sent); await tick(20); }
+    const reads = machineRead.mock.calls.length;
+    await tick(10_000);
+    stop();
+    // None once the events stop, beyond the one under way.
+    expect(machineRead.mock.calls.length - reads).toBeLessThanOrEqual(1);
+    return changes;
+  }
+
+  it.each([20, 300, 1000])('a long reply after a clear costs at most 2 host reads when each fails after %i ms', async ms => {
+    const { viewer } = await shown(5, 3);
+    failAfter(ms);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    await reply(viewer, 2, 0);
+    expect(machineRead.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(held(viewer).run).toBe(2);
+    expect(viewer.snapshot().transcript?.messages.length).toBe(250);
+  });
+
+  it('a reply in a run the host never called empty keeps the viewer updating while each read fails', async () => {
+    const { viewer } = await shown(5, 3);
+    failAfter(300);
+    hearView({ ...chatAt(2, 3), status: 'idle' });
+    const changes = await reply(viewer, 2, 3);
+    // As before this fix: one 300 ms read at a time. The viewer is told after each, not once at the end.
+    expect(machineRead.mock.calls.length).toBeLessThanOrEqual(18);
+    expect(changes).toBeGreaterThanOrEqual(10);
+  });
+
+  it('a reply in a run lower than the last one heard costs one read (the clock there was set back)', async () => {
+    const { viewer } = await shown(5, 3);
+    machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: peekAnswer(chatAt(9, 3)) }));
+    hearView({ ...chatAt(9, 3), status: 'idle' });
+    await tick(500);
+    expect(held(viewer).run).toBe(9);
+    machineRead.mockClear();
+    let count = 4;
+    machineRead.mockImplementation((machineId: string) => { const chat = chatAt(8, count, count); return new Promise(resolve => setTimeout(() => resolve({ machineId, data: peekAnswer(chat) }), 60)); });
+    // The host answers in run 8 now; a refresh of what is held doesn't reach it, a gap in run 9 does.
+    hearMessage(9, 9, 20);
+    for (let sent = 0; sent < 250; sent++) { count += 1; hearMessage(8, count - 1, count); await tick(20); }
+    await tick(1000);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+    expect(held(viewer).run).toBe(8);
+    expect(viewer.snapshot().transcript?.messages.length).toBe(count);
+    // A refresh doesn't go back to the run heard before.
+    void viewer.refresh();
+    await tick(500);
+    expect(viewer.snapshot().view?.generation).toBe(8);
+  });
+
+  it('reads once on return when the last read began before a newer run was heard', async () => {
+    let hostChat = chatAt(1, 3);
+    machineRead.mockImplementation((machineId: string) => { const chat = hostChat; return new Promise(resolve => setTimeout(() => resolve({ machineId, data: peekAnswer(chat) }), 300)); });
+    // The cursor has rested 200 ms, so the host's read is under way when the chat is cleared there.
+    const { remote, viewer } = await shown(5, 3, 200);
+    hostChat = chatAt(2, 4, 4);
+    hearView({ ...chatAt(2, 0), status: 'idle' });
+    remote.clearRemoteSession();
+    await tick(5000);
+    expect(machineRead).not.toHaveBeenCalled();
+    remote.showRemoteSession({ machineId: 'build', sessionId: 'b' });
+    await tick(2000);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+    expect(held(viewer)).toEqual({ run: 2, messages: ['m0', 'm1', 'm2', 'm3'] });
+    // That read is fresh: leaving and coming back reads no more.
+    remote.clearRemoteSession();
+    remote.showRemoteSession({ machineId: 'build', sessionId: 'b' });
+    await tick(2000);
+    expect(machineRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('what was heard from one computer says nothing of the same chat on another (a moved Session)', async () => {
+    const { remote } = await shown(5, 3);
+    hearView({ ...chatAt(9, 0), status: 'idle' });
+    await tick(500);
+    // The Session moved to a computer whose clock is behind: its stopped chat keeps its panel id.
+    const there = { ...chatAt(0, 3), status: 'stopped' };
+    remote.useRemoteSessionView.setState(state => ({ entries: { ...state.entries,
+      // SAFETY: the store reads only the chat of a held snapshot; this fixture has it.
+      [remote.remoteSessionKey('laptop', 'b')]: { readAt: 0, snapshot: { ...snap('b', 'rp', 6, 3), chat: there } as never } } }));
+    const view = await remote.remoteChatClient('laptop', 'Laptop').get('rp', 200);
+    expect(view).toMatchObject({ generation: 0, status: 'stopped' });
+    expect(view.transcript?.messages).toHaveLength(3);
+  });
+
   it('a chat whose host no longer answers shows what is held and reads no more (reread loop)', async () => {
     const { remote, viewer } = await shown(5, 3);
     machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: { success: false, error: 'nope' } }));
