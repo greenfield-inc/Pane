@@ -14,6 +14,7 @@ const all = rows('s', 20);
 type Args = { list: string | undefined; keys: readonly string[]; inView: boolean; steppedBack: boolean };
 type HomePlaceHook = (ref: { current: unknown }, args: Args) => {
   start: { initialScrollIndex?: { index: number; viewOffset: number }; initialScrollOffset?: number };
+  staysInPlace(key: string): boolean;
   onScroll(offset: number): void;
   onScrollBeginDrag(): void;
   onScrollToTop(): void;
@@ -114,6 +115,8 @@ describe('Home’s list, compiled as the app ships it', () => {
     };
     const list = {
       offset: 0,
+      /** The rows the list may go by to keep its place, as of the last draw. */
+      stayed: [] as string[],
       report: () => { reports.splice(0).forEach(offset => api.onScroll(offset)); },
       grow: () => {
         height = keys.length * ROW;
@@ -131,7 +134,12 @@ describe('Home’s list, compiled as the app ships it', () => {
       drag: (offset: number) => { api.onScrollBeginDrag(); list.scroll(offset); },
       draw: (nextKeys: readonly string[], more: Partial<Args> = {}) => {
         keys = nextKeys;
-        api = mounted.draw(() => hook(ref, { list: 'all:all', keys, inView: true, steppedBack: false, ...options, ...more }));
+        api = mounted.draw(() => {
+          const drawn = hook(ref, { list: 'all:all', keys, inView: true, steppedBack: false, ...options, ...more });
+          // The list asks as it moves its rows, before the hook's effects.
+          list.stayed = keys.filter(key => drawn.staysInPlace(key));
+          return drawn;
+        });
       },
       /** Rows arrive, and the list settles. */
       arrive: (nextKeys: readonly string[], more: Partial<Args> = {}) => { list.draw(nextKeys, more); list.settle(); },
@@ -145,7 +153,7 @@ describe('Home’s list, compiled as the app ships it', () => {
     };
     const ref = {
       current: {
-        getState: () => ({ scrollLength: HEIGHT, contentLength: keys.length * ROW, positionAtIndex: (index: number) => (index < keys.length ? index * ROW : undefined) }),
+        getState: () => ({ scroll: list.offset, scrollLength: HEIGHT, contentLength: keys.length * ROW, positionAtIndex: (index: number) => (index < keys.length ? index * ROW : undefined) }),
         scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => go(index * ROW - viewOffset),
       },
     };
@@ -332,5 +340,39 @@ describe('Home’s list, compiled as the app ships it', () => {
     working.drag(640);
     working.unmount();
     expect(home(rows('other', 20), { list: 'all:working' }).offset).toBe(0);
+  });
+
+  it('lets the list keep its place by the rows that stayed, once scrolled', () => {
+    const only = home(all);
+    only.settle();
+    only.arrive(['a', ...all]);
+    expect(only.stayed).toEqual([]);
+    only.drag(640);
+    only.arrive(['b', 'a', ...all]);
+    expect(only.stayed).toEqual(['a', ...all]);
+    only.arrive(['s9', 'b', 'a', ...all.filter(key => key !== 's9')]);
+    expect(only.stayed).toEqual(['b', 'a', ...all.filter(key => key !== 's9')]);
+  });
+
+  it('doesn’t while it holds a place itself, which would move the list twice', () => {
+    const again = homeAgain(640);
+    again.settle();
+    again.arrive(['a', ...all]);
+    expect(again.stayed).toEqual([]);
+    again.drag(240);
+    again.arrive(['b', 'a', ...all]);
+    expect(again.stayed).toEqual(['a', ...all]);
+  });
+
+  it('doesn’t between lists: another filter, a search, or the list after it', () => {
+    const only = home(all);
+    only.settle();
+    only.drag(640);
+    only.arrive(all, { list: undefined });
+    expect(only.stayed).toEqual([]);
+    only.arrive(all);
+    expect(only.stayed).toEqual([]);
+    only.arrive(all, { list: 'all:working' });
+    expect(only.stayed).toEqual([]);
   });
 });

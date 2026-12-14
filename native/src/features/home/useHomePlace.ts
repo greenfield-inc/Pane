@@ -1,13 +1,16 @@
 import type { LegendListRef } from '@legendapp/list/react-native';
 import { useEffect, useRef, type RefObject } from 'react';
 
-import { placeAt, rowToHold, showsPlace, type HomePlace } from './homePlace';
+import { placeAt, rowsThatStayed, rowToHold, showsPlace, type HomePlace } from './homePlace';
 
 /** Once Home is in view, how long rows may still arrive from other machines before it stops holding its place. */
 const ARRIVING_MS = 10_000;
 
 /** After rows arrive, how long the list takes to grow and move: what it reports meanwhile is its own doing. */
 const SETTLE_MS = 500;
+
+/** Scrolled less than this, the list is at its top. */
+const AT_TOP = 1;
 
 /** By list: the machine (or All) and the filter. Kept while the app runs. */
 const places = new Map<string, HomePlace>();
@@ -18,9 +21,12 @@ const places = new Map<string, HomePlace>();
  * has been in view for a moment or the person scrolls it. A drag says so itself; once the list has
  * settled, so does any report from somewhere else (a controller, a mouse, a screen reader). That is
  * the place from then on. While Home is stepped back behind a sheet, rows that arrive measure short
- * and the list corrects itself once Home is full size, so then only a drag counts. `list` names the list; undefined while searching, whose results have no
- * place to keep. Legend List's own `maintainVisibleContentPosition` isn't enough: it keeps the rows
- * on screen, which aren't the ones the person left while some are still missing.
+ * and the list corrects itself once Home is full size, so then only a drag counts. `list` names the
+ * list; undefined while searching, whose results have no place to keep.
+ *
+ * With no place held, Legend List's own `maintainVisibleContentPosition` keeps the rows in view where
+ * they are as others come and go, except at the top, where a new row shows. It isn't enough while one
+ * is held: the rows on screen aren't the ones the person left while some are still missing.
  */
 export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys, inView, steppedBack }: { list: string | undefined; keys: readonly string[]; inView: boolean; steppedBack: boolean }) {
   // React Compiler can't see `places` change, so it would start a list drawn again (Home back from
@@ -100,10 +106,23 @@ export function useHomePlace(ref: RefObject<LegendListRef | null>, { list, keys,
     if (landed && held.current) putBack();
   }, [steppedBack]);
 
+  /** Found once a draw. `latest` still has the last draw's rows: the list moves its own before any effect here runs. */
+  let stayed: ReadonlySet<string> | undefined;
+  const findStayed = (): ReadonlySet<string> => {
+    const before = latest.current;
+    const atTop = (ref.current?.getState().scroll ?? 0) <= AT_TOP;
+    return held.current || list === undefined || before.list !== list || atTop ? new Set() : rowsThatStayed(before.keys, keys);
+  };
+
   // With none of its rows listed, the list starts at the top.
   const row = rowToHold(list === undefined ? undefined : places.get(list), keys);
   return {
     start: row ? { initialScrollIndex: { ...row, viewPosition: 0 } } : { initialScrollOffset: 0 },
+    /** Whether the list may go by this row to keep its place as rows change. It takes the first in view that says yes. */
+    staysInPlace: (key: string) => {
+      stayed ??= findStayed();
+      return stayed.has(key);
+    },
     onScrollBeginDrag: () => { held.current = undefined; },
     /** A tap on the iPhone's status bar, reported once the list is at its top. */
     onScrollToTop: () => {

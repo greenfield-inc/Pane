@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { MachineFeed } from '@/features/allMachines/allMachinesList';
 
-import { placeAt, rowToHold } from './homePlace';
+import { placeAt, rowsThatStayed, rowToHold } from './homePlace';
 import { homeSessions } from './homeSessions';
 
 const ROW = 80;
@@ -67,4 +67,31 @@ describe('Home’s place after a Session on another machine was open', () => {
 
 it('keeps nothing for a list at its top, so new rows show', () => {
   expect(leave(all, 0)).toBeUndefined();
+});
+
+describe('the rows that stayed as others came and went', () => {
+  const before = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const stayed = (after: readonly string[], from: readonly string[] = before) => [...rowsThatStayed(from, after)].sort().join('');
+
+  it('are all of them when rows arrive or leave', () => {
+    expect(stayed(['new', ...before])).toBe('abcdef');
+    expect(stayed(['a', 'b', 'x', 'c', 'd', 'y', 'e', 'f'])).toBe('abcdef');
+    expect(stayed(['a', 'c', 'd', 'f'])).toBe('acdf');
+  });
+
+  it('are the others when one goes to the top, or down the list', () => {
+    expect(stayed(['d', 'a', 'b', 'c', 'e', 'f'])).toBe('abcef');
+    expect(stayed(['f', 'c', 'new', 'a', 'b', 'd', 'e'])).toBe('abde');
+    expect(stayed(['b', 'c', 'd', 'e', 'a', 'f'])).toBe('bcdef');
+  });
+
+  it('don’t include the second row when it goes to the top', () => {
+    expect(stayed(['b', 'a', 'c', 'd', 'e', 'f'])).toBe('acdef');
+    expect(stayed(['b', 'a'], ['a', 'b'])).toBe('a');
+  });
+
+  it('are none when every row is new', () => {
+    expect(stayed(['x', 'y'])).toBe('');
+    expect(stayed([])).toBe('');
+  });
 });
