@@ -13,8 +13,8 @@ const profile = (id: string, label: string, tailnetMachine?: string) => ({ id, l
 
 describe('the files a Session shows', () => {
   it('leaves out only workers\' status JSON', () => {
-    const status = ['/p/sessions/s1/status/builder.json', 'C:\\p\\sessions\\s1\\status\\builder.json', '/w/.agent/status.json', '/w/.agent/status/qa.json', '/w/status.json'];
-    const others = ['/w/package.json', '/w/http-status-codes.json', '/w/src/status/labels.json', '/w/status.md'];
+    const status = ['/p/sessions/s1/status/builder.json', 'C:\\p\\sessions\\s1\\status\\builder.json', '/w/.agent/status.json', '/w/.agent/status/qa.json'];
+    const others = ['/w/package.json', '/w/status.json', '/w/public/api/status.json', '/w/http-status-codes.json', '/w/src/status/labels.json', '/w/status.md'];
     expect(shownFiles([...status, ...others].map(path => file({ kind: 'other', path }))).map(shown => shown.path)).toEqual(others);
   });
 

@@ -114,7 +114,7 @@ export function FileDoc({ onZoomed, offline = false, ...source }: DocSource & {
       : <StaticPage testID="autopilot-doc-page" html={withSummaryPolicy(read.html)} />;
   }
   else if (read?.kind === 'text') {
-    content = /\.(?:md|markdown)$/iu.test(path) ? <MarkdownView content={read.text} /> : (
+    content = /\.(?:md|markdown)$/iu.test(path) ? <MarkdownView linked content={read.text} /> : (
       <ScrollView testID="autopilot-doc-text" style={styles.fill} contentContainerStyle={styles.text}>
         <Text variant="footnote" selectable style={{ fontFamily: monoFontFamily, color: colors.text }}>{read.text}</Text>
       </ScrollView>

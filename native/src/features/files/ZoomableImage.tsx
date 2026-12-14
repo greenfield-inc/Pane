@@ -18,7 +18,7 @@ interface ZoomableImageProps {
   onZoomed?: (zoomed: boolean) => void;
 }
 
-/** A picture to pinch: two fingers zoom it, and a double tap fits it again. */
+/** A picture to pinch: two fingers zoom it. A double tap fits it again, except on iPhone in a pager. */
 export function ZoomableImage(props: ZoomableImageProps) {
   return props.onZoomed && Platform.OS === 'ios' ? <ScrolledImage {...props} /> : <PinchedImage {...props} />;
 }

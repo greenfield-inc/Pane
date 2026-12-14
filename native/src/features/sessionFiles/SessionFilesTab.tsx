@@ -7,7 +7,7 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
-import { ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Icon, Text } from '@/ui';
 
 import { Focusable } from '../controller/Focusable';
 import { Empty, OfflineNote, useClock } from '../home/HomeNotes';
@@ -15,18 +15,19 @@ import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { RowTouch } from '../panes/RowTouch';
 import { FileRowCard, FileTile } from './FileTiles';
 import { useFilesView } from './filesViewPreference';
-import { useReadFilesAgain, useReadOnOpen, useSessionFiles } from './hooks';
+import { useReadFilesAgain, useReadOnOpen, useReadPicturesAgain, useSessionFiles } from './hooks';
 import { openFileViewer } from './openFile';
-import { fileFacts, fileKey, fileRows, gridColumns, type FileRow, type FilesView } from './sessionFiles';
+import { fileFacts, fileKey, fileRows, gridColumns, type FileRow } from './sessionFiles';
 
 const LIST_PICTURE = { width: 46, height: 46 };
 
-/** A Session's Files: every page, picture, pull request and other file Pane recorded for it, as a grid or a list. */
+/** A Session's Files: every page, picture, pull request and other file Pane recorded for it, as a grid or a list. It shows only once there is a list (`hidden`). */
 export function SessionFilesTab({ sessionId }: { sessionId: string }) {
   const { profile } = useDaemon();
   const { live } = useConnectionPresence();
-  const { data, files, isPending, isError, error } = useSessionFiles(sessionId);
+  const { files } = useSessionFiles(sessionId);
   const readAgain = useReadFilesAgain(sessionId);
+  const readPictures = useReadPicturesAgain();
   useReadOnOpen(sessionId);
   const now = useClock();
   const view = useFilesView(state => state.view);
@@ -34,40 +35,33 @@ export function SessionFilesTab({ sessionId }: { sessionId: string }) {
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     setRefreshing(true);
+    readPictures();
     void readAgain().then(() => setRefreshing(false));
   };
   const rows = fileRows(files, view, gridColumns(width));
   const open = (file: SessionFile) => openFileViewer({ sessionId }, file);
 
-  let empty = null;
-  if (!data && !live) {
-    empty = <Empty testID="session-files-offline" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`${profile.label} is offline`} message="This Session’s files show here once it’s back online." />;
-  } else if (!data && isError) {
-    empty = <ErrorState testID="session-files-error" title="Couldn’t read the files" error={error} onRetry={() => void readAgain()} />;
-  } else if (files.length === 0) {
-    empty = <Empty testID="session-files-empty" icon={{ ios: 'folder', android: 'folder' }} title="No files yet" message="Pages, mock-ups, screenshots and pull requests from this Session collect here." />;
-  }
   return (
     <View testID="session-files" style={styles.fill} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-      <SkeletonSwap loading={!data && isPending && live} skeleton={<FilesSkeleton view={view} />} style={styles.fill}>
-        {empty ?? (
-          <LegendList
-            testID="session-files-list"
-            data={rows}
-            keyExtractor={row => row.key}
-            getItemType={row => row.kind}
-            estimatedItemSize={view === 'grid' ? 190 : 70}
-            recycleItems={false}
-            extraData={now}
-            refreshing={refreshing}
-            onRefresh={refresh}
-            style={styles.fill}
-            contentContainerStyle={styles.content}
-            ListHeaderComponent={live ? null : <OfflineNote testID="session-files-offline-note" title={`${profile.label} is offline.`} text="These are the files it last listed. Opening one needs it back online." />}
-            renderItem={({ item }) => <Row row={item} now={now} onOpen={open} />}
-          />
-        )}
-      </SkeletonSwap>
+      {files.length === 0 ? (
+        <Empty testID="session-files-empty" icon={{ ios: 'folder', android: 'folder' }} title="No files yet" message="Pages, mock-ups, screenshots and pull requests from this Session collect here." />
+      ) : (
+        <LegendList
+          testID="session-files-list"
+          data={rows}
+          keyExtractor={row => row.key}
+          getItemType={row => row.kind}
+          estimatedItemSize={view === 'grid' ? 190 : 70}
+          recycleItems={false}
+          extraData={now}
+          refreshing={refreshing}
+          onRefresh={refresh}
+          style={styles.fill}
+          contentContainerStyle={styles.content}
+          ListHeaderComponent={live ? null : <OfflineNote testID="session-files-offline-note" title={`${profile.label} is offline.`} text="These are the files it last listed. Opening one needs it back online." />}
+          renderItem={({ item }) => <Row row={item} now={now} onOpen={open} />}
+        />
+      )}
     </View>
   );
 }
@@ -136,18 +130,6 @@ function ViewToggle() {
   );
 }
 
-/** Two tiles a line, or rows, where the files will be. */
-function FilesSkeleton({ view }: { view: FilesView }) {
-  return (
-    <View testID="session-files-skeleton" accessible accessibilityLabel="Loading files" style={[styles.side, styles.bones]}>
-      <Skeleton width="35%" height={16} />
-      {[0, 1, 2].map(line => (view === 'list' ? <Skeleton key={line} height={70} radius={16} /> : (
-        <View key={line} style={styles.boneTiles}>{[0, 1].map(tile => <View key={tile} style={[styles.fill, styles.boneTile]}><Skeleton height={128} radius={16} /><Skeleton width="70%" height={14} /></View>)}</View>
-      )))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   side: { marginHorizontal: 16 },
@@ -162,7 +144,4 @@ const styles = StyleSheet.create({
   listRow: { borderLeftWidth: StyleSheet.hairlineWidth * 2, borderRightWidth: StyleSheet.hairlineWidth * 2 },
   listFirst: { borderTopWidth: StyleSheet.hairlineWidth * 2, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
   listLast: { borderBottomWidth: StyleSheet.hairlineWidth * 2, borderBottomLeftRadius: 16, borderBottomRightRadius: 16 },
-  bones: { gap: 14, paddingTop: 18 },
-  boneTiles: { flexDirection: 'row', gap: 12 },
-  boneTile: { gap: 8 },
 });

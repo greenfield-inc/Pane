@@ -224,11 +224,11 @@ function CodeView({ content, language }: { content: string; language: Parameters
   );
 }
 
-/** A Markdown file, rendered. */
-export function MarkdownView({ content }: { content: string }) {
+/** A Markdown file, rendered. `linked`: one an agent linked, which loads nothing from the network and opens only web links. */
+export function MarkdownView({ content, linked = false }: { content: string; linked?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
-  const renderer = useLinkRenderer();
+  const renderer = useLinkRenderer(undefined, undefined, linked);
   const rendered = useMarkdown(content, { colorScheme: theme.scheme, renderer, styles: {
     text: { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 26 * theme.uiScale },
     link: { color: colors.accentText },

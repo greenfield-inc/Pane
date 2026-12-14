@@ -49,6 +49,7 @@ vi.mock('../terminal/panels', () => ({ tabView: () => 'chat' }));
 vi.mock('./FileFlow', () => ({ FileFlow: ({ files, at, children }: { files: SessionFile[]; at: number; children: (file: SessionFile, place: object) => ReactNode }) => children(files[at], { open: true, near: true }) }));
 vi.mock('./hooks', () => ({ useFileMachine: () => here, useFilePreview: () => undefined, useSessionFiles: () => ({ files: phone.files, data: {} }) }));
 
+const { fileKey } = await import('./sessionFiles');
 const { FileViewerScreen } = await import('./FileViewerScreen');
 const { FileTile } = await import('./FileTiles');
 
@@ -57,7 +58,7 @@ const byId = (drawn: Drawn[], testID: string) => drawn.find(element => element.p
 /** Draws the viewer with one file listed, and that file open. */
 const viewer = (shown: SessionFile) => {
   phone.files = [shown];
-  return draw(createElement(FileViewerScreen, { sessionId: 's1', file: shown.url ?? `:${shown.path}` }));
+  return draw(createElement(FileViewerScreen, { sessionId: 's1', file: fileKey(shown) }));
 };
 
 beforeEach(() => Object.assign(phone, { doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [] }));
@@ -97,4 +98,22 @@ it('cuts nothing off a link’s tile at the largest text', () => {
   expect(tile()).toEqual([['example.com', 1], ['A long name for a page', 3], ['A long name for a page', 1], ['reviewer', 1], [' · now', 1]]);
   phone.fontScale = 3;
   expect(tile()).toEqual([['example.com', undefined], ['A long name for a page', undefined], ['A long name for a page', 3], ['reviewer · now', undefined]]);
+});
+
+it('goes through an approval’s files once each, though it links one twice', () => {
+  phone.files = [{ label: 'Before', path: '/a.html' }, { label: 'Again', path: '/a.html' }, { label: 'C', path: '/c.html' }];
+  const drawn = draw(createElement(FileViewerScreen, { notifyId: 'n1', file: ':/c.html' }));
+  expect(textOf(byId(drawn, 'viewer-place'))).toBe('2 / 2');
+});
+
+it('holds linked Markdown to web links and no pictures from the network', () => {
+  expect(viewer(file({ path: '/w/notes.md' })).find(element => element.type === 'MarkdownView')?.props.linked).toBe(true);
+});
+
+it('opens on the computer only a file that is there, and not from a phone that only watches', () => {
+  const opens = (over: Partial<SessionFile>) => byId(viewer(file({ paneId: 'p1', ...over })), 'viewer-open-on-computer') !== undefined;
+  expect(opens({})).toBe(true);
+  expect(opens({ elsewhere: true, machine: 'mini' })).toBe(false);
+  phone.readOnly = true;
+  expect(opens({})).toBe(false);
 });

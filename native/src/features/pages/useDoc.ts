@@ -19,6 +19,8 @@ export interface DocSource {
 const READ_DOC = 'autopilot:read-doc';
 /** A file can be 8 MB, and another computer answers over a connection made for this one read. */
 const FAR_DOC_TIMEOUT_MS = 60_000;
+/** A document off the screen leaves the phone's memory sooner than a list does: a swipe through many is many megabytes. */
+const DOC_KEPT_MS = 60_000;
 
 function docArgs({ path, approval }: DocSource, bytes = false): unknown[] {
   return [path, { inline: true, ...(bytes ? { bytes: true } : {}), ...(approval ? { approval } : {}) }];
@@ -32,7 +34,7 @@ export function useDocMachine(source: DocSource): RemotePaneConnectionProfile {
 
 /** A document, read for showing: pages, text and pictures whole, another file only named. */
 export function useDoc(source: DocSource, enabled = true) {
-  return useMachineQuery<AutopilotDocument>(useDocMachine(source), READ_DOC, docArgs(source), { enabled, retry: false, timeoutMs: FAR_DOC_TIMEOUT_MS });
+  return useMachineQuery<AutopilotDocument>(useDocMachine(source), READ_DOC, docArgs(source), { enabled, gcTime: DOC_KEPT_MS, retry: false, timeoutMs: FAR_DOC_TIMEOUT_MS });
 }
 
 /** Reads a document for handing on. What the phone already shows is used as it is; another file is read with its bytes. */

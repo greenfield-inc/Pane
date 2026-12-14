@@ -39,7 +39,7 @@ import { tabView } from '../terminal/panels';
 import { FileFlow } from './FileFlow';
 import { FactsText } from './FileTiles';
 import { useFileMachine, useSessionFiles } from './hooks';
-import { approvalFile, askAbout, fileFacts, fileIcon, fileKey, isFarLocalPage, type FileFacts } from './sessionFiles';
+import { approvalFile, askAbout, distinctFiles, fileFacts, fileIcon, fileKey, isFarLocalPage, type FileFacts } from './sessionFiles';
 import { dotWindow, filesWithOpen, openOnLabel, type OpenFile } from './viewerRules';
 
 /** Text on the bars stops growing here. */
@@ -53,7 +53,7 @@ function useViewedFiles(sessionId: string | undefined, notifyId: string | undefi
   if (notifyId === undefined) return { files: list.files, sessionId, loaded: list.data !== undefined, read: list };
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   return {
-    files: (item?.links ?? []).flatMap(link => approvalFile(item!, link, profile.label) ?? []),
+    files: distinctFiles((item?.links ?? []).flatMap(link => approvalFile(item!, link, profile.label) ?? [])),
     sessionId: item?.source.session?.id,
     loaded: shared.data !== undefined,
     read: shared,

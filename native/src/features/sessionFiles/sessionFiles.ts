@@ -23,17 +23,29 @@ const SECTIONS: readonly { kind: SessionFileKind; title: string }[] = [
   { kind: 'other', title: 'Other files' },
 ];
 
-/** The same file across reads of the list: where it is, not its place in the list or its name. */
+/**
+ * The same file across reads of the list: where it is, not its place in the list or its name. It has no "%",
+ * since the router decodes it more than once on its way to the viewer.
+ */
 export function fileKey(file: Pick<SessionFile, 'path' | 'url' | 'machine' | 'elsewhere'>): string {
-  return file.url ?? `${file.elsewhere ? file.machine : ''}:${file.path ?? ''}`;
+  return (file.url ?? `${file.elsewhere ? file.machine : ''}:${file.path ?? ''}`).replaceAll('%', '\uff05');
+}
+
+/** Each file once: an approval can link one twice. */
+export function distinctFiles(files: readonly SessionFile[]): SessionFile[] {
+  const seen = new Set<string>();
+  return files.filter(file => {
+    const key = fileKey(file);
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
 /**
- * A worker's own status file, where Pane has workers keep it: `status.json`, or `<worker>.json` in a Session's or
- * `.agent`'s `status` folder. It is for other agents, not the person. Any other JSON is listed.
+ * A worker's own status file, where Pane has workers keep it: `.agent/status.json`, or `<worker>.json` in a Session's
+ * or `.agent`'s `status` folder. It is for other agents, not the person. Any other JSON is listed.
  */
 function isStatusFile(file: SessionFile): boolean {
-  return file.kind === 'other' && /[\\/](?:status|(?:\.agent|sessions[\\/][^\\/]+)[\\/]status[\\/][^\\/]+)\.json$/iu.test(file.path ?? '');
+  return file.kind === 'other' && /[\\/](?:\.agent[\\/]status|(?:\.agent|sessions[\\/][^\\/]+)[\\/]status[\\/][^\\/]+)\.json$/iu.test(file.path ?? '');
 }
 
 /** The files a person looks through, in the sections' order, so a swipe in the viewer follows the tab. */
