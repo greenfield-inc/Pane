@@ -960,6 +960,8 @@ Pane then packs, sends and rebuilds the Session:
   gone) stays behind, and the done screen names each and why. A preview
   never stops the move;
 - terminal tabs keep their scrollback;
+- text Pane kept for the Session's files (unsaved, or replaced by a merge) moves
+  with it; the check warns when Pane on the other machine is too old to hold it;
 - waiting approvals move with the Session, dismissed ones too. Stopping the
   tab that asked doesn't end them; they leave this machine's Approvals when the
   move packs and show in Approvals on the other machine once it starts there.

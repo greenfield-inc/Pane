@@ -486,6 +486,8 @@ export function HeadlessFileTree({
         sessionId,
         filePath,
         content: '',
+        // Nothing to start from: a file that is already there keeps its text.
+        base: '',
       });
 
       if (result.success) {

@@ -4,6 +4,7 @@ import { DiffTabView } from '../diff/DiffTabView';
 import { EditorPanelState, ToolPanel } from '../../../../../shared/types/panels';
 import { panelApi } from '../../../services/panelApi';
 import { createEditorStateWriter } from './editorStateWriter';
+import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
 import { usePanelStore } from '../../../stores/panelStore';
 import { editorTitleFor, pinEditorPanel } from '../../../services/openFileInEditor';
 import { FindBar } from '../../find/FindBar';
@@ -19,6 +20,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const editorState = panel.state?.customState as EditorPanelState | undefined;
   const filePath = editorState?.filePath ?? '';
+  const { connectionState: remote } = useRemoteRuntimeState();
   // Previews (markdown, notebook, tables, the single-file diff) use Pane's
   // find; Monaco keeps its own, and media tabs say there is nothing to search.
   const findRootRef = useRef<HTMLDivElement>(null);
@@ -109,6 +111,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
         onFileChange={handleFileChange}
         onStateChange={handleStateChange}
         onUserEdit={handleUserEdit}
+        machine={remote.mode === 'remote' ? { name: remote.activeProfileLabel ?? 'The linked computer', offline: remote.status !== 'connected' } : null}
       />
     </div>
   );

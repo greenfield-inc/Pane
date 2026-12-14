@@ -1,0 +1,335 @@
+import fs from 'fs';
+import path from 'path';
+import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { mergeText } from '../../../../shared/utils/mergeText';
+import type { KeptVersion, TextReadResult, TextWriteRequest, TextWriteResult } from '../../../../shared/types/textFile';
+import type { FileVersions } from '../../database/fileVersions';
+import { clearAbandonedSaves, codeOf, FileChangedError, swapFile } from './swapFile';
+import { withEndingsOf, toLf } from '../../../../shared/utils/lineEndings';
+
+/** Where a text file is, and the names Pane keeps its versions under. */
+export interface TextFileRef { sessionId: string; filePath: string; fullPath: string }
+
+/**
+ * What the file said after one change, and whether Pane made that change: the person's typing, or
+ * another program's late write that Pane moved into the file. Pane answers for both not getting lost.
+ */
+interface KnownText { text: string; byPane: boolean }
+
+interface FileMemory {
+  /** Oldest first, so an old copy saved over the person's words is recognised. */
+  history: KnownText[];
+  /** Per open editor: the text its last save started from, and what it sent. */
+  writers: Map<string, { base: string; sent: string }>;
+  /** The file as last read, for putting a deleted file back as it was written. */
+  raw?: string;
+}
+
+type Kept = Omit<KeptVersion, 'id'>;
+/** The text a file should have, and what to keep once it does. */
+interface Change { text: string; keep: Kept[] }
+
+const MAX_FILES = 50;
+const MAX_HISTORY = 200;
+const MAX_HISTORY_CHARACTERS = 8_000_000;
+const MAX_ATTEMPTS = 20;
+/** A program that rewrites a file empties it first, so a change this fresh is read until it holds still. */
+const FRESH_MS = 1000;
+const SETTLE_MS = 20;
+const CHANGING_READS = 3;
+const EMPTY_READS = 12;
+/** When a replaced file is checked again, for a program that had it open and wrote late. */
+const LATE_WRITE_CHECK_MS = 250;
+/** An older Pane names no writer. */
+const OLDER_PANE = '';
+
+const pause = (ms: number) => new Promise(resolve => { setTimeout(resolve, ms); });
+
+/**
+ * Every text file Pane opens for editing and saves. A save names the text it started from; when the
+ * file says something else by now, both changes are merged, and what can't be is kept (`FileVersions`)
+ * and offered. Pane writes a file once at a time; other programs write whenever they like, so the file
+ * is checked before it is replaced, and the one it replaced is checked after.
+ */
+export class TextFiles {
+  private readonly memory = new Map<string, FileMemory>();
+  private readonly turns = new Map<string, Promise<void>>();
+
+  constructor(private readonly versions: FileVersions, private readonly rename?: typeof fs.renameSync) {}
+
+  read(ref: TextFileRef, writer?: string): Promise<TextReadResult> {
+    return this.inTurn(ref, async target => {
+      await clearAbandonedSaves(path.dirname(target)).catch(() => undefined);
+      const file = await fs.promises.open(target, 'r').catch(error => { if (codeOf(error) === 'ENOENT') return null; throw error; });
+      if (!file) {
+        const kept = this.attempt(() => this.versions.open(ref.sessionId, ref.filePath)) ?? [];
+        return { success: false, missing: true, error: deleted(ref), savesSafely: true, kept };
+      }
+      try {
+        const { raw, text } = await this.readSettled(ref, file);
+        const { writers, history } = this.memoryOf(ref);
+        const overwritten = history.length ? this.overwritten(ref, text, text) : [];
+        this.remember(ref, text, false);
+        // This reader's next save starts from this text, whether or not it says so.
+        if (writer) writers.delete(writer);
+        else writers.set(OLDER_PANE, { base: text, sent: text });
+        this.keep(ref, overwritten);
+        return { success: true, content: raw, savesSafely: true, kept: this.offered(ref, text) };
+      } finally {
+        await file.close();
+      }
+    });
+  }
+
+  write(ref: TextFileRef, request: Pick<TextWriteRequest, 'content' | 'base' | 'writer' | 'recreate'>): Promise<TextWriteResult> {
+    return this.inTurn(ref, async target => {
+      const sent = toLf(request.content);
+      const writer = request.writer ?? OLDER_PANE;
+      const { writers } = this.memoryOf(ref);
+      const last = writers.get(writer);
+      const said = request.base === undefined ? last?.sent : toLf(request.base);
+      // The same base as last time: that save's answer was lost, and the file already has what it sent.
+      const base = said !== undefined && said === last?.base ? last.sent : said;
+
+      if (said !== undefined) this.attempt(() => this.versions.holdUnsaved(ref.sessionId, ref.filePath, said, sent));
+      const kept: KeptVersion[] = [];
+      const text = await this.change(ref, target, kept, disk => {
+        if (disk === null) return !base || request.recreate || request.base === undefined ? { text: sent, keep: [] } : null;
+        if (base === undefined) return { text: sent, keep: disk === sent ? [] : [{ kind: 'theirs', base: sent, content: disk }] };
+        const merged = mergeKeeping(base, sent, disk);
+        return { text: merged.text, keep: [...merged.keep, ...this.overwritten(ref, disk, merged.text)] };
+      }, request.content);
+      if (text === null) return { success: false, missing: true, error: deleted(ref) };
+
+      this.attempt(() => this.versions.clearUnsaved(ref.sessionId, ref.filePath));
+      writers.set(writer, { base: said ?? sent, sent });
+      return { success: true, ...(text !== sent && { content: text }), ...(kept.length && { kept }) };
+    });
+  }
+
+  /**
+   * Writes what `decide` makes of the file's text, again if the file changes meanwhile, and answers
+   * what the file says after. `decide` gets null for a file that isn't there, and answers null to leave it so.
+   */
+  private async change(ref: TextFileRef, target: string, kept: KeptVersion[], decide: (disk: string | null) => Change | null, created: string): Promise<string | null> {
+    for (let attempt = 1; ; attempt += 1) {
+      let file: fs.promises.FileHandle | null = null;
+      try {
+        file = await fs.promises.open(target, 'r').catch(error => { if (codeOf(error) === 'ENOENT') return null; throw error; });
+        const disk = file && await this.readSettled(ref, file);
+        if (!file || !disk) {
+          const change = decide(null);
+          if (!change) return null;
+          const memory = this.memoryOf(ref);
+          const raw = memory.raw === undefined ? created : withEndingsOf(memory.raw, change.text);
+          await fs.promises.mkdir(path.dirname(target), { recursive: true });
+          await fs.promises.writeFile(target, raw, { encoding: 'utf8', flag: 'wx' });
+          memory.raw = raw;
+          this.remember(ref, change.text, true);
+          return change.text;
+        }
+        const change = decide(disk.text);
+        if (!change) return null;
+        let replaced = false;
+        if (change.text !== disk.text) {
+          if (process.platform === 'win32') { await file.close(); file = null; }
+          const raw = withEndingsOf(disk.raw, change.text);
+          replaced = await swapFile(target, raw, { before: disk.stat, rename: this.rename });
+          this.memoryOf(ref).raw = raw;
+        }
+        this.remember(ref, disk.text, false);
+        this.remember(ref, change.text, true);
+        kept.push(...this.keep(ref, change.keep));
+        if (!replaced || !file) return change.text;
+        const old = file;
+        file = null;
+        return await this.takeLateWrites(ref, target, old, disk.text, change.text, kept);
+      } catch (error) {
+        // Windows refuses to replace a file while another program has it open, usually for a moment.
+        const busy = process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(error) ?? '');
+        if (attempt === MAX_ATTEMPTS || !(busy || error instanceof FileChangedError || codeOf(error) === 'EEXIST')) throw explain(error, ref.filePath);
+        if (attempt > 3) await pause(Math.min(attempt * 10, 100));
+      } finally {
+        await file?.close();
+      }
+    }
+  }
+
+  /**
+   * A program that had the file open when Pane replaced it writes into the old one. Merges what it
+   * wrote there by now, and looks once more a moment later.
+   */
+  private async takeLateWrites(ref: TextFileRef, target: string, old: fs.promises.FileHandle, replaced: string, text: string, kept: KeptVersion[]): Promise<string> {
+    const take = async (from: string, into: KeptVersion[]) => {
+      const late = await settle(async () => toLf((await readAll(old)).toString('utf8')), from);
+      if (late === from) return { late, text: null };
+      return { late, text: await this.change(ref, target, into, disk => {
+        if (disk === null) return null;
+        const merged = mergeKeeping(from, disk, late);
+        return { text: merged.text, keep: [...merged.keep, ...this.overwritten(ref, late, merged.text)] };
+      }, '') };
+    };
+    let first: Awaited<ReturnType<typeof take>>;
+    try {
+      first = await take(replaced, kept);
+    } catch (error) {
+      await old.close();
+      throw error;
+    }
+    setTimeout(() => {
+      this.inTurn(ref, () => take(first.late, []))
+        .catch(error => console.error(`Could not merge a late write to ${ref.filePath}:`, error))
+        .finally(() => old.close());
+    }, LATE_WRITE_CHECK_MS).unref();
+    return first.text ?? text;
+  }
+
+  private async readSettled(ref: TextFileRef, file: fs.promises.FileHandle): Promise<{ raw: string; text: string; stat: fs.BigIntStats }> {
+    let stat = await file.stat({ bigint: true });
+    const read = async () => {
+      stat = await file.stat({ bigint: true });
+      const bytes = await readAll(file);
+      const text = bytes.toString('utf8');
+      if (!Buffer.from(text, 'utf8').equals(bytes)) throw new PaneError('ERR_FILE_NOT_TEXT', `${ref.filePath} has bytes that are not text, so Pane did not change it.`);
+      return text;
+    };
+    const memory = this.memoryOf(ref);
+    const raw = Date.now() - Number(stat.mtimeMs) > FRESH_MS ? await read() : await settle(read, memory.raw);
+    memory.raw = raw;
+    return { raw, text: toLf(raw), stat };
+  }
+
+  /**
+   * What Pane put in the file that another program's copy left out. `copy` came from some earlier
+   * text of this file; what Pane wrote since then should still be in `now`.
+   */
+  private overwritten(ref: TextFileRef, copy: string, now: string): Kept[] {
+    const { history } = this.memoryOf(ref);
+    const latest = history[history.length - 1];
+    if (!latest || latest.text === copy) return [];
+    let origin = 0;
+    let nearest = Infinity;
+    history.forEach(({ text }, index) => {
+      const distance = differingCharacters(text, copy);
+      if (distance <= nearest) { nearest = distance; origin = index; }
+    });
+    let restored = now;
+    for (let step = origin + 1; step < history.length; step += 1) {
+      if (!history[step].byPane) continue;
+      const merged = mergeText(history[step - 1].text, restored, history[step].text, { union: false });
+      // The other program reworked these same words: not an old copy, so nothing is offered, only kept.
+      if (merged.conflicts) {
+        this.attempt(() => this.versions.keep(ref.sessionId, ref.filePath, { kind: 'mine', base: now, content: latest.text }, { closed: true }));
+        return [];
+      }
+      restored = merged.text;
+    }
+    return restored === now ? [] : [{ kind: 'mine', base: now, content: restored }];
+  }
+
+  private remember(ref: TextFileRef, text: string, byPane: boolean): void {
+    const { history } = this.memoryOf(ref);
+    if (history[history.length - 1]?.text === text) return;
+    history.push({ text, byPane });
+    let characters = history.reduce((sum, known) => sum + known.text.length, 0);
+    while (history.length > 1 && (history.length > MAX_HISTORY || characters > MAX_HISTORY_CHARACTERS)) {
+      // Two of Pane's changes in a row become one; nothing is forgotten until there are none.
+      const run = history.findIndex((known, index) => index > 0 && known.byPane && history[index + 1]?.byPane);
+      characters -= history.splice(Math.max(run, 0), 1)[0].text.length;
+    }
+  }
+
+  private memoryOf(ref: TextFileRef): FileMemory {
+    const key = keyOf(ref);
+    const memory = this.memory.get(key) ?? { history: [], writers: new Map() };
+    this.memory.delete(key);
+    this.memory.set(key, memory);
+    if (this.memory.size > MAX_FILES) this.memory.delete(this.memory.keys().next().value ?? key);
+    return memory;
+  }
+
+  private keep(ref: TextFileRef, versions: readonly Kept[]): KeptVersion[] {
+    return versions.flatMap(version => this.attempt(() => this.versions.keep(ref.sessionId, ref.filePath, version)) ?? []);
+  }
+
+  private offered(ref: TextFileRef, text: string): KeptVersion[] {
+    return (this.attempt(() => this.versions.open(ref.sessionId, ref.filePath)) ?? []).filter(version => {
+      if (version.kind !== 'unsaved' || mergeText(version.base, version.content, text).text !== text) return true;
+      // That save did reach the file; Pane quit before it could say so.
+      this.attempt(() => this.versions.clearUnsaved(ref.sessionId, ref.filePath));
+      return false;
+    });
+  }
+
+  /** The database may be on the same full disk as the file; it never stops a save. */
+  private attempt<Result>(run: () => Result): Result | undefined {
+    try { return run(); } catch (error) { console.error('Could not keep a version of a file:', error); return undefined; }
+  }
+
+  /** Runs `work` on the file itself (links followed) once everything before it on that file is done. */
+  private async inTurn<Result>(ref: TextFileRef, work: (target: string) => Promise<Result>): Promise<Result> {
+    const target = await fs.promises.realpath(ref.fullPath).catch(() => ref.fullPath);
+    const turn = (this.turns.get(target) ?? Promise.resolve()).then(() => work(target));
+    const done = turn.then(() => undefined, () => undefined);
+    this.turns.set(target, done);
+    void done.then(() => { if (this.turns.get(target) === done) this.turns.delete(target); });
+    return turn;
+  }
+}
+
+const deleted = ({ filePath }: TextFileRef) => `${filePath} was deleted or renamed.`;
+const keyOf = ({ sessionId, filePath }: TextFileRef) => `${sessionId}\0${filePath}`;
+
+/** Merges another program's change into the person's. Where both changed the same words, the file gets the person's. */
+function mergeKeeping(base: string, person: string, other: string): Change {
+  const { text, conflicts } = mergeText(base, person, other);
+  if (!conflicts) return { text, keep: [] };
+  return { text, keep: [{ kind: 'theirs', base: text, content: mergeText(base, person, other, { prefer: 'theirs' }).text }] };
+}
+
+/** How much of two texts lies between their common start and common end. */
+function differingCharacters(a: string, b: string): number {
+  const shortest = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < shortest && a.charCodeAt(start) === b.charCodeAt(start)) start += 1;
+  let end = 0;
+  while (end < shortest - start && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)) end += 1;
+  return a.length + b.length - 2 * (start + end);
+}
+
+/**
+ * Reads until the text is `known` or holds still. Only an empty file gets all the reads, as its text
+ * may be on its way; text that keeps changing is taken as it is, and what follows is merged next time.
+ */
+async function settle(read: () => Promise<string>, known: string | undefined): Promise<string> {
+  let text = await read();
+  for (let reads = 1; text !== known && reads < (text === '' ? EMPTY_READS : CHANGING_READS); reads += 1) {
+    await pause(SETTLE_MS);
+    const next = await read();
+    if (next === text && next !== '') return next;
+    text = next || text;
+  }
+  return text;
+}
+
+async function readAll(file: fs.promises.FileHandle): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  // One byte more than the file has, so one read usually finds its end.
+  for (let position = 0, size = (await file.stat()).size + 1; ; size = 64 * 1024) {
+    const { bytesRead, buffer } = await file.read(Buffer.allocUnsafe(size), 0, size, position);
+    chunks.push(buffer.subarray(0, bytesRead));
+    position += bytesRead;
+    if (bytesRead < size) return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+  }
+}
+
+/** The failures a person can do something about, in their words. */
+function explain(cause: unknown, filePath: string): Error {
+  if (cause instanceof PaneError) return cause;
+  const code = codeOf(cause) ?? '';
+  if (code === 'ENOSPC' || code === 'EDQUOT') return new PaneError('ERR_FILE_DISK_FULL', 'The disk is full.', 'Free some space, then save again.');
+  if (process.platform === 'win32' && ['EPERM', 'EBUSY'].includes(code)) return new PaneError('ERR_FILE_BUSY', `Another program has ${filePath} open.`, 'Close it there, then save again.');
+  if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return new PaneError('ERR_FILE_READ_ONLY', `${filePath} is read-only.`, 'Make it writable, then save again.');
+  if (cause instanceof FileChangedError || code === 'EEXIST') return new PaneError('ERR_FILE_BUSY', `${filePath} keeps changing.`, 'Save again when the other program is done.');
+  return cause instanceof Error ? cause : new Error(reasonOf(cause));
+}

@@ -16,16 +16,14 @@ import { commitGitMessage } from '../utils/gitCommit';
 import { describeGitFailure, readGitIdentity, writeGitIdentity } from '../utils/gitIdentity';
 import { GIT_IDENTITY_MISSING, type GitIdentityScope } from '../../../shared/types/gitIdentity';
 import { revealInFileManager } from '../utils/revealInFileManager';
+import { paneErrorText, PaneError } from '../../../shared/paneError';
+import type { TextReadRequest, TextReadResult, TextWriteRequest, TextWriteResult } from '../../../shared/types/textFile';
+import { FileVersions } from '../database/fileVersions';
+import { TextFiles } from '../services/textFiles/textFiles';
 
 interface FileReadRequest {
   sessionId: string;
   filePath: string;
-}
-
-interface FileWriteRequest {
-  sessionId: string;
-  filePath: string;
-  content: string;
 }
 
 interface FileWriteBinaryRequest {
@@ -86,6 +84,10 @@ interface FileSearchRequest {
   limit?: number;
 }
 
+const describeFailure = (cause: unknown) => (cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : 'Unknown error');
+/** A file's name in the kept versions, the same on every system. */
+const keptUnder = (relativePath: string) => relativePath.split(path.sep).join('/');
+
 /** An abbreviated or full commit hash, SHA-1 or SHA-256. */
 const COMMIT_HASH = /^[0-9a-f]{4,64}$/i;
 
@@ -94,6 +96,7 @@ const DAEMON_FILE_CHANNELS = [
   'file:read-binary',
   'file:exists',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:getPath',
   'git:commit',
@@ -121,6 +124,8 @@ export function registerFileHandlers(
   commandRegistry: PaneCommandRegistry,
 ): void {
   const { sessionManager, gitStatusManager, configManager } = services;
+  const fileVersions = new FileVersions(() => services.databaseService.getDb());
+  const textFiles = new TextFiles(fileVersions);
   // The change has landed; the caller is not held on a status read, which can take tens of
   // seconds through wsl.exe.
   const refreshGitStatusAfter = (sessionId: string, change: string): void => {
@@ -198,41 +203,16 @@ export function registerFileHandlers(
   }
 
   // Read file contents from a session's worktree
-  commandRegistry.register('file:read', async (request: FileReadRequest) => {
+  commandRegistry.register('file:read', async (request: TextReadRequest): Promise<TextReadResult> => {
     try {
-      const session = sessionManager.getSession(request.sessionId);
-      if (!session) {
-        throw new Error(`Session not found: ${request.sessionId}`);
-      }
-
-      const { pathResolver } = getFileContext(request.sessionId);
-
-      // Ensure the file path is relative and safe
-      const normalizedPath = path.normalize(request.filePath);
-      if (normalizedPath.startsWith('..') || path.isAbsolute(normalizedPath)) {
-        throw new Error('Invalid file path');
-      }
-
-      const basePath = pathResolver.toFileSystem(session.worktreePath);
-      const fullPath = path.join(basePath, normalizedPath);
-
-      // Verify the file is within the worktree using PathResolver
-      if (!await pathResolver.isWithin(basePath, fullPath)) {
-        throw new Error('File path is outside worktree');
-      }
-
-      if (await isBinaryFile(fullPath)) {
+      const { fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
+      if (await fileExists(fullPath) && await isBinaryFile(fullPath)) {
         return { success: false, binary: true, error: 'Binary files cannot be edited as text' };
       }
-      const content = await fs.readFile(fullPath, 'utf-8');
-      return { success: true, content };
+      return await textFiles.read({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), fullPath }, request.writer);
     } catch (error) {
       console.error('Error reading file:', error);
-      console.error('Stack:', error instanceof Error ? error.stack : 'No stack');
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
+      return { success: false, error: describeFailure(error) };
     }
   });
 
@@ -299,59 +279,27 @@ export function registerFileHandlers(
     }
   });
 
-  // Write file contents to a session's worktree
-  commandRegistry.register('file:write', async (request: FileWriteRequest) => {
+  // Write file contents to a session's worktree, merging what another program wrote there meanwhile
+  commandRegistry.register('file:write', async (request: TextWriteRequest): Promise<TextWriteResult> => {
     try {
-      // Removed verbose logging of file:write requests to reduce console noise during auto-save
-
       if (!request.filePath) {
         throw new Error('File path is required');
       }
-
-      const session = sessionManager.getSession(request.sessionId);
-      if (!session) {
-        throw new Error(`Session not found: ${request.sessionId}`);
-      }
-
-      const { pathResolver } = getFileContext(request.sessionId);
-
-      if (!session.worktreePath) {
-        throw new Error(`Session worktree path is undefined for session: ${request.sessionId}`);
-      }
-
-      // Ensure the file path is relative and safe
-      const normalizedPath = path.normalize(request.filePath);
-      if (normalizedPath.startsWith('..') || path.isAbsolute(normalizedPath)) {
-        throw new Error('Invalid file path');
-      }
-
-      const basePath = pathResolver.toFileSystem(session.worktreePath);
-      const fullPath = path.join(basePath, normalizedPath);
-
-      // Verify the file is within the worktree using PathResolver
-      if (!await pathResolver.isWithin(basePath, fullPath)) {
-        throw new Error('File path is outside worktree');
-      }
-
+      const { fullPath, normalizedPath } = await resolveWorktreePath(request.sessionId, request.filePath);
       if (await fileExists(fullPath) && await isBinaryFile(fullPath)) {
         throw new Error('Binary files cannot be edited as text');
       }
-
-      // Create directory if it doesn't exist
-      const dirPath = path.dirname(fullPath);
-      await fs.mkdir(dirPath, { recursive: true });
-
-      // Write the file
-      await fs.writeFile(fullPath, request.content, 'utf-8');
-
-      return { success: true };
+      return await textFiles.write({ sessionId: request.sessionId, filePath: keptUnder(normalizedPath), fullPath }, request);
     } catch (error) {
       console.error('Error writing file:', error);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
+      return { success: false, error: describeFailure(error) };
     }
+  });
+
+  // The person used or dismissed a kept version of a file's text
+  commandRegistry.register('file:close-kept', (request: { sessionId: string; id: number }) => {
+    fileVersions.close(request.sessionId, request.id);
+    return { success: true };
   });
 
   // Helper for checking file existence

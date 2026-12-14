@@ -714,6 +714,7 @@ interface ElectronAPI {
     onOrchestrationSessionsChanged?: (callback: (change: { sessionId: string; kind: string; selectionChanged?: boolean }) => void) => () => void;
     onOrchestrationSessionActivity?: (callback: (activity: SessionActivity) => void) => () => void;
     onOrchestrationSessionsOverviewUpdated?: (callback: (change: { sessionId?: string; panelId?: string; state?: string }) => void) => () => void;
+    onSessionFilesChanged?: (callback: (data: { sessionId: string; paths: string[] | null }) => void) => () => void;
     onGitStatusUpdated: (callback: (data: { sessionId: string; gitStatus: GitStatus }) => void) => () => void;
     onGitStatusLoading: (callback: (data: { sessionId: string }) => void) => () => void;
     onGitStatusLoadingBatch?: (callback: (sessionIds: string[]) => void) => () => void;

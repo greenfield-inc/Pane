@@ -129,6 +129,7 @@ export class GitStatusManager extends EventEmitter {
         this.logger?.error(`[GitStatus] Failed to refresh after file change for session ${sessionId}:`, error);
       });
     });
+    this.fileWatcher.on('files-changed', (sessionId: string, paths: string[] | null) => this.emit('files-changed', sessionId, paths));
     // An agent's own `git fetch` in the watched worktree.
     this.fileWatcher.on('fetched', (sessionId: string, fetchHeadPath: string) => {
       const ctx = this.sessionManager.getProjectContext(sessionId);
@@ -209,6 +210,8 @@ export class GitStatusManager extends EventEmitter {
         const ctx = this.sessionManager.getProjectContext(sessionId);
         this.fileWatcher.setExecutionContext(ctx?.commandRunner, ctx?.pathResolver);
         await this.fileWatcher.startWatching(sessionId, session.worktreePath);
+        // Anything may have changed while nothing watched.
+        this.emit('files-changed', sessionId, null);
         this.logger?.info(`[GitStatus] Started file watching for session ${sessionId}`);
       }
     } catch (error) {

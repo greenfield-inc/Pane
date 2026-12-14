@@ -154,6 +154,38 @@ displayed entries. No table data queries are executed.
 read-only notice, and `file:write` refuses to overwrite binary content as text.
 Preview components never enter the editable auto-save path, even on errors.
 
+## Saving text files
+
+Agents and scripts write the files that are open in Pane, so `file:write` never
+overwrites without looking. The open editor
+(`frontend/src/services/openTextFile.ts`, used by the editor tab and the phone's
+text box) sends the text its edit started from. On the computer with the file,
+`main/src/services/textFiles/` compares that with the file, merges the two when
+they differ (`shared/utils/mergeText.ts`), and answers with the resulting text,
+which the editor takes in around whatever was typed meanwhile.
+
+- The new text is written beside the file (`.pane-save-*`) and renamed over it.
+  Links are followed, and permissions, line endings and the byte mark stay. A
+  file with several names, another owner, a folder Pane can't write to, or a
+  `\\` path (WSL) is written in place instead.
+- The replaced file is read again after the rename, and 250 ms later, for a
+  program that had it open and wrote late. A program that keeps the old file open
+  longer writes where nobody looks.
+- Where both changed the same words, the file gets the person's and the other
+  version is kept. The same goes for typed text that another program saves an
+  older copy over. Kept text is in the `file_versions` table (by Pane and path,
+  up to 200 versions per file) and the editor offers it above the text.
+- The text of a save is held in that table until it is in the file, so a failed
+  save, or Pane quitting during one, loses nothing. A save that can't reach its
+  computer is held in the window's own storage.
+- Like the plain write it replaced, a save does not wait for the disk to flush, so
+  a power cut can lose the last one.
+
+`session:files-changed` names the files that changed in the Pane being watched
+(`paths` is null when that isn't known), and open editors read theirs again. A
+computer whose Pane predates this answers `file:read` without `savesSafely`; the
+editor then reads the file just before it writes, and refuses when it changed.
+
 ## Data
 
 - The data directory is `~/.pane` for an installed app. `--pane-dir` or

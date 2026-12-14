@@ -8,6 +8,7 @@ import { app } from 'electron';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import {
+  FILE_VERSIONS_FEATURE,
   SESSION_MOVE_FEATURE,
   SESSION_MOVE_MANIFEST_VERSION,
   SESSION_MOVE_TARGET_CHANNELS,
@@ -47,6 +48,7 @@ import { movedApprovals, readTabFields, sessionMoveCheckSchema, sessionMoveFixSc
 import { resolvePeer, type MovePeer } from './peer';
 import { settleAfterFreeze, type FreezeOutcome, type FreezeWait } from './afterFreeze';
 import { listSessionFolder } from './sessionFolder';
+import { FileVersions } from '../../database/fileVersions';
 import { packageFile, sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
 
@@ -284,13 +286,21 @@ export class MoveCoordinator {
         }
         tabs.push(tab);
       }
+      const kept = pack ? new FileVersions(() => databaseService.getDb()).forMove(paneId) : [];
+      const fileVersions = kept.length ? `file-versions/${paneId}.json` : undefined;
+      if (pack && fileVersions) {
+        const out = path.join(pack.outDir, 'file-versions', `${paneId}.json`);
+        await fs.promises.mkdir(path.dirname(out), { recursive: true });
+        await fs.promises.writeFile(out, JSON.stringify(kept));
+        sources.set(fileVersions, out);
+      }
       panes.push({
         id: paneId, name: owner ? record.name : pane?.name ?? paneId, role: owner ? 'owner' : 'member', repo, worktreePath,
         worktreeName: db?.worktree_name ?? path.basename(worktreePath), branch, head,
         baseBranch: db?.base_branch ?? null, baseCommit: db?.base_commit ?? null, snapshot, bundle,
         layout: databaseService.getSessionPanelLayout(paneId),
         record: { prompt: db?.initial_prompt ?? '', permissionMode: db?.permission_mode ?? 'ignore', noTool: db?.tool_type === 'none' },
-        tabs, ignored,
+        tabs, ignored, ...(fileVersions && { fileVersions }),
       });
     }
     const folderRoot = sessionFolder;
@@ -365,6 +375,11 @@ export class MoveCoordinator {
       const doctor = await peer.invoke('runpane:doctor', [{}], doctorSchema, CALL_TIMEOUT_MS);
       if (!doctor.daemon?.features?.includes(SESSION_MOVE_FEATURE)) {
         return { target, ready: false, checks: [{ id: 'version', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to receive a whole Session. Update it there, then check again.` }], paneCount: 0, tabCount: 0, bytes: 0 };
+      }
+      const db = new FileVersions(() => databaseService.getDb());
+      const kept = [record.internalSessionId, ...this.memberPaneIds(record)].reduce((count, paneId) => count + db.countOpen(paneId), 0);
+      if (kept && !doctor.daemon.features.includes(FILE_VERSIONS_FEATURE)) {
+        checks.push({ id: 'file-versions', level: 'warning', title: `Unsaved or replaced text in ${kept} place${kept === 1 ? '' : 's'} stays here`, detail: `Pane on ${target} is too old to hold it. Update it there first, or open those files here and use or dismiss the text Pane kept.` });
       }
     } catch (error) {
       return { target, ready: false, checks: [{ id: 'reach', level: 'block', title: `Can't reach Pane on ${target}`, detail: error instanceof PaneError ? `${error.message} ${error.next ?? ''}`.trim() : reasonOf(error) }], paneCount: 0, tabCount: 0, bytes: 0 };

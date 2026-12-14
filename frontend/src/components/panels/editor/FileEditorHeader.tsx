@@ -5,6 +5,8 @@ import type { EditorViewMode } from './fileEditorState';
 interface FileEditorHeaderProps {
   filePath: string;
   hasUnsavedChanges: boolean;
+  /** The last save failed; the notice below says why. */
+  notSaved?: boolean;
   gitStatus: GitFileStatus;
   /** Notebooks can switch between the editor and a rendered preview. */
   viewMode?: EditorViewMode;
@@ -18,6 +20,7 @@ interface FileEditorHeaderProps {
 export function FileEditorHeader({
   filePath,
   hasUnsavedChanges,
+  notSaved = false,
   gitStatus,
   viewMode,
   onViewModeChange,
@@ -86,7 +89,12 @@ export function FileEditorHeader({
         )}
         {showSaveState && (
           <div className="flex items-center gap-2 text-sm">
-            {hasUnsavedChanges ? (
+            {notSaved ? (
+              <>
+                <div className="w-2 h-2 bg-status-error rounded-full" />
+                <span className="text-status-error">Not saved</span>
+              </>
+            ) : hasUnsavedChanges ? (
               <>
                 <div className="w-2 h-2 bg-status-warning rounded-full animate-pulse" />
                 <span className="text-status-warning">Auto-saving...</span>

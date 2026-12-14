@@ -432,6 +432,11 @@ export function setupEventListeners(services: AppServices): void {
     sendRendererEvent('git-status-updated', { sessionId, gitStatus });
   });
 
+  // A watched Pane's files changed on disk; `paths` is null when which ones isn't known. Open editors read theirs again.
+  gitStatusManager.on('files-changed', (sessionId: string, paths: string[] | null) => {
+    sendRendererEvent('session:files-changed', { sessionId, paths });
+  });
+
   // Listen for git status loading events
   gitStatusManager.on('git-status-loading', (sessionId: string) => {
     sendRendererEvent('git-status-loading', { sessionId });
