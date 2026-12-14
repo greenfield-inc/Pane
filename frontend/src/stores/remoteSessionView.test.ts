@@ -355,6 +355,37 @@ describe('a shown remote chat stays current (T-116 PR 6)', () => {
     expect(held(viewer)).toEqual({ run: 10, messages: [] });
   });
 
+  it('the old window a host sends while the cleared run starts is never shown once that run is empty', async () => {
+    const { remote, viewer, useMachineMirrorStore } = await shown(5, 3);
+    failAfter(20);
+    // Nobody opened the chat since its Pane restarted, so the start after the clear still carries the window saved before it.
+    await mirrorSends(useMachineMirrorStore, 12, savedWindow(10, 2, 'starting'));
+    hearView({ ...chatAt(10, 0), status: 'idle' });
+    await tick(500);
+    await viewer.refresh();
+    expect(held(viewer)).toEqual({ run: 10, messages: [] });
+    // Nor once the new conversation has a message.
+    hearView({ ...chatAt(10, 1), status: 'idle' });
+    await tick(500);
+    await viewer.refresh();
+    expect(held(viewer).messages).not.toContain('m1');
+    expect(remote.shownRemoteChat('build', remote.cachedRemoteSession('build', 'b'))?.transcript?.messages).toEqual([]);
+  });
+
+  it('a host read begun after the clear shows a starting chat its saved messages, though its clock was set back', async () => {
+    const { remote } = await shown(5, 3);
+    failAfter(20);
+    hearView({ ...chatAt(10, 0), status: 'idle' });
+    await tick(500);
+    machineRead.mockImplementation(async (machineId: string) => ({ machineId, data: peekAnswer(savedWindow(8, 2, 'starting')) }));
+    // Once the read before the clear is no longer fresh, coming back reads again.
+    await tick(31_000);
+    remote.clearRemoteSession();
+    remote.showRemoteSession({ machineId: 'build', sessionId: 'b' });
+    await tick(1000);
+    expect(remote.shownRemoteChat('build', remote.cachedRemoteSession('build', 'b'))?.transcript?.messages).toHaveLength(2);
+  });
+
   it("a restarted host calling run 0 empty doesn't bring back messages from before the clear", async () => {
     const { viewer, useMachineMirrorStore } = await shown(5, 3);
     failAfter(20);

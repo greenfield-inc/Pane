@@ -152,8 +152,9 @@ function beforeEmptyRun(machineId: string, entry: RemoteSessionEntry | undefined
   if (chat !== read?.chat && snapshot?.transcriptUnknown === true) return empty.generation > held.generation;
   if (held.generation > 0) return empty.generation > held.generation && overtaken(machineId, entry);
   // A window the host saved, shown until the chat has started there: in run 0 whatever run it is from.
-  // The host drops it at a clear, so one sent after the clear is the new conversation's.
-  return chat === read?.chat ? (readAfter?.seq ?? -1) < empty.seq : (snapshot?.revision ?? 0) <= empty.generation;
+  // One sent after the clear is the new conversation's, except while the cleared run itself starts: the host can still send the old one then.
+  if (chat === read?.chat) return (readAfter?.seq ?? -1) < empty.seq;
+  return (snapshot?.revision ?? 0) <= empty.generation || (chat.generation > 0 && chat.generation <= empty.generation);
 }
 
 /**
