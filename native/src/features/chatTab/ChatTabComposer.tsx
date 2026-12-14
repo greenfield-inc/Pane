@@ -13,7 +13,6 @@ import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { DictationKeys } from '../voice/DictationKeys';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
 import { showsChatMic } from '../voice/dictationRules';
-import { useControlStrip } from '../layout/ControlStrip';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
 
@@ -107,8 +106,6 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
   const [sendingWords, setSendingWords] = useState(false);
   if (sendingWords && !voiceBusy) setSendingWords(false);
   const stops = working && empty && !voiceBusy;
-  // On the iPhone Duo the model's settings are a sidebar button (ControlStrip).
-  const strip = useControlStrip();
   // Settings › Autocorrect (D-155). A message is prose, so it keeps sentence capitals and
   // smart punctuation, unlike the terminal's box.
   const autocorrect = useAutocorrectInputProps();
@@ -145,7 +142,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       </View>}
       <View style={styles.spacer} />
       {/* The settings give way to a recording's keys. */}
-      {settings && !recording && !strip && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
+      {settings && !recording && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
         disabled={!canConfigure || disabled} onPress={onSettings} style={({ pressed }) => [styles.model, { backgroundColor: pressed ? theme.chat.muted : 'transparent', opacity: !canConfigure || disabled ? 0.5 : 1 }]}>
         {model || effort
           ? <>{model && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>{model}</Text>}

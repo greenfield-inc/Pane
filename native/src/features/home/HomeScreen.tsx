@@ -96,6 +96,7 @@ export function HomeScreen() {
   // The same Home on both of the Duo's displays: Recent and Autopilot are buttons, in the sidebar when Home has it and in Home's bar when it doesn't (docked beside an open screen, or over a Pane).
   const duo = hasStatusColumn(insets);
   const barButtons = duo && !strip;
+  const [brandWidth, setBrandWidth] = useState<number | null>(null);
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -650,12 +651,14 @@ export function HomeScreen() {
           // Flows wait on the connection through this id.
           testID={`connection-status-${presence}`}
           style={styles.brand}
+          onLayout={({ nativeEvent: { layout } }) => setBrandWidth(layout.width)}
           accessible
           accessibilityRole="header"
           accessibilityLabel={`Pane on ${current?.name ?? profile.label}`}
         >
           <ReplayLogo />
-          <Text variant="title" numberOfLines={1} style={styles.brandTitle}>Pane</Text>
+          {/* Beside a row of buttons in a narrow column the name has no room: the mark alone, rather than "P…". */}
+          {brandWidth !== null && brandWidth < BRAND_ROOM * theme.uiScale ? null : <Text variant="title" numberOfLines={1} style={styles.brandTitle}>Pane</Text>}
         </View>
         {!all && current?.readOnly ? <ReadOnlyChip /> : null}
         <DemoBadge />
@@ -773,6 +776,9 @@ export function HomeScreen() {
     </KeepsSidebar>
   );
 }
+
+/** The least width that holds the mark and "Pane" whole, at the default text size. */
+const BRAND_ROOM = 100;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },

@@ -450,7 +450,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           paneName={title}
           onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
           menu={menu}
-          onModel={openModel}
           onNewTab={openNewTab}
           trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
         />

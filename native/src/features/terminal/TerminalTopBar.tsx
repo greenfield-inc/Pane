@@ -26,11 +26,9 @@ import { useMachines } from '../machines/useMachines';
  * Session's Approvals pill), given the bar's width so it can shrink before the
  * title does.
  */
-export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onNewTab, trailing }: {
+export function TerminalTopBar({ paneName, onClearScrollback, menu, onNewTab, trailing }: {
   paneName: string;
   onClearScrollback?: () => void;
-  /** Opens the open chat's model and options: a sidebar button on the iPhone Duo. */
-  onModel?: () => void;
   /** Opens the new-tab sheet: a sidebar button on the iPhone Duo. */
   onNewTab?: () => void;
   /** What the screen adds to the "…" menu, above Clear scrollback and Settings. */
@@ -140,11 +138,10 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onModel, onN
           ))}
         </ComposerSheet>
       </BesideColumn>
-      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the menu, then the chat's model, a new tab and Home as one group. */}
+      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the menu, then a new tab and Home as one group. The chat's model is named in its text box, which opens its options. */}
       <ControlStrip
         more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" menu={items} menuTestID="terminal-menu" />}
         group={[
-          onModel ? <StripButton key="model" testID="terminal-model" ios="slider.horizontal.3" android="tune" label="Model and options" onPress={onModel} /> : null,
           onNewTab ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onNewTab} /> : null,
           wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" held={HOME_HELD} onPress={() => (homeOver ? setHomeOver(true) : router.dismissTo('/'))} />,
         ]}

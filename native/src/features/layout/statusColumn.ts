@@ -84,13 +84,14 @@ export function stripActionsBottom(keyboard: number): number {
 }
 
 /**
- * Whether one button above a keyboard `keyboard` points tall clears the control at the strip's top
- * (`top` down a window `windowHeight` tall). A tall keyboard on a short display leaves no room: the
- * button is left out then, instead of covering Back.
+ * Whether `buttons` buttons stacked above a keyboard `keyboard` points tall clear the control at the
+ * strip's top (`top` down a window `windowHeight` tall). A tall keyboard on a short display leaves
+ * little room: a button that would cover Back is left out.
  */
-export function fitsAboveKeyboard(windowHeight: number, keyboard: number, top: number): boolean {
+export function fitsAboveKeyboard(windowHeight: number, keyboard: number, top: number, buttons = 1): boolean {
   if (keyboard <= 0) return true;
-  return windowHeight - stripActionsBottom(keyboard) - STRIP_BUTTON >= top + STRIP_BUTTON + STRIP_GAP;
+  const stack = buttons * STRIP_BUTTON + (buttons - 1) * STRIP_GAP;
+  return windowHeight - stripActionsBottom(keyboard) - stack >= top + STRIP_BUTTON + STRIP_GAP;
 }
 
 /** A strip button's top and bottom edges, in points down the window. */

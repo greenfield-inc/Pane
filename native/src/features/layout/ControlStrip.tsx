@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { useIsFocused } from 'expo-router';
 import { createContext, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { AppState, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { NativeMenu } from '../../../modules/pane-menu';
@@ -10,6 +10,7 @@ import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { InColumn, useWideLayout } from './wideLayout';
+import { useKeyboardEnd } from './useKeyboardEnd';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
 import { nativeMenuItems } from './stripNativeMenu';
 import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
@@ -77,8 +78,9 @@ export function useControlStrip(): boolean {
  * A screen's controls on the iPhone Duo, in the sidebar where iOS puts its own (HIG, Designing for
  * iPhone Duo: vertical controls), laid out as apps built for the Duo lay theirs: Back or Close at the
  * top, under the status column (`children`); at the bottom, within a thumb's reach, the "…" button
- * (`more`) and under it the screen's actions as one capsule (`group`). While the keyboard is up there
- * is room for one button, the "…", just above the keyboard. A button with words, and one that belongs to a row (the
+ * (`more`) and under it the screen's actions as one capsule (`group`). While the keyboard is up the
+ * group gives way to one button that puts the keyboard away, just above it, with the "…" above that
+ * where both fit. A button with words, and one that belongs to a row (the
  * + of a strip of tabs), stays in its row. Render it as a direct child of the screen's root view,
  * which fills the window. On every other window it draws nothing.
  */
@@ -151,11 +153,19 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
   const keyboardUp = keyboardEnd > 0;
   const keyboard = useKeyboardHeight();
   const window = useWindowDimensions();
-  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(keyboard.value) }));
+  // The keyboard's own frames where iOS gives them; where it gives none (the unfolded Duo's split keyboard has
+  // lifted a screen while this read 0), the height it said it was going to, eased as the keyboard moves.
+  const announced = useSharedValue(keyboardEnd);
+  useEffect(() => {
+    announced.value = withTiming(keyboardEnd, { duration: 250, easing: Easing.out(Easing.cubic) });
+  }, [announced, keyboardEnd]);
+  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(Math.max(keyboard.value, announced.value)) }));
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
-  // A tall keyboard on a short display leaves no room between it and the top control: no button then, instead of one over Back.
-  const more = fitsAboveKeyboard(window.height, keyboardEnd, top) ? content.more : null;
+  // While the keyboard is up, the button resting on it puts it away, and the "…" button sits above that one. A tall
+  // keyboard on a short display leaves little room under the top control: "…" goes first, then both, instead of one over Back.
+  const hide = keyboardUp && fitsAboveKeyboard(window.height, keyboardEnd, top);
+  const more = fitsAboveKeyboard(window.height, keyboardEnd, top, keyboardUp ? 2 : 1) ? content.more : null;
   // Where each button rests with the keyboard down: the drawn menu (not the system's) takes the keyboard down as it opens.
   const slots = bottomSlots(group.length);
   return (
@@ -165,11 +175,20 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
       </View>
       <Animated.View testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]}>
         <Slot value={slots.more}>{more}</Slot>
+        {hide ? <Slot value={{ edge: 'bottom', offset: stripActionsBottom(keyboardEnd) }}><HideKeyboard /></Slot> : null}
         {keyboardUp ? null : group.length > 1 ? <Group slots={slots.group}>{group}</Group> : <Slot value={slots.group[0] ?? slots.more}>{group[0]}</Slot>}
       </Animated.View>
       {menu ? <StripMenuLayer testID={menu.testID} items={menu.items} source={slotSource(window.height, menu.slot)} onClose={() => setMenu(null)} /> : null}
     </OpensMenu>
   );
+}
+
+/**
+ * Puts the keyboard away. Dragging or tapping the screen behind does too, but nothing on screen says
+ * so: this is the key an iPad's keyboard carries for it, where a thumb already is.
+ */
+function HideKeyboard() {
+  return <StripButton testID="strip-hide-keyboard" ios="keyboard.chevron.compact.down" android="keyboard_hide" label="Hide keyboard" onPress={() => Keyboard.dismiss()} />;
 }
 
 /** Related actions as one glass capsule, the way the system groups a toolbar's buttons. */
@@ -180,33 +199,6 @@ function Group({ children, slots }: { children: readonly ReactNode[]; slots: rea
       <InGroup value>{children.map((node, index) => <Slot key={index} value={slots[index] ?? slots[0]}>{node}</Slot>)}</InGroup>
     </Glass>
   );
-}
-
-/** The height the keyboard is at or on its way to, and 0 while it is down or on its way down. */
-function useKeyboardEnd(): number {
-  const [end, setEnd] = useState(() => (Keyboard.isVisible() ? Keyboard.metrics()?.height ?? 1 : 0));
-  useEffect(() => {
-    // iOS says where the keyboard is going before it moves, and again when its height changes (the bar of suggestions).
-    // iOS says where the keyboard is going before it moves, and again when its height changes (the bar of suggestions).
-    const show = Keyboard.addListener('keyboardWillShow', event => setEnd(Math.max(1, event.endCoordinates.height)));
-    const hide = Keyboard.addListener('keyboardWillHide', () => setEnd(0));
-    // Another app's keyboard can announce itself here and never say it left: what is true once it has
-    // settled, and when the app comes back to the front, wins.
-    const settled = () => setEnd(Keyboard.isVisible() ? Math.max(1, Keyboard.metrics()?.height ?? 1) : 0);
-    const shown = Keyboard.addListener('keyboardDidShow', settled);
-    const hidden = Keyboard.addListener('keyboardDidHide', () => setEnd(0));
-    const active = AppState.addEventListener('change', state => {
-      if (state === 'active') settled();
-    });
-    return () => {
-      show.remove();
-      hide.remove();
-      shown.remove();
-      hidden.remove();
-      active.remove();
-    };
-  }, []);
-  return end;
 }
 
 /**

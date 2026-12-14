@@ -83,6 +83,13 @@ describe('fitsAboveKeyboard', () => {
     expect(fitsAboveKeyboard(678, 307, STRIP_TOP)).toBe(false);
     expect(fitsAboveKeyboard(669, 400, STRIP_TOP_INNER)).toBe(false);
   });
+
+  it('asks for a gap more room for each further button', () => {
+    // Two buttons and the gap between them: 678 - 316 - 112 = 250.
+    expect(fitsAboveKeyboard(678, 250, STRIP_TOP, 2)).toBe(true);
+    expect(fitsAboveKeyboard(678, 251, STRIP_TOP, 2)).toBe(false);
+    expect(fitsAboveKeyboard(678, 0, STRIP_TOP, 2)).toBe(true);
+  });
 });
 
 describe('bottomSlots', () => {
