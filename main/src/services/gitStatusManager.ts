@@ -14,6 +14,7 @@ import { fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from 
 import { escapeShellArg } from '../utils/shellEscape';
 import { lastBaseFetchedAt, recordFetchHead } from './worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { BRANCH_PR_LIST_LIMIT, selectBranchPullRequest } from './branchPullRequest';
 
 const githubPrListSchema = boundary.array(boundary.object({
   number: boundary.optional(boundary.number),
@@ -22,6 +23,7 @@ const githubPrListSchema = boundary.array(boundary.object({
   state: boundary.optional(boundary.string),
   isDraft: boundary.optional(boundary.boolean),
   body: boundary.optional(boundary.string),
+  headRefOid: boundary.optional(boundary.string),
 }));
 
 interface GitStatusCache {
@@ -727,12 +729,12 @@ export class GitStatusManager extends EventEmitter {
 
     try {
       const result = await commandRunner.execAsync(
-        `gh pr list --head ${escapeShellArg(branchName)} --state all --json number,url,title,state,isDraft,body --limit 1`,
+        `gh pr list --head ${escapeShellArg(branchName)} --state all --json number,url,title,state,isDraft,body,headRefOid --limit ${BRANCH_PR_LIST_LIMIT}`,
         projectPath,
         { timeout: 5000 }
       );
       const prs = decodeBoundary(JSON.parse(result.stdout.trim() || '[]'), githubPrListSchema);
-      const pr = prs[0];
+      const pr = await selectBranchPullRequest(prs, branchName, projectPath, commandRunner);
       const entry = {
         prNumber: pr?.number,
         prUrl: pr?.url,
