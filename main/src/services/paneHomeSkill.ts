@@ -12,6 +12,7 @@ import { APPROVALS_RULES } from './approvalsRules';
 import { agentsIntroForInstructions, scratchRule } from '../../../packages/runpane/src/paneIntro';
 import { isPanePluginEnabled } from './claudePanePlugin';
 import { TODO_ATTACH_RULE } from './sessionTidyRules';
+import { todosOn } from './todos/todosFeature';
 
 /**
  * A user-level skill that teaches any agent in a Pane terminal how to reach
@@ -92,7 +93,7 @@ async function writeWslDistroRecord(distros: string[]): Promise<void> {
 }
 
 export function syncPaneHomeSkill(
-  config: Pick<AppConfig, 'agentContext' | 'todosEnabled'>,
+  config: Pick<AppConfig, 'agentContext'>,
   dirs: string[] = paneHomeSkillDirs(),
   wslDistros: string[] = [],
 ): Promise<PaneHomeSkillResult[]> {
@@ -105,12 +106,13 @@ export function syncPaneHomeSkill(
 }
 
 async function syncPaneHomeSkillNow(
-  config: Pick<AppConfig, 'agentContext' | 'todosEnabled'>,
+  config: Pick<AppConfig, 'agentContext'>,
   dirs: string[],
   wslDistros: string[],
 ): Promise<PaneHomeSkillResult[]> {
   const enabled = isPaneHomeSkillEnabled(config);
-  const todos = enabled && config.todosEnabled === true;
+  // To-dos is removed, so this takes out the pane-todos skill an earlier version installed.
+  const todos = enabled && todosOn();
   // Pane's Claude plugin carries this skill, so Claude's copy steps aside while the plugin is on.
   const claudeDir = paneHomeSkillDirs()[0];
   const claudeSettings = path.join(path.dirname(path.dirname(claudeDir)), 'settings.json');
@@ -141,11 +143,11 @@ async function syncPaneHomeSkillNow(
   return results;
 }
 
-/** The pane-todos skill beside the pane skill in `paneSkillDir`'s folder: written while To-dos is on, removed while it is off. */
+/** The pane-todos skill beside the pane skill in `paneSkillDir`'s folder: To-dos is removed, so an earlier version's is taken out. */
 async function syncPaneTodosSkill(paneSkillDir: string, todos: boolean): Promise<PaneHomeSkillResult[]> {
   const dir = path.join(path.dirname(paneSkillDir), TODOS_SKILL_DIR_NAME);
   const results = todos ? await installPaneHomeSkill([dir], buildPaneTodosSkill()) : await removePaneHomeSkill([dir]);
-  // Nothing to report while To-dos stays off and the skill was never written.
+  // Nothing to report when the skill was never written.
   return results.filter(result => result.outcome !== 'absent');
 }
 

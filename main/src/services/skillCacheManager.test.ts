@@ -4,11 +4,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillCacheManager } from './skillCacheManager';
-import { buildPaneHomeSkill, buildPaneTodosSkill } from './paneHomeSkill';
-import { readTodosSwitchFrom } from './todos/todosFeature';
+import { buildPaneHomeSkill } from './paneHomeSkill';
 import { withTodosText } from '../../../shared/todosText';
-import { withProfilesText } from '../../../shared/profilesText';
-import { withAutoContinueText } from '../../../shared/autoContinueText';
 import { readAutoContinueFrom } from './autoContinue/autoContinueFeature';
 import { readProfilesSwitchFrom } from './agentFarm/profilesFeature';
 import { prepareSessionWorkspace } from './sessionWorkspace';
@@ -144,7 +141,6 @@ describe('SkillCacheManager Pane Chat guide', () => {
       await fs.rm(tempDir, { recursive: true, force: true });
       tempDir = undefined;
     }
-    readTodosSwitchFrom(() => undefined);
     readProfilesSwitchFrom(() => undefined);
   });
 
@@ -555,49 +551,6 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     }
   });
 
-  it('puts the to-do attach rule, word for word, in every Pane instruction text (J38)', async () => {
-    const rule = "Attach every plan, mock-up, design, PR, findings file and decision page you produce or rely on, as soon as it exists. Read a to-do's attachments before you start on it.";
-    readTodosSwitchFrom(() => ({ todosEnabled: true }));
-    const manager = new SkillCacheManager();
-    await manager.ensurePaneChatGuide();
-    const bundle = path.join(__dirname, 'paneChatBundle', 'skills');
-    const texts = {
-      'Session folder AGENTS.md': await fs.readFile(path.join(prepareSessionWorkspace('todo-rule'), 'AGENTS.md'), 'utf8'),
-      'pane-orchestrator (Pane Chat)': await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8'),
-      'pane-orchestrator (Codex)': await fs.readFile(manager.codexPaneOrchestratorSkillPath, 'utf8'),
-      'pane-orchestrator (Claude)': await fs.readFile(manager.claudePaneOrchestratorSkillPath, 'utf8'),
-      'pane-orchestrator (Cursor)': await fs.readFile(manager.cursorPaneOrchestratorRulePath, 'utf8'),
-      'bundled pane-orchestration': await fs.readFile(path.join(bundle, 'pane-orchestration', 'SKILL.md'), 'utf8'),
-      'bundled runpane': await fs.readFile(path.join(bundle, 'runpane', 'SKILL.md'), 'utf8'),
-      'pane-todos home skill': buildPaneTodosSkill(),
-    };
-    for (const [name, text] of Object.entries(texts)) {
-      expect(text.replace(/\s+/g, ' '), name).toContain(rule);
-    }
-  });
-
-  it('teaches orchestrators the to-do workflow and the lines Pane types', async () => {
-    readTodosSwitchFrom(() => ({ todosEnabled: true }));
-    const manager = new SkillCacheManager();
-    await manager.ensurePaneChatGuide();
-    const texts = [
-      await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8'),
-      await fs.readFile(path.join(prepareSessionWorkspace('todo-flow'), 'AGENTS.md'), 'utf8'),
-      await fs.readFile(path.join(__dirname, 'paneChatBundle', 'skills', 'pane-orchestration', 'SKILL.md'), 'utf8'),
-    ];
-    for (const raw of texts) {
-      const text = raw.replace(/\s+/g, ' ');
-      for (const expected of [
-        '--parent T-', 'runpane todos assign T-n --panel <tab-id>', 'runpane todos ask T-n', '--todo T-n',
-        'runpane report --state blocked --question "<question>" --todo T-n', 'runpane todos comment T-n', '2,000 characters',
-        'runpane todos review T-n', '--no-attachments "<why>"', 'runpane todos archive T-n', 'runpane todos done T-n',
-        '--person-said "<their words>"', 'machine_busy', 'Capacity is back', '[From Pane, To-dos]', '[From the person, via To-dos T-n]',
-      ]) expect(text).toContain(expected);
-    }
-    const liveness = (await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8')).replace(/\s+/g, ' ');
-    expect(liveness).toContain("To-dos: this watch still keeps the workers on a to-do's sub-to-dos moving.");
-  });
-
   it('tells agents about Auto-continue only while it is on, and only where Pane can type', async () => {
     const manager = new SkillCacheManager();
     const sessionId = '__orchestration_session_auto__';
@@ -640,7 +593,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     }
   });
 
-  it('writes no To-dos text for agents while To-dos is off, and all of it again once it is on (T-39)', async () => {
+  it('writes no To-dos text for agents, and replaces what an earlier Pane installed with it', async () => {
     const manager = new SkillCacheManager();
     const todoText = /to-do|todos|--todo/i;
     // Not Pane's To-dos: code TODOs (refactor), other tools' todos (rewrite-simply), the status page's CSS.
@@ -669,17 +622,16 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(text, name).not.toContain('pane:todos');
     }
 
-    readTodosSwitchFrom(() => ({ todosEnabled: true }));
-    await manager.ensurePaneChatGuide();
-    const on = await written();
-    const bundle = path.join(__dirname, 'paneChatBundle', 'skills');
-    for (const skill of ['pane-orchestration', 'runpane', 'orchestrate-sessions']) {
-      const source = await fs.readFile(path.join(bundle, skill, 'SKILL.md'), 'utf8');
-      expect(on.get(path.join(manager.paneChatSkillsRoot, skill, 'SKILL.md')), skill).toBe(withAutoContinueText(withProfilesText(source.replace(/^<!-- \/?pane:todos -->\n/gm, '').replace(/<!-- \/?pane:todos -->/g, ''), false), false));
-    }
-    expect(on.get('Session folder AGENTS.md')).toContain('## To-dos: your work list');
-    expect(on.get('Session folder AGENTS.md')).toContain("For a to-do's own Session, `runpane todos archive T-n`");
-    for (const [name, text] of on) expect(text, name).not.toContain('pane:todos');
+    // As a Pane with To-dos on left it: the skill with its To-dos parts, and that install's hash.
+    const manifestPath = path.join(path.dirname(manager.paneChatSkillsRoot), 'installed.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    const skill = path.join(manager.paneChatSkillsRoot, 'runpane', 'SKILL.md');
+    const clean = await fs.readFile(skill, 'utf8');
+    await fs.writeFile(skill, `${clean}\nRun \`runpane todos list\`.\n`);
+    expect(manifest.bundleHash).toContain(':todos-off');
+    await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, bundleHash: manifest.bundleHash.replace(':todos-off', '') }));
+    await new SkillCacheManager().start();
+    expect(await fs.readFile(skill, 'utf8')).toBe(clean);
   });
 
   it('installs the linked-worker launch text only while Profiles is on; off keeps the earlier text (T-83 P3, review F-2)', async () => {

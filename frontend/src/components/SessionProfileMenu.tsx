@@ -242,7 +242,7 @@ export function ProfileSwitchConfirm({ pending, onCancel, onConfirm }: {
         <div className="space-y-2 text-sm text-text-secondary" data-testid="profile-switch-confirm">
           <p>{text?.confirmReason}</p>
           {text?.confirmWhere && <p>{text.confirmWhere}</p>}
-          <p>Same Session, folder, Panes and to-dos.</p>
+          <p>Same Session, folder and Panes.</p>
         </div>
       </ModalBody>
       <ModalFooter>
