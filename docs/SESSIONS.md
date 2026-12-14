@@ -585,7 +585,9 @@ messages); once the cursor stays about 150 ms, one read of that machine
 messages, and while it is shown the chat follows that machine's chat events for
 it alone. If its live events skip ahead of what is held (a gap, or its agent
 starting a new run there), one more read of that machine catches it up, with the
-events that arrive meanwhile applied on top. **Earlier messages** reads older
+events that arrive meanwhile applied on top. A new run that starts there during
+a read (a `/clear`, say) is read once more, and a failed read never brings the
+old conversation back. **Earlier messages** reads older
 messages from that machine (`chat-tab:history`, which starts nothing). On a
 chat that machine hasn't run since it started, only its saved window is there:
 the host answers `unavailable` (asked with `{ withStatus: true }`; an older
