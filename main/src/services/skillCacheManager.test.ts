@@ -883,4 +883,84 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     await expect(fs.readFile(oldGuide, 'utf8')).resolves.toContain(manager.paneChatOrchestratorSkillPath);
   });
 
+  it('skips redundant guide writes when unchanged and rewrites if a target file is deleted or a flag flips', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+
+    const writeSpy = vi.spyOn(fs, 'writeFile');
+    await manager.ensurePaneChatGuide();
+    expect(writeSpy).not.toHaveBeenCalled();
+
+    // Deleting one target file triggers a rewrite.
+    await fs.rm(manager.paneWatchScriptPath, { force: true });
+    await manager.ensurePaneChatGuide();
+    expect(writeSpy).toHaveBeenCalled();
+    await expect(fs.access(manager.paneWatchScriptPath)).resolves.toBeUndefined();
+
+    // Flipping a feature flag changes the fingerprint and triggers a rewrite.
+    writeSpy.mockClear();
+    readTodosSwitchFrom(() => ({ todosEnabled: true }));
+    await manager.ensurePaneChatGuide();
+    expect(writeSpy).toHaveBeenCalled();
+  });
+
+  it('serializes concurrent guide writes with different fingerprints without overlapping file writes', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+
+    let signalFirstStarted!: () => void;
+    const firstStarted = new Promise<void>(resolve => { signalFirstStarted = resolve; });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+
+    let activeRuntimeWrites = 0;
+    let maxConcurrentRuntimeWrites = 0;
+    let runtimeWritesStarted = 0;
+
+    const realWriteFile = fs.writeFile.bind(fs);
+    const writeSpy = vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
+      if (args[0] === manager.paneChatRuntimeContextPath) {
+        runtimeWritesStarted += 1;
+        activeRuntimeWrites += 1;
+        maxConcurrentRuntimeWrites = Math.max(maxConcurrentRuntimeWrites, activeRuntimeWrites);
+        if (runtimeWritesStarted === 1) {
+          signalFirstStarted();
+          await firstGate;
+        }
+        try {
+          return await realWriteFile(...args);
+        } finally {
+          activeRuntimeWrites -= 1;
+        }
+      }
+      return realWriteFile(...args);
+    });
+
+    try {
+      // Start batch 1 with todosEnabled = true (new fingerprint).
+      readTodosSwitchFrom(() => ({ todosEnabled: true }));
+      const first = manager.ensurePaneChatGuide();
+      await firstStarted;
+
+      // Start batch 2 concurrently with todosEnabled = false (different fingerprint).
+      readTodosSwitchFrom(() => ({ todosEnabled: false }));
+      const second = manager.ensurePaneChatGuide();
+      await new Promise(resolve => setTimeout(resolve, 25));
+
+      // Batch 2 must wait for batch 1 instead of overlapping writes.
+      expect(runtimeWritesStarted).toBe(1);
+      expect(maxConcurrentRuntimeWrites).toBe(1);
+
+      releaseFirst();
+      await Promise.all([first, second]);
+
+      expect(runtimeWritesStarted).toBe(2);
+      expect(maxConcurrentRuntimeWrites).toBe(1);
+      const finalGuide = await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8');
+      expect(finalGuide).not.toContain('runpane todos');
+    } finally {
+      writeSpy.mockRestore();
+    }
+  });
+
 });

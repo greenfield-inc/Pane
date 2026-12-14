@@ -51,13 +51,6 @@ async function directoryExists(cwd: string, wslContext?: WSLContext | null): Pro
  * Much faster than running full `git status --porcelain`
  */
 export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLContext | null): Promise<GitIndexStatus> {
-  const result: GitIndexStatus = {
-    hasModified: false,
-    hasStaged: false,
-    hasUntracked: false,
-    hasConflicts: false
-  };
-
   if (!await directoryExists(cwd, wslContext)) {
     // Directory doesn't exist - return safe defaults
     console.warn(`[GitPlumbing] Directory does not exist: ${cwd}`);
@@ -70,46 +63,36 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
   }
 
   try {
-    // 1. Refresh the index first (very fast, updates git's cache)
+    // 1. Refresh the index first so git's stat cache is warm before read-only checks.
     try {
       await commandExecutor.execFileAsync('git', ['update-index', '--refresh', '--ignore-submodules'], { cwd, silent: true }, wslContext);
     } catch {
       // Some files may have been modified, that's ok
     }
 
-    // 2. Check for unstaged changes (modified files in working directory)
-    try {
-      await commandExecutor.execFileAsync('git', ['diff-files', '--quiet', '--ignore-submodules'], { cwd, silent: true }, wslContext);
-    } catch {
-      result.hasModified = true;
-    }
+    // 2. Run the four independent read-only plumbing checks concurrently without taking optional index locks.
+    const readOnlyEnv = { GIT_OPTIONAL_LOCKS: '0' };
+    const [hasModified, hasStaged, hasUntracked, hasConflicts] = await Promise.all([
+      commandExecutor
+        .execFileAsync('git', ['diff-files', '--quiet', '--ignore-submodules'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
+        .then(() => false, () => true),
+      commandExecutor
+        .execFileAsync('git', ['diff-index', '--cached', '--quiet', 'HEAD', '--ignore-submodules'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
+        .then(() => false, () => true),
+      commandExecutor
+        .execFileAsync(
+          'git',
+          ['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory'],
+          { cwd, silent: true, env: readOnlyEnv },
+          wslContext,
+        )
+        .then(res => Boolean(res.stdout.trim())),
+      commandExecutor
+        .execFileAsync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
+        .then(res => Boolean(res.stdout.trim())),
+    ]);
 
-    // 3. Check for staged changes (in index)
-    try {
-      await commandExecutor.execFileAsync('git', ['diff-index', '--cached', '--quiet', 'HEAD', '--ignore-submodules'], { cwd, silent: true }, wslContext);
-    } catch {
-      result.hasStaged = true;
-    }
-
-    // 4. Check for untracked files (more efficient than ls-files for just checking existence)
-    const untrackedCheck = (await commandExecutor.execFileAsync(
-      'git', ['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory'],
-      { cwd },
-      wslContext
-    )).stdout.trim();
-
-    if (untrackedCheck) {
-      result.hasUntracked = true;
-    }
-
-    // 5. Check for merge conflicts
-    const conflictCheck = (await commandExecutor.execFileAsync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd }, wslContext)).stdout.trim();
-
-    if (conflictCheck) {
-      result.hasConflicts = true;
-    }
-
-    return result;
+    return { hasModified, hasStaged, hasUntracked, hasConflicts };
   } catch {
     // If any unexpected error, return safe defaults
     return {
