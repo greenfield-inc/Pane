@@ -27,13 +27,14 @@ it('reports main and remote counts after one completed fetch per remote', async 
   const fetchGate = new Promise<void>(resolve => { releaseFetch = resolve; });
   let fetched = false;
   const commands: string[] = [];
-  vi.spyOn(runner, 'execAsync').mockImplementation(async command => {
+  vi.spyOn(runner, 'execFile').mockImplementation(async (file, args) => {
+    const command = [file, ...args].join(' ');
     commands.push(command);
     if (command.startsWith('git fetch ')) { await fetchGate; fetched = true; }
     const stdout = command === 'git remote -v'
       ? 'origin\t/tmp/local-origin (fetch)\n'
       : command.startsWith('git rev-list ') ? (fetched ? '0\t2' : '0\t0') : '';
-    return { stdout, stderr: '' };
+    return { stdout, stderr: '', exitCode: 0 };
   });
   // SAFETY: Registration and this request use only these public service methods.
   const services = {
@@ -64,35 +65,41 @@ it('reports main and remote counts after one completed fetch per remote', async 
   expect(commands.filter(command => command === 'git fetch origin')).toHaveLength(1);
 });
 
-it('passes a branch name with shell syntax to git and gh as one literal argument', async () => {
+it('passes branch and remote names with shell syntax to git and gh as literal arguments', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-dashboard-'));
   directories.push(directory);
-  // Runs as commands when unescaped: `;` and `$( )` in sh, `&` and `,` in cmd.exe. Valid on every file system.
+  // Each runs commands when pasted into a shell line: `;` and `$( )` in sh, `&` and `,` in cmd.exe.
+  // All are valid ref and remote names on every file system.
+  const rootBranch = 'main;touch${IFS}root-ran&mkdir,root-amp;$(touch${IFS}root-sub)';
   const branch = 'feat;touch${IFS}semicolon-ran&mkdir,amp-ran;$(touch${IFS}substitution-ran)';
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
-  git('init', '-q', '-b', 'main');
+  const remote = 'o;touch${IFS}remote-ran&mkdir,remote-amp;$(touch${IFS}remote-sub)';
+  const repo = path.join(directory, 'repo');
+  const worktree = path.join(directory, 'worktree');
+  fs.mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', rootBranch);
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base');
-  const mainCommit = git('rev-parse', 'HEAD');
-  git('checkout', '-q', '-b', branch);
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work');
-  const project = { id: 1, name: 'Repo', path: directory };
+  const rootCommit = git('rev-parse', 'HEAD');
+  git('remote', 'add', 'origin', repo);
+  git('remote', 'add', remote, repo);
+  git('worktree', 'add', '-q', '-b', branch, worktree);
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work'], { cwd: worktree });
+  const project = { id: 1, name: 'Repo', path: repo };
   const runner = new CommandRunner(project);
   const context = { commandRunner: runner, pathResolver: new PathResolver(project) };
-  const realExec = runner.execAsync.bind(runner);
-  const ghArgs: string[] = [];
-  vi.spyOn(runner, 'execAsync').mockImplementation(async (command, cwd, options) => {
-    if (!command.startsWith('gh ')) return realExec(command, cwd, options);
-    // Stand-in for gh: node prints the arguments gh would receive.
-    const echo = `${JSON.stringify(process.execPath)} -e "console.log(JSON.stringify(process.argv.slice(1)))" --`;
-    ghArgs.push(...decodeBoundary(JSON.parse((await realExec(`${echo} ${command.slice(3)}`, cwd, options)).stdout), boundary.array(boundary.string)));
-    return { stdout: '', stderr: '' };
+  const realExecFile = runner.execFile.bind(runner);
+  const ghArgs: string[][] = [];
+  vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
+    if (file !== 'gh') return realExecFile(file, args, cwd, options);
+    ghArgs.push([...args]);
+    return { stdout: '', stderr: '', exitCode: 0 };
   });
-  const session = { id: 's1', name: 'Work', worktree_path: directory, base_branch: 'main', archived: false };
+  const session = { id: 's1', name: 'Work', worktree_path: worktree, base_branch: rootBranch, archived: false };
   // SAFETY: Registration and this request use only these public service methods.
   const services = {
     databaseService: { getProject: () => project, getAllSessions: () => [session] },
     sessionManager: { getProjectContextByProjectId: () => context, getProjectContext: () => context },
-    worktreeManager: { getProjectMainBranch: async () => 'main' },
+    worktreeManager: { getProjectMainBranch: async () => rootBranch },
   } as AppServices;
   const handlers = new Map<string, Parameters<IpcMain['handle']>[1]>();
   const handle: IpcMain['handle'] = (channel, listener) => { handlers.set(channel, listener); };
@@ -105,12 +112,21 @@ it('passes a branch name with shell syntax to git and gh as one literal argument
 
   const result = decodeBoundary(await handler(event, 1), boundary.object({
     success: boundary.literal(true),
-    data: boundary.object({ sessionBranches: boundary.array(boundary.object({
-      branchName: boundary.string, baseCommit: boundary.string, commitsAhead: boundary.number,
-    })) }),
+    data: boundary.object({
+      mainBranchStatus: boundary.object({ status: boundary.string }),
+      remotes: boundary.array(boundary.object({ name: boundary.string, status: boundary.string })),
+      sessionBranches: boundary.array(boundary.object({
+        branchName: boundary.string, baseCommit: boundary.string, commitsAhead: boundary.number,
+      })),
+    }),
   }));
 
-  expect(result.data.sessionBranches).toEqual([{ branchName: branch, baseCommit: mainCommit, commitsAhead: 1 }]);
-  expect(ghArgs.slice(0, 4)).toEqual(['pr', 'list', '--head', branch]);
-  expect(fs.readdirSync(directory)).toEqual(['.git']);
+  expect(result.data.mainBranchStatus).toEqual({ status: 'up-to-date' });
+  expect(result.data.remotes.map(({ name, status }) => ({ name, status })).sort((a, b) => a.name.localeCompare(b.name)))
+    .toEqual([{ name: remote, status: 'up-to-date' }, { name: 'origin', status: 'up-to-date' }].sort((a, b) => a.name.localeCompare(b.name)));
+  expect(result.data.sessionBranches).toEqual([{ branchName: branch, baseCommit: rootCommit, commitsAhead: 1 }]);
+  expect(ghArgs.map(args => args.slice(0, 4))).toEqual([['pr', 'list', '--head', branch]]);
+  expect(fs.readdirSync(directory).sort()).toEqual(['repo', 'worktree']);
+  expect(fs.readdirSync(repo)).toEqual(['.git']);
+  expect(fs.readdirSync(worktree)).toEqual(['.git']);
 });
