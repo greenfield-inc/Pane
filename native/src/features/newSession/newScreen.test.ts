@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createContext, createElement, use, useImperativeHandle, useState, useSyncExternalStore, type ReactElement, type ReactNode, type Ref } from 'react';
-import type { LayoutChangeEvent, TextInputProps, ViewProps } from 'react-native';
+import type { BlurEvent, LayoutChangeEvent, TextInputChangeEvent, TextInputProps, TextInputSelectionChangeEvent, ViewProps } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError, type ConnectionNotice } from '@shared/remoteClient';
@@ -319,7 +319,7 @@ it.each(['new-pane-name', 'new-pane-repo-sheet-search'])('keeps %s as it is type
   expect(name().value).toBe('fix--login');
 });
 
-// Text put in a field between two fast letters makes iOS lose the ones after it.
+// Its text is replaced only in a pause, never between two letters.
 it.each(['new-pane-name', 'new-pane-repo-sheet-search', 'new-session-command'])('leaves %s alone while letters still come fast, and loses none', async testID => {
   open(testID === 'new-session-command' ? 'session' : 'pane');
   for (const opens of testID === 'new-session-command' ? ['new-options', 'new-session-launch'] : ['new-pane-repo']) {
@@ -371,6 +371,58 @@ it('starts again from a field that something else emptied', async () => {
   field().onChangeText?.('— pasted');
   await paused();
   expect(field().value).toBe('— pasted');
+});
+
+describe('a field that still shows a long dash', () => {
+  type Cursor = { start: number; end: number };
+  const field = () => phone.inputs['new-pane-name'];
+  // SAFETY: the field reads only the cursor from these.
+  const moveTo = (selection: Cursor) => field().onSelectionChange?.({ nativeEvent: { selection } } as TextInputSelectionChangeEvent);
+  const type = (text: string, at: number) => {
+    const selection = { start: at, end: at };
+    field().onChange?.({ nativeEvent: { text, eventCount: 0, selection } } as unknown as TextInputChangeEvent);
+    field().onChangeText?.(text);
+  };
+  beforeEach(async () => {
+    open('pane');
+    await settle();
+    type('ab-', 3);
+    moveTo({ start: 3, end: 3 });
+    // The cursor stays where it was as the hyphen becomes a long dash, so iOS doesn't say it moved.
+    type('ab—', 3);
+    type('ab—cd', 5);
+    moveTo({ start: 5, end: 5 });
+    await settle();
+  });
+
+  it.each([['the cursor moved', { start: 1, end: 1 }], ['something is selected', { start: 0, end: 5 }], ['a selection ends at the last letter', { start: 2, end: 5 }]])('keeps it while %s, until the next letter', async (_why, selection) => {
+    moveTo(selection);
+    await paused();
+    expect(field().value).toBe('ab—cd');
+    type('ab—cde', 6);
+    await paused();
+    expect(field().value).toBe('ab--cde');
+  });
+
+  it('keeps it while what follows the cursor is selected', async () => {
+    type('ab—cxd', 5);
+    moveTo({ start: 5, end: 6 });
+    await paused();
+    expect(field().value).toBe('ab—cxd');
+  });
+
+  it('shows the hyphens once it is left', async () => {
+    moveTo({ start: 1, end: 1 });
+    await paused();
+    field().onBlur?.({} as BlurEvent);
+    await settle();
+    expect(field().value).toBe('ab--cd');
+  });
+
+  it('shows the hyphens after a pause when the cursor has not moved', async () => {
+    await paused();
+    expect(field().value).toBe('ab--cd');
+  });
 });
 
 it('creates with what was typed, also before the field shows it', async () => {
