@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { ChatPanelState, ChatTabView } from '../../../../shared/types/chatTab';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabStore } from './manager';
@@ -55,8 +55,9 @@ function harness(options: HarnessOptions = {}) {
     },
   };
   const spool = path.join(directory, 'spool');
+  const conversationChanged = vi.fn();
   const create = () => {
-    const manager = new ChatTabManager({ store, launcher, send: () => undefined, spoolDirectory: spool, profilesOn: options.profilesOn ?? (() => true), stopTimeoutMs: options.stopTimeoutMs });
+    const manager = new ChatTabManager({ store, onConversationChanged: conversationChanged, launcher, send: () => undefined, spoolDirectory: spool, profilesOn: options.profilesOn ?? (() => true), stopTimeoutMs: options.stopTimeoutMs });
     cleanup.push(() => manager.stopAll());
     return manager;
   };
@@ -64,7 +65,7 @@ function harness(options: HarnessOptions = {}) {
   const folder = path.join(directory, 'session');
   mkdirSync(folder);
   store.add('p1', { agent: 'claude', launch: { kind: 'profile', profile: 'lab/one' }, cwd: directory, status: 'starting', orchestrationSessionId: 's1', sessionFolder: folder });
-  return { manager, store, directory, folder, launched, spool, create };
+  return { manager, store, directory, folder, launched, spool, create, conversationChanged };
 }
 
 /** The tab's rows in order: `you: …`, `agent: …`, and `--- divider ---`. */
@@ -95,7 +96,7 @@ const transcriptSent = (store: MemoryStore) => store.state('p1')?.receipts?.some
 
 describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
   it('restarts on the new profile after the reply ends, keeps the conversation, and puts the divider back after every replay', { timeout: 40_000 }, async () => {
-    const { manager, store, launched, folder, spool } = harness();
+    const { manager, store, launched, folder, spool, conversationChanged } = harness();
     await manager.ensure('p1');
     manager.send('p1', { operationId: 'a', text: 'hello' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
@@ -108,6 +109,7 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(manager.relaunchPending('p1')).toBe(true);
     await expect.poll(() => manager.receipt('p1', 'b')?.state, { timeout: 15_000 }).toBe('completed');
     await idle(manager);
+    expect(conversationChanged).not.toHaveBeenCalled();
 
     expect(launched).toEqual(['lab/one', 'lab/two']);
     expect(store.state('p1')).toMatchObject({ launch: { kind: 'profile', profile: 'lab/two' }, acpSessionId: conversation });
@@ -130,7 +132,7 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
   });
 
   it('starts a new conversation given the outgoing transcript when the switch can\'t keep it', { timeout: 30_000 }, async () => {
-    const { manager, store, folder } = harness();
+    const { manager, store, folder, conversationChanged } = harness();
     await manager.ensure('p1');
     manager.send('p1', { operationId: 'a', text: 'remember PERSIMMON' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
@@ -141,6 +143,7 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(transcript).toBe(file);
     manager.relaunch('p1', { launch: { kind: 'profile', profile: 'lab/two' }, divider: 'Switched to Lab two · new Codex conversation, given the transcript', newConversation: { transcript, reason: 'Codex keeps each profile\'s conversations apart.' } });
     await expect.poll(() => transcriptSent(store), { timeout: 15_000 }).toBe(true);
+    expect(conversationChanged.mock.calls).toEqual([['p1']]);
 
     const state = store.state('p1');
     expect(state?.acpSessionId).toBeTruthy();
@@ -213,7 +216,7 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
   });
 
   it('falls back to a new conversation given the transcript when the agent can\'t load it on its new profile', { timeout: 30_000 }, async () => {
-    const { manager, store, folder, spool } = harness();
+    const { manager, store, folder, spool, conversationChanged } = harness();
     await manager.ensure('p1');
     manager.send('p1', { operationId: 'a', text: 'remember KUMQUAT' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
@@ -222,6 +225,7 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     manager.relaunch('p1', { launch: { kind: 'profile', profile: 'lab/elsewhere' }, divider: 'Switched to Lab elsewhere · conversation kept' });
     await expect.poll(() => transcriptSent(store), { timeout: 15_000 }).toBe(true);
 
+    expect(conversationChanged.mock.calls).toEqual([['p1']]);
     const state = store.state('p1');
     expect(state?.status).toBe('idle');
     expect(state?.acpSessionId).not.toBe(old);

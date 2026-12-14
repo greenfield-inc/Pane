@@ -9,6 +9,8 @@ export interface ChatTabViewerState {
   transcript?: ChatTabTranscript;
   error?: string;
   draft: string;
+  /** Local to this viewer, even when the tab is unmounted and reopened. */
+  suggestionDismissed?: boolean;
   /** A send whose receipt has not come back; kept so it can be checked or retried with the same ID. */
   pendingDelivery?: ChatTabSend;
   /**
@@ -63,10 +65,10 @@ export class ChatTabViewer {
   /** A gap was found (or events were dropped) while a snapshot loaded: fetch again once it settles. */
   private resyncNeeded = false;
   private pending: ChatTabEvent[] = [];
-  /** The newest state heard while a read is on its way: the host may have answered that read before it. */
-  private heard?: ChatTabView;
   /** Bumped by rebind(); replies from an older transport are dropped. */
   private transport = 0;
+  /** Bumped by each accepted live onState view so refresh() never overwrites a newer live state. */
+  private liveViewSeq = 0;
   private frame?: ReturnType<typeof setTimeout>;
   private notifiedAt = 0;
   /** Bumped by each send that hides the warning; an older one that ends late changes nothing. */
@@ -85,6 +87,15 @@ export class ChatTabViewer {
   snapshot = (): ChatTabViewerState => this.state;
 
   private publish(patch: Partial<ChatTabViewerState>): void {
+    const { view } = this.state;
+    // Dismissal lasts for the current idle turn; a new turn, a new generation, or leaving idle clears it.
+    if (patch.view && this.state.suggestionDismissed && (
+      patch.view.generation !== view?.generation
+      || patch.view.messageCount !== view.messageCount
+      || patch.view.status !== 'idle'
+    )) {
+      patch.suggestionDismissed = false;
+    }
     this.state = { ...this.state, ...patch };
     this.notify();
   }
@@ -127,7 +138,7 @@ export class ChatTabViewer {
     // few primed ones, so a render thrown away (a deferred one, at key-repeat speed) keeps nothing for long.
     if (this.listeners.size === 0) { removeClosed(this); keepPrimed(this); }
     if (this.state.transcript || !view.transcript) return;
-    this.state = { ...this.state, view: this.state.view ?? { ...view, transcript: undefined }, transcript: view.transcript, hasNewer: false };
+    this.state = { ...this.state, view: this.state.view ?? stripTranscript(view, false), transcript: view.transcript, hasNewer: false };
     // Read this instant by the Session's call: the attach that follows reads again only after it paints.
     // A starting tab reads at once.
     if (view.status !== 'starting') this.primedAt = readAt;
@@ -137,6 +148,7 @@ export class ChatTabViewer {
   setKeepOnClose(keep: boolean): void { this.keepOnClose = keep; }
 
   setDraft(draft: string): void { this.publish({ draft }); this.onDraftChange?.(); }
+  dismissPromptSuggestion(): void { this.publish({ suggestionDismissed: true }); }
   setPendingDelivery(pendingDelivery?: ChatTabSend): void { this.publish({ pendingDelivery }); this.onDraftChange?.(); }
   setError(error?: string): void { this.publish({ error }); }
 
@@ -176,7 +188,10 @@ export class ChatTabViewer {
     this.loading = undefined;
     this.resyncNeeded = false;
     this.pending = [];
-    if (this.state.loadingEarlier || this.state.loadingNewer) this.publish({ loadingEarlier: false, loadingNewer: false });
+    const view = withoutSuggestion(this.state.view);
+    if (this.state.loadingEarlier || this.state.loadingNewer || view !== this.state.view) {
+      this.publish({ view, loadingEarlier: false, loadingNewer: false });
+    }
     if (this.detach) {
       this.detach();
       this.attach();
@@ -198,9 +213,15 @@ export class ChatTabViewer {
         this.detach?.();
         this.detach = undefined;
         // Keep the draft, an unconfirmed send and, for a reopen, the newest messages; a window
-        // scrolled back from the newest would paint the wrong end, so it goes.
+        // scrolled back from the newest would paint the wrong end, so it goes. Withhold any
+        // cached prompt suggestion until the next subscription hears from the host again.
         const transcript = this.keepOnClose ? this.state.transcript : undefined;
-        this.state = { ...this.state, transcript: transcript && !this.state.hasNewer ? newest(transcript) : undefined, hasNewer: false };
+        this.state = {
+          ...this.state,
+          view: withoutSuggestion(this.state.view),
+          transcript: transcript && !this.state.hasNewer ? newest(transcript) : undefined,
+          hasNewer: false,
+        };
         this.pending = [];
         if (this.state.transcript) keepClosed(this);
       }
@@ -208,6 +229,9 @@ export class ChatTabViewer {
   };
 
   private attach(): void {
+    this.loading = undefined;
+    this.resyncNeeded = false;
+    this.pending = [];
     const client = this.chatClient;
     const events = client.onEvent(event => {
       if (event.panelId !== this.panelId) return;
@@ -234,13 +258,14 @@ export class ChatTabViewer {
       // History replays while a tab starts; the window is only complete once it has.
       const finishedStarting = this.state.view?.status === 'starting' && view.status !== 'starting';
       if (finishedStarting) switchMark('chat:ready', { panelId: this.panelId });
-      const heard = { ...view, transcript: undefined };
-      if (this.loading) this.heard = heard;
-      this.publish({ view: heard });
+      this.liveViewSeq += 1;
+      this.publish({ view: stripTranscript(view) });
       if ((newGeneration || finishedStarting) && view.status !== 'starting') {
-        // A read already on its way can hold the tab as it was before this: its answer must not be the last.
-        if (this.loading) this.resyncNeeded = true;
-        else void this.resync();
+        if (this.loading) {
+          if (finishedStarting || this.state.transcript !== undefined) this.resyncNeeded = true;
+        } else {
+          void this.resync();
+        }
       }
     });
     // On opening and on a reconnect. A read still running was asked for before the close or the drop:
@@ -290,23 +315,33 @@ export class ChatTabViewer {
     ]);
     clearTimeout(waited);
     // Started yet again meanwhile: these can be another run's.
-    if (this.heard && this.heard.generation > view.generation) return view;
+    if ((this.state.view?.generation ?? 0) > view.generation) return view;
     return { ...view, transcript: { ...fresh, start: fresh.start - older.length, messages: [...older, ...fresh.messages] } };
   }
 
   /** A fresh snapshot of the newest window, then any events that arrived while it loaded. */
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
-    this.heard = undefined;
+    let liveAtRead = this.liveViewSeq;
     switchMark('chat:get:start', { panelId: this.panelId });
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
     // meanwhile queue and apply onto its answer, so one fetch closes a gap even while the chat streams.
-    const get = () => (this.startOnRead ? this.chatClient.get(this.panelId, PAGE * 2) : this.chatClient.get(this.panelId, PAGE * 2, { start: false }));
+    const get = () => {
+      liveAtRead = this.liveViewSeq;
+      return this.startOnRead ? this.chatClient.get(this.panelId, PAGE * 2) : this.chatClient.get(this.panelId, PAGE * 2, { start: false });
+    };
     const read = (fetching ? fetching.catch(() => undefined).then(get) : get()).then(view => this.withEarlier(view));
     const loading: Promise<void> = read.then(view => {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
       // Dropped for a newer read (`rebind`, a reopen, a reconnect).
       if (this.loading !== loading) return;
+      const live = this.state.view;
+      // A read from an older generation must not overwrite a newer live conversation; fetch the new one instead.
+      if (live && view.generation < live.generation) {
+        this.pending = [];
+        this.resyncNeeded = true;
+        return;
+      }
       let transcript = view.transcript;
       // A copy older than the window shown (a held copy behind the live events, T-116 PR 6) never
       // replaces it: the conversation would jump backwards. The events that arrived meanwhile apply to
@@ -335,12 +370,16 @@ export class ChatTabViewer {
       }
       this.pending = [];
       if (gap) this.resyncNeeded = true;
-      // Closed before this read landed: it keeps what a close keeps, and counts toward the five.
+      // Preserve a newer live view received on the same generation while get() was in flight,
+      // unless the read itself observed more messages than that live update.
+      const keepLiveView = !!live && this.liveViewSeq !== liveAtRead
+        && view.generation === live.generation && view.messageCount <= live.messageCount;
+      if (keepLiveView && view.status === 'starting' && live.status !== 'starting') this.resyncNeeded = true;
+      // Closed before this read landed: it keeps what a close keeps, withholds suggestions, and counts toward the five.
       const closed = this.listeners.size === 0;
       if (closed && transcript) transcript = this.keepOnClose ? newest(transcript) : undefined;
-      // A permission the agent asked for, or its stop, must not vanish behind an answer from before it.
-      const current = this.heard && this.heard.generation >= view.generation ? this.heard : { ...view, transcript: undefined };
-      this.publish({ view: current, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
+      const nextView = stripTranscript(keepLiveView ? live : view, !closed);
+      this.publish({ view: nextView, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
       if (closed && transcript) keepClosed(this);
     }).catch(error => {
       if (this.loading !== loading) return;
@@ -447,6 +486,19 @@ export class ChatTabViewer {
     removeClosed(this);
     removePrimed(this);
   }
+}
+
+function withoutSuggestion(view?: ChatTabView): ChatTabView | undefined {
+  if (!view || view.promptSuggestion === undefined) return view;
+  const next = { ...view };
+  delete next.promptSuggestion;
+  return next;
+}
+
+function stripTranscript(view: ChatTabView, keepSuggestion = true): ChatTabView {
+  const next: ChatTabView = { ...view, transcript: undefined };
+  if (!keepSuggestion) delete next.promptSuggestion;
+  return next;
 }
 
 function newest(transcript: ChatTabTranscript): ChatTabTranscript {

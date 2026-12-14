@@ -1,12 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import path from 'node:path';
 
 import type { LegendListRef } from '@legendapp/list/react-native';
-import { createElement, useRef, type ComponentType } from 'react';
+import { createElement, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { loadFabric, loadNative, type DrawnView } from '@/testing/fabric';
+import { loadFabric, type DrawnView } from '@/testing/fabric';
+import { loadLegendList } from '@/testing/legendList';
 import { GLASS_MOTION } from '@/ui/motion';
 
 import { SteppedBack, useSteadyRows, useSteppedBack } from './steadyRows';
@@ -33,23 +32,7 @@ function rowIn(view: DrawnView | null | undefined): string | undefined {
   return typeof key === 'string' ? key : rowIn(view.child) ?? rowIn(view.sibling);
 }
 
-/** Legend List's own native build, on that renderer. */
-const LegendList = (() => {
-  const here = createRequire(import.meta.url);
-  const file = path.join(path.dirname(here.resolve('@legendapp/list/react-native')), 'react-native.js');
-  const Animated = { View: 'RCTView', ScrollView: 'RCTView', Value: class { setValue() { /* nothing moves here */ } }, event: () => () => undefined, createAnimatedComponent: (component: unknown) => component };
-  const list = loadNative('Legend List', readFileSync(file, 'utf8'), {
-    react: here('react'),
-    'use-sync-external-store/shim': createRequire(file)('use-sync-external-store/shim'),
-    'react-native': {
-      Animated, View: 'RCTView', Text: 'RCTView', ScrollView: 'RCTView', RefreshControl: 'RCTView',
-      Platform: { OS: 'ios', select: (options: Record<string, unknown>) => options.ios ?? options.default },
-      PixelRatio: { get: () => 3 }, StyleSheet: { flatten: (style: unknown) => Object.assign({}, ...[style].flat(5)), create: (styles: unknown) => styles },
-      Dimensions: { get: () => ({ width: 402, height: 874 }) }, I18nManager: { isRTL: false },
-    },
-  });
-  return list.LegendList as ComponentType<Record<string, unknown>>;
-})();
+const LegendList = loadLegendList();
 
 const keyOf = (row: { key: string }) => row.key;
 const rows = Array.from({ length: 6 }, (_, index) => ({ key: `s${index}` }));

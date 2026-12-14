@@ -1,12 +1,12 @@
-import { createElement, type ReactNode } from 'react';
+import { createElement, useState, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentChatPermission } from '@shared/types/agentChat';
 
-import { activate, dragSideways, drawn, drawTouchable, slippedTap, tap } from '@/testing/touch';
+import { activate, dragSideways, drawn, drawTouchable, finger, slippedTap, tap, touch } from '@/testing/touch';
 
-/** What was sent. */
-const phone = vi.hoisted(() => ({ did: [] as string[] }));
+/** What was sent, and whether the chat box is empty. */
+const phone = vi.hoisted(() => ({ did: [] as string[], empty: false }));
 
 vi.mock('react-native', async () => ({
   ActivityIndicator: () => null, Linking: {}, Platform: { OS: 'ios' }, ScrollView: 'RCTView', TextInput: () => null, View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
@@ -18,7 +18,7 @@ vi.mock('react-native-marked', async () => {
   return { useMarkdown: () => [react.createElement('RCTView', { key: 'plan', testID: 'plan', onStartShouldSetResponder: () => true, onResponderTerminate: () => void phone.did.push('plan lost its touch') } as object)] };
 });
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve(), notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
+vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve(), impactAsync: () => Promise.resolve(), ImpactFeedbackStyle: {}, notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
 vi.mock('expo-router', () => ({ router: { back: () => undefined } }));
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: () => undefined }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
@@ -41,7 +41,21 @@ vi.mock('@/features/panes/hooks', () => ({
   useProjects: () => ({ data: [] }),
   useRespondToPermission: () => ({ isPending: false, isError: false, mutate: ([, answer]: [string, { behavior: string }]) => void phone.did.push(answer.behavior) }),
 }));
+// The chat box's Send is the library's own button; here it is the phone's Pressable, which that draws too.
+vi.mock('@assistant-ui/react-native', async () => {
+  const react = await import('react');
+  const { Pressable } = await import('@/testing/touch');
+  const View = ({ children }: { children?: ReactNode }) => react.createElement('RCTView', null, children);
+  return {
+    AttachmentPrimitive: {},
+    ComposerPrimitive: { Root: View, Input: () => null, AddAttachment: () => null, Send: ({ testID, disabled }: { testID: string; disabled: boolean }) => react.createElement(Pressable, { testID, disabled, onPress: () => void phone.did.push('send') }) },
+    useAuiState: (read: (state: object) => unknown) => read({ composer: { isEmpty: phone.empty, text: '', attachments: [] } }),
+  };
+});
+vi.mock('@/features/composer/autocorrectPreference', () => ({ useAutocorrectInputProps: () => ({}) }));
+vi.mock('@/features/composer/useHardwareKeyboard', () => ({ useHardwareKeyboard: () => ({ hardware: false, inputProps: {} }) }));
 const { ApprovalCard, QuestionCard } = await import('@/features/chatTab/ChatTabDock');
+const { ChatTabComposer } = await import('@/features/chatTab/ChatTabComposer');
 const { PermissionSheet } = await import('@/features/panes/PermissionSheet');
 
 const permission = (rawInput: object): AgentChatPermission => ({ id: 'a1', generation: 1, title: 'Run it', toolCall: { rawInput } as AgentChatPermission['toolCall'], options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
@@ -50,6 +64,20 @@ const question = (titles: string[]) => createElement(QuestionCard, {
   question: { id: 'f1', generation: 1, message: 'Before I start', schema: { properties: Object.fromEntries(titles.map(title => [title, { title, type: 'string', enum: [`${title}-yes`, `${title}-no`] }])), required: titles } },
   disabled: false, onAnswer: answer => void phone.did.push(answer.action),
 });
+/** The chat's box: with words in it, with the agent working on an empty box, or while it records. */
+const box = ({ working = false, phase = 'idle' }: { working?: boolean; phase?: 'idle' | 'listening' }) => {
+  phone.empty = working;
+  const voice: ComponentProps<typeof ChatTabComposer>['voice'] = {
+    phase, preview: '', startedAt: 0, loaded: true, available: true, recordingElsewhere: false, host: undefined, error: null, audio: null,
+    start: () => Promise.resolve(null), toggle: () => undefined, clearError: () => undefined, hold: () => undefined, release: () => undefined,
+    cancel: () => void phone.did.push('cancel'), finish: (send?: boolean) => void phone.did.push(send ? 'send words' : 'keep words'),
+  };
+  return createElement(ChatTabComposer, {
+    agent: 'Claude', placeholder: '', disabled: false, pending: false, working, canStop: true, canAttach: true, canConfigure: true, marks: [], voice,
+    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onSettings: () => undefined, onSubmit: () => undefined, onSetupVoice: () => undefined,
+    onStop: () => void phone.did.push('stop'), onVoiceOptions: () => void phone.did.push('voice options'),
+  });
+};
 
 /** React draws what a press changed one step after it. */
 const redraw = () => vi.advanceTimersByTimeAsync(1_000);
@@ -111,4 +139,66 @@ it('leaves a sideways drag on an agent’s plan to the plan, whose code and tabl
   drawTouchable(prompt({ plan: '# Plan' }));
   dragSideways('plan');
   expect(phone.did).toEqual([]);
+});
+
+describe.each([
+  { where: 'Send', button: 'chat-send', show: () => box({}), does: 'send' },
+  { where: 'Stop', button: 'chat-stop', show: () => box({ working: true }), does: 'stop' },
+  { where: 'Send while it records', button: 'chat-send', show: () => box({ phase: 'listening' }), does: 'send words' },
+])('$where in the chat box', ({ button, show, does }) => {
+  it.each([25, 40, 80])('does nothing on a drag of %i points to the left', points => {
+    drawTouchable(show());
+    finger(button, { x: 360, y: 40 }, { x: 360 - points / 2, y: 40 }, { x: 360 - points, y: 41 });
+    expect(phone.did).toEqual([]);
+  });
+
+  it.each([{ how: 'a tap', press: tap }, { how: 'a tap that slips a few points', press: slippedTap }, { how: 'a screen reader', press: activate }])('works on $how', ({ press }) => {
+    drawTouchable(show());
+    press(button);
+    expect(phone.did).toEqual([does]);
+  });
+
+  it('works on a long press', () => {
+    drawTouchable(show());
+    touch(button, 'topTouchStart', { x: 360, y: 40 });
+    vi.advanceTimersByTime(1_000);
+    touch(button, 'topTouchEnd', { x: 360, y: 40 });
+    vi.advanceTimersByTime(200);
+    expect(phone.did).toEqual([does]);
+  });
+});
+
+it.each([
+  { from: 'Send while it records', to: 'Stop', held: 'chat-send', next: 'chat-stop', before: { working: true, phase: 'listening' }, after: { working: true } },
+  { from: 'Stop', to: 'Send while it records', held: 'chat-stop', next: 'chat-send', before: { working: true }, after: { working: true, phase: 'listening' } },
+] as const)('presses nothing when $from turns into $to under the finger', async ({ held, next, before, after }) => {
+  let swap: () => void = () => undefined;
+  const Swapping = () => {
+    const [now, change] = useState<Parameters<typeof box>[0]>(before);
+    swap = () => change(after);
+    return box(now);
+  };
+  drawTouchable(createElement(Swapping));
+  touch(held, 'topTouchStart', { x: 360, y: 40 });
+  vi.advanceTimersByTime(60);
+  swap();
+  await redraw();
+  expect(drawn(next)).toBe(true);
+  // The phone ends a touch on the view it began on: a button React reused goes by its new name.
+  touch(drawn(held) ? held : next, 'topTouchEnd', { x: 360, y: 40 });
+  await redraw();
+  expect(phone.did).toEqual([]);
+});
+
+it('leaves the mic’s long press and a recording’s keys as they were', () => {
+  drawTouchable(box({}));
+  touch('chat-mic', 'topTouchStart', { x: 300, y: 40 });
+  vi.advanceTimersByTime(1_000);
+  touch('chat-mic', 'topTouchMove', { x: 260, y: 40 });
+  touch('chat-mic', 'topTouchEnd', { x: 260, y: 40 });
+  expect(phone.did).toEqual(['voice options']);
+  drawTouchable(box({ phase: 'listening' }));
+  tap('chat-dictation-keep');
+  tap('chat-dictation-cancel');
+  expect(phone.did).toEqual(['voice options', 'keep words', 'cancel']);
 });
