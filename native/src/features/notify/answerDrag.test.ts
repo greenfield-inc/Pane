@@ -1,4 +1,4 @@
-import { createElement, type ComponentProps, type ReactNode } from 'react';
+import { createElement, useState, type ComponentProps, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentChatPermission } from '@shared/types/agentChat';
@@ -166,6 +166,28 @@ describe.each([
     vi.advanceTimersByTime(200);
     expect(phone.did).toEqual([does]);
   });
+});
+
+it.each([
+  { from: 'Send while it records', to: 'Stop', held: 'chat-send', next: 'chat-stop', before: { working: true, phase: 'listening' }, after: { working: true } },
+  { from: 'Stop', to: 'Send while it records', held: 'chat-stop', next: 'chat-send', before: { working: true }, after: { working: true, phase: 'listening' } },
+] as const)('presses nothing when $from turns into $to under the finger', async ({ held, next, before, after }) => {
+  let swap: () => void = () => undefined;
+  const Swapping = () => {
+    const [now, change] = useState<Parameters<typeof box>[0]>(before);
+    swap = () => change(after);
+    return box(now);
+  };
+  drawTouchable(createElement(Swapping));
+  touch(held, 'topTouchStart', { x: 360, y: 40 });
+  vi.advanceTimersByTime(60);
+  swap();
+  await redraw();
+  expect(drawn(next)).toBe(true);
+  // The phone ends a touch on the view it began on: a button React reused goes by its new name.
+  touch(drawn(held) ? held : next, 'topTouchEnd', { x: 360, y: 40 });
+  await redraw();
+  expect(phone.did).toEqual([]);
 });
 
 it('leaves the mic’s long press and a recording’s keys as they were', () => {

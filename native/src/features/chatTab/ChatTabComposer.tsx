@@ -161,7 +161,8 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
           <View style={[styles.send, { backgroundColor: theme.chat.primary }]}>{sendingWords ? <ActivityIndicator size="small" color={theme.chat.onPrimary} /> : <SendGlyph queues={working} color={theme.chat.onPrimary} />}</View>
         </Pressable>
           // Stop cancels the host's turn; the runtime never runs, since the host queues a message sent meanwhile.
-          : stops ? <Pressable testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
+          // Its key keeps it a button of its own: a finger held on the voice Send must not press Stop, nor the reverse.
+          : stops ? <Pressable key="stop" testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
             style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
             <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
           </Pressable>
