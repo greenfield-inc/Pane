@@ -12,19 +12,23 @@ import type {
   OrchestrationSessionUpdateInput,
 } from '../../../shared/types/orchestrationSession';
 
-interface ArchivedSessionToast {
-  /** `paused`: the person kept the Session's loops running, so it was paused instead; Undo resumes it. */
-  kind: 'archived' | 'paused';
+type ArchivedSessionToast = ({
+  kind: 'archived';
+  /** What the host did with each Pane; Undo restores `archivedPaneIds`. */
+  panes: OrchestrationSessionArchivedPanes;
+  /** The loops archiving paused because they send to this Session; Undo resumes them. */
+  pausedLoops: Array<{ id: string; name: string }>;
+} | {
+  /** The person kept the Session's loops running, so its own Pane was paused instead; Undo resumes that Pane. */
+  kind: 'paused';
+  paneId: string;
+}) & {
   sessionId: string;
   sessionName: string;
   wasOpen: boolean;
   /** The host that archived the Session; Undo is offered only while that host is current. */
   hostRevision: number;
-  /** What the host did with each Pane; Undo restores `archivedPaneIds`. */
-  panes: OrchestrationSessionArchivedPanes;
-  /** The loops archiving paused because they send to this Session; Undo resumes them. */
-  pausedLoops: Array<{ id: string; name: string }>;
-}
+};
 
 /**
  * What to archive. `session` archives the Session alone, and every Pane stays open under its project;
@@ -40,8 +44,10 @@ type LoopsChoice = 'keep-running' | 'archive';
 export type SessionArchiveConfirm = {
   kind: 'loops';
   sessionName: string;
-  /** The loops that send here, by name, with "runs here daily at 7:30 AM". */
-  loops: Array<{ id: string; text: string }>;
+  /** "standup runs here daily at 7:30 AM", for each loop that sends here. */
+  loops: string[];
+  /** The Session has Panes, which keep running when its loops do. */
+  hasPanes: boolean;
   choose: (choice: LoopsChoice | null) => void;
 } | {
   kind: 'panes';
@@ -76,14 +82,14 @@ export const setArchivedToast = (toast: ArchivedSessionToast | null) => useArchi
 export const clearArchivedToast = () => setArchivedToast(null);
 
 /** "standup runs here daily at 7:30 AM", for each loop that sends to the Session. */
-function loopRuns(loops: readonly Loop[]): Array<{ id: string; text: string }> {
-  return loops.map(loop => ({ id: loop.id, text: `${loop.name} runs here ${loop.scheduleText.charAt(0).toLowerCase()}${loop.scheduleText.slice(1)}` }));
+function loopRuns(loops: readonly Loop[]): string[] {
+  return loops.map(loop => `${loop.name} runs here ${loop.scheduleText.charAt(0).toLowerCase()}${loop.scheduleText.slice(1)}`);
 }
 
 /**
  * Archives a Session and offers Undo. A Session that hosts enabled loops first asks whether to keep
- * them running: then the Session is paused instead (its agent stops, it stays off the list, each run
- * starts it again), and Undo resumes it. Otherwise the person confirms: the Session only, or its Panes too.
+ * them running: then only the Session's own Pane is paused instead (its agent stops, it stays off the
+ * list, each run starts it again; its other Panes keep running), and Undo resumes that Pane. Otherwise the person confirms: the Session only, or its Panes too.
  * When a Pane has work in progress (an agent mid-turn or waiting, unsent input, unsaved work), they
  * can also keep just those open. The host archives only the Panes the person approved, and keeps one
  * that was safe in the preview but no longer is. Archiving the open Session lands on Home first,
@@ -99,13 +105,15 @@ export async function archiveOrchestrationSession(sessionId: string, sessionName
   const { panes } = preview.data;
   const loops = useLoopsStore.getState().loops.filter(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
   if (loops.length > 0) {
-    const loopsChoice = await ask<LoopsChoice>(choose => ({ kind: 'loops', sessionName, loops: loopRuns(loops), choose }));
+    const loopsChoice = await ask<LoopsChoice>(choose => ({ kind: 'loops', sessionName, loops: loopRuns(loops), hasPanes: panes.length > 0, choose }));
     if (!loopsChoice || hostChanged()) return;
     if (loopsChoice === 'keep-running') {
+      const paneId = before.sessions.find(session => session.id === sessionId)?.internalSessionId;
+      if (!paneId) throw new Error(`Could not find the Session ${sessionName}. Reopen Pane and try again.`);
       const wasOpen = leaveIfOpen(sessionId);
-      await setPaused({ kind: 'session', id: sessionId }, true);
+      await setPaused({ kind: 'pane', id: paneId }, true);
       if (hostChanged()) return;
-      setArchivedToast({ kind: 'paused', sessionId, sessionName, wasOpen, hostRevision: before.hostRevision, panes: { archivedPaneIds: [], keptPanes: [], failedPanes: [] }, pausedLoops: [] });
+      setArchivedToast({ kind: 'paused', paneId, sessionId, sessionName, wasOpen, hostRevision: before.hostRevision });
       await useOrchestrationSessionStore.getState().refresh();
       return;
     }

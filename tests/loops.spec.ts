@@ -386,12 +386,12 @@ function installLoopSessions() {
       },
     },
   });
-  // Session pause and resume go to the host; record them.
+  // Pause and resume go to the host; record them.
   const invoke = window.electronAPI.invoke;
   const pauses: unknown[] = [];
   Object.assign(window.electronAPI, {
     invoke: (channel: string, ...args: unknown[]) => {
-      if (!/^runpane:(panels|sessions):(pause|resume)$/.test(channel)) return invoke(channel, ...args);
+      if (!/^runpane:(panels|panes):(pause|resume)$/.test(channel)) return invoke(channel, ...args);
       pauses.push([channel, ...args]);
       window.localStorage.setItem('pause-calls', JSON.stringify(pauses));
       return Promise.resolve({ ok: true, message: 'done' });
@@ -445,7 +445,7 @@ test(`keeps a loop's Session and run Panes under Loops, and marks one that waits
   await menu.getByRole('menuitem', { name: 'Archive Session' }).click();
   const dialog = page.getByRole('dialog', { name: 'Archive promises-watch?' });
   await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM.');
-  await expect(dialog).toContainText('Keep the loop running: the Session leaves your list and its agent stops. Each run starts it again.');
+  await expect(dialog).toContainText('Keep the loop running: the Session leaves your list and its agent stops. Each run starts the agent again.');
   await expect(dialog.getByRole('button', { name: 'Keep the loop running' })).toBeFocused();
   await shoot(page, `13-archive-loop-session`);
   // The Session has no Panes, so the choice archives it at once.
@@ -469,14 +469,14 @@ test(`puts a loop's Session away with its loop still running, and Undo resumes i
   await page.getByRole('dialog', { name: 'Archive promises-watch?' }).getByRole('button', { name: 'Keep the loop running' }).click();
 
   await expect(page.getByText('Paused promises-watch. Its loops keep running; open it from Loops.')).toBeVisible();
-  await expect.poll(() => pauseCalls(page)).toBe(JSON.stringify([['runpane:sessions:pause', { sessionId: '__orchestration_session_watch__' }]]));
+  await expect.poll(() => pauseCalls(page)).toBe(JSON.stringify([['runpane:panes:pause', { paneId: '__orchestration_session_watch__terminal__' }]]));
   // Not archived, and the loop stays on.
   await page.getByTestId('loops-nav').click();
   await page.getByTestId('loop-list-item').filter({ hasText: 'promises-watch' }).click();
   await expect(page.getByTestId('loop-detail').getByText('paused', { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(() => pauseCalls(page)).toContain(JSON.stringify(['runpane:sessions:resume', { sessionId: '__orchestration_session_watch__' }]));
+  await expect.poll(() => pauseCalls(page)).toContain(JSON.stringify(['runpane:panes:resume', { paneId: '__orchestration_session_watch__terminal__' }]));
 });
 
 test('says what deleting a Session loop does to its Session', async ({ page }) => {

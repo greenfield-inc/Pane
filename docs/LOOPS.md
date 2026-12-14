@@ -120,8 +120,9 @@ Session, and neither row's menu has Pin.
 Archiving a Session a loop sends to asks first, naming each loop, such as
 "promises-watch runs here daily at 7:30 AM":
 
-- **Keep the loop running** (the default) pauses the Session instead of
-  archiving it. Its agent stops, it leaves the Sessions list, and the loop
+- **Keep the loop running** (the default) pauses the Session's own Pane
+  instead of archiving the Session. Its agent stops, it leaves the Sessions
+  list, its other Panes keep running, and the loop
   keeps its schedule, its conversation and the files in the Session's folder.
   Each run starts the agent again in the same conversation. A card its agent
   posted keeps waiting, and your answer waits in `runpane inbox` for the next
@@ -135,7 +136,9 @@ machine) archives the Session and pauses its loops. To put a loop's Session
 away from the CLI, pause it: `runpane sessions pause --session <id>`.
 
 Archiving any Session stops its agent, so an archived Session holds no memory.
-An idle Claude Session's agent uses about 400 MB. Deleting a loop says what
+An idle Claude Session's agent uses about 400 MB. An agent in a chat tab stops
+once it is idle, as auto-pause stops it; one with work in flight keeps running
+until its turn ends and the idle release (30 minutes by default) stops it. Deleting a loop says what
 happens to its Session or run Panes: they stay, and move back to the sidebar
 lists.
 

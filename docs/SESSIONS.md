@@ -866,14 +866,16 @@ toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
 its identity, conversation history, and Pane associations. Archiving stops the
-Session's agent, wherever it is archived; Undo starts it again in the same
+Session's agent, wherever it is archived (an agent in a chat tab stops once it
+is idle, as auto-pause stops it); Undo starts it again in the same
 conversation, and a Session restored later shows its agent paused until you
 resume it. Restore the Session, and its Panes, from the archive icon at the
 bottom of the sidebar.
 
 A Session that loops send to asks about the loops first: **Keep the loops
-running** pauses the Session instead of archiving it (it leaves the list, its
-agent stops, and each run starts it again), and **Archive and pause the
+running** pauses only the Session's own Pane instead of archiving it (it leaves
+the list, its agent stops, each run starts it again, and its other Panes keep
+running), and **Archive and pause the
 loops** archives it as above. See [Loops](LOOPS.md#in-the-app).
 
 The Session update contract accepts `archived: true` or `archived: false`.

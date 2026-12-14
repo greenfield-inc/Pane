@@ -44,10 +44,10 @@ export function SessionArchiveConfirmDialog() {
             <h3 className="min-w-0 break-words text-lg font-medium text-text-primary">{title}</h3>
           </div>
           <p className="mb-3 select-text break-words leading-relaxed text-text-secondary">
-            {confirm.loops.map(loop => loop.text).join('; ')}.
+            {confirm.loops.join('; ')}.
           </p>
           <p className="mb-6 select-text break-words text-sm leading-relaxed text-text-tertiary">
-            {one ? 'Keep the loop running' : 'Keep the loops running'}: the Session leaves your list and its agent stops. Each run starts it again.
+            {one ? 'Keep the loop running' : 'Keep the loops running'}: the Session leaves your list and its agent stops{confirm.hasPanes ? '; its Panes keep running' : ''}. Each run starts the agent again.
           </p>
           <div className="flex flex-wrap justify-end gap-3">
             <Button variant="secondary" onClick={() => confirm.choose(null)}>Cancel</Button>

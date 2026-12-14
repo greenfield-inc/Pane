@@ -411,16 +411,18 @@ export function OrchestrationSessionNav({
 
   const undoArchive = useCallback(async () => {
     if (!archivedToast) return;
-    const { kind, sessionId, wasOpen, hostRevision, panes, pausedLoops } = archivedToast;
+    const { sessionId, wasOpen, hostRevision } = archivedToast;
     // Every await can outlive the host; nothing may act on a host that never archived this Session.
     const hostChanged = () => useOrchestrationSessionStore.getState().hostRevision !== hostRevision;
     setArchivedToast(null);
     setActionError(null);
     try {
       let paneRestore: Error | null = null;
-      // Keep the loops running paused the whole Session; archiving stopped only its agent tab.
-      let stopped: PauseTarget = { kind: 'session', id: sessionId };
-      if (kind === 'archived') {
+      // Keep the loops running paused the Session's own Pane; archiving stopped only its agent tab.
+      let stopped: PauseTarget;
+      if (archivedToast.kind === 'paused') stopped = { kind: 'pane', id: archivedToast.paneId };
+      else {
+        const { panes, pausedLoops } = archivedToast;
         const restored = await update({ sessionId }, { archived: false } satisfies OrchestrationSessionUpdateInput);
         stopped = { kind: 'panel', id: restored.panelIds[restored.agent] };
         if (hostChanged()) return;
