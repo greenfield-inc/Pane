@@ -120,7 +120,8 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   } : null;
 
   return (
-    <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    // The frame around every screen (WideFrame) keeps clear of the window's sides.
+    <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top }]}>
       {/* A swipe back closes New: not while it creates, nor from a page of options, which Back leaves first. */}
       <Stack.Screen options={{ gestureEnabled: newBack(page, held) === 'close' }} />
       {page === 'main' ? (

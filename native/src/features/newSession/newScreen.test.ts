@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createContext, createElement, use, useImperativeHandle, useState, useSyncExternalStore, type ReactElement, type ReactNode, type Ref } from 'react';
-import type { LayoutChangeEvent, TextInputProps, ViewProps } from 'react-native';
+import type { LayoutChangeEvent, TextInputProps, ViewProps, ViewStyle } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError, type ConnectionNotice } from '@shared/remoteClient';
@@ -21,6 +21,8 @@ const phone = vi.hoisted(() => ({
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+  /** The system's bars around the window, and the style of New's whole screen. */
+  insets: {} as object, screen: {} as ViewStyle,
   /** A sheet's list: its height, and what scrolls at its end. */
   list: {} as { height?: number; below?: ViewProps },
   /** Every line of text New drew, and the style each was last drawn with. */
@@ -48,7 +50,7 @@ vi.mock('expo-router', () => ({
   router: { back: () => void phone.went.push('back'), push: () => void phone.went.push('push'), replace: () => void phone.went.push('replace') },
   Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind }), useNavigation: () => ({ isFocused: () => true }),
 }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({}) }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => phone.insets }));
 vi.mock('@legendapp/list/react-native', () => ({
   LegendList: ({ data, renderItem, style, ListFooterComponent }: {
     data: { key: string }[]; renderItem: (row: { item: object }) => ReactNode; style: object[]; ListFooterComponent?: ReactElement<ViewProps>;
@@ -65,7 +67,7 @@ vi.mock('@/ui', async () => {
   const button = ({ testID, onPress, disabled, trailing }: { testID?: string; onPress?: () => void; disabled?: boolean; trailing?: ReactNode }) => createElement(Pressable, { testID, onPress, disabled }, typeof trailing === 'string' ? null : trailing);
   return {
     Button: button, ListRow: (props: ListRowProps) => { phone.rows[props.testID ?? props.title] = props; return button(props); }, Text: ({ children, style }: { children?: ReactNode; style?: object[] }) => { phone.said.push(children); phone.styles.set(children, Object.assign({}, ...[style].flat(5).filter(Boolean))); return null; }, Icon: () => null, Skeleton: () => null, BottomGap: () => null,
-    ListSection: Inside, KeyboardAvoider: Inside, Segments: () => null, pageStyle: () => ({}), pressedOpacity: () => 1, failureHaptic: () => undefined, toastFailure: () => undefined,
+    ListSection: Inside, KeyboardAvoider: ({ style, children }: { style: object[]; children?: ReactNode }) => { phone.screen = Object.assign({}, ...style); return children; }, Segments: () => null, pageStyle: () => ({}), pressedOpacity: () => 1, failureHaptic: () => undefined, toastFailure: () => undefined,
   };
 });
 vi.mock('@/ui/Sheet', () => ({ SHEET_MAX_WIDTH: 640 }));
@@ -157,6 +159,15 @@ afterEach(async () => {
   await vi.advanceTimersByTimeAsync(50);
   expect(drafts().news).toEqual([]);
   vi.useRealTimers();
+});
+
+it('leaves the window\'s sides to the frame around it, which keeps clear of the system\'s bars there', async () => {
+  phone.insets = { top: 50, bottom: 34, left: 59, right: 84 };
+  open('session');
+  await settle();
+  phone.insets = {};
+  expect(phone.screen).toMatchObject({ paddingTop: 50 });
+  expect([phone.screen.paddingLeft, phone.screen.paddingRight]).toEqual([undefined, undefined]);
 });
 
 describe('New, on Pane', () => {
