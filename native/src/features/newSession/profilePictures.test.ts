@@ -50,23 +50,33 @@ describe('a picture that repeats parts of itself', () => {
       `<g d="<!--"/>${nest}<g d="-->"/>`,
       `<![CDATA[<!--]]>${nest}<![CDATA[-->]]>`,
       `<!-->${nest}<!-- -->`,
+      `<!--->${nest}<!-- -->`,
+      `<!-- a -- b -->${nest}`,
+      `<!-- a --->${nest}`,
+      `<!-- a face -->${nest}`,
       `<!--${nest}`,
       '<g id="a" d="<"><use href="#b"/></g><g id="b"/><use href="#a"/>',
       '<g id="a"><!DOCTYPE </g><use href="#b"/></g><g id="b"/><use href="#a"/>',
     ]) expect(drawsQuickly(picture(hidden)), hidden).toBe(false);
-    // A plain one is refused for its markup alone, and shows initials.
-    const commented = Buffer.from(picture('<!-- a face --><path/>')).toString('base64');
-    expect(profilePicture({ profiles: { 'acme/commented': `data:image/svg+xml;base64,${commented}` } }, 'acme/commented')).toBeUndefined();
+    // Refused for this markup alone, with nothing repeated.
+    for (const alone of ['<!-- a -- b --><path/>', '<![CDATA[a]]><path/>', '<!DOCTYPE svg><path/>', '<path d="<"/>']) expect(drawsQuickly(picture(alone)), alone).toBe(false);
   });
 
-  it('may start with an XML declaration', () => {
-    expect(drawsQuickly(`<?xml version="1.0" encoding="UTF-8"?>\n${picture('<path/>')}`)).toBe(true);
+  it.each([
+    ['Illustrator', `<?xml version="1.0" encoding="utf-8"?>\n<!-- Generator: Adobe Illustrator 27.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n${picture('<path/>')}\n`],
+    ['Sketch', `<?xml version="1.0" encoding="UTF-8"?>\n${picture('\n  <!-- Generator: Sketch 52.6 (67491) - http://www.bohemiancoding.com/sketch -->\n  <title>face</title>\n  <path/>\n')}`],
+  ])('is drawn with the comment %s writes', (_, exported) => {
+    expect(profilePicture({ profiles: { 'acme/exported': `data:image/svg+xml;base64,${Buffer.from(exported).toString('base64')}` } }, 'acme/exported')).toBe(exported);
   });
 
   it('is itself quick on a picture written to slow it down', () => {
     const started = performance.now();
     drawsQuickly(picture(`<g ${'a'.repeat(60_000)}/>`));
     drawsQuickly(picture('<a'.repeat(30_000)));
+    for (const part of ['<!--', '<!-- a', '<!-- -a', '-a', '- ']) {
+      drawsQuickly(picture(part.repeat(60_000 / part.length)));
+      drawsQuickly(picture(`<!--${part.repeat(60_000 / part.length)}`));
+    }
     expect(performance.now() - started).toBeLessThan(500);
   });
 

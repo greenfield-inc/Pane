@@ -44,8 +44,8 @@ const MAX_REPEATED_ELEMENTS = 10_000;
  * is used and itself uses others multiplies: about 1 KB of them froze a desktop browser for over 15
  * seconds. Any such nesting is refused, and so is one level of it that repeats too much. Agent Farm's
  * check, which every picture has passed, allows nothing else that draws a part again (no patterns,
- * masks or clip paths). A picture with a `<` that doesn't start a plain tag (a comment, CDATA, a
- * DOCTYPE, one inside an attribute) is refused: what draws it could read parts there that this misses.
+ * masks or clip paths). Anything but plain tags, text and plain comments between them (CDATA, a
+ * DOCTYPE, a `<` inside an attribute) is refused: what draws it could read parts there that this misses.
  */
 export function drawsQuickly(svg: string): boolean {
   /** Elements inside each id, itself included, and the ids that have a `<use>` inside. */
@@ -54,9 +54,10 @@ export function drawsQuickly(svg: string): boolean {
   const targets: string[] = [];
   const open: (string | undefined)[] = [];
   const body = svg.replace(/^\s*<\?xml[^?<]*\?>/, '');
-  // No tag holds a second `<`, so as many tags as `<` means all of it was read.
-  const tags = [...body.matchAll(/<(\/?)([\w:.-]+)((?:"[^"<]*"|'[^'<]*'|[^<>"'])*?)(\/?)>/g)];
-  if (tags.length !== body.split('<').length - 1) return false;
+  // Left to right, with nothing skipped: a comment (Illustrator and Sketch write one; none with `--` inside, or that ends as it opens), a tag, or text.
+  const parts = [...body.matchAll(/<!--(?!-?>)[^-]*(?:-[^-]+)*-->|<(\/?)([\w:.-]+)((?:"[^"<]*"|'[^'<]*'|[^<>"'])*?)(\/?)>|[^<]+/gy)];
+  if (parts.reduce((read, [part]) => read + part.length, 0) !== body.length) return false;
+  const tags = parts.filter(([, , name]) => name !== undefined);
   for (const [, closing, name, attributes = '', selfClosing] of tags) {
     if (closing) {
       open.pop();
