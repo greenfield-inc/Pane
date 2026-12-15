@@ -7,7 +7,7 @@ import { CHAT_TERMINAL_LIMIT } from '../../../../shared/types/chatTab';
 const terminalMeta = boundary.object({ terminal_output_delta: boundary.optional(boundary.string), terminal_output: boundary.optional(boundary.string) });
 import type { AgentChatMessage, AgentChatPart } from '../../../../shared/types/agentChat';
 import { chatMessageSchema } from '../../../../shared/types/chatTabDecoders';
-import { dividerMessageId, steeredMessageId } from '../../../../shared/chatTabPresentation';
+import { dividerMessageId, replayedId, steeredMessageId } from '../../../../shared/chatTabPresentation';
 import { contentTexts } from './skillDispatch';
 import type { SentMessage } from './sentMessages';
 import { patchTool, type ChatDivider, type ChatDividerContent, type ChatTabChange, type ChatTabEvent, type ChatTabTranscript, type ChatToolPatch, type ChatTurnTime } from '../../../../shared/types/chatTab';
@@ -416,11 +416,6 @@ export class ChatTranscript {
     try { rmSync(this.options.spoolFile, { force: true }); }
     catch (error) { console.warn(`[ChatTabs] A chat tab's transcript spool was not deleted (${this.options.spoolFile}): ${error instanceof Error ? error.message : String(error)}.`); }
   }
-}
-
-/** Ids the agent gives again when it replays history: its own message ids and tool call ids. Pane's own ids are rebuilt per generation. */
-function replayedId(id: string): boolean {
-  return id.startsWith('tool:') || !/^(user|assistant|turn|plan|update|divider):/.test(id);
 }
 
 function estimateSize(message: AgentChatMessage): number {
