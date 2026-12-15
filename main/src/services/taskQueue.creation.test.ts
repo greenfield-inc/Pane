@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -114,8 +115,8 @@ afterEach(async () => {
   resetPaneRuntimeForTests();
   database?.close();
   // A timed-out test body can still have its own Git command running in the repository; Windows
-  // refuses the delete until it exits.
-  rmSync(tempDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  // refuses the delete until it exits. Not rmSync: its retries would block past this hook's limit.
+  await rm(tempDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }, 70_000);
 
 /**
