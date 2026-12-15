@@ -15,7 +15,7 @@
 export interface PageFocusGuardDeps {
   /** Whether the page in this <webview> may keep the window's keyboard focus. */
   mayKeep(page: Electron.WebviewTag): Promise<boolean>;
-  /** Tells main where focus settled after the page took it, so keys it held go there. */
+  /** Tells main where focus settled after the page took it, so keys it held go there, or that the person left the page. */
   settled(page: Electron.WebviewTag, returned: boolean): void;
   now(): number;
 }
@@ -103,7 +103,9 @@ export function installPageFocusGuard(deps: PageFocusGuardDeps = electronDeps): 
   const onFocusIn = (event: FocusEvent) => {
     // SAFETY: focusin targets on the window are elements.
     const target = event.target as Element | null;
-    if (!isPage(target)) owner = target;
+    if (isPage(target)) return;
+    if (isPage(owner)) deps.settled(owner, true);
+    owner = target;
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Tab' || event.key === 'F6') allowPageFocus();

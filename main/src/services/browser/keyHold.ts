@@ -54,6 +54,8 @@ interface Hold { page: number; keys: HeldKey[]; cancel: () => void }
 
 export class KeyHold {
   private hold: Hold | undefined;
+  /** The page the person put focus in: its keys are theirs and wait for nothing. */
+  private kept: number | undefined;
   /** True while replayed keys go out: Electron reports each one again before the send returns. */
   private replaying = false;
 
@@ -66,7 +68,7 @@ export class KeyHold {
       this.hold.keys.push(key);
       return true;
     }
-    if (!mayHold) return false;
+    if (!mayHold || page === this.kept) return false;
     this.hold = { page, keys: [key], cancel: this.deps.later(() => this.release(page, false)) };
     return true;
   }
@@ -78,8 +80,10 @@ export class KeyHold {
     return true;
   }
 
-  /** The window settled focus after a page took it: `returned` when it gave focus back to the window. */
+  /** The window settled focus after a page took it, or left the page: `returned` when the window has it. */
   settled(page: number, returned: boolean): void {
+    if (!returned) this.kept = page;
+    else if (this.kept === page) this.kept = undefined;
     this.release(page, returned);
   }
 

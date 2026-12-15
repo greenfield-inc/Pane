@@ -54,6 +54,8 @@ it('leaves focus in the page when the person clicked there, and stays out of the
   expect(asked).toBe(1);
   chat.focus();
   expect(document.activeElement).toBe(chat);
+  // Main hears they left, so it holds keys an agent's next click would send to the page.
+  expect(settledWith).toEqual([false, true]);
 });
 
 it('lets Pane move focus into a page for the person (region keys, find, Tab) without asking', async () => {

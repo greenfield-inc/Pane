@@ -71,6 +71,16 @@ describe('KeyHold', () => {
     expect(toPage).toEqual(['7:keyDown:a']);
   });
 
+  it('does not hold keys in a page the person put focus in, until they leave it', () => {
+    const { hold } = harness();
+    hold.settled(7, false);
+    expect(hold.pageKey(7, down('a'), true)).toBe(false);
+    expect(hold.pageKey(8, down('a'), true)).toBe(true);
+    hold.settled(8, true);
+    hold.settled(7, true);
+    expect(hold.pageKey(7, down('a'), true)).toBe(true);
+  });
+
   it('gives the keys to the page when no word comes: the person was already in it', () => {
     const { hold, toPage, timeout } = harness();
     hold.pageKey(7, down('a'), true);
