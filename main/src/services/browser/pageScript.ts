@@ -498,8 +498,14 @@ function pageScript(limit: number) {
     }
   }
 
-  /** The text the person selected, to put on their own clipboard; never a password field's. */
-  function selection(): string {
+  /** The text the person selected, to put on their own clipboard; never a password field's. `cut` deletes it here. */
+  function selection(cut = false): string {
+    const text = selectedText();
+    if (cut && text) document.execCommand('delete');
+    return text;
+  }
+
+  function selectedText(): string {
     let active = document.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
     if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
@@ -513,24 +519,13 @@ function pageScript(limit: number) {
   /** The editing chord sent last: settles once the page heard it and its command ran. */
   let chord: Promise<void> = Promise.resolve();
 
-  function runChord(doc: Document, command: string, clipboard: string): void {
-    if (command !== 'paste') {
-      doc.execCommand(command);
-      return;
-    }
-    const clipboardData = new DataTransfer();
-    clipboardData.setData('text/plain', clipboard);
-    const pasted = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true, composed: true });
-    if ((doc.activeElement ?? doc.body).dispatchEvent(pasted)) doc.execCommand('insertText', false, clipboard);
-  }
-
   /**
    * An editing chord (Meta+A) is about to be sent: once the page has heard the key, run its command
    * here unless the page handled it. Chromium's own ways to run one (the debugger's key event,
    * webContents.selectAll) act on whatever has the window's focus, the person's chat included.
    * `native`: the page's own key handling runs the command, as Ctrl chords do off macOS.
    */
-  function armChord(key: string, command: string, native: boolean, clipboard: string): true {
+  function armChord(key: string, command: string, native: boolean): true {
     let doc = document;
     for (let frame = doc.activeElement; frame instanceof HTMLIFrameElement && frame.contentDocument; frame = doc.activeElement) doc = frame.contentDocument;
     const target = doc.defaultView ?? window;
@@ -540,7 +535,7 @@ function pageScript(limit: number) {
         stop();
         // After every listener of the page's.
         setTimeout(() => {
-          if (!event.defaultPrevented && !native) runChord(doc, command, clipboard);
+          if (!event.defaultPrevented && !native) doc.execCommand(command);
           resolve();
         }, 0);
       };

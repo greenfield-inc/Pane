@@ -14,8 +14,8 @@ import { evaluateInMain, isolatedPane, launchIsolated, runpane, type IsolatedPan
 //
 // The person's keys go to Pane's window through Electron (sendInputEvent). The keyboard's keys go to
 // the page while it has focus; sendInputEvent's are dropped instead, so J1 to J6 type a dropped key
-// again once focus is back (before the fix it never came back), and J7 sends the keys typed
-// meanwhile to the page itself, as the keyboard would.
+// again once focus is back (before the fix it never came back): they show where typing ends up, not
+// that no key is lost. J7 sends the keys typed meanwhile to the page itself, as the keyboard would.
 // Each journey's checks are soft, so one run reports every case that fails.
 
 const AGENT = path.resolve('main/src/services/chatTabs/testing/scriptedAgent.mjs');
@@ -102,6 +102,19 @@ function personTypes(app: ElectronApplication, text: string): Promise<void> {
   }, text);
 }
 
+/** The person types `word` over and over until `agentActs` is done, so the two always overlap; returns all they typed. */
+async function typesWhile(app: ElectronApplication, word: string, agentActs: () => Promise<void>): Promise<string> {
+  let acting = true;
+  const done = agentActs().finally(() => { acting = false; });
+  let typed = '';
+  do {
+    await personTypes(app, word);
+    typed += word;
+  } while (acting);
+  await done;
+  return typed;
+}
+
 /** What has focus in Pane's window: its tag, and its label or class. */
 function focused(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -171,6 +184,7 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'textbox "Name"')]);
     await browser(pane, agent, 'type', [...tab, '--ref', refIn(form, 'textbox "Name"'), '--text', 'agenttext']);
     await browser(pane, agent, 'press', [...tab, '--key', 'x']);
+    const agentTyped = (await browser(pane, agent, 'evaluate', [...tab, '--expression', 'document.getElementById("name").value'])).value;
     await browser(pane, agent, 'press', [...tab, '--key', 'Enter']);
     await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'button "Focus the field"')]);
     await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'button "Focus the field later"')]);
@@ -189,7 +203,7 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await expect.soft(chat).toHaveValue(message);
     await expect.soft(chat).toBeFocused();
     // The agent's own typing went to the page, never to the chat.
-    expect((await browser(pane, agent, 'evaluate', [...tab, '--expression', 'document.title'])).value).toBe('Form');
+    expect.soft(agentTyped).toBe('agenttextx');
 
     // J2: the person clicks into the page themselves: it keeps focus, and the agent's calls don't take it away.
     const box = (await browser(pane, agent, 'evaluate', [...tab, '--expression', 'JSON.stringify(document.getElementById("name").getBoundingClientRect())'])).value;
@@ -220,6 +234,25 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await page.waitForTimeout(600);
     expect.soft((await browser(pane, agent, 'evaluate', [...tab, '--expression', 'document.getElementById("name").value'])).value).toBe('mytextinpage');
     await shot(page, 'j2-person-in-page');
+    // Their click counts even a moment after the agent's own click in the same page.
+    await chat.click();
+    await page.waitForTimeout(1_000);
+    await evaluateInMain(app, ({ webContents }, start) => {
+      const guest = webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(start))!;
+      const onInput = (_event: Electron.Event, input: Electron.InputEvent) => {
+        if (input.type !== 'mouseDown') return;
+        guest.removeListener('input-event', onInput);
+        setTimeout(() => {
+          guest.sendInputEvent({ type: 'mouseDown', x: 300, y: 300, button: 'left', clickCount: 1 });
+          guest.sendInputEvent({ type: 'mouseUp', x: 300, y: 300, button: 'left', clickCount: 1 });
+        }, 150);
+      };
+      guest.on('input-event', onInput);
+    }, origin);
+    form = (await browser(pane, agent, 'snapshot', tab)).snapshot;
+    await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'textbox "Name"')]);
+    await page.waitForTimeout(800);
+    expect.soft(await focused(page)).toMatch(/^WEBVIEW/);
 
     // J3: the agent's own terminal tab, where the person types a command.
     await page.locator('[role="tab"][data-panel-type="terminal"]').first().click();
@@ -227,9 +260,12 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await terminal.focus();
     await expect(terminal).toBeFocused();
     form = (await browser(pane, agent, 'snapshot', tab)).snapshot;
-    await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'textbox "Name"')]);
-    await browser(pane, agent, 'type', [...tab, '--ref', refIn(form, 'textbox "Name"'), '--text', 'more']);
-    await page.waitForTimeout(300);
+    const command = await typesWhile(app, 'mycommand', async () => {
+      await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'textbox "Name"')]);
+      await browser(pane, agent, 'type', [...tab, '--ref', refIn(form, 'textbox "Name"'), '--text', 'more']);
+    });
+    // The terminal wraps a long line.
+    await expect.soft.poll(async () => (await runpane(pane, ['panels', 'screen', '--panel', agent.panelId, '--limit', '40'])).replace(/\s/g, '')).toContain(command);
     await shot(page, 'j3-terminal');
     await expect.soft(terminal).toBeFocused();
 
@@ -264,38 +300,51 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await page.locator('[role="tab"][data-panel-type="chat"]').first().click();
     await chat.click();
     await expect(chat).toBeFocused();
-    await evaluateInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'))?.blur());
+    // Another window in front, as when the person switches away (BrowserWindow.blur() would itself move focus within Pane).
+    await evaluateInMain(app, async ({ BrowserWindow }) => {
+      const other = new BrowserWindow({ width: 300, height: 200, title: 'Another window' });
+      await other.loadURL('data:text/html,<title>Another window</title>');
+      other.focus();
+    });
     form = (await browser(pane, agent, 'snapshot', tab)).snapshot;
     await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'textbox "Name"')]);
-    await evaluateInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'))?.focus());
+    await evaluateInMain(app, ({ BrowserWindow }) => {
+      const windows = BrowserWindow.getAllWindows();
+      windows.find(candidate => candidate.isVisible() && !/notify\.html|^data:/.test(candidate.webContents.getURL()))?.focus();
+      windows.find(candidate => candidate.webContents.getURL().startsWith('data:'))?.destroy();
+    });
     await page.waitForTimeout(500);
-    expect.soft(await focused(page)).not.toMatch(/^WEBVIEW/);
+    // The test's window may not come back to the front, so this asks where focus is within it.
+    expect.soft(await focused(page)).toBe('TEXTAREA Message Claude');
 
     // J6: the agent opens a popup window and a second tab while the person types.
     await chat.click();
     await chat.fill('');
-    const more = 'stillmine';
-    const typingMore = personTypes(app, more);
     form = (await browser(pane, agent, 'snapshot', tab)).snapshot;
-    await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'link "Open in a new window"')]);
-    const second = await browser(pane, agent, 'open', ['--url', `${origin.replace('127.0.0.1', 'localhost')}/`]);
+    let second: Reply = { ok: false };
+    const more = await typesWhile(app, 'stillmine', async () => {
+      await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'link "Open in a new window"')]);
+      second = await browser(pane, agent, 'open', ['--url', `${origin.replace('127.0.0.1', 'localhost')}/`]);
+    });
     const shown = ['--tab', second.tab ?? ''];
-    await typingMore;
     await page.waitForTimeout(300);
     await shot(page, 'j6-popup-and-new-tab');
     await expect.soft(chat).toHaveValue(more);
     await expect.soft(chat).toBeFocused();
 
     // J7: on a slow machine the window takes a moment to give focus back after the agent's click,
-    // and the person's keys reach the page meanwhile. Main holds them and sends them to the chat, in
-    // order, ahead of the ones typed next. The window's answer is slowed here until five keys went
-    // to the page. J6's second tab is the one on screen.
+    // and the person's keys reach the page meanwhile. Main holds them. They go to the chat, in
+    // order, ahead of the ones typed next, when focus returns there; when it doesn't, they are
+    // dropped, and never reach the page or another control. The window's question to main is slowed
+    // here until the keys went to the page; main's own answer follows. J6's second tab is on screen.
     form = (await browser(pane, agent, 'snapshot', shown)).snapshot;
     const field = [...shown, '--expression', 'document.getElementById("name").value'];
     const fieldBefore = (await browser(pane, agent, 'evaluate', field)).value;
-    await chat.click();
-    await chat.fill('');
-    await evaluateInMain(app, ({ ipcMain, webContents, BrowserWindow }) => {
+    const slowAnswer = (then: 'answers' | 'person moves' | 'too late') => evaluateInMain(app, ({ ipcMain, webContents, BrowserWindow }, next) => {
+      const channel = 'browser-panel:page-took-focus';
+      // SAFETY: Electron keeps ipcMain.handle's listeners in this private map; nothing public gives them back.
+      const { _invokeHandlers: handlers } = ipcMain as typeof ipcMain & { _invokeHandlers: Map<string, (event: Electron.IpcMainInvokeEvent, id: number) => { keep: boolean }> };
+      const answer = handlers.get(channel)!;
       const type = async (contents: Electron.WebContents, text: string) => {
         for (const key of text) {
           contents.sendInputEvent({ type: 'keyDown', keyCode: key });
@@ -305,19 +354,33 @@ test('an agent driving a browser tab beside the person never takes their typing 
         }
       };
       const window = BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'))!;
-      ipcMain.removeHandler('browser-panel:page-took-focus');
-      let typedInPage: Promise<void> | undefined;
-      ipcMain.handle('browser-panel:page-took-focus', async (_event, id: number) => {
-        typedInPage ??= type(webContents.fromId(id)!, 'every').then(() => { void type(window.webContents, 'keyarrivesinorder'); });
-        await typedInPage;
-        return { success: true, keep: false };
+      ipcMain.removeHandler(channel);
+      const meanwhile = async (id: number) => {
+        await type(webContents.fromId(id)!, 'every');
+        if (next === 'answers') void type(window.webContents, 'keyarrivesinorder');
+        if (next === 'person moves') await window.webContents.executeJavaScript('document.querySelector(\'[data-testid="approvals-nav"]\').focus()');
+        if (next === 'too late') await new Promise(resolve => setTimeout(resolve, 700));
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, answer);
+      };
+      // The end of the agent's call asks again: every question waits for the same slow moment.
+      let slow: Promise<void> | undefined;
+      ipcMain.handle(channel, async (event, id: number) => {
+        await (slow ??= meanwhile(id));
+        return answer(event, id);
       });
-    });
-    await browser(pane, agent, 'click', [...shown, '--ref', refIn(form, 'textbox "Name"')]);
-    await expect.soft(chat).toHaveValue('everykeyarrivesinorder');
-    await shot(page, 'j7-slow-give-back');
-    await expect.soft(chat).toBeFocused();
-    expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe(fieldBefore);
+    }, then);
+    for (const then of ['answers', 'person moves', 'too late'] as const) {
+      await chat.click();
+      await chat.fill('');
+      await slowAnswer(then);
+      await browser(pane, agent, 'click', [...shown, '--ref', refIn(form, 'textbox "Name"')]);
+      await page.waitForTimeout(1_200);
+      await expect.soft(chat).toHaveValue(then === 'answers' ? 'everykeyarrivesinorder' : '');
+      await shot(page, `j7-${then.replace(' ', '-')}`);
+      await expect.soft(then === 'person moves' ? page.getByTestId('approvals-nav') : chat).toBeFocused();
+      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe(fieldBefore);
+    }
 
     // J8: the agent's editing chords act on its page, never on the draft the person is typing.
     await chat.click();
@@ -331,16 +394,14 @@ test('an agent driving a browser tab beside the person never takes their typing 
     expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe('x');
     await browser(pane, agent, 'press', [...shown, '--key', 'Meta+Z']);
     expect.soft((await browser(pane, agent, 'evaluate', field)).value).not.toBe('x');
-    // Copying would replace the clipboard of whoever runs this on their own computer.
+    // Copy, cut and paste would use the person's clipboard: refused. CI only, since the check writes to it.
     if (process.env.CI) {
-      const chord = async (key: string) => { await browser(pane, agent, 'press', [...shown, ...name, '--key', key]); };
-      await browser(pane, agent, 'evaluate', [...shown, '--expression', 'document.getElementById("name").value = "ab"; true']);
-      for (const key of ['Meta+A', 'Meta+C', 'End', 'Meta+V']) await chord(key);
-      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe('abab');
-      for (const key of ['Meta+A', 'Meta+X']) await chord(key);
-      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe('');
-      for (const key of process.platform === 'darwin' ? ['Meta+V'] : ['Control+V', 'Control+A', 'Control+C', 'End', 'Control+V']) await chord(key);
-      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe(process.platform === 'darwin' ? 'abab' : 'abababab');
+      await evaluateInMain(app, ({ clipboard }) => clipboard.writeText('the person copied this'));
+      const before = (await browser(pane, agent, 'evaluate', field)).value;
+      await browser(pane, agent, 'press', [...shown, ...name, '--key', 'Meta+A']);
+      for (const key of ['C', 'X', 'V']) await expect.soft(browser(pane, agent, 'press', [...shown, '--key', `${process.platform === 'darwin' ? 'Meta' : 'Control'}+${key}`])).rejects.toThrow('ERR_BROWSER_INVALID_REQUEST');
+      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe(before);
+      expect.soft(await evaluateInMain(app, ({ clipboard }) => clipboard.readText())).toBe('the person copied this');
     }
     await typingDraft;
     await page.waitForTimeout(300);

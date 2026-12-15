@@ -182,7 +182,7 @@ function focusInside(container: HTMLElement): boolean {
     const target = Array.from(scope.querySelectorAll<HTMLElement>(selector)).find(isShown);
     if (target) {
       // The person moves into a page with these keys: it may keep the focus.
-      if (target.tagName === 'WEBVIEW') allowPageFocus();
+      if (target.tagName === 'WEBVIEW') allowPageFocus(target);
       target.focus({ preventScroll: true });
       // A focused <webview> is the document's active element too.
       if (document.activeElement === target) return true;

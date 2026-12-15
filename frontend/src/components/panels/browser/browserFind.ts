@@ -92,8 +92,10 @@ export function createBrowserFindAdapter(deps: BrowserFindDeps): BrowserFindAdap
       }
     },
     restoreFocus() {
-      allowPageFocus();
-      deps.getWebview()?.focus();
+      const webview = deps.getWebview();
+      if (!webview) return;
+      allowPageFocus(webview);
+      webview.focus();
     },
     handleFoundInPage(result) {
       if (latestRequestId === null || result.requestId !== latestRequestId) return;

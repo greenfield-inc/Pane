@@ -170,7 +170,14 @@ const NAMED_KEYS = new Map<string, NamedKey>([
 ]);
 const MODIFIER_NAMES = [[1, 'alt'], [2, 'control'], [4, 'meta'], [8, 'shift']] as const;
 /** Editing commands a modifier chord runs (macOS runs them from its menu, which a sent key never reaches). */
-const CHORD_COMMANDS = new Map([['a', 'selectAll'], ['c', 'copy'], ['x', 'cut'], ['v', 'paste'], ['z', 'undo']]);
+const CHORD_COMMANDS = new Map([['a', 'selectAll'], ['z', 'undo']]);
+
+/** Whether a chord copies, cuts or pastes: this computer's clipboard is its person's, so the driver never sends one. */
+function usesClipboard(key: string, modifiers: number): boolean {
+  const mac = process.platform === 'darwin';
+  // On macOS, Ctrl+C is an ordinary key (a web terminal's interrupt).
+  return ((modifiers & (mac ? 4 : 6)) !== 0 && ['c', 'x', 'v'].includes(key.toLowerCase())) || (!mac && key === 'Delete' && (modifiers & 8) !== 0);
+}
 
 function stale(reason: string): PaneError {
   return new PaneError('ERR_BROWSER_STALE_REF', `${reason} Nothing ran.`, 'Call browser_snapshot for fresh refs, then try again with one of them.');
@@ -191,21 +198,6 @@ export function agentInputInFlight(webContentsId: number): boolean {
   return drivers.get(webContentsId)?.isAgentInput() ?? false;
 }
 
-/** How long after the person's own click or key in a page it may take the window's keyboard focus. */
-const PERSON_FOCUS_MS = 1_000;
-
-/**
- * Whether a page that just took the window's keyboard focus may keep it. Chromium moves the
- * window's keyboard focus into a page when a click lands in it, or when the page focuses itself
- * with the activation a click gave it: an agent's click too, which would take the person's typing
- * from the chat or terminal beside it. So a page an agent drives keeps focus only right after the
- * person's own click or key in it; a page no agent drives always does.
- */
-export function pageMayKeepFocus(webContentsId: number, now = Date.now()): boolean {
-  const driver = drivers.get(webContentsId);
-  return !driver || driver.personDriving(PERSON_FOCUS_MS, now);
-}
-
 /**
  * Whether the key this page is getting right now is one the driver sends. Electron reports a sent
  * key before sendInputEvent returns, so this tells the person's keys apart even mid-click, when
@@ -215,17 +207,22 @@ export function driverSendingKey(webContentsId: number): boolean {
   return drivers.get(webContentsId)?.sendingKey ?? false;
 }
 
-/** How long a page may focus itself with the activation an agent's click gave it (Chromium's is 5 s). */
+/** How long a page may focus itself with the activation a click gave it (Chromium's is 5 s). */
 const CLICK_ACTIVATION_MS = 6_000;
 
 /**
- * Whether this page may just have taken the window's keyboard focus from the person: an agent
- * clicked in it within the last few seconds, and the person isn't using it. Main holds the
- * person's keys that reach such a page until the window says where focus belongs (keyHold.ts).
+ * Whether an agent's click (or one from another screen) may have moved the window's keyboard focus
+ * into this page. Chromium does that when a click lands in a page, or when the page focuses itself
+ * with the activation a click gave it: the person's next keys would go to the page. False once the
+ * person clicked in the page themselves, until they leave it, and for a page nobody else clicked in.
  */
 export function pageMayHaveTakenFocus(webContentsId: number, now = Date.now()): boolean {
-  const driver = drivers.get(webContentsId);
-  return driver !== undefined && !driver.personDriving(PERSON_FOCUS_MS, now) && driver.clickedWithin(CLICK_ACTIVATION_MS, now);
+  return drivers.get(webContentsId)?.mayHaveTakenFocus(now) ?? false;
+}
+
+/** The person left this page: an earlier click of theirs says nothing about the next focus move. */
+export function personLeftPage(webContentsId: number): void {
+  drivers.get(webContentsId)?.personLeft();
 }
 
 /**
@@ -251,7 +248,10 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
-  private lastAgentClick = -Infinity;
+  /** When the driver last sent a press, and those it sent that the page has not reported yet, oldest first. */
+  private lastSentPress = -Infinity;
+  private readonly pressesInFlight: object[] = [];
+  private lastPersonPress = -Infinity;
   /** True only while sendInputEvent delivers one of the driver's own keys. */
   sendingKey = false;
   private awake = false;
@@ -295,11 +295,8 @@ export class PageDriver {
   /** The page's zoom, which it shares with the tab's toolbar. */
   private readonly zoomer: PageZoomer;
 
-  /**
-   * `captureMs`: how long a screenshot may wait for the page to paint before the queue gives up on it.
-   * `clipboardText`: what Meta+V pastes. Passed in, since specs drive this class without Electron.
-   */
-  constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS, private readonly clipboardText = () => '') {
+  /** `captureMs`: how long a screenshot may wait for the page to paint before the queue gives up on it. */
+  constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS) {
     this.zoomer = pageZoomer(contents);
     drivers.set(contents.id, this);
     // A new document never answers what the one before it was asked.
@@ -369,9 +366,31 @@ export class PageDriver {
     return now - this.lastPersonInput < holdMs;
   }
 
-  /** Whether the agent clicked in the page in the last `withinMs`. */
-  clickedWithin(withinMs: number, now = Date.now()): boolean {
-    return now - this.lastAgentClick < withinMs;
+  /**
+   * The page is getting a mouse or touch press. Chromium reports the driver's own before their reply,
+   * so a press beyond those it is waiting for is the person's, even in the middle of an agent's click.
+   */
+  notePress(now = Date.now()): void {
+    if (!this.pressesInFlight.shift()) this.lastPersonPress = now;
+  }
+
+  personLeft(): void {
+    this.lastPersonPress = -Infinity;
+  }
+
+  mayHaveTakenFocus(now: number): boolean {
+    return now - this.lastSentPress < CLICK_ACTIVATION_MS && now - this.lastPersonPress >= CLICK_ACTIVATION_MS;
+  }
+
+  /** Sends a mouse or touch press, counted so notePress can tell it from the person's. */
+  private async sendPress(method: 'Input.dispatchMouseEvent' | 'Input.dispatchTouchEvent', params: JsonObject): Promise<void> {
+    this.lastSentPress = Date.now();
+    const press = {};
+    this.pressesInFlight.push(press);
+    await this.send(method, params).finally(() => {
+      const unreported = this.pressesInFlight.indexOf(press);
+      if (unreported >= 0) this.pressesInFlight.splice(unreported, 1);
+    });
   }
 
   /** Refs from before now stop working until the next snapshot (the person took over). */
@@ -793,7 +812,8 @@ export class PageDriver {
     switch (input.kind) {
       case 'mouse': {
         const type = input.action === 'move' ? 'mouseMoved' : input.action === 'down' ? 'mousePressed' : 'mouseReleased';
-        await this.send('Input.dispatchMouseEvent', { type, ...await this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers });
+        const event = { type, ...await this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers };
+        await (input.action === 'down' ? this.sendPress('Input.dispatchMouseEvent', event) : this.send('Input.dispatchMouseEvent', event));
         return undefined;
       }
       case 'wheel':
@@ -801,7 +821,8 @@ export class PageDriver {
         return undefined;
       case 'touch': {
         const type = input.action === 'start' ? 'touchStart' : input.action === 'move' ? 'touchMove' : 'touchEnd';
-        await this.send('Input.dispatchTouchEvent', { type, touchPoints: input.action === 'end' ? [] : [await this.fromShown(input)] });
+        const event = { type, touchPoints: input.action === 'end' ? [] : [await this.fromShown(input)] };
+        await (input.action === 'start' ? this.sendPress('Input.dispatchTouchEvent', event) : this.send('Input.dispatchTouchEvent', event));
         return undefined;
       }
       case 'zoom':
@@ -815,8 +836,11 @@ export class PageDriver {
         if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead', 'Unidentified', 'Process'].includes(input.key)) return undefined;
         if (!NAMED_KEYS.has(input.key) && [...input.key].length !== 1) return undefined;
         const takes = (input.modifiers & 6) !== 0 && ['c', 'x'].includes(input.key.toLowerCase());
-        const before = takes ? decodeOptionalBoundary(await this.page('selection').catch(() => null), boundary.string) : undefined;
-        await this.key(input.key, input.modifiers);
+        // The screen has its own clipboard: it gets the selected text back, and sends a paste as text.
+        // Ctrl+X cuts on any computer: that screen may not be a Mac.
+        const cut = takes && input.key.toLowerCase() === 'x';
+        const before = takes ? decodeOptionalBoundary(await this.page('selection', cut).catch(() => null), boundary.string) : undefined;
+        if (!cut && !usesClipboard(input.key, input.modifiers)) await this.key(input.key, input.modifiers);
         return takes ? before ?? '' : undefined;
       }
       case 'text':
@@ -888,8 +912,7 @@ export class PageDriver {
     const outcome = await this.input(async () => {
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
       for (let count = 1; count <= (double ? 2 : 1); count += 1) {
-        this.lastAgentClick = Date.now();
-        await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count });
+        await this.sendPress('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count });
         await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: count });
       }
     }, true);
@@ -1021,6 +1044,7 @@ export class PageDriver {
   private async pressNow(chord: string, ref: string | undefined): Promise<ActionOutcome> {
     this.refuseWhileDialog();
     const { key, modifiers } = parseChord(chord);
+    if (usesClipboard(key, modifiers)) throw new PaneError('ERR_BROWSER_INVALID_REQUEST', `"${chord}" uses this computer's clipboard, which is the person's. Nothing ran.`, 'Read text with browser_snapshot or browser_evaluate, and enter it with browser_type. To cut, press Delete instead.');
     if (ref) await this.focus(ref, false);
     return this.input(() => this.key(key, modifiers), true);
   }
@@ -1271,7 +1295,7 @@ export class PageDriver {
     if (command) {
       // Off macOS, Chromium's own key handling runs Ctrl chords.
       const native = process.platform !== 'darwin' && (modifiers & 6) === 2;
-      await this.page('armChord', key.toLowerCase(), command, native, command === 'paste' && !native ? this.clipboardText() : '');
+      await this.page('armChord', key.toLowerCase(), command, native);
     }
     // Electron's input reaches this page wherever the window's focus is; the debugger's keys go to what has it.
     this.sendingKey = true;

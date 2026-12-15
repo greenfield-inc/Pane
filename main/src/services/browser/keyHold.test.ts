@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { KeyHold, replayEvents, type HeldKey, type KeyHoldDeps } from './keyHold';
+import { KeyHold, replayEvents, type HeldKey } from './keyHold';
 
 function harness() {
   const toWindow: string[] = [];
-  const toPage: string[] = [];
+  /** Whether the hold took its own replay for new typing. */
+  const heldReplay: boolean[] = [];
   let fire: (() => void) | undefined;
-  const deps: KeyHoldDeps = {
+  const hold: KeyHold = new KeyHold({
     later: (run) => {
       fire = run;
       return () => { fire = undefined; };
     },
-    toWindow: keys => toWindow.push(...keys.map(k => `${k.type}:${k.key}`)),
-    toPage: (id, keys) => toPage.push(...keys.map(k => `${id}:${k.type}:${k.key}`)),
-  };
-  const hold = new KeyHold(deps);
-  return { hold, deps, toWindow, toPage, timeout: () => fire?.() };
+    // Electron reports a sent key to before-input-event before sendInputEvent returns.
+    toWindow: keys => {
+      for (const key of keys) {
+        toWindow.push(`${key.type}:${key.key}`);
+        heldReplay.push(hold.windowKey(key));
+      }
+    },
+  });
+  return { hold, toWindow, heldReplay, timeout: () => fire?.() };
 }
 
 const down = (key: string): HeldKey => ({ type: 'keyDown', key, code: '', modifiers: [] });
@@ -22,79 +27,95 @@ const up = (key: string): HeldKey => ({ type: 'keyUp', key, code: '', modifiers:
 
 describe('KeyHold', () => {
   it('lets keys through when nothing may have taken focus', () => {
-    const { hold, toWindow, toPage } = harness();
+    const { hold, toWindow } = harness();
     expect(hold.pageKey(7, down('a'), false)).toBe(false);
     expect(hold.windowKey(down('b'))).toBe(false);
     expect(toWindow).toEqual([]);
-    expect(toPage).toEqual([]);
   });
 
-  it('sends keys a page caught after an agent click back to the window once focus returns, in order', () => {
-    const { hold, toWindow, toPage } = harness();
+  it('sends keys a page caught after an agent click back once focus returns where they were typed, in order', () => {
+    const { hold, toWindow, heldReplay } = harness();
     expect(hold.pageKey(7, down('a'), true)).toBe(true);
     expect(hold.pageKey(7, up('a'), false)).toBe(true);
     // Focus is back in the window, but the window's next key must wait behind the held ones.
     expect(hold.windowKey(down('b'))).toBe(true);
-    hold.settled(7, true);
+    hold.settled(7, 'returned');
     expect(toWindow).toEqual(['keyDown:a', 'keyUp:a', 'keyDown:b']);
-    expect(toPage).toEqual([]);
+    expect(heldReplay).toEqual([false, false, false]);
   });
 
-  it('does not hold its own replay when the window sees it', () => {
-    const { hold, deps } = harness();
-    const held: boolean[] = [];
-    // Electron reports a sent key to before-input-event before sendInputEvent returns.
-    deps.toWindow = keys => held.push(...keys.map(key => hold.windowKey(key)));
-    deps.toPage = (id, keys) => held.push(...keys.map(key => hold.pageKey(id, key, true)));
+  it.each(['left', 'kept'] as const)('drops the keys a page caught when focus settled elsewhere (%s), and sends the window its own', (where) => {
+    const { hold, toWindow } = harness();
     hold.pageKey(7, down('a'), true);
-    hold.settled(7, true);
-    hold.pageKey(7, down('b'), true);
-    hold.settled(7, false);
-    expect(held).toEqual([false, false]);
+    hold.windowKey(down('b'));
+    hold.settled(7, where);
+    expect(toWindow).toEqual(['keyDown:b']);
   });
 
-  it('leaves alone keys it could not send again: menu chords, dead keys and bare modifiers', () => {
+  it('drops the keys a page caught when no word comes, and never sends the window\'s to a page', () => {
+    const { hold, toWindow, heldReplay, timeout } = harness();
+    hold.pageKey(7, down('a'), true);
+    hold.windowKey(down('b'));
+    timeout();
+    expect(toWindow).toEqual(['keyDown:b']);
+    expect(heldReplay).toEqual([false]);
+    expect(hold.windowKey(down('c'))).toBe(false);
+  });
+
+  it('never mixes two pages\' keys: a key in a second page drops the first one\'s', () => {
+    const { hold, toWindow } = harness();
+    hold.pageKey(7, down('a'), true);
+    // The second page took no focus from the person: its key is theirs.
+    expect(hold.pageKey(8, down('b'), false)).toBe(false);
+    hold.settled(7, 'returned');
+    expect(toWindow).toEqual([]);
+    hold.pageKey(7, down('c'), true);
+    expect(hold.pageKey(8, down('d'), true)).toBe(true);
+    hold.settled(7, 'returned');
+    expect(toWindow).toEqual([]);
+    hold.settled(8, 'returned');
+    expect(toWindow).toEqual(['keyDown:d']);
+  });
+
+  it('keeps a shortcut or dead key from overtaking held text: it is dropped, not sent late', () => {
+    const { hold, toWindow } = harness();
+    hold.pageKey(7, down('a'), true);
+    expect(hold.pageKey(7, down('Dead'), true)).toBe(true);
+    expect(hold.windowKey({ ...down('Enter'), modifiers: ['meta'] })).toBe(true);
+    hold.settled(7, 'returned');
+    expect(toWindow).toEqual(['keyDown:a']);
+  });
+
+  it('keeps a chord or dead key from the page that just took focus, and lets bare modifiers by', () => {
     const { hold } = harness();
-    expect(hold.pageKey(7, { ...down('c'), modifiers: ['meta'] }, true)).toBe(false);
-    expect(hold.pageKey(7, { ...down('c'), modifiers: ['control'] }, true)).toBe(false);
-    expect(hold.pageKey(7, down('Dead'), true)).toBe(false);
     expect(hold.pageKey(7, { ...down('Shift'), modifiers: ['shift'] }, true)).toBe(false);
-    // AltGr arrives as Control+Alt on Windows, and types.
-    expect(hold.pageKey(7, { ...down('@'), modifiers: ['control', 'alt'] }, true)).toBe(true);
-    expect(hold.windowKey({ ...down('v'), modifiers: ['meta'] })).toBe(false);
+    expect(hold.windowKey(down('a'))).toBe(false);
+    expect(hold.pageKey(7, { ...down('c'), modifiers: ['meta'] }, true)).toBe(true);
+    expect(hold.windowKey({ ...down('Shift'), modifiers: ['shift'] })).toBe(false);
   });
 
-  it('gives the keys to the page when the person may keep focus there', () => {
-    const { hold, toPage } = harness();
-    hold.pageKey(7, down('a'), true);
-    hold.settled(7, false);
-    expect(toPage).toEqual(['7:keyDown:a']);
+  it('holds AltGr characters, which arrive as Control+Alt on Windows', () => {
+    const { hold, toWindow } = harness();
+    hold.pageKey(7, { ...down('@'), modifiers: ['control', 'alt'] }, true);
+    hold.settled(7, 'returned');
+    expect(toWindow).toEqual(['keyDown:@']);
   });
 
   it('does not hold keys in a page the person put focus in, until they leave it', () => {
     const { hold } = harness();
-    hold.settled(7, false);
+    hold.settled(7, 'kept');
     expect(hold.pageKey(7, down('a'), true)).toBe(false);
-    expect(hold.pageKey(8, down('a'), true)).toBe(true);
-    hold.settled(8, true);
-    hold.settled(7, true);
+    hold.settled(7, 'left');
     expect(hold.pageKey(7, down('a'), true)).toBe(true);
   });
 
-  it('gives the keys to the page when no word comes: the person was already in it', () => {
-    const { hold, toPage, timeout } = harness();
-    hold.pageKey(7, down('a'), true);
-    timeout();
-    expect(toPage).toEqual(['7:keyDown:a']);
-    expect(hold.windowKey(down('b'))).toBe(false);
-  });
-
   it('ignores word about another page', () => {
-    const { hold, toWindow, toPage } = harness();
+    const { hold, toWindow } = harness();
     hold.pageKey(7, down('a'), true);
-    hold.settled(8, true);
+    hold.settled(8, 'returned');
     expect(toWindow).toEqual([]);
-    expect(toPage).toEqual([]);
+    hold.settled(7, 'returned');
+    expect(toWindow).toEqual(['keyDown:a']);
   });
 
   it('replays a held key as the keyboard sent it: a typed character with its text, others without', () => {

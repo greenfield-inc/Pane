@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, session, webContents, type WebContents } from 'electron';
+import { app, BrowserWindow, session, webContents, type WebContents } from 'electron';
 import { hasHeadlessDaemonLaunchArg } from '../../utils/runtimeMode';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
 import { BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice } from '../../../../shared/types/browser';
@@ -138,7 +138,6 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
       if (hasWidth === width && hasHeight === height) window.setContentSize(width, height + 1);
       window.setContentSize(width, height);
     },
-    clipboardText: () => clipboard.readText(),
     hasWindow: () => getMainWindow() !== null,
     windowMountsTabs: () => {
       const window = getMainWindow();

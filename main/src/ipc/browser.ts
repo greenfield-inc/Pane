@@ -33,8 +33,6 @@ export interface BrowserHost {
   update(tab: ToolPanel, state: BrowserPanelState): Promise<void>;
   /** The tab's live page on this machine, the newest one the renderer registered. */
   page(panelId: string): BrowserPageContents | undefined;
-  /** This computer's clipboard as text, for an agent's Meta+V. */
-  clipboardText(): string;
   /** Whether this Pane has a window that can show a tab (headless hosts have none). */
   hasWindow(): boolean;
   /**
@@ -570,7 +568,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   function driverFor(tabId: string, page: BrowserPageContents): PageDriver {
     let driver = pages.get(page.id);
     if (driver) return driver;
-    driver = new PageDriver(page, holdSettings.screenshotMs, () => host.clipboardText());
+    driver = new PageDriver(page, holdSettings.screenshotMs);
     pages.set(page.id, driver);
     // A page that went (the tab slept, or Pane quit) reloads from its URL, so nothing typed survives.
     page.once('destroyed', () => {
@@ -589,6 +587,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     page.on('input-event', (_event, input) => {
       if (!['mouseDown', 'rawKeyDown', 'keyDown', 'mouseWheel', 'touchStart', 'gestureScrollBegin'].includes(input.type)) return;
       const driver = pages.get(page.id);
+      if (input.type === 'mouseDown' || input.type === 'touchStart') driver?.notePress();
       // Input from another screen took over through browser:input already.
       if (!driver || driver.isAgentInput() || driver.isForwardedInput()) return;
       // The person changed the page under the agent's refs, so they go stale either way.

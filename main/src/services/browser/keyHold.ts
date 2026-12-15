@@ -5,12 +5,13 @@
  * Pane's window gives it straight back (pageFocusGuard.ts): a few milliseconds in which the
  * person's keys would land in the page. Main sees each of those keys reach the page before the
  * page does, so it holds them, and holds the window's own keys behind them to keep their order.
- * When the window says where focus settled, the keys go there: back to the window (its chat,
- * terminal or reply box has focus again) or on to the page (the person put focus there). With no
- * word, the person was already in the page, and the keys go on to it.
+ * Once the window says it gave focus back to the very element that lost it, the keys go there.
+ * On any other word (the person is in the page, or went elsewhere), or none, the keys the page
+ * caught are dropped: typing never lands anywhere but where it was typed. Keys that had reached
+ * the window go on to the window either way.
  *
- * Only keys that can be sent again are held. Menu chords (Cmd+C, Ctrl+C) are not: macOS runs them
- * from the menu, which a sent key never reaches. Nor are dead keys and bare modifiers.
+ * A key that can't be sent again as it was (a menu chord, a dead key) is dropped too while keys
+ * wait: let through, Cmd+Enter would send a message its last words are missing from.
  */
 
 import { electronKey } from './pageDriver';
@@ -24,16 +25,19 @@ export interface HeldKey {
   modifiers: KeyModifier[];
 }
 
+/** Where focus settled: back where the page took it from, in the page by the person's own move, or elsewhere. */
+export type FocusSettled = 'returned' | 'kept' | 'left';
+
 export interface KeyHoldDeps {
   /** Runs `run` once after HOLD_MS; returns its cancel. */
   later(run: () => void): () => void;
   /** Sends keys to the window's focused element. */
   toWindow(keys: HeldKey[]): void;
-  /** Sends keys to a page. */
-  toPage(webContentsId: number, keys: HeldKey[]): void;
 }
 
-/** Whether a key can be sent again as it was: not a menu chord (AltGr, Control+Alt, types), dead key or bare modifier. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
+
+/** Whether a key can be sent again as it was: not a menu chord (AltGr, Control+Alt, types) or a dead key. */
 function canReplay(key: HeldKey): boolean {
   const has = (name: KeyModifier) => key.modifiers.includes(name);
   return electronKey(key.key) !== undefined && !has('meta') && (!has('control') || has('alt'));
@@ -47,57 +51,51 @@ export function replayEvents(key: HeldKey): ({ type: 'keyDown' | 'keyUp' | 'char
   return key.type === 'keyDown' && named.text ? [press, { type: 'char', keyCode: named.text, modifiers: key.modifiers }] : [press];
 }
 
-/** How long keys wait for the window's word before going on to the page. */
+/** How long keys wait for the window's word. */
 export const HOLD_MS = 400;
 
-interface Hold { page: number; keys: HeldKey[]; cancel: () => void }
+interface Hold { page: number; keys: { key: HeldKey; fromPage: boolean }[]; cancel: () => void }
 
 export class KeyHold {
   private hold: Hold | undefined;
   /** The page the person put focus in: its keys are theirs and wait for nothing. */
   private kept: number | undefined;
-  /** True while replayed keys go out: Electron reports each one again before the send returns. */
-  private replaying = false;
 
   constructor(private readonly deps: KeyHoldDeps) {}
 
-  /** A key reached a page; `mayHold` when a click may just have moved focus there. Returns whether it is held. */
+  /** A key reached a page; `mayHold` when an agent's click may have moved focus there. Returns whether to keep it from the page. */
   pageKey(page: number, key: HeldKey, mayHold: boolean): boolean {
-    if (this.replaying || !canReplay(key)) return false;
-    if (this.hold) {
-      this.hold.keys.push(key);
-      return true;
+    if (MODIFIER_KEYS.has(key.key)) return false;
+    // Focus went on to another page: nobody can say where the first one's keys belong.
+    if (this.hold && this.hold.page !== page) this.release(false);
+    if (!this.hold) {
+      if (key.type !== 'keyDown' || !mayHold || page === this.kept) return false;
+      this.hold = { page, keys: [], cancel: this.deps.later(() => this.release(false)) };
     }
-    if (!mayHold || page === this.kept) return false;
-    this.hold = { page, keys: [key], cancel: this.deps.later(() => this.release(page, false)) };
+    if (canReplay(key)) this.hold.keys.push({ key, fromPage: true });
     return true;
   }
 
-  /** A key reached the window. Returns whether it is held behind keys a page caught. */
+  /** A key reached the window. Returns whether it waits behind keys a page caught. */
   windowKey(key: HeldKey): boolean {
-    if (this.replaying || !this.hold || !canReplay(key)) return false;
-    this.hold.keys.push(key);
+    if (!this.hold || MODIFIER_KEYS.has(key.key)) return false;
+    if (canReplay(key)) this.hold.keys.push({ key, fromPage: false });
     return true;
   }
 
-  /** The window settled focus after a page took it, or left the page: `returned` when the window has it. */
-  settled(page: number, returned: boolean): void {
-    if (!returned) this.kept = page;
+  /** The window says where focus settled after this page had it. */
+  settled(page: number, where: FocusSettled): void {
+    if (where === 'kept') this.kept = page;
     else if (this.kept === page) this.kept = undefined;
-    this.release(page, returned);
+    if (this.hold?.page === page) this.release(where === 'returned');
   }
 
-  private release(page: number, toWindow: boolean): void {
+  private release(returned: boolean): void {
     const hold = this.hold;
-    if (!hold || hold.page !== page) return;
+    if (!hold) return;
     this.hold = undefined;
     hold.cancel();
-    this.replaying = true;
-    try {
-      if (toWindow) this.deps.toWindow(hold.keys);
-      else this.deps.toPage(page, hold.keys);
-    } finally {
-      this.replaying = false;
-    }
+    const keys = hold.keys.filter(held => returned || !held.fromPage).map(held => held.key);
+    if (keys.length) this.deps.toWindow(keys);
   }
 }

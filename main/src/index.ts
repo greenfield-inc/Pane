@@ -6,8 +6,8 @@ import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
 import { getChatTabManager } from './services/chatTabs';
-import { driverSendingKey, pageMayHaveTakenFocus, pageMayKeepFocus, syntheticInputInFlight } from './services/browser/pageDriver';
-import { HOLD_MS, KeyHold, replayEvents, type HeldKey } from './services/browser/keyHold';
+import { driverSendingKey, pageMayHaveTakenFocus, personLeftPage, syntheticInputInFlight } from './services/browser/pageDriver';
+import { HOLD_MS, KeyHold, replayEvents, type FocusSettled, type HeldKey } from './services/browser/keyHold';
 import { pageZoomer } from './services/browser/pageZoom';
 import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
@@ -231,11 +231,6 @@ const keyHold = new KeyHold({
   },
   toWindow: keys => {
     const contents = mainWindow?.webContents;
-    if (!contents || contents.isDestroyed()) return;
-    for (const key of keys) for (const event of replayEvents(key)) contents.sendInputEvent(event);
-  },
-  toPage: (id, keys) => {
-    const contents = webContents.fromId(id);
     if (!contents || contents.isDestroyed()) return;
     for (const key of keys) for (const event of replayEvents(key)) contents.sendInputEvent(event);
   },
@@ -918,11 +913,12 @@ async function createWindow() {
     else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
     return { success: true };
   });
-  // A page took the window's keyboard focus: the window gives it back unless the person put it there.
-  ipcMain.handle('browser-panel:page-took-focus', (_, wcId: number) => ({ success: true, keep: pageMayKeepFocus(wcId) }));
-  // The window settled focus after a page took it: keys the page caught meanwhile go where focus is now.
-  ipcMain.handle('browser-panel:page-focus-settled', (_, wcId: number, returned: boolean) => {
-    keyHold.settled(wcId, returned);
+  // A page took the window's keyboard focus: the window gives it back when an agent's click moved it.
+  ipcMain.handle('browser-panel:page-took-focus', (_, wcId: number) => ({ success: true, keep: !pageMayHaveTakenFocus(wcId) }));
+  // The window says where focus settled after a page had it: keys the page caught go back only to where they were typed.
+  ipcMain.handle('browser-panel:page-focus-settled', (_, wcId: number, where: FocusSettled) => {
+    if (where !== 'kept') personLeftPage(wcId);
+    keyHold.settled(wcId, where);
     return { success: true };
   });
   ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
