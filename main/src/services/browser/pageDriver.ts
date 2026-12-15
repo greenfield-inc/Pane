@@ -1,5 +1,4 @@
 import { randomUUID } from 'crypto';
-import { clipboard } from 'electron';
 import { PaneError } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { isPrivateOrigin } from '../../../../shared/types/paneSecrets';
@@ -296,8 +295,11 @@ export class PageDriver {
   /** The page's zoom, which it shares with the tab's toolbar. */
   private readonly zoomer: PageZoomer;
 
-  /** `captureMs`: how long a screenshot may wait for the page to paint before the queue gives up on it. */
-  constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS) {
+  /**
+   * `captureMs`: how long a screenshot may wait for the page to paint before the queue gives up on it.
+   * `clipboardText`: what Meta+V pastes. Passed in, since specs drive this class without Electron.
+   */
+  constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS, private readonly clipboardText = () => '') {
     this.zoomer = pageZoomer(contents);
     drivers.set(contents.id, this);
     // A new document never answers what the one before it was asked.
@@ -1269,7 +1271,7 @@ export class PageDriver {
     if (command) {
       // Off macOS, Chromium's own key handling runs Ctrl chords.
       const native = process.platform !== 'darwin' && (modifiers & 6) === 2;
-      await this.page('armChord', key.toLowerCase(), command, native, command === 'paste' && !native ? clipboard.readText() : '');
+      await this.page('armChord', key.toLowerCase(), command, native, command === 'paste' && !native ? this.clipboardText() : '');
     }
     // Electron's input reaches this page wherever the window's focus is; the debugger's keys go to what has it.
     this.sendingKey = true;

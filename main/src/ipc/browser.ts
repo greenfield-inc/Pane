@@ -33,6 +33,8 @@ export interface BrowserHost {
   update(tab: ToolPanel, state: BrowserPanelState): Promise<void>;
   /** The tab's live page on this machine, the newest one the renderer registered. */
   page(panelId: string): BrowserPageContents | undefined;
+  /** This computer's clipboard as text, for an agent's Meta+V. */
+  clipboardText(): string;
   /** Whether this Pane has a window that can show a tab (headless hosts have none). */
   hasWindow(): boolean;
   /**
@@ -568,7 +570,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   function driverFor(tabId: string, page: BrowserPageContents): PageDriver {
     let driver = pages.get(page.id);
     if (driver) return driver;
-    driver = new PageDriver(page, holdSettings.screenshotMs);
+    driver = new PageDriver(page, holdSettings.screenshotMs, () => host.clipboardText());
     pages.set(page.id, driver);
     // A page that went (the tab slept, or Pane quit) reloads from its URL, so nothing typed survives.
     page.once('destroyed', () => {

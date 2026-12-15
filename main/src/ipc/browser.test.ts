@@ -171,6 +171,7 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     close: async (tab) => { tabs.splice(tabs.indexOf(tab), 1); },
     update: async (tab, state) => { tab.state = { ...tab.state, customState: state }; },
     page: (id) => pages.get(id),
+    clipboardText: () => '',
     hasWindow: () => options.window?.open ?? true,
     windowMountsTabs: () => {
       if (!(options.window?.open ?? true)) return false;
