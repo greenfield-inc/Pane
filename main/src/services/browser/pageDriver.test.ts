@@ -261,6 +261,23 @@ describe('page driver', () => {
     expect(agentInputInFlight(1)).toBe(false);
   });
 
+  it('sends an editing chord to the page itself and runs its command there, never through what has the window\'s focus', async () => {
+    const { page, log, sent } = recordingPage();
+    const calls: string[] = [];
+    const answer = page.executeJavaScriptInIsolatedWorld.bind(page);
+    page.executeJavaScriptInIsolatedWorld = (world, scripts) => {
+      const call = /\.(armChord|chordDone)\([^)]*\)$/.exec(scripts[0].code)?.[0];
+      if (call) { calls.push(call); log.push(call); return Promise.resolve(true); }
+      return answer(world, scripts);
+    };
+    const driver = new PageDriver(page);
+    await driver.press('Meta+A', undefined);
+    expect(calls).toEqual(['.armChord("a", "selectAll", false, "")', '.chordDone()']);
+    // The page listens before the key is sent.
+    expect(log.indexOf(calls[0])).toBeLessThan(log.findIndex(line => line.startsWith('key keyDown A')));
+    expect(sent).not.toContain('Input.dispatchKeyEvent');
+  });
+
   it('keeps the page focused across an agent\'s turns, and gives focus back after a minute without calls', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {

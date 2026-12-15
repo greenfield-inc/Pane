@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { clipboard } from 'electron';
 import { PaneError } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { isPrivateOrigin } from '../../../../shared/types/paneSecrets';
@@ -20,7 +21,6 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'Page.captureScreenshot',
   'Page.getLayoutMetrics',
   'Input.dispatchMouseEvent',
-  'Input.dispatchKeyEvent',
   'Runtime.evaluate',
   'Runtime.terminateExecution',
   // A secret's fill: a world made in the page's current document, and calls on its handle.
@@ -160,17 +160,17 @@ export const WAIT_MAX_MS = 120_000;
 const MODIFIERS = new Map([['alt', 1], ['control', 2], ['ctrl', 2], ['meta', 4], ['cmd', 4], ['command', 4], ['shift', 8]]);
 /** A key as Electron's sendInputEvent takes it. */
 interface KeyInput { type: 'keyDown' | 'char' | 'keyUp'; keyCode: string; modifiers?: Array<'alt' | 'control' | 'meta' | 'shift'> }
-/** A named key: its DOM code, Windows virtual key code, Electron's name for it, and the text it types. */
-interface NamedKey { code: string; keyCode: number; electron: string; text?: string }
+/** A key: Electron's name for it, and the text it types. */
+interface NamedKey { electron: string; text?: string }
 const NAMED_KEYS = new Map<string, NamedKey>([
-  ['Enter', { code: 'Enter', keyCode: 13, electron: 'Return', text: '\r' }], ['Tab', { code: 'Tab', keyCode: 9, electron: 'Tab' }], ['Escape', { code: 'Escape', keyCode: 27, electron: 'Escape' }],
-  ['Backspace', { code: 'Backspace', keyCode: 8, electron: 'Backspace' }], ['Delete', { code: 'Delete', keyCode: 46, electron: 'Delete' }],
-  ['ArrowLeft', { code: 'ArrowLeft', keyCode: 37, electron: 'Left' }], ['ArrowUp', { code: 'ArrowUp', keyCode: 38, electron: 'Up' }], ['ArrowRight', { code: 'ArrowRight', keyCode: 39, electron: 'Right' }], ['ArrowDown', { code: 'ArrowDown', keyCode: 40, electron: 'Down' }],
-  ['Home', { code: 'Home', keyCode: 36, electron: 'Home' }], ['End', { code: 'End', keyCode: 35, electron: 'End' }], ['PageUp', { code: 'PageUp', keyCode: 33, electron: 'PageUp' }], ['PageDown', { code: 'PageDown', keyCode: 34, electron: 'PageDown' }],
-  [' ', { code: 'Space', keyCode: 32, electron: 'Space', text: ' ' }], ['Space', { code: 'Space', keyCode: 32, electron: 'Space', text: ' ' }],
+  ['Enter', { electron: 'Return', text: '\r' }], ['Tab', { electron: 'Tab' }], ['Escape', { electron: 'Escape' }],
+  ['Backspace', { electron: 'Backspace' }], ['Delete', { electron: 'Delete' }],
+  ['ArrowLeft', { electron: 'Left' }], ['ArrowUp', { electron: 'Up' }], ['ArrowRight', { electron: 'Right' }], ['ArrowDown', { electron: 'Down' }],
+  ['Home', { electron: 'Home' }], ['End', { electron: 'End' }], ['PageUp', { electron: 'PageUp' }], ['PageDown', { electron: 'PageDown' }],
+  [' ', { electron: 'Space', text: ' ' }], ['Space', { electron: 'Space', text: ' ' }],
 ]);
 const MODIFIER_NAMES = [[1, 'alt'], [2, 'control'], [4, 'meta'], [8, 'shift']] as const;
-/** Editing commands a modifier chord runs (Chromium needs them named when input is synthetic). */
+/** Editing commands a modifier chord runs (macOS runs them from its menu, which a sent key never reaches). */
 const CHORD_COMMANDS = new Map([['a', 'selectAll'], ['c', 'copy'], ['x', 'cut'], ['v', 'paste'], ['z', 'undo']]);
 
 function stale(reason: string): PaneError {
@@ -1261,30 +1261,27 @@ export class PageDriver {
   private async key(key: string, modifiers: number): Promise<void> {
     const named = NAMED_KEYS.get(key) ?? singleKey(key);
     if (!named) throw new PaneError('ERR_BROWSER_INVALID_REQUEST', `"${key}" is not a key Pane knows. Nothing ran.`, 'Use a key name such as Enter, Tab, Escape, ArrowDown, or one character, with modifiers joined by + (Shift+Tab, Meta+A).');
-    const { code, keyCode } = named;
     const chordOnly = (modifiers & ~8) !== 0;
     const text = chordOnly ? undefined : named.text;
     // Shift+Cmd/Ctrl+Z redoes; the plain chord undoes.
     const command = chordOnly ? ((modifiers & 8) !== 0 && key.toLowerCase() === 'z' ? 'redo' : CHORD_COMMANDS.get(key.toLowerCase())) : undefined;
-    if (!command) {
-      // Electron's input reaches a page without focus; the debugger's keys are dropped there.
-      const held = MODIFIER_NAMES.filter(([bit]) => (modifiers & bit) !== 0).map(([, name]) => name);
-      this.sendingKey = true;
-      try {
-        this.contents.sendInputEvent({ type: 'keyDown', keyCode: named.electron, modifiers: held });
-        if (text) this.contents.sendInputEvent({ type: 'char', keyCode: text, modifiers: held });
-        this.contents.sendInputEvent({ type: 'keyUp', keyCode: named.electron, modifiers: held });
-      } finally {
-        this.sendingKey = false;
-      }
-      return;
+    const held = MODIFIER_NAMES.filter(([bit]) => (modifiers & bit) !== 0).map(([, name]) => name);
+    if (command) {
+      // Off macOS, Chromium's own key handling runs Ctrl chords.
+      const native = process.platform !== 'darwin' && (modifiers & 6) === 2;
+      await this.page('armChord', key.toLowerCase(), command, native, command === 'paste' && !native ? clipboard.readText() : '');
     }
-    // An editing chord (Meta+A) runs its command, which only the debugger's key event carries.
-    const down: JsonObject = { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers };
-    if (text) { down.text = text; down.unmodifiedText = text; }
-    if (command) down.commands = [command];
-    await this.send('Input.dispatchKeyEvent', down);
-    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers });
+    // Electron's input reaches this page wherever the window's focus is; the debugger's keys go to what has it.
+    this.sendingKey = true;
+    try {
+      this.contents.sendInputEvent({ type: 'keyDown', keyCode: named.electron, modifiers: held });
+      if (text) this.contents.sendInputEvent({ type: 'char', keyCode: text, modifiers: held });
+      this.contents.sendInputEvent({ type: 'keyUp', keyCode: named.electron, modifiers: held });
+    } finally {
+      this.sendingKey = false;
+    }
+    // The chord itself may have opened a dialog or left the page, so its answer may never come.
+    if (command) await Promise.race([this.page('chordDone').catch(() => undefined), sleep(1_500)]);
   }
 
   /** Resolves when the page next stops loading. */
@@ -1397,9 +1394,8 @@ export function electronKey(key: string): { electron: string; text?: string } | 
   return NAMED_KEYS.get(key) ?? singleKey(key);
 }
 
-/** One character as a key: letters and digits get their codes, anything else types itself. */
+/** One character as a key, which types itself. */
 function singleKey(key: string): NamedKey | undefined {
   if ([...key].length !== 1) return undefined;
-  const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : '';
-  return { code, keyCode: key.toUpperCase().charCodeAt(0), electron: key, text: key };
+  return { electron: key, text: key };
 }
