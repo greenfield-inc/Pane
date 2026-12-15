@@ -6,7 +6,7 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 import { draw, textOf, type Drawn } from '@/testing/miniReact';
 
 const phone = vi.hoisted(() => ({
-  files: [] as unknown[], doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[],
+  files: [] as unknown[], wide: false, doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[],
 }));
 const here = { id: 'h', label: 'Studio' };
 
@@ -18,10 +18,10 @@ vi.mock('react-native', () => ({
 vi.mock('expo-linking', () => ({}));
 vi.mock('expo-router', () => ({ router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 40, bottom: 0 }) }));
 vi.mock('react-native-webview', () => ({ WebView: 'WebView' }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: here }), useReadOnlyHost: () => phone.readOnly, useInvokeMutation: () => ({ isPending: false }) }));
-vi.mock('@/theme', () => ({ monoFontFamily: '', viewerColors: { fill: 'dark', text: 'white' }, useTheme: () => ({ uiScale: 1, scheme: 'light', colors: { surface: 'cream' } }) }));
+vi.mock('@/theme', () => ({ monoFontFamily: '', viewerColors: { fill: 'dark', text: 'white' }, useTheme: () => ({ uiScale: 1, scheme: 'light', colors: { surface: 'cream', background: 'paper' } }) }));
 vi.mock('@/ui', () => ({ Button: 'Button', ErrorState: 'ErrorState', Icon: 'Icon', Skeleton: 'Skeleton', Text: 'Text', pressedOpacity: () => 1, SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children) }));
 vi.mock('@/ui/toast', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));
@@ -37,7 +37,7 @@ vi.mock('../composer/composerDrafts', () => ({}));
 vi.mock('../composer/insertText', () => ({}));
 vi.mock('../home/HomeNotes', () => ({ Empty: 'Empty', useClock: () => 60 * 60_000 }));
 vi.mock('../hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: phone.live, notice: phone.live ? null : { message: 'Reconnecting', canRetry: true }, retry: () => undefined }) }));
-vi.mock('../layout/wideLayout', () => ({ useWideLayout: () => false }));
+vi.mock('../layout/wideLayout', () => ({ useWideLayout: (pick: (state: { wide: boolean }) => unknown) => pick({ wide: phone.wide }) }));
 vi.mock('../machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('../notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: [{ id: 'n1', title: 'Ship?', createdAt: 1, source: { name: 'lead', session: { id: 's1', name: 'Sale' } }, links: phone.files }] } }) }));
 vi.mock('../pages/FileCard', () => ({ FileCard: 'FileCard', useHandOver: () => ({ busy: false }) }));
@@ -61,7 +61,7 @@ const viewer = (shown: SessionFile) => {
   return draw(createElement(FileViewerScreen, { sessionId: 's1', file: fileKey(shown) }));
 };
 
-beforeEach(() => Object.assign(phone, { doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [] }));
+beforeEach(() => Object.assign(phone, { wide: false, doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [] }));
 
 it('puts the file in the message box and goes to it', () => {
   // SAFETY: the button's onPress takes nothing here.
@@ -123,4 +123,12 @@ it('opens on the computer only a file that is there, and not from a phone that o
   expect(opens({ elsewhere: true, machine: 'mini' })).toBe(false);
   phone.readOnly = true;
   expect(opens({})).toBe(false);
+});
+
+it('gives the status bar light icons on the phone, and the theme’s background beside the docked Home', () => {
+  const top = (drawn: Drawn[]) => ({ light: drawn.some(element => element.type === 'StatusBar' && element.props.style === 'light'), strip: byId(drawn, 'viewer-status-strip')?.props.style });
+  expect(top(viewer(file()))).toEqual({ light: true, strip: undefined });
+  phone.wide = true;
+  // Light theme: the app's dark icons stay, so the viewer's part of the bar is the theme's, not black.
+  expect(top(viewer(file()))).toEqual({ light: false, strip: { height: 40, backgroundColor: 'paper' } });
 });

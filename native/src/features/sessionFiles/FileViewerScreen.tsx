@@ -67,6 +67,7 @@ function useViewedFiles(sessionId: string | undefined, notifyId: string | undefi
  */
 export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: string; notifyId?: string; file: string }) {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const { live, notice, retry } = useConnectionPresence();
   const viewed = useViewedFiles(sessionId, notifyId);
   const [open, setOpen] = useState<OpenFile>({ key: file, index: 0 });
@@ -111,9 +112,11 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
     <View testID="viewer-screen" style={[styles.fill, { backgroundColor: viewerColors.background, paddingBottom: insets.bottom }]}>
       {/* At full size a swipe from the edge would leave the viewer: the X goes back one step. */}
       <Stack.Screen options={{ gestureEnabled: !full }} />
-      {/* Beside the docked Home the status bar sits over both, so it keeps the theme's. */}
+      {/* Beside the docked Home the status bar sits over both and keeps the theme's icons, so the
+          viewer's part of it takes the theme's background, as Home's does: dark icons never sit on black. */}
       {focused && !wide ? <StatusBar style="light" /> : null}
-      <View style={[styles.bar, { paddingTop: insets.top + 2 }]}>
+      {wide ? <View testID="viewer-status-strip" style={{ height: insets.top, backgroundColor: colors.background }} /> : null}
+      <View style={[styles.bar, { paddingTop: (wide ? 0 : insets.top) + 2 }]}>
         <Round testID={full ? 'viewer-close-full' : 'viewer-back'} label={full ? 'Close full size' : 'Back'} icon={full ? { ios: 'xmark', android: 'close' } : { ios: 'chevron.left', android: 'arrow_back' }} size={40} onPress={full ? () => setFull(false) : goBack} />
         <View testID="viewer-title" accessible accessibilityRole="header" style={styles.fill}>
           <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.text}>{shown?.label ?? ''}</Text>
