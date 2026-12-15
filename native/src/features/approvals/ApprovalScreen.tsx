@@ -66,9 +66,13 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const leaveTitle = inSession ? 'All done. Back to the Session' : 'All done. Back to Sessions';
 
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
-  // While the item is loading or gone, the alert's Pane stands in. A finished item's asker may be gone, so nothing mounts beside it.
+  // While the item is loading or gone, the alert's Pane stands in. The asker of one opened already finished may be gone, so nothing mounts beside it.
   // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
-  const workspace = item ? (isResolved(item) ? { kind: 'none' as const } : approvalWorkspace(item)) : shared.data || shared.isError ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' as const };
+  const found: ApprovalWorkspace = item ? (isResolved(item) ? { kind: 'none' } : approvalWorkspace(item)) : shared.data || shared.isError ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' };
+  // The one this approval was first read with stays until another shows: an answer, or a relay, would draw the page anew.
+  const [opened, setOpened] = useState<{ id: string; workspace: ApprovalWorkspace } | null>(null);
+  if (item && opened?.id !== item.id) setOpened({ id: item.id, workspace: found });
+  const workspace = opened?.id === notifyId ? opened.workspace : found;
   useJourneyMark('approval', `workspace=${workspace.kind}`, true, true);
 
   let content: ReactNode = null;
