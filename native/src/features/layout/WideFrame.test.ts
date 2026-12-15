@@ -1,24 +1,31 @@
 import { createElement, type ReactElement, type ReactNode } from 'react';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { miniReact } from '@/testing/miniReact';
 
 const frame = vi.hoisted(() => ({
   state: { wide: true, rail: false, window: { width: 1000, height: 800 }, columnWidths: {} as Record<string, number | undefined> },
-  landed: [] as ((finished: boolean) => void)[],
+  edge: undefined as undefined | { value: number },
+  /** The flight under way: the test moves it and lands it, as the UI thread would. */
+  flight: undefined as undefined | { to: number; done: (finished: boolean) => void },
 }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ View: 'View', StyleSheet: { create: <T>(styles: T) => styles } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 20, right: 0, top: 0, bottom: 0 }) }));
 vi.mock('react-native-reanimated', () => ({
-  default: { View: 'AnimatedView' },
+  default: { View: 'AnimatedView', createAnimatedComponent: <T>(component: T) => component },
   ReduceMotion: { Never: 'never' },
   useReducedMotion: () => false,
-  useSharedValue: <T>(value: T) => (miniReact.hooks.useRef({ value }).current as { value: T }),
+  // The first shared value is `edge`.
+  useSharedValue: <T>(value: T) => {
+    const { current } = miniReact.hooks.useRef({ value });
+    // SAFETY: the edge is a number.
+    frame.edge ??= current as unknown as { value: number };
+    return current;
+  },
   useAnimatedStyle: (style: () => object) => ({ animated: style }),
-  // A flight lands at once; the test says when it has finished.
-  withSpring: (to: number, _motion: unknown, done: (finished: boolean) => void) => { frame.landed.push(done); return to; },
+  withSpring: (to: number, _motion: unknown, done: (finished: boolean) => void) => { frame.flight = { to, done }; return frame.edge?.value; },
   withTiming: (to: number) => to,
 }));
 vi.mock('react-native-worklets', () => ({ scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) }));
@@ -47,25 +54,66 @@ function find(node: ReactNode, key: string): Element | undefined {
   return node.key === key ? node : find(node.props.children as ReactNode, key);
 }
 
-/** Where the open screen sits: React's own `left`, and what the animated style adds at this moment. */
+type Box = ReactElement<{ resting: number; style: unknown[] }>;
+type Placed = { left?: number; transform?: { translateX: number }[] };
+const flat = (style: unknown): object[] => (Array.isArray(style) ? style.flatMap(flat) : [style as object]);
+
+/** The open screen's box as drawn: what Reanimated places it at, and where React's own render would. */
 function stack(drawn: ReactNode) {
-  const style = (find(drawn, 'stack')?.props.style as object[]).flat();
-  const animated = style.find((part): part is { animated: () => { left?: number; transform: { translateX: number }[] } } => 'animated' in part);
-  const own = Object.assign({}, ...style.filter(part => !('animated' in part))) as { left?: number };
-  const moving = animated?.animated();
-  return { left: own.left, animatedLeft: moving?.left, slide: moving?.transform[0]?.translateX };
+  // SAFETY: the keyed element is the frame's own box, and a mocked animated style holds its function.
+  const box = find(drawn, 'stack') as unknown as Box;
+  const animated = flat(box.props.style).find((part): part is { animated: () => Placed } => 'animated' in part)?.animated();
+  return {
+    /** During a flight, and until Reanimated lets go of its values. */
+    moving: (animated?.left ?? 0) + (animated?.transform?.[0]?.translateX ?? 0),
+    slide: animated?.transform?.[0]?.translateX,
+    /** Afterwards, with the copy of settled values Reanimated adds last, which may be an old one. */
+    resting(copy: Placed = {}) {
+      const own = flat(box.props.style).filter(part => !('animated' in part));
+      const view = (box.type as (props: object) => ReactElement<{ style: unknown }>)({ ...box.props, style: [...own, copy] });
+      return (Object.assign({}, ...flat(view.props.style)) as Placed).left;
+    },
+  };
 }
 
-it('keeps the open screen’s resting place in React, so a screen pushed after Home shrinks to its rail starts at the rail', () => {
-  const box = miniReact.create();
-  const render = () => miniReact.render(box, () => WideFrame({ children: createElement('Screen') }));
-  const column = homeColumnWidth(1000, undefined);
-  expect(stack(render())).toEqual({ left: 20 + column, animatedLeft: undefined, slide: 0 });
+const LEFT = 20;
 
-  // Home shrinks to its rail beside a Session: the screen flies to the rail's edge and lands there.
-  frame.state.rail = true;
+beforeEach(() => { frame.edge = undefined; Object.assign(frame.state, { wide: true, rail: false }); });
+
+it('opens a screen at the rail’s edge after Home shrank to it, whatever old place Reanimated kept', () => {
+  const box = miniReact.create();
+  const render = () => stack(miniReact.render(box, () => WideFrame({ children: createElement('Screen') })));
+  const column = LEFT + homeColumnWidth(1000, undefined);
+  const rail = LEFT + RAIL_WIDTH;
+  const atColumn = { left: column, transform: [{ translateX: 0 }] };
+  expect(render().resting(atColumn)).toBe(column);
+
+  // Shrinking and growing again. No frame is out of place: React's render keeps the old place until the
+  // flight lands, and the position and the slide change in one step of the animated style.
+  for (const [rail_, from, to] of [[true, column, rail], [false, rail, column]] as const) {
+    frame.state.rail = rail_;
+    render();
+    expect(render().moving).toBe(from);
+    expect(render().resting()).toBe(from);
+    const half = (from + to) / 2;
+    frame.edge!.value = half - LEFT;
+    expect(render().moving).toBe(half);
+    expect(render().resting()).toBe(from);
+    // Landed: Reanimated stands there with no slide before React takes the place over, and after.
+    const { to: landing, done } = frame.flight!;
+    frame.edge!.value = landing;
+    const drawn = render();
+    done(true);
+    expect({ moving: drawn.moving, after: render().moving, slide: render().slide }).toEqual({ moving: to, after: to, slide: 0 });
+    expect(render().resting({ left: from, transform: [{ translateX: 0 }] })).toBe(to);
+  }
+});
+
+it('fills the window from its left edge once folded', () => {
+  const box = miniReact.create();
+  const render = () => stack(miniReact.render(box, () => WideFrame({ children: createElement('Screen') })));
   render();
-  frame.landed.at(-1)?.(true);
-  const landed = stack(render());
-  expect(landed).toEqual({ left: 20 + RAIL_WIDTH, animatedLeft: undefined, slide: 0 });
+  frame.state.wide = false;
+  expect(render().resting({ left: LEFT + 300 })).toBe(0);
+  expect(render().moving).toBe(0);
 });
