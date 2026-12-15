@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
+import { ReplyUploadsProvider } from '@/features/approvals/ReplyUploads';
 import { ReplyVoiceProvider } from '@/features/approvals/ReplyVoice';
 import { AndroidChrome } from '@/features/app/AndroidChrome';
 import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
@@ -94,11 +95,13 @@ export default function RootLayout() {
             {activeHost ? (
               <>
                 <DaemonProvider key={activeHost.id} profile={activeHost}>
-                  {/* Above the screens, so leaving an approval keeps the words being dictated to it. */}
+                  {/* Above the screens, so leaving an approval keeps the words being dictated and the files being copied to it. */}
                   <ReplyVoiceProvider>
-                    <WideFrame>
-                      <RootStack signedIn />
-                    </WideFrame>
+                    <ReplyUploadsProvider>
+                      <WideFrame>
+                        <RootStack signedIn />
+                      </WideFrame>
+                    </ReplyUploadsProvider>
                   </ReplyVoiceProvider>
                   <TerminalPrewarm />
                   <NotifyAlertCleanup />
@@ -128,7 +131,7 @@ export default function RootLayout() {
             <ActionMenuHost />
             <ShareIntake signedIn={!!activeHost} />
             <AndroidChrome />
-            {/* Home's logo replays Launch D over everything, toasts and menus included. */}
+            {/* The machine menu's logo replays Launch D over everything, toasts and menus included. */}
             <LaunchReplay />
           </ThemeProvider>
         </QueryClientProvider>
@@ -157,7 +160,7 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="connect" options={{ headerShown: false }} />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
-        {/* The pane list is home, like the PWA's pane drawer; it draws its own header. */}
+        {/* The Sessions list is home; it draws its own header. */}
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ title: 'Settings', headerLargeTitle: true, ...grouped }} />
         <Stack.Screen name="settings/theme" options={{ title: 'Theme', ...grouped }} />
@@ -179,14 +182,6 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen
-          name="pane/[paneId]/notify"
-          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
-        />
-        <Stack.Screen
-          name="notify/[notifyId]"
-          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
-        />
-        <Stack.Screen
           name="pane/[paneId]/new-panel"
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
@@ -197,10 +192,17 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="autopilot/index" options={{ headerShown: false }} />
         <Stack.Screen name="autopilot/item/[notifyId]" options={{ headerShown: false }} />
         <Stack.Screen name="autopilot/doc" options={{ headerShown: false }} />
+        {/* A Session's or an approval's files, full screen and dark. A sideways drag moves between files, so only the left edge swipes back. */}
+        <Stack.Screen name="viewer" options={{ headerShown: false, fullScreenGestureEnabled: false }} />
+        {/* New, full screen; draws its own bar. It rises like a sheet and closes the same way. */}
+        <Stack.Screen name="new" options={{ headerShown: false, animation: wide ? 'fade' : 'slide_from_bottom' }} />
+        {/* Home's machine menu: which machines it lists, and the way to everything that isn't a Session. */}
         <Stack.Screen
-          name="new"
-          options={{ ...sheet, sheetAllowedDetents: [0.8, 1] }}
+          name="menu"
+          options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }}
         />
+        {/* What waits on you, from Home's Approvals button; draws its own bar. */}
+        <Stack.Screen name="approvals" options={{ headerShown: false }} />
         <Stack.Screen
           name="sort-approvals"
           options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }}
@@ -215,9 +217,10 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="share"
           options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
         />
-        {/* Home's Stale and Done today. */}
-        <Stack.Screen name="history" options={{ title: 'History', headerLargeTitle: true, headerBackTitle: 'Home', headerBackButtonDisplayMode: 'default' }} />
-        {/* Home's Sessions, Repositories and Archived, from the All panes tile. Rows leave the left edge to swipe-back. */}
+        {/* Stale and Done today, from Approvals and Home's machine menu. */}
+        <Stack.Screen name="history" options={{ title: 'History', headerLargeTitle: true }} />
+        {/* Panes and repositories, from Home's machine menu, and its Sessions, Repositories and Archived. Rows leave the left edge to swipe-back. */}
+        <Stack.Screen name="panes/index" options={{ title: 'Panes and repositories', ...grouped }} />
         <Stack.Screen name="panes/[section]" options={{ title: '' }} />
         <Stack.Screen name="hosts/new" options={{ title: 'Add a computer', ...grouped }} />
         <Stack.Screen name="hosts/add" options={{ presentation: 'modal', title: 'Add with a code' }} />

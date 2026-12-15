@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rememberedLaunchDefaults, settingsResume } from './sessionResume';
+import { rememberedLaunchDefaults, settingsResume } from '../../../../shared/newSession/sessionResume';
 
 const DEFAULT_RESUME = { mode: 'reported' as const, initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' };
 const SAVED_RESUME = { mode: 'reported' as const, initialTemplate: '{command}', resumeTemplate: '{command} --continue {sessionId}' };

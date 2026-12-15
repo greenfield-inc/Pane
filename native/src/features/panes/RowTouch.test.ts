@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { createElement, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -53,5 +55,14 @@ describe('a touch on a list row', () => {
     finger({ x: 2, y: 40 }, { x: 80, y: 40 });
     finger({ x: 2, y: 40 });
     expect(onPress).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the rows of a list that swipes', () => {
+  it.each(['panes/SwipeRow', 'home/SessionRows', 'home/BoardRows', 'home/HistoryScreen', 'allMachines/AllMachinesRows'])('%s: a row is in RowTouch, with its swipes or without', file => {
+    const code = readFileSync(new URL(`../${file}.tsx`, import.meta.url), 'utf8');
+    if (file === 'panes/SwipeRow') expect(code).toMatch(/<RowTouch[^]*<ReanimatedSwipeable[^]*<\/ReanimatedSwipeable>\s*<\/RowTouch>/);
+    // Where a row may have no swipes, the bare one is wrapped too.
+    else expect(code.match(/<RowTouch>/g)?.length).toBe(code.match(/<SwipeRow /g)?.length);
   });
 });

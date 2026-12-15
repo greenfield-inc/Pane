@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AgentChatReceipt } from '@shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '@shared/types/chatTab';
 
+import { addToChatDraft, takeChatDraftAddition } from './chatDraftAdditions';
 import { ChatDrafts, type ChatDraftFiles } from './chatDrafts';
 
 /** The phone's files: they outlive the app, which is a new ChatDrafts after each quit. */
@@ -244,4 +245,24 @@ it('keeps text changed while its send was on the way', () => {
   viewer.setDraft('ship it, then rest');
   expect(drafts.settle(viewer, request, answer('accepted'))).toBe(true);
   expect(viewer.snapshot()).toMatchObject({ draft: 'ship it, then rest', pendingDelivery: undefined });
+});
+
+it('brings back a first message New couldn’t send, after text already in the box', () => {
+  const files = phone();
+  const { client } = computer();
+  const viewer = files.launch().viewer('mac', 'chat', client);
+  viewer.setDraft('typed here');
+  addToChatDraft('chat', { text: 'fix the login', images: [] });
+  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ draft: 'typed here fix the login ', images: [] });
+  // Taken once: the next look adds nothing.
+  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ images: [] });
+  vi.advanceTimersByTime(200);
+  expect(files.launch().viewer('mac', 'chat', client).snapshot().draft).toBe('typed here fix the login ');
+});
+
+it('says when the box should open for typing, as Ask about a file wants', () => {
+  const { client } = computer();
+  const viewer = phone().launch().viewer('mac', 'chat', client);
+  addToChatDraft('chat', { text: 'plan.html', images: [], focus: true });
+  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ draft: 'plan.html ', images: [], focus: true });
 });

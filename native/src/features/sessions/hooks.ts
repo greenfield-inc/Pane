@@ -5,6 +5,7 @@ import type {
   OrchestrationSessionListResult,
   OrchestrationSessionUpdateInput,
   OrchestrationSessionView,
+  SessionActivity,
 } from '@shared/types/orchestrationSession';
 import type { RunpanePauseResult } from '@shared/types/runpaneOrchestration';
 
@@ -15,6 +16,7 @@ import { useOpenSessions } from '@/features/panes/useOpenSessions';
 type SessionView = OrchestrationSessionView<{ id: string; name: string }>;
 
 const LIST = 'orchestration-sessions:list';
+const ACTIVITY = 'orchestration-sessions:activity-list';
 const GET = 'orchestration-sessions:get';
 const PANES = 'sessions:get-all-with-projects';
 
@@ -38,6 +40,14 @@ export function useSessions() {
     if (fresh) useOpenSessions.getState().keepSessions(profile.id, fresh.map(session => session.id));
   }, [fresh, profile.id]);
   return { ...sessions, unavailable: sessionsUnavailable(sessions.error) };
+}
+
+/** Which Sessions have an agent at work, read again each time the host says one changed. */
+export function useSessionActivity() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(ACTIVITY);
+  useDaemonEvent('orchestration-sessions:activity', () => void queryClient.invalidateQueries({ queryKey }));
+  return useInvokeQuery<SessionActivity[]>(ACTIVITY, [], { retry: false });
 }
 
 /** Hosts without Sessions answer their channels with "No Pane daemon command registered". */

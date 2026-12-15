@@ -2,29 +2,36 @@ import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 
 import { ScreenFocus } from '@/daemon';
-import { useBoardTile } from '@/features/home/boardTile';
 import { HomeScreen } from '@/features/home/HomeScreen';
+import { useHomeView } from '@/features/home/homeView';
 import { NothingOpen } from '@/features/layout/NothingOpen';
 import { useWideLayout } from '@/features/layout/wideLayout';
 
 /**
  * The stack's root. On a phone it is Home, mounted under every screen it opens, whose lists read
  * again when it comes back into view. In a wide window Home is the docked column and this says
- * nothing is open. A link to one of Home's counts (`pane://home?tile=needs`, from a widget) arrives
- * as `tile` and selects it; a link to Recent (`pane://recent`) arrives as `sheet=recent` and opens
+ * nothing is open. A widget's link to a count (`pane://home?tile=needs`) arrives as `tile`: needs opens
+ * Approvals, pinned opens Panes, and working and all pick Home's filter; a link to Recent (`pane://recent`) arrives as `sheet=recent` and opens
  * that sheet over Home, and one to New Pane (`pane://new?host=<computer>`) as `sheet=new`, which
  * opens New on Pane with that computer as `host`.
  */
 export default function Home() {
   const focused = useIsFocused();
   const { tile, sheet, host } = useLocalSearchParams<{ tile?: string; sheet?: string; host?: string }>();
-  const select = useBoardTile(state => state.select);
+  const setFilter = useHomeView(state => state.setFilter);
+  const setQuery = useHomeView(state => state.setQuery);
   useEffect(() => {
     if (tile !== 'all' && tile !== 'needs' && tile !== 'working' && tile !== 'pinned') return;
-    select(tile);
-    // Once: the count the person picks next stays picked.
+    // Once: coming back to Home doesn't open it again.
     router.setParams({ tile: undefined });
-  }, [tile, select]);
+    if (tile === 'needs') router.push('/approvals');
+    else if (tile === 'pinned') router.push('/panes');
+    else {
+      // An old search would hide what the link counts.
+      setQuery('');
+      setFilter(tile);
+    }
+  }, [tile, setFilter, setQuery]);
   useEffect(() => {
     if (sheet === 'recent') {
       router.setParams({ sheet: undefined });

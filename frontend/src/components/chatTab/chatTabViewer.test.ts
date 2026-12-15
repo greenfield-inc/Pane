@@ -528,6 +528,142 @@ describe('a Session shown by the sidebar cursor (T-87)', () => {
   });
 });
 
+it('reads again when the tab finishes starting while a read is on its way', async () => {
+  const fake = host(3);
+  let say: (view: ChatTabView) => void = () => undefined;
+  fake.client.onState = callback => { say = callback; return () => undefined; };
+  // The host took this answer while the tab was starting, and the phone or desktop gets it last.
+  const { transcript: _, ...starting } = { ...fake.view(), status: 'starting' as const };
+  let release!: () => void;
+  fake.get.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(starting); }));
+  const viewer = new ChatTabViewer(fake.client, 'p');
+  viewer.subscribe(() => undefined);
+  say(fake.view());
+  release();
+  await settle();
+  await settle();
+  expect(viewer.snapshot().view?.status).toBe('idle');
+  expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
+});
+
+describe('a state heard while a read is on its way', () => {
+  const permission: ChatTabView['permissions'][number] = { id: 'ask', generation: 1, title: 'Run the migration?', toolCall: { toolCallId: 't', title: 'Run the migration?' }, options: [] };
+  function open(count = 3) {
+    const fake = host(count);
+    let say: (view: ChatTabView) => void = () => undefined;
+    let reconnect: () => void = () => undefined;
+    fake.client.onState = callback => { say = callback; return () => undefined; };
+    fake.client.onReconnect = callback => { reconnect = callback; return () => undefined; };
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    return { fake, viewer, say: (patch: Partial<ChatTabView>) => say({ ...fake.view(), transcript: undefined, ...patch }), reconnect: () => reconnect() };
+  }
+
+  it.each<[string, Partial<ChatTabView>]>([
+    ['a permission the agent asks for', { status: 'blocked', permissions: [permission] }],
+    ['the agent stopping', { status: 'stopped', problem: { code: 'exited', message: 'It stopped.', next: 'Restart it.', action: 'restart' } }],
+  ])('keeps %s when the older answer lands last, and its messages still show', async (_, patch) => {
+    const { fake, viewer, say, reconnect } = open();
+    await settle();
+    fake.append();
+    const release = fake.deferGet();
+    reconnect();
+    say(patch);
+    release();
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject(patch);
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+    // The next read counts again.
+    await viewer.refresh();
+    expect(viewer.snapshot().view).toMatchObject({ status: 'idle', permissions: [] });
+  });
+
+  it.each(['answers', 'fails', 'never answers'])('reads afresh when the connection dropped and came back during a read that then %s', async outcome => {
+    const { fake, viewer, say, reconnect } = open();
+    await settle();
+    let finish!: () => void;
+    const before = fake.view();
+    fake.get.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = () => (outcome === 'fails' ? reject(new Error('dropped')) : resolve(before)); }));
+    const running = viewer.refresh();
+    say({ status: 'blocked', permissions: [permission] });
+    // Said while the connection was down: the phone or desktop hears neither the message nor the new state.
+    fake.append(false);
+    reconnect();
+    await settle();
+    const fresh = () => {
+      expect(viewer.snapshot()).toMatchObject({ view: { status: 'idle', permissions: [] }, error: undefined });
+      expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+    };
+    // At once, without waiting for the old read; what that one says later changes nothing.
+    fresh();
+    if (outcome === 'never answers') return;
+    finish();
+    await running;
+    fresh();
+  });
+
+  it('shows a permission asked for while the chat was closed, when it is reopened during an older read', async () => {
+    const fake = host(3);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const release = fake.deferGet();
+    const close = viewer.subscribe(() => undefined);
+    close();
+    // Asked while nobody listens; only a read made after it knows.
+    fake.get.mockImplementation(async () => ({ ...fake.view(), status: 'blocked', permissions: [permission] }));
+    const deferred = fake.get.mock.results[0];
+    viewer.subscribe(() => undefined);
+    release();
+    await deferred.value;
+    await settle();
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ status: 'blocked', permissions: [permission] });
+    expect(fake.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens on what was said while closed, when the connection dropped meanwhile and the older read never answers', async () => {
+    const fake = host(3);
+    let reconnected: (() => void) | undefined;
+    const client = { ...fake.client, onReconnect: (listener: () => void) => { reconnected = listener; return () => { reconnected = undefined; }; } };
+    const viewer = new ChatTabViewer(client, 'p');
+    const close = viewer.subscribe(() => undefined);
+    await settle();
+    fake.deferGet();
+    void viewer.refresh();
+    close();
+    // Dropped and back while closed: nobody listens for it.
+    expect(reconnected).toBeUndefined();
+    fake.append(false);
+    fake.get.mockImplementation(async () => ({ ...fake.view(), status: 'blocked', permissions: [permission] }));
+    viewer.subscribe(() => undefined);
+    await settle();
+    expect(viewer.snapshot().view).toMatchObject({ status: 'blocked', permissions: [permission] });
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2', 'm3']);
+  });
+
+  it('keeps the earlier messages the person loaded when the connection returns', async () => {
+    const { fake, viewer, reconnect } = open(1000);
+    await settle();
+    await viewer.loadEarlier();
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 700 });
+    fake.append(false);
+    reconnect();
+    await settle();
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 700 });
+    expect(ids(viewer)).toEqual(Array.from({ length: 301 }, (_, index) => `m${700 + index}`));
+  });
+
+  it('shows the newest window when more arrived during the drop than it holds', async () => {
+    const { fake, viewer, reconnect } = open(1000);
+    await settle();
+    await viewer.loadEarlier();
+    for (let count = 0; count < 250; count++) fake.append(false);
+    reconnect();
+    await settle();
+    expect(viewer.snapshot().transcript).toMatchObject({ start: 1050 });
+    expect(ids(viewer)).toHaveLength(200);
+  });
+});
+
 describe('chat tab viewer prompt suggestions', () => {
   it('preserves a live opt-out received while a deferred get() with a suggestion is in flight (F-1)', async () => {
     const fake = host(2);
@@ -644,6 +780,55 @@ describe('chat tab viewer prompt suggestions', () => {
     fake.emitState();
     expect(viewer.snapshot().suggestionDismissed).toBe(false);
     detach2();
+  });
+});
+
+describe('a chat whose run number goes back after Pane restarts', () => {
+  /** Run 5, seen live, on a connection that can drop and return. Counts the reads after that, and never answers a runaway. */
+  async function atRun5() {
+    const fake = host(3);
+    fake.state.generation = 5;
+    let reconnect: () => void = () => undefined;
+    fake.client.onReconnect = callback => { reconnect = callback; return () => undefined; };
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const shown: number[] = [];
+    viewer.subscribe(() => { const run = viewer.snapshot().view?.generation; if (run !== undefined) shown.push(run); });
+    await settle();
+    fake.emitState();
+    let reads = 0;
+    const { get } = fake.client;
+    fake.client.get = (...args) => ++reads > 20 ? new Promise(() => undefined) : get(...args);
+    return { fake, viewer, shown, reads: () => reads, reconnect: () => reconnect() };
+  }
+
+  it.each<[string, ChatTabView['status']]>([
+    ['a stopped chat', 'stopped'],
+    // Its reads never start the agent, so the chat stays as the host saved it.
+    ['any chat on a read-only device', 'idle'],
+  ])('reads %s once, and shows what the host says', async (_case, status) => {
+    const { fake, viewer, reads, reconnect } = await atRun5();
+    Object.assign(fake.state, { generation: 0, revision: 0, status });
+    reconnect();
+    await settle(); await settle();
+    expect(reads()).toBe(1);
+    expect(viewer.snapshot().view).toMatchObject({ generation: 0, status });
+    expect(viewer.snapshot().transcript?.generation).toBe(0);
+    expect(ids(viewer)).toEqual(['m0', 'm1', 'm2']);
+  });
+
+  it('never shows the older run when a newer one starts during the read', async () => {
+    const { fake, viewer, shown, reads, reconnect } = await atRun5();
+    const release = fake.deferGet();
+    reconnect();
+    fake.state.generation = 6;
+    fake.emitState();
+    shown.length = 0;
+    release();
+    await settle(); await settle();
+    expect(reads()).toBe(2);
+    expect(viewer.snapshot().view?.generation).toBe(6);
+    expect(viewer.snapshot().transcript?.generation).toBe(6);
+    expect(shown).not.toContain(5);
   });
 });
 

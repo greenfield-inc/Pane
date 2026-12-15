@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CHAT_IMAGE_MAX_BYTES, chatImageProblem, chatSendRequest } from './chatComposer';
+import { CHAT_IMAGE_MAX_BYTES, chatImageProblem, chatSendRequest, stillQueued } from './chatComposer';
 
 describe('chatImageProblem', () => {
   it('accepts the image types desktop accepts, up to 5 MiB', () => {
@@ -27,4 +27,11 @@ describe('chatSendRequest', () => {
   it('sends nothing when there is neither text nor an image', () => {
     expect(chatSendRequest('op-1', ' \n', [])).toBeUndefined();
   });
+});
+
+it('shows a queued message once, also while the conversation already has it', () => {
+  const queue = [{ operationId: 'a', text: 'hold', queuedAt: '' }, { operationId: 'b', text: 'hold', queuedAt: '' }];
+  expect(stillQueued(queue, [{ id: 'user:a' }]).map(item => item.operationId)).toEqual(['b']);
+  // The same words sent twice are two messages.
+  expect(stillQueued(queue, [{ id: 'user:z' }])).toEqual(queue);
 });

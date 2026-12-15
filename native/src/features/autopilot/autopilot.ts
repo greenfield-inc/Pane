@@ -52,7 +52,7 @@ export interface AutopilotEntry {
 }
 
 /**
- * Home's Autopilot bars, whichever tile is selected: one per computer Home lists whose Autopilot
+ * The machine menu's Autopilot bars: one per computer Home lists whose Autopilot
  * switch is on, the connected computer's first. A computer with it off, not read yet, paired Read
  * only or older than Autopilot gets none, as the desktop hides its sidebar row while the switch is off.
  * Neither does one that stopped answering: its last snapshot may say "Running" for an Autopilot
@@ -193,9 +193,9 @@ export function cardState(item: NotifyItem | undefined): CardState {
   }
 }
 
-/** The document screen's back label: the item's Q-n, or its kind. */
+/** The document screen's back label: the item's Q-n, else Autopilot for its own, else "Approval", as its page is called. */
 export function docBackLabel(model: DecisionModel | undefined): string {
-  return model?.qn ?? model?.kind ?? 'Back';
+  return model?.qn ?? (model?.kind === 'Autopilot' ? 'Autopilot' : 'Approval');
 }
 
 /** A file's name from its path. */

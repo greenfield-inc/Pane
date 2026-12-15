@@ -64,8 +64,6 @@ export class ChatTabViewer {
   private pending: ChatTabEvent[] = [];
   /** Bumped by rebind(); replies from an older transport are dropped. */
   private transport = 0;
-  /** Bumped by attach(); reads from before a detach+reattach are dropped. */
-  private attachment = 0;
   /** Bumped by each accepted live onState view so refresh() never overwrites a newer live state. */
   private liveViewSeq = 0;
   private frame?: ReturnType<typeof setTimeout>;
@@ -228,7 +226,6 @@ export class ChatTabViewer {
   };
 
   private attach(): void {
-    this.attachment += 1;
     this.loading = undefined;
     this.resyncNeeded = false;
     this.pending = [];
@@ -268,14 +265,21 @@ export class ChatTabViewer {
         }
       }
     });
-    const reconnect = client.onReconnect?.(() => { void this.refresh(); });
+    // On opening and on a reconnect. A read still running was asked for before the close or the drop:
+    // it can lack what was said since, or never answer. Drop it and start over.
+    const readAfresh = () => {
+      this.loading = undefined;
+      this.resyncNeeded = false;
+      void this.refresh();
+    };
+    const reconnect = client.onReconnect?.(readAfresh);
     this.detach = () => { events(); states(); reconnect?.(); };
     const primed = this.primedAt !== 0 && performance.now() - this.primedAt < PRIMED_FRESH_MS;
     this.primedAt = 0;
-    if (!primed) { void this.refresh(); return; }
+    if (!primed) { readAfresh(); return; }
     // The window was read just now: it paints first, and the read that catches anything said
     // since (an event sent before this subscription) runs after that paint, not before it.
-    const later = setTimeout(() => { if (this.detach && this.chatClient === client) void this.refresh(); }, PRIMED_READ_DELAY_MS);
+    const later = setTimeout(() => { if (this.detach && this.chatClient === client) readAfresh(); }, PRIMED_READ_DELAY_MS);
     const detach = this.detach;
     this.detach = () => { clearTimeout(later); detach(); };
   }
@@ -289,8 +293,6 @@ export class ChatTabViewer {
   /** A fresh snapshot of the newest window, then any events that arrived while it loaded. */
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
-    const transport = this.transport;
-    const attachment = this.attachment;
     let liveAtRead = this.liveViewSeq;
     switchMark('chat:get:start', { panelId: this.panelId });
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
@@ -302,7 +304,8 @@ export class ChatTabViewer {
     const read = fetching ? fetching.catch(() => undefined).then(get) : get();
     const loading: Promise<void> = read.then(view => {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
-      if (transport !== this.transport || attachment !== this.attachment) return;
+      // Dropped for a newer read (`rebind`, a reopen, a reconnect).
+      if (this.loading !== loading) return;
       const live = this.state.view;
       // A read from an older generation must not overwrite a newer live conversation; fetch the new one instead.
       if (live && view.generation < live.generation && this.liveViewSeq !== liveAtRead) {
@@ -320,6 +323,14 @@ export class ChatTabViewer {
       if (transcript && shown && transcript.generation === shown.generation && transcript.revision < shown.revision) {
         if (this.state.hasNewer) this.resyncNeeded = true;
         else transcript = shown;
+      }
+      // Older messages the person paged in stay above the fresh window where the two overlap.
+      if (transcript && shown && !this.state.hasNewer && transcript.generation === shown.generation) {
+        const above = transcript.start - shown.start;
+        const first = transcript.messages.at(0);
+        if (above > 0 && first && shown.messages.at(above)?.id === first.id) {
+          transcript = this.bounded({ ...transcript, start: shown.start, messages: [...shown.messages.slice(0, above), ...transcript.messages] });
+        }
       }
       let gap = false;
       for (const event of this.pending) {
@@ -342,7 +353,7 @@ export class ChatTabViewer {
       this.publish({ view: nextView, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
       if (closed && transcript) keepClosed(this);
     }).catch(error => {
-      if (transport !== this.transport || attachment !== this.attachment) return;
+      if (this.loading !== loading) return;
       this.resyncNeeded = false;
       this.setError(error instanceof Error ? error.message : String(error));
     }).finally(() => {
