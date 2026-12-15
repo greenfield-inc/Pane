@@ -499,12 +499,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   });
   orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));
   // Loop runs go through the registry's `runpane panes create`, which exists once handlers are registered.
+  const isChatTab = (panelId: string) => panelManager.getPanel(panelId)?.type === 'chat';
   const loopManager = new LoopManager({
     repo: new LoopRepository(() => databaseService.getDb()),
-    startRun: (loop, slotAtMs) => startLoopRun(commandRegistry, loop, slotAtMs, { launchedCommand: panelId => terminalPanelManager.launchedCommand(panelId) }),
+    startRun: (loop, slotAtMs) => startLoopRun(commandRegistry, loop, slotAtMs, { launchedCommand: panelId => terminalPanelManager.launchedCommand(panelId), isChatTab }),
     archiveRun: sessionId => archiveLoopRun(commandRegistry, sessionId),
     projectExists: projectId => Boolean(databaseService.getProject(projectId)),
-    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop, { isChatTab: panelId => panelManager.getPanel(panelId)?.type === 'chat' }),
+    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop, { isChatTab }),
     ask: async (card, signal) => {
       const queue = services.notifyService?.queue;
       if (!queue) return null;
