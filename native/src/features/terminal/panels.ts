@@ -44,9 +44,12 @@ export function overviewSessionId(panel: Pick<ToolPanel, 'id'>): string | undefi
 
 const APPROVALS_TAB = 'session-approvals:';
 
+/** Known before the Session is read, so its route can name this tab from the first press. */
+export const sessionApprovalsTabId = (sessionId: string): string => `${APPROVALS_TAB}${sessionId}`;
+
 /** A Session's Approvals on a phone: a tab only this screen draws, like the Overview. The host has no panel for it. */
 export function sessionApprovalsPanel(view: { session: Pick<OrchestrationSessionRecord, 'id'>; panel: ToolPanel }): ToolPanel {
-  return { id: `${APPROVALS_TAB}${view.session.id}`, sessionId: view.panel.sessionId, type: 'dashboard', title: 'Approvals', state: { isActive: false }, metadata: view.panel.metadata };
+  return { id: sessionApprovalsTabId(view.session.id), sessionId: view.panel.sessionId, type: 'dashboard', title: 'Approvals', state: { isActive: false }, metadata: view.panel.metadata };
 }
 
 /** Strip groups, as the web phone app sorts them: agents and terminals, pages, Explorer and Diff, other tabs, desktop-only tabs. */

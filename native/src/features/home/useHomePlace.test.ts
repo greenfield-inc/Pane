@@ -398,4 +398,16 @@ describe('Home’s list, compiled as the app ships it', () => {
     only.unmount();
     expect(home(['a', ...all]).offset).toBe(20);
   });
+
+  it('keeps its place when it empties and fills again', () => {
+    const only = home(all);
+    only.settle();
+    only.drag(640);
+    only.arrive([]);
+    // The empty list is a new one, at its top.
+    only.scroll(0);
+    only.draw(all);
+    only.mount();
+    expect(only.offset).toBe(640);
+  });
 });

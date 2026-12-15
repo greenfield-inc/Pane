@@ -63,8 +63,8 @@ describe('what holds Create', () => {
   });
 });
 
-it('recent Sessions are the newest three, without archived ones or a to-do\'s', () => {
+it('recent Sessions are the newest three without archived ones, also one that a to-do started', () => {
   const session = (id: string, day: number, extra = {}) => ({ id, updatedAt: `2026-12-0${day}T00:00:00Z`, ...extra });
   expect(recentSessions([session('a', 1), session('b', 5), session('c', 6, { archived: true }), session('d', 7, { todoNumber: 4 }), session('e', 3), session('f', 4)])
-    .map(item => item.id)).toEqual(['b', 'f', 'e']);
+    .map(item => item.id)).toEqual(['d', 'b', 'f']);
 });

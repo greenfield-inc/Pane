@@ -330,6 +330,16 @@ jobs:
     - name: Run maintained functional smoke tests
       run: node scripts/playwright-shard.mjs --config=playwright.ci.minimal.config.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
+    # Traces of failed tests, to diagnose a failure without rerunning it.
+    - name: Upload browser test results
+      if: ${{ failure() }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: browser-test-results-${{ matrix.shard }}
+        path: test-results/
+        retention-days: 14
+        if-no-files-found: ignore
+
   # Reported only: CI result does not wait for this job (REPORTED_ONLY_JOBS in
   # scripts/ci-gate.mjs). It runs playwright.ci.stabilizing.config.ts, whose
   # comment says why each spec there is not yet required.

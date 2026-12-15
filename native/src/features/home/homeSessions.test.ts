@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 
-import type { MachineFeed } from '@/features/allMachines/allMachinesList';
+import { buildAllMachinesList, type MachineFeed } from '@/features/allMachines/allMachinesList';
 import { activityNow } from '@/features/allMachines/machineSnapshotRead';
 
-import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, rowPreview, rowSpoken, rowTime } from './homeSessions';
+import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, railCounts, rowPreview, rowSpoken, rowTime, workingSessions } from './homeSessions';
+import { boardCounts } from './statusBoard';
 
 const NOW = new Date(2026, 11, 12, 14, 0).getTime();
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -140,6 +141,28 @@ describe('latestMessage', () => {
   it('reads the field when the computer sends it, and nothing otherwise', () => {
     expect(latestMessage(session('x', 'X', { latestMessage: { text: 'a', at: '2026-12-12T10:00:00.000Z' } }))).toEqual({ text: 'a', at: Date.parse('2026-12-12T10:00:00.000Z') });
     expect(latestMessage(session('x', 'X'))).toBeUndefined();
+  });
+
+  it('ignores a message whose text isn’t text', () => {
+    // SAFETY: wrong on purpose, as a newer Pane might send it.
+    const odd = { text: { parts: ['a'] }, at: ago(1) } as unknown as OrchestrationSessionRecord['latestMessage'];
+    expect(latestMessage(session('x', 'X', { latestMessage: odd }))).toBeUndefined();
+  });
+});
+
+describe('the collapsed rail', () => {
+  it('counts Working as Home’s Working filter does: working Sessions, not Panes', () => {
+    // One Session works by its own agent, with none of its Panes working.
+    const feeds: MachineFeed[] = [{ ...studio, snapshot: { ...studio.snapshot!, statuses: statuses(['chat-a']) } }];
+    const { rows } = homeSessions(feeds);
+    const board = buildAllMachinesList(feeds, '');
+    const counts = railCounts(board, [], rows);
+    expect(counts.working).toBe(filterSessions(rows, 'working', '').length);
+    expect(counts.working).toBe(workingSessions(rows));
+    expect(counts.working).toBe(1);
+    expect(boardCounts(board).working).toBe(0);
+    // The others are the board's: they open Panes and Approvals.
+    expect({ ...counts, working: 0 }).toEqual(boardCounts(board));
   });
 });
 

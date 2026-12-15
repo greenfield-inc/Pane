@@ -5,6 +5,7 @@ import { SharedCredentialSync } from './sharedCredentialSync';
 import { readingMachines } from '../daemon/readingMachines';
 import { createDefaultRemoteDaemonConfig, normalizeRemoteDaemonConfig, type RemotePaneConnectionProfile } from '../../../shared/types/remoteDaemon';
 import type { MachineConnectionsEvent } from '../../../shared/types/machineConnections';
+import { uploadToHost } from '../../../shared/chunkedUpload';
 import type { RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { AppConfig } from '../types/config';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
@@ -222,6 +223,38 @@ describe('MachineConnections', () => {
     ]);
     await expect(machines.run('build-box', { type: 'submit-to-agent', panelId: 's-1-c', input: '' }))
       .rejects.toThrow(/Pane can't send "submit-to-agent" to another machine/);
+  });
+
+  it('copies a file for an approval reply to the machine that asked, in chunks, and returns its path there', async () => {
+    const { machines, client, connect } = setup(['studio-mac', 'build-box']);
+    connect('build-box');
+    // The host's side of a chat paste: it holds what arrived and lands the file in the asking Pane's folder.
+    let held = '';
+    client('build-box').invoke.mockImplementation(async (channel, args) => {
+      if (channel === 'terminal:upload-start') return { receivedBytes: 0 };
+      if (channel === 'terminal:upload-chunk') {
+        held += String(args[2]);
+        return { receivedBytes: Buffer.from(held, 'base64').length };
+      }
+      if (channel === 'terminal:upload-commit') return { filePath: '/Users/build/.pane/files/pane-1/shot.png' };
+      return undefined;
+    });
+
+    const path = await uploadToHost({
+      // SAFETY: the fake host above answers only JSON.
+      invoke: async (channel, args) => (await machines.run('build-box', { type: 'upload', channel, args })).data as JsonValue,
+      file: { name: 'shot.png', mimeType: 'image/png', size: 5, md5: '', read: async (offset, length) => Buffer.from('hello').subarray(offset, offset + length).toString('base64') },
+      sessionId: 'pane-1',
+      uploadId: 'desktop-1',
+      keepName: true,
+    });
+
+    expect(path).toBe('/Users/build/.pane/files/pane-1/shot.png');
+    expect(Buffer.from(held, 'base64').toString()).toBe('hello');
+    expect(client('build-box').invoke.mock.calls[0]).toEqual(['terminal:upload-start', [{ uploadId: 'desktop-1', sessionId: 'pane-1', fileName: 'shot.png', mimeType: 'image/png', size: 5, md5: '', keepName: true }]]);
+    expect(client('studio-mac').invoke).not.toHaveBeenCalled();
+    await expect(machines.run('build-box', { type: 'upload', channel: 'terminal:write', args: [] }))
+      .rejects.toThrow(/Pane can't send "upload" to another machine/);
   });
 
   it('runs a machine health cleanup on the named machine through that machine\'s own engine', async () => {

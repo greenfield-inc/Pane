@@ -5,13 +5,12 @@ import type { Theme } from '../shared/types/appearance';
 import { windowBaseFor } from '../shared/theme/themeCatalog';
 import type { ChangedFileSummary, DiffManifest } from '../shared/types/gitDiff';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
-import type { TodoDetail, TodoListRow, TodoRecord } from '../shared/types/todos';
-import { installElectronApiMock, gotoApp, type TodosMockOptions } from './electronApiMock';
+import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 /**
  * Inside the window (glass plan, D2). The surfaces inside the frame follow the
  * window base: in Approvals the sidebar and the open approval are platforms and
- * the list column sits on the window's base; Home, Settings, to-dos, a chat tab
+ * the list column sits on the window's base; Home, Settings, a chat tab
  * and a diff view draw no dividing lines. Run in one sharp and one rounded
  * theme, light and dark.
  *
@@ -24,7 +23,6 @@ const THEMES: readonly Theme[] = ['folio', 'dark', 'light-rounded', 'dusk-oled']
 
 const now = new Date(0).toISOString();
 const NOW = Date.now();
-const HOUR = 3_600_000;
 const project = { id: 711, name: 'pane', path: '/tmp/glass-inside/pane', active: true, created_at: now, updated_at: now };
 const pane = {
   id: 'inside-pane', name: 'rate-limit-retries', worktreePath: '/tmp/glass-inside/pane/worktrees/rate-limit-retries', prompt: '', status: 'stopped',
@@ -83,32 +81,6 @@ function notifySnapshot(items: NotifyItem[]): NotifySnapshot {
   };
 }
 
-function todoRecord(number: number, title: string): TodoRecord {
-  return {
-    number, ref: `T-${number}`, sessionId: `s-${number}`, parentNumber: null, title, summary: 'Render every paid invoice as a PDF and attach it to the receipt email.',
-    doneWhen: [{ text: 'A paid invoice has a PDF within 10 s', met: true }, { text: 'The receipt email carries it', met: false }], state: 'in_progress',
-    requester: { kind: 'person', name: 'you' }, projectId: project.id, agent: 'claude', assignee: null,
-    createdBy: 'you', createdAt: NOW - 3 * HOUR, startedAt: NOW - 3 * HOUR, updatedAt: NOW, acceptedAt: null, closedAt: null,
-    lastProgressAt: NOW, stuckSince: null, episodeReminders: 0, episodeRestarts: 0, stallsToday: 0, stallsDay: null, attachRemindedAt: null,
-    workMs: 0, loadHold: null, loadHoldSince: null, loadOverride: null, stuckCardId: null,
-  };
-}
-const todoRows: TodoListRow[] = [
-  { todo: todoRecord(12, 'Invoice PDFs'), status: { status: 'working', reason: '' }, sessionName: 'Invoice PDFs', projectName: 'pane', machine: 'devbox' },
-  { todo: todoRecord(13, 'Tax ID on invoices'), status: { status: 'idle', reason: 'not started' }, sessionName: 'Tax ID', projectName: 'pane', machine: 'devbox' },
-];
-function todos(): TodosMockOptions {
-  const detail = (row: TodoListRow): TodoDetail => ({
-    ...row, subTodos: [], attachments: [{ attachments: [] }], activity: [], approvalIds: [],
-    chatTarget: { panelId: 'orch', name: 'orchestrator', kind: 'orchestrator' }, orchestrator: { panelId: 'orch', name: 'orchestrator', agentId: 'claude' },
-    load: { gate: 'normal', canPause: true }, keepMoving: 'quiet 2m · 0 reminders',
-  });
-  return {
-    snapshot: { rows: todoRows, gate: { state: 'normal', enabled: true, since: 0 }, machine: 'devbox', ownSessionIds: [] },
-    details: { 12: detail(todoRows[0]), 13: detail(todoRows[1]) },
-  };
-}
-
 async function openWindow(page: Page, theme: Theme, highContrast = false): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(({ themeId, hc }) => {
@@ -125,7 +97,6 @@ async function openWindow(page: Page, theme: Theme, highContrast = false): Promi
     initialUiState: { expandedProjects: [project.id] },
     activeProjectId: project.id,
     notifySnapshot: notifySnapshot(approvalItems),
-    todos: todos(),
     chatMessages: { 'inside-chat': [
       { id: 'u1', role: 'user', text: 'What is left before the sale?' },
       { id: 'a1', role: 'assistant', text: 'fix-checkout-race: tests pass. rate-limit-retries wants approval for a staging migration.' },
@@ -230,7 +201,7 @@ function paintedAt(page: Page, x: number, y: number): Promise<string> {
 for (const theme of THEMES) {
   const base = windowBaseFor(theme);
 
-  test(`${theme} (${base}): Approvals, Home, Settings, to-dos, a chat tab and a diff`, async ({ page }, testInfo) => {
+  test(`${theme} (${base}): Approvals, Home, Settings, a chat tab and a diff`, async ({ page }, testInfo) => {
     test.setTimeout(90_000);
     await openWindow(page, theme);
 
@@ -258,15 +229,6 @@ for (const theme of THEMES) {
     await page.getByRole('button', { name: 'Home', exact: true }).first().click();
     await capture(page, testInfo, `${theme}-home.png`);
     expect(await dividers(page), 'home').toEqual([]);
-
-    await page.getByTestId('todos-nav').first().click();
-    await expect(page.getByTestId('todos-view')).toBeVisible();
-    await capture(page, testInfo, `${theme}-todos.png`);
-    expect(await dividers(page), 'todos').toEqual([]);
-    await page.locator('[data-testid="todo-row"][data-todo="12"]').first().click();
-    await expect(page.getByTestId('todo-page')).toBeVisible();
-    await capture(page, testInfo, `${theme}-todo-page.png`);
-    expect(await dividers(page), 'todo-page').toEqual([]);
 
     await page.getByRole('button', { name: pane.name, exact: true }).first().click();
     await expect(page.getByRole('textbox', { name: 'Message Claude' })).toBeVisible();

@@ -124,6 +124,15 @@ describe('Home’s list as its rows change', () => {
     expect(top('s29')).toBe(last);
   });
 
+  it('keeps them when a new one arrives while the list is pulled past its end', () => {
+    const place = `${root}:all`;
+    draw({ keys: all, place });
+    scrollTo(list.current!.getState().contentLength - WINDOW + 60);
+    const last = top('s29');
+    draw({ keys: ['new', ...all], place });
+    expect(top('s29')).toBe(last);
+  });
+
   it('keeps them when a row below goes to the top', () => {
     const { place, s12, s17 } = scrolled();
     draw({ keys: ['s25', ...without('s25')], place });

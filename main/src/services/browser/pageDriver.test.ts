@@ -194,6 +194,23 @@ describe('page driver', () => {
     expect(driver.zoom).toBe(1.25);
   });
 
+  it('resizes the window within one capture\'s limit, however many hung captures are ahead of it', async () => {
+    const { page, slow } = recordingPage();
+    const driver = new PageDriver(page, 200);
+    await driver.listen();
+    slow.capture = new Promise(() => undefined);
+    const order: string[] = [];
+    const captures = ['first', 'second', 'third'].map(name => driver.screenshot(true).catch(() => order.push(name)));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const stale = vi.fn();
+    void driver.resizeWindow(stale);
+    await driver.resizeWindow(() => order.push('resized'));
+    await Promise.all(captures);
+    // Once at the limit, and again behind the captures it could not wait for.
+    await vi.waitFor(() => expect(order).toEqual(['first', 'resized', 'second', 'third', 'resized']));
+    expect(stale).not.toHaveBeenCalled();
+  });
+
   it('leaves the scale of a phone\'s layout alone', async () => {
     const { page, sent } = recordingPage();
     const driver = new PageDriver(page);
