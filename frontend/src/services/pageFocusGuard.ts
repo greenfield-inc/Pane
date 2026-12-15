@@ -8,12 +8,15 @@
  * look the same here), but main can: it sees the person's own input reach each page
  * (`pageMayKeepFocus`). So when a page takes focus, this asks main, and gives focus straight back
  * to what had it unless the person put it there. Pane's own moves into a page (region keys, Tab,
- * find) say so first with `allowPageFocus`.
+ * find) say so first with `allowPageFocus`. Main holds the person's keys the page caught meanwhile
+ * (keyHold.ts) until this tells it where focus settled.
  */
 
 export interface PageFocusGuardDeps {
   /** Whether the page in this <webview> may keep the window's keyboard focus. */
   mayKeep(page: Electron.WebviewTag): Promise<boolean>;
+  /** Tells main where focus settled after the page took it, so keys it held go there. */
+  settled(page: Electron.WebviewTag, returned: boolean): void;
   now(): number;
 }
 
@@ -53,6 +56,10 @@ const electronDeps: PageFocusGuardDeps = {
     const answer = await invoke('browser-panel:page-took-focus', id).catch(() => undefined) as { keep?: boolean } | undefined;
     return answer?.keep !== false;
   },
+  settled: (page, returned) => {
+    const id = pageId(page);
+    if (id !== undefined) void window.electronAPI?.invoke?.('browser-panel:page-focus-settled', id, returned).catch(() => undefined);
+  },
   now: () => Date.now(),
 };
 
@@ -69,18 +76,22 @@ export function installPageFocusGuard(deps: PageFocusGuardDeps = electronDeps): 
     if (!isPage(page) || page === owner) return;
     if (deps.now() - intentAt < INTENT_MS) {
       owner = page;
+      deps.settled(page, false);
       return;
     }
     const before = owner;
     void deps.mayKeep(page).then(keep => {
       if (keep) {
         if (document.activeElement === page) owner = page;
+        deps.settled(page, document.activeElement !== page);
         return;
       }
       // The person moved on meanwhile: leave their new focus alone.
-      if (document.activeElement !== page) return;
-      page.blur();
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+      if (document.activeElement === page) {
+        page.blur();
+        if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+      }
+      deps.settled(page, true);
     });
   };
   // A page takes focus after the element losing it hears focusout, and while the window is in the

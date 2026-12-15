@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
-import { agentInputInFlight, ALLOWED_CDP_METHODS, PageDriver, pageMayKeepFocus, type BrowserPageContents } from './pageDriver';
+import { agentInputInFlight, ALLOWED_CDP_METHODS, driverSendingKey, PageDriver, pageMayHaveTakenFocus, pageMayKeepFocus, type BrowserPageContents } from './pageDriver';
 
 /** What a capture or a cleared size waits for before it answers. */
 interface SlowAnswers { capture?: Promise<void>; clear?: Promise<void> }
@@ -308,5 +308,34 @@ describe('page driver', () => {
     driver.notePersonInput(1_000_000);
     expect(pageMayKeepFocus(page.id, 1_000_300)).toBe(true);
     expect(pageMayKeepFocus(page.id, 1_002_000)).toBe(false);
+  });
+
+  it('says a page may have just taken the window\'s focus for a few seconds after an agent\'s click in it, unless the person is using it', async () => {
+    const { page } = recordingPage();
+    Object.assign(page, { id: 78 });
+    expect(pageMayHaveTakenFocus(page.id)).toBe(false);
+    const driver = new PageDriver(page);
+    await driver.snapshot();
+    expect(pageMayHaveTakenFocus(page.id)).toBe(false);
+    await driver.click({ ref: 'e1' }, 'left', false);
+    await driver.answerDialog(true, undefined);
+    const now = Date.now();
+    expect(pageMayHaveTakenFocus(page.id, now)).toBe(true);
+    // A page may focus itself with a click's activation for about five seconds after it.
+    expect(pageMayHaveTakenFocus(page.id, now + 4_000)).toBe(true);
+    expect(pageMayHaveTakenFocus(page.id, now + 7_000)).toBe(false);
+    driver.notePersonInput(now);
+    expect(pageMayHaveTakenFocus(page.id, now + 500)).toBe(false);
+  });
+
+  it('knows its own keys from the person\'s, even right after its click', async () => {
+    const { page } = recordingPage();
+    const during: boolean[] = [];
+    Object.assign(page, { id: 79, sendInputEvent: () => { during.push(driverSendingKey(79)); } });
+    const driver = new PageDriver(page);
+    await driver.press('x');
+    expect(during).toEqual([true, true, true]);
+    expect(agentInputInFlight(79)).toBe(true);
+    expect(driverSendingKey(79)).toBe(false);
   });
 });

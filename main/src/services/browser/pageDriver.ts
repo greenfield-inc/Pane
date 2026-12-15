@@ -208,6 +208,28 @@ export function pageMayKeepFocus(webContentsId: number, now = Date.now()): boole
 }
 
 /**
+ * Whether the key this page is getting right now is one the driver sends. Electron reports a sent
+ * key before sendInputEvent returns, so this tells the person's keys apart even mid-click, when
+ * syntheticInputInFlight can't.
+ */
+export function driverSendingKey(webContentsId: number): boolean {
+  return drivers.get(webContentsId)?.sendingKey ?? false;
+}
+
+/** How long a page may focus itself with the activation an agent's click gave it (Chromium's is 5 s). */
+const CLICK_ACTIVATION_MS = 6_000;
+
+/**
+ * Whether this page may just have taken the window's keyboard focus from the person: an agent
+ * clicked in it within the last few seconds, and the person isn't using it. Main holds the
+ * person's keys that reach such a page until the window says where focus belongs (keyHold.ts).
+ */
+export function pageMayHaveTakenFocus(webContentsId: number, now = Date.now()): boolean {
+  const driver = drivers.get(webContentsId);
+  return driver !== undefined && !driver.personDriving(PERSON_FOCUS_MS, now) && driver.clickedWithin(CLICK_ACTIVATION_MS, now);
+}
+
+/**
  * Whether input arriving at this page now is synthetic: an agent's, or a person's sent from
  * another screen. Neither may raise the host's own menus or run Pane's shortcuts on the host.
  */
@@ -230,6 +252,9 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
+  private lastAgentClick = -Infinity;
+  /** True only while sendInputEvent delivers one of the driver's own keys. */
+  sendingKey = false;
   private awake = false;
   /** The page was frozen for idling, and stays so until it is woken (a detached debugger does not thaw it). */
   private frozen = false;
@@ -340,6 +365,11 @@ export class PageDriver {
   /** Whether the person used the page in the last `holdMs` (they drive until they stop). */
   personDriving(holdMs: number, now = Date.now()): boolean {
     return now - this.lastPersonInput < holdMs;
+  }
+
+  /** Whether the agent clicked in the page in the last `withinMs`. */
+  clickedWithin(withinMs: number, now = Date.now()): boolean {
+    return now - this.lastAgentClick < withinMs;
   }
 
   /** Refs from before now stop working until the next snapshot (the person took over). */
@@ -856,6 +886,7 @@ export class PageDriver {
     const outcome = await this.input(async () => {
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
       for (let count = 1; count <= (double ? 2 : 1); count += 1) {
+        this.lastAgentClick = Date.now();
         await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count });
         await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: count });
       }
@@ -1238,9 +1269,14 @@ export class PageDriver {
     if (!command) {
       // Electron's input reaches a page without focus; the debugger's keys are dropped there.
       const held = MODIFIER_NAMES.filter(([bit]) => (modifiers & bit) !== 0).map(([, name]) => name);
-      this.contents.sendInputEvent({ type: 'keyDown', keyCode: named.electron, modifiers: held });
-      if (text) this.contents.sendInputEvent({ type: 'char', keyCode: text, modifiers: held });
-      this.contents.sendInputEvent({ type: 'keyUp', keyCode: named.electron, modifiers: held });
+      this.sendingKey = true;
+      try {
+        this.contents.sendInputEvent({ type: 'keyDown', keyCode: named.electron, modifiers: held });
+        if (text) this.contents.sendInputEvent({ type: 'char', keyCode: text, modifiers: held });
+        this.contents.sendInputEvent({ type: 'keyUp', keyCode: named.electron, modifiers: held });
+      } finally {
+        this.sendingKey = false;
+      }
       return;
     }
     // An editing chord (Meta+A) runs its command, which only the debugger's key event carries.
@@ -1354,6 +1390,11 @@ function parseChord(chord: string): Chord {
   }
   if (!key) throw new PaneError('ERR_BROWSER_INVALID_REQUEST', `"${chord}" names no key. Nothing ran.`, 'Pass a key such as Enter or Meta+A.');
   return { key, modifiers };
+}
+
+/** Electron's name for a DOM key and the text it types, or undefined for one sendInputEvent can't send (a dead key, a bare modifier). */
+export function electronKey(key: string): { electron: string; text?: string } | undefined {
+  return NAMED_KEYS.get(key) ?? singleKey(key);
 }
 
 /** One character as a key: letters and digits get their codes, anything else types itself. */
