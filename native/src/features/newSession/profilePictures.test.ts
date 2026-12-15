@@ -44,6 +44,25 @@ describe('a picture that repeats parts of itself', () => {
     ]) expect(drawsQuickly(picture(nested)), nested).toBe(false);
   });
 
+  it('is refused when markup could hide a part from the check', () => {
+    const nest = '<g id="a"><use href="#b"/></g><g id="b"/><use href="#a"/>';
+    for (const hidden of [
+      `<g d="<!--"/>${nest}<g d="-->"/>`,
+      `<![CDATA[<!--]]>${nest}<![CDATA[-->]]>`,
+      `<!-->${nest}<!-- -->`,
+      `<!--${nest}`,
+      '<g id="a" d="<"><use href="#b"/></g><g id="b"/><use href="#a"/>',
+      '<g id="a"><!DOCTYPE </g><use href="#b"/></g><g id="b"/><use href="#a"/>',
+    ]) expect(drawsQuickly(picture(hidden)), hidden).toBe(false);
+    // A plain one is refused for its markup alone, and shows initials.
+    const commented = Buffer.from(picture('<!-- a face --><path/>')).toString('base64');
+    expect(profilePicture({ profiles: { 'acme/commented': `data:image/svg+xml;base64,${commented}` } }, 'acme/commented')).toBeUndefined();
+  });
+
+  it('may start with an XML declaration', () => {
+    expect(drawsQuickly(`<?xml version="1.0" encoding="UTF-8"?>\n${picture('<path/>')}`)).toBe(true);
+  });
+
   it('is itself quick on a picture written to slow it down', () => {
     const started = performance.now();
     drawsQuickly(picture(`<g ${'a'.repeat(60_000)}/>`));

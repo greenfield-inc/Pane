@@ -194,7 +194,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   return { receipts, attach, attachFiles, cancel, retry, pickError, setPickError, clearPickError: () => setPickError(null) };
 }
 
+/** Expo's own native UUID, which every installed app has: JavaScript here has no secure random source. */
 function createUploadId(): string {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  return `mobile-${Array.from({ length: 20 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')}`;
+  return `mobile-${globalThis.expo.uuidv4().replace(/-/g, '')}`;
 }

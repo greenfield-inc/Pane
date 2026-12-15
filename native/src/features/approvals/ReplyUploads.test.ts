@@ -6,12 +6,14 @@ import { miniReact as react } from '@/testing/miniReact';
 
 import { ownWordsBox } from './answerInPlace';
 
-const host = vi.hoisted((): { items: unknown[]; uploads: { sessionId: string; finish: (path: string) => void; refuse: (why: Error) => void; signal: AbortSignal }[] } => ({ items: [], uploads: [] }));
+const host = vi.hoisted((): { items: unknown[]; uploads: { sessionId: string; uploadId: string; finish: (path: string) => void; refuse: (why: Error) => void; signal: AbortSignal }[] } => ({ items: [], uploads: [] }));
 
+// Expo's native side, which makes the upload ids.
+vi.stubGlobal('expo', { uuidv4: () => crypto.randomUUID() });
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ client: {}, profile: { id: 'host-1' } }) }));
 vi.mock('@shared/chunkedUpload', () => ({
-  uploadToHost: ({ sessionId, signal }: { sessionId: string; signal: AbortSignal }) => new Promise<string>((finish, refuse) => { host.uploads.push({ sessionId, finish, refuse, signal }); signal.addEventListener('abort', () => refuse(new Error('Upload cancelled'))); }),
+  uploadToHost: ({ sessionId, uploadId, signal }: { sessionId: string; uploadId: string; signal: AbortSignal }) => new Promise<string>((finish, refuse) => { host.uploads.push({ sessionId, uploadId, finish, refuse, signal }); signal.addEventListener('abort', () => refuse(new Error('Upload cancelled'))); }),
 }));
 vi.mock('@/features/upload/pickFiles', () => ({ pickFiles: () => Promise.resolve([{ name: 'layout.png', uri: 'file:///layout.png', size: 10, isImage: true }]) }));
 vi.mock('@/features/receive/discard', () => ({ discardReceived: () => undefined }));
@@ -67,6 +69,9 @@ it('starts another card’s file while one card’s is stuck', async () => {
   await uploadsOf(CARD).attach('files');
   await uploadsOf(OTHER).attach('files');
   await vi.waitFor(() => expect(host.uploads).toHaveLength(2));
+  // The computer's rule for an upload id.
+  for (const { uploadId } of host.uploads) expect(uploadId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+  expect(host.uploads[0].uploadId).not.toBe(host.uploads[1].uploadId);
   host.uploads[1].finish('/pane/second-card.png');
   await vi.waitFor(() => expect(reply('q-2').text).toBe('/pane/second-card.png'));
 });
