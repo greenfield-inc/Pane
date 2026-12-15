@@ -44,21 +44,33 @@ describe('KeyHold', () => {
     expect(heldReplay).toEqual([false, false, false]);
   });
 
-  it.each(['left', 'kept'] as const)('drops the keys a page caught when focus settled elsewhere (%s), and sends the window its own', (where) => {
+  it.each(['left', 'kept'] as const)('drops every held key, the window\'s too, when focus settled elsewhere (%s)', (where) => {
     const { hold, toWindow } = harness();
     hold.pageKey(7, down('a'), true);
     hold.windowKey(down('b'));
     hold.settled(7, where);
-    expect(toWindow).toEqual(['keyDown:b']);
+    expect(toWindow).toEqual([]);
   });
 
-  it('drops the keys a page caught when no word comes, and never sends the window\'s to a page', () => {
-    const { hold, toWindow, heldReplay, timeout } = harness();
+  it('sends nothing held to the control the person moved to while keys waited', () => {
+    const { hold, toWindow, timeout } = harness();
+    hold.pageKey(7, down('a'), true);
+    // Typed in one control, just before the person moves to another.
+    hold.windowKey(down('b'));
+    hold.settled(7, 'left');
+    // What they type there is theirs at once, and nothing older follows it, however late the word.
+    expect(hold.windowKey(down('c'))).toBe(false);
+    hold.settled(7, 'returned');
+    timeout();
+    expect(toWindow).toEqual([]);
+  });
+
+  it('drops every held key when no word comes', () => {
+    const { hold, toWindow, timeout } = harness();
     hold.pageKey(7, down('a'), true);
     hold.windowKey(down('b'));
     timeout();
-    expect(toWindow).toEqual(['keyDown:b']);
-    expect(heldReplay).toEqual([false]);
+    expect(toWindow).toEqual([]);
     expect(hold.windowKey(down('c'))).toBe(false);
   });
 

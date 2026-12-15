@@ -6,9 +6,8 @@
  * person's keys would land in the page. Main sees each of those keys reach the page before the
  * page does, so it holds them, and holds the window's own keys behind them to keep their order.
  * Once the window says it gave focus back to the very element that lost it, the keys go there.
- * On any other word (the person is in the page, or went elsewhere), or none, the keys the page
- * caught are dropped: typing never lands anywhere but where it was typed. Keys that had reached
- * the window go on to the window either way.
+ * On any other word (the person is in the page, or went elsewhere), or none, every held key is
+ * dropped, the window's own too: by then another control may have focus.
  *
  * A key that can't be sent again as it was (a menu chord, a dead key) is dropped too while keys
  * wait: let through, Cmd+Enter would send a message its last words are missing from.
@@ -54,7 +53,7 @@ export function replayEvents(key: HeldKey): ({ type: 'keyDown' | 'keyUp' | 'char
 /** How long keys wait for the window's word. */
 export const HOLD_MS = 400;
 
-interface Hold { page: number; keys: { key: HeldKey; fromPage: boolean }[]; cancel: () => void }
+interface Hold { page: number; keys: HeldKey[]; cancel: () => void }
 
 export class KeyHold {
   private hold: Hold | undefined;
@@ -72,14 +71,14 @@ export class KeyHold {
       if (key.type !== 'keyDown' || !mayHold || page === this.kept) return false;
       this.hold = { page, keys: [], cancel: this.deps.later(() => this.release(false)) };
     }
-    if (canReplay(key)) this.hold.keys.push({ key, fromPage: true });
+    if (canReplay(key)) this.hold.keys.push(key);
     return true;
   }
 
   /** A key reached the window. Returns whether it waits behind keys a page caught. */
   windowKey(key: HeldKey): boolean {
     if (!this.hold || MODIFIER_KEYS.has(key.key)) return false;
-    if (canReplay(key)) this.hold.keys.push({ key, fromPage: false });
+    if (canReplay(key)) this.hold.keys.push(key);
     return true;
   }
 
@@ -95,7 +94,6 @@ export class KeyHold {
     if (!hold) return;
     this.hold = undefined;
     hold.cancel();
-    const keys = hold.keys.filter(held => returned || !held.fromPage).map(held => held.key);
-    if (keys.length) this.deps.toWindow(keys);
+    if (returned && hold.keys.length) this.deps.toWindow(hold.keys);
   }
 }
