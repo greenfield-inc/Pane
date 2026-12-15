@@ -1997,9 +1997,10 @@ if (launchRemoteSetup) {
         const sessionDurationSeconds = Math.floor((Date.now() - appStartTime) / 1000);
 
         const { net } = await import('electron');
-        await net.fetch(`${host}/capture/`, {
+        const response = await net.fetch(`${host}/capture/`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(1_500),
           body: JSON.stringify({
             api_key: apiKey,
             event: 'app_closed',
@@ -2021,6 +2022,7 @@ if (launchRemoteSetup) {
             timestamp: new Date().toISOString(),
           }),
         });
+        await response.body?.cancel().catch(() => undefined);
       } catch (error) {
         console.error('[Analytics] Failed to track app_closed event:', error);
       }

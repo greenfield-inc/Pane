@@ -24,7 +24,9 @@ export class WorktreeNameGenerator {
       // Loaded only with a key: the SDK is ~45 modules every launch would pay for.
       const { Anthropic }: typeof import('@anthropic-ai/sdk') = loadNameDependency('@anthropic-ai/sdk');
       this.anthropic = new Anthropic({
-        apiKey: apiKey
+        apiKey: apiKey,
+        timeout: 10_000,
+        maxRetries: 0,
       });
     } else {
       this.anthropic = null;
