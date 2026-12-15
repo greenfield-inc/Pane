@@ -84,7 +84,8 @@ function personTypes(app: ElectronApplication, text: string): Promise<void> {
     const { webContents } = electron.BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'))!;
     const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
     const inWindow = (code: string) => webContents.executeJavaScript(code);
-    await inWindow(`window.__keysSeen ??= (addEventListener('keydown', () => { window.__keysSeen += 1; }, true), 0); undefined`);
+    // A key sent just as a page takes focus still shows a keydown here, but types nothing.
+    await inWindow(`window.__keysSeen ??= (addEventListener('keydown', () => { if (document.activeElement?.tagName !== 'WEBVIEW') window.__keysSeen += 1; }, true), 0); undefined`);
     for (const key of typed) {
       const before = await inWindow('window.__keysSeen');
       const arrived = async () => await inWindow('window.__keysSeen') > before;
