@@ -186,7 +186,12 @@ test('a browser tab zooms its page until a tall mock-up is readable, by toolbar,
 
     // The keys, with focus in the page: its zoom changes and the window's doesn't.
     const before = await windowZoom(app);
-    await evaluateInMain(app, ({ webContents }, address) => webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address))?.focus(), url);
+    // The person clicks in it: after the agent's click above, focus put there any other way goes back to the window.
+    await evaluateInMain(app, ({ webContents }, address) => {
+      const guest = webContents.getAllWebContents().find(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address));
+      for (const type of ['mouseDown', 'mouseUp'] as const) guest?.sendInputEvent({ type, x: 3, y: 3, button: 'left', clickCount: 1 });
+    }, url);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('WEBVIEW');
     await press(app, url, '=', [mod]);
     await expect(percent).toHaveText('125%');
     await press(app, url, '=', [mod]);
