@@ -63,13 +63,12 @@ export function WideFrame({ children }: { children: ReactNode }) {
   // than other width changes. Reduce Motion jumps it, and the screen beside fades back in (`fade`).
   const wasRail = useRef(rail);
   const fade = useSharedValue(1);
-  // During a flight the open screen is laid out at basisLeft and slides on a transform; at rest it sits
-  // at its real `left` with no transform. Android's native screen transitions draw the screens without
-  // an ancestor's transform, so a screen positioned by transform jumps to x=0 for every push.
-  const flying = useSharedValue(false);
-  const basisLeft = useSharedValue(target);
+  // The open screen is laid out at `basis` and slides on a transform only during a flight; at rest it
+  // sits at its real `left` with no transform. Android's native screen transitions draw the screens
+  // without an ancestor's transform, so a screen positioned by transform jumps to x=0 for every push.
   const velocity = useRef(0);
-  // The open screen's laid-out width during a flight: the wider of where it left and where it lands.
+  // Where the open screen is laid out, and so its width: during a flight the wider of where it left
+  // and where it lands, at rest where it is.
   const [basis, setBasis] = useState(target);
   // Home's laid-out width during a flight: the wider of where it left and where it lands. The stack
   // slides over the part it doesn't need, so nothing here animates width (a layout prop, which stalls
@@ -82,8 +81,6 @@ export function WideFrame({ children }: { children: ReactNode }) {
     last.current = target;
     setBasis(Math.min(from, target));
     setColumnBox(Math.max(from, target));
-    basisLeft.value = Math.min(from, target);
-    flying.value = true;
     const v = velocity.current;
     velocity.current = 0;
     const docking = wasRail.current !== rail;
@@ -95,24 +92,25 @@ export function WideFrame({ children }: { children: ReactNode }) {
     }
     edge.value = withSpring(target, motion, finished => {
       if (finished) {
-        flying.value = false;
         scheduleOnRN(setBasis, target);
         scheduleOnRN(setColumnBox, target);
       }
     });
-  }, [edge, target, flying, basisLeft, rail, reduced, fade]);
+  }, [edge, target, rail, reduced, fade]);
 
   // Home's content keeps its final width; arriving from the left edge, it slides in with the edge.
   const contentStyle = useAnimatedStyle(() => ({ transform: [{ translateX: Math.min(0, edge.value - target) }] }));
-  // Position lives only on the UI thread. React sets the width alone: if it also moved the view, its
-  // commit and the worklet's next frame would land on different frames and the offset would count twice.
-  const left = insets.left;
-  // Always attached: Reanimated leaves the last transform on a view whose animated style is removed,
-  // so a fold to the phone layout would keep the screen pushed right by the old column.
-  // Left and transform change in one update, so a flight's start and end never count the offset twice.
+  // React holds where the open screen rests (`left`); the UI thread only slides it from there during a
+  // flight, by `edge - basis`, which is 0 at rest. Reanimated hands an animated style's settled values
+  // back to React a second after they stop changing and lets go of its own a second later, so a
+  // resting place kept in the animated style depends on that copy; a screen pushed two seconds after
+  // Home shrank to its rail opened at the old wide edge. Always attached: Reanimated leaves the last
+  // transform on a view whose animated style is removed.
+  // The cost: `basis` changes as a shrink starts and as a growth lands, and React's `left` and the
+  // UI thread's slide are not promised to land on the same frame there.
   const stackStyle = useAnimatedStyle(() => (wide
-    ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }] }
-    : { left: 0, opacity: 1, transform: [{ translateX: 0 }] }));
+    ? { opacity: fade.value, transform: [{ translateX: edge.value - basis }] }
+    : { opacity: 1, transform: [{ translateX: 0 }] }));
 
   const frameWidth = width - insets.left - insets.right;
   return (
@@ -132,8 +130,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
         <Animated.View
           key="stack"
           style={wide
-            ? [styles.stack, { width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
-            : [styles.fill, stackStyle]}
+            ? [styles.stack, { left: insets.left + basis, width: Math.max(0, frameWidth - basis), borderTopLeftRadius: theme.radius.hero, borderBottomLeftRadius: theme.radius.hero, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, stackStyle]
+            : [styles.fill, { left: 0 }, stackStyle]}
         >
           <LandingWidth value={wide ? Math.max(0, frameWidth - target) : null}>{children}</LandingWidth>
         </Animated.View>
