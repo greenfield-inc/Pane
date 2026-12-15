@@ -377,7 +377,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
   /** Names the loop a caller runs for, to warn a loop off info cards. */
-  loopManager?: Pick<LoopManager, 'loopFor'>;
+  loopManager?: Pick<LoopManager, 'loopFor' | 'list'>;
 };
 
 /** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
@@ -751,7 +751,16 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (change.state === 'idle') notify.queue.flushTabMessages();
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
-    if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
+    if (!change.paused) return;
+    // A Session put away with its loops running keeps its cards: the next run reads the answers.
+    const loopsRunning = (panelId: string) => {
+      const paneId = panelManager.getPanel(panelId)?.sessionId;
+      const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
+      return !!sessionId && !!services.loopManager?.list().some(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
+    };
+    const kept = new Set(change.panelIds.filter(loopsRunning));
+    notify.queue.letGoForPanels([...kept]);
+    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !kept.has(panelId)));
   });
   app.on('browser-window-created', (_event, window: BrowserWindow) => {
     window.on('closed', () => notify.closeFloatingWindowsIfAlone());

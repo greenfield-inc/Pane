@@ -1,5 +1,5 @@
 import https from 'https';
-import type { ClientRequestArgs } from 'http';
+import type { ClientRequest, ClientRequestArgs } from 'http';
 import type { Duplex } from 'stream';
 import tls from 'tls';
 import type { RelayDirectEndpoint } from '../../../../shared/types/relay';
@@ -23,6 +23,7 @@ const FASTER_RATIO = 0.8;
 const FASTER_MS = 5;
 const PROBE_INTERVAL_MS = 5_000;
 const PROBE_TIMEOUT_MS = 5_000;
+const AGENT_MAX_SOCKETS = 16;
 
 const START_ON_RELAY: PathChoice = { path: 'relay', streak: 0 };
 
@@ -97,8 +98,8 @@ export class DirectPath {
 
   constructor(private readonly options: DirectPathOptions) {
     const checkServerIdentity = pinnedServerIdentity(options.fingerprint, options.label);
-    this.relayAgent = new https.Agent({ keepAlive: true, checkServerIdentity });
-    this.directAgent = new LoopbackAgent(() => this.port, { keepAlive: true, checkServerIdentity });
+    this.relayAgent = new https.Agent({ keepAlive: true, maxSockets: AGENT_MAX_SOCKETS, checkServerIdentity });
+    this.directAgent = new LoopbackAgent(() => this.port, { keepAlive: true, maxSockets: AGENT_MAX_SOCKETS, checkServerIdentity });
   }
 
   /** The agent for a new connection to the computer. */
@@ -171,12 +172,31 @@ export class DirectPath {
   private roundTrip(agent: https.Agent): Promise<number | null> {
     const started = performance.now();
     return new Promise((resolve) => {
-      const request = https.get(new URL('health', this.options.baseUrl), { agent, timeout: PROBE_TIMEOUT_MS }, (response) => {
+      let settled = false;
+      let request: ClientRequest | undefined;
+      const settle = (value: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => {
+        request?.destroy(new Error('probe timed out'));
+        settle(null);
+      }, PROBE_TIMEOUT_MS);
+      timer.unref?.();
+      request = https.get(new URL('health', this.options.baseUrl), { agent, timeout: PROBE_TIMEOUT_MS }, (response) => {
         response.resume();
-        response.on('end', () => resolve((response.statusCode ?? 500) < 500 ? performance.now() - started : null));
+        response.once('end', () => settle((response.statusCode ?? 500) < 500 ? performance.now() - started : null));
+        response.on('error', () => settle(null));
+        response.once('close', () => settle(null));
       });
-      request.on('timeout', () => request.destroy(new Error('probe timed out')));
-      request.on('error', () => resolve(null));
+      request.once('timeout', () => {
+        request?.destroy(new Error('probe timed out'));
+        settle(null);
+      });
+      request.on('error', () => settle(null));
+      request.once('close', () => settle(null));
     });
   }
 }

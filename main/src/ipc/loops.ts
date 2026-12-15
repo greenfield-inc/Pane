@@ -8,7 +8,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { LOOP_AGENTS, LOOP_NEW_SESSION, isLoopAgent, loopInputSchema, loopSlug, type LoopAgent } from '../../../shared/types/loop';
 import { ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX } from '../../../shared/types/orchestrationSession';
 import type { RunpanePaneCreateRequest } from '../../../shared/types/runpaneOrchestration';
-import { PaneError } from '../../../shared/paneError';
+import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { FOLDER_TRUST_PROMPT } from '../services/agents/folderTrustPrompt';
 import { isPlainAgentCommand, normalizeProcessName, tokenizeShellCommand } from '../services/agents/agentIdentity';
 import { agentLabel, agentTerminalCommand, configuredAgentSchema } from '../../../shared/agents';
@@ -70,7 +70,7 @@ async function respond<T>(work: () => T | Promise<T>): Promise<LoopResponse<T>> 
   try {
     return { success: true, data: await work() };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -181,8 +181,11 @@ async function createLoopSession(commandRegistry: PaneCommandRegistry, name: str
   for (let attempt = 1; ; attempt += 1) {
     const candidate = attempt === 1 ? name : `${name} ${attempt}`;
     try {
-      return decodeBoundary(await commandRegistry.invoke('runpane:sessions:create', [{ name: candidate, agent, launchCommand: '' }]), loopSessionSchema).session;
+      // A terminal tab, even with chat tabs on: loops send prompts only to terminals.
+      return decodeBoundary(await commandRegistry.invoke('runpane:sessions:create', [{ name: candidate, agent, launchCommand: '' }, { terminal: true }]), loopSessionSchema).session;
     } catch (error) {
+      // The Session exists though its agent did not start: use it, and the run starts the agent or says why not.
+      if (error instanceof PaneError && error.code === 'ERR_SESSION_START_FAILED') return getLoopSession(commandRegistry, candidate);
       if (attempt >= 9 || !/already exists/i.test(error instanceof Error ? error.message : String(error))) throw error;
     }
   }
@@ -214,10 +217,14 @@ function recoveredSession(session: LoopSession): Omit<LoopSessionRecovery, 'kind
   return { sessionId: session.id, sessionName: session.name };
 }
 
-/** What a Session loop run reads from Pane: the command each terminal last launched, if Pane launched one. */
+/** What a Session loop run reads from Pane: the command each terminal last launched, if Pane launched one, and which tabs are chat tabs. */
 export interface SessionRunContext {
   launchedCommand: (panelId: string) => string | undefined;
+  isChatTab: (panelId: string) => boolean;
 }
+
+/** Why a loop cannot use a Session whose agent runs in a chat tab. */
+const IN_CHAT_TAB = 'runs its agent in a chat tab, which loops cannot send prompts to yet';
 
 /** The words a launch error printed, as `panels wait` quotes them. */
 const PRINTED = /It printed: "(.+?)"\./;
@@ -236,14 +243,17 @@ async function sendSessionLoopRun(commandRegistry: PaneCommandRegistry, context:
   try {
     return { ...await sendToLoopSession(commandRegistry, context, session, loop.initialInput ?? ''), recovered };
   } catch (error) {
-    const done = recovered.kind === 'restored' ? `restored the archived Session ${session.name}` : `made a new Session, ${session.name}`;
-    throw new Error(`Pane ${done} for this run, but the prompt was not sent: ${error instanceof Error ? error.message : String(error)}`);
+    // Returned, not thrown, so the loop still points at a Session it made: the next run reuses it.
+    return { sessionId: null, recovered, warning: `When this run started, the prompt was not sent: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
 async function sendToLoopSession(commandRegistry: PaneCommandRegistry, context: SessionRunContext, session: LoopSession, prompt: string): Promise<LoopRunStart> {
   if (!isLoopAgent(session.agent)) throw new Error(`Session ${session.name} runs ${agentLabel(session.agent)}, which loops cannot run yet, so the prompt was not sent. Point the loop at a ${loopAgentNames()} Session.`);
   const panelId = session.panelIds[session.agent];
+  if (context.isChatTab(panelId)) {
+    return { sessionId: null, warning: `When this run started, Session ${session.name} ran its agent in a chat tab, which loops cannot send prompts to yet. The loop's prompt was not sent. Point the loop at a new Session, which runs its agent in a terminal tab.` };
+  }
   const { readiness } = decodeBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId, waitReady: true }]), panelResumeResultSchema);
   // Each warning is read later, so it says what was true when this run started.
   const held = (what: string, next: string) => ({ sessionId: null, warning: `When this run started, ${what}. The loop's prompt was not sent. ${next}` });
@@ -357,16 +367,8 @@ export async function prepareLoopSession(
   if (session.archived) {
     throw new PaneError('ERR_LOOP_INVALID', `Session ${session.name} is archived. Nothing was saved.`, 'Restore the Session first, or pick another one.');
   }
-  // An Agent Farm Session can already run its agent in a chat tab, which a loop cannot drive yet.
   const command = session.launchCommand?.trim() ?? '';
-  if (isLoopAgent(session.agent) && session.agent === loop.agent && isAgentFarmRunWords(tokenizeShellCommand(command, process.platform) ?? [])
-    && context.isChatTab(session.panelIds[session.agent])) {
-    throw new PaneError(
-      'ERR_LOOP_INVALID',
-      `Session ${session.name} runs its Agent Farm agent in a chat tab, which loops cannot send prompts to yet. Nothing was saved.`,
-      'Pick a Session whose agent runs in a terminal tab, or a new Session for this loop.',
-    );
-  }
+  if ((isLoopAgent(session.agent) && context.isChatTab(session.panelIds[session.agent])) || context.isChatTab(session.panelIds[loop.agent])) throw chatTabRefusal(session.name);
   // A loop's Session lives under Loops, never in the pinned list.
   if (session.isPinned) {
     await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId: session.id }, input: { isPinned: false, source: 'user' } }]);
@@ -378,6 +380,10 @@ export async function prepareLoopSession(
   // Changing the agent drops the old command, so the new agent launches its template.
   if (session.agent !== loop.agent) {
     await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId: session.id }, input: { agent: loop.agent, source: 'user' } }]);
+    // With chat tabs on, the switch can give the new agent a chat tab.
+    if (context.isChatTab(session.panelIds[loop.agent])) {
+      throw new PaneError('ERR_LOOP_INVALID', `Session ${session.name} now runs ${agentLabel(loop.agent)}, but it ${IN_CHAT_TAB}. The loop was not saved.`, 'Pick New Session for this loop: Pane makes one whose agent runs in a terminal tab.');
+    }
   } else if (command) {
     const unattended = unattendedLaunchCommand(session.name, command, loop.agent);
     if (unattended !== command) {
@@ -385,6 +391,10 @@ export async function prepareLoopSession(
     }
   }
   return session.id;
+}
+
+function chatTabRefusal(sessionName: string): PaneError {
+  return new PaneError('ERR_LOOP_INVALID', `Session ${sessionName} ${IN_CHAT_TAB}. Nothing was saved.`, 'Pick New Session for this loop: Pane makes one whose agent runs in a terminal tab.');
 }
 
 /** Archive an old run Pane the way `runpane panes archive` does. False when unfinished work (a busy agent, unsent input, or uncommitted or unpushed changes) blocked it. */

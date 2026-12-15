@@ -1934,6 +1934,17 @@ export class NotifyQueue extends EventEmitter {
     this.close(id, { state: 'expired', closed: { by: 'pane', reason, at: Date.now() } }, unavailable(reason), false);
   }
 
+  /**
+   * These tabs were put away while their Session's loops keep running: each open call is let go and
+   * its card keeps waiting, so the answer reaches the next run like any answer to a tab whose call ended.
+   */
+  letGoForPanels(panelIds: readonly string[]): void {
+    for (const entry of [...this.entries.values()]) {
+      const panelId = entry.item.source.panelId;
+      if (panelId && panelIds.includes(panelId) && isOpen(entry.item) && entry.waiter && !this.heldForMove(entry)) this.callEnded(entry);
+    }
+  }
+
   /** Whether a move holds this card: by its id, or because its asking tab is one a move is stopping. */
   private heldForMove(entry: Entry): boolean {
     if (entry.moveHold) return true;
