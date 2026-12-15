@@ -310,3 +310,130 @@ test('a fresh cache answers doctor without a request', async (t) => {
   assert.equal(npm.release.severity, undefined);
   assert.equal(pip.release.replace('source=pip', 'source=npm'), npm.releaseText);
 });
+
+test('fetchRelease always passes an AbortSignal timeout and cancels unread error bodies', async () => {
+  const { fetchRelease } = require(path.join(npmDist, 'releases.js'));
+  const original = global.fetch;
+  let seenSignal;
+  let cancelled = false;
+  global.fetch = async (_url, options) => {
+    seenSignal = options.signal;
+    return {
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      body: { cancel: async () => { cancelled = true; } },
+      json: async () => ({}),
+    };
+  };
+  try {
+    await assert.rejects(() => fetchRelease('latest'), /503 Service Unavailable/);
+    assert.ok(seenSignal instanceof AbortSignal, 'expected default AbortSignal timeout');
+    assert.equal(cancelled, true, 'expected error response body to be cancelled');
+  } finally {
+    global.fetch = original;
+  }
+});
+
+test('downloadToFile aborts on connect timeout and idle stalls', async (t) => {
+  const { downloadToFile } = require(path.join(npmDist, 'download.js'));
+  const directory = scratch(t);
+  const target = path.join(directory, 'artifact.bin');
+  const stalledTarget = path.join(directory, 'stalled.bin');
+  const original = global.fetch;
+  try {
+    global.fetch = async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason || new Error('Aborted')), { once: true });
+    });
+    await assert.rejects(
+      () => downloadToFile('https://example.test/pane.dmg', target, false, { connectTimeoutMs: 50, idleTimeoutMs: 50 }),
+      /Timed out connecting/,
+    );
+
+    let streamCancelled = false;
+    global.fetch = async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { get: () => null },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      }),
+    });
+    await assert.rejects(
+      () => downloadToFile('https://example.test/pane.dmg', stalledTarget, false, { connectTimeoutMs: 500, idleTimeoutMs: 50 }),
+      /Download stalled with no data/,
+    );
+    assert.equal(streamCancelled, true, 'expected stalled download stream reader to be cancelled');
+  } finally {
+    global.fetch = original;
+  }
+});
+
+test('invokeRemoteDaemon settles on premature response close and preserves earlier 401/403 refusal across fallback routes', async () => {
+  const http = require('node:http');
+  const { invokeRemoteDaemon } = require(path.join(npmDist, 'daemonClient.js'));
+  const { boundary } = require(path.join(npmDist, 'boundaryDecoder.js'));
+
+  // Route 1: sends headers then destroys socket mid-body -> must reject instead of hanging forever.
+  const dropServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+    res.write('{"ok":tr');
+    res.socket.destroy();
+  });
+  await new Promise((resolve) => dropServer.listen(0, '127.0.0.1', resolve));
+  const dropPort = dropServer.address().port;
+
+  // Route 2: returns 401 refusal; Route 3: unreachable port -> earlier 401 refusal must be preserved.
+  const authServer = http.createServer((_req, res) => {
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: { code: 'ERR_UNAUTHORIZED', message: 'bad token' } }));
+  });
+  await new Promise((resolve) => authServer.listen(0, '127.0.0.1', resolve));
+  const authPort = authServer.address().port;
+
+  const closedServer = http.createServer();
+  await new Promise((resolve) => closedServer.listen(0, '127.0.0.1', resolve));
+  const closedPort = closedServer.address().port;
+  await new Promise((resolve) => closedServer.close(resolve));
+
+  try {
+    await assert.rejects(
+      () => invokeRemoteDaemon(
+        { machine: 'drop-box', routes: [{ kind: 'lan', baseUrl: `http://127.0.0.1:${dropPort}` }] },
+        'runpane:machine:info',
+        [],
+        boundary.json,
+        Number.POSITIVE_INFINITY,
+      ),
+      /ERR_WORKSPACE_UNREACHABLE|closed|Lost the reply/,
+    );
+
+    await assert.rejects(
+      () => invokeRemoteDaemon(
+        {
+          machine: 'auth-box',
+          routes: [
+            { kind: 'lan', baseUrl: `http://127.0.0.1:${authPort}`, token: 'bad' },
+            { kind: 'relay', baseUrl: `http://127.0.0.1:${closedPort}`, token: 'bad' },
+          ],
+        },
+        'runpane:machine:info',
+        [],
+        boundary.json,
+        2_000,
+      ),
+      (err) => err.code === 'ERR_UNAUTHORIZED',
+    );
+  } finally {
+    dropServer.closeAllConnections();
+    authServer.closeAllConnections();
+    await new Promise((resolve) => dropServer.close(resolve));
+    await new Promise((resolve) => authServer.close(resolve));
+  }
+});

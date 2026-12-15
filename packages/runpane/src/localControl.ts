@@ -3520,7 +3520,11 @@ function isRetryableWatchError(error: Error): boolean {
   return error.code === 'ERR_RUNPANE_DAEMON_CLOSED'
     || error.code === 'ERR_RUNPANE_DAEMON_CONNECT_FAILED'
     || error.code === 'ERR_RUNPANE_DAEMON_TIMEOUT'
+    || error.code === 'ERR_WORKSPACE_UNREACHABLE'
+    || error.code === 'ERR_WORKSPACE_TIMEOUT'
     || error.code === 'ECONNREFUSED'
+    || error.code === 'ECONNRESET'
+    || error.code === 'EPIPE'
     || error.code === 'ENOENT';
 }
 
