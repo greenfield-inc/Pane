@@ -61,6 +61,9 @@ export function Files({ files, at, full, onAt, onFull, children, flow, width }: 
   const settled = useSharedValue(Platform.OS !== 'android');
   const onScroll = useAnimatedScrollHandler({
     onScroll: event => {
+      // A fold or turn gives the native list its new width before the files are laid out for it. These
+      // ones then end too soon, and the list is pulled back from the last of them: that is no swipe.
+      if (Math.abs(event.layoutMeasurement.width - width) > 1) return;
       x.value = event.contentOffset.x;
       if (Math.abs(event.contentOffset.x - start) < 1) settled.value = true;
     },

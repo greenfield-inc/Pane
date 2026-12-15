@@ -28,6 +28,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ colors: { background: 'paper' } }
 const { Files } = await import('./FileFlow');
 
 const SPACING = 300;
+const WIDTH = 320;
 const files: SessionFile[] = ['a', 'b', 'c'].map(name => ({ label: name, kind: 'page', path: `/w/${name}.html`, machine: 'Studio' }));
 const flow = { spacing: SPACING, width: 280, height: 500, scale: 0.8 };
 
@@ -37,7 +38,7 @@ function openOn(at = 2) {
   const opened: number[] = [];
   const scrolledTo: unknown[] = [];
   const box = miniReact.create();
-  const render = () => miniReact.render(box, () => Files({ ...now, full: false, onAt: index => opened.push(index), onFull: () => undefined, children: () => null, flow, width: 320 }));
+  const render = () => miniReact.render(box, () => Files({ ...now, full: false, onAt: index => opened.push(index), onFull: () => undefined, children: () => null, flow, width: WIDTH }));
   const list = () => {
     const element = render() as Drawn;
     // SAFETY: the ref is the component's own, set as a native view would.
@@ -45,7 +46,7 @@ function openOn(at = 2) {
     return element;
   };
   const view = list();
-  const handlers = view.props.onScroll as { onScroll: (event: { contentOffset: { x: number } }) => void; onBeginDrag: () => void };
+  const handlers = view.props.onScroll as { onScroll: (event: { contentOffset: { x: number }; layoutMeasurement: { width: number } }) => void; onBeginDrag: () => void };
   const settle = () => {
     for (const reaction of ui.reactions) {
       const now = reaction.read();
@@ -53,7 +54,8 @@ function openOn(at = 2) {
     }
   };
   settle();
-  const scroll = (x: number) => { handlers.onScroll({ contentOffset: { x } }); settle(); };
+  /** A scroll as the native list reports it, with how wide it is then. */
+  const scroll = (x: number, width = WIDTH) => { handlers.onScroll({ contentOffset: { x }, layoutMeasurement: { width } }); settle(); };
   /** The viewer draws again: another file open, or a longer list. */
   const draw = (next: Partial<typeof now>) => { Object.assign(now, next); return list(); };
   return { view, scroll, draw, drag: handlers.onBeginDrag, opened, scrolledTo };
@@ -81,6 +83,21 @@ it('takes a drag at once, though the list never reported its start', () => {
   const { drag, scroll, opened } = openOn();
   drag();
   scroll(SPACING);
+  expect(opened).toEqual([1]);
+});
+
+it.each(['android', 'ios'])('stays on the last file when a later fold widens the list under it, on %s', os => {
+  ui.os = os;
+  const { scroll, opened } = openOn();
+  // Stood at its start, as after an earlier fold, so a move counts.
+  scroll(SPACING * 2);
+  // The window opens to 600 while the files are still laid out for 320: the content ends sooner.
+  const pulledBack = WIDTH + SPACING * 2 - 600;
+  expect(Math.round(pulledBack / SPACING)).toBe(1);
+  scroll(pulledBack, 600);
+  expect(opened).toEqual([]);
+  // The list's own width, as the native side rounds it: a swipe still counts.
+  scroll(SPACING, WIDTH + 0.4);
   expect(opened).toEqual([1]);
 });
 
