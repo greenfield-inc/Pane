@@ -53,8 +53,11 @@ vi.mock('@/ui', async () => {
     ErrorState: ({ title }: { title: string }) => view(title), EmptyState: ({ testID }: { testID: string }) => view(testID),
     KeyboardAvoider: ({ testID, children }: { testID: string; children: ReactNode }) => view(testID, children),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
+    // The header's Chat and Approvals are the app's own control.
+    Segments: (await import('@/ui/Segments')).Segments,
   };
 });
+vi.mock('@/ui/Text', () => ({ Text: () => null }));
 vi.mock('@/ui/toast', () => ({ showToast: () => undefined }));
 vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined, useScreenJourney: () => undefined }));
 vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
@@ -77,6 +80,9 @@ vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { 
 vi.mock('@/features/app/goBack', () => ({ goBack: () => undefined }));
 vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
 vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
+// The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.
+vi.mock('@/features/approvals/tapGuard', async () => ({ TapGuard: (await import('react')).createContext(() => 0), useTapGuard: () => () => 0 }));
+vi.mock('@/features/approvals/undoInView', async () => ({ UndoFrame: await Shown() }));
 vi.mock('@/features/approvals/SessionApprovalsPill', () => ({ openSessionApproval: () => undefined }));
 vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('@/features/chatTab/ChatTabRows', () => ({ CHAT_LIST: {}, ChatRowsSkeleton: () => null }));
