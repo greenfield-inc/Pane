@@ -46,7 +46,7 @@ function openOn(at = 2) {
     return element;
   };
   const view = list();
-  const handlers = view.props.onScroll as { onScroll: (event: { contentOffset: { x: number }; layoutMeasurement: { width: number } }) => void; onBeginDrag: () => void };
+  const handlers = view.props.onScroll as { onScroll: (event: { contentOffset: { x: number }; layoutMeasurement: { width: number } }) => void; onBeginDrag: () => void; onEndDrag: () => void };
   const settle = () => {
     for (const reaction of ui.reactions) {
       const now = reaction.read();
@@ -56,9 +56,10 @@ function openOn(at = 2) {
   settle();
   /** A scroll as the native list reports it, with how wide it is then. */
   const scroll = (x: number, width = WIDTH) => { handlers.onScroll({ contentOffset: { x }, layoutMeasurement: { width } }); settle(); };
+  const layout = (width: number) => (view.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width } } });
   /** The viewer draws again: another file open, or a longer list. */
   const draw = (next: Partial<typeof now>) => { Object.assign(now, next); return list(); };
-  return { view, scroll, draw, drag: handlers.onBeginDrag, opened, scrolledTo };
+  return { view, scroll, draw, drag: handlers.onBeginDrag, drop: handlers.onEndDrag, layout, opened, scrolledTo };
 }
 const scrollTo = (to: unknown, into: unknown[]) => into.push(to);
 
@@ -99,6 +100,51 @@ it.each(['android', 'ios'])('stays on the last file when a later fold widens the
   // The list's own width, as the native side rounds it: a swipe still counts.
   scroll(SPACING, WIDTH + 0.4);
   expect(opened).toEqual([1]);
+});
+
+it('stands on the open file once a new list, placed at the width before a fold, has its own', () => {
+  ui.os = 'ios';
+  const { scroll, layout, opened, scrolledTo } = openOn();
+  // 143 wider than the files are laid out for, so the start is 143 short.
+  scroll(SPACING * 2 - 143, WIDTH + 143);
+  scrolledTo.length = 0;
+  layout(WIDTH + 143);
+  expect(scrolledTo).toEqual([]);
+  layout(WIDTH);
+  expect(scrolledTo).toEqual([{ x: SPACING * 2, animated: false }]);
+  // A layout that keeps the width moves nothing.
+  layout(WIDTH);
+  expect(scrolledTo).toHaveLength(1);
+  expect(opened).toEqual([]);
+});
+
+it.each(['android', 'ios'])('goes back to the open file when the window widens and narrows before a layout is reported, on %s', os => {
+  ui.os = os;
+  const { scroll, layout, drag, drop, opened, scrolledTo } = openOn(1);
+  layout(WIDTH);
+  scroll(SPACING);
+  drag();
+  scroll(SPACING * 2);
+  drop();
+  expect(opened).toEqual([2]);
+  scrolledTo.length = 0;
+  // Only the scroll at the wider width is ever told. It is the file swiped to that comes back, not the first.
+  scroll(WIDTH + SPACING * 2 - 600, 600);
+  expect(scrolledTo).toEqual([{ x: SPACING * 2, animated: false }]);
+  expect(opened).toEqual([2]);
+});
+
+it('leaves the list to a finger that holds it while the window changes', () => {
+  const { scroll, layout, drag, drop, scrolledTo } = openOn();
+  drag();
+  scroll(WIDTH + SPACING * 2 - 600, 600);
+  layout(600);
+  layout(WIDTH);
+  expect(scrolledTo).toEqual([]);
+  drop();
+  layout(600);
+  layout(WIDTH);
+  expect(scrolledTo).toHaveLength(1);
 });
 
 it('leaves iOS as it was: its start is never clamped', () => {

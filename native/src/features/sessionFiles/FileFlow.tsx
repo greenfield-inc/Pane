@@ -59,15 +59,27 @@ export function Files({ files, at, full, onAt, onFull, children, flow, width }: 
   // places as scrolls, which would open the file before the last one. Nothing counts as a move until
   // the list has stood where it opened, or the person drags it.
   const settled = useSharedValue(Platform.OS !== 'android');
+  const dragging = useSharedValue(false);
+  /** Back to the open file at once, unless a finger holds the list: letting go brings it to a file. */
+  const stand = () => {
+    if (!dragging.value) list.current?.scrollTo({ x: standing.current * spacing, animated: false });
+  };
+  /** Whether the list was last laid out at the width the files are. */
+  const fits = useRef(false);
   const onScroll = useAnimatedScrollHandler({
     onScroll: event => {
       // A fold or turn gives the native list its new width before the files are laid out for it. These
       // ones then end too soon, and the list is pulled back from the last of them: that is no swipe.
-      if (Math.abs(event.layoutMeasurement.width - width) > 1) return;
+      // It goes back from here too, as a width that returns at once is never reported as a layout.
+      if (Math.abs(event.layoutMeasurement.width - width) > 1) {
+        scheduleOnRN(stand);
+        return;
+      }
       x.value = event.contentOffset.x;
       if (Math.abs(event.contentOffset.x - start) < 1) settled.value = true;
     },
-    onBeginDrag: () => { settled.value = true; },
+    onBeginDrag: () => { settled.value = true; dragging.value = true; },
+    onEndDrag: () => { dragging.value = false; },
   });
   useAnimatedReaction(() => Math.round(x.value / spacing), (index, before) => {
     if (settled.value && before !== null && index !== before) scheduleOnRN(arrived, index);
@@ -102,6 +114,12 @@ export function Files({ files, at, full, onAt, onFull, children, flow, width }: 
       contentInsetAdjustmentBehavior="never"
       scrollEventThrottle={16}
       onScroll={onScroll}
+      // iOS can place a new list while it still has the width of the one before, short of its start.
+      onLayout={({ nativeEvent: { layout } }) => {
+        const fitted = fits.current;
+        fits.current = Math.abs(layout.width - width) <= 1;
+        if (fits.current && !fitted) stand();
+      }}
       // Once the content has its width, a clamped start goes back to the open file.
       onContentSizeChange={() => { if (!settled.value) list.current?.scrollTo({ x: start, animated: false }); }}
       style={styles.fill}
