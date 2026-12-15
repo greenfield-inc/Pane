@@ -78,6 +78,8 @@ export function Files({ files, at, full, onAt, onFull, children, flow, width }: 
     if (standing.current === at) return;
     standing.current = at;
     setZoomed(false);
+    // It has moved on from where it opened, so a list that grows later doesn't send it back there.
+    settled.value = true;
     list.current?.scrollTo({ x: at * spacing, animated: step && !reduceMotion });
   });
   useEffect(() => { follow(); }, [at, openKey]);

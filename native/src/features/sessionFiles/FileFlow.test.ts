@@ -31,12 +31,13 @@ const SPACING = 300;
 const files: SessionFile[] = ['a', 'b', 'c'].map(name => ({ label: name, kind: 'page', path: `/w/${name}.html`, machine: 'Studio' }));
 const flow = { spacing: SPACING, width: 280, height: 500, scale: 0.8 };
 
-/** The flow opened on the last file, as after a fold; returns its scroll view, a scroll and the files it opened. */
-function openOnLast() {
+/** The flow opened on file `at`, the last one as after a fold; returns its scroll view, a scroll, a step from outside and the files it opened. */
+function openOn(at = 2) {
+  const now = { at, files };
   const opened: number[] = [];
   const scrolledTo: unknown[] = [];
   const box = miniReact.create();
-  const render = () => miniReact.render(box, () => Files({ files, at: 2, full: false, onAt: index => opened.push(index), onFull: () => undefined, children: () => null, flow, width: 320 }));
+  const render = () => miniReact.render(box, () => Files({ ...now, full: false, onAt: index => opened.push(index), onFull: () => undefined, children: () => null, flow, width: 320 }));
   const list = () => {
     const element = render() as Drawn;
     // SAFETY: the ref is the component's own, set as a native view would.
@@ -53,14 +54,16 @@ function openOnLast() {
   };
   settle();
   const scroll = (x: number) => { handlers.onScroll({ contentOffset: { x } }); settle(); };
-  return { view, scroll, drag: handlers.onBeginDrag, opened, scrolledTo };
+  /** The viewer draws again: another file open, or a longer list. */
+  const draw = (next: Partial<typeof now>) => { Object.assign(now, next); return list(); };
+  return { view, scroll, draw, drag: handlers.onBeginDrag, opened, scrolledTo };
 }
 const scrollTo = (to: unknown, into: unknown[]) => into.push(to);
 
 beforeEach(() => { ui.reactions = []; ui.os = 'android'; });
 
 it('stays on the last file when Android clamps the new list’s start, and goes back to it', () => {
-  const { view, scroll, opened, scrolledTo } = openOnLast();
+  const { view, scroll, opened, scrolledTo } = openOn();
   // The content has no width yet: Android reports the offset clamped to the file before.
   scroll(SPACING);
   scroll(SPACING * 1.4);
@@ -75,7 +78,7 @@ it('stays on the last file when Android clamps the new list’s start, and goes 
 });
 
 it('takes a drag at once, though the list never reported its start', () => {
-  const { drag, scroll, opened } = openOnLast();
+  const { drag, scroll, opened } = openOn();
   drag();
   scroll(SPACING);
   expect(opened).toEqual([1]);
@@ -83,9 +86,20 @@ it('takes a drag at once, though the list never reported its start', () => {
 
 it('leaves iOS as it was: its start is never clamped', () => {
   ui.os = 'ios';
-  const { view, scroll, opened, scrolledTo } = openOnLast();
+  const { view, scroll, opened, scrolledTo } = openOn();
   scroll(SPACING);
   expect(opened).toEqual([1]);
   (view.props.onContentSizeChange as () => void)();
   expect(scrolledTo).toEqual([]);
+});
+
+it('stays on a file stepped to without a drag when the list then grows', () => {
+  // TalkBack on "2 / 3" or a controller; Android never reported the start.
+  const { draw, scroll, opened, scrolledTo } = openOn(0);
+  draw({ at: 1 });
+  scroll(SPACING);
+  const grown = draw({ files: [...files, { label: 'd', kind: 'page', path: '/w/d.html', machine: 'Studio' }] });
+  (grown.props.onContentSizeChange as () => void)();
+  expect(scrolledTo).toEqual([{ x: SPACING, animated: true }]);
+  expect(opened).toEqual([]);
 });
