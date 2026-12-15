@@ -317,6 +317,35 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await shot(page, 'j7-slow-give-back');
     await expect.soft(chat).toBeFocused();
     expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe(fieldBefore);
+
+    // J8: the agent's editing chords act on its page, never on the draft the person is typing.
+    await chat.click();
+    await chat.fill('');
+    const draft = 'mydraftstayswholewhiletheagenteditsitsownfield';
+    const typingDraft = personTypes(app, draft);
+    const name = ['--ref', refIn(form, 'textbox "Name"')];
+    await browser(pane, agent, 'type', [...shown, ...name, '--text', 'replaceme']);
+    await browser(pane, agent, 'press', [...shown, ...name, '--key', 'Meta+A']);
+    await browser(pane, agent, 'press', [...shown, '--key', 'x']);
+    expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe('x');
+    await browser(pane, agent, 'press', [...shown, '--key', 'Meta+Z']);
+    expect.soft((await browser(pane, agent, 'evaluate', field)).value).not.toBe('x');
+    // Copying would replace the clipboard of whoever runs this on their own computer.
+    if (process.env.CI) {
+      const chord = async (key: string) => { await browser(pane, agent, 'press', [...shown, ...name, '--key', key]); };
+      await browser(pane, agent, 'evaluate', [...shown, '--expression', 'document.getElementById("name").value = "ab"; true']);
+      for (const key of ['Meta+A', 'Meta+C', 'End', 'Meta+V']) await chord(key);
+      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe('abab');
+      for (const key of ['Meta+A', 'Meta+X']) await chord(key);
+      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe('');
+      for (const key of process.platform === 'darwin' ? ['Meta+V'] : ['Control+V', 'Control+A', 'Control+C', 'End', 'Control+V']) await chord(key);
+      expect.soft((await browser(pane, agent, 'evaluate', field)).value).toBe(process.platform === 'darwin' ? 'abab' : 'abababab');
+    }
+    await typingDraft;
+    await page.waitForTimeout(300);
+    await shot(page, 'j8-agent-edits-its-page');
+    await expect.soft(chat).toHaveValue(draft);
+    await expect.soft(chat).toBeFocused();
   } finally {
     for (const child of waiting) child.kill();
     await app.close().catch(() => undefined);
