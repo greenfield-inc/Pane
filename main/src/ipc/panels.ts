@@ -627,9 +627,9 @@ export function registerPanelHandlers(
       if (panel?.type === 'terminal') {
         await terminalPanelManager.destroyTerminal(panelId, { saveState: false });
       }
-      if (panel?.type === 'chat') await getChatTabManager().close(panelId);
-
-      await panelManager.deletePanel(panelId);
+      const remove = () => panelManager.deletePanel(panelId);
+      if (panel?.type === 'chat') await getChatTabManager().close(panelId, remove);
+      else await remove();
       if (panel && pausedPane) terminalPanelManager.emit('pause-changed', { panelIds: [], paneIds: [panel.sessionId], paused: false });
       return { success: true };
     } catch (error) {

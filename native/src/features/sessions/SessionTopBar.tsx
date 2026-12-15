@@ -38,8 +38,7 @@ export interface SessionTopBarProps {
   sessionId: string;
   /** Null while another of the Session's tabs shows. */
   segment: SessionSegment | null;
-  /** Absent until the Session is read: the control then only shows. */
-  onSegment?: (segment: SessionSegment) => void;
+  onSegment: (segment: SessionSegment) => void;
   /** Every tab but the chat, for the ••• menu. */
   tabs?: readonly ToolPanel[];
   /** The one of them that shows. */

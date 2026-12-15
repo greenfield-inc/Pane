@@ -308,7 +308,7 @@ export class ChatTabViewer {
       if (this.loading !== loading) return;
       const live = this.state.view;
       // A read from an older generation must not overwrite a newer live conversation; fetch the new one instead.
-      if (live && view.generation < live.generation) {
+      if (live && view.generation < live.generation && this.liveViewSeq !== liveAtRead) {
         this.pending = [];
         this.resyncNeeded = true;
         return;
@@ -528,6 +528,12 @@ export class ChatTabViewerRegistry {
     if (!viewer) { viewer = new ChatTabViewer(client, panelId); panels.set(panelId, viewer); }
     else viewer.rebind(client);
     return viewer;
+  }
+
+  /** Drops a removed host's viewers, with their drafts and unconfirmed sends. */
+  forget(hostId: string): void {
+    for (const viewer of this.hosts.get(hostId)?.values() ?? []) viewer.onDraftChange = undefined;
+    this.hosts.delete(hostId);
   }
 }
 

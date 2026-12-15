@@ -89,7 +89,8 @@ function heardLive(panelId: string, generation: number, revision: number): void 
 function readForLive(machineId: string, sessionId: string, panelId: string): Promise<void> | undefined {
   const key = remoteSessionKey(machineId, sessionId);
   const pending = hostReads.get(key);
-  if (pending) return pending.then(() => undefined);
+  // One begun before a new run was heard (a restart or clear there) answers the old run: read once more.
+  if (pending) return pending.then(() => (liveRevisions.get(panelId)?.generation ?? 0) > (heldGeneration(machineId, panelId) ?? 0) ? readForLive(machineId, sessionId, panelId) : undefined);
   if ((readStartSeq.get(key) ?? -1) > (heardAtSeq.get(panelId) ?? 0)) return undefined;
   readStartSeq.set(key, heardSeq + 1);
   return readRemoteSession(machineId, sessionId).then(() => undefined);

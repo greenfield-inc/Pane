@@ -6,7 +6,7 @@ import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } fr
 import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand, openCodeSessionLaunchError } from './agents/opencodeLaunch';
-import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
+import { prepareSessionWorkspace, sessionInstructionsNow, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -347,42 +347,22 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /**
-   * T-39: rewrites Pane's section of every open Session folder's AGENTS.md, so turning To-dos on or off
-   * reaches Sessions already open. Only the marked section changes; the person's own lines stay.
+   * Rewrites Pane's section of every open Session folder's AGENTS.md, so a changed setting reaches
+   * Sessions already open. Only the marked section changes; the person's own lines stay. `only` picks
+   * which folders by what their AGENTS.md says now.
    */
-  async refreshSessionInstructions(): Promise<void> {
+  async refreshSessionInstructions(only?: (instructions: string) => boolean): Promise<void> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       for (const record of this.store.read().sessions) {
         if (record.archived === true) continue;
         try {
+          if (only && !only(sessionInstructionsNow(record.id))) continue;
           prepareSessionWorkspace(record.id, record.profile, record);
         } catch (error) {
           console.warn(`[Sessions] Could not rewrite the instructions in Session ${record.id}'s folder:`, error);
         }
       }
-    });
-  }
-
-  /**
-   * To-dos (T-7): a to-do's Session made before Sessions carried `todoNumber` gets it here, at startup,
-   * so every Session list hides it from its first read instead of waiting for the to-dos snapshot.
-   */
-  async markTodoSessions(links: ReadonlyArray<{ sessionId: string; todoNumber: number }>): Promise<void> {
-    await withLock('orchestration-sessions', async () => {
-      await this.ensureInitializedUnlocked();
-      const data = this.store.read();
-      const numbers = new Map(links.map(link => [link.sessionId, link.todoNumber]));
-      const marked: string[] = [];
-      const sessions = data.sessions.map(session => {
-        const todoNumber = numbers.get(session.id);
-        if (todoNumber === undefined || session.todoNumber !== undefined) return session;
-        marked.push(session.id);
-        return { ...session, todoNumber };
-      });
-      if (!marked.length) return;
-      this.store.write({ ...data, sessions });
-      for (const sessionId of marked) this.emit('changed', { sessionId, kind: 'updated' });
     });
   }
 
@@ -433,7 +413,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       // A client opening its view: last used only, so other clients on this Session stay put.
       await panelManager.rememberActivePanel(internalSession.id, panel.id);
       return {
-        session: clone(record),
+        session: withoutTodoNumber(clone(record)),
         internalSession,
         panel,
         agent: record.agent,
@@ -461,7 +441,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const panel = panelManager.getPanel(record.panelIds[record.agent]);
       if (!internalSession || !panel || panel.sessionId !== internalSession.id) return null;
       return {
-        session: clone(record),
+        session: withoutTodoNumber(clone(record)),
         internalSession,
         panel,
         agent: record.agent,
@@ -1560,7 +1540,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         ? { ...cloneReport(record.report), freshness: isReportCurrent(record) ? 'current' as const : 'stale' as const }
         : undefined;
       const result: OrchestrationSessionOverview = {
-        session: clone(record),
+        session: withoutTodoNumber(clone(record)),
         status,
         panes,
         // Stable sort keeps later-recorded activity first when timestamps tie.
@@ -1745,7 +1725,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   private withComputed<Session extends OrchestrationSessionSummary>(stored: Session): Session {
     // The transcript cursors name host files and conversations: they stay in the host's store (review #1764 F-3).
-    const { replyCursors: _hostOnly, ...rest } = stored;
+    const { replyCursors: _hostOnly, ...rest } = withoutTodoNumber(stored);
     // SAFETY: Only the optional host-only field was removed.
     const record = rest as Session;
     const profile = record.agentProfile;
@@ -2646,7 +2626,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     const internalSession = this.sessionManager.getSession(record.internalSessionId);
     if (!internalSession) throw new Error(`Session ${record.id} internal terminal session is missing`);
     return {
-      session: clone(record),
+      session: withoutTodoNumber(clone(record)),
       internalSession,
       panel,
       agent: record.agent,
@@ -3006,6 +2986,17 @@ function summaryOf(record: OrchestrationSessionRecord): OrchestrationSessionSumm
   for (const field of ORCHESTRATION_SESSION_DETAIL_FIELDS) delete summary[field];
   // SAFETY: Every field but the detail fields came from a whole record, and those were just removed.
   return clone(summary as OrchestrationSessionSummary);
+}
+
+/**
+ * A Session as every reader gets it. To-dos is removed, and released apps and phones hide a Session
+ * that carries a to-do's number, so the number stays in the store: an older Pane opening the same
+ * data still finds it there.
+ */
+function withoutTodoNumber<Session extends OrchestrationSessionSummary>(record: Session): Session {
+  const { todoNumber: _stored, ...rest } = record;
+  // SAFETY: Only the optional field was removed.
+  return rest as Session;
 }
 
 function clone<Value>(value: Value): Value {

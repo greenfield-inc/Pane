@@ -432,9 +432,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
   // Nothing starts selected, recommended or not (D-385): only the person's own picks show.
   const reply = useApprovalReply(item);
   const { picks, text } = reply;
-  // Files sent with the reply (T-152), copied to the asking Pane as a chat's are.
-  const activeMachineId = useAllMachinesStore((state) => state.entries.find((entry) => entry.active)?.id ?? LOCAL_MACHINE_ID);
-  const attachTarget = replyAttachTarget(item, activeMachineId);
+  // Files sent with the reply (T-152), copied to the asking Pane on its machine as a chat's are.
+  const attachTarget = replyAttachTarget(item);
   const canAttach = 'paneId' in attachTarget;
   const attach = useReplyAttachments(item.id, attachTarget);
   const { dropProps, overlay: dropOverlay } = useReplyDrop(attach, canAttach);

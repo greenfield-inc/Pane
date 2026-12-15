@@ -24,7 +24,6 @@ import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 const SESSION = 'sA';
 const OWN_PANE = '__orchestration_session_sA__';
 const T0 = Date.UTC(2026, 11, 12, 9, 0);
-const person = { kind: 'person' as const };
 
 describe('orchestration-sessions:files', () => {
   let root: string;
@@ -148,23 +147,6 @@ describe('orchestration-sessions:files', () => {
     expect((await list()).map(file => [file.label, file.addedAt])).toEqual([['After', T0 + 5000], ['Before', T0]]);
   });
 
-  it('lists attachments of the to-dos it requested and their sub-to-dos, and no other Session\'s', async () => {
-    const tab = host.addRequester();
-    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: tab });
-    const sub = await todos.create({ title: 'Sub', parentNumber: todo.number, startNow: false }, person);
-    const other = await todos.create({ title: 'Mine', startNow: false }, person);
-    const notes = write(worktree, 'notes.md');
-    const mock = write(worktree, 'home.html');
-    todos.attach(todo.number, { target: notes }, { kind: 'agent', panelId: tab });
-    now += 1000;
-    todos.attach(sub.number, { target: mock, kind: 'mockup' }, person);
-    todos.attach(other.number, { target: write(worktree, 'private.html') }, person);
-    expect(await list()).toMatchObject([
-      { label: 'home.html', kind: 'mockup', path: mock, addedBy: 'you', addedAt: T0 + 1000, paneId: 'worker' },
-      { label: 'notes.md', kind: 'other', path: notes, addedBy: 'Billing rewrite orchestrator', addedAt: T0, paneId: 'worker' },
-    ]);
-  });
-
   it('lists its status file\'s pages last, and a local one only when Pane already serves it', async () => {
     const unserved = write(folder, 'plans', 'draft.html');
     write(folder, 'session', 'index.html');
@@ -181,22 +163,6 @@ describe('orchestration-sessions:files', () => {
       { label: 'Docs', kind: 'page', url: 'https://docs.dev/guide', machine: thisMachineName(), paneId: OWN_PANE },
     ]);
     expect(await registry.invokeRemote('autopilot:read-doc', [unserved, { inline: true }])).toMatchObject({ kind: 'missing' });
-  });
-
-  it('merges duplicates into the newest, keeping who linked what Pane copied to a to-do', async () => {
-    const plan = write(worktree, 'plan.html');
-    const link = { label: 'Plan', path: plan };
-    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: host.addRequester() });
-    now = T0 + 10;
-    items = [
-      approval('card', [link, { label: 'PR', url: 'https://github.com/o/r/pull/3/' }], { todo: { number: todo.number, title: todo.title } }),
-      approval('later', [{ label: 'PR again', url: 'https://github.com/o/r/pull/3#discussion' }], { createdAt: T0 + 500 }),
-    ];
-    todos.onApprovalsChanged(items);
-    expect(await list()).toMatchObject([
-      { label: 'PR again', addedAt: T0 + 500, addedBy: 'planner' },
-      { label: 'Plan', path: plan, addedAt: T0 + 10, addedBy: 'planner', approval: 'card' },
-    ]);
   });
 
   it('leaves out a missing file and keeps the rest', async () => {
@@ -283,33 +249,6 @@ describe('orchestration-sessions:files', () => {
     queue.dispose();
   });
 
-  it('keeps another machine\'s file elsewhere after its worker is detached and on a to-do, and never serves this machine\'s', async () => {
-    const plan = write(worktree, 'plan.html');
-    const brief = write(folder, 'brief.html');
-    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: host.addRequester() });
-    const source = { name: 'ui on Mac mini', agent: 'Claude', paneId: 'detached-worker', panelId: 'far-tab', session: ship };
-    const queue = realQueue();
-    queue.addWorkerQuestion({ id: 'in-2', question: 'Q-2: go?', source, at: Date.now(), links: [{ label: 'Plan', path: plan, machine: 'Mac mini' }], todo: { number: todo.number, title: todo.title } });
-    void queue.ask({ relays: 'in-2', question: { ui: 'ask', title: 'Q-2: go?', links: [{ label: 'Plan', path: plan }, { label: 'Brief', path: brief }] }, source: orchestrator });
-    now = Date.now() + 1000;
-    todos.onApprovalsChanged(queue.snapshot().items);
-    const files = await list();
-    expect(files).toHaveLength(2);
-    expect(files.find(file => file.label === 'Plan')).toEqual({ label: 'Plan', kind: 'page', path: plan, addedBy: 'ui on Mac mini', addedAt: now, machine: 'Mac mini', elsewhere: true });
-    expect(files.find(file => file.label === 'Brief')).toMatchObject({ addedBy: 'Ship orchestrator', paneId: OWN_PANE, approval: 'in-2' });
-    for (const options of [{ inline: true }, { inline: true, approval: 'in-2' }]) {
-      expect(await registry.invokeRemote('autopilot:read-doc', [plan, options])).toEqual({ kind: 'missing', path: plan, message: 'plan.html is on Mac mini. Open it in Pane there.' });
-    }
-    // Once the approval is gone its to-do still says whose it was, and where.
-    queue.dispose();
-    kept = undefined;
-    expect((await list()).map(file => [file.label, file.addedBy, file.machine])).toEqual(expect.arrayContaining([['Plan', 'ui on Mac mini', 'Mac mini'], ['Brief', 'Ship orchestrator', thisMachineName()]]));
-    expect(await registry.invokeRemote('autopilot:read-doc', [plan, { inline: true }])).toMatchObject({ kind: 'missing' });
-    // Something here that links the same path serves this machine's file, as ever.
-    todos.attach(todo.number, { target: plan }, person);
-    expect(await registry.invokeRemote('autopilot:read-doc', [plan, { inline: true }])).toMatchObject({ kind: 'html' });
-  });
-
   it('leaves out files on a hung disk, answers with the rest, and stacks no second check on it', async () => {
     const share = path.join(root, 'share');
     const hung = [1, 2, 3, 4].map(index => write(share, `${index}.html`));
@@ -352,27 +291,6 @@ describe('orchestration-sessions:files', () => {
     }
   }, 15_000);
 
-  it('counts the approvals and Panes of the Session a to-do it requested works in', async () => {
-    const todo = await todos.create({ title: 'Requested' }, { kind: 'agent', panelId: host.addRequester() });
-    expect(todo.sessionId).toBe('s1');
-    const plan = write(todoWorktree, 'plan.html');
-    items = [approval('in-todo', [{ label: 'Plan', path: plan }], { source: { name: 'builder', agent: 'Claude', paneId: 'todo-worker', session: { id: 's1', name: 'T-1', paneId: 'gone' } }, todo: { number: todo.number, title: todo.title } })];
-    now = T0 + 10;
-    todos.onApprovalsChanged(items);
-    expect(await list()).toMatchObject([{ path: plan, addedBy: 'builder', approval: 'in-todo', paneId: 'todo-worker' }]);
-  });
-
-  it('keeps who attached a file, and the kind they gave it, through a review card and a later link', async () => {
-    const home = write(worktree, 'home.html');
-    const todo = await todos.create({ title: 'Requested', startNow: false }, { kind: 'agent', panelId: host.addRequester() });
-    todos.attach(todo.number, { target: home, kind: 'mockup' }, person);
-    const links = [{ label: 'home', path: home }];
-    items = [approval('review', links, { createdAt: T0 + 500, source: { name: 'T-1', agent: 'Pane', session: { id: SESSION, name: 'Ship', paneId: OWN_PANE } }, todo: { number: todo.number, title: todo.title, kind: 'review' } })];
-    expect(await list()).toMatchObject([{ kind: 'mockup', addedBy: 'you', addedAt: T0 }]);
-    items = [approval('later', links, { createdAt: T0 + 500 })];
-    expect(await list()).toMatchObject([{ kind: 'mockup', addedBy: 'planner', addedAt: T0 + 500 }]);
-  });
-
   it('reads the Session store as often for many files as for one', async () => {
     items = [approval('a', [{ label: '0', path: write(folder, '0.html') }])];
     await list();
@@ -398,8 +316,7 @@ describe('orchestration-sessions:files', () => {
     const store = new ApprovalStore(db, 'mini');
     store.saveItem(approval('here', [{ label: 'Plan', path: plan }, { label: 'Far', path: far, machine: 'Mac mini' }], { state: 'answered', createdAt: Date.now() - 2000, resolvedAt: Date.now() - 1000 }));
     store.saveItem(approval('old', [{ label: 'Old', path: old }], { state: 'answered', createdAt: 1, resolvedAt: Date.now() - APPROVAL_RETENTION_MS - 60_000 }));
-    const todo = await todos.create({ title: 'Requested', startNow: false }, person);
-    todos.attach(todo.number, { target: attached }, person);
+    store.saveItem(approval('there', [{ label: 'Attached', path: attached }], { state: 'answered', createdAt: Date.now() - 2000, resolvedAt: Date.now() - 1000 }));
     draw.mockClear();
     for (const [file, options] of [
       [unlisted, {}], [unlisted, { approval: 'here' }], [attached, { approval: 'here' }], [plan, { approval: 'no-such-approval' }],

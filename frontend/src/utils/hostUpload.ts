@@ -1,5 +1,7 @@
 import { formatTimeLeft, uploadToHost, type UploadFile, type UploadInvoke, type UploadProgress } from '../../../shared/chunkedUpload';
 import { bytesToBase64 } from '../../../shared/utils/base64';
+import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
+import type { MachineUploadChannel } from '../../../shared/types/machineConnections';
 
 export interface HostUploadOptions {
   invoke: UploadInvoke;
@@ -18,6 +20,15 @@ export interface HostUploadOptions {
  */
 export function uploadFileToHost({ invoke, file, sessionId, keepName, signal, onProgress }: HostUploadOptions): Promise<string> {
   return uploadToHost({ invoke, file: browserUploadFile(file), sessionId, uploadId: createUploadId(), keepName, signal, onProgress });
+}
+
+/**
+ * The upload calls sent to one saved machine (or this computer) through All machines' connection
+ * (`machines:run`), whichever machine the window shows.
+ */
+export function uploadToMachine(machineId: string): UploadInvoke {
+  // SAFETY: with `keepName`, which every caller passes, `uploadToHost` calls only MACHINE_UPLOAD_CHANNELS; main refuses any other channel before sending.
+  return async (channel, args) => (await window.electronAPI.machines.run(machineId, { type: 'upload', channel: channel as MachineUploadChannel, args })).data as JsonValue | undefined;
 }
 
 /** Desktop has no quick MD5 of a large file; size and offsets guard the upload, and TLS the bytes. */

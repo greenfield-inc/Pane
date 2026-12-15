@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { AgentMessageRecord, RunpaneMessageShowResult, RunpaneMessageWaitResult, RunpaneReplyResult } from '../shared/types/agentMessages';
 import { boundary, type BoundarySchema } from '../packages/runpane/src/boundaryDecoder';
 import { invokeDaemon } from '../packages/runpane/src/daemonClient';
-import { createSession, json, setup, shot, transcript, type SessionRef } from './todosHarness';
+import { createSession, json, setup, shot, transcript, type SessionRef } from './scriptedChatHarness';
 
 // Agent-to-agent messages (T-104) in a real, isolated Pane (D-288). Both Sessions' orchestrators are chat tabs
 // running the scripted ACP agent, which echoes what it is sent; each runpane call runs as one of those tabs.
@@ -34,9 +34,9 @@ async function asTab<T>(paneDir: string, from: SessionRef, channel: string, requ
   }
 }
 
-/** Opens a Session's chat and captures it, with the runpane output beside it, when TODOS_SHOTS_DIR names a folder. */
+/** Opens a Session's chat and captures it, with the runpane output beside it, when AGENT_MESSAGES_SHOTS_DIR names a folder. */
 async function evidence(page: Page, session: SessionRef, name: string, text: string): Promise<void> {
-  const folder = process.env.TODOS_SHOTS_DIR;
+  const folder = process.env.AGENT_MESSAGES_SHOTS_DIR;
   if (!folder) return;
   await page.getByTestId(`orchestration-session-${session.id}`).click();
   await page.waitForTimeout(1_000);

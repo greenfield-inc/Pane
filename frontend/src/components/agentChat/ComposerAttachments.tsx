@@ -6,9 +6,8 @@ import type { AgentChatSend } from '../../../../shared/types/agentChat';
 import { describeUpload } from '../../utils/hostUpload';
 import { ComposerTooltip } from './ComposerTooltip';
 
-/** A small preview of an attached image, read from the dropped or pasted file itself. */
-function ImagePreview() {
-  const file = useAuiState(state => state.attachment.file);
+/** A small preview of an attached image, read from the dropped or pasted file itself (the approval reply box shows the same). */
+export function ImagePreview({ file }: { file?: File }) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
     if (!file) return;
@@ -17,6 +16,10 @@ function ImagePreview() {
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
   return url ? <img className="chat-attachment-preview" src={url} alt="" /> : <span className="chat-attachment-icon" aria-hidden><ImageIcon /></span>;
+}
+
+function ComposerImagePreview() {
+  return <ImagePreview file={useAuiState(state => state.attachment.file)} />;
 }
 
 /** How each file's copy to the chat's machine is going, by attachment id. */
@@ -30,7 +33,7 @@ function Attachment() {
   const copying = useAuiState(state => state.attachment.status.type === 'running');
   const progress = useContext(CopyProgressContext)?.get(id);
   return <AttachmentPrimitive.Root className="chat-attachment" data-kind={kind} aria-busy={copying}>
-    {kind === 'image' ? <ImagePreview /> : <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>}
+    {kind === 'image' ? <ComposerImagePreview /> : <span className="chat-attachment-icon" aria-hidden>{copying ? <LoaderCircle className="chat-spin" /> : <FileText />}</span>}
     <ComposerTooltip content={name}><span className="chat-attachment-name">{name}</span></ComposerTooltip>
     {copying && <span className="chat-attachment-status" title={progress ? `Copying ${describeUpload(progress)}` : 'Copying'}>{progress ? describeUpload(progress, { short: true }) : '0%'}</span>}
     <ComposerTooltip content={`Remove ${name}`}>
