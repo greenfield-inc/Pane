@@ -52,6 +52,7 @@ import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
 import { openPaneTarget } from '../terminal/openPaneLink';
 import { Button } from '../ui/Button';
+import { Dropdown } from '../ui/Dropdown';
 import { Input, Textarea } from '../ui/Input';
 import { Toggle } from '../ui/Toggle';
 import { ComposerTooltip } from '../agentChat/ComposerTooltip';
@@ -234,6 +235,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
+  const [runOnOpen, setRunOnOpen] = useState(false);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   // Already open, the + beside Sessions switches the page to a Session and keeps the draft.
   useEffect(() => {
@@ -263,7 +265,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const creating = useRef(false);
   // Read by the window's Esc, which outlives a render.
   const escapeBlocked = useRef(false);
-  useEffect(() => { escapeBlocked.current = busy || branchDropdownOpen; }, [busy, branchDropdownOpen]);
+  useEffect(() => { escapeBlocked.current = busy || branchDropdownOpen || runOnOpen; }, [busy, branchDropdownOpen, runOnOpen]);
 
   // The page covers whatever the main area showed; going anywhere else from the sidebar leaves it.
   useEffect(() => {
@@ -374,7 +376,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         : null;
   // Model: a profile decides its own, so only plain Claude or Codex shows one (T-63 build 17, item 2).
   const shownModel = to && !to.profileRef ? agentConfig(to.agent)?.chat?.profileModel : undefined;
-  // The last few Sessions, under the composer; one that belongs to a to-do is shown with it, not here.
+  // The last few Sessions, under the composer.
   const sessionList = useOrchestrationSessionStore(state => state.sessions);
   const recents = useMemo(() => recentSessions(sessionList), [sessionList]);
   const [name, setName] = useState('');
@@ -565,26 +567,26 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   );
 
   // Run on, as a quiet text chip under the composer (like Claude's "Project or folder"); Enter on it creates the Session.
+  const machineNote = (candidate: NewMachine) => candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
   const runOn = (
-    <label className="composer-picker relative inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-interactive">
-      <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
-      <select
-        aria-label="Run on"
-        title="Run on"
-        data-testid="create-new-run-on"
-        value={machine?.id ?? ''}
-        disabled={busy}
-        onChange={event => { setPickedId(event.target.value); setError(null); }}
-        onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
-        className="h-full min-w-0 max-w-[18rem] cursor-pointer appearance-none truncate rounded-lg border-0 bg-transparent pl-7 pr-7 text-[13px] text-inherit focus:outline-none"
-      >
-        {orderedMachines.map(candidate => {
-          const note = candidate.current ? ' (this computer)' : candidate.status === 'offline' ? ' (offline)' : candidate.status === 'connecting' ? ' (connecting)' : '';
-          return <option key={candidate.id} value={candidate.id} disabled={!candidate.current && candidate.status !== 'online'}>{candidate.name}{note}</option>;
-        })}
-      </select>
-      <ChevronDown className="composer-chevron pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
-    </label>
+    <Dropdown className="composer-picker min-w-0" position="bottom-left" width="auto" menuLabel="Run on" selectedMark="check"
+      menuClassName="min-w-[14rem] max-w-[24rem]" onOpenChange={setRunOnOpen}
+      selectedId={machine?.id}
+      items={orderedMachines.map(candidate => ({
+        id: candidate.id,
+        label: `${candidate.name}${machineNote(candidate)}`,
+        disabled: !candidate.current && candidate.status !== 'online',
+        onClick: () => { setPickedId(candidate.id); setError(null); },
+      }))}
+      trigger={
+        <button type="button" aria-label="Run on" title="Run on" data-testid="create-new-run-on" disabled={busy}
+          onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
+          className="relative inline-flex h-8 min-w-0 max-w-[18rem] items-center rounded-lg pl-7 pr-7 text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive aria-expanded:bg-surface-hover aria-expanded:text-text-primary">
+          <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
+          <span className="truncate">{machine ? `${machine.name}${machineNote(machine)}` : ''}</span>
+          <ChevronDown className="composer-chevron pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      } />
   );
 
   // A Pane uses the primary button. A Session sends from the composer.
@@ -826,7 +828,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Esc leaves the page, unless an open list or menu takes it first, or a create is under way.
   const onPageKeyDown = (event: ReactKeyboardEvent) => {
     // To stops the Esc that closes its list, so a quick second Esc reaches here at once.
-    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || runOnOpen) return;
     event.preventDefault();
     onClose();
   };

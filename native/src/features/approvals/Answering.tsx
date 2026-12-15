@@ -25,12 +25,16 @@ interface Answering {
 
 const Context = createContext<Answering | null>(null);
 
-/** Around a Session's tabs, so an answer being typed is still being typed after a look at the chat. */
+/**
+ * Around a Session's tabs, so an answer being typed is still being typed after a look at the chat. Inside
+ * another one it adds nothing: the Session's screen has one from before the Session is read.
+ */
 export function AnsweringProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<AnswerTarget | null>(null);
   const { live } = useConnectionPresence();
   const [wanted, setWanted] = useState<Wanted | null>(null);
   const bringIntoView = (itemId: string, at: number) => setWanted(current => ({ itemId, at, tap: (current?.tap ?? 0) + 1 }));
+  if (use(Context)) return children;
   return <Context value={{ target, setTarget, wanted, bringIntoView, live }}>{children}</Context>;
 }
 

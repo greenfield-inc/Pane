@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { Alert, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { DEFAULT_AGENT_ID } from '@shared/agents';
 import { AGENT_LAUNCH_PRESETS, type AgentLaunchPresetId } from '@shared/constants/agentLaunchPresets';
@@ -17,8 +17,8 @@ import { Notice } from '../panes/PaneKit';
 import type { ProjectWithPanes } from '../panes/paneList';
 import { withAttempt } from './attempt';
 import { createOnce, useNewDrafts } from './newDrafts';
-import { machineBlocked } from './newMachine';
-import { Dock, Greeting, MachineChip, NewNote, NewScroll, OptionsPage, PickRow, SwitchRow } from './NewParts';
+import { blockAlert, type MachineBlock } from './newMachine';
+import { BlockedNote, Greeting, HintedField, MachineChip, NewLayout, NewNote, OptionsPage, PickRow, SwitchRow, useLargeText } from './NewParts';
 import { PickerSheet } from './PickerSheet';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -28,8 +28,8 @@ const MAX_PANES = 5;
 /** What the person has picked for a Pane. A branch belongs to one machine's repository; the rest goes along to another. */
 export interface PaneDraft {
   branch?: { machineKey: string; projectId: number; name: string };
-  /** Undefined follows the branch. */
-  name?: string;
+  /** As typed. Empty uses the suggestion, which follows the branch. */
+  name: string;
   agent: AgentLaunchPresetId;
   pinned: boolean;
   worktree: boolean;
@@ -38,7 +38,7 @@ export interface PaneDraft {
   join: boolean;
 }
 
-export const newPaneDraft = (): PaneDraft => ({ agent: DEFAULT_AGENT_ID, pinned: false, worktree: true, count: 1, join: true });
+export const newPaneDraft = (): PaneDraft => ({ name: '', agent: DEFAULT_AGENT_ID, pinned: false, worktree: true, count: 1, join: true });
 
 export interface NewPaneProps {
   machine: Machine & { profile: RemotePaneConnectionProfile };
@@ -47,6 +47,10 @@ export interface NewPaneProps {
   /** The repository shown on each computer. Not part of the draft: looking at another computer isn't an edit. */
   shown: Readonly<Record<string, number>>;
   setShown: Dispatch<SetStateAction<Readonly<Record<string, number>>>>;
+  /** Why nothing can be created on the machine now. */
+  block: MachineBlock | undefined;
+  /** Connects to the machine the phone is on again. */
+  onRetry: () => void;
   /** A create runs, from here or from the New before this one. */
   busy: boolean;
   /** The Session New was opened from, on this machine. */
@@ -59,8 +63,9 @@ export interface NewPaneProps {
 }
 
 /** New's Pane side: a repository, a branch, an agent and a name, with the rest behind Options. */
-export function NewPane({ machine, draft, setDraft, shown, setShown, busy, session, options, onCloseOptions, onPickMachine, onCreated, onFailed }: NewPaneProps) {
+export function NewPane({ machine, block, onRetry, draft, setDraft, shown, setShown, busy, session, options, onCloseOptions, onPickMachine, onCreated, onFailed }: NewPaneProps) {
   const theme = useTheme();
+  const large = useLargeText();
   const { colors } = theme;
   const queryClient = useQueryClient();
   const send = useMachineCommand();
@@ -82,7 +87,8 @@ export function NewPane({ machine, draft, setDraft, shown, setShown, busy, sessi
   const picked = draft.branch?.machineKey === machine.key && draft.branch.projectId === project?.id ? draft.branch.name : undefined;
   const baseBranch = picked ?? defaultBaseBranch(branchList);
   const existingNames = (project?.sessions ?? []).map(pane => pane.name);
-  const name = draft.name ?? (baseBranch ? suggestPaneName(baseBranch, existingNames, branchList) : '');
+  const suggested = baseBranch ? suggestPaneName(baseBranch, existingNames, branchList) : '';
+  const name = draft.name.trim() || suggested;
   const joining = session !== undefined && draft.join;
   const agent = AGENT_LAUNCH_PRESETS.find(preset => preset.id === draft.agent);
 
@@ -105,8 +111,7 @@ export function NewPane({ machine, draft, setDraft, shown, setShown, busy, sessi
   const request = buildCreatePaneRequest({
     projectId: project?.id, name, baseBranch, agent: draft.agent, pinned: draft.pinned, count: draft.count, worktree: draft.worktree, sessionId: joining ? session.id : undefined, existingNames,
   });
-  const waiting = machineBlocked(machine);
-  const ready = !waiting && !busy && !branches.isPending && baseBranch !== undefined;
+  const ready = !block && !busy && !branches.isPending && baseBranch !== undefined;
   const submit = () => {
     if (ready && !('error' in request)) createOnce(() => create.mutateAsync({ made: request, draft, machineKey: machine.key }));
   };
@@ -119,10 +124,10 @@ export function NewPane({ machine, draft, setDraft, shown, setShown, busy, sessi
             {joining ? null : <SwitchRow testID="new-pane-pinned" title="Start pinned" detail="Show this Pane in the pinned section immediately." value={draft.pinned} onChange={pinned => patch({ pinned })} />}
             <SwitchRow testID="new-pane-worktree" title="Use worktree" detail="Run in an isolated git worktree. Turn off to run directly in the project folder, which switches to the base branch." value={draft.worktree} onChange={worktree => patch({ worktree, count: worktree ? draft.count : 1 })} />
             {draft.worktree ? (
-              <View style={styles.count} accessible accessibilityRole="adjustable" accessibilityLabel="Panes" accessibilityValue={{ text: String(draft.count) }}
+              <View style={[styles.count, large && styles.countLarge]} accessible accessibilityRole="adjustable" accessibilityLabel="Panes" accessibilityValue={{ text: String(draft.count) }}
                 accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
                 onAccessibilityAction={event => patch({ count: stepped(draft.count, event.nativeEvent.actionName === 'increment' ? 1 : -1) })}>
-                <Text variant="rowTitle" style={styles.fill}>Panes</Text>
+                <Text variant="rowTitle" style={large ? styles.ownLine : styles.fill}>Panes</Text>
                 <Button testID="new-pane-fewer" variant="secondary" title="−" accessibilityLabel="One fewer" disabled={draft.count <= 1} onPress={() => patch({ count: stepped(draft.count, -1) })} />
                 <Text testID="new-pane-count" variant="headline" style={styles.number}>{draft.count}</Text>
                 <Button testID="new-pane-more" variant="secondary" title="+" accessibilityLabel="One more" disabled={draft.count >= MAX_PANES} onPress={() => patch({ count: stepped(draft.count, 1) })} />
@@ -146,11 +151,11 @@ export function NewPane({ machine, draft, setDraft, shown, setShown, busy, sessi
         <PickRow testID="new-pane-repo" title="Repository" value={project?.name ?? ''} disabled={busy} onPress={() => setSheet('repo')} leading={<Icon ios="folder" android="folder" size={18} />} />
         <PickRow testID="new-pane-branch" title="Base branch" value={baseBranch ?? (branches.isPending ? 'Reading…' : 'None')} disabled={busy || branchList.length === 0} onPress={() => setSheet('branch')} leading={<Icon ios="arrow.triangle.branch" android="call_split" size={18} />} />
         <PickRow testID="new-pane-agent" title="Agent" value={agent?.title ?? ''} disabled={busy} onPress={() => setSheet('agent')} leading={<Icon ios="sparkles" android="auto_awesome" size={18} />} />
-        <View style={styles.nameRow}>
+        <View style={[styles.nameRow, large && styles.nameRowLarge]}>
           <Text variant="rowTitle">Name</Text>
-          <TextInput testID="new-pane-name" accessibilityLabel="Pane name" value={name} editable={!busy} placeholder="pane-name" placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
-            autoCapitalize="none" autoCorrect={false} returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
-            style={[theme.typography.rowTitle, styles.nameInput, { color: draft.name === undefined ? colors.textMuted : colors.text }]} />
+          <HintedField testID="new-pane-name" accessibilityLabel="Pane name" value={draft.name} editable={!busy} hint={suggested || 'pane-name'} variant="rowTitle"
+            code="name" returnKeyType="done" onChangeText={next => patch({ name: next })} onSubmitEditing={submit}
+            frame={large ? null : styles.fill} style={large ? styles.nameInputLarge : styles.nameInput} />
         </View>
       </ListSection>
       {branches.isError ? <Text testID="new-pane-branch-error" variant="footnote" tone="danger" style={styles.error}>{branches.error.message}</Text> : null}
@@ -162,19 +167,20 @@ export function NewPane({ machine, draft, setDraft, shown, setShown, busy, sessi
     </>
   );
 
+  // A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view.
+  const problem = create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? create.error.message : undefined;
   return (
     <>
-      <NewScroll testID="new-pane-sheet">
+      <NewLayout testID="new-pane-sheet" alert={problem ?? blockAlert(machine, block)} picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />} notes={[
+        project && baseBranch && !draft.worktree ? <NewNote key="folder" info testID="new-pane-folder-note" message={folderNote(project.name, baseBranch, branchList)} /> : null,
+        problem ? <NewNote key="error" danger message={problem} /> : null,
+        block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : 'error' in request && project && baseBranch ? <NewNote key="request" message={request.error} /> : null,
+      ]} action={
+        <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />
+      }>
         <Greeting>Start a new Pane</Greeting>
         <View style={styles.gap}>{form}</View>
-      </NewScroll>
-      <Dock picks={<MachineChip machine={machine} disabled={busy} onPress={onPickMachine} />}>
-        {project && baseBranch && !draft.worktree ? <NewNote info testID="new-pane-folder-note" message={folderNote(project.name, baseBranch, branchList)} /> : null}
-        {/* A failure belongs to the computer and the picks it happened with; one that may have gone through stays in view. */}
-        {create.error && create.variables?.machineKey === machine.key && (create.variables.draft === draft || create.error instanceof RemoteUnconfirmedResultError) ? <NewNote danger message={create.error.message} /> : null}
-        {waiting ? <NewNote message={waiting} /> : 'error' in request && project && baseBranch ? <NewNote message={request.error} /> : null}
-        <Button testID="new-pane-create" pill title={busy ? 'Creating…' : draft.count > 1 ? `Create ${draft.count} Panes` : 'Create Pane'} loading={busy} disabled={!ready || 'error' in request} onPress={submit} />
-      </Dock>
+      </NewLayout>
       <PickerSheet testID="new-pane-repo-sheet" title="Repository" visible={sheet === 'repo'} onClose={() => setSheet(null)} selected={String(project?.id)}
         options={projectList.map(candidate => ({ key: String(candidate.id), title: candidate.name }))}
         search={{ placeholder: 'Search repositories', match: (option, query) => option.title.toLowerCase().includes(query) }}
@@ -198,7 +204,11 @@ const styles = StyleSheet.create({
   bones: { gap: 8 },
   error: { paddingHorizontal: 4, paddingTop: 6 },
   nameRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16 },
-  nameInput: { flex: 1, minHeight: 44, paddingVertical: 8, textAlign: 'right' },
+  nameInput: { paddingVertical: 11, textAlign: 'right' },
   count: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
+  ownLine: { width: '100%' },
+  countLarge: { flexWrap: 'wrap' },
+  nameRowLarge: { flexDirection: 'column', alignItems: 'stretch', gap: 0, paddingVertical: 8 },
+  nameInputLarge: { paddingVertical: 11 },
   number: { minWidth: 24, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

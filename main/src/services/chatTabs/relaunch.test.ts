@@ -131,6 +131,31 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(dividerContents(manager.view('p1'))).toMatchObject([{ profile: 'lab/two', previous: 'lab/one' }]);
   });
 
+  it('a message sent while the old agent ends for a switch arrives on the new profile', { timeout: 30_000 }, async () => {
+    const { manager, launched } = harness({ env: { SCRIPTED_AGENT_SLOW_CLOSE_MS: '1000' } });
+    await manager.ensure('p1');
+    manager.relaunch('p1', { launch: { kind: 'profile', profile: 'lab/two' }, divider: 'Switched to Lab two' });
+    await expect.poll(() => manager.isRunning('p1'), { interval: 5 }).toBe(false);
+    manager.send('p1', { operationId: 'a', text: 'meanwhile' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state, { timeout: 15_000 }).toBe('completed');
+    expect(launched).toEqual(['lab/one', 'lab/two']);
+  });
+
+  it('a switch asked for while the tab closes starts nothing, and applies once the close has failed', { timeout: 30_000 }, async () => {
+    const { manager, launched } = harness();
+    await manager.ensure('p1');
+    await expect(manager.close('p1', async () => {
+      manager.relaunch('p1', { launch: { kind: 'profile', profile: 'lab/two' }, divider: 'Switched to Lab two' });
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(launched).toEqual(['lab/one']);
+      throw new Error('disk full');
+    })).rejects.toThrow('disk full');
+    manager.send('p1', { operationId: 'a', text: 'again' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state, { timeout: 15_000 }).toBe('completed');
+    await idle(manager);
+    expect(launched.at(-1)).toBe('lab/two');
+  });
+
   it('starts a new conversation given the outgoing transcript when the switch can\'t keep it', { timeout: 30_000 }, async () => {
     const { manager, store, folder, conversationChanged } = harness();
     await manager.ensure('p1');

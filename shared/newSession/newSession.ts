@@ -96,9 +96,9 @@ export function sessionCreateInput({ to, startPinned, goal, launch, profile, wsl
 /** How many recent Sessions New shows. */
 const RECENT_SESSIONS = 3;
 
-/** The last few Sessions; one that belongs to a to-do is shown with it, not here. */
-export function recentSessions<Session extends { archived?: boolean; todoNumber?: number; updatedAt: string }>(sessions: readonly Session[]): Session[] {
-  return sessions.filter(session => !session.archived && session.todoNumber === undefined)
+/** The last few Sessions. */
+export function recentSessions<Session extends { archived?: boolean; updatedAt: string }>(sessions: readonly Session[]): Session[] {
+  return sessions.filter(session => !session.archived)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, RECENT_SESSIONS);
 }

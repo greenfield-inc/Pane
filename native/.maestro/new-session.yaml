@@ -31,21 +31,15 @@ name: New Session
 - waitForAnimationToEnd
 - assertVisible: "Start with, Planner"
 
-# Where it runs: an offline computer can't be picked, and the message stays.
+# Where it runs: only computers saved on the phone, which in the demo is one. The message stays.
 - tapOn:
     id: new-machine
 - waitForAnimationToEnd
 - tapOn:
-    text: "build-box.*"
+    id: new-machine-sheet-.*
 - waitForAnimationToEnd
-- assertVisible: "Run on, build-box"
+- assertVisible: "Run on, studio-mac"
 - assertVisible: "Check the cart page"
-- tapOn:
-    id: new-machine
-- waitForAnimationToEnd
-- tapOn:
-    text: "studio-mac.*"
-- waitForAnimationToEnd
 
 # Options keep what is set, and the message.
 - tapOn:

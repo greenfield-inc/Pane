@@ -99,7 +99,8 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
     return {
       news,
       sendAsked: state.sendAsked === key ? null : state.sendAsked,
-      ...(news.length > 0 || written(state.session) ? null : { session: newSessionDraft(), machineKey: null, problem: null }),
+      // A create that may have gone through is kept even with nothing written, while the next New can still look for its Session: an edit ends that.
+      ...(news.length > 0 || written(state.session) || (state.problem?.unconfirmed && state.problem.draft === state.session) ? null : { session: newSessionDraft(), machineKey: null, problem: null }),
     };
   }),
 }));

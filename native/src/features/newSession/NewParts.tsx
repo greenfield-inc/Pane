@@ -1,16 +1,32 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
-import { useEffect, type ReactNode } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps } from 'react-native';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
-import { useTheme } from '@/theme';
+import { useTheme, type TypographyVariant } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
 
+import { plainText, typedEdit, type TypedText } from '../composer/smartPunctuation';
 import { Focusable } from '../controller/Focusable';
 import { MachineMark } from '../machines/MachineMark';
 import type { Machine } from '../machines/machines';
+import type { MachineBlock } from './newMachine';
 
 /** The pieces New's Session and Pane sides share. */
+
+/** Text so large that a label and its value no longer fit side by side. */
+export const useLargeText = () => useTheme().uiScale * useWindowDimensions().fontScale > 1.4;
+
+/**
+ * A key that changes with the phone's text size, to draw text again: text already on screen keeps
+ * the height of its old size, and is cut to slivers. `held` waits, for what a redraw would end.
+ */
+export function useTextSizeKey(held = false): number {
+  const { fontScale } = useWindowDimensions();
+  const [drawnAt, setDrawnAt] = useState(fontScale);
+  if (!held && drawnAt !== fontScale) setDrawnAt(fontScale);
+  return drawnAt;
+}
 
 /** A round 44 pt button of a bar. */
 export function BarButton({ testID, label, ios, android, disabled, onPress }: { testID: string; label: string; ios: SFSymbol; android: AndroidSymbol; disabled?: boolean; onPress: () => void }) {
@@ -27,10 +43,11 @@ export function BarButton({ testID, label, ios, android, disabled, onPress }: { 
 }
 
 /** The scrolling part above the dock, or a page of options: one readable column on a wide screen. */
-export function NewScroll({ children, testID }: { children: ReactNode; testID?: string }) {
+function NewScroll({ children, testID, ref, onContentSizeChange }: { children: ReactNode; testID?: string; ref?: Ref<ScrollView>; onContentSizeChange?: () => void }) {
+  const textSize = useTextSizeKey();
   return (
-    <ScrollView testID={testID} style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-      {children}
+    <ScrollView ref={ref} onContentSizeChange={onContentSizeChange} testID={testID} style={styles.fill} contentContainerStyle={styles.column} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      <Fragment key={textSize}>{children}</Fragment>
     </ScrollView>
   );
 }
@@ -43,13 +60,14 @@ export function OptionsPage({ title, testID, onBack, action, children }: {
   action?: { title: string; onPress: () => void };
   children: ReactNode;
 }) {
+  const textSize = useTextSizeKey();
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => { onBack(); return true; });
     return () => back.remove();
   }, [onBack]);
   return (
     <View testID={testID} style={styles.fill}>
-      <View style={styles.bar}>
+      <View key={textSize} style={styles.bar}>
         <View style={styles.barSide}><BarButton testID="new-options-back" label="Back" ios="chevron.left" android="arrow_back" onPress={onBack} /></View>
         <Text variant="headline" accessibilityRole="header" numberOfLines={1} maxScale={1.3} style={styles.barTitle}>{title}</Text>
         <View style={[styles.barSide, styles.barEnd]}>
@@ -67,11 +85,12 @@ export function OptionsPage({ title, testID, onBack, action, children }: {
   );
 }
 
-/** A row that opens a picker, with what is picked. */
-export function PickRow({ testID, title, value, leading, disabled, onPress }: { testID: string; title: string; value: string; leading?: ReactNode; disabled?: boolean; onPress: () => void }) {
+/** A row that opens a picker, with what is picked. Without `onPress` it only says it: no arrow. */
+export function PickRow({ testID, title, value, leading, disabled, onPress }: { testID: string; title: string; value: string; leading?: ReactNode; disabled?: boolean; onPress?: () => void }) {
+  const stacked = useLargeText();
   return (
-    <Focusable enabled={!disabled} onActivate={onPress}>
-      <ListRow testID={testID} title={title} value={value} leading={leading} trailing="chevron" onPress={disabled ? undefined : onPress} />
+    <Focusable enabled={!disabled && !!onPress} onActivate={() => onPress?.()}>
+      <ListRow testID={testID} title={title} value={value} stacked={stacked} leading={leading} trailing={onPress ? 'chevron' : undefined} onPress={disabled ? undefined : onPress} />
     </Focusable>
   );
 }
@@ -80,25 +99,86 @@ export function SwitchRow({ testID, title, detail, value, onChange }: { testID: 
   const { colors } = useTheme();
   return (
     <Focusable onActivate={() => onChange(!value)}>
-      <ListRow title={title} subtitle={detail} trailing={(
+      <ListRow title={title} titleLines={0} subtitle={detail} subtitleLines={0} trailing={(
         <Switch testID={testID} accessibilityLabel={title} value={value} onValueChange={onChange} trackColor={{ true: colors.accent, false: undefined }} />
       )} />
     </Focusable>
   );
 }
 
+/**
+ * Hears a `code` field's edits and passes on what was meant. The field gets that back with the letter itself,
+ * while the cursor is still where the letter left it. A field that has moved on refuses it, and the next edit brings it again.
+ */
+function useTypedWords(code: 'command' | 'name' | undefined, value: string | undefined, onChangeText: ((text: string) => void) | undefined) {
+  /**
+   * Several edits can come before the next draw, so each starts from the last one, not from what was drawn:
+   * from the phone's own text, or from the one it was given back.
+   * `behind`: what can still be drawn from before it. Anything else drawn was not typed, such as a cleared field.
+   */
+  const last = useRef<{ typed: TypedText; meant: string; behind: string[] } | null>(null);
+  if (!code) return onChangeText;
+  return (text: string) => {
+    const drawn = value ?? '';
+    const before = last.current;
+    const follows = before && (drawn === before.meant || before.behind.includes(drawn));
+    const typed = typedEdit(code, follows ? [before.typed, plainText(before.meant)] : [plainText(drawn)], text);
+    const meant = typed.meant.join('');
+    last.current = { typed, meant, behind: follows && drawn !== before.meant ? [...before.behind, before.meant] : [drawn] };
+    onChangeText?.(meant);
+  };
+}
+
+const AS_TYPED = { autoCapitalize: 'none', autoCorrect: false, spellCheck: false, smartInsertDelete: false } as const;
+
+/**
+ * A one-line field that draws its own hint. iOS reuses its fields, and their own placeholder keeps the
+ * size it had before the text size changed. `style` is the words' own place, the hint's too. A screen
+ * reader still hears the hint of an empty field. `code`: the keyboard must leave it as
+ * typed. React Native can't turn iOS's smart dashes and quotes off, so a command gets its plain ones back,
+ * and a name or a search only typed hyphens, as it can mean the others.
+ */
+export function HintedField({ hint, frame, variant = 'body', style, code, ...input }: Omit<TextInputProps, 'placeholder' | 'multiline'> & { hint: string | undefined; code?: 'command' | 'name'; frame?: StyleProp<ViewStyle>; variant?: TypographyVariant }) {
+  const theme = useTheme();
+  const shown = input.value ? undefined : hint;
+  const onChangeText = useTypedWords(code, input.value, input.onChangeText);
+  return (
+    <View style={frame}>
+      <TextInput
+        accessibilityHint={shown === input.accessibilityLabel ? undefined : shown}
+        selectionColor={theme.colors.accent}
+        {...input}
+        {...(code ? AS_TYPED : null)}
+        onChangeText={onChangeText}
+        // No lineHeight: iOS draws its text low with one, and cuts its bottom off.
+        style={[theme.typography[variant], style, { lineHeight: undefined, color: theme.colors.text }]}
+      />
+      {shown ? (
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.fieldHint}>
+          {/* No lineHeight here either, or the hint sits lower than what is typed. */}
+          <Text variant={variant} tone="muted" numberOfLines={1} style={[style, { lineHeight: undefined }]}>{shown}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** A text field in a card of its own, under its label. */
-export function FieldCard({ label, hint, style, ...input }: TextInputProps & { label: string; hint?: string }) {
+export function FieldCard({ label, hint, style, placeholder, multiline, code, ...input }: TextInputProps & { label: string; hint?: string; code?: 'command' | 'name' }) {
   const theme = useTheme();
   return (
     <ListSection title={label} footer={hint}>
-      <TextInput
-        accessibilityLabel={label}
-        placeholderTextColor={theme.colors.textMuted}
-        selectionColor={theme.colors.accent}
-        {...input}
-        style={[theme.typography.body, styles.field, { color: theme.colors.text }, style]}
-      />
+      {multiline ? (
+        <TextInput
+          accessibilityLabel={label}
+          placeholder={placeholder}
+          placeholderTextColor={theme.colors.textMuted}
+          selectionColor={theme.colors.accent}
+          multiline
+          {...input}
+          style={[theme.typography.body, styles.multiline, { color: theme.colors.text }, style]}
+        />
+      ) : <HintedField accessibilityLabel={label} hint={placeholder} code={code} {...input} style={[styles.field, style]} />}
     </ListSection>
   );
 }
@@ -118,15 +198,21 @@ export function NewNote({ message, danger, info, testID, action }: { message: st
   );
 }
 
+/** Why the machine can't take it now, with Retry once the phone needs telling to try again. */
+export function BlockedNote({ block, onRetry }: { block: MachineBlock; onRetry: () => void }) {
+  return <NewNote testID="new-blocked" message={block.message} action={block.canRetry ? { title: 'Retry now', onPress: onRetry } : undefined} />;
+}
+
 /** One of the picks above the main action: what it is now, and a way to change it. */
 export function PickChip({ testID, label, name, leading, disabled, onPress }: { testID: string; label: string; name: string; leading: ReactNode; disabled: boolean; onPress: () => void }) {
   const { colors } = useTheme();
+  const large = useLargeText();
   return (
     <Focusable enabled={!disabled} onActivate={onPress} style={styles.chipFrame}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${label}, ${name}`} accessibilityState={{ disabled }} disabled={disabled} hitSlop={4} onPress={onPress}
         style={({ pressed }) => [styles.chip, { backgroundColor: pressed ? colors.surfacePressed : colors.surfaceRaised, opacity: disabled ? 0.5 : 1 }]}>
         {leading}
-        <Text variant="callout" numberOfLines={1} style={styles.chipText}>{name}</Text>
+        <Text variant="callout" numberOfLines={large ? 0 : 1} style={styles.chipText}>{name}</Text>
         <Icon ios="chevron.down" android="expand_more" size={13} />
       </Pressable>
     </Focusable>
@@ -140,13 +226,35 @@ export function MachineChip({ machine, disabled, onPress }: { machine: Machine; 
   );
 }
 
-/** The bottom of New: the picks, why it can't go yet, and the main action. It rides above the keyboard. */
-export function Dock({ picks, children }: { picks: ReactNode; children: ReactNode }) {
+/**
+ * New's main page: what scrolls, and under it the picks, why it can't go yet (`notes`) and the main
+ * action, which ride above the keyboard. In large text the picks and notes would leave the page no
+ * room, so they scroll at its end. `alert` is what went wrong, if anything: New scrolls to it once, so it
+ * is seen, and never for a plain note. `held`: the action is busy with something a redraw would end.
+ */
+export function NewLayout({ testID, children, picks, notes, alert, held, action }: { testID?: string; children: ReactNode; picks: ReactNode; notes?: ReactNode; alert?: string; held?: boolean; action?: ReactNode }) {
+  const large = useLargeText();
+  const textSize = useTextSizeKey();
+  const actionTextSize = useTextSizeKey(held);
+  const scroll = useRef<ScrollView>(null);
+  const scrolledTo = useRef<string>(undefined);
+  const showAlert = () => {
+    if (!large || alert === scrolledTo.current) return;
+    scrolledTo.current = alert;
+    if (alert) scroll.current?.scrollToEnd();
+  };
+  const above = <View key={textSize} style={styles.above}><View style={styles.picks}>{picks}</View>{notes}</View>;
   return (
-    <View style={styles.dock}>
-      <View style={styles.picks}>{picks}</View>
-      {children}
-    </View>
+    <>
+      <NewScroll testID={testID} ref={scroll} onContentSizeChange={showAlert}>
+        {children}
+        {large ? above : null}
+      </NewScroll>
+      <View style={styles.dock}>
+        {large ? null : above}
+        <Fragment key={`action-${actionTextSize}`}>{action}</Fragment>
+      </View>
+    </>
   );
 }
 
@@ -163,11 +271,14 @@ const styles = StyleSheet.create({
   barTitle: { flex: 1, textAlign: 'center' },
   barAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   barButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  field: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, textAlignVertical: 'top' },
+  field: { paddingHorizontal: 16, paddingVertical: 16 },
+  multiline: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, textAlignVertical: 'top' },
+  fieldHint: { ...StyleSheet.absoluteFill, justifyContent: 'center' },
   note: { gap: 8, paddingHorizontal: 4 },
   noteText: { flexDirection: 'row', gap: 8 },
   noteIcon: { paddingTop: 2 },
   dock: { width: '100%', maxWidth: SHEET_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6, gap: 8 },
+  above: { gap: 8 },
   // Picks that no longer fit side by side stack.
   picks: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chipFrame: { flexShrink: 1, maxWidth: '100%' },
