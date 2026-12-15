@@ -67,12 +67,13 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
 
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   // While the item is loading or gone, the alert's Pane stands in. A finished item's asker may be gone, so nothing mounts beside it.
-  const workspace = !wide ? { kind: 'none' as const } : item ? (isResolved(item) ? { kind: 'none' as const } : approvalWorkspace(item)) : shared.data || shared.isError ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' as const };
+  // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
+  const workspace = item ? (isResolved(item) ? { kind: 'none' as const } : approvalWorkspace(item)) : shared.data || shared.isError ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' as const };
   useJourneyMark('approval', `workspace=${workspace.kind}`, true, true);
 
   let content: ReactNode = null;
   if (item && shared.data) {
-    content = <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walk} beside={workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+    content = <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walk} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
   } else if (shared.data) {
     content = (
       <View style={styles.fill}>
@@ -107,7 +108,7 @@ function ApprovalBar({ children }: { children: ReactNode }) {
   return <View style={{ paddingTop: insets.top, backgroundColor: colors.background }}>{children}</View>;
 }
 
-/** The approval by itself, or on a tablet as the first tab before its Session's or asking Pane's. */
+/** The approval by itself, or as the first tab before its Session's or asking Pane's, which show beside the docked Home. */
 function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar: ReactNode; body: ReactNode }) {
   const { colors } = useTheme();
   const avoidsKeyboard = useAvoidsKeyboard();

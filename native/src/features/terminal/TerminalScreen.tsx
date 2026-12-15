@@ -106,7 +106,8 @@ const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:
  * the docked Home in the strip, with its waiting approvals a tap away in the top
  * bar. The approval screen passes its own
  * `topBar` and its own tabs (`leading`), which open first; beside the docked
- * Home, where two columns fit, its tab shows on the right of the chat.
+ * Home, where two columns fit, its tab shows on the right of the chat. On a
+ * phone's width that tab shows alone.
  */
 export function TerminalScreen({ paneId, session, topBar, leading }: {
   paneId: string;
@@ -194,7 +195,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
   const workspace = session ? sessionWorkspacePanels(session, strip) : strip;
   const panels = approvalsTab ? [...workspace, approvalsTab] : workspace;
-  const leadingTab = leading && (panelId ?? leading.tab.id) === leading.tab.id ? leading.tab : undefined;
+  // On a phone's width a screen's own tab shows alone, with no tabs to pick: the same tree as beside
+  // the docked Home, so a fold keeps what it holds (an approval's open part, question and typing).
+  const ownOnly = leading !== undefined && !wide;
+  const leadingTab = leading && (ownOnly || (panelId ?? leading.tab.id) === leading.tab.id) ? leading.tab : undefined;
   const panel = leadingTab ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
   // A second tab beside the route's one. Two columns show when the content is wide enough;
   // otherwise the focused side's tab shows alone, and the split comes back when there is room.
@@ -427,7 +431,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
-      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : pageStyle(theme.colors, true)]}
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true)]}
     >
       {/* A watched terminal pans sideways, so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) }} />
@@ -456,7 +460,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         />
       ))}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
-      {phoneSession ? null : <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
+      {phoneSession || ownOnly ? null : <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
         {/* Tab lists of recent Panes are kept on the phone, so this skeleton shows only for a Pane never opened here. */}
         <SkeletonSwap loading={!leading && panelList.isPending && panels.length === 0} skeleton={<PanelTabsSkeleton />}>
         <PanelTabs
