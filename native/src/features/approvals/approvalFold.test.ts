@@ -5,98 +5,224 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { drawTouchable } from '@/testing/touch';
 
-/** The window's width, and how often the approval's page and its answering box were mounted. */
-const phone = vi.hoisted(() => ({ wide: false, redraw: () => undefined as void, pages: 0, boxes: 0, workspaces: [] as string[], beside: [] as boolean[] }));
-
-vi.mock('react-native', async () => ({ Platform: { OS: 'ios' }, StyleSheet: { create: <T>(styles: T) => styles }, View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
-vi.mock('expo-router', () => ({ router: {}, useIsFocused: () => true }));
-vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
-vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {} }) }));
-vi.mock('@/ui', async () => {
+/**
+ * The real approval screen in the real workspace (`TerminalScreen`), with only the page, the bars and
+ * the tabs' bodies stood in for: what starts the page over is a parent that comes or goes between them.
+ */
+const phone = vi.hoisted(() => ({
+  wide: false, items: [] as object[], session: undefined as object | undefined, redraw: () => undefined as void,
+  /** How often the page was mounted, and whether it last drew with the Pane's tabs beside it. */
+  pages: 0, beside: undefined as boolean | undefined,
+  /** The test IDs on screen now. */
+  shown: new Set<string>(),
+  /** What was told that a Pane was seen. */
+  seen: [] as string[],
+  /** The Session whose files were last asked for. */
+  filesOf: undefined as string | undefined,
+}));
+/** A view that says when it comes and goes. */
+const Shown = vi.hoisted(() => async () => {
   const react = await import('react');
-  const View = ({ children }: { children?: ReactNode }) => react.createElement('RCTView', null, children);
+  return function View({ testID, children }: { testID?: string; children?: ReactNode }) {
+    react.useEffect(() => {
+      if (!testID) return undefined;
+      phone.shown.add(testID);
+      return () => void phone.shown.delete(testID);
+    }, [testID]);
+    return react.createElement('RCTView', { testID } as object, children);
+  };
+});
+
+vi.mock('react-native', async () => ({
+  Platform: { OS: 'ios' }, View: await Shown(), Pressable: (await import('@/testing/touch')).Pressable,
+  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 }, Alert: {}, Keyboard: {}, BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+}));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }) }));
+vi.mock('expo-clipboard', () => ({}));
+vi.mock('expo-router', () => ({ router: {}, Stack: { Screen: () => null }, useIsFocused: () => true, useLocalSearchParams: () => ({}), useNavigation: () => ({ setParams: () => undefined }) }));
+vi.mock('@/daemon', () => ({
+  useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' }, client: { onEvent: () => () => undefined } }), useReadOnlyHost: () => false,
+  useInvokeQuery: (channel: string) => ({ data: channel === 'panels:list' ? [chat] : undefined }),
+  useInvokeMutation: (channel: string) => ({ mutate: ([id]: [string]) => { if (channel === 'sessions:mark-viewed') phone.seen.push(`viewed ${id}`); } }),
+}));
+vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, chat: {}, terminal: {}, radius: {} }) }));
+vi.mock('@/ui', async () => {
+  const none = () => null;
   return {
-    BottomGap: () => null, ErrorState: () => null, Skeleton: () => null, Text: () => null, KeyboardAvoider: View,
+    BottomGap: none, EmptyState: none, ErrorState: none, failureHaptic: none, Icon: none, LatestButton: none, Text: none, Skeleton: none, toastFailure: none, pageStyle: none, KeyboardAvoider: await Shown(),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
   };
 });
-vi.mock('@/features/home/HomeNotes', () => ({ Empty: () => null }));
-vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({ board: undefined }) }));
-vi.mock('@/features/home/useHomeData', () => ({ useHomeFeeds: () => ({ feeds: [], notice: null, retry: () => undefined }) }));
-vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null }));
-vi.mock('@/features/layout/wideLayout', () => ({ useAvoidsKeyboard: () => true, useWideLayout: (read: (state: { wide: boolean }) => unknown) => read({ wide: phone.wide }) }));
-vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined, useScreenJourney: () => undefined }));
-vi.mock('@/features/sessions/hooks', () => ({ useSessionView: () => ({}) }));
-// The asking Pane's workspace draws the approval as its own tab, at the same place in its tree at any width.
-vi.mock('@/features/terminal/TerminalScreen', async () => {
-  const react = await import('react');
-  return {
-    TerminalScreen: ({ paneId, leading }: { paneId: string; leading: { body: ReactNode } }) => {
-      phone.workspaces.push(paneId);
-      return react.createElement('RCTView', null, leading.body);
-    },
-  };
+vi.mock('@/features/layout/wideLayout', async () => {
+  const state = () => ({ wide: phone.wide, collapsed: true, window: { width: 800, height: 900 } });
+  return { LandingWidth: (await import('react')).createContext(null), useAvoidsKeyboard: () => true, useWideLayout: Object.assign((read: (now: object) => unknown) => read(state()), { getState: state }) };
 });
-vi.mock('./Answering', () => ({
-  AnsweringProvider: ({ children }: { children: ReactNode }) => {
-    useEffect(() => void phone.boxes++, []);
-    return children;
-  },
-}));
+vi.mock('@/features/sessions/hooks', () => ({ useSessionView: () => ({ data: phone.session }) }));
+vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: phone.items, answered: [] }, refetch: () => Promise.resolve() }) }));
 vi.mock('./ApprovalPage', () => ({
   ApprovalPage: ({ beside }: { beside: boolean }) => {
     useEffect(() => void phone.pages++, []);
-    phone.beside.push(beside);
-    return createElement('RCTView');
+    phone.beside = beside;
+    return null;
   },
 }));
-vi.mock('./ApprovalFooter', () => ({ OnwardFooter: () => null }));
 vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, NavButton: () => null }));
-vi.mock('./approvalSortPreference', () => ({ useApprovalSort: (read: (state: { sort: string }) => unknown) => read({ sort: 'newest' }) }));
-vi.mock('./approvalWalk', () => ({ approvalStops: () => [], walkApprovals: () => ({}) }));
-vi.mock('./openApproval', () => ({ openFromApprovals: () => undefined }));
-vi.mock('./sessionApprovals', () => ({ sessionWaitingApprovals: () => [] }));
-vi.mock('./useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
-
-const asked: NotifyItem = { id: 'q1', ui: 'options', title: 'Merge it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude', paneId: 'p1' }, choices: [{ label: 'Merge' }, { label: 'Wait' }] };
-vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: [asked], answered: [] }, refetch: () => Promise.resolve() }) }));
+vi.mock('@/features/terminal/PanelTabs', async () => {
+  const View = await Shown();
+  return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };
+});
+vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: (id: string | undefined) => { phone.filesOf = id; return { files: [], hidden: true }; } }));
+vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
+vi.mock('@/features/sessions/SessionTopBar', () => ({ SessionTopBar: () => null }));
+// Each place that keeps a Pane as seen: the Ready mark, this phone's own record and its alerts (and the computer's, above).
+vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: { unseen: { p1: true }, agentStatus: {} } }), useMarkPaneSeen: () => (id: string) => void phone.seen.push(`ready ${id}`) }));
+vi.mock('@/features/home/useOpenedOnPhone', () => ({ useOpenedOnPhone: () => (_host: string, id: string) => void phone.seen.push(`opened ${id}`) }));
+vi.mock('@/features/notifications/device', () => ({ clearPaneNotifications: (id: string) => { phone.seen.push(`alerts ${id}`); return Promise.resolve(); } }));
+vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () => ({ draft: '', insert: () => undefined }) }));
+vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
+// Nothing below is drawn or asked here.
+vi.mock('@/features/home/HomeNotes', () => ({ Empty: () => null }));
+vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({}) }));
+vi.mock('@/features/home/useHomeData', () => ({ useHomeFeeds: () => ({ feeds: [], notice: null, retry: () => undefined }) }));
+vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null, Dimmed: () => null }));
+vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: true, presence: 'live' }) }));
+vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined, useScreenJourney: () => undefined, useLiveMarks: () => undefined }));
+vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
+vi.mock('@/features/approvals/ApprovalFooter', () => ({ OnwardFooter: () => null }));
+vi.mock('@/features/approvals/approvalSortPreference', () => ({ useApprovalSort: () => 'newest' }));
+vi.mock('@/features/approvals/approvalWalk', () => ({ approvalStops: () => [], walkApprovals: () => ({}) }));
+vi.mock('@/features/approvals/openApproval', () => ({}));
+vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
+vi.mock('@/features/approvals/SessionApprovalsTab', () => ({}));
+vi.mock('@/features/approvals/SessionApprovalsPill', () => ({ openSessionApproval: () => undefined, SessionApprovalsPill: () => null }));
+vi.mock('@/features/browser/BrowserTab', () => ({ BrowserTab: () => null }));
+vi.mock('@/features/device/DeviceTab', () => ({ DeviceTab: () => null }));
+vi.mock('@/features/diff/DiffTab', () => ({ DiffTab: () => null, DiffEditorTab: () => null }));
+vi.mock('@/features/files/ExplorerTab', () => ({ ExplorerTab: () => null }));
+vi.mock('@/features/files/FileViewer', () => ({ FileViewer: () => null }));
+vi.mock('@/features/demo/demoHost', () => ({ isDemoProfile: () => false }));
+vi.mock('@/features/demo/explainDemoLimit', () => ({}));
+vi.mock('@/features/composer/composerDrafts', () => ({ composerDraftStore: {}, draftKey: () => 'k' }));
+vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ data: { resumePausedOnOpen: true }, isPending: false }) }));
+vi.mock('@/features/runScript/LogsTab', () => ({ LogsTab: () => null }));
+vi.mock('@/features/app/backOwner', () => ({ othersOwnBack: () => false, useOwnsBack: () => undefined }));
+vi.mock('@/features/sessionBoard/SessionOverviewTab', () => ({}));
+vi.mock('@/features/shortcuts/ShortcutsSheet', () => ({}));
+vi.mock('@/features/tabs/PlaceholderTab', () => ({ PlaceholderTab: () => null }));
+vi.mock('@/features/chatTab/ChatTabBody', () => ({ ChatTabBody: () => null }));
+vi.mock('@/features/chatTab/messageMenu', () => ({}));
+vi.mock('@/features/chatTab/useChatTab', () => ({}));
+vi.mock('@/features/links/LinkMenu', () => ({ LinkPane: () => null }));
+vi.mock('@/features/receive/ContentReceiver', () => ({ ContentReceiver: () => null }));
+vi.mock('@/features/receive/discard', () => ({}));
+vi.mock('@/features/receive/received', () => ({}));
+vi.mock('@/features/receive/useTakeShare', async () => ({ ShareDestination: (await import('react')).createContext(''), useTakeShare: () => undefined }));
+vi.mock('@/features/upload/AttachSheet', () => ({}));
+vi.mock('@/features/upload/pickFiles', () => ({}));
+vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: () => null }));
+vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => ({ receipts: [] }) }));
+vi.mock('@/features/voice/useVoiceDictation', () => ({ useVoiceDictation: () => ({ phase: 'idle' }) }));
+vi.mock('@/features/voice/VoiceAudio', () => ({}));
+vi.mock('@/features/voice/DictationSheets', () => ({ useDictationSheets: () => ({}), DictationSheets: () => null, VoiceSavedNotice: () => null }));
+vi.mock('@/features/voice/VoiceMessage', () => ({}));
+vi.mock('@/features/controller/Focusable', () => ({ Focusable: () => null }));
+vi.mock('@/features/controller/focusContext', async () => ({ ColumnActive: (await import('react')).createContext(true) }));
+vi.mock('@/features/controller/KeyPad', () => ({}));
+vi.mock('@/features/controller/rumble', () => ({}));
+vi.mock('@/features/terminal/CopySheet', () => ({}));
+vi.mock('@/features/terminal/controllerLayout', () => ({}));
+vi.mock('@/features/terminal/controllerPreference', () => ({ useControllerShown: () => [false, () => undefined] }));
+vi.mock('@/features/terminal/FloatingController', () => ({}));
+vi.mock('@/features/terminal/PausedTerminal', () => ({ PausedTerminal: () => null }));
+vi.mock('@/features/terminal/RefitVeil', () => ({}));
+vi.mock('@/features/terminal/sidePanelPreference', () => ({ useSidePanel: (f: (s: object) => unknown) => f({ expanded: false, setExpanded: () => undefined }) }));
+vi.mock('@/features/terminal/TerminalInputBar', () => ({ TerminalInputBar: () => null }));
+vi.mock('@/features/terminal/TerminalSkeletons', () => ({ KeptScreen: () => null, PanelTabsSkeleton: () => null, TerminalSkeleton: () => null }));
+vi.mock('@/features/terminal/TerminalTopBar', () => ({ TerminalTopBar: () => null }));
+vi.mock('@/features/terminal/TerminalTouchSurface', () => ({}));
+vi.mock('@/features/terminal/TerminalWebView', () => ({}));
+vi.mock('@/features/terminal/useTerminal', () => ({ useTerminal: () => ({}) }));
+vi.mock('@/features/terminal/tabSwitchFailure', () => ({}));
 
 const { ApprovalScreen } = await import('./ApprovalScreen');
 
+const chat = { id: 'c1', sessionId: 'p1', type: 'chat', title: 'Claude', state: { isActive: true, customState: {} }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+const asked = (more: Partial<NotifyItem> = {}): NotifyItem => ({ id: 'q1', ui: 'options', title: 'Merge it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude', paneId: 'p1' }, choices: [{ label: 'Merge' }, { label: 'Wait' }], ...more });
+const bySession = asked({ source: { name: 'lead', agent: 'Claude', paneId: 'p1', session: { id: 's1', name: 'Build', paneId: 'p1', orchestrator: true } } });
+const session = { session: { id: 's1', name: 'Build', panelIds: { claude: 'c1' } }, panel: chat, internalSession: { id: 'p1' } };
+
+let open = true;
 function Phone() {
   const [, setDraws] = useState(0);
   phone.redraw = () => setDraws(draws => draws + 1);
-  return createElement(ApprovalScreen, { notifyId: 'q1' });
+  return open ? createElement(ApprovalScreen, { notifyId: 'q1' }) : null;
 }
 /** React draws what changed one step after it. */
 const settle = () => vi.advanceTimersByTimeAsync(1_000);
-const open = async () => { drawTouchable(createElement(Phone)); await settle(); };
-const fold = async (wide: boolean) => { phone.wide = wide; phone.redraw(); await settle(); };
-/** Whether the page last drew with the Pane's tabs beside it. */
-const beside = () => phone.beside.at(-1);
+const openApproval = async () => { drawTouchable(createElement(Phone)); await settle(); };
+const change = async (now: Partial<Pick<typeof phone, 'wide' | 'items' | 'session'>>) => { Object.assign(phone, now); phone.redraw(); await settle(); };
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(phone, { wide: false, pages: 0, boxes: 0, workspaces: [], beside: [] });
+  open = true;
+  phone.shown.clear();
+  Object.assign(phone, { wide: false, items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(async () => {
+  open = false;
+  phone.redraw();
+  await settle();
+  vi.useRealTimers();
+});
 
-describe('an approval through a fold', () => {
-  it('keeps its page and the box being typed into when the phone unfolds and folds again', async () => {
-    await open();
-    expect(beside()).toBe(false);
-    await fold(true);
-    expect(beside()).toBe(true);
-    await fold(false);
-    expect(beside()).toBe(false);
-    // Mounted once: its open part, question and own answer are the page's and the box's state.
+// The page holds its open part, the question it is on and the box being typed into, so it must mount once.
+describe('an approval’s page is drawn once', () => {
+  it('through an unfold and a fold, alone on a phone and beside the Pane’s tabs when wide', async () => {
+    await openApproval();
+    expect([phone.beside, phone.shown.has('tabs')]).toEqual([false, false]);
+    await change({ wide: true });
+    expect([phone.beside, phone.shown.has('tabs')]).toEqual([true, true]);
+    await change({ wide: false });
+    expect([phone.beside, phone.shown.has('tabs')]).toEqual([false, false]);
     expect(phone.pages).toBe(1);
-    expect(phone.boxes).toBe(1);
   });
 
-  it('opens in the asking Pane’s workspace at a phone’s width too, as beside the docked Home', async () => {
-    await open();
-    expect(phone.workspaces).toContain('p1');
+  it.each([{ width: 'a phone', wide: false }, { width: 'a tablet', wide: true }])('through its answer, on $width', async ({ wide }) => {
+    phone.wide = wide;
+    await openApproval();
+    await change({ items: [asked({ state: 'sent' })] });
+    await change({ items: [asked({ state: 'answered' })] });
+    expect(phone.pages).toBe(1);
+  });
+
+  it('when its Session is read only after it opened', async () => {
+    phone.items = [bySession];
+    await openApproval();
+    await change({ session });
+    expect(phone.pages).toBe(1);
+  });
+});
+
+it('asks for its Session’s files only beside the Session’s tabs: alone, nothing shows them', async () => {
+  Object.assign(phone, { items: [bySession], session });
+  await openApproval();
+  expect(phone.filesOf).toBeUndefined();
+  await change({ wide: true });
+  expect(phone.filesOf).toBe('s1');
+});
+
+describe('the Pane that asked', () => {
+  it('isn’t marked seen by an approval that shows alone', async () => {
+    await openApproval();
+    open = false;
+    await change({});
+    expect(phone.seen).toEqual([]);
+  });
+
+  it('is marked seen once its tabs show beside the approval', async () => {
+    await openApproval();
+    await change({ wide: true });
+    expect(new Set(phone.seen)).toEqual(new Set(['ready p1', 'viewed p1', 'opened p1', 'alerts p1']));
   });
 });

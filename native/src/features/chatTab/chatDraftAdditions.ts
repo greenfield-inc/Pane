@@ -1,3 +1,6 @@
+import type { ChatTabViewer } from '@shared/chatTabViewer';
+
+import { insertAtSelection } from '../composer/insertText';
 import type { ChatDraftImage } from './chatComposer';
 
 /** What another screen adds to a chat's unsent draft. */
@@ -25,11 +28,17 @@ export function addChatImage(chatPanelId: string, image: ChatDraftImage): void {
   addToChatDraft(chatPanelId, { images: [image] });
 }
 
-/** What waits for `chatPanelId`, removed as it is taken. */
-export function takeChatDraftAddition(chatPanelId: string): ChatDraftAddition {
-  const addition = waiting.get(chatPanelId) ?? { images: [] };
+/**
+ * Takes what waits for `chatPanelId`. Its text goes to the end of the viewer's draft, which is saved
+ * on the phone; the composer still has to show that `draft`, and take the images.
+ */
+export function takeChatDraftAddition(viewer: Pick<ChatTabViewer, 'snapshot' | 'setDraft'>, chatPanelId: string): { draft?: string; images: ChatDraftImage[]; focus?: boolean } {
+  const { text, images, focus } = waiting.get(chatPanelId) ?? { images: [] };
   waiting.delete(chatPanelId);
-  return addition;
+  if (!text) return { images, focus };
+  const draft = insertAtSelection(viewer.snapshot().draft, null, text).text;
+  viewer.setDraft(draft);
+  return { draft, images, focus };
 }
 
 /** Calls `listener` whenever something is added; returns the unsubscribe. */

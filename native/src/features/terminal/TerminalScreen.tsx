@@ -143,6 +143,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The desktop's split, which a wide phone mirrors; the phone never writes it.
   const hostLayout = useInvokeQuery<SessionPanelLayout | null>('panels:get-layout', [paneId], { enabled: !leading });
   const wide = useWideLayout(state => state.wide);
+  // On a phone's width a screen's own tab shows alone, with no tabs to pick: the same tree as beside
+  // the docked Home, so a fold keeps what it holds (an approval's open part, question and typing).
+  const ownOnly = leading !== undefined && !wide;
   const [contentWidth, setContentWidth] = useState(0);
   const resumePanel = useInvokeMutation<[{ panelId: string }]>('runpane:panels:resume', { invalidates: ['panels:list'] });
   const resume = (tab: ToolPanel) => resumePanel.mutate([{ panelId: tab.id }], {
@@ -167,7 +170,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }), [client, paneId, profile.id, queryClient]);
 
   // Watching a pane counts as seeing it: clear its Ready badge on the way in
-  // and out, however the screen was opened (list, notification or link).
+  // and out, however the screen was opened (list, notification or link). An approval that shows
+  // alone hides the Pane, so nothing there was seen.
   const markSeen = useMarkPaneSeen();
   // The host keeps when it was last opened, on any device: Home's Recent lists by it. A Session's
   // view is its chat Pane's, which the Sessions list reports as the Session's `openedAt`. The phone
@@ -181,12 +185,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     void clearPaneNotifications(paneId);
   });
   useEffect(() => {
+    if (ownOnly) return undefined;
     markThisPaneSeen();
     return () => markThisPaneSeen();
-  }, [paneId]);
+  }, [paneId, ownOnly]);
   // An agent that finishes while its Pane is on screen was seen finishing, so Home beside it never marks it Ready.
   const focused = useIsFocused();
-  const finishedUnseen = focused && Boolean(statuses.data?.unseen[paneId]);
+  const finishedUnseen = focused && !ownOnly && Boolean(statuses.data?.unseen[paneId]);
   useEffect(() => {
     if (finishedUnseen) markSeen(paneId);
   }, [finishedUnseen, paneId]);
@@ -195,9 +200,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
   const phoneSession = leading || wide ? undefined : session;
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
-  // On a phone's width a screen's own tab shows alone, with no tabs to pick: the same tree as beside
-  // the docked Home, so a fold keeps what it holds (an approval's open part, question and typing).
-  const ownOnly = leading !== undefined && !wide;
   // Alone, nothing shows the Session's files, so their list isn't read.
   const filesOf = ownOnly ? undefined : session?.session.id;
   useSessionFilesLive(filesOf, focused);
@@ -435,7 +437,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     <ColumnActive value={focused}>
     <ShareDestination value={session?.session.id ?? paneId}>
     <AnsweringProvider>
-    <MentionsOf sessionId={session?.session.id}>
+    <SessionApprovalMentions sessionId={session?.session.id}>
     <KeyboardAvoider
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
@@ -553,16 +555,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
-    </MentionsOf>
+    </SessionApprovalMentions>
     </AnsweringProvider>
     </ShareDestination>
     </ColumnActive>
   );
-}
-
-/** In a Session, a "Q-n" in its tabs' Markdown opens that Session's open approval. */
-function MentionsOf({ sessionId, children }: { sessionId: string | undefined; children: ReactNode }) {
-  return sessionId ? <SessionApprovalMentions sessionId={sessionId}>{children}</SessionApprovalMentions> : children;
 }
 
 /**

@@ -246,13 +246,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   // What the device tab's Screenshot to chat, a New Session whose first message wasn't sent, or Ask about a file added goes into the composer, unsent.
   useEffect(() => {
     const take = () => {
-      const { text, images, focus } = takeChatDraftAddition(panelId);
+      const { draft, images, focus } = takeChatDraftAddition(viewer, panelId);
       if (focus) setFocusBox(true);
-      if (text) {
-        const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
-        viewer.setDraft(next);
-        runtime.thread.composer.setText(next);
-      }
+      if (draft !== undefined) runtime.thread.composer.setText(draft);
       for (const image of images) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined);
     };
     take();
