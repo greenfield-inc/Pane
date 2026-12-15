@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type ScrollView } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type ScrollView } from 'react-native';
 import Animated, { useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -39,7 +39,7 @@ export function FileFlow(props: FlowProps) {
   );
 }
 
-function Files({ files, at, full, onAt, onFull, children, flow, width }: FlowProps & { flow: Flow; width: number }) {
+export function Files({ files, at, full, onAt, onFull, children, flow, width }: FlowProps & { flow: Flow; width: number }) {
   const { spacing } = flow;
   const list = useRef<ScrollView>(null);
   const reduceMotion = useReducedMotion();
@@ -55,9 +55,19 @@ function Files({ files, at, full, onAt, onFull, children, flow, width }: FlowPro
     setZoomed(false);
     onAt(index);
   };
-  const onScroll = useAnimatedScrollHandler(event => { x.value = event.contentOffset.x; });
+  // Android clamps the starting offset while the content has no width yet and reports the clamped
+  // places as scrolls, which would open the file before the last one. Nothing counts as a move until
+  // the list has stood where it opened, or the person drags it.
+  const settled = useSharedValue(Platform.OS !== 'android');
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: event => {
+      x.value = event.contentOffset.x;
+      if (Math.abs(event.contentOffset.x - start) < 1) settled.value = true;
+    },
+    onBeginDrag: () => { settled.value = true; },
+  });
   useAnimatedReaction(() => Math.round(x.value / spacing), (index, before) => {
-    if (before !== null && index !== before) scheduleOnRN(arrived, index);
+    if (settled.value && before !== null && index !== before) scheduleOnRN(arrived, index);
   });
   const openKey = fileKey(files[at]);
   const openBefore = useRef(openKey);
@@ -87,6 +97,8 @@ function Files({ files, at, full, onAt, onFull, children, flow, width }: FlowPro
       contentInsetAdjustmentBehavior="never"
       scrollEventThrottle={16}
       onScroll={onScroll}
+      // Once the content has its width, a clamped start goes back to the open file.
+      onContentSizeChange={() => { if (!settled.value) list.current?.scrollTo({ x: start, animated: false }); }}
       style={styles.fill}
       contentContainerStyle={{ width: width + last * spacing, height: '100%' }}
     >
