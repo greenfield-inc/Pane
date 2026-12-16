@@ -8,7 +8,7 @@ import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, showActionMenu, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { ActionMenu, Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 import { shareText } from '../share/share';
@@ -52,14 +52,14 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   const copyPath = () => void Clipboard.setStringAsync(path);
   // A file the phone read as text can leave it as text: to Notes, Mail, a chat.
   const contents = text.data?.kind === 'text' ? text.data.content : undefined;
-  const openMenu = () => showActionMenu({
+  const menu = {
     title: name,
     message: path,
     actions: [
-      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' }, onPress: copyPath },
+      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' } as const, onPress: copyPath },
       ...(contents ? [{ label: 'Share file', icon: { ios: 'square.and.arrow.up', android: 'share' } as const, onPress: () => shareText({ title: name, text: contents }) }] : []),
     ],
-  });
+  };
 
   const loading = lookingUp || (viewer === 'image' ? image.isPending : (viewer === 'code' || viewer === 'markdown') && text.isPending);
   // Preview and Source show while a Markdown file loads too, so the header stays put when it lands.
@@ -93,9 +93,11 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
       <Text variant="headline" numberOfLines={1} style={styles.title} accessibilityRole="header">{name}</Text>
       <View style={styles.trailing}>
         {views ?? (
-          <Pressable testID="file-menu" accessibilityRole="button" accessibilityLabel="More" hitSlop={6} onPress={openMenu} style={styles.more}>
-            <Icon ios="ellipsis" android="more_horiz" size={18} color={colors.textSecondary} />
-          </Pressable>
+          <ActionMenu menu={menu} testID="file-menu" label="More" hitSlop={6} style={styles.more}>
+            <View style={styles.more}>
+              <Icon ios="ellipsis" android="more_horiz" size={18} color={colors.textSecondary} />
+            </View>
+          </ActionMenu>
         )}
       </View>
     </View>
@@ -228,7 +230,8 @@ function CodeView({ content, language }: { content: string; language: Parameters
 export function MarkdownView({ content, linked = false }: { content: string; linked?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
-  const renderer = useLinkRenderer(undefined, undefined, linked);
+  // Not selectable in part: on iOS each selectable block watches every tap, too many for a long file (D-2).
+  const renderer = useLinkRenderer(undefined, { linked, selectable: false });
   const rendered = useMarkdown(content, { colorScheme: theme.scheme, renderer, styles: {
     text: { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 26 * theme.uiScale },
     link: { color: colors.accentText },

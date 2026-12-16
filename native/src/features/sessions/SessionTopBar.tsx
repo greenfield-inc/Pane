@@ -11,7 +11,7 @@ import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Segments, Text } from '@/ui';
 
-import { goBack } from '../app/goBack';
+import { goBack, goHome } from '../app/goBack';
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { ComposerSheet, useAfterSheetCloses } from '../composer/ComposerSheet';
@@ -20,7 +20,8 @@ import { WorkingRing } from '../home/SessionRows';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
-import { useShowsBack } from '../layout/wideLayout';
+import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
+import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { paneDisplayStatus } from '../panes/agentStatus';
@@ -58,7 +59,8 @@ export interface SessionTopBarProps {
  * menu, then Chat, Files with how many there are, and Approvals with how many wait on you. Files is
  * left out where the computer has no list of them for this phone.
  * Everything else the Session holds (its Overview, its other tabs, its Panes, a new tab, Pause) is
- * in the menu, and a tab opened from there is named under the control.
+ * in the menu, and a tab opened from there is named under the control. On the iPhone Duo, Back,
+ * the ••• menu, a new tab and Home are in the sidebar (`ControlStrip`).
  */
 export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
   const theme = useTheme();
@@ -76,6 +78,9 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const files = useSessionFiles(sessionId);
   const [menuOpen, setMenuOpen] = useState(false);
   const showsBack = useShowsBack();
+  // On the iPhone Duo, Back and the ••• button stack under the status column (ControlStrip).
+  const strip = useControlStrip();
+  const wide = useWideLayout(layout => layout.wide);
   const name = session?.name ?? '';
   const state = sessionHeaderState({
     live,
@@ -90,7 +95,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
       <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }]}>
         <View style={styles.row}>
           <View style={styles.side}>
-            {showsBack ? (
+            {showsBack && !strip ? (
               <Pressable
                 testID="terminal-back"
                 accessibilityRole="button"
@@ -115,9 +120,11 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               {machine?.readOnly ? <ReadOnlyChip /> : null}
             </View>
           </View>
-          <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
-            <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
-          </Pressable>
+          {strip ? <View style={styles.side} /> : (
+            <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
+              <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
+            </Pressable>
+          )}
         </View>
         <Segments<SessionSegment>
           testIDPrefix="session-segment"
@@ -145,6 +152,16 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
         onCopyReply={onCopyReply}
         onClearScrollback={onClearScrollback}
       />
+      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the ••• button, which opens the same menu, then a new tab and Home as one group. */}
+      <ControlStrip
+        more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
+        group={[
+          onAdd ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onAdd} /> : null,
+          wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={goHome} />,
+        ]}
+      >
+        {showsBack ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
+      </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
