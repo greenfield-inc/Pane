@@ -1,15 +1,15 @@
 import { useIsFocused } from 'expo-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import type { WebView, WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
 
 import { CONNECTION_GRACE_MS } from '@shared/remoteClient';
 import type { MissionControlSnapshotResult } from '@shared/types/missionControl';
 
 import { isReadOnlyProfile } from '@/auth/access';
 import { invokeChannel, useDaemon, useDaemonEvent, useReadOnlyHost } from '@/daemon';
-import { useWideLayout } from '@/features/layout/wideLayout';
 import { useDisplayPreferences, useTheme } from '@/theme';
+import type { WebView } from '@/ui/WebView';
 
 import { connectionMark, perfMark } from '../perf/perfMarks';
 
@@ -75,11 +75,10 @@ export function useTerminal(panelId: string, sessionId: string) {
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectionWait = useRef<Promise<void> | null>(null);
   const frame = useRef<number | null>(null);
-  // Covered by a sheet, a screen over it, or Home over the Pane: output is acked as it arrives but
+  // Covered by a sheet or a screen over it: output is acked as it arrives but
   // drawn at most once a second, and at once when back in view, so a covered terminal barely repaints.
   const focused = useIsFocused();
-  const homeOver = useWideLayout(state => state.homeOver);
-  const covered = !focused || homeOver;
+  const covered = !focused;
   const coveredNow = useRef(covered);
 
   const send = (command: TerminalCommand) => {

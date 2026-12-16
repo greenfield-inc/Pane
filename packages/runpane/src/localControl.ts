@@ -23,7 +23,7 @@ import {
   type RunpaneAgent,
 } from './commands';
 import type { BoundarySchema, JsonObject, JsonValue } from './boundaryDecoder';
-import { parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { instructionModeSchema, parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
 import { derivedWatchCursorName, sessionWatchCursorName } from './watchCursor';
 import { describeReport, effectiveWatchHeartbeatMs, formatNonEntry, formatWaitResult, type WatchFormat } from './watchLines';
 
@@ -1662,6 +1662,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
   profile: boundary.optional(boundary.string),
+  instructionMode: instructionModeSchema,
   goal: boundary.string,
   context: boundary.string,
   decisions: boundary.array(boundary.string),
@@ -3520,7 +3521,11 @@ function isRetryableWatchError(error: Error): boolean {
   return error.code === 'ERR_RUNPANE_DAEMON_CLOSED'
     || error.code === 'ERR_RUNPANE_DAEMON_CONNECT_FAILED'
     || error.code === 'ERR_RUNPANE_DAEMON_TIMEOUT'
+    || error.code === 'ERR_WORKSPACE_UNREACHABLE'
+    || error.code === 'ERR_WORKSPACE_TIMEOUT'
     || error.code === 'ECONNREFUSED'
+    || error.code === 'ECONNRESET'
+    || error.code === 'EPIPE'
     || error.code === 'ENOENT';
 }
 

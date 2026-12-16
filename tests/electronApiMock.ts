@@ -54,37 +54,6 @@ export interface TodosMockOptions {
   recordActivity?: boolean;
 }
 
-/** One `todos:act` the page sent, as getInvokeCalls('todos:act') returns it. */
-interface TodoActCall {
-  channel: 'todos:act';
-  args: [TodoAction];
-}
-
-/** One `todos:create` the New to-do dialog sent (round 9): the mock records it and still refuses it. */
-interface TodoCreateCall {
-  channel: 'todos:create';
-  args: [TodoCreateInput];
-}
-
-/** The to-do hooks on `window.__paneTestElectronMock`, for a spec's `declare global`. */
-export interface TodosMockHooks {
-  getInvokeCalls(channel: 'todos:act'): TodoActCall[];
-  getInvokeCalls(channel: 'todos:create'): TodoCreateCall[];
-  /** While on, a reply (a comment with `replyTo`) fails as main refuses a bad target; returns the words the page shows. */
-  setTodoReplyRefusal(on: boolean): string;
-  /** Stands in for main after a change elsewhere (an answer moves a to-do on): a new list, then todos:changed. */
-  setTodosSnapshot(snapshot: TodosSnapshot): void;
-  /**
-   * Stands in for main switching this window to saved computer `computerId` (All machines, T-37): config names
-   * it, its to-dos replace these without a todos:changed, then the host-change resync.
-   */
-  switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>): void;
-  /** The approvals' commands sent so far (an answer, a close). */
-  getNotifyCommands(): NotifyCommand[];
-  /** Stands in for main: a new approvals snapshot. */
-  emitNotifySnapshot(snapshot: NotifySnapshot): void;
-}
-
 /** What the mock keeps in sessionStorage, so a reload keeps what attach and detach changed. */
 interface TodosMockState {
   snapshot: TodosSnapshot;
@@ -238,6 +207,8 @@ export type ElectronApiMockOptions = {
     codeTtlMs?: number;
     /** What the "everywhere" commands report. */
     everywhere?: { removed: string[]; notReached: string[] };
+    /** Linked computers `relay:link-status` names as not updated yet. */
+    notUpdated?: Array<{ id: string; name: string }>;
     /** This computer's relay certificate from the start. */
     certificate?: RelayStatus['certificate'];
   };
@@ -992,6 +963,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }
@@ -1005,9 +980,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return Promise.resolve(clone(computer));
       }
       if (channel === 'relay:remove-phone-everywhere' || channel === 'relay:unlink-computer-everywhere') {
-        // SAFETY: the renderer sends { clientId } or { computerId } to these two commands.
-        const target = args[0] as { clientId?: string; computerId?: string };
-        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!target.computerId || client.computerId !== target.computerId));
+        // SAFETY: the renderer sends { clientId } or { computerId, also? } to these two commands.
+        const target = args[0] as { clientId?: string; computerId?: string; also?: string[] };
+        const gone = [target.computerId, ...(target.also ?? [])].filter((id): id is string => id !== undefined);
+        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!client.computerId || !gone.includes(client.computerId)));
         // Unlinking a computer drops its relay routes; a computer left with none goes from the list.
         for (const computer of seededComputers) {
           computer.routes = computer.routes.filter((route) => !target.computerId || route.relay?.computerId !== target.computerId);
@@ -1015,6 +991,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         seededComputers.splice(0, seededComputers.length, ...seededComputers.filter((computer) => computer.routes.length > 0));
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(relayOptions.everywhere ?? { removed: ['devbox'], notReached: [] }));
+      }
+      if (channel === 'relay:link-status') {
+        return Promise.resolve(clone({ notUpdated: relayOptions.notUpdated ?? [] }));
       }
       if (channel === 'panels:get-layout') {
         return success(clone(key && mockLayouts.has(key) ? mockLayouts.get(key) : mockOptions.initialLayout ?? null));

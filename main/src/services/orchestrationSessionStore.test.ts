@@ -307,6 +307,26 @@ describe('OrchestrationSessionStore', () => {
     expect(sessions[1].agentProfile).toBeUndefined();
   });
 
+  it('keeps the latest message through a restart, and reads a record from before it', () => {
+    const filePath = createStorePath();
+    const latestMessage = { text: 'The build is green.', at: '2026-12-12T10:00:00.000Z' };
+    new OrchestrationSessionStore(filePath).write(createData(createRecord({ latestMessage })));
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].latestMessage).toEqual(latestMessage);
+
+    fs.writeFileSync(filePath, JSON.stringify(createData(createRecord())));
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0]).not.toHaveProperty('latestMessage');
+  });
+
+  it('keeps the Session and its behavior when its saved instruction mode is unknown', () => {
+    const filePath = createStorePath();
+    const data = createData(createRecord({ id: 'existing', profile: 'Check the build.' }));
+    Reflect.set(data.sessions[0], 'instructionMode', 'unknown');
+    fs.writeFileSync(filePath, JSON.stringify(data));
+    const [session] = new OrchestrationSessionStore(filePath).read().sessions;
+    expect(session).toMatchObject({ id: 'existing', profile: 'Check the build.' });
+    expect(session.instructionMode).toBeUndefined();
+  });
+
   it('rejects unsafe links and evidence-free reports at the persistence boundary', () => {
     const filePath = createStorePath();
     const store = new OrchestrationSessionStore(filePath);

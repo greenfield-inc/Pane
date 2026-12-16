@@ -9,11 +9,17 @@ import type { PlanEntry, StepGroup, WorkerNote } from '@shared/chatTabPresentati
 import { describeChatContent } from '@shared/agentChatPresentation';
 import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
+import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
+
+import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
+import { fingerMoved } from './fingerMoved';
+import { messageMenu } from './messageMenu';
 
 import type { ChatRow } from './chatRows';
 
@@ -26,24 +32,39 @@ export interface ChatRowActions {
   onOpenDevice?: (panelId: string) => void;
   /** The agent's skills, marked in sent messages. */
   skills?: ReadonlySet<string>;
+  /** The computer can't be reached: nothing here is shown as still running. */
+  offline?: boolean;
   /** Opens a file a sent message names. */
   onOpenFile?: (path: string) => void;
+  /** Opens a message's text to select part of it. */
+  onSelectText: (text: string) => void;
   /** Draws a `block` row (a fenced block in a language the screen registered). */
   renderBlock?: (language: string, content: string) => ReactNode;
+  /** Draws an `approval` row: a Session's approval, answered in place. */
+  renderApproval?: (item: NotifyItem) => ReactNode;
+  /** Draws a `files` row: cards of files added to a Session, and how many more there are. */
+  renderFiles?: (files: readonly SessionFile[], more: number) => ReactNode;
 }
 
-function Markdown({ text }: { text: string }) {
+/** A reply's Markdown; `copy` is what its menu copies. */
+function Markdown({ text, copy = text, actions }: { text: string; copy?: string; actions: ChatRowActions }) {
   const theme = useTheme();
-  const renderer = useLinkRenderer(renderCodeBlock);
+  const menu = messageMenu(copy, actions.onSelectText);
+  const renderer = useLinkRenderer(renderCodeBlock, menu.accessibility);
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: {
-    text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: 24 * theme.uiScale },
-    link: { color: theme.chat.foreground, textDecorationLine: 'underline' },
-    codespan: { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily },
+    ...MARKDOWN_LINES,
+    text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: CHAT_LINE_HEIGHT * theme.uiScale },
+    link: { ...MARKDOWN_LINES.link, color: theme.chat.foreground, textDecorationLine: 'underline' },
+    codespan: { ...MARKDOWN_LINES.codespan, color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily, fontSize: 14 * theme.uiScale, fontStyle: 'normal', fontWeight: '400' },
     code: { backgroundColor: theme.chat.muted, borderRadius: 8, padding: 10 },
-    codeText: { color: theme.chat.foreground, fontSize: 12 * theme.uiScale, fontFamily: monoFontFamily },
-    paragraph: { marginTop: 0, marginBottom: 10 },
+    codeText: { ...MARKDOWN_LINES.codeText, color: theme.chat.foreground, fontSize: 12 * theme.uiScale, fontFamily: monoFontFamily },
+    // The parts of a reply stand apart by the list's own gap, and add none above or below it.
+    paragraph: { paddingVertical: 0 },
+    h1: { ...MARKDOWN_LINES.h1, marginVertical: 0 }, h2: { ...MARKDOWN_LINES.h2, marginVertical: 0 }, h3: { ...MARKDOWN_LINES.h3, marginVertical: 0 },
+    h4: { ...MARKDOWN_LINES.h4, marginVertical: 0 }, h5: { ...MARKDOWN_LINES.h5, marginVertical: 0 }, h6: { ...MARKDOWN_LINES.h6, marginVertical: 0 },
   } });
-  return <View>{content}</View>;
+  // Not one element to a screen reader: its links are reached on their own.
+  return <Pressable testID="chat-reply" accessible={false} cancelable={menu.cancelable} onLongPress={menu.onLongPress} style={styles.reply}>{content}</Pressable>;
 }
 
 const renderCodeBlock = (code: string, key: string, containerStyle?: ViewStyle, textStyle?: TextStyle) => <CodeBlock key={key} code={code} containerStyle={containerStyle} textStyle={textStyle} />;
@@ -62,7 +83,7 @@ function CodeBlock({ code, containerStyle, textStyle }: { code: string; containe
   </View>;
 }
 
-/** Copies a message, or a code block, as Markdown; the icon turns into a check for a moment (D-140). */
+/** Copies a code block; the icon turns into a check for a moment (D-140). */
 function CopyAction({ label, text, testID }: { label: string; text: string; testID: string }) {
   const theme = useTheme();
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -81,20 +102,33 @@ function CopyAction({ label, text, testID }: { label: string; text: string; test
 }
 
 /**
- * The person's message. Its text is selectable, so a long press starts a selection (P-14); a tap
- * shows when it was sent for a moment (D-202), and its Copy button copies all of it.
+ * The person's message. A tap shows when it was sent for a moment (D-202); a long press opens Copy
+ * and Select text (`messageMenu`), when it has any.
  */
-function UserBubble({ children, at }: { children: ReactNode; at?: string }) {
+function UserBubble({ children, at, text, actions }: { children: ReactNode; at?: string; text: string; actions: ChatRowActions }) {
   const theme = useTheme();
+  const menu = text ? messageMenu(text, actions.onSelectText) : undefined;
   const [shown, setShown] = useState(false);
+  const [finger] = useState(fingerMoved);
   useEffect(() => {
     if (!shown) return;
     const timer = setTimeout(() => setShown(false), 3000);
     return () => clearTimeout(timer);
   }, [shown]);
-  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at} onPress={() => setShown(!shown)}>
-    <View style={[styles.user, { backgroundColor: theme.chat.muted }]}>{children}</View>
+  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
+    <View style={[styles.user, { backgroundColor: theme.colors.skeleton }]}>{children}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
+  </Pressable>;
+}
+
+/** Pane's own line about an approval, as the desktop draws it: one quiet line, its text as typed. */
+function PaneLine({ text, actions }: { text: string; actions: ChatRowActions }) {
+  const theme = useTheme();
+  const menu = messageMenu(text, actions.onSelectText);
+  const color = theme.chat.mutedForeground;
+  return <Pressable testID="chat-pane-line" accessibilityLabel={`Pane: ${text}`} cancelable={menu.cancelable} onLongPress={menu.onLongPress} {...menu.accessibility} style={styles.paneLine}>
+    <View style={styles.stepIcon}><Icon ios="arrowshape.turn.up.left" android="reply" size={15} color={color} /></View>
+    <Text variant="rowDetail" style={{ color, flexShrink: 1 }}><Text variant="rowDetail" style={{ color, fontWeight: '600' }}>Pane </Text>{text}</Text>
   </Pressable>;
 }
 
@@ -103,8 +137,8 @@ const NO_SKILLS: ReadonlySet<string> = new Set();
 /** A sent message's text with its references marked; a tap on a file opens it. */
 function UserText({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
-  const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.border };
-  return <Text selectable style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
+  const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.mark };
+  return <Text style={{ color: theme.chat.foreground, lineHeight: CHAT_LINE_HEIGHT }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
     const { reference } = segment;
     if (!reference) return segment.text;
     if (reference.kind !== 'file' || !actions.onOpenFile) return <Text key={segment.start} style={tint}>{segment.text}</Text>;
@@ -181,36 +215,34 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
   const theme = useTheme();
   switch (row.kind) {
     case 'user': {
-      const copy = userMarkdown({ id: row.key, user: row.message, items: [], running: false });
-      return <View style={styles.userRow}>
-        <UserBubble at={row.at}>{row.message.parts.map((part, index) => {
+      return <UserBubble at={row.at} text={userMarkdown({ id: row.key, user: row.message, items: [], running: false })} actions={actions}>{row.message.parts.map((part, index) => {
           if (part.type === 'text') return <UserText key={index} text={part.text} actions={actions} />;
           const picture = part.type === 'content' ? imageOf(part.content) : undefined;
           return picture ? <Image key={index} accessibilityLabel="Attached image" source={{ uri: `data:${picture.mimeType};base64,${picture.data}` }} style={styles.image} /> : null;
-        })}</UserBubble>
-        {copy ? <CopyAction testID="chat-copy-message" label="Copy message" text={copy} /> : null}
-      </View>;
+        })}</UserBubble>;
     }
-    // Selectable text (react-native-marked's default): a long press selects part of the reply; the turn's Copy button copies all of it.
-    case 'text': return <Markdown text={row.text} />;
+    case 'pane': return <PaneLine text={row.text} actions={actions} />;
+    case 'text': return <Markdown text={row.text} copy={row.copy} actions={actions} />;
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
-    case 'copy': return <CopyAction testID="chat-copy-response" label="Copy response" text={row.text} />;
     case 'thought': return <Text variant="footnote" style={{ color: theme.chat.mutedForeground }} numberOfLines={3}>Thinking: {row.text}</Text>;
     case 'image': return <Image accessibilityLabel="Image from the agent" source={{ uri: `data:${row.mimeType};base64,${row.data}` }} style={styles.image} />;
     case 'steps': return <StepLine group={row.group} actions={actions} />;
-    case 'fold': return <Pressable testID="chat-fold" accessibilityRole="button" accessibilityState={{ expanded: row.open }} disabled={!row.expandable} onPress={() => actions.onToggleTurn(row.turnId)} style={styles.stepLine}>
-      {/* The icon box stays after the turn ends, so the summary never shifts. */}
+    case 'fold': return <Pressable testID="chat-fold" accessibilityRole="button" accessibilityState={{ expanded: row.open }} disabled={!row.expandable} hitSlop={FOLD_SLOP} onPress={() => actions.onToggleTurn(row.turnId)} style={styles.fold}>
+      {/* On the replies' left edge, and the same size whatever it shows, so the summary never shifts. */}
       <View style={styles.stepIcon}>{row.waiting
         ? <Icon ios="exclamationmark.shield" android="shield" size={15} color={theme.colors.warning} />
-        : row.running ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} /> : null}</View>
-      <Text variant="subhead" numberOfLines={1} style={{ color: theme.chat.mutedForeground, flexShrink: 1 }}>{row.summary}</Text>
+        : row.running && !actions.offline ? <ActivityIndicator size="small" color={theme.chat.mutedForeground} style={styles.spinner} />
+        : <Icon ios="sparkle" android="auto_awesome" size={16} color={theme.chat.mutedForeground} />}</View>
+      <Text variant="rowDetail" numberOfLines={1} style={{ color: theme.chat.mutedForeground, flexShrink: 1 }}>{row.summary}</Text>
       {row.expandable && <Icon ios={row.open ? 'chevron.down' : 'chevron.right'} android={row.open ? 'expand_more' : 'chevron_right'} size={13} color={theme.chat.mutedForeground} />}
     </Pressable>;
     case 'plan': return <Todo entries={row.entries} />;
     case 'stopped': return <Text variant="footnote" style={{ color: theme.chat.mutedForeground, fontStyle: 'italic' }}>{row.text}</Text>;
     case 'worker': return <WorkerNoteRow note={row.note} onOpen={actions.onOpenWorker} />;
-    case 'block': return actions.renderBlock?.(row.language, row.content) ?? <Markdown text={`\`\`\`${row.language}\n${row.content}\`\`\``} />;
+    case 'block': return actions.renderBlock?.(row.language, row.content) ?? <Markdown actions={actions} text={`\`\`\`${row.language}\n${row.content}\`\`\``} />;
     case 'notice': return <Text testID="chat-notice" variant="footnote" style={[styles.notice, { color: theme.chat.mutedForeground }]}>{row.text}</Text>;
+    case 'approval': return actions.renderApproval?.(row.item) ?? null;
+    case 'files': return actions.renderFiles?.(row.files, row.more) ?? null;
     case 'content': return <Text variant="footnote" numberOfLines={2} style={{ color: theme.chat.mutedForeground }}>{describeChatContent(row.content).label}</Text>;
   }
 });
@@ -233,12 +265,19 @@ export function ChatRowsSkeleton() {
   </>;
 }
 
-/** One line of body text (24) inside the user bubble's vertical padding (8 + 8). */
-const USER_BUBBLE_HEIGHT = 40;
+/** One line of body text (24) inside the user bubble's vertical padding (9 + 9). */
+const USER_BUBBLE_HEIGHT = 42;
+
+/** The approved drawing's measures (round 2): the conversation's side margin and top, and the one gap between everything in it. */
+export const CHAT_LIST = { side: 18, top: 14, gap: 13 } as const;
+
+/** A fold's line is as tall as its text; with the gaps around it a thumb still has 44 pt. */
+const FOLD_SLOP = CHAT_LIST.gap;
 
 const styles = StyleSheet.create({
-  userRow: { alignSelf: 'flex-end', alignItems: 'flex-end', maxWidth: '88%', gap: 2 },
-  user: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8, gap: 6 },
+  userRow: { alignSelf: 'flex-end', alignItems: 'flex-end', maxWidth: '84%', gap: 2 },
+  user: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9, gap: 6 },
+  reply: { gap: CHAT_LIST.gap },
   copy: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
   // The block clips its corners, so the code scrolling under Copy never shows past them.
   codeBlock: { overflow: 'hidden' },
@@ -246,8 +285,12 @@ const styles = StyleSheet.create({
   codeContent: { paddingRight: 44, minHeight: 44 },
   codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
+  paneLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
+  fold: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 20 },
+  // UIKit's small spinner is 20 pt.
+  spinner: { transform: [{ scale: 0.8 }] },
   stepLine: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
-  stepIcon: { width: 18, height: 18, alignItems: 'center', justifyContent: 'center' },
+  stepIcon: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
   verb: { fontWeight: '600' },
   stepLabel: { flexShrink: 1 },
   details: { marginLeft: 26, gap: 4, paddingBottom: 6 },

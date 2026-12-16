@@ -11,6 +11,9 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:agents',
   // The host's Agent Farm profiles (T-63); nothing on the host changes.
   'chat-tab:profiles',
+  // Those profiles' pictures, for a phone's New Session: nothing on the host changes, and about 1 MB
+  // is too large to keep as a write's answer.
+  'profiles:photos',
   // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
   'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
@@ -19,6 +22,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
   'runpane:update:progress',
@@ -65,6 +69,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
+  // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
+  'orchestration-sessions:files',
   'orchestration-sessions:runtimes',
   'orchestration-sessions:archive-preview',
   // Host snapshots: reads only, creates no tab and starts no agent.

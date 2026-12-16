@@ -179,16 +179,15 @@ The phone shows the same Autopilot as the computer it is on, over the
 host connection (`autopilot:*` channels, the `autopilot:changed` event). There
 are no tabs on the phone.
 
-- **Home** has an **Autopilot** bar under its four tiles, whichever tile is
-  selected, while Autopilot is on for that computer; the collapsed rail of a
-  wide window has Autopilot's mark. Before Start the bar carries **Start**,
-  which starts Autopilot and opens it, and reads "Autopilot · Walk these"
-  over Needs you; then it says Paused, or what it is walking, with how many
-  items are open on the stack. With **All** selected, every saved computer
-  with Autopilot on has its own bar, marked with that computer; tapping
-  another computer's bar switches to it and opens Autopilot there. A computer
-  with Autopilot off, paired Read only, or whose Pane predates Autopilot shows
-  no bar, as the desktop shows no sidebar row while the switch is off.
+- **Home's machine menu** has an **Autopilot** bar while Autopilot is on for
+  that computer; the collapsed rail of a wide window has Autopilot's mark.
+  Before Start the bar carries **Start**, which starts Autopilot and opens it;
+  then it says Paused, or what it is walking, with how many items are open on
+  the stack. With **All machines** listed, every saved computer with Autopilot
+  on has its own bar, marked with that computer; tapping another computer's
+  bar switches to it and opens Autopilot there. A computer with Autopilot off,
+  paired Read only, or whose Pane predates Autopilot shows no bar, as the
+  desktop shows no sidebar row while the switch is off.
 - **The Autopilot screen** is its chat tab, with the walk bar above it:
   Running or Paused, every Session with what waits in it (the current one
   violet), and **Pause** or **Go on**. Opening it never starts a turn: until
@@ -214,7 +213,7 @@ are no tabs on the phone.
   video aren't sent to the phone: it says the file plays in Pane on the
   computer. A web address
   loads the way page tabs do. Only files on the stack, in the
-  run's folder, or linked from a waiting item open.
+  run's folder, or linked from an approval Pane still keeps (7 days after it ends) open.
 - Phone builds without chat tabs (runtimes before 1.4) never show Autopilot:
   its owner Pane is hidden and they don't know its channels. Every 1.4 build
   gets this over the air. "Try a demo" has a sample Autopilot.

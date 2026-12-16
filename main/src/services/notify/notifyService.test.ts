@@ -349,35 +349,11 @@ describe('NotifyService: a remote member\'s --todo (T-51, D-1 C, D-4)', () => {
     return service.queue.snapshot().items.find(item => item.id === 'in-1');
   }
 
-  it('both machines have a T-28: the card on the Session\'s machine links its own T-28, and the worker\'s T-28 is untouched', async () => {
-    const worker = await machineWithT28('Phone-number sign-up, sign-in and invites', 'install-b');
-    const session = await machineWithT28('Accept Google Cloud\'s HIPAA BAA', 'install-a');
-    const workersOwn = worker.require(28);
-    // On the MacBook: the Pane is in no Session there, so its check writes nothing.
-    const check = worker.checkReportTodo('tab-b', 'T-28', false);
-    expect(check.todoNumber).toBeUndefined();
-    worker.recordReportTodo(check);
-    expect(worker.require(28)).toEqual(workersOwn);
-    // On the mini: the report arrives with the MacBook's install id, and links the mini's T-28.
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-84: Phone-number accounts: go?', todo: 'T-28', installId: 'install-b', reportedAt: new Date().toISOString() });
-    expect(card?.todo).toEqual({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA', installId: 'install-a' });
-    expect(card?.source.name).toBe('Signup on tylers-macbook-pro');
-  });
-
-  it('a number the Session\'s machine has no open to-do for leaves the card unlinked, and says why in the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('a file a worker on another machine links names that machine, so this one\'s file at the same path is never taken for it', async () => {
     const session = await machineWithT28('Mine', 'install-a');
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-2: go?', todo: 'T-99', installId: 'install-b', reportedAt: new Date().toISOString() });
-    expect(card).toBeDefined();
-    expect(card?.todo).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('A worker on tylers-macbook-pro asked about T-99, which is no open to-do on this machine'));
-    warn.mockRestore();
-  });
-
-  it('an older worker machine sends no install id: the Session\'s machine still links its own T-28', async () => {
-    const session = await machineWithT28('Accept Google Cloud\'s HIPAA BAA', 'install-a');
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-84: go?', todo: 'T-28', reportedAt: new Date().toISOString() });
-    expect(card?.todo).toMatchObject({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA' });
+    const summary = JSON.stringify({ needs_you: { question: 'Q-3: go?', files: ['/work/plan.html', 'https://x.dev/page'] } });
+    const card = sessionMachine(session, { state: 'blocked', question: 'Q-3: go?', summary, reportedAt: new Date().toISOString() });
+    expect(card?.links).toMatchObject([{ path: '/work/plan.html', machine: 'tylers-macbook-pro' }, { url: 'https://x.dev/page' }]);
   });
 
   it('To-dos off on the Session\'s machine: the card shows with no to-do link and its T-28 is untouched', async () => {

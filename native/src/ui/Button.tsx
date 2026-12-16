@@ -20,15 +20,18 @@ export interface ButtonProps {
   trailingIcon?: React.ReactNode;
   /** Draws the icons alone, for a bar too narrow for words. The title is still what a screen reader says. */
   iconOnly?: boolean;
+  /** Fully round ends. */
+  pill?: boolean;
   /** What a screen reader says in place of the title. */
   accessibilityLabel?: string;
   testID?: string;
   accessibilityHint?: string;
 }
 
-export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, trailingIcon, iconOnly, accessibilityLabel, testID, accessibilityHint }: ButtonProps) {
+export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, trailingIcon, iconOnly, pill, accessibilityLabel, testID, accessibilityHint }: ButtonProps) {
   const theme = useTheme();
   const inactive = disabled || loading;
+  const borderRadius = pill ? 22 : theme.radius.md;
   const background = {
     primary: theme.colors.accent,
     secondary: theme.colors.surface,
@@ -41,7 +44,7 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
   return (
     <Focusable enabled={!inactive} onActivate={onPress}>
     {/* The wrapper clips Android's ripple to the rounded corners; a Pressable's own radius doesn't. */}
-    <View style={[styles.frame, { borderRadius: theme.radius.md }]}>
+    <View style={[styles.frame, { borderRadius }]}>
     <Pressable
       testID={testID}
       accessibilityRole="button"
@@ -59,7 +62,7 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
         styles.base,
         {
           backgroundColor: background,
-          borderRadius: theme.radius.md,
+          borderRadius,
           borderColor: variant === 'secondary' || variant === 'destructive' ? theme.colors.border : 'transparent',
           opacity: inactive ? 0.5 : pressedOpacity(pressed, 0.75),
         },

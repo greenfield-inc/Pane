@@ -190,6 +190,28 @@ describe('typing, Enter or a click engages, and what was typed arrives once (T-1
     await vi.waitFor(() => expect(landOn).toHaveBeenCalledWith('b', { quiet: false }));
   });
 
+  it('the chat there paints no messages from before a clear heard live', async () => {
+    const { engage, state } = await setup(async () => ({ ok: true }));
+    const remote = await import('../stores/remoteSessionView');
+    const message = { id: 'm0', role: 'user', parts: [{ type: 'text', text: 'from before the clear' }] };
+    const old = { panelId: 'panel-b', agent: 'claude', generation: 1, status: 'idle', permissions: [], questions: [], queue: [], messageCount: 1, controls: [], commands: [], canAttachImages: false,
+      transcript: { panelId: 'panel-b', generation: 1, revision: 1, start: 0, messages: [message] } };
+    // SAFETY: engaging reads only the mirror copy's record name and chat.
+    remote.useRemoteSessionView.setState({ entries: { [remote.remoteSessionKey('build', 'b')]: { readAt: 0, snapshot: { revision: 4, session: { id: 'b', name: 'Release' }, chat: old } as never } } });
+    remote.remoteChatClient('build', 'Build box').onState(() => undefined);
+    const [hear] = vi.mocked(window.electronAPI.machineMirror.onChatEvent).mock.calls[0];
+    // SAFETY: the host's event as it arrives; the client decodes it before use.
+    hear({ machineId: 'build', channel: 'chat-tab:view', payload: { ...old, generation: 2, messageCount: 0, transcript: undefined } as never });
+
+    engage.engageRemoteSession(target, 'click');
+    await vi.waitFor(() => expect(state().engaging?.switched).toBe(true));
+    const { chatTabViewer } = await import('../../../shared/chatTabViewer');
+    // SAFETY: the stubbed window's chat client is the live client the module primes.
+    const painted = chatTabViewer(window.electronAPI.chatTab as never, 'panel-b').snapshot();
+    expect(painted.view?.generation).toBe(2);
+    expect(painted.transcript?.messages).toEqual([]);
+  });
+
   it('holds what is typed through the switch and hands it to the chat there once it shows, once', async () => {
     const switched = deferred<MachineSelectOutcome>();
     const switchMachine = vi.fn(() => switched.promise);

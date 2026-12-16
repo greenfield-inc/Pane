@@ -1,3 +1,4 @@
+import type { SessionInstructionMode } from './sessionProfile';
 import type { SessionMoveMark } from './sessionMove';
 import type { CustomCommandResume } from './customCommandResume';
 import type { AgentState } from './agentStatus';
@@ -152,6 +153,12 @@ export interface OrchestrationSessionRecord {
    */
   agentRepliedAt?: string;
   /**
+   * The start of the last message the Session's own agent finished, as one line of plain text, and
+   * when its turn ended. Stored; absent when Pane can't read that message, when the Session moved
+   * to another conversation or agent since, and on older records.
+   */
+  latestMessage?: { text: string; at: string };
+  /**
    * The host's order of the Session's last reply and last view, so no clock decides unread
    * (sessionIsUnread). `clock` counts every finished turn of the Session's agent and every view
    * that cleared something; `replied` and `viewed` are the clock values of the last of each.
@@ -200,6 +207,7 @@ export interface OrchestrationSessionRecord {
   openingPrompt?: string;
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   /**
    * The Agent Farm profile the Session's agent runs (T-63): `pane/claude` or `pane/codex` for the agent
    * on its own, or a profile such as `greenfield/orchestrator`, with its plugin's content hash. Sessions
@@ -466,6 +474,7 @@ export interface OrchestrationSessionCreateInput {
    */
   openingPrompt?: string;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   goal?: string;
   context?: string;
   decisions?: string[];
@@ -483,6 +492,7 @@ export interface OrchestrationSessionUpdateInput {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   goal?: string;
   context?: string;
   decisions?: string[];
@@ -597,4 +607,12 @@ export interface OrchestrationSessionProfileSwitchRequest {
   /** The agent `ref` runs, for a profile variant the host can't tell on its own (Undo passes the previous agent). */
   agent?: PaneChatAgent;
   expect: { agent: PaneChatAgent; ref?: string; effect: 'kept' | 'new-conversation' };
+}
+
+/**
+ * What the person saw when they chose Reload profile: the Session's agent and profile. The host refuses
+ * the reload when either changed. A reload always keeps the conversation, so it states no effect.
+ */
+export interface OrchestrationSessionProfileReloadRequest {
+  expect: { agent: PaneChatAgent; ref?: string };
 }

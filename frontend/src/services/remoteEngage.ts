@@ -26,7 +26,7 @@ import { useWindowLink } from '../stores/windowLink';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { chatDraftTakerMounted, handOverChatDraft, onChatDraftDeclined, onChatDraftTaker, onChatTabShown } from '../utils/chatDraftHandover';
 import { useAllMachinesStore, isMachineDimmed } from '../stores/allMachinesStore';
-import { cachedRemoteSession, heldRemoteChat, remoteSessionKey } from '../stores/remoteSessionView';
+import { cachedRemoteSession, heldRemoteChat, remoteSessionKey, shownRemoteChat } from '../stores/remoteSessionView';
 import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
 import { switchMark } from '../../../shared/switchMarks';
 import type { ChatTabClient } from '../../../shared/types/chatTab';
@@ -458,7 +458,7 @@ function switched(target: EngageTarget, engagedPanelId: string | undefined): voi
   // The mirror may have learned the chat during the switch (its peek landed meanwhile), or only
   // the window's own list names it (a row the cursor never showed).
   const panelId = engagedPanelId ?? mirroredChatPanel(target) ?? liveChatPanel(target);
-  const chat = heldRemoteChat(cachedRemoteSession(target.machineId, target.sessionId));
+  const chat = shownRemoteChat(target.machineId, cachedRemoteSession(target.machineId, target.sessionId));
   // SAFETY: the window's own chat client is what the live chat tab reads through (ChatTabRoute).
   const liveClient = window.electronAPI?.chatTab as ChatTabClient | undefined;
   // The newest few only: the chat mounts there with its whole Session's workspace under the held

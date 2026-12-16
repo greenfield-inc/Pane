@@ -21,7 +21,7 @@ import {
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
-import type { ComputerRoutesReport } from '../../../shared/types/remoteComputers';
+import { callerOwner, type CallerOwner, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
 import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
@@ -62,6 +62,7 @@ import { streamWorktreePreview } from '../services/mediaStream';
 import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
 import type { ForwardedClient } from './relay/computerTlsServer';
+import { RENEWAL_PATH, type RenewalAnswer } from './relay/linkRenewal';
 import { trackPairingCompleted, type PairingRouteKind } from '../services/pairingAnalytics';
 import { REMOTE_WRITES_BUSY_CODE } from '../../../shared/remoteClient/readChannels';
 
@@ -171,6 +172,13 @@ interface RemoteReadyEventPayload {
   computer?: ComputerRoutesReport;
   /** This host sends `workspace:entry` events, so a Session on another computer hears its members. Hosts before it omit it. */
   workspaceEntries: true;
+  /**
+   * Whether this caller may switch and reload a Session's profile here: true only for the owner's own
+   * computer (`ownerOf`). Hosts before it omit it, and refuse both.
+   */
+  profileChanges: boolean;
+  /** With `profileChanges` false: this is the owner's Tailscale login, refused because a saved computer here is turned off. */
+  profileChangesLoginOff?: true;
 }
 
 interface RemoteHealthPayload {
@@ -188,6 +196,8 @@ type RemoteRequestAuthResult =
       label: string;
       /** "computer" for a computer linked through QR pairing. */
       kind?: 'glasses' | 'computer';
+      /** Linked computers only: the computer's relay id. */
+      computerId?: string;
       /** "read" for a device paired Read only; absent for full access. */
       access?: ReadOnlyMark;
       /** A read-only token another computer handed out: that computer's relay id, and its name. */
@@ -281,6 +291,8 @@ type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string 
 export interface PairingRoute {
   exchange(request: PairingRequest): Promise<PairingRouteResult>;
   preview(request: { secret: string; source: string }): Promise<PairingPreviewResult>;
+  /** `POST /pair/renew`: a linked computer's signed request for its own token (`linkRenewal.ts`). `{}` gets a challenge. */
+  renew(request: { body: JsonValue; source: string }): Promise<RenewalAnswer>;
   /** The client behind a connection the relay's TLS terminator forwarded here; null for any other connection. */
   forwardedClient(remoteAddress: string | undefined, remotePort: number | undefined): ForwardedClient | null;
 }
@@ -826,6 +838,11 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
+    if (url.pathname === RENEWAL_PATH && this.pairing && !this.workspace) {
+      await this.handleRenewal(request, response, this.pairing);
+      return;
+    }
+
     if (url.pathname === '/invoke') {
       await this.handleInvokeRequest(request, response);
       return;
@@ -897,6 +914,27 @@ export class PaneRemoteHttpApiServer {
     const { client, ...rest } = result;
     trackPairingCompleted(exchangeRequest.computer === undefined ? 'phone' : 'computer', this.pairingRoute(request));
     this.writeJson(response, 200, { ...rest, clientId: client.id });
+  }
+
+  /** Unauthenticated like the exchange and behind the same lockout: a challenge, or a token for the computer that signed for it. */
+  private async handleRenewal(request: IncomingMessage, response: ServerResponse, pairing: PairingRoute): Promise<void> {
+    if (request.method !== 'POST') {
+      this.writeMethodNotAllowed(response, 'POST');
+      return;
+    }
+    let body: JsonValue;
+    try {
+      body = decodeBoundary(JSON.parse(await readRequestBody(request, MAX_PAIRING_PREVIEW_BODY_BYTES)), boundary.json);
+    } catch {
+      this.writeJson(response, 400, { ok: false, error: { code: 'ERR_PAIRING_BAD_REQUEST', message: 'Send {} or the signed request as JSON.' } });
+      return;
+    }
+    const result = await pairing.renew({ body, source: this.sourceAddress(request) });
+    if (!result.ok) {
+      this.writeJson(response, result.status, { ok: false, error: { code: result.code, message: result.message } });
+      return;
+    }
+    this.writeJson(response, 200, result);
   }
 
   /** Unauthenticated like the exchange and behind the same lockout: whose code it is, without spending it. */
@@ -1044,7 +1082,7 @@ export class PaneRemoteHttpApiServer {
       const result = await this.commandRegistry.invokeRemote(
         invokeRequest.channel,
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
-        { teammate, readOnly: access === 'read', caller: invokeRequest.caller },
+        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), caller: invokeRequest.caller },
       );
       const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
       return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;
@@ -1166,13 +1204,16 @@ export class PaneRemoteHttpApiServer {
     response.flushHeaders();
     const stream = compress ? createSseGzipStream(response) : response;
     stream.write('retry: 1000\n\n');
+    const owner = this.ownerOf(request, auth);
     const ready: RemoteReadyEventPayload = {
       replay: 'none',
       resync: 'refetch-state-after-reconnect',
       timestamp: new Date().toISOString(),
       deduplicatesRequestIds: true,
       workspaceEntries: true,
+      profileChanges: owner === 'own',
     };
+    if (owner === 'login-off') ready.profileChangesLoginOff = true;
     const access: CallerAccess = glassesClient ? 'glasses' : accessOf(auth);
     if (this.paneVersion) ready.paneVersion = this.paneVersion;
     const hostMachineId = this.configManager.getConfig().machineId;
@@ -1457,11 +1498,17 @@ export class PaneRemoteHttpApiServer {
             'These glasses started a Session on this computer less than 30 seconds ago, so this one was not created.', 429, `Try again in ${seconds} s.`);
         }
         // Glasses never show the orchestrator's tab, so the Session starts as the person's settings say.
-        return this.commandRegistry.invokeRemote(channel, [input, { chatTabs: true, chatAgents: true }]);
+        return this.commandRegistry.invokeRemote(channel, [input, { chatTabs: true, chatAgents: true }], { glasses: true });
       });
       return;
     }
     if (channel === GLASSES_COMMANDS.vouch) {
+      // Only glasses a phone paired here itself, or the owner's own login, joins your other computers: any other maker could make them up.
+      if (!glasses.mayJoinOthers(client.id)) {
+        refuse(403, 'ERR_GLASSES_VOUCH_NOT_PAIRED', 'These glasses were not paired by a phone that paired with this computer itself, or were paired before an update, so it asked no other computer for them.',
+          'Pair the glasses on each computer from the Pane phone app: Settings › Glasses › Pair glasses.');
+        return;
+      }
       const waitMs = glasses.claim('vouch', client.id);
       if (waitMs > 0) {
         const seconds = Math.ceil(waitMs / 1000);
@@ -1471,7 +1518,7 @@ export class PaneRemoteHttpApiServer {
         return;
       }
       // Which glasses: the token's own record, never names, ids or computers from the request.
-      const { answer } = await answerInvoke(() => this.commandRegistry.invokeRemote(channel, [{ deviceId: client.id }]));
+      const { answer } = await answerInvoke(() => this.commandRegistry.invokeRemote(channel, [{ deviceId: client.id }], { glasses: true }));
       // The vouch takes seconds; glasses revoked meanwhile get none of the secrets it minted.
       if (!this.isStillAdmitted(glassesIdentity(client))) {
         refuse(403, 'ERR_GLASSES_ACCESS_WITHDRAWN', 'These glasses lost access to this computer while it asked your other computers for them; no pairing code was sent.',
@@ -1481,7 +1528,7 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, answer.statusCode, answer.payload, request);
       return;
     }
-    await this.respondToInvoke(request, response, invokeRequest.requestId, client.id, () => this.commandRegistry.invokeRemote(channel, args));
+    await this.respondToInvoke(request, response, invokeRequest.requestId, client.id, () => this.commandRegistry.invokeRemote(channel, args, { glasses: true }));
   }
 
   /** Trades the glasses' pairing secret for their device token. */
@@ -1498,7 +1545,7 @@ export class PaneRemoteHttpApiServer {
     if (!paired) {
       this.glassesRefused(glasses, admission.source, 'pairing-secret');
       refuse(403, 'ERR_GLASSES_PAIRING_SECRET_INVALID',
-        'This pairing code was already used or is more than 10 minutes old; these glasses were not paired with this computer.',
+        'This pairing code was already used, is more than 10 minutes old, or came from a device since removed; these glasses were not paired with this computer.',
         'Make a new code in the Pane app: Settings › Glasses › Pair glasses, then paste it again.');
       return;
     }
@@ -1839,6 +1886,18 @@ export class PaneRemoteHttpApiServer {
   }
 
   /**
+   * Whose device a request comes from: 'own' only when it is proved to come from the owner's own full-access device: their Tailscale login,
+   * or the token of a linked computer they marked as theirs (`callerOwner`). Every other caller is not:
+   * glasses; a Read only device; a paired phone or connection code, whose token doesn't say whose device
+   * holds it (a teammate can scan a code too); a web page let in without pairing.
+   */
+  private ownerOf(request: IncomingMessage, auth: RemoteRequestAuthResult): CallerOwner {
+    if (!auth.ok || accessOf(auth) !== 'full') return 'unknown';
+    if (auth.client && (auth.client.kind !== 'computer' || auth.client.computerId === undefined)) return 'unknown';
+    return callerOwner(this.getRemoteConfig().client.computers, auth.client, this.workspaceOwnerLogin(request) !== null);
+  }
+
+  /**
    * The Approvals switch has the same callers as shared keys: its owner, or a paired device. Refused with
    * 409, not 403, because a client takes a 403 to mean its whole connection was rejected and stops it.
    */
@@ -1882,6 +1941,10 @@ export class PaneRemoteHttpApiServer {
     }
     if (invokeRequest.channel.startsWith('notify:switch:')) return this.notifySwitchArgs(args, auth, request);
     // Secret leases take the same owner-only, paired-device gate as key sharing.
+    if (invokeRequest.channel === GLASSES_COMMANDS.createPairingSecret) {
+      // Server-owned: the paired device the glasses will go with, or none for the owner's own Tailscale login.
+      return [args[0] ?? null, auth.client ? { clientId: auth.client.id } : null];
+    }
     const sharesKeys = invokeRequest.channel.startsWith('credentials:shared:') || invokeRequest.channel.startsWith('secrets:lease:');
     if (sharesKeys && this.workspace) {
       // Keys belong to the owner: a teammate this workspace lets in may neither read nor replace them.
@@ -2289,7 +2352,7 @@ function getClientLabelFromRequest(request: IncomingMessage, fallback?: string |
 function getClientDeviceLabelFromHeaders(request: IncomingMessage): string | null {
   const value = getSingleHeaderValue(request.headers['x-pane-client-device-label']);
   if (!value) return value;
-  // Phones percent-encode their name; desktops send a plain hostname.
+  // Clients percent-encode their name; an older desktop sends a plain hostname.
   try {
     return decodeURIComponent(value).slice(0, 80);
   } catch {

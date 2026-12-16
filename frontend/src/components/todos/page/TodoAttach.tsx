@@ -33,6 +33,8 @@ export function attachmentFileName(attachment: TodoAttachment): string {
 /** Whether the attachment's file can be opened from this computer (on this machine, or a URL). */
 export function attachmentIsHere(detail: TodoDetail, attachment: TodoAttachment, activeMachineId: string): boolean {
   if (isWebTarget(attachment.target)) return true;
+  // A worker on another machine linked it: the same path here is another file.
+  if (attachment.elsewhere) return false;
   return (detail.machineId ?? LOCAL_MACHINE_ID) === LOCAL_MACHINE_ID && activeMachineId === LOCAL_MACHINE_ID;
 }
 

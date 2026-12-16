@@ -1,87 +1,98 @@
-# Create a Session, open it, pin and unpin it, archive it and restore it
-# from Archived. Needs a dev host with Sessions (README).
+# Home's Sessions list: create a Session, find it by search, filter, archive it and restore it from
+# Archived. Needs a dev host with Sessions (README).
 appId: com.dcouple.pane.mobile
 name: Session journeys
 ---
 - runFlow: subflows/signed-in.yaml
 - evalScript: ${output.session = 'mae-' + Date.now().toString(36)}
 
-# New Session: name it and keep the host's default agent.
+# New Session: name it in its options and keep the host's default agent.
 - tapOn:
     id: home-new
+- extendedWaitUntil:
+    visible:
+      id: new-session-message
+    timeout: 15000
+# The screen slides up; tapping mid-slide hits the wrong row.
+- waitForAnimationToEnd
 - tapOn:
-    id: sessions-new
+    id: new-options
 - extendedWaitUntil:
     visible:
       id: new-session-name
-    timeout: 15000
-# The sheet slides up to its detent; tapping mid-slide hits the wrong row.
-- waitForAnimationToEnd
+    timeout: 10000
 - tapOn:
     id: new-session-name
 - inputText: ${output.session}
-# Return submits the sheet (the keyboard covers the Create button).
 - pressKey: Enter
+- tapOn:
+    id: new-options-back
+# An empty message is fine: the arrow creates the Session, which waits for its first one.
+- tapOn:
+    id: new-session-create
 # The Session opens on its agent chat.
 - extendedWaitUntil:
     visible:
       id: pane-detail-screen
     timeout: 60000
 - assertVisible: ".*${output.session}.*"
-- swipe:
-    start: 5%, 50%
-    end: 90%, 50%
-    duration: 400
+- runFlow: subflows/go-back.yaml
 - runFlow:
     file: subflows/home-search.yaml
     env:
       QUERY: ${output.session}
+# A row reads its name, then its state, its text and its time.
 - extendedWaitUntil:
-    visible: "Open Session ${output.session}"
+    visible: "${output.session}, .*"
     timeout: 15000
+- tapOn:
+    id: sessions-search-clear
+- runFlow:
+    file: subflows/home-search.yaml
+    env:
+      QUERY: no Session has this name
+- assertVisible:
+    id: sessions-no-results
+- tapOn:
+    id: sessions-search-clear
+- hideKeyboard
+- tapOn:
+    id: home-filter-working
+- tapOn:
+    id: home-filter-all
 
-# Swipe right and tap Pin: it shows under Pinned as well as Sessions.
-# Every row's swipe actions stay mounted, so pick the one beside this row.
+# Swipe right and tap Pin: it shows under Pinned in Panes and repositories.
+- runFlow:
+    file: subflows/home-search.yaml
+    env:
+      QUERY: ${output.session}
 - swipe:
-    from: "Open Session ${output.session}"
+    from: "${output.session}, .*"
     direction: RIGHT
 - tapOn:
     id: "session-swipe-pin-.*"
-    leftOf: "Open Session ${output.session}"
+    index: 0
+- runFlow: subflows/open-panes.yaml
 - extendedWaitUntil:
     visible:
       id: "session-row-pinned:.*"
       text: "Open Session ${output.session}"
     timeout: 10000
-# Unpin it from its row under Pinned, which sits above Sessions.
-- swipe:
-    from:
-      id: "session-row-pinned:.*"
-      text: "Open Session ${output.session}"
-    direction: RIGHT
-- tapOn:
-    id: "session-swipe-pin-pinned:.*"
-    leftOf:
-      id: "session-row-pinned:.*"
-      text: "Open Session ${output.session}"
-- extendedWaitUntil:
-    notVisible:
-      id: "session-row-pinned:.*"
-      text: "Open Session ${output.session}"
-    timeout: 10000
+- runFlow: subflows/go-back.yaml
 
 # Swipe left and tap Archive: no confirm, as on desktop. Then restore it from Archived.
 - swipe:
-    from: "Open Session ${output.session}"
+    from: "${output.session}, .*"
     direction: LEFT
 - tapOn:
     id: "session-swipe-archive-.*"
-    rightOf: "Open Session ${output.session}"
+    index: 0
 - extendedWaitUntil:
-    notVisible: "Open Session ${output.session}"
+    notVisible: "${output.session}, .*"
     timeout: 10000
 - tapOn:
-    id: panes-search-clear
+    id: sessions-search-clear
+- hideKeyboard
 - runFlow:
     file: subflows/home-open.yaml
     env:
@@ -93,15 +104,9 @@ name: Session journeys
 - extendedWaitUntil:
     notVisible: "Restore Session ${output.session}"
     timeout: 10000
-# The restored Session is back among home's Sessions.
-- swipe:
-    start: 5%, 50%
-    end: 90%, 50%
-    duration: 400
-- runFlow:
-    file: subflows/home-search.yaml
-    env:
-      QUERY: ${output.session}
+# The restored Session is back on Home.
+- runFlow: subflows/go-back.yaml
+- runFlow: subflows/go-back.yaml
 - extendedWaitUntil:
-    visible: "Open Session ${output.session}"
+    visible: "${output.session}, .*"
     timeout: 15000

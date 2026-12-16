@@ -4,15 +4,15 @@ import { AppState } from 'react-native';
 
 import { CONNECTION_GRACE_MS, RemoteRequestError, type RemoteDaemonClient } from '@shared/remoteClient';
 import { olderHostAgents } from '@shared/chatAgentMenu';
-import { ChatTabViewerRegistry, type ChatTabViewer } from '@shared/chatTabViewer';
+import type { ChatTabViewer } from '@shared/chatTabViewer';
 import type { ChatAgentEntry, ChatTabClient } from '@shared/types/chatTab';
 
 import { useDaemon, useDaemonQueryKey } from '@/daemon';
 
+import { chatDrafts } from './chatDraftFiles';
 import { chatTabClient } from './chatTabClient';
 
 const clients = new WeakMap<RemoteDaemonClient, ChatTabClient>();
-const viewers = new ChatTabViewerRegistry();
 
 function clientFor(client: RemoteDaemonClient): ChatTabClient {
   let chat = clients.get(client);
@@ -23,11 +23,11 @@ function clientFor(client: RemoteDaemonClient): ChatTabClient {
 /**
  * The viewer for a panel on a saved host. DaemonProvider replaces its client on
  * host A→B→A and on a new URL or token; the viewer, with its draft and unconfirmed
- * send, stays with the host and moves to the new client.
+ * send, stays with the host and moves to the new client. After a restart both come back from the phone.
  */
 export function chatTabViewerFor(hostId: string, panelId: string, client: RemoteDaemonClient): { chat: ChatTabClient; viewer: ChatTabViewer } {
   const chat = clientFor(client);
-  return { chat, viewer: viewers.forPanel(hostId, panelId, chat) };
+  return { chat, viewer: chatDrafts.viewer(hostId, panelId, chat) };
 }
 
 /** One chat tab's host state on this phone. Leaving the screen never stops the agent. */
@@ -40,7 +40,12 @@ export function useChatTab(panelId: string) {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') void viewer.refresh(); });
     return () => subscription.remove();
   }, [viewer]);
-  return { chat, viewer, snapshot, connected: connection.status === 'connected', whenConnected: () => client.whenConnected(CONNECTION_GRACE_MS) };
+  const connected = connection.status === 'connected';
+  // A send the app quit in the middle of: ask the computer whether it arrived.
+  useEffect(() => { if (connected) void chatDrafts.checkRestoredSend(viewer, chat); }, [connected, viewer, chat]);
+  // Beside the viewer's error, which every read of the chat clears.
+  const unsentNotice = useSyncExternalStore(viewer.subscribe, () => chatDrafts.notice(viewer));
+  return { chat, viewer, snapshot, unsentNotice, connected, whenConnected: () => client.whenConnected(CONNECTION_GRACE_MS) };
 }
 
 /** How long the phone reuses the host's agent catalog; the new-tab sheet reads it again on every open. */

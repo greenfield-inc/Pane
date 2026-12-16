@@ -53,7 +53,10 @@ export interface BrowserHost {
   hosts(panelId: string): boolean;
   /** Where a Pane's screenshots go: its scratch folder, deleted with the Pane. */
   shotsDirectory(paneId: string): Promise<string>;
-  /** A hidden window holding the tab's page (a host with no window) takes `size`, or its default size. */
+  /**
+   * A hidden window holding the tab's page (a host with no window) takes `size`, or its default
+   * size. Only through sizeWindow: a resize during a capture of the page is lost.
+   */
   sizeHidden(panelId: string, size: BrowserPageSize | undefined): void;
   /** Shows the agent's cursor where it clicked, in the tab. */
   showCursor(panelId: string, x: number, y: number): void;
@@ -193,6 +196,8 @@ const inputSchema: BoundarySchema<BrowserInput[]> = boundary.array(boundary.unio
   boundary.object({ kind: boundary.literal('mouse'), action: boundary.enumeration('move', 'down', 'up'), x: boundary.number, y: boundary.number, button: boundary.enumeration('none', 'left', 'middle', 'right'), clicks: boundary.number, modifiers: boundary.number }),
   boundary.object({ kind: boundary.literal('wheel'), x: boundary.number, y: boundary.number, dx: boundary.number, dy: boundary.number }),
   boundary.object({ kind: boundary.literal('touch'), action: boundary.enumeration('start', 'move', 'end'), x: boundary.number, y: boundary.number }),
+  boundary.object({ kind: boundary.literal('zoom'), step: boundary.enumeration('in', 'out', 'reset') }),
+  boundary.object({ kind: boundary.literal('pinch'), x: boundary.number, y: boundary.number, factor: boundary.number }),
   boundary.object({ kind: boundary.literal('key'), key: boundary.string, modifiers: boundary.number }),
   boundary.object({ kind: boundary.literal('text'), text: boundary.string }),
   boundary.object({ kind: boundary.literal('navigate'), url: boundary.string }),
@@ -209,6 +214,8 @@ const FRAME_WAIT_MS = 1_000;
 const STREAM_IDLE_MS = 10_000;
 /** How long after a load or resize the page settles before the screens get a still of it. */
 const STILL_SETTLE_MS = 300;
+/** How often Pane asks for a size the page answers it does not have: the system may refuse its window that size. */
+const FILL_TRIES = 3;
 /** JPEG quality of streamed frames (T3 Code's default). */
 const FRAME_QUALITY = 70;
 /** This run of Pane: page ids start again at 1 when it restarts, so screens see `<run>-<id>`. */
@@ -351,8 +358,11 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
   /** The screen each tab's page takes its size from, while one on another device controls it. */
   const controllers = new Map<string, string>();
-  /** The size each page main hosts last took from its tab in this computer's window. */
-  const filledTabs = new Map<string, string>();
+  /**
+   * The size each page main hosts has, or is taking, from its tab in this computer's window. While
+   * `missed`, the page did not take it, and the window's next report asks again, up to FILL_TRIES.
+   */
+  const filledTabs = new Map<string, { key: string; tries: number; missed: boolean }>();
   /** Tabs the person took over with the chip: they hold them until Hand to agent. */
   const chipHeld = new Set<string>();
   /** How each live page was last set up for its watchers, so a report that changes nothing touches nothing. */
@@ -571,6 +581,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       documents.set(page.id, (documents.get(page.id) ?? 0) + 1);
       forgetTyping(tabId, 'its page loaded a new document');
     });
+    // A page that loaded may take the size it did not take before.
+    page.on('did-stop-loading', () => { if (filledTabs.get(tabId)?.missed) filledTabs.delete(tabId); });
     // The person touching a page an agent drives takes it over until they stop (TOUCH_HOLD_MS).
     page.on('input-event', (_event, input) => {
       if (!['mouseDown', 'rawKeyDown', 'keyDown', 'mouseWheel', 'touchStart', 'gestureScrollBegin'].includes(input.type)) return;
@@ -660,10 +672,41 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     await host.update(tab, next);
     // The page's own view takes the size, so what streams is exactly the page (the window's tab
     // reads it from the tab's state).
-    host.sizeHidden(tabId, size);
-    void refreshStill(tabId);
+    void sizeWindow(tabId, size).catch(cause => console.warn(`[browser] Could not size tab ${tabId}'s window:`, cause));
     applyWatch(tabId);
     changedView(tabId);
+  }
+
+  /** Resizes the hidden window holding the tab's page, once no capture of the page runs. */
+  async function sizeWindow(tabId: string, size: BrowserPageSize | undefined): Promise<void> {
+    const page = host.page(tabId);
+    if (!page || page.isDestroyed()) return;
+    // The tab may have closed, or have another page, once it is this resize's turn.
+    await driverFor(tabId, page).resizeWindow(() => {
+      if (host.page(tabId)?.id !== page.id) return;
+      host.sizeHidden(tabId, size);
+      void refreshStill(tabId);
+    });
+  }
+
+  /** The page main hosts fills its tab in this computer's window. */
+  async function fillTab(tabId: string, page: BrowserPageContents, size: BrowserPageSize): Promise<void> {
+    const key = `${page.id}:${size.width}x${size.height}`;
+    const last = filledTabs.get(tabId);
+    const filling = last?.key === key ? last : { key, tries: 0, missed: true };
+    if (!filling.missed || filling.tries >= FILL_TRIES) return;
+    filling.tries += 1;
+    filling.missed = false;
+    filledTabs.set(tabId, filling);
+    let filled = false;
+    try {
+      await sizeWindow(tabId, size);
+      // A newer size took this one's place, or the page closed meanwhile.
+      if (filledTabs.get(tabId) !== filling || page.isDestroyed()) return;
+      filled = await driverFor(tabId, page).showsSize(size);
+    } finally {
+      filling.missed = !filled;
+    }
   }
 
   /**
@@ -1031,12 +1074,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (kind === 'host' && decoded.onScreen && host.hosts(id) && !tabOf(id)?.pageSize) {
         const size = { width: Math.min(PAGE_MAX.width, Math.max(PAGE_MIN, Math.round(decoded.width))), height: Math.min(PAGE_MAX.height, Math.max(PAGE_MIN, Math.round(decoded.height))), mobile: false };
         // A page that woke from sleep is a new page, at its default size again.
-        const key = `${host.page(id)?.id ?? 0}:${size.width}x${size.height}`;
-        if (filledTabs.get(id) !== key) {
-          filledTabs.set(id, key);
-          host.sizeHidden(id, size);
-          void refreshStill(id);
-        }
+        const page = host.page(id);
+        if (page) void fillTab(id, page, size).catch(cause => console.warn(`[browser] Tab ${id}'s page could not fill it:`, cause));
       }
     }
     applyWatch(id);
@@ -1045,8 +1084,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   // ── Streaming the page to other screens (S2) ──
 
-  /** Each live page viewers read frames of: its newest frame, the reads waiting for the next, and the last read. */
-  interface Stream { driver: PageDriver; frame?: BrowserFrame; waiters: Set<() => void>; lastRead: number }
+  /** Each live page viewers read frames of: its newest frame, the still asked for last, the reads waiting for the next, and the last read. */
+  interface Stream { driver: PageDriver; frame?: BrowserFrame; still?: symbol; waiters: Set<() => void>; lastRead: number }
   const streams = new Map<number, Stream>();
   const streamPages = new Set<number>();
   // Frame numbers run on from the clock, so a host restart never numbers a frame below one a screen already has.
@@ -1091,14 +1130,17 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
 
   /**
    * Sends the screens reading a page a fresh still: after a load or a resize the screencast can
-   * stay quiet until something on the page repaints, leaving them on the old picture.
+   * stay quiet until something on the page repaints, leaving them on the old picture. Asked again
+   * while the page settles, only the last one is taken, so a drag never queues one per size.
    */
   async function refreshStill(tabId: string): Promise<void> {
     const page = host.page(tabId);
     const stream = page ? streams.get(page.id) : undefined;
     if (!page || !stream || Date.now() - stream.lastRead > STREAM_IDLE_MS) return;
+    const asked = Symbol('still');
+    stream.still = asked;
     await new Promise(resolve => setTimeout(resolve, STILL_SETTLE_MS));
-    if (page.isDestroyed() || streams.get(page.id) !== stream) return;
+    if (page.isDestroyed() || streams.get(page.id) !== stream || stream.still !== asked) return;
     const still = await stream.driver.still(FRAME_QUALITY, settingsFor(tabId)).catch(() => undefined);
     if (!still) return;
     frameSeq += 1;
@@ -1182,6 +1224,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     if (taking) {
       driver.notePersonInput(Date.now(), true);
       await personTouched(id, page.id);
+    }
+    // Zoom is the exception to sizing the page after the batch (below): the new size comes first, since
+    // leaving a phone's layout drops the zoom.
+    if (taking && viewerId && batch.some(input => input.kind === 'zoom' || input.kind === 'pinch')) {
+      await takeControl(id, viewerId);
+      await driver.setPageSize(tabOf(id)?.pageSize);
     }
     const files = batch.flatMap(input => (input.kind === 'files' ? input.files : []));
     const bytes = files.reduce((sum, file) => sum + Math.floor(file.data.length * 3 / 4), 0);
@@ -1295,6 +1343,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     page.once('destroyed', () => { view.pages.delete(page.id); changed(); });
     const driver = driverFor(tabId, page);
     driver.onEvent(method => { if (method.startsWith('Page.javascriptDialog') || method === 'Page.fileChooserOpened') changed(); });
+    driver.onZoom(changed);
     void driver.listen().catch(() => undefined);
   }
 
@@ -1322,6 +1371,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     };
     if (state.driver) view.driver = state.driver;
     if (state.pageSize) view.size = state.pageSize;
+    const zoom = live ? driver?.zoom ?? (state.pageSize?.mobile ? undefined : 1) : undefined;
+    if (zoom !== undefined) view.zoom = zoom;
     const cursor = agentCursors.get(tabId);
     if (cursor) view.agentCursor = cursor;
     if (driver?.pendingDialog) view.dialog = driver.pendingDialog;

@@ -4,6 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import Database from 'better-sqlite3-multiple-ciphers';
+import { ensureFileVersionsSchema, FileVersions } from '../../database/fileVersions';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { AppServices } from '../../ipc/types';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
@@ -338,6 +340,23 @@ describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
     const moved = path.join(sessionWorkspacePath('sess-1'), '.agent-farm', 'snapshots', 'd1', 'plugins', 'team', 'bin', 'helper.sh');
     expect(execFileSync(moved).toString()).toBe('moved\n');
     expect(fs.statSync(path.join(path.dirname(moved), '..', 'agents', 'lead.md')).mode & 0o111).toBe(0);
+  });
+
+  it('brings the text Pane kept for the Session\'s files, once, however often it moves', async () => {
+    const db = new Database(':memory:');
+    ensureFileVersionsSchema(db);
+    const { services } = fakeServices(target);
+    Object.assign(services.databaseService, { getDb: () => db });
+    const versions = new FileVersions(() => db);
+    versions.keep('p1', 'a.txt', { kind: 'theirs', base: 'left from an earlier stay', content: 'x' });
+    const moved = [{ filePath: 'a.txt', kind: 'unsaved', base: 'one\n', content: 'typed\n', createdAt: 5, closedAt: null }];
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    await stage(importer, manifest(moveId, [{ ...member('p1'), fileVersions: 'file-versions/p1.json' }]), { 'panes/p1.bundle': bundle, 'file-versions/p1.json': JSON.stringify(moved) });
+    importer.build(moveId);
+    expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+    expect(versions.forMove('p1')).toEqual(moved);
+    db.close();
   });
 
   it('an arriving Session keeps no to-do number: T-n there names a different to-do here (T-51, W11)', async () => {

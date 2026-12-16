@@ -1,3 +1,4 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { createHash } from 'crypto';
 import type { OutgoingMessage } from '../services/agentMessages/agentMessageService';
 import { RUNPANE_TODO_VERBS } from '../../../shared/types/todos';
@@ -8,7 +9,7 @@ import { computerTailnetName } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
-import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, ownerDevicePaneCaller, ownerLoginOffPaneCaller, paneCommandCaller, paneCommandSignal, readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
 import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
@@ -32,6 +33,7 @@ import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
+import { checkUnlessHung } from '../utils/hungPath';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
@@ -497,6 +499,7 @@ const orchestrationSessionCreateSchema = boundary.object({
   agentProfile: orchestrationAgentProfileSchema,
   resume: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(orchestrationTextSchema),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   goal: boundary.optional(orchestrationTextSchema),
   context: boundary.optional(orchestrationTextSchema),
   decisions: boundary.optional(orchestrationTextArraySchema),
@@ -512,6 +515,7 @@ const orchestrationSessionUpdateSchema = boundary.object({
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   profile: boundary.optional(orchestrationTextSchema),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   goal: boundary.optional(orchestrationTextSchema),
   context: boundary.optional(orchestrationTextSchema),
   decisions: boundary.optional(orchestrationTextArraySchema),
@@ -831,14 +835,18 @@ export function registerRunpaneHandlers(
     }, result => ({ resultCount: result.sessions.length }));
   });
 
-  commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue): Promise<RunpaneSessionResult> => {
+  commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue, options?: PaneCommandValue): Promise<RunpaneSessionResult> => {
     return withRunpaneAction(services, 'sessions:create', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const input = parseOrchestrationSessionCreateRequest(request);
-      const view = await manager.create(input);
+      // A loop's new Session asks for a terminal tab, the only kind a loop sends prompts to.
+      const view = decodeOptionalBoundary(options, createSessionOptions)?.terminal === true
+        ? await manager.create(input, undefined, { terminal: () => true })
+        : await manager.create(input);
       // Start the agent now, as opening the Session in the app would, so a caller can wait for it and send a first prompt.
       try {
-        await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
+        // Creating the Session already started a chat tab's agent. A terminal would share the tab's id, and its idle would be recorded as the chat's.
+        if (view.panel.type === 'terminal') await terminalPanelManager.initializeTerminal(view.panel, view.internalSession.worktreePath);
       } catch (error) {
         throw new PaneError('ERR_SESSION_START_FAILED', `Session “${view.session.name}” was created, but its agent did not start: ${reasonOf(error)}.`, `Start it with \`runpane panels resume --panel ${view.panel.id}\`, or open the Session in Pane.`);
       }
@@ -2287,7 +2295,7 @@ export function registerRunpaneHandlers(
   commandRegistry.register('runpane:report', async (request: PaneCommandValue): Promise<RunpaneReportResult> => {
     return withRunpaneAction(services, 'report', {}, async () => {
       const parsed = parseReportRequest(request);
-      // T-39: while To-dos is off a --todo is dropped here, so the report lands and is stored without it.
+      // To-dos is removed: a --todo is dropped here, so the report lands and is stored without it.
       const todoService = activeTodoService(services);
       const normalized = todoService ? parsed : { ...parsed, todo: undefined };
       const panel = resolveAgentPanel(normalized.panelId);
@@ -2933,7 +2941,7 @@ async function panelCloseRefusal(panel: ToolPanel, force: boolean): Promise<Runp
  * gate first (machine_busy while Holding); with --todo the new tab is assigned that to-do.
  */
 function todoAgentStart(services: AppServices, request: PaneCommandValue, callerPanelId: string | undefined, startsAgent: boolean): { assign: (panelId: string) => void } | undefined {
-  // T-39: while To-dos is off, --todo is accepted and ignored, so the agent still starts.
+  // To-dos is removed: --todo is accepted and ignored, so the agent still starts.
   const todoService = activeTodoService(services);
   if (!todoService || !startsAgent) return undefined;
   const todo = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
@@ -6089,8 +6097,8 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
  * hidden internal Pane whose worktree is the Session folder and which has no
  * project context, mirroring file.ts getFileContext.
  */
-async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPath: string): Promise<PanelOpenTarget> {
-  const { pathResolver, toFileSystem } = await browserFileContext(services, pane);
+async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPath: string, context = browserFileContext(services, pane)): Promise<PanelOpenTarget> {
+  const { pathResolver, toFileSystem } = await context;
 
   const basePath = toFileSystem(pane.worktreePath);
   let requested = path.isAbsolute(rawPath)
@@ -6118,6 +6126,25 @@ async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPat
   const filePath = relativePath.split(path.sep).join('/');
   const title = path.basename(relativePath);
   return { type: 'editor', title, filePath, customState: { filePath, isPreview: false, isDirty: false } };
+}
+
+/**
+ * Finds the first of these Panes `runpane:panels:open` opens a file in: it asks the same check, so the two
+ * can't disagree. A Pane's context is read once for all files: a Session's own Pane copies the whole store to give it.
+ */
+export function paneFileOpener(services: AppServices, panes: readonly Session[]): (file: string, signal: AbortSignal) => Promise<string | undefined> {
+  const contexts = new Map<string, ReturnType<typeof browserFileContext>>();
+  return async (file, signal) => {
+    for (const pane of panes) {
+      if (signal.aborted) return undefined;
+      const context = contexts.get(pane.id) ?? browserFileContext(services, pane);
+      contexts.set(pane.id, context);
+      if (!await context.then(() => true, () => false)) continue;
+      // A worktree on a hung disk opens nothing, and must not hold up the other Panes.
+      if (await checkUnlessHung(pane.worktreePath, () => resolvePanelOpenFile(services, pane, file, context).then(() => true)) === true) return pane.id;
+    }
+    return undefined;
+  };
 }
 
 function panelShowsOpenTarget(panel: ToolPanel, target: PanelOpenTarget): boolean {
@@ -6598,13 +6625,33 @@ function resolvePane(sessionManager: AppServices['sessionManager'], paneId: stri
 }
 
 /**
- * A Session's profile changes only from the computer it runs on (T-63 review F-1): the desktop menu
- * and, since T-171, `runpane sessions switch-profile` and `reload-profile` there. A remote caller is refused.
+ * `runpane sessions switch-profile` and `reload-profile` (T-171) change a profile only on the computer
+ * the command runs on (T-63 review F-1). Every remote caller is refused, the owner's own devices too.
  */
-export function refuseRemoteProfileChange(outcome: string): void {
+function refuseRemoteProfileChange(outcome: string): void {
   if (!isRemotePaneCommand()) return;
   throw new PaneError('SESSION_PROFILE_LOCAL_ONLY', `A Session's profile changes only from Pane on the computer it runs on. ${outcome}`, 'Right-click the Session in Pane on that computer, or run runpane sessions switch-profile there.');
 }
+
+/**
+ * The Session menu's Switch and Reload profile: from this computer, or from another computer proved to
+ * be its owner's (T-220). Any other remote caller is refused, and so is a request that names the agent
+ * tab it came from. A request from the owner's computer that names none can't be told from a click.
+ */
+export function refuseProfileChangeUnlessOwner(outcome: string): void {
+  if (!isRemotePaneCommand() || (ownerDevicePaneCaller() && !paneCommandCaller())) return;
+  if (ownerLoginOffPaneCaller()) {
+    throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+      `This is my computer is turned off for a computer saved on the one this Session runs on, so a Tailscale login alone can't change its profile. ${outcome}`,
+      'On the computer the Session runs on, open Settings › Remote Access › Computers, expand the computer you asked from and choose This is my computer (link the two first if they aren\'t linked). Then restart Pane on the computer you asked from.');
+  }
+  throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+    `A Session's profile changes only from Pane on the computer it runs on, or on another computer its owner marked as theirs. ${outcome}`,
+    'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
+}
+
+/** Options a Pane caller adds to `runpane:sessions:create`: `terminal` keeps the agent out of a chat tab. */
+const createSessionOptions = boundary.object({ terminal: boundary.optional(boundary.boolean) });
 
 /**
  * Updates a Session; `archived: true` also archives the Panes associated with it (see
@@ -6619,7 +6666,32 @@ export async function updateOrchestrationSession(
 ): Promise<{ session: OrchestrationSessionRecord; panes?: OrchestrationSessionArchivedPanes }> {
   const session = await requireOrchestrationSessionManager(services).update(selector, input);
   if (input.archived !== true) return { session };
+  await stopArchivedSessionAgent(commandRegistry, session);
   return { session, panes: await archiveSessionPanesWith(services, commandRegistry, session, selection) };
+}
+
+/**
+ * Stops an archived Session's own agent tabs, so an archived Session holds no memory. Waits for them to
+ * stop, so a restore right after (Undo) starts them again instead of racing the stop. A terminal agent
+ * stops at once; a chat tab's agent stops only when idle, as auto-pause does, and one with work in
+ * flight runs until its idle release. A Session whose agent was not running gets no pause mark. A
+ * failure is logged: the Session is archived either way.
+ */
+async function stopArchivedSessionAgent(commandRegistry: PaneCommandRegistry, session: Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId'>): Promise<void> {
+  const paneId = session.internalSessionId;
+  const mark: TerminalPausedMark = { at: new Date().toISOString(), by: 'manual' };
+  const terminalRunning = terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId));
+  const chats = chatPanelIdsOf([paneId]).filter(panelId => getChatTabManager().isRunning(panelId));
+  try {
+    const outcomes = await Promise.all([
+      terminalRunning ? pausePanes(commandRegistry, [paneId], mark) : { paused: [], failed: [] },
+      chats.length > 0 ? getChatTabManager().pause(chats, mark) : { paused: [], failed: [] },
+    ]);
+    const failed = outcomes.flatMap(outcome => outcome.failed);
+    if (failed.length > 0) console.warn(`[Sessions] Archived Session ${session.id}, but ${failed.length} of its tabs did not stop: ${failed.map(item => item.error).join('; ')}`);
+  } catch (error) {
+    console.warn(`[Sessions] Archived Session ${session.id}, but its agent did not stop: ${reasonOf(error)}`);
+  }
 }
 
 /**
@@ -6696,7 +6768,7 @@ export async function archiveTodoSessionPanes(services: AppServices, commandRegi
     }
   }
   if (result.kept.length === 0) {
-    await manager.update({ sessionId }, { archived: true });
+    await stopArchivedSessionAgent(commandRegistry, await manager.update({ sessionId }, { archived: true }));
     result.sessionArchived = true;
   }
   return result;

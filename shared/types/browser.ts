@@ -33,3 +33,7 @@ export type BrowserTabNotice =
 export const BROWSER_TAB_NOTICE_CHANNEL = 'browser-panel:notice';
 /** The person chose View live in a browser tab's page menu (`{ panelId }`). */
 export const BROWSER_VIEW_LIVE_CHANNEL = 'browser-panel:view-live';
+/** Main tells the window a tab's page changed its zoom: `{ panelId, zoom }`, 1 being 100%. */
+export const BROWSER_PAGE_ZOOM_CHANNEL = 'browser-panel:page-zoom';
+/** A zoom key pressed while a tab's toolbar or streamed page has focus: `{ panelId, step }`. */
+export const BROWSER_PAGE_ZOOM_KEY_CHANNEL = 'browser-panel:page-zoom-key';

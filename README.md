@@ -8,6 +8,10 @@
   <strong>Your coding agents do the work. You make the decisions, from anywhere.</strong>
 </p>
 
+<p align="center">
+  <sub>The open-source AI agent manager. Run any coding agent, on any OS, from desktop or phone.</sub>
+</p>
+
 <div align="center">
 
 <a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=arm64&amp;format=dmg&amp;source=gh-readme"><img src="https://img.shields.io/badge/Download_for_macOS-000?style=for-the-badge&logo=apple&logoColor=white" height="40" alt="Download for macOS (Apple Silicon)"></a>
@@ -50,7 +54,7 @@ irm https://runpane.com/install.ps1 | iex
 <div align="center">
 
 <a href="https://runpane.com" title="Click on this image to see more themes and demo">
-  <img src="assets/readme-remote-pane.png" alt="Pane desktop app and Remote Pane mobile browser app" title="Pane desktop app and Remote Pane mobile browser app" width="100%">
+  <img src="assets/readme-remote-pane.png" alt="Pane on a Mac: a Session asks which dark mode to ship, with both looks open in Pane's browser. The same question is open in Pane's iPhone app and on an Apple Watch." title="Pane on desktop, phone and watch" width="100%">
 </a>
 
 [![AGPL-3.0 License](https://img.shields.io/badge/License-AGPL--3.0-555555.svg?labelColor=333333&color=666666)](./LICENSE)
@@ -73,6 +77,13 @@ irm https://runpane.com/install.ps1 | iex
 - **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back.
 - **Keep API keys out of the chat.** An agent asks for a key on a masked card, and [Pane hands it to the command](docs/PANE_SECRETS.md) that needs it. It works with 1Password too.
 - **Review and ship in the same window.** Read the diff, then commit, rebase and merge from the keyboard.
+
+<p align="center">
+  <img src="assets/readme-devices.png" alt="Pane on a foldable phone with Approvals beside the sidebar, iPhone home-screen widgets, an Apple Watch asking to approve a push, and a question on Even G2 and Glassly glasses" title="Pane on your foldable, home screen, wrist and glasses" width="100%">
+</p>
+<p align="center">
+  <sub>Two columns on a foldable, widgets on iPhone and Android, approvals on Apple Watch, and your agents' questions on Even G2 and Glassly glasses.</sub>
+</p>
 
 Agents can start other agents, open Panes, use browser tabs, ask you a question, and commit and push, through the [`runpane` command](#agent-operable-cli) and an [MCP server](docs/PANE_MCP.md).
 
@@ -130,7 +141,6 @@ Each of these is a small thing. Together they compound fast.
 | **Game controllers** | Drive Pane on desktop or the phone with an Xbox, PlayStation or Switch-style pad: the stick moves a focus ring, + opens the next thing that needs you, holding R2 dictates into the box, and Y sends. Letters follow what is printed on your pad. | [Game controllers](docs/CONTROLLERS.md) |
 | **Pane on Even G2 glasses** | See every Notify card from all your computers on Even Realities G2 glasses, answer with the R1 ring or your voice, and open any Pane's live terminal to read it and dictate into it. Pair once from the Pane phone app. | [Even G2 glasses](docs/EVEN_G2_GLASSES.md) |
 | **Machine health** | Pane watches free disk, memory pressure and every process it started, on this computer and each one you linked. It removes its own leftovers by itself, asks once before archiving finished Panes or clearing agent temp files, and warns about a likely memory leak. Resources, the gauge beside the machine switcher, shows what each Pane costs and frees it in one click, and lists the other apps on the machine with a stop button for each; agents clean up with `runpane machine cleanup`. | [Machine health](docs/MACHINE_HEALTH.md) |
-| **To-dos** | (experimental, turn it on in Settings) One list of the work you want agents to do. Each to-do you start gets its own Session and orchestrator, carries its plans, PRs and findings as attachments, and asks for your review when it is done. Pane keeps an in-progress to-do moving (it reminds, then restarts, then asks you) and holds new to-do agents while the machine is busy. | [To-dos](docs/TODOS.md) |
 | **Loops** | Run an agent or command on a schedule, such as a nightly bug sweep. In a project, each run is a new Pane in a fresh worktree, ready to review. In a Session, each run sends the prompt to the lead agent. | [Loops](docs/LOOPS.md) |
 | **@mention Terminals** | Type `@` in any terminal to pull the last 500 lines from another pane's terminal directly into your context, no copy-paste required. Turn it off in Settings → Terminal. | <img src="images/qol-at-mention.png" alt="Cross-terminal @mention picker" width="420"> |
 | **Clipboard Shortcuts** | `Cmd+Option+[key]` on macOS (`Ctrl+Alt+[key]` on Windows and Linux) pastes any saved text snippet instantly, so your most-used prompts are one keystroke away forever. | <img src="images/qol-clipboard.png" alt="Terminal clipboard shortcuts popover" width="280"> |
@@ -393,7 +403,7 @@ Pane's keys follow VS Code, and every one can be changed: press `⌘K ⌘S` (`Ct
 
 A game controller drives the same commands; see [Game controllers](docs/CONTROLLERS.md).
 
-On macOS, Control+letter keys (`⌃A`, `⌃E`, `⌃K`, `⌃W`…) always reach the terminal. View → Zoom In is `⌘=` (or `⌘+`), Zoom Out `⌘-`, and Actual Size `⌘⇧0`, since `⌘0` focuses the sidebar. They size Pane itself from anywhere, a browser tab included.
+On macOS, Control+letter keys (`⌃A`, `⌃E`, `⌃K`, `⌃W`…) always reach the terminal. View → Zoom In is `⌘=` (or `⌘+`), Zoom Out `⌘-`, and Actual Size `⌘⇧0`, since `⌘0` focuses the sidebar. They size Pane itself, except while a browser tab has focus: then they zoom its page, as the zoom buttons on the tab's toolbar and a trackpad pinch do.
 
 ---
 

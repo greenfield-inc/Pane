@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatAgentEntry } from '@shared/types/chatTab';
 import type { ToolPanel } from '@shared/types/panels';
 
-import { followsHost, newPanelOptions, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, newPanelOptions, pickPanel, sessionFilesPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 
 function panel(id: string, type: ToolPanel['type'], position: number, customState?: object): ToolPanel {
   return {
@@ -103,6 +103,15 @@ describe('followsHost', () => {
     expect(followsHost(panel('e', 'explorer', 0))).toBe(false);
     expect(followsHost(panel('d', 'diff', 0))).toBe(false);
     expect(followsHost(panel('n', 'notes', 0))).toBe(false);
+  });
+});
+
+describe('isOwnTab', () => {
+  it('keeps a Session’s Files on the phone: the host is never asked to bring it forward or close it', () => {
+    const files = sessionFilesPanel({ session: { id: 's-1' }, panel: panel('claude', 'terminal', 0) });
+    expect(tabView(files)).toBe('files');
+    expect(isOwnTab(files)).toBe(true);
+    expect(isOwnTab(panel('claude', 'terminal', 0))).toBe(false);
   });
 });
 

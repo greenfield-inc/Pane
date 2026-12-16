@@ -1,0 +1,65 @@
+# On All machines, Back from a Session on the other computer keeps Home's list where it was. Opening
+# that Session switches the phone to its computer, which mounts Home again.
+# Needs two dev hosts, A and B, with enough Sessions between them that the list scrolls:
+# CONNECTION_CODE (A), SECOND_CODE (B), FAR_SESSION (a Session on A a screen or more down the list)
+# and TOP_SESSION (the first Session in the list). Run it on a phone-width window.
+appId: com.dcouple.pane.mobile
+name: Back keeps Home's place on two machines
+env:
+  METRO_PORT: ${METRO_PORT || "8137"}
+---
+- runFlow: subflows/signed-in.yaml
+# Pair host B too; it becomes the active host, so A's Sessions are on the other computer.
+- runFlow: subflows/open-settings.yaml
+- tapOn:
+    id: settings-add-machine
+- tapOn:
+    id: add-computer-code
+- tapOn:
+    id: connect-code-input
+- inputText: ${SECOND_CODE}
+- tapOn:
+    id: connect-submit
+- extendedWaitUntil:
+    notVisible:
+      id: connect-code-input
+    timeout: 30000
+# Pairing goes straight to Home, and nothing is left under it to go back to.
+- extendedWaitUntil:
+    visible:
+      id: sessions-list
+    timeout: 15000
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - runFlow: subflows/go-back.yaml
+      - assertVisible:
+          id: sessions-list
+      - assertNotVisible:
+          id: add-computer-scan
+- extendedWaitUntil:
+    visible: "${TOP_SESSION}, .*"
+    timeout: 15000
+
+- scrollUntilVisible:
+    element: "${FAR_SESSION}, .*"
+    timeout: 20000
+    centerElement: true
+- waitForAnimationToEnd
+- assertNotVisible: "${TOP_SESSION}, .*"
+- tapOn: "${FAR_SESSION}, .*"
+- extendedWaitUntil:
+    visible:
+      id: pane-detail-screen
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn:
+    id: terminal-back
+- extendedWaitUntil:
+    notVisible:
+      id: pane-detail-screen
+    timeout: 5000
+- assertVisible: "${FAR_SESSION}, .*"
+- assertNotVisible: "${TOP_SESSION}, .*"

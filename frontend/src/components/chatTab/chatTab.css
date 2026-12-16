@@ -90,7 +90,6 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-todo li { display:flex; align-items:center; gap:8px; padding:2px 0; }
 .chat-todo li[data-status=completed] { color:var(--chat-muted-foreground); text-decoration:line-through; }
 .chat-todo li[data-status=in_progress] .chat-step-icon svg { animation:chat-spin 1s linear 6; }
-@keyframes chat-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .chat-step-icon svg,.chat-todo li .chat-step-icon svg { animation:none !important; } }
 
 /* Approval docked above the composer. */
@@ -107,73 +106,37 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 
 /* Command menu and composer extras. */
 .chat-composer { position:relative; }
-.chat-commands { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:18rem; overflow:auto; padding:4px; border:1px solid var(--chat-border); border-radius:12px; background:var(--chat-background); box-shadow:0 8px 24px color-mix(in oklab,var(--chat-foreground) 12%,transparent); }
+.chat-commands { position:absolute; left:0; right:0; bottom:calc(100% + 6px); z-index:20; max-height:min(18rem,45vh); overflow:auto; padding:4px; border:1px solid var(--chat-border); border-radius:12px; background:var(--chat-surface); box-shadow:var(--shadow-dropdown-elevated,var(--chat-shadow)); }
 .chat-commands ul { margin:0; padding:0; list-style:none; }
 .chat-command-icon { width:16px; height:16px; flex-shrink:0; color:var(--chat-muted-foreground); }
 .chat-command-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .chat-command-name b { font-weight:650; }
 .chat-commands-status,.chat-commands-hint { margin:0; padding:6px 10px; font-size:13px; color:var(--chat-muted-foreground); }
 /* Stays in view under a list that scrolls. */
-.chat-commands-hint { position:sticky; bottom:-4px; margin:4px 0 -4px; padding-block:8px; border-top:1px solid var(--chat-border); background:var(--chat-background); font-size:12px; }
+.chat-commands-hint { position:sticky; bottom:-4px; margin:4px 0 -4px; padding-block:8px; border-top:1px solid var(--chat-border); background:var(--chat-surface); font-size:12px; }
 /* The name keeps its room; its folder or description gives way first. */
 .chat-command-description { flex:0 9999 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--chat-muted-foreground); }
-/* The composer: the text, two lines tall until it needs more, over a row of buttons that never moves. Attachments sit on top. */
-.chat-tab .chat-composer { gap:4px; padding:10px 10px 8px; border-radius:20px; background:var(--chat-background); box-shadow:0 1px 2px color-mix(in oklab,var(--chat-foreground) 6%,transparent); }
-.chat-tab .chat-input { min-height:52px; max-height:max(192px, calc(var(--chat-height, 0px) * .4)); padding:2px 6px; font-size:15px; }
-.chat-tab .chat-composer-actions { justify-content:flex-start; flex-wrap:nowrap; gap:2px; min-width:0; }
-.chat-composer-end { display:flex; flex:0 1 auto; justify-content:flex-end; align-items:center; gap:4px; min-width:0; margin-left:auto; }
-/* A hint too long for a narrow box is cut short instead of growing it. */
+/* The composer grows on the third line. Keep a long hint from changing its height. */
 .chat-tab .chat-input:placeholder-shown { max-height:52px; overflow:hidden; }
-.chat-composer-actions .chat-icon,.chat-composer-actions .chat-send { flex-shrink:0; }
-/* The box's row: the paperclip and the mode at the left; the context ring, the model, the mic and the one button at the right.
-   Short of room the model's name is cut first; at phone width the effort goes and the mode keeps only its shield;
-   then the model shows an icon instead of its names and a recording's time goes, then the ring; then the paperclip,
-   a mode that is safe, and any mode while recording; then any mode (QA of D-120: a window can be dragged very
-   narrow). The model menu, the mic (or ✕ and ✓) and the one button always stay. */
-.chat-anchor { display:flex; min-width:0; flex:0 1 auto; }
-.chat-anchor-model { flex-shrink:1000; }
 .chat-composer-actions .chat-anchor-mode,.chat-composer-end > :not(.chat-anchor-model) { flex-shrink:0; }
-/* While recording or finishing, the model and the ring can't be used: the time, ✕ and ✓ take their room, and the left side stays put. */
+.chat-chip[data-tone=warning] { color:var(--color-status-warning); }
+.chat-chip-icon { width:14px; height:14px; flex-shrink:0; }
+.chat-mode { background:color-mix(in srgb,currentColor 6%,transparent); border-radius:999px; font-size:12px; }
+/* While recording the time, ✕ and ✓ take the model and context ring's room. */
 .chat-composer-actions[data-dictating] :is(.chat-context-anchor,.chat-anchor-model) { display:none; }
-@container chat-composer (max-width:420px) { :is(.chat-mode .chat-chip-label,.chat-model-effort) { display:none; } }
-.chat-model-icon { display:none; }
+@container chat-composer (max-width:460px) { .chat-mode .chat-chip-label { display:none; } }
+@container chat-composer (max-width:360px) {
+  .chat-composer-actions:has(.chat-anchor-mode,.chat-context-anchor) .chat-model-effort { display:none; }
+}
 @container chat-composer (max-width:300px) {
-  .chat-composer-actions :is(.chat-model-name,.chat-model-effort,.chat-dictation-recording) { display:none; }
-  .chat-composer-actions .chat-model-icon { display:block; }
+  .chat-composer-actions .chat-dictation-recording { display:none; }
+  .chat-composer-actions:has(.chat-anchor-mode):has(.chat-context-anchor) .chat-model :is(.chat-model-name,.chat-model-chevron) { display:none; }
+  .chat-composer-actions:has(.chat-anchor-mode):has(.chat-context-anchor) .chat-model-icon { display:block; }
   .chat-composer-actions :is(.chat-model,.chat-anchor-model) { min-width:0; }
 }
 @container chat-composer (max-width:260px) { .chat-composer-actions .chat-context-anchor { display:none; } }
-@container chat-composer (max-width:200px) { .chat-composer-actions > .chat-icon,.chat-composer-actions :is(.chat-anchor-mode:not(:has([data-tone=warning])),[data-dictating] .chat-anchor-mode) { display:none; } }
+@container chat-composer (max-width:200px) { .chat-composer-actions :is(.chat-anchor-plus,.chat-anchor-mode:not(:has([data-tone=warning])),[data-dictating] .chat-anchor-mode) { display:none; } }
 @container chat-composer (max-width:140px) { .chat-composer-actions .chat-anchor-mode { display:none; } }
-.chat-chip { display:inline-flex; align-items:center; gap:6px; height:28px; min-width:0; max-width:16rem; padding:0 7px; border-radius:8px; font-size:13px; color:var(--chat-foreground); }
-.chat-chip:hover:not(:disabled),.chat-chip[aria-expanded=true] { background:var(--chat-muted); }
-.chat-chip:disabled { opacity:.5; }
-.chat-chip[data-tone=warning] { color:var(--color-status-warning); }
-.chat-chip-icon { width:14px; height:14px; flex-shrink:0; }
-.chat-chip-label,.chat-model-name,.chat-model-effort { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.chat-model { gap:8px; }
-.chat-model:hover:not(:disabled),.chat-model[aria-expanded=true] { background:color-mix(in oklab,var(--chat-foreground) 12%,var(--chat-background)); }
-.chat-model-chevron { width:12px; height:12px; flex-shrink:0; margin-left:-3px; color:var(--chat-muted-foreground); }
-.chat-model:hover:not(:disabled) .chat-model-chevron,.chat-model[aria-expanded=true] .chat-model-chevron { color:var(--chat-foreground); }
-.chat-model-effort { flex-shrink:2; color:var(--chat-muted-foreground); }
-/* As wide as its longest label needs; the fields share one column, and a label with no room wraps. */
-.chat-model-menu { width:max-content; min-width:min(16rem,calc(100vw - 16px)); max-width:min(22rem,calc(100vw - 16px)); }
-.chat-fields { display:grid; grid-template-columns:minmax(0,max-content) minmax(9.5rem,1fr); gap:10px 12px; padding:6px 8px; font-size:13px; color:var(--color-text-primary); }
-.chat-field { display:grid; grid-column:1/-1; grid-template-columns:subgrid; align-items:center; }
-.chat-field>span { color:var(--color-text-secondary); overflow-wrap:anywhere; }
-/* width:0 keeps a long choice from widening the menu. */
-.chat-field select { width:0; min-width:100%; height:28px; padding:0 6px; border:1px solid var(--color-border-primary); border-radius:8px; background:var(--color-bg-primary); color:var(--color-text-primary); font-size:13px; cursor:pointer; }
-.chat-field select option { color:var(--color-text-primary); background:var(--color-bg-primary); }
-/* Phone: 44px fields, and 16px text so iOS doesn't zoom in on them. */
-.chat-fields[data-layout=phone] { grid-template-columns:minmax(0,max-content) minmax(8rem,1fr); gap:8px 12px; font-size:14px; }
-.chat-fields[data-layout=phone] select { height:44px; font-size:16px; }
-.chat-fields-rule { grid-column:1/-1; width:100%; border:0; border-top:1px solid var(--color-border-primary); margin:0; }
-/* Phone width (D-118): the same box, with 44px targets around buttons drawn at their usual size. */
-.chat-tab .chat-composer:has([data-layout=phone]) { gap:0; padding:10px 1px 1px; }
-.chat-composer:has([data-layout=phone]) > :not(.chat-composer-actions,.chat-commands) { margin-inline:9px; }
-.chat-composer-actions[data-layout=phone],.chat-composer-actions[data-layout=phone] .chat-composer-end { gap:0; }
-.chat-composer-actions[data-layout=phone] .chat-icon { width:44px; height:44px; border-radius:999px; color:var(--chat-foreground); }
-.chat-composer-actions[data-layout=phone] .chat-send { width:44px; height:44px; padding:8px; background-clip:content-box; }
 .chat-risk { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:28px; height:28px; color:var(--color-status-warning); }
 .chat-risk svg { width:15px; height:15px; }
 .chat-turn-stopped { font-size:13px; font-style:italic; color:var(--chat-muted-foreground); }
@@ -191,6 +154,27 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-mark-file:hover { background:color-mix(in oklab,var(--chat-foreground) 20%,transparent); }
 .chat-input-box { position:relative; display:flex; }
 .chat-input-box > textarea { position:relative; }
+/* Share the textarea's type and inset. Only the keycap takes clicks, even when the text elides. */
+.chat-input-box:has(.chat-prompt-suggestion) textarea::placeholder { opacity:0; }
+.chat-input-box > .chat-prompt-suggestion {
+  position:absolute; inset:0; display:flex; align-items:flex-start; gap:8px;
+  pointer-events:none; color:var(--chat-muted-foreground);
+}
+.chat-prompt-suggestion > span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.chat-prompt-suggestion > button {
+  position:relative; pointer-events:auto; display:inline-flex; align-items:center; gap:3px; flex:none;
+  margin-top:2px; height:20px; padding:0 6px; border:1px solid var(--chat-border); border-radius:5px;
+  background:var(--chat-surface); box-shadow:0 1px 0 var(--chat-border); font-size:12px; font-weight:500; line-height:1;
+}
+.chat-prompt-suggestion > button svg { width:13px; height:13px; }
+.chat-prompt-suggestion > button:hover { color:var(--chat-foreground); background:var(--chat-muted); }
+@media (max-width:480px), (pointer:coarse) {
+  .chat-prompt-suggestion > button::after { content:''; position:absolute; inset:-13px -5px; }
+}
+@keyframes chat-suggestion-in { from { opacity:0; } }
+@media (prefers-reduced-motion:no-preference) {
+  .chat-prompt-suggestion { animation:chat-suggestion-in var(--composer-focus) var(--composer-glide); }
+}
 .chat-input-box > .chat-input-highlight { position:absolute; top:0; left:0; min-height:0; max-height:none; overflow:hidden; color:transparent; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; }
 .chat-input-box > .chat-queue-input.chat-input-highlight { top:1px; left:1px; border:0; background:transparent; }
 /* Dictation: the mic sits left of the one Send, Stop or Queue button; ✕ and ✓ take its place while it records. */
@@ -235,27 +219,18 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-input-box > .chat-queue-input:not(.chat-input-highlight) { background:transparent; }
 .chat-queue-editing .chat-input-box { border-radius:8px; background:var(--chat-background); }
 /* Drag and drop and pasted attachments (D-139). */
-.chat-drop { position:absolute; inset:8px; z-index:30; display:flex; align-items:center; justify-content:center; padding:16px; border:2px dashed color-mix(in oklab,var(--chat-primary) 55%,transparent); border-radius:16px; background:color-mix(in oklab,var(--chat-background) 88%,var(--chat-muted)); backdrop-filter:blur(2px); pointer-events:none; }
+.chat-drop { position:absolute; inset:8px; z-index:9; display:flex; align-items:center; justify-content:center; padding:16px; border:2px dashed color-mix(in oklab,var(--chat-primary) 55%,transparent); border-radius:16px; background:color-mix(in oklab,var(--chat-background) 88%,var(--chat-muted)); backdrop-filter:blur(2px); pointer-events:none; }
 .chat-drop-card { display:flex; flex-direction:column; align-items:center; gap:6px; max-width:22rem; text-align:center; }
 .chat-drop-icon { width:28px; height:28px; color:var(--chat-primary); }
 .chat-drop-title { font-size:16px; font-weight:600; color:var(--chat-foreground); }
 .chat-drop-detail { font-size:13px; color:var(--chat-muted-foreground); }
-.chat-tab .chat-attachment { max-width:16rem; min-height:32px; padding:4px 4px 4px 8px; background:var(--chat-background); }
 .chat-attachment-icon { display:inline-flex; width:20px; height:20px; align-items:center; justify-content:center; flex-shrink:0; color:var(--chat-muted-foreground); }
 .chat-attachment-icon svg { width:16px; height:16px; }
-.chat-attachment-preview { width:24px; height:24px; flex-shrink:0; border-radius:4px; object-fit:cover; background:var(--chat-muted); }
-.chat-attachment-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--chat-foreground); }
 .chat-attachment-status { flex-shrink:0; color:var(--chat-muted-foreground); }
 /* A copying chip keeps one size while its numbers change: a fixed chip and a fixed, truncated status. */
 .chat-tab .chat-attachment[aria-busy="true"] { width:18rem; max-width:100%; }
 .chat-attachment[aria-busy="true"] .chat-attachment-name { flex:1; }
 .chat-attachment[aria-busy="true"] .chat-attachment-status { width:7rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.chat-tab .chat-attachment > button { display:inline-flex; width:24px; height:24px; flex-shrink:0; align-items:center; justify-content:center; border-radius:999px; color:var(--chat-muted-foreground); }
-.chat-tab .chat-attachment > button:hover { background:var(--chat-muted); color:var(--chat-foreground); }
-.chat-spin { animation:chat-spin 1s linear infinite; }
-.chat-attach-alert { display:flex; align-items:flex-start; gap:8px; }
-.chat-attach-alert ul { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; overflow-wrap:anywhere; }
-@media (prefers-reduced-motion:reduce) { .chat-spin { animation:none; } }
 /* The end of the conversation sits a small gap above the composer (D-365). Scroll to latest only shows
    when scrolled up, where covering a message is expected, so no room is kept for it at the bottom. */
 .chat-tab .chat-column { padding-bottom:calc(var(--chat-dock-height, 0px) + 16px); }
@@ -394,7 +369,7 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 /* Phone (D-118 width): 44px targets in the same place. */
 .chat-statusline[data-layout=phone] { height:44px; padding:0 4px; }
 .chat-statusline[data-layout=phone] .chat-status-item { height:44px; }
-.chat-composer-actions[data-layout=phone] :is(.chat-chip,.chat-context-ring) { height:44px; }
+.chat-composer-actions[data-layout=phone] .chat-context-ring { height:44px; }
 .chat-composer-actions[data-layout=phone] :is(.chat-mode,.chat-context-ring) { min-width:44px; justify-content:center; }
 /* The model button always keeps the start of its name and its chevron. */
 .chat-model,.chat-anchor-model { min-width:48px; }

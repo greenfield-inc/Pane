@@ -40,6 +40,7 @@ import { useOuterPanelResize } from '../../hooks/useOuterPanelResize';
 import { OuterResizeSeparator } from '../ui/OuterResizeSeparator';
 import { FindBar } from '../find/FindBar';
 import { APPROVALS_SCREEN_FIND_ID, useSurfaceFind } from '../find/surfaceFind';
+import { approvalExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
 import { OUTER_PANEL_CONFIGS } from '../../utils/outerPanelSizing';
 import { APPROVALS_BESIDE_COLUMN, APPROVALS_BESIDE_ID, APPROVALS_ROW, APPROVALS_ROW_ID, APPROVALS_SORT_ID, OPEN_MENU_OR_DIALOG } from './approvalDom';
 
@@ -281,6 +282,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
   const setInboxBox = inboxBox.ref;
   const screenRef = useCallback((element: HTMLDivElement | null) => { setInboxBox(element); findRoot.current = element; }, [setInboxBox]);
   useSurfaceFind(APPROVALS_SCREEN_FIND_ID, findRoot);
+
   const sideBySide = useSideBySide();
   const listResize = useOuterPanelResize({ config: OUTER_PANEL_CONFIGS.approvalsList, containerPx: inboxBox.width, enabled: sideBySide });
   const listSized = listResize.separatorVisible;
@@ -569,6 +571,8 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
     event.preventDefault();
     event.stopPropagation();
   };
+  // A page of the open card expanded to fill the window (its expand ids all start with this).
+  const columnExpanded = useExpandedTabStore((state) => !!selected && !!state.expandedId?.startsWith(approvalExpandId('approvals', selected.id, '')));
   const origin = (
     <div className="absolute inset-0 flex flex-col" data-testid="approvals-origin">
       <BesideHeader
@@ -697,7 +701,8 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
 
       <section aria-label="Beside the approval" className={cn('pane-approvals-beside relative min-h-0 min-w-0 flex-1 flex-col', !besideShown ? 'hidden min-[1100px]:flex' : 'flex')} data-testid={APPROVALS_BESIDE_ID}>
         {/* Below the approval's header and tabs, as in a Session's column. */}
-        <FindBar panelId={APPROVALS_SCREEN_FIND_ID} className={selected ? 'top-[5.5rem]' : undefined} />
+        {/* An expanded page of the column shows this bar inside itself (ApprovalColumn). */}
+        {!columnExpanded && <FindBar panelId={APPROVALS_SCREEN_FIND_ID} className={selected ? 'top-[5.5rem]' : undefined} />}
         {selected && (
           <ApprovalColumn
             surface="approvals"

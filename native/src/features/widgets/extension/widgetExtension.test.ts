@@ -37,7 +37,8 @@ describe('the widget extension\'s refresh', () => {
       return readAnswer<T>(answers('x')[channel], channel);
     }, false, undefined);
     const sent = widgetReads(false).map(read => `${read.channel} ${JSON.stringify(read.args)}`);
-    expect(sent).toEqual([...asked, 'mobile:status-history []']);
+    // Widgets draw no Session rows, so they skip which Sessions are at work; the reader goes on without it.
+    expect(sent).toEqual([...asked.filter(read => !read.startsWith('orchestration-sessions:activity-list')), 'mobile:status-history []']);
   });
 
   it('does not send a Read only computer the reads it refuses', () => {

@@ -4,6 +4,6 @@ export { ScreenFocus, useScreenReads } from './screenFocus';
 /** @public API for feature screens. */
 export { useDaemonEvent, useDaemonQueryKey, useInvokeMutation } from './hooks';
 /** @public API for feature screens. */
-export { invokeChannel } from './invoke';
+export { invokeChannel, readChannel } from './invoke';
 export { queryClient } from './queryClient';
 export { useReadOnlyHost } from './useReadOnly';

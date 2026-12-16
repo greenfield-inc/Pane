@@ -17,7 +17,7 @@ export const SKIP_FADE_MS = 160;
 const HOLD_MS = 350;
 
 /**
- * The replay of Launch D a tap on Home's logo plays: the launch's dark fades in on the splash's own
+ * The replay of Launch D a tap on the machine menu's logo plays: the launch's dark fades in on the splash's own
  * mark, Launch D runs, the mark holds a moment and the screen comes back. Under Reduce Motion it is
  * a short fade of the final mark.
  */

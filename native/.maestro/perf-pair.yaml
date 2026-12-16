@@ -32,7 +32,7 @@ env:
     id: connect-submit
 - extendedWaitUntil:
     visible:
-      id: panes-list
+      id: sessions-list
     timeout: 60000
 - openLink: ${A_CODE}
 - runFlow:
@@ -48,5 +48,5 @@ env:
     id: connect-submit
 - extendedWaitUntil:
     visible:
-      id: panes-list
+      id: sessions-list
     timeout: 60000

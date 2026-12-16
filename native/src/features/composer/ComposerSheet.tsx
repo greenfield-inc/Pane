@@ -56,6 +56,9 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
         offset.value = withTiming(0, { duration: SETTLE_MS });
       }
     });
+  const tap = Gesture.Tap().onEnd((_event, success) => {
+    if (success) scheduleOnRN(onClose);
+  });
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: dragScrimOpacity(offset.value, height.value) }));
 
@@ -104,14 +107,14 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
               sheetStyle,
             ]}
           >
-            <GestureDetector gesture={drag}>
+            <GestureDetector gesture={Gesture.Exclusive(drag, tap)}>
               <View
                 testID={testID ? `${testID}-handle` : undefined}
                 style={styles.handle}
                 accessible
                 accessibilityRole="button"
                 accessibilityLabel="Close sheet"
-                accessibilityHint="Drag down to close"
+                accessibilityHint="Closes the sheet. You can also drag it down"
                 // VoiceOver's and TalkBack's double tap: neither can drag.
                 accessibilityActions={[{ name: 'activate' }]}
                 onAccessibilityAction={onClose}
