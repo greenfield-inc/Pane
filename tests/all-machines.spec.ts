@@ -685,9 +685,10 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-// Pins line up: each row reads, right to left, machine mark, pin column, then its other indicators.
+// Profiles off, pins line up at each row's end, whatever other indicators it shows. Profiles on, rows keep no
+// empty pin column: a pinned Session shows its pin after its name, and the machine mark follows the badge directly.
 for (const profilesOn of [true, false]) {
-  test(`with Profiles ${profilesOn ? 'on' : 'off'}, every Session and nested Pane row puts its pin in one column, whatever indicators it shows`, async ({ page }) => {
+  test(`with Profiles ${profilesOn ? 'on' : 'off'}, pinned Session and nested Pane rows show their pin ${profilesOn ? 'with no empty pin column on unpinned rows' : 'in one column, whatever indicators they show'}`, async ({ page }) => {
     const pinned = (id: string, name: string, paneIds: string[]) => ({ ...session(id, name, paneIds), isPinned: true });
     const local = {
       ...lists(
@@ -719,14 +720,19 @@ for (const profilesOn of [true, false]) {
     const pinX = async (target: Locator) => (await layoutBox(target.getByRole('img', { name: 'Pinned' }))).x;
     const pinnedRows = [row('Spring sale launch'), row('Quiet notes'), row('Waiting on you'), row('Backup rotation'), nested.filter({ hasText: 'fix-checkout-race' })];
     const xs = await Promise.all(pinnedRows.map(pinX));
-    expect(new Set(xs).size, `pin x on each row: ${xs.join(', ')}`).toBe(1);
-    if (!profilesOn) return;
-    // An unpinned row keeps the column empty, so its machine mark lines up with the pinned rows' marks.
-    const markX = async (target: Locator) => (await layoutBox(target.getByTestId('all-machines-machine-label'))).x;
-    const marks = await Promise.all([...pinnedRows, row('Loose ends'), nested.filter({ hasText: 'add-dark-mode' })].map(markX));
-    expect(new Set(marks).size, `mark x on each row: ${marks.join(', ')}`).toBe(1);
-    // The mark is 14px, a quarter smaller than the 18px it was.
-    expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(14);
+    if (!profilesOn) {
+      expect(new Set(xs).size, `pin x on each row: ${xs.join(', ')}`).toBe(1);
+      return;
+    }
+    for (const target of pinnedRows) await expect(target.getByRole('img', { name: 'Pinned' })).toBeVisible();
+    // A pinned Session's pin sits before its badge, as before #2049.
+    const badgeBox = await layoutBox(row('Waiting on you').getByTestId('session-approvals-count'));
+    expect(await pinX(row('Waiting on you'))).toBeLessThan(badgeBox.x);
+    // The machine mark follows the badge with only the row's gap, no empty pin column between them.
+    const labelBox = await layoutBox(row('Waiting on you').getByTestId('all-machines-machine-label'));
+    expect(labelBox.x - (badgeBox.x + badgeBox.width)).toBeLessThan(10);
+    // The mark is the 18px row mark.
+    expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(18);
   });
 }
 
