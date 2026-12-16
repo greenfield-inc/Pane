@@ -295,6 +295,17 @@ export function contrast(text: string, surface: string, page = '#ffffff'): numbe
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+/** The least contrast a symbol needs on its fill (WCAG 1.4.11, non-text). */
+export const MIN_SYMBOL_CONTRAST = 3;
+
+/**
+ * The colour of a symbol drawn on a solid `fill` (Autopilot's button): white, as the system draws a
+ * symbol on a tinted fill, wherever white reads on it; black on a fill too light for white.
+ */
+export function symbolOn(fill: string): string {
+  return contrast('#ffffff', fill) >= MIN_SYMBOL_CONTRAST ? '#ffffff' : '#000000';
+}
+
 /**
  * `color` as it is, or moved toward `toward` (a theme's main text colour) by the least step that
  * reads at MIN_TEXT_CONTRAST on every surface. Translucent surfaces are read over the first.

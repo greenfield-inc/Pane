@@ -7,6 +7,7 @@ import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
 import type { OrchestrationPanePr, OrchestrationSessionOverview } from '../shared/types/orchestrationSession';
+import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
 export type UiAssociationFixture = {
@@ -52,6 +53,7 @@ export type UiSessionFixture = {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   internalSessionId: string;
   panelIds: Record<'claude' | 'codex' | 'cursor', string>;
   goal: string;
@@ -339,7 +341,7 @@ export async function installSessionsFixture(
         changed('selected');
         return success({ sessions: clone(sessions), selectedSessionId });
       },
-      create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; agentProfile?: string; launchCommand?: string; profile?: string; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
+      create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; agentProfile?: string; launchCommand?: string; profile?: string; instructionMode?: SessionInstructionMode; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
         createInputs.push(clone(input));
         // As main does: a field the caller leaves out takes the app's Session default.
         const config = (await window.electronAPI.config.get()).data;
@@ -356,6 +358,7 @@ export async function installSessionsFixture(
           launchCommand,
           customResume,
           profile,
+          instructionMode: input.instructionMode ?? config?.defaultSessionInstructionMode,
           internalSessionId: `__orchestration_session_${id}terminal__`,
           panelIds: {
             claude: `__orchestration_panel_${id}_claude`,
@@ -415,6 +418,7 @@ export async function installSessionsFixture(
           launchCommand: input.launchCommand ?? record.launchCommand,
           customResume: input.customResume !== undefined ? input.customResume : record.customResume,
           profile: input.profile ?? record.profile,
+          instructionMode: input.instructionMode ?? record.instructionMode,
           revision: record.revision + 1,
           updatedAt: new Date().toISOString(),
         });

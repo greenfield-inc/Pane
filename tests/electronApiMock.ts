@@ -207,6 +207,8 @@ export type ElectronApiMockOptions = {
     codeTtlMs?: number;
     /** What the "everywhere" commands report. */
     everywhere?: { removed: string[]; notReached: string[] };
+    /** Linked computers `relay:link-status` names as not updated yet. */
+    notUpdated?: Array<{ id: string; name: string }>;
     /** This computer's relay certificate from the start. */
     certificate?: RelayStatus['certificate'];
   };
@@ -978,9 +980,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return Promise.resolve(clone(computer));
       }
       if (channel === 'relay:remove-phone-everywhere' || channel === 'relay:unlink-computer-everywhere') {
-        // SAFETY: the renderer sends { clientId } or { computerId } to these two commands.
-        const target = args[0] as { clientId?: string; computerId?: string };
-        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!target.computerId || client.computerId !== target.computerId));
+        // SAFETY: the renderer sends { clientId } or { computerId, also? } to these two commands.
+        const target = args[0] as { clientId?: string; computerId?: string; also?: string[] };
+        const gone = [target.computerId, ...(target.also ?? [])].filter((id): id is string => id !== undefined);
+        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!client.computerId || !gone.includes(client.computerId)));
         // Unlinking a computer drops its relay routes; a computer left with none goes from the list.
         for (const computer of seededComputers) {
           computer.routes = computer.routes.filter((route) => !target.computerId || route.relay?.computerId !== target.computerId);
@@ -988,6 +991,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         seededComputers.splice(0, seededComputers.length, ...seededComputers.filter((computer) => computer.routes.length > 0));
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(relayOptions.everywhere ?? { removed: ['devbox'], notReached: [] }));
+      }
+      if (channel === 'relay:link-status') {
+        return Promise.resolve(clone({ notUpdated: relayOptions.notUpdated ?? [] }));
       }
       if (channel === 'panels:get-layout') {
         return success(clone(key && mockLayouts.has(key) ? mockLayouts.get(key) : mockOptions.initialLayout ?? null));

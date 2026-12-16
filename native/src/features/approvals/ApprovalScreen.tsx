@@ -9,6 +9,8 @@ import { isTabLink, mainTabLink, notifyAnswerCommand, type NotifyItem, type Noti
 import { viewLive } from '@shared/utils/streamChoice';
 
 import { useDaemon } from '@/daemon';
+import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
@@ -283,12 +285,13 @@ function ApprovalTopBar({ title }: { title: string }) {
   const { notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
   const showsBack = useShowsBack();
+  const strip = useControlStrip();
   return (
     <>
       {/* On the page's wash, with no line under it. */}
-      <View style={{ paddingTop: insets.top }}>
+      <BesideColumn style={{ paddingTop: insets.top }}>
         <View style={styles.bar}>
-          {showsBack ? (
+          {showsBack && !strip ? (
           <Pressable
             testID="approval-back"
             accessibilityRole="button"
@@ -305,7 +308,8 @@ function ApprovalTopBar({ title }: { title: string }) {
           </View>
           {current ? <MachineBadge machine={current} /> : null}
         </View>
-      </View>
+      </BesideColumn>
+      <ControlStrip>{showsBack ? <StripBack testID="approval-back" onPress={leaveApprovals} /> : null}</ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
@@ -423,13 +427,15 @@ function ApprovalCard({ item, shared, onOpenTab, onRefresh }: { item: NotifyItem
   return (
     <ScrollView {...boxInView} testID="approval-card" onLayout={event => { const { layout } = event.nativeEvent; revealBox(event); perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true }); }} style={styles.fill} contentContainerStyle={styles.cardContent} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.colors.textMuted} colors={[theme.colors.accent]} progressBackgroundColor={theme.colors.surfaceRaised} />}>
-      <View style={styles.metaRow}>
+      {/* At the top of the card, so beside the iPhone Duo's status column: the time keeps clear of it. */}
+      <BesideColumn style={styles.metaRow}>
         <Icon ios="checkmark.circle" android="check_circle" size={15} color={finished ? theme.colors.textMuted : theme.colors.warning} />
         <Text variant="footnote" tone="secondary" numberOfLines={1} style={[styles.fill, styles.bold]}>{approvalKindLabel(item)}</Text>
         <Text variant="footnote" tone="muted">{sinceLabel(item.createdAt, Date.now())}</Text>
-      </View>
-      <Text testID="approval-origin" variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, profile.label)}</Text>
-      <CardHeading item={item} />
+      </BesideColumn>
+      <BesideColumn><Text testID="approval-origin" variant="footnote" tone="muted" numberOfLines={1}>{originLine(item, profile.label)}</Text></BesideColumn>
+      {/* The heading rests beside the iPhone Duo's Back button, so it steps aside too. */}
+      <BesideColumn><CardHeading item={item} /></BesideColumn>
       <RevisionLines item={item} />
       <ConnectedRow link={connectedLink(item, profile.label)} />
       <ActInButton item={item} />

@@ -6,9 +6,11 @@ import { Toggle } from '../../ui/Toggle';
 import { MachineMark } from '../../machines/MachineMark';
 import { ReadOnlyPill } from '../../machines/ReadOnlyPill';
 import { RoutePillView, RoutePills } from './RoutePills';
+import { BroughtChoices } from './BroughtChoices';
+import type { BroughtComputer } from './broughtBy';
 import { THIS_COMPUTER, type MachineEntry, type RoutePill } from '../../../utils/machineList';
 import { cn } from '../../../utils/cn';
-import { isOwnComputer, type ComputerRoute, type LinkMark, type RemoteComputer } from '../../../../../shared/types/remoteComputers';
+import { isOwnComputer, isUnlinkedRoute, usableRoutes, type ComputerRoute, type LinkMark, type RemoteComputer } from '../../../../../shared/types/remoteComputers';
 
 const ROW = 'px-4 py-3';
 
@@ -38,7 +40,10 @@ export interface ComputerRowProps {
   linkMark?: LinkMark;
   /** No saved computer is turned off, so your Tailscale login alone lets a computer change Session profiles here. */
   loginAllowed?: boolean;
-  onUnlink: () => void;
+  /** Computers that came in through this one, offered to unlink with it. */
+  brought?: readonly BroughtComputer[];
+  /** `also`: the relay ids of `brought` still ticked. */
+  onUnlink: (also: string[]) => void;
   onDetails: () => void;
   /** Under the row: the active computer's last error and its fixes. */
   footer?: ReactNode;
@@ -47,7 +52,7 @@ export interface ComputerRowProps {
 }
 
 /** One computer in Settings › Remote Access › Computers: its routes as pills, and its detail when expanded. */
-export function ComputerRow({ machine, expanded, onToggle, disabled, busy, password, onPasswordChange, onPasswordCancel, onPick, onLink, onAddRoute, onReorder, onSetMine, tailscaleSignedOut = false, linkMark = 'none', loginAllowed = false, onUnlink, onDetails, footer, localDetail }: ComputerRowProps) {
+export function ComputerRow({ machine, expanded, onToggle, disabled, busy, password, onPasswordChange, onPasswordCancel, onPick, onLink, onAddRoute, onReorder, onSetMine, tailscaleSignedOut = false, linkMark = 'none', loginAllowed = false, brought = [], onUnlink, onDetails, footer, localDetail }: ComputerRowProps) {
   const dimmed = machine.presence === 'dimmed';
   const computer = machine.computer;
   const detailId = `computer-detail-${machine.id}`;
@@ -97,7 +102,7 @@ export function ComputerRow({ machine, expanded, onToggle, disabled, busy, passw
       {footer}
       {localDetail && expanded && <div id={detailId}>{localDetail}</div>}
       {computer && expanded && (
-        <ComputerDetail id={detailId} computer={computer} readOnly={machine.readOnly === true} routes={machine.routes ?? []} onAddRoute={onAddRoute} onReorder={onReorder} onSetMine={onSetMine} tailscaleSignedOut={tailscaleSignedOut} linkMark={linkMark} loginAllowed={loginAllowed} onUnlink={onUnlink} onDetails={onDetails} />
+        <ComputerDetail id={detailId} computer={computer} readOnly={machine.readOnly === true} routes={machine.routes ?? []} onAddRoute={onAddRoute} onReorder={onReorder} onSetMine={onSetMine} tailscaleSignedOut={tailscaleSignedOut} linkMark={linkMark} loginAllowed={loginAllowed} brought={brought} onUnlink={onUnlink} onDetails={onDetails} />
       )}
     </div>
   );
@@ -127,8 +132,9 @@ function routeLine(pill: RoutePill, route: ComputerRoute): string {
 
 /** Who linked a computer, in one sentence. */
 function linkedSentence(computer: RemoteComputer): string {
-  if (computer.linkedBy) return `By ${computer.linkedBy}, which paired with both computers`;
-  const sources = new Set(computer.routes.map((route) => route.source));
+  if (computer.linkedBy && !computer.routes.some(isUnlinkedRoute)) return `By ${computer.linkedBy}, which paired with both computers`;
+  const sources = new Set(usableRoutes(computer).map((route) => route.source));
+  if (!sources.size) return computer.mineOverride === false ? 'Not linked. It stays here because you turned This is my computer off' : 'Not linked';
   if (sources.has('link')) return `By this computer and ${computer.label}, with a one-time link`;
   if (sources.has('ssh')) return 'Over SSH from this computer';
   if (sources.has('manual')) return 'With a connection code';
@@ -186,23 +192,27 @@ interface ComputerDetailProps {
   tailscaleSignedOut: boolean;
   linkMark: LinkMark;
   loginAllowed: boolean;
-  onUnlink: () => void;
+  brought: readonly BroughtComputer[];
+  onUnlink: (also: string[]) => void;
   onDetails: () => void;
 }
 
 /** Routes in order with drag to reorder, Add route, who linked it, and unlink. */
-function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder, onSetMine, tailscaleSignedOut, linkMark, loginAllowed, onUnlink, onDetails }: ComputerDetailProps) {
+function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder, onSetMine, tailscaleSignedOut, linkMark, loginAllowed, brought, onUnlink, onDetails }: ComputerDetailProps) {
   // The order shown while a reorder saves; the saved order replaces it once the config reloads.
   const [order, setOrder] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const savedIds = computer.routes.map((route) => route.id);
+  // Brought computers the owner unticked, to keep.
+  const [kept, setKept] = useState<Set<string>>(() => new Set());
+  const usable = usableRoutes(computer);
+  const savedIds = usable.map((route) => route.id);
   const ids = order && order.length === savedIds.length && order.every((routeId) => savedIds.includes(routeId)) ? order : savedIds;
   const pills = new Map(routes.map((pill) => [pill.id, pill]));
-  const byId = new Map(computer.routes.map((route) => [route.id, route]));
+  const byId = new Map(usable.map((route) => [route.id, route]));
   // A watched computer isn't linked with this one, so there is nothing to unlink there.
-  const unlinkable = !readOnly && computer.routes.some((route) => route.relay);
+  const unlinkable = !readOnly && usable.some((route) => route.relay);
 
   const unanswered = awaitsAnswer(computer, linkMark);
   const yours = useRef<HTMLDListElement>(null);
@@ -323,13 +333,16 @@ function ComputerDetail({ id, computer, readOnly, routes, onAddRoute, onReorder,
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button type="button" className="text-xs text-text-tertiary hover:text-text-secondary hover:underline" onClick={onDetails}>Colour and details</button>
         {confirming ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-text-secondary">
-              {unlinkable ? `${computer.label} stops reaching your other computers, and they stop reaching it.` : `Pane forgets ${computer.label} on this computer.`}
-              {!readOnly && ' Secret leases pushed to it end now if it is online; otherwise they last until they expire there.'}
-            </span>
-            <Button type="button" variant="danger" size="sm" onClick={() => { setConfirming(false); onUnlink(); }}>{unlinkable ? 'Unlink' : 'Forget'}</Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(false)}>Cancel</Button>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-text-secondary">
+                {unlinkable ? `${computer.label} stops reaching your other computers, and they stop reaching it.` : `Pane forgets ${computer.label} on this computer.`}
+                {!readOnly && ' Secret leases pushed to it end now if it is online; otherwise they last until they expire there.'}
+              </span>
+              <Button type="button" variant="danger" size="sm" onClick={() => { setConfirming(false); onUnlink(unlinkable ? brought.map((other) => other.id).filter((other) => !kept.has(other)) : []); }}>{unlinkable ? 'Unlink' : 'Forget'}</Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(false)}>Cancel</Button>
+            </div>
+            {unlinkable && <BroughtChoices through={computer.label} brought={brought} kept={kept} onChange={setKept} />}
           </div>
         ) : (
           <button type="button" className="flex items-center gap-1.5 text-xs font-medium text-status-error hover:underline" onClick={() => setConfirming(true)}>

@@ -7,6 +7,8 @@ import { decisionModel } from '@shared/autopilotDecision';
 
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
@@ -37,14 +39,16 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
   const back = notifyId ? docBackLabel(item ? decisionModel(item) : undefined) : 'Chat';
   const footer = notifyId ? `Back to ${back} to answer` : 'Back to the chat';
   const name = path ? fileName(path) : label ?? url ?? '';
+  // On the folded iPhone Duo, Back sits under the status column (ControlStrip).
+  const strip = useControlStrip();
   return (
     <View testID="autopilot-doc-screen" style={[styles.fill, { backgroundColor: colors.surface }]}>
-      <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          <Pressable testID="autopilot-doc-back" accessibilityRole="button" accessibilityLabel={`Back to ${back}`} hitSlop={6} onPress={backToItem} style={styles.back}>
+          {strip ? null : <Pressable testID="autopilot-doc-back" accessibilityRole="button" accessibilityLabel={`Back to ${back}`} hitSlop={6} onPress={backToItem} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
             <Text variant="headline">{back}</Text>
-          </Pressable>
+          </Pressable>}
           <Text variant="subhead" tone="muted" numberOfLines={1} style={styles.name}>{name}</Text>
           {url ? (
             <Pressable testID="autopilot-doc-external" accessibilityRole="link" accessibilityLabel="Open in the browser" hitSlop={6} onPress={() => void Linking.openURL(url)} style={styles.square}>
@@ -52,7 +56,8 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </BesideColumn>
+      <ControlStrip><StripBack testID="autopilot-doc-back" label={`Back to ${back}`} onPress={backToItem} /></ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       <View style={styles.fill}>{path ? <FileDoc path={path} /> : url ? <UrlDoc url={url} /> : null}</View>
       <Pressable testID="autopilot-doc-return" accessibilityRole="button" accessibilityLabel={footer} onPress={backToItem}

@@ -7845,7 +7845,10 @@ async function checkSessionPayloadErrors() {
     fs.writeFileSync(file, JSON.stringify({ name: 'Bad', outputs: 'x' }));
     await assert.rejects(runSessionsCreate(parseRunpaneArgs(['sessions', 'create', '--from-json', file])), /The Session create payload has 1 problem: outputs: expected array\./);
 
+    fs.writeFileSync(file, JSON.stringify({ name: 'Bad', instructionMode: 'unknown' }));
+    await assert.rejects(runSessionsCreate(parseRunpaneArgs(['sessions', 'create', '--from-json', file])), /instructionMode/);
     const valid = {
+      instructionMode: 'custom',
       decisions: ['Ship'],
       blockers: [],
       outputs: [{ label: 'PR', url: 'https://github.com/o/r/pull/1', addedAt: '2026-10-14T09:30:00Z', kind: 'pull-request' }],

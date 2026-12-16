@@ -2,7 +2,7 @@ import type { WebSocket } from 'ws';
 import { MACHINE_HEALTH_ARCHIVE_FINISHED_CHANNEL, MACHINE_HEALTH_CLEANUP_CHANNEL, MACHINE_HEALTH_IGNORE_LEAK_CHANNEL, MACHINE_HEALTH_PAUSE_IDLE_CHANNEL, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_APP_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL } from '../../../shared/types/machineHealth';
 import os from 'os';
 import { RemotePaneClient, type RemoteRouteCandidate } from '../daemon/client/remotePaneClient';
-import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, primaryProfile, routeProfile, routesReachableHere, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, primaryProfile, routeProfile, routesReachableHere, usableRoutes, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { ConfigManager } from './configManager';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
@@ -413,7 +413,8 @@ export class MachineConnections {
       changed = true;
     }
     for (const [id, computer] of wanted) {
-      if (this.machines.has(id) || !computer.routes.length) continue;
+      // One that stays listed only because it is turned off has no route to connect on.
+      if (this.machines.has(id) || !usableRoutes(computer).length) continue;
       this.open(computer);
       changed = true;
     }
@@ -424,7 +425,7 @@ export class MachineConnections {
     const profile = primaryProfile(computer);
     const id = profile.id;
     const isCurrent = (): boolean => this.machines.get(id) === machine;
-    const routes = routesReachableHere(computer.routes, Object.values(os.networkInterfaces()).flatMap((entries) => entries ?? []))
+    const routes = routesReachableHere(usableRoutes(computer), Object.values(os.networkInterfaces()).flatMap((entries) => entries ?? []))
       .map((route) => ({ routeId: route.id, kind: route.kind, profile: routeProfile(computer, route) }));
     const machine: RemoteMachine = {
       key: connectionKey(computer),

@@ -62,6 +62,7 @@ import { streamWorktreePreview } from '../services/mediaStream';
 import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
 import type { ForwardedClient } from './relay/computerTlsServer';
+import { RENEWAL_PATH, type RenewalAnswer } from './relay/linkRenewal';
 import { trackPairingCompleted, type PairingRouteKind } from '../services/pairingAnalytics';
 import { REMOTE_WRITES_BUSY_CODE } from '../../../shared/remoteClient/readChannels';
 
@@ -290,6 +291,8 @@ type PairingPreviewResult = { ok: true; group: Array<{ id: string; name: string 
 export interface PairingRoute {
   exchange(request: PairingRequest): Promise<PairingRouteResult>;
   preview(request: { secret: string; source: string }): Promise<PairingPreviewResult>;
+  /** `POST /pair/renew`: a linked computer's signed request for its own token (`linkRenewal.ts`). `{}` gets a challenge. */
+  renew(request: { body: JsonValue; source: string }): Promise<RenewalAnswer>;
   /** The client behind a connection the relay's TLS terminator forwarded here; null for any other connection. */
   forwardedClient(remoteAddress: string | undefined, remotePort: number | undefined): ForwardedClient | null;
 }
@@ -835,6 +838,11 @@ export class PaneRemoteHttpApiServer {
       return;
     }
 
+    if (url.pathname === RENEWAL_PATH && this.pairing && !this.workspace) {
+      await this.handleRenewal(request, response, this.pairing);
+      return;
+    }
+
     if (url.pathname === '/invoke') {
       await this.handleInvokeRequest(request, response);
       return;
@@ -906,6 +914,27 @@ export class PaneRemoteHttpApiServer {
     const { client, ...rest } = result;
     trackPairingCompleted(exchangeRequest.computer === undefined ? 'phone' : 'computer', this.pairingRoute(request));
     this.writeJson(response, 200, { ...rest, clientId: client.id });
+  }
+
+  /** Unauthenticated like the exchange and behind the same lockout: a challenge, or a token for the computer that signed for it. */
+  private async handleRenewal(request: IncomingMessage, response: ServerResponse, pairing: PairingRoute): Promise<void> {
+    if (request.method !== 'POST') {
+      this.writeMethodNotAllowed(response, 'POST');
+      return;
+    }
+    let body: JsonValue;
+    try {
+      body = decodeBoundary(JSON.parse(await readRequestBody(request, MAX_PAIRING_PREVIEW_BODY_BYTES)), boundary.json);
+    } catch {
+      this.writeJson(response, 400, { ok: false, error: { code: 'ERR_PAIRING_BAD_REQUEST', message: 'Send {} or the signed request as JSON.' } });
+      return;
+    }
+    const result = await pairing.renew({ body, source: this.sourceAddress(request) });
+    if (!result.ok) {
+      this.writeJson(response, result.status, { ok: false, error: { code: result.code, message: result.message } });
+      return;
+    }
+    this.writeJson(response, 200, result);
   }
 
   /** Unauthenticated like the exchange and behind the same lockout: whose code it is, without spending it. */
@@ -1474,6 +1503,12 @@ export class PaneRemoteHttpApiServer {
       return;
     }
     if (channel === GLASSES_COMMANDS.vouch) {
+      // Only glasses a phone paired here itself, or the owner's own login, joins your other computers: any other maker could make them up.
+      if (!glasses.mayJoinOthers(client.id)) {
+        refuse(403, 'ERR_GLASSES_VOUCH_NOT_PAIRED', 'These glasses were not paired by a phone that paired with this computer itself, or were paired before an update, so it asked no other computer for them.',
+          'Pair the glasses on each computer from the Pane phone app: Settings › Glasses › Pair glasses.');
+        return;
+      }
       const waitMs = glasses.claim('vouch', client.id);
       if (waitMs > 0) {
         const seconds = Math.ceil(waitMs / 1000);
@@ -1510,7 +1545,7 @@ export class PaneRemoteHttpApiServer {
     if (!paired) {
       this.glassesRefused(glasses, admission.source, 'pairing-secret');
       refuse(403, 'ERR_GLASSES_PAIRING_SECRET_INVALID',
-        'This pairing code was already used or is more than 10 minutes old; these glasses were not paired with this computer.',
+        'This pairing code was already used, is more than 10 minutes old, or came from a device since removed; these glasses were not paired with this computer.',
         'Make a new code in the Pane app: Settings › Glasses › Pair glasses, then paste it again.');
       return;
     }
@@ -1906,6 +1941,10 @@ export class PaneRemoteHttpApiServer {
     }
     if (invokeRequest.channel.startsWith('notify:switch:')) return this.notifySwitchArgs(args, auth, request);
     // Secret leases take the same owner-only, paired-device gate as key sharing.
+    if (invokeRequest.channel === GLASSES_COMMANDS.createPairingSecret) {
+      // Server-owned: the paired device the glasses will go with, or none for the owner's own Tailscale login.
+      return [args[0] ?? null, auth.client ? { clientId: auth.client.id } : null];
+    }
     const sharesKeys = invokeRequest.channel.startsWith('credentials:shared:') || invokeRequest.channel.startsWith('secrets:lease:');
     if (sharesKeys && this.workspace) {
       // Keys belong to the owner: a teammate this workspace lets in may neither read nor replace them.

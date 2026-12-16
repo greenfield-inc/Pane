@@ -18,6 +18,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -61,6 +62,8 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { ColumnActive } from '../controller/focusContext';
+import { requestChatSettings } from '../chatTab/chatSettingsRequest';
+import type { StripMenuItem } from '../layout/StripMenuLayer';
 import { Focusable } from '../controller/Focusable';
 import { KeyPad } from '../controller/KeyPad';
 import { rumbleOnConfirm } from '../controller/rumble';
@@ -409,8 +412,27 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const footerUnder = !floats && leading?.footer ? leading.footer : null;
   const footerInColumn = floats ? footerOver : footerUnder;
 
+  // What this screen adds to the top bar's "…" menu, and to the iPhone Duo's sidebar.
+  const chatPanel = !leadingTab && focusedPanel && tabView(focusedPanel) === 'chat' ? focusedPanel : undefined;
+  const openModel = chatPanel && !readOnly ? () => requestChatSettings(chatPanel.id) : undefined;
+  const openNewTab = readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } });
+  const boxActions = terminalActive && !readOnly;
+  const menu: StripMenuItem[] = [
+    ...(openModel ? [{ id: 'model', title: 'Model and options', ios: 'slider.horizontal.3' as const, android: 'tune' as const, onPress: openModel }] : []),
+    ...(openNewTab ? [{ id: 'new-tab', title: 'New tab', ios: 'plus' as const, android: 'add' as const, onPress: openNewTab }] : []),
+    ...(sidePanel.offered ? [{ id: 'side-panel', title: sidePanel.expanded ? 'Hide side panel' : 'Show side panel', ios: 'sidebar.right' as const, android: 'side_navigation' as const, onPress: toggleSidePanel }] : []),
+    ...(boxActions ? [
+      { id: 'shortcuts', title: 'Shortcuts', ios: 'bolt' as const, android: 'bolt' as const, onPress: () => terminalActions.current?.shortcuts() },
+      { id: 'copy', title: 'Copy from terminal', ios: 'doc.on.doc' as const, android: 'content_copy' as const, onPress: () => terminalActions.current?.copy() },
+      { id: 'controller', title: 'Arrow keys and joystick', ios: 'gamecontroller' as const, android: 'sports_esports' as const, onPress: () => terminalActions.current?.toggleController() },
+      { id: 'dictation', title: 'Dictation options', ios: 'mic' as const, android: 'mic' as const, onPress: () => terminalActions.current?.dictationOptions() },
+    ] : []),
+  ];
+  const sidebar = useSidebarInset();
+
   return (
     <ColumnActive value={focused}>
+    <KeepsSidebar>
     <ShareDestination value={session?.session.id ?? paneId}>
     <MentionsOf sessionId={session?.session.id}>
     <KeyboardAvoider
@@ -418,7 +440,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block.
-      style={[styles.fill, pageStyle(theme.colors, true)]}
+      // On the folded iPhone Duo the screen keeps the sidebar for its controls: content and the text box stop at it.
+      style={[styles.fill, pageStyle(theme.colors, true), sidebar]}
     >
       {/* A watched terminal pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
@@ -426,6 +449,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         <TerminalTopBar
           paneName={title}
           onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+          menu={menu}
+          onNewTab={openNewTab}
           trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
         />
       )}
@@ -518,6 +543,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     </KeyboardAvoider>
     </MentionsOf>
     </ShareDestination>
+    </KeepsSidebar>
     </ColumnActive>
   );
 }
@@ -685,6 +711,11 @@ interface TerminalActions {
   clearScrollback: () => void;
   /** Sends the box, as Send does. */
   submit: () => void;
+  /** The text box's own actions, for the "…" menu. */
+  shortcuts: () => void;
+  copy: () => void;
+  toggleController: () => void;
+  dictationOptions: () => void;
 }
 
 function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads, voice, shortcuts, shortcutsLoading, onOpenShortcuts }: {
@@ -743,6 +774,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         void terminal.clearScrollback().catch(() => undefined);
       },
       submit: () => submit(),
+      shortcuts: () => openShortcuts(),
+      copy: () => setShowCopy(true),
+      toggleController: () => setControllerShown(!controllerShown),
+      dictationOptions: () => dictation.openOptions(),
     };
     return () => {
       actions.current = null;

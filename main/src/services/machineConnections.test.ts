@@ -95,6 +95,19 @@ describe('MachineConnections', () => {
     ]);
   });
 
+  it('closes the connection of a computer that stays listed only because it is turned off, and opens none', () => {
+    const { configManager, machines } = setup(['studio-mac', 'build-box']);
+    const config = configManager.getConfig();
+    const remote = normalizeRemoteDaemonConfig(config.remoteDaemon);
+    const computers = remote.client.computers.map((computer): RemoteComputer => (computer.id === 'build-box'
+      ? { ...computer, mineOverride: false, routes: [{ id: 'relay:https://build.example', kind: 'relay', source: 'link', baseUrl: 'https://build.example', token: '', relay: { computerId: 'build', fingerprint: 'f' } }] }
+      : computer));
+    vi.mocked(configManager.getConfig).mockReturnValue({ ...config, remoteDaemon: { ...remote, client: { ...remote.client, computers } } });
+    configManager.emit('config-updated');
+    expect(machines.machineState('build-box')).toBeUndefined();
+    expect(machines.machineState('studio-mac')).toBeDefined();
+  });
+
   it('never forwards terminal output', () => {
     const { events, client } = setup(['build-box']);
     events.length = 0;
